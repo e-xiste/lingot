@@ -270,7 +270,7 @@ Règles de sécurité, vérifiées à la compilation :
 - Le compilateur vérifie que chaque champ `name` est un paramètre de l'action et que chaque paramètre obligatoire a un champ.
 - Il ajoute la méthode, la cible et le jeton CSRF.
 - Une case à cocher absente vaut `false`. Un champ vide vaut `null` pour un paramètre à défaut `null`.
-- Succès : redirection 303 vers `lingot-then` (par défaut, la page courante).
+- Succès : redirection 303 vers `lingot-then` (par défaut, la page courante). `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible (E0507).
 - Échec : redirection 303 vers la page d'origine ; `request.error` porte le code.
 
 ### Protocole HTTP des formulaires et des erreurs
@@ -286,7 +286,7 @@ Ce que le serveur fait, utile pour tester une application sans navigateur :
 - Une vue `returns one` dont la règle dépend de la ligne répond 403, pas 404, pour une ligne absente : la règle est évaluée d'abord et ne révèle pas l'existence d'une ligne.
 - `GET /_lingot/health` répond `ok`. `HEAD` suit `GET`.
 - `lingot serve` écrit une ligne par requête : horodatage, méthode, chemin, statut, durées, et `error="..."` le cas échéant.
-- `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "errors": "..."}`. Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
+- `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` (`reloads` compte les rechargements appliqués). Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
 
 ## 6. Commandes
 
