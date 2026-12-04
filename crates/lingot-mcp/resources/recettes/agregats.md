@@ -18,24 +18,26 @@ view home() as
 ```
 
 - Toute colonne projetée hors agrégat figure dans `group by`.
-- Un agrégat porte toujours `as nom`. `sum`, `min`, `max` d'un groupe vide valent `null` : `coalesce(sum(n.size), 0) as total`.
+- Un agrégat porte toujours `as nom`. `sum`, `min`, `max` d'un groupe vide valent `null` : `coalesce(sum(x.qty), 0) as total`.
 - Une vue groupée se termine par `limit` (pas `page`).
 - Les conditions sur la table du `left join` vont dans `filter (...)` ou dans le `on`, pas dans le `where` (elles élimineraient les groupes vides).
 - Pas de `having` : filtre dans le gabarit, `{{#if b.note_count}}`.
 
-## Total par ligne dans une page de détail
+## Total par ligne
 
-Une vue `returns one` ne mélange pas colonnes simples et agrégat, et une vue `page` ne groupe pas. Sépare : une vue pour la ligne, une vue pour le total (un agrégat sans `group by` rend toujours une ligne).
-
-```sql
-view notebook_size(notebook_id id) returns one as
-  select count(n.id) as note_count, coalesce(sum(n.size), 0) as total_size
-  from notes n where n.notebook_id = :notebook_id;
-```
+Dans une vue paginée ou `returns one`, où `group by` n'a pas sa place : une sous-requête d'agrégat par ligne.
 
 ```sql
-page "/notebooks/{notebook_id}" (notebook_id id)
-  load notebook = notebook_detail(notebook_id => :notebook_id)
-  load size = notebook_size(notebook_id => :notebook_id)
-  render "notebook.html";
+view notebook_notes(notebook_id id) as
+  select n.id, n.title,
+         (select count(*) from note_keywords nk where nk.note_id = n.id) as keyword_count
+  from notes n
+  where n.notebook_id = :notebook_id
+  order by n.created_at desc, n.id desc
+  page 20;
 ```
+
+- Un seul agrégat par sous-requête, liée à la ligne par une égalité ; sans `group by`, `order by` ni `limit`. Plusieurs totaux : plusieurs sous-requêtes.
+- `count` rend 0 sans ligne ; `sum`, `min`, `max` rendent `null` : `(select coalesce(sum(x.qty), 0) from ...)`.
+- Coût : une lecture d'index par ligne affichée. `lingot_explain` le montre (`Aggregate, one sub-plan per row`).
+- On ne trie ni ne filtre sur ce total.

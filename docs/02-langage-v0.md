@@ -127,7 +127,7 @@ Sous-ensemble de `select` accepté :
 
 | Élément | Formes acceptées |
 |---|---|
-| Projection | colonnes, expressions avec `as alias` obligatoire, `array(select ...) as nom` |
+| Projection | colonnes, expressions avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
 | `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
 | `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
@@ -136,7 +136,12 @@ Sous-ensemble de `select` accepté :
 | `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
 | Fonctions | `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
 
+`today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC.
+
+
 `array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100.
+
+`(select <agrégat> from ... where ...) as nom` rend un total pour chaque ligne (ajout du 5 décembre 2026). Elle projette un seul agrégat (`count`, `sum`, `min`, `max`, ou `coalesce` d'un agrégat), est corrélée par égalité, et ne porte ni `group by`, ni `order by`, ni `limit`. Elle n'existe que dans la projection d'une vue ; on ne trie ni ne filtre sur sa valeur. Une infraction est une E0404.
 
 Règles de performance, vérifiées à la compilation :
 
@@ -363,7 +368,7 @@ Liste complète des codes :
 | E0401 | Parcours complet |
 | E0402 | Vue sans `page` ni `limit`, ou borne invalide |
 | E0403 | Tri paginé non servi par un index |
-| E0404 | `array(select ...)` invalide |
+| E0404 | `array(select ...)` ou `(select <agrégat> ...)` invalide |
 | E0405 | `returns one` sur une vue qui peut rendre plusieurs lignes |
 | E0501 | Interpolation ou balise interdite |
 | E0502 | URL non admise |
@@ -384,4 +389,4 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists` et `array`, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

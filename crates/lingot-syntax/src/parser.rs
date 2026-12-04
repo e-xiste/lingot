@@ -1347,10 +1347,21 @@ impl<'a> Parser<'a> {
             Tok::LParen => {
                 self.bump();
                 if self.is_kw("select") {
-                    return self.unsupported(
-                        "a scalar subquery",
-                        "use `exists (select ...)` for a test, `array(select ...)` for nested rows, or a `join`",
-                    );
+                    // Seule la sous-requête d'agrégat existe.
+                    let aggregate = matches!(self.peek_at(1), Tok::Word { text, .. }
+                        if matches!(text.as_str(), "count" | "sum" | "min" | "max" | "coalesce"));
+                    if !aggregate {
+                        return self.unsupported(
+                            "a scalar subquery",
+                            "only an aggregate per row exists: `(select count(*) from t x where x.parent_id = p.id) as n`; use `exists (select ...)` for a test, `array(select ...)` for nested rows, or a `join`",
+                        );
+                    }
+                    let select = Box::new(self.select()?);
+                    self.expect(Tok::RParen, "close the subquery with `)`")?;
+                    return Ok(Expr {
+                        kind: ExprKind::Scalar(select),
+                        span,
+                    });
                 }
                 let inner = self.expr()?;
                 self.expect(Tok::RParen, "close the parenthesis with `)`")?;

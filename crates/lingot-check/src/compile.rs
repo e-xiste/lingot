@@ -141,7 +141,7 @@ pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
         }
         CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => any_expr(a, pred) || any_expr(b, pred),
         CExpr::And(v) | CExpr::Or(v) => v.iter().any(|x| any_expr(x, pred)),
-        CExpr::Exists { query, .. } | CExpr::Array(query) => any_query(query, pred),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => any_query(query, pred),
         _ => false,
     }
 }
@@ -175,7 +175,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
             slots_of(b, out);
         }
         CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| slots_of(x, out)),
-        CExpr::Exists { query, .. } | CExpr::Array(query) => query_slots(query, out),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_slots(query, out),
         CExpr::Const(_)
         | CExpr::Param(_)
         | CExpr::SessionUser
@@ -218,7 +218,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(b, out);
         }
         CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| expr_tables(x, out)),
-        CExpr::Exists { query, .. } | CExpr::Array(query) => query_tables(query, out),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_tables(query, out),
         _ => {}
     }
 }
@@ -577,6 +577,15 @@ impl<'a> Compiler<'a> {
                     ty: Some(ColType::Bool),
                     nullable: false,
                 })
+            }
+            ExprKind::Scalar(_) => {
+                self.err(
+                    "E0404",
+                    e.span,
+                    "`(select ...)` is only allowed as a selected column of a view",
+                    "move it to the select list: `select t.id, (select count(*) from ...) as n from ...`; for a test use `exists (select 1 ...)`",
+                );
+                None
             }
             ExprKind::Array(_) => {
                 self.err(
@@ -1417,6 +1426,22 @@ impl<'a> Compiler<'a> {
                         continue;
                     };
                     (CExpr::Array(Box::new(p.query)), Ty::List(p.fields), false)
+                } else if let ExprKind::Scalar(sub) = &item.expr.kind {
+                    if mode != SelMode::View {
+                        self.err(
+                            "E0404",
+                            item.expr.span,
+                            "`(select ...)` is only allowed in the select list of a view",
+                            "remove it here",
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    let Some((q, ty, nullable)) = self.scalar(unit, scopes, penv, sub, own) else {
+                        ok = false;
+                        continue;
+                    };
+                    (CExpr::Scalar(Box::new(q)), Ty::Scalar(ty), nullable)
                 } else {
                     let hint = if mode == SelMode::InsertSelect {
                         hints.get(i).copied()
@@ -1576,6 +1601,59 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    /// `(select <agrégat> from ...)` : un agrégat seul, corrélé par égalité.
+    fn scalar(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sub: &Select,
+        outer: &[usize],
+    ) -> Option<(Query, ColType, bool)> {
+        let fix = "write `(select coalesce(sum(x.qty), 0) from t x where x.parent_id = p.id) as total`: one aggregate, an equality with the outer row, no `group by`, `order by` or `limit`";
+        let is_agg = |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"));
+        let one_agg = sub.items.len() == 1
+            && (is_agg(&sub.items[0].expr)
+                || matches!(&sub.items[0].expr.kind, ExprKind::Call { name, args, .. } if name == "coalesce" && args.first().is_some_and(is_agg)));
+        if !one_agg || !sub.group_by.is_empty() || !sub.order_by.is_empty() || sub.limit.is_some() {
+            self.err(
+                "E0404",
+                sub.span,
+                "`(select ...)` must select exactly one aggregate",
+                fix,
+            );
+            return None;
+        }
+        // L'agrégat n'a pas besoin de nom : c'est la colonne externe qui le nomme.
+        let mut named = sub.clone();
+        if named.items[0].alias.is_none() {
+            named.items[0].alias = Some(Ident {
+                name: "value".into(),
+                span: sub.span,
+            });
+        }
+        let p = self.select(unit, scopes, penv, &named, SelMode::Array, &[])?;
+        let correlated = p.query.steps.iter().any(|s| {
+            let mut d = Vec::new();
+            match &s.access {
+                Access::Point { id } => slots_of(id, &mut d),
+                Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
+            }
+            d.iter().any(|x| outer.contains(x))
+        });
+        if !correlated {
+            self.err(
+                "E0404",
+                sub.span,
+                "`(select ...)` is not correlated with the outer row by an equality",
+                fix,
+            );
+            return None;
+        }
+        let (ty, nullable) = p.cols.first().copied()?;
+        Some((p.query, ty?, nullable))
+    }
+
     /// `array(select ...)` : corrélé par égalité, trié, limité à 100.
     fn array(
         &mut self,
@@ -1597,7 +1675,7 @@ impl<'a> Compiler<'a> {
                 "E0404",
                 sub.span,
                 "`array(select ...)` cannot aggregate",
-                "for a total per row, write a grouped view (`left join ... group by ... limit n`), or a second `returns one` view holding only the aggregate and load both",
+                "for a total per row, drop `array`: write `(select count(*) from t x where x.parent_id = p.id) as n` in the select list",
             );
             return None;
         }
@@ -2246,7 +2324,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Cmp(op, a, b) => CExpr::Cmp(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
-        CExpr::Exists { .. } | CExpr::Array(_) => {
+        CExpr::Exists { .. } | CExpr::Array(_) | CExpr::Scalar(_) => {
             let mut d = Vec::new();
             slots_of(e, &mut d);
             // Une sous-requête corrélée à une colonne non groupée est refusée.
@@ -2289,7 +2367,7 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
             visit_expr(b, f);
         }
         CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| visit_expr(x, f)),
-        CExpr::Exists { query, .. } | CExpr::Array(query) => visit_query(query, f),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => visit_query(query, f),
         _ => {}
     }
 }

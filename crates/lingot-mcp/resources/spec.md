@@ -14,6 +14,7 @@ app/templates/*.html   gabarits
 name = "notes"
 [server]
 port = 8080
+timezone = "Europe/Paris"   # facultatif, fuseau de today() ; UTC par défaut
 [auth]
 login_page = "/login"      # une page déclarée ; un anonyme y est renvoyé
 password_min_length = 8
@@ -76,6 +77,7 @@ view note_detail(note_id id) returns one as
 - `order by` : colonnes, `asc` / `desc` (y compris sur la dernière), `nulls first` / `nulls last`.
 - Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`. Pas d'arithmétique.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
+- `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Un seul agrégat (`count`, `sum`, `min`, `max`, ou `coalesce` d'un agrégat), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
 
 Performance, vérifiée à la compilation : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité n'est admise que sur la colonne qui suit. Jamais de parcours complet. Le tri d'une vue `page` suit les colonnes de la table filtrée ; elle peut joindre d'autres tables, mais un tri sur une table jointe demande `limit`.
@@ -156,9 +158,10 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 - Les alias de table sont locaux à chaque requête et sous-requête : le même alias se réutilise ailleurs.
 - L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
-- `today()` et `now()` sont en UTC.
+- `now()` et les `timestamp` sont en UTC. `today()` suit `[server] timezone = "Europe/Paris"` de `lingot.toml` (nom IANA ; UTC si la clé est absente).
+- Écriture refusée par une règle : 403 `forbidden`, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Lecture d'une ligne absente ou d'autrui par `returns one` : 404.
 - Agrégat sans `group by` : une seule ligne, toujours présente ; admis avec `returns one` (`select coalesce(sum(m.qty), 0) as stock from moves m where m.item_id = :item_id`).
-- Total par ligne : ni dans une vue `page`, ni dans `array(...)`, ni à côté de colonnes simples dans un `returns one`. Écris une vue groupée à `limit`, ou une seconde vue `returns one` qui ne porte que l'agrégat, chargée par un second `load`. Voir `lingot://recettes/agregats`.
+- Total par ligne (stock, nombre d'éléments) : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock` dans la projection. Voir `lingot://recettes/agregats`.
 - Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
 - `check` et `values` acceptent les mêmes expressions qu'un `where` : `and`, `or`, `not`, comparaisons, `exists`, fonctions.
 - Case à cocher : `<input type="checkbox" name="x">` envoie `on`, lu comme `true` ; absente, `false`.

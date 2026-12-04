@@ -143,3 +143,11 @@ Corrigé à la suite :
 - Spécification MCP : total par ligne, agrégat sans `group by`, « aujourd'hui par défaut », fuseau UTC, tri d'une énumération, expressions d'un `check`, case à cocher, `<meta>` littéral permis (la phrase le disait interdit, l'exemple l'utilisait). Recette agrégats : section « total par ligne ». Fiche E0404 complétée. Spécification : 13 600 octets, environ 4 000 tokens estimés.
 
 Questions ouvertes relevées : total par ligne dans une vue paginée ; `today()` en UTC pour une application locale ; 403 plutôt que 404 quand une règle par prédicat porte sur une ligne absente.
+
+## Questions ouvertes traitées (5 décembre 2026)
+
+- Total par ligne dans une vue paginée ou `returns one` : `(select <agrégat> ...) as nom`. Essayé sur l'application de stock de l'épreuve : la liste paginée des produits rend le stock (40) et le nombre de mouvements (30) par l'API.
+- Fuseau de `today()` : `[server] timezone`. Essayé de bout en bout à 23 h 41 UTC le 4 décembre : un mouvement créé porte le 4 en `Pacific/Pago_Pago` et le 5 en `Pacific/Kiritimati`.
+- 403 sur écriture refusée : conservé et documenté.
+- Vérifications : 94 tests unitaires, `fmt` et `clippy` propres, `reference/todo` et `examples/notes` passent `check`, suite d'acceptation rejouée sur base vide : 95 sur 95.
+- Non mesuré : l'effet de la lecture du fuseau sur le débit (un verrou en lecture par appel de `today()`), et le coût d'un total par ligne sur de gros volumes.

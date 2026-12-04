@@ -24,6 +24,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         login_page: "/login".into(),
         password_min_length: 8,
         data_path: String::new(),
+        timezone: "UTC".into(),
     };
     let mut section = String::new();
     let mut ok = true;
@@ -98,6 +99,25 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "server.timezone" => match as_str(val).map(|s| lingot_store::tz::Tz::load(&s).map(|_| s)) {
+                Some(Ok(s)) => cfg.timezone = s,
+                Some(Err(e)) => {
+                    fail(
+                        ln,
+                        e,
+                        "write an IANA name such as `timezone = \"Europe/Paris\"`, or remove the key for UTC",
+                    );
+                    ok = false;
+                }
+                None => {
+                    fail(
+                        ln,
+                        "`timezone` must be a quoted IANA name".into(),
+                        "write `timezone = \"Europe/Paris\"`",
+                    );
+                    ok = false;
+                }
+            },
             "auth.login_page" => match as_str(val) {
                 Some(s) if s.starts_with('/') => cfg.login_page = s,
                 _ => {
@@ -135,7 +155,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[auth] login_page`, `[auth] password_min_length`, `[data] path`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[auth] login_page`, `[auth] password_min_length`, `[data] path`",
                 );
                 ok = false;
             }

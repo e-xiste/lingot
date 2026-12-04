@@ -229,9 +229,10 @@ pub fn now_micros() -> i64 {
     }
 }
 
-/// Jour UTC d'un instant.
+/// Jour d'un instant dans le fuseau de l'application (UTC par défaut).
 pub fn day_of(micros: i64) -> i32 {
-    micros.div_euclid(86_400_000_000) as i32
+    let secs = micros.div_euclid(1_000_000);
+    (secs + i64::from(crate::tz::offset_at(secs))).div_euclid(86_400) as i32
 }
 
 /// Lit la forme texte d'une valeur de type `ty`. `enums[i]` liste les valeurs

@@ -13,6 +13,8 @@ pub struct Config {
     pub login_page: String,
     pub password_min_length: usize,
     pub data_path: String,
+    /// Fuseau de `today()`, nom IANA ; `UTC` par défaut.
+    pub timezone: String,
 }
 
 /// Type d'une valeur visible dans un gabarit ou une réponse.
@@ -66,6 +68,8 @@ pub enum CExpr {
     },
     /// Lignes imbriquées, en projection seulement.
     Array(Box<Query>),
+    /// Sous-requête à un agrégat : une valeur.
+    Scalar(Box<Query>),
     /// Résultat d'un agrégat, dans une requête groupée.
     Agg(usize),
     /// Clé de groupe, dans une requête groupée.

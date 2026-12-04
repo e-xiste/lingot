@@ -280,6 +280,13 @@ impl<'a, R: Reader> Exec<'a, R> {
             },
             CExpr::Exists { query, negated } => Value::Bool(self.exists(query, s)? != *negated),
             CExpr::Array(query) => Value::List(self.query(query, s, None)?.rows),
+            CExpr::Scalar(query) => self
+                .query(query, s, None)?
+                .rows
+                .into_iter()
+                .next()
+                .and_then(|r| r.into_iter().next())
+                .unwrap_or(Value::Null),
             CExpr::Agg(i) => s.gaggs[*i].clone(),
             CExpr::GroupKey(i) => s.gkeys[*i].clone(),
         })

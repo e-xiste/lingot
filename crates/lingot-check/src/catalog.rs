@@ -37,7 +37,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0401", "full table scan"),
     ("E0402", "view without `page` or `limit`"),
     ("E0403", "paged sort not served by an index"),
-    ("E0404", "invalid `array(select ...)`"),
+    ("E0404", "invalid `array(select ...)` or `(select <aggregate> ...)`"),
     ("E0405", "`returns one` view may return several rows"),
     ("E0501", "forbidden interpolation"),
     ("E0502", "non-literal URL"),

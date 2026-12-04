@@ -51,6 +51,7 @@ pub fn fmt_expr(e: &Expr) -> String {
             format!("{}exists ({})", if *negated { "not " } else { "" }, fmt_select(select))
         }
         ExprKind::Array(select) => format!("array({})", fmt_select(select)),
+        ExprKind::Scalar(select) => format!("({})", fmt_select(select)),
     }
 }
 
@@ -251,7 +252,7 @@ fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
 
 fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
     match e {
-        CExpr::Exists { query, .. } | CExpr::Array(query) => collect_slots(query, slots),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => collect_slots(query, slots),
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
             collect_expr_slots(a, slots)
         }
@@ -303,6 +304,7 @@ impl Ex<'_> {
                 format!("{}exists(...)", if *negated { "not " } else { "" })
             }
             CExpr::Array(_) => "array(...)".into(),
+            CExpr::Scalar(_) => "(select ...)".into(),
             CExpr::Agg(i) => format!("agg#{i}"),
             CExpr::GroupKey(i) => format!("group#{i}"),
         }
@@ -319,6 +321,10 @@ impl Ex<'_> {
             }
             CExpr::Array(query) => {
                 self.line(depth, "Collect array, one sub-plan per row".to_string());
+                self.query(query, params, depth + 1);
+            }
+            CExpr::Scalar(query) => {
+                self.line(depth, "Aggregate, one sub-plan per row".to_string());
                 self.query(query, params, depth + 1);
             }
             CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
@@ -458,7 +464,7 @@ fn bound(q: &Query) -> Option<u64> {
     }
     let mut total = driving * q.steps.len() as u64;
     for e in &q.project {
-        if let CExpr::Array(sub) = e {
+        if let CExpr::Array(sub) | CExpr::Scalar(sub) = e {
             total += driving * bound(sub)?;
         }
     }

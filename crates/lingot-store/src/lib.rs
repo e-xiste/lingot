@@ -6,6 +6,7 @@ pub mod db;
 pub mod import;
 pub mod rows;
 pub mod schema;
+pub mod tz;
 pub mod value;
 
 pub use codec::{KeyCol, RowLayout, encode_key_part, prefix_end};

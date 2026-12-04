@@ -40,7 +40,7 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0110 Construction SQL hors du sous-ensemble
-`distinct`, `union`, `with`, `having`, `like`, l'arithmétique et les sous-requêtes autres que `exists` et `array` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Pour une date relative, passe-la en paramètre. Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
+`distinct`, `union`, `with`, `having`, `like`, l'arithmétique et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Pour une date relative, passe-la en paramètre. Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - 7 limit 10;
 policy v: authenticated;
@@ -241,7 +241,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-La sous-requête est liée à la ligne par une égalité, porte un `limit` ≤ 100, et n'existe que dans la projection d'une vue, avec un `order by`. Elle ne projette que des colonnes simples : pas de `count` ni de `sum` (pour un total par ligne, une vue groupée à `limit` ou une seconde vue `returns one`).
+`array(select ...)` : liée à la ligne par une égalité, avec `order by` et `limit` ≤ 100, colonnes simples seulement. Total par ligne : `(select count(*) from t x where x.parent_id = p.id) as n`, un seul agrégat, une égalité avec la ligne, sans `group by`, `order by` ni `limit`. Les deux n'existent que dans la projection d'une vue.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;

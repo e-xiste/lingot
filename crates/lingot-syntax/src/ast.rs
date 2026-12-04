@@ -274,4 +274,6 @@ pub enum ExprKind {
         negated: bool,
     },
     Array(Box<Select>),
+    /// `(select <agrégat> from ...)` : une valeur par ligne.
+    Scalar(Box<Select>),
 }

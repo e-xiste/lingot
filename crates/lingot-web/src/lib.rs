@@ -44,7 +44,11 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     let src = SourceSet::load(app_dir).map_err(|e| format!("cannot read `{}`: {e}", app_dir.display()))?;
     let res = check(&src);
     match res.program {
-        Some(p) => Ok(p),
+        Some(p) => {
+            // `today()` suit le fuseau de l'application.
+            lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
+            Ok(p)
+        }
         None => {
             let mut out = String::new();
             for e in &res.errors {

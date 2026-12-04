@@ -548,3 +548,85 @@ fn consequences_of_a_broken_declaration_are_not_reported() {
     );
     assert_eq!(got, ["E0507"]);
 }
+
+/// Total par ligne : `(select <agrégat> ...)` dans la projection d'une vue.
+#[test]
+fn aggregate_subquery_per_row() {
+    const MARKS: &str = "table marks (id id primary key, note_id id not null references notes(id) on delete cascade, weight int not null);";
+    let view = |sub: &str| {
+        format!(
+            "{MARKS} view v() as select n.id, n.title, {sub} from notes n where n.owner = session.user_id order by n.title, n.id page 20; policy v: authenticated;"
+        )
+    };
+    // Admise dans une vue paginée, typée et nommée par son alias.
+    let res = check(&app(
+        &view(
+            "(select count(*) from marks m where m.note_id = n.id) as marks, (select coalesce(sum(m.weight), 0) from marks m where m.note_id = n.id) as weight",
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let plan = lingot_check::report::explain(&p, "v").unwrap().plan.join("\n");
+    assert!(plan.contains("Aggregate, one sub-plan per row"), "{plan}");
+    // Admise aussi à côté de colonnes simples dans un `returns one`.
+    let got = codes(
+        &format!(
+            "{MARKS} view one(id id) returns one as select n.id, n.title, (select max(m.weight) from marks m where m.note_id = n.id) as top from notes n where n.id = :id and n.owner = session.user_id; policy one: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Refus : colonne simple, deux agrégats, `limit`, sans corrélation, hors projection.
+    assert_eq!(
+        codes(
+            &view("(select m.weight from marks m where m.note_id = n.id) as w"),
+            HOME,
+            TOML
+        ),
+        ["E0110"]
+    );
+    for sub in [
+        "(select count(*), max(m.weight) from marks m where m.note_id = n.id) as w",
+        "(select count(*) from marks m where m.note_id = n.id limit 1) as w",
+    ] {
+        assert_eq!(codes(&view(sub), HOME, TOML), ["E0404"], "{sub}");
+    }
+    let got = codes(
+        &format!(
+            "{MARKS} view w() as select n.id from notes n where n.owner = session.user_id and (select count(*) from marks m where m.note_id = n.id) = 0 limit 5; policy w: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0404"]);
+    // Sans égalité avec la ligne externe (bornée par un paramètre seulement).
+    let got = codes(
+        &format!(
+            "{MARKS} view u(note_id id) as select n.id, (select count(*) from marks m where m.note_id = :note_id) as w from notes n where n.owner = session.user_id order by n.title, n.id page 20; policy u: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0404"]);
+    // Un agrégat dans `array` renvoie vers cette forme.
+    let res = check(&app(
+        &view("array(select count(*) as c from marks m where m.note_id = n.id order by m.id limit 1) as w"),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors[0].fix.contains("(select count(*)"), "{:?}", res.errors);
+}
+
+#[test]
+fn timezone_is_checked() {
+    let with = |tz: &str| TOML.replace("port = 8080", &format!("port = 8080\ntimezone = {tz}"));
+    let res = check(&app("", HOME, &with("\"UTC\"")));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    assert_eq!(res.program.unwrap().config.timezone, "UTC");
+    assert_eq!(codes("", HOME, &with("\"Nowhere/City\"")), ["E0130"]);
+    assert_eq!(codes("", HOME, &with("\"../etc/passwd\"")), ["E0130"]);
+    assert_eq!(codes("", HOME, &with("1")), ["E0130"]);
+}
