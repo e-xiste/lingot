@@ -1,0 +1,732 @@
+//! Interprétation des plans : expressions, jointures par boucles imbriquées,
+//! agrégats, tri, limite, pagination par curseur.
+
+use lingot_check::ir::*;
+use lingot_store::schema::IndexDef;
+use lingot_store::value::day_of;
+use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
+use std::cell::Cell;
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::ops::Bound;
+
+/// Échec d'une exécution, tel que le serveur le traduit en statut HTTP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExecError {
+    /// Session requise (redirection vers la page de connexion, ou 401).
+    Unauthenticated,
+    /// Règle d'accès refusée (403).
+    Forbidden,
+    /// Vue `returns one` sans ligne (404).
+    NotFound,
+    /// Curseur invalide (400).
+    BadCursor,
+    /// Action arrêtée avec ce code (400).
+    Failed(String),
+    Store(StoreError),
+}
+
+impl From<StoreError> for ExecError {
+    fn from(e: StoreError) -> Self {
+        ExecError::Store(e)
+    }
+}
+
+/// Une ligne liée à un emplacement, encodée telle que lue.
+#[derive(Default)]
+struct SlotRow {
+    present: bool,
+    table: usize,
+    id: u64,
+    buf: Vec<u8>,
+}
+
+/// État d'une exécution : lignes liées, clé courante de la table menante,
+/// groupe en cours de projection.
+pub struct Slots {
+    rows: Vec<SlotRow>,
+    lead_key: Vec<u8>,
+    gkeys: Vec<Value>,
+    gaggs: Vec<Value>,
+}
+
+impl Slots {
+    pub fn new(n: usize) -> Slots {
+        Slots {
+            rows: (0..n).map(|_| SlotRow::default()).collect(),
+            lead_key: Vec::new(),
+            gkeys: Vec::new(),
+            gaggs: Vec::new(),
+        }
+    }
+
+    pub fn id(&self, slot: usize) -> u64 {
+        self.rows[slot].id
+    }
+
+    /// Lie un emplacement à une ligne déjà lue.
+    pub fn bind(&mut self, slot: usize, table: usize, id: u64, row: &[u8]) {
+        let r = &mut self.rows[slot];
+        r.present = true;
+        r.table = table;
+        r.id = id;
+        r.buf.clear();
+        r.buf.extend_from_slice(row);
+    }
+}
+
+/// Résultat d'une requête.
+#[derive(Debug, Default, PartialEq)]
+pub struct Rows {
+    pub rows: Vec<Vec<Value>>,
+    /// Clé d'index de la dernière ligne, s'il en reste après elle.
+    pub next_cursor: Option<Vec<u8>>,
+}
+
+type Leaf<'l, R> = dyn FnMut(&Exec<'_, R>, &mut Slots) -> Result<bool, ExecError> + 'l;
+
+pub struct Exec<'a, R: Reader> {
+    pub schema: &'a Schema,
+    pub r: &'a R,
+    pub params: &'a [Value],
+    pub user: Option<u64>,
+    /// Instant de l'exécution, en microsecondes : `now()` et `today()` sont
+    /// stables pendant toute l'exécution.
+    pub now: i64,
+    /// Lignes lues dans les tables.
+    pub rows_read: Cell<u64>,
+}
+
+fn truthy(v: &Value) -> bool {
+    matches!(v, Value::Bool(true))
+}
+
+/// Aligne une valeur sur le type d'une colonne de clé (`id` et `int` se
+/// confondent dans les littéraux).
+fn coerce(v: Value, ty: ColType) -> Value {
+    match (v, ty) {
+        (Value::Int(n), ColType::Id) if n >= 0 => Value::Id(n as u64),
+        (Value::Id(n), ColType::Int) if n <= i64::MAX as u64 => Value::Int(n as i64),
+        (v, _) => v,
+    }
+}
+
+fn compare(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Id(x), Value::Int(y)) | (Value::Int(y), Value::Id(x)) => {
+            let ord = if *y < 0 { Ordering::Greater } else { x.cmp(&(*y as u64)) };
+            Some(if matches!(a, Value::Id(_)) { ord } else { ord.reverse() })
+        }
+        _ => a.compare(b),
+    }
+}
+
+/// Forme en octets d'une valeur, pour les clés de groupe.
+fn group_bytes(v: &Value, out: &mut Vec<u8>) {
+    match v {
+        Value::Null => out.push(0),
+        Value::Id(n) => {
+            out.push(1);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Value::Int(n) | Value::Ts(n) => {
+            out.push(2);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Value::Bool(b) => out.extend_from_slice(&[3, *b as u8]),
+        Value::Text(s) => {
+            out.push(4);
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        }
+        Value::Date(d) => {
+            out.push(5);
+            out.extend_from_slice(&d.to_le_bytes());
+        }
+        Value::Enum(r) => out.extend_from_slice(&[6, *r]),
+        Value::List(_) => out.push(7),
+    }
+}
+
+enum Acc {
+    Count(u64),
+    Sum(Option<i64>),
+    Best(Value),
+}
+
+fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], sort: &[SortKey]) {
+    rows.sort_by(|a, b| {
+        for (i, k) in sort.iter().enumerate() {
+            let ord = match (a.0[i].is_null(), b.0[i].is_null()) {
+                (true, true) => Ordering::Equal,
+                (true, false) => {
+                    if k.nulls_first {
+                        Ordering::Less
+                    } else {
+                        Ordering::Greater
+                    }
+                }
+                (false, true) => {
+                    if k.nulls_first {
+                        Ordering::Greater
+                    } else {
+                        Ordering::Less
+                    }
+                }
+                (false, false) => {
+                    let o = compare(&a.0[i], &b.0[i]).unwrap_or(Ordering::Equal);
+                    if k.desc { o.reverse() } else { o }
+                }
+            };
+            if ord != Ordering::Equal {
+                return ord;
+            }
+        }
+        Ordering::Equal
+    });
+}
+
+impl<'a, R: Reader> Exec<'a, R> {
+    pub fn new(schema: &'a Schema, r: &'a R, params: &'a [Value], user: Option<u64>, now: i64) -> Self {
+        Exec {
+            schema,
+            r,
+            params,
+            user,
+            now,
+            rows_read: Cell::new(0),
+        }
+    }
+
+    fn read_one(&self) {
+        self.rows_read.set(self.rows_read.get() + 1);
+    }
+
+    /// Évalue une expression. Logique à trois valeurs : `Null` est l'inconnu.
+    pub fn eval(&self, e: &CExpr, s: &mut Slots) -> Result<Value, ExecError> {
+        Ok(match e {
+            CExpr::Const(v) => v.clone(),
+            CExpr::Param(i) => self.params[*i].clone(),
+            CExpr::SessionUser => self.user.map_or(Value::Null, Value::Id),
+            CExpr::Col { slot, col } => {
+                let r = &s.rows[*slot];
+                if r.present {
+                    self.schema.tables[r.table].layout.get(&r.buf, r.id, *col)
+                } else {
+                    Value::Null
+                }
+            }
+            CExpr::Now => Value::Ts(self.now),
+            CExpr::Today => Value::Date(day_of(self.now)),
+            CExpr::Lower(a) => match self.eval(a, s)? {
+                Value::Text(t) => Value::Text(t.to_lowercase().into()),
+                _ => Value::Null,
+            },
+            CExpr::Length(a) => match self.eval(a, s)? {
+                Value::Text(t) => Value::Int(t.chars().count() as i64),
+                _ => Value::Null,
+            },
+            CExpr::Coalesce(a, b) => match self.eval(a, s)? {
+                Value::Null => self.eval(b, s)?,
+                v => v,
+            },
+            CExpr::Not(a) => match self.eval(a, s)? {
+                Value::Bool(b) => Value::Bool(!b),
+                _ => Value::Null,
+            },
+            CExpr::And(list) => {
+                let mut unknown = false;
+                for x in list {
+                    match self.eval(x, s)? {
+                        Value::Bool(false) => return Ok(Value::Bool(false)),
+                        Value::Bool(true) => {}
+                        _ => unknown = true,
+                    }
+                }
+                if unknown { Value::Null } else { Value::Bool(true) }
+            }
+            CExpr::Or(list) => {
+                let mut unknown = false;
+                for x in list {
+                    match self.eval(x, s)? {
+                        Value::Bool(true) => return Ok(Value::Bool(true)),
+                        Value::Bool(false) => {}
+                        _ => unknown = true,
+                    }
+                }
+                if unknown { Value::Null } else { Value::Bool(false) }
+            }
+            CExpr::Cmp(op, a, b) => {
+                let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
+                match compare(&x, &y) {
+                    None => Value::Null,
+                    Some(o) => Value::Bool(match op {
+                        CmpOp::Eq => o == Ordering::Equal,
+                        CmpOp::Ne => o != Ordering::Equal,
+                        CmpOp::Lt => o == Ordering::Less,
+                        CmpOp::Le => o != Ordering::Greater,
+                        CmpOp::Gt => o == Ordering::Greater,
+                        CmpOp::Ge => o != Ordering::Less,
+                    }),
+                }
+            }
+            CExpr::IsNull(a, negated) => Value::Bool(self.eval(a, s)?.is_null() != *negated),
+            CExpr::InList(a, vals) => match self.eval(a, s)? {
+                Value::Null => Value::Null,
+                v => Value::Bool(vals.iter().any(|x| compare(&v, x) == Some(Ordering::Equal))),
+            },
+            CExpr::Exists { query, negated } => Value::Bool(self.exists(query, s)? != *negated),
+            CExpr::Array(query) => Value::List(self.query(query, s, None)?.rows),
+            CExpr::Agg(i) => s.gaggs[*i].clone(),
+            CExpr::GroupKey(i) => s.gkeys[*i].clone(),
+        })
+    }
+
+    fn all(&self, conds: &[CExpr], s: &mut Slots) -> Result<bool, ExecError> {
+        for c in conds {
+            if !truthy(&self.eval(c, s)?) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Bornes du parcours d'un index, ou `None` si aucune ligne ne peut
+    /// correspondre (égalité avec `null`). Rend aussi le préfixe d'égalités.
+    #[allow(clippy::type_complexity)]
+    fn bounds(
+        &self,
+        idx: &IndexDef,
+        eq: &[CExpr],
+        lo: &Option<(CExpr, bool)>,
+        hi: &Option<(CExpr, bool)>,
+        s: &mut Slots,
+    ) -> Result<Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>, ExecError> {
+        let mut prefix = Vec::with_capacity(32);
+        for (i, e) in eq.iter().enumerate() {
+            let v = coerce(self.eval(e, s)?, idx.cols[i].ty);
+            if v.is_null() {
+                return Ok(None);
+            }
+            encode_key_part(&mut prefix, &idx.cols[i], &v);
+        }
+        if lo.is_none() && hi.is_none() {
+            let end = prefix_end(&prefix);
+            return Ok(Some((prefix.clone(), prefix, end)));
+        }
+        let kc = &idx.cols[eq.len()];
+        let enc = |v: &Value| {
+            let mut k = prefix.clone();
+            encode_key_part(&mut k, kc, v);
+            k
+        };
+        // Zone des valeurs non nulles de la colonne bornée.
+        let mut vstart = prefix.clone();
+        if kc.nullable {
+            vstart.push(if kc.nulls_first { 0x01 } else { 0x00 });
+        }
+        let vend = prefix_end(&vstart);
+        let mut bound = |b: &Option<(CExpr, bool)>| -> Result<Option<Option<(Value, bool)>>, ExecError> {
+            Ok(match b {
+                None => Some(None),
+                Some((e, incl)) => {
+                    let v = coerce(self.eval(e, s)?, kc.ty);
+                    if v.is_null() { None } else { Some(Some((v, *incl))) }
+                }
+            })
+        };
+        let (Some(lo), Some(hi)) = (bound(lo)?, bound(hi)?) else {
+            return Ok(None);
+        };
+        // En ordre décroissant, les rôles s'échangent dans l'espace des clés.
+        let (lower, upper) = if kc.desc { (hi, lo) } else { (lo, hi) };
+        let start = match lower {
+            None => vstart,
+            Some((v, true)) => enc(&v),
+            Some((v, false)) => match prefix_end(&enc(&v)) {
+                Some(k) => k,
+                None => return Ok(None),
+            },
+        };
+        let end = match upper {
+            None => vend,
+            Some((v, true)) => prefix_end(&enc(&v)),
+            Some((v, false)) => Some(enc(&v)),
+        };
+        Ok(Some((prefix, start, end)))
+    }
+
+    /// Une table liée : conditions, puis suite de la jointure.
+    fn bound_row(
+        &self,
+        q: &Query,
+        i: usize,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        matched: &mut bool,
+    ) -> Result<bool, ExecError> {
+        let st = &q.steps[i];
+        if !self.all(&st.on, s)? {
+            return Ok(true);
+        }
+        *matched = true;
+        if !self.all(&st.post, s)? {
+            return Ok(true);
+        }
+        self.step(q, i + 1, s, leaf, None)
+    }
+
+    /// Boucle imbriquée sur la table `i`. Rend `false` si le consommateur a
+    /// demandé l'arrêt. `cursor` : reprise après cette clé (table menante
+    /// d'une vue paginée seulement).
+    fn step(
+        &self,
+        q: &Query,
+        i: usize,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        cursor: Option<&[u8]>,
+    ) -> Result<bool, ExecError> {
+        if i == q.steps.len() {
+            return leaf(self, s);
+        }
+        let st = &q.steps[i];
+        let t = &self.schema.tables[st.table];
+        let mut matched = false;
+        let mut go = true;
+        match &st.access {
+            Access::Point { id } => {
+                if let Value::Id(id) = coerce(self.eval(id, s)?, ColType::Id) {
+                    let row = &mut s.rows[st.slot];
+                    if self.r.get(t.tree, &id.to_be_bytes(), &mut row.buf)? {
+                        row.present = true;
+                        row.table = st.table;
+                        row.id = id;
+                        self.read_one();
+                        go = self.bound_row(q, i, s, leaf, &mut matched)?;
+                    }
+                }
+            }
+            Access::Range { index, eq, lo, hi, .. } => {
+                let idx = &t.indexes[*index];
+                if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, s)? {
+                    let lower = match cursor {
+                        Some(c) => {
+                            let in_range =
+                                c.starts_with(&prefix) && c >= start.as_slice() && end.as_deref().is_none_or(|e| c < e);
+                            if !in_range {
+                                return Err(ExecError::BadCursor);
+                            }
+                            Bound::Excluded(c)
+                        }
+                        None => Bound::Included(start.as_slice()),
+                    };
+                    let upper = match &end {
+                        Some(e) => Bound::Excluded(e.as_slice()),
+                        None => Bound::Unbounded,
+                    };
+                    let track = i == 0 && q.page.is_some();
+                    let mut failure = None;
+                    self.r.scan(idx.tree, lower, upper, &mut |k, v| {
+                        let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
+                        let Ok(idb) = <[u8; 8]>::try_from(src) else {
+                            return Ok(true);
+                        };
+                        let row = &mut s.rows[st.slot];
+                        if !self.r.get(t.tree, &idb, &mut row.buf)? {
+                            return Ok(true);
+                        }
+                        row.present = true;
+                        row.table = st.table;
+                        row.id = u64::from_be_bytes(idb);
+                        self.read_one();
+                        if track {
+                            s.lead_key.clear();
+                            s.lead_key.extend_from_slice(k);
+                        }
+                        match self.bound_row(q, i, s, leaf, &mut matched) {
+                            Ok(cont) => {
+                                go = cont;
+                                Ok(cont)
+                            }
+                            Err(e) => {
+                                failure = Some(e);
+                                Ok(false)
+                            }
+                        }
+                    })?;
+                    if let Some(e) = failure {
+                        return Err(e);
+                    }
+                } else if cursor.is_some() {
+                    return Err(ExecError::BadCursor);
+                }
+            }
+        }
+        if go && st.left && !matched {
+            s.rows[st.slot].present = false;
+            if self.all(&st.post, s)? {
+                go = self.step(q, i + 1, s, leaf, None)?;
+            }
+        }
+        Ok(go)
+    }
+
+    /// Parcourt les lignes d'une requête sans les projeter (mises à jour et
+    /// suppressions).
+    pub fn for_each(&self, q: &Query, s: &mut Slots, f: &mut dyn FnMut(&Slots) -> bool) -> Result<(), ExecError> {
+        if self.all(&q.pre, s)? {
+            self.step(q, 0, s, &mut |_, s| Ok(f(s)), None)?;
+        }
+        Ok(())
+    }
+
+    pub fn exists(&self, q: &Query, s: &mut Slots) -> Result<bool, ExecError> {
+        if !self.all(&q.pre, s)? {
+            return Ok(false);
+        }
+        let mut found = false;
+        self.step(
+            q,
+            0,
+            s,
+            &mut |_, _| {
+                found = true;
+                Ok(false)
+            },
+            None,
+        )?;
+        Ok(found)
+    }
+
+    /// Exécute une requête et rend ses lignes projetées.
+    pub fn query(&self, q: &Query, s: &mut Slots, cursor: Option<&[u8]>) -> Result<Rows, ExecError> {
+        let pre = self.all(&q.pre, s)?;
+        if q.grouped {
+            return self.grouped(q, s, pre);
+        }
+        let mut out: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
+        let mut next_cursor = None;
+        if pre {
+            let sorted = !q.sort.is_empty();
+            let mut last_key: Vec<u8> = Vec::new();
+            let mut more = false;
+            self.step(
+                q,
+                0,
+                s,
+                &mut |ex, s| {
+                    if let Some(p) = q.page
+                        && out.len() as u64 >= p
+                    {
+                        more = true;
+                        return Ok(false);
+                    }
+                    let mut row = Vec::with_capacity(q.project.len());
+                    for e in &q.project {
+                        row.push(ex.eval(e, s)?);
+                    }
+                    let mut keys = Vec::with_capacity(q.sort.len());
+                    for k in &q.sort {
+                        keys.push(ex.eval(&k.expr, s)?);
+                    }
+                    out.push((keys, row));
+                    if q.page.is_some() {
+                        last_key.clear();
+                        last_key.extend_from_slice(&s.lead_key);
+                        return Ok(true);
+                    }
+                    Ok(sorted || q.limit.is_none_or(|l| (out.len() as u64) < l))
+                },
+                cursor,
+            )?;
+            if more {
+                next_cursor = Some(last_key);
+            }
+            if sorted {
+                sort_rows(&mut out, &q.sort);
+            }
+        } else if cursor.is_some() {
+            // Le curseur est contrôlé même si la requête est vide d'avance.
+            self.step(q, 0, s, &mut |_, _| Ok(false), cursor)?;
+        }
+        if let Some(l) = q.limit {
+            out.truncate(l as usize);
+        }
+        Ok(Rows {
+            rows: out.into_iter().map(|r| r.1).collect(),
+            next_cursor,
+        })
+    }
+
+    fn grouped(&self, q: &Query, s: &mut Slots, pre: bool) -> Result<Rows, ExecError> {
+        let new_accs = || -> Vec<Acc> {
+            q.aggs
+                .iter()
+                .map(|a| match a.func {
+                    AggFunc::CountStar | AggFunc::Count => Acc::Count(0),
+                    AggFunc::Sum => Acc::Sum(None),
+                    AggFunc::Min | AggFunc::Max => Acc::Best(Value::Null),
+                })
+                .collect()
+        };
+        let mut groups: Vec<(Vec<Value>, Vec<Acc>)> = Vec::new();
+        let mut index: HashMap<Vec<u8>, usize> = HashMap::new();
+        let mut kb = Vec::new();
+        if pre {
+            self.step(
+                q,
+                0,
+                s,
+                &mut |ex, s| {
+                    let mut keys = Vec::with_capacity(q.group_by.len());
+                    kb.clear();
+                    for g in &q.group_by {
+                        let v = ex.eval(g, s)?;
+                        group_bytes(&v, &mut kb);
+                        keys.push(v);
+                    }
+                    let gi = match index.get(&kb) {
+                        Some(gi) => *gi,
+                        None => {
+                            index.insert(kb.clone(), groups.len());
+                            groups.push((keys, new_accs()));
+                            groups.len() - 1
+                        }
+                    };
+                    for (ai, a) in q.aggs.iter().enumerate() {
+                        if let Some(f) = &a.filter
+                            && !truthy(&ex.eval(f, s)?)
+                        {
+                            continue;
+                        }
+                        let v = match &a.arg {
+                            Some(e) => ex.eval(e, s)?,
+                            None => Value::Bool(true),
+                        };
+                        if v.is_null() {
+                            continue;
+                        }
+                        match (&mut groups[gi].1[ai], a.func) {
+                            (Acc::Count(n), _) => *n += 1,
+                            (Acc::Sum(t), _) => {
+                                if let Value::Int(n) = v {
+                                    *t = Some(t.unwrap_or(0).saturating_add(n));
+                                }
+                            }
+                            (Acc::Best(b), f) => {
+                                let better = match compare(&v, b) {
+                                    None => true,
+                                    Some(o) => {
+                                        o == if f == AggFunc::Min {
+                                            Ordering::Less
+                                        } else {
+                                            Ordering::Greater
+                                        }
+                                    }
+                                };
+                                if better {
+                                    *b = v;
+                                }
+                            }
+                        }
+                    }
+                    Ok(true)
+                },
+                None,
+            )?;
+        }
+        if groups.is_empty() && q.group_by.is_empty() {
+            groups.push((Vec::new(), new_accs()));
+        }
+        let mut out = Vec::with_capacity(groups.len());
+        for (keys, accs) in groups {
+            s.gkeys = keys;
+            s.gaggs = accs
+                .into_iter()
+                .map(|a| match a {
+                    Acc::Count(n) => Value::Int(n as i64),
+                    Acc::Sum(t) => t.map_or(Value::Null, Value::Int),
+                    Acc::Best(v) => v,
+                })
+                .collect();
+            let mut row = Vec::with_capacity(q.project.len());
+            for e in &q.project {
+                row.push(self.eval(e, s)?);
+            }
+            let mut sk = Vec::with_capacity(q.sort.len());
+            for k in &q.sort {
+                sk.push(self.eval(&k.expr, s)?);
+            }
+            out.push((sk, row));
+        }
+        sort_rows(&mut out, &q.sort);
+        if let Some(l) = q.limit {
+            out.truncate(l as usize);
+        }
+        Ok(Rows {
+            rows: out.into_iter().map(|r| r.1).collect(),
+            next_cursor: None,
+        })
+    }
+}
+
+/// Résultat d'une vue.
+#[derive(Debug, PartialEq)]
+pub struct ViewResult {
+    pub rows: Vec<Vec<Value>>,
+    pub next_cursor: Option<String>,
+    pub rows_read: u64,
+}
+
+/// Vérifie une règle d'accès.
+pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots) -> Result<(), ExecError> {
+    match policy {
+        Policy::Public => Ok(()),
+        Policy::Authenticated => ex.user.map(|_| ()).ok_or(ExecError::Unauthenticated),
+        Policy::Expr(e) => {
+            if ex.user.is_none() {
+                return Err(ExecError::Unauthenticated);
+            }
+            if truthy(&ex.eval(e, s)?) {
+                Ok(())
+            } else {
+                Err(ExecError::Forbidden)
+            }
+        }
+    }
+}
+
+/// Exécute une vue : règle d'accès, puis requête. `params` a un élément par
+/// paramètre de la vue. Une vue `returns one` vide rend `NotFound`.
+pub fn run_view<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    user: Option<u64>,
+    cursor: Option<&str>,
+    now: i64,
+) -> Result<ViewResult, ExecError> {
+    let ex = Exec::new(schema, r, params, user, now);
+    let mut s = Slots::new(view.nslots);
+    check_policy(&ex, &view.policy, &mut s)?;
+    let cursor = match cursor {
+        Some(c) if view.paged() => Some(
+            crate::auth::b64_decode(c)
+                .filter(|k| !k.is_empty())
+                .ok_or(ExecError::BadCursor)?,
+        ),
+        Some(_) => return Err(ExecError::BadCursor),
+        None => None,
+    };
+    let rows = ex.query(&view.query, &mut s, cursor.as_deref())?;
+    if view.returns_one && rows.rows.is_empty() {
+        return Err(ExecError::NotFound);
+    }
+    Ok(ViewResult {
+        rows: rows.rows,
+        next_cursor: rows.next_cursor.map(|k| crate::auth::b64_encode(&k)),
+        rows_read: ex.rows_read.get(),
+    })
+}

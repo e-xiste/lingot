@@ -1,0 +1,324 @@
+//! Authentification : mots de passe (Argon2id), sessions, jetons d'API,
+//! primitives (aléa, SHA-256, HMAC, base64 d'URL).
+//!
+//! Ni le mot de passe ni son hachage ne sont lisibles depuis la source
+//! Lingot : ils vivent dans un arbre que seul ce module ouvre.
+
+use crate::eval::ExecError;
+use argon2::{Algorithm, Argon2, Params, Version};
+use lingot_check::ir::{Schema, Value};
+use lingot_store::rows::id_key;
+use lingot_store::schema::{TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS};
+use lingot_store::{Reader, WriteError, WriteTx, encode_key_part, insert_row};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+/// Durée de vie d'une session : trente jours.
+pub const SESSION_MICROS: i64 = 30 * 24 * 3600 * 1_000_000;
+
+// Paramètres Argon2id : ceux par défaut de la crate (19 Mio, 2 passes, 1 fil),
+// le minimum conseillé par l'OWASP.
+const M_COST: u32 = 19 * 1024;
+const T_COST: u32 = 2;
+const P_COST: u32 = 1;
+
+pub fn random_bytes<const N: usize>() -> [u8; N] {
+    let mut b = [0u8; N];
+    // Sans source d'aléa, aucun secret ne peut être créé : mieux vaut s'arrêter.
+    getrandom::fill(&mut b).expect("no system randomness");
+    b
+}
+
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    Sha256::digest(data).into()
+}
+
+/// HMAC-SHA-256 (RFC 2104).
+pub fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        k[..32].copy_from_slice(&sha256(key));
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut inner = Sha256::new();
+    inner.update(k.map(|b| b ^ 0x36));
+    inner.update(msg);
+    let mut outer = Sha256::new();
+    outer.update(k.map(|b| b ^ 0x5c));
+    outer.update(inner.finalize());
+    outer.finalize().into()
+}
+
+/// Comparaison en temps constant.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.ct_eq(b).into()
+}
+
+const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+/// Base64 d'URL, sans remplissage.
+pub fn b64_encode(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n =
+            (chunk[0] as u32) << 16 | (*chunk.get(1).unwrap_or(&0) as u32) << 8 | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..=chunk.len() {
+            out.push(B64[(n >> (18 - 6 * i)) as usize & 63] as char);
+        }
+    }
+    out
+}
+
+pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let b = s.as_bytes();
+    if b.len() % 4 == 1 || b.len() > 4096 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(b.len() * 3 / 4);
+    for chunk in b.chunks(4) {
+        let mut n = 0u32;
+        for (i, c) in chunk.iter().enumerate() {
+            let v = match c {
+                b'A'..=b'Z' => c - b'A',
+                b'a'..=b'z' => c - b'a' + 26,
+                b'0'..=b'9' => c - b'0' + 52,
+                b'-' => 62,
+                b'_' => 63,
+                _ => return None,
+            };
+            n |= (v as u32) << (18 - 6 * i);
+        }
+        for i in 0..chunk.len() - 1 {
+            out.push((n >> (16 - 8 * i)) as u8);
+        }
+    }
+    // Forme canonique seulement : un curseur n'a qu'une écriture.
+    (b64_encode(&out) == s).then_some(out)
+}
+
+fn hex(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len() / 2)
+        .map(|i| u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok())
+        .collect()
+}
+
+fn argon(m: u32, t: u32, p: u32, pw: &[u8], salt: &[u8]) -> Option<[u8; 32]> {
+    let params = Params::new(m, t, p, Some(32)).ok()?;
+    let mut out = [0u8; 32];
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password_into(pw, salt, &mut out)
+        .ok()?;
+    Some(out)
+}
+
+/// Hache un mot de passe. Coûteux (dizaines de millisecondes) : à appeler
+/// hors du fil d'écriture et hors des tâches asynchrones.
+pub fn hash_password(pw: &str) -> String {
+    let salt: [u8; 16] = random_bytes();
+    let h = argon(M_COST, T_COST, P_COST, pw.as_bytes(), &salt).expect("argon2 parameters are valid");
+    format!("argon2id${M_COST}${T_COST}${P_COST}${}${}", hex(&salt), hex(&h))
+}
+
+pub fn verify_password(pw: &str, stored: &str) -> bool {
+    let parts: Vec<&str> = stored.split('$').collect();
+    let [alg, m, t, p, salt, hash] = parts.as_slice() else {
+        return false;
+    };
+    let (Ok(m), Ok(t), Ok(p), Some(salt), Some(hash)) = (m.parse(), t.parse(), p.parse(), unhex(salt), unhex(hash))
+    else {
+        return false;
+    };
+    if *alg != "argon2id" {
+        return false;
+    }
+    match argon(m, t, p, pw.as_bytes(), &salt) {
+        Some(h) => ct_eq(&h, &hash),
+        None => false,
+    }
+}
+
+/// Forme admise d'une adresse : `local@domaine`, sans espace ni caractère de
+/// contrôle, 254 octets au plus. L'adresse est déjà en minuscules.
+pub fn valid_email(email: &str) -> bool {
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    email.len() <= 254
+        && !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && email.chars().all(|c| !c.is_whitespace() && !c.is_control())
+}
+
+/// Identifiant de l'utilisateur qui porte cette adresse (en minuscules).
+pub fn find_user(r: &impl Reader, schema: &Schema, email: &str) -> Result<Option<u64>, ExecError> {
+    let t = &schema.tables[TABLE_AUTH_USER];
+    let Some(idx) = t
+        .indexes
+        .iter()
+        .find(|i| i.unique && i.cols.len() == 1 && i.cols[0].col == 1)
+    else {
+        return Ok(None);
+    };
+    let mut key = Vec::new();
+    encode_key_part(&mut key, &idx.cols[0], &Value::text(email));
+    let mut buf = Vec::new();
+    if r.get(idx.tree, &key, &mut buf)? && buf.len() == 8 {
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&buf);
+        return Ok(Some(u64::from_be_bytes(a)));
+    }
+    Ok(None)
+}
+
+/// Hachage enregistré d'un utilisateur.
+pub fn password_hash(r: &impl Reader, user: u64) -> Result<Option<String>, ExecError> {
+    let mut buf = Vec::new();
+    if r.get(TREE_AUTH_PW, &id_key(user), &mut buf)? {
+        return Ok(String::from_utf8(buf).ok());
+    }
+    Ok(None)
+}
+
+/// Crée un utilisateur. `email` est en minuscules et valide ; `hash` vient de
+/// `hash_password`.
+pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i64) -> Result<u64, ExecError> {
+    let mark = w.mark();
+    let mut vals = [Value::Null, Value::text(email), Value::Ts(now)];
+    match insert_row(w, schema, TABLE_AUTH_USER, &mut vals, false) {
+        Ok(Some(id)) => {
+            w.put(TREE_AUTH_PW, &id_key(id), hash.as_bytes())?;
+            Ok(id)
+        }
+        Ok(None) | Err(WriteError::Unique(..)) => {
+            w.rollback_to(mark)?;
+            Err(ExecError::Failed("email_taken".into()))
+        }
+        Err(WriteError::Store(e)) => Err(ExecError::Store(e)),
+        Err(_) => {
+            w.rollback_to(mark)?;
+            Err(ExecError::Failed("email_invalid".into()))
+        }
+    }
+}
+
+/// Ouvre une session et rend la valeur du cookie. Seule son empreinte est
+/// stockée : une copie de la base ne donne aucune session.
+pub fn create_session(w: &WriteTx, user: u64, now: i64) -> Result<String, ExecError> {
+    let id: [u8; 32] = random_bytes();
+    let token = b64_encode(&id);
+    let mut val = [0u8; 16];
+    val[..8].copy_from_slice(&user.to_be_bytes());
+    val[8..].copy_from_slice(&now.to_be_bytes());
+    w.put(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()), &val)?;
+    Ok(token)
+}
+
+pub fn session_user(r: &impl Reader, token: &str, now: i64) -> Result<Option<u64>, ExecError> {
+    if token.len() != 43 {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    if !r.get(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()), &mut buf)? || buf.len() != 16 {
+        return Ok(None);
+    }
+    let (mut u, mut c) = ([0u8; 8], [0u8; 8]);
+    u.copy_from_slice(&buf[..8]);
+    c.copy_from_slice(&buf[8..]);
+    if now - i64::from_be_bytes(c) > SESSION_MICROS {
+        return Ok(None);
+    }
+    Ok(Some(u64::from_be_bytes(u)))
+}
+
+pub fn delete_session(w: &WriteTx, token: &str) -> Result<(), ExecError> {
+    w.del(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()))?;
+    Ok(())
+}
+
+/// Crée un jeton d'API et le rend. Il n'est montré qu'ici : seule son
+/// empreinte SHA-256 est stockée.
+pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecError> {
+    let id: [u8; 32] = random_bytes();
+    let token = format!("lgt_{}", b64_encode(&id));
+    let mut val = user.to_be_bytes().to_vec();
+    val.extend_from_slice(label.as_bytes());
+    w.put(TREE_AUTH_TOKENS, &sha256(token.as_bytes()), &val)?;
+    Ok(token)
+}
+
+pub fn token_user(r: &impl Reader, token: &str) -> Result<Option<u64>, ExecError> {
+    if token.len() != 47 || !token.starts_with("lgt_") {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    if !r.get(TREE_AUTH_TOKENS, &sha256(token.as_bytes()), &mut buf)? || buf.len() < 8 {
+        return Ok(None);
+    }
+    let mut u = [0u8; 8];
+    u.copy_from_slice(&buf[..8]);
+    Ok(Some(u64::from_be_bytes(u)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn base64_round_trip_and_canonical() {
+        for n in 0..40usize {
+            let data: Vec<u8> = (0..n).map(|i| (i * 37 + n) as u8).collect();
+            let s = b64_encode(&data);
+            assert_eq!(b64_decode(&s), Some(data));
+            assert!(!s.contains('='));
+        }
+        assert_eq!(b64_decode("' OR 1=1 --"), None);
+        assert_eq!(b64_decode("A"), None);
+        assert_eq!(b64_decode("AB"), None, "non canonical trailing bits");
+        assert_eq!(b64_decode("AA"), Some(vec![0]));
+    }
+
+    #[test]
+    fn hmac_matches_rfc_4231() {
+        let mac = hmac_sha256(b"Jefe", b"what do ya want for nothing?");
+        assert_eq!(
+            hex(&mac),
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+        let mac = hmac_sha256(&[0xaa; 131], b"Test Using Larger Than Block-Size Key - Hash Key First");
+        assert_eq!(
+            hex(&mac),
+            "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
+        );
+    }
+
+    #[test]
+    fn passwords() {
+        let h = hash_password("motdepasse-1");
+        assert!(h.starts_with("argon2id$19456$2$1$"));
+        assert!(verify_password("motdepasse-1", &h));
+        assert!(!verify_password("motdepasse-2", &h));
+        assert!(!verify_password("x", "garbage"));
+        assert_ne!(h, hash_password("motdepasse-1"), "salted");
+    }
+
+    #[test]
+    fn emails() {
+        for ok in ["a@b", "user0001@example.test", "x.y+z@sub.example.org"] {
+            assert!(valid_email(ok), "{ok}");
+        }
+        for bad in ["", "a", "@b", "a@", "a b@c.d", "a@b@c", "a@.b", "a@b.", "a\n@b.c"] {
+            assert!(!valid_email(bad), "{bad}");
+        }
+    }
+}
