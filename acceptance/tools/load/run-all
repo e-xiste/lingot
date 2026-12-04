@@ -1,0 +1,300 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Enchaîne toutes les mesures d'une livraison et écrit mesures/<date>-<livraison>.json
+ * à la racine du dépôt.
+ *
+ *   tools/load/run-all --livraison <nom> --data <dossier du jeu> [options]
+ *
+ * Voir --help. Sans --delivery, l'application doit déjà tourner sur BASE_URL, jeu importé :
+ * le démarrage à froid et la durée d'import ne sont alors pas mesurés (null).
+ */
+const fs = require('fs');
+const path = require('path');
+const { spawnSync, spawn } = require('child_process');
+const releves = require('./releves');
+
+const HERE = __dirname;
+const ACCEPTANCE = path.resolve(HERE, '..', '..');
+const REPO = path.resolve(ACCEPTANCE, '..');
+const ALL = ['P1', 'P2', 'P3', 'P4', 'P5', 'A1', 'A2', 'A3', 'M1'];
+
+const HELP = `Usage : run-all --livraison <nom> --data <dossier> [options]
+
+  --livraison <nom>     nom de la livraison (nom du fichier de résultats)
+  --data <dossier>      jeu de données (CSV de tools/gen-data)
+  --base-url <url>      cible (défaut : $BASE_URL ou http://localhost:8080)
+  --delivery <dossier>  livraison (contient run.sh) : mesure l'import et le démarrage à froid,
+                        puis laisse l'application tourner pour la charge et l'arrête à la fin
+  --skip-import         avec --delivery : ne pas réimporter le jeu
+  --pid <pid>           processus de l'application (et ses descendants) ; répétable
+  --pattern <regex>     motif de ligne de commande des processus de l'application ; répétable
+  --data-path <chemin>  données de l'application sur disque (taille après import) ; répétable
+  --levels 1,16,64      niveaux de concurrence
+  --warmup 30           échauffement, en secondes
+  --duration 60         mesure, en secondes
+  --reps 3              répétitions (on garde la médiane)
+  --scenarios P1,...    scénarios (défaut : ${ALL.join(',')})
+  --sessions 64         nombre d'utilisateurs du jeu connectés avant la mesure
+  --sample <fichier>    échantillon déjà préparé (défaut : <data>.sample.json, créé au besoin)
+  --k6 <binaire>        défaut : tools/bin/k6, sinon k6 du PATH
+  --out <fichier>       défaut : <dépôt>/mesures/<date>-<livraison>.json
+`;
+
+function parse(argv) {
+  const o = {
+    livraison: null, data: null, baseUrl: process.env.BASE_URL || 'http://localhost:8080', delivery: null,
+    skipImport: false, pids: [], patterns: [], dataPaths: [], levels: [1, 16, 64], warmup: 30, duration: 60,
+    reps: 3, scenarios: ALL, sessions: 64, sample: null, k6: null, out: null,
+  };
+  const list = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const v = () => {
+      if (i + 1 >= argv.length) fail(`valeur manquante pour ${k}`, 2);
+      return argv[++i];
+    };
+    if (k === '--livraison') o.livraison = v();
+    else if (k === '--data') o.data = path.resolve(v());
+    else if (k === '--base-url') o.baseUrl = v();
+    else if (k === '--delivery') o.delivery = path.resolve(v());
+    else if (k === '--skip-import') o.skipImport = true;
+    else if (k === '--pid') o.pids.push(Number(v()));
+    else if (k === '--pattern') o.patterns.push(v());
+    else if (k === '--data-path') o.dataPaths.push(path.resolve(v()));
+    else if (k === '--levels') o.levels = list(v()).map(Number);
+    else if (k === '--warmup') o.warmup = Number(v());
+    else if (k === '--duration') o.duration = Number(v());
+    else if (k === '--reps') o.reps = Number(v());
+    else if (k === '--scenarios') o.scenarios = list(v());
+    else if (k === '--sessions') o.sessions = Number(v());
+    else if (k === '--sample') o.sample = path.resolve(v());
+    else if (k === '--k6') o.k6 = v();
+    else if (k === '--out') o.out = path.resolve(v());
+    else if (k === '-h' || k === '--help') {
+      process.stdout.write(HELP);
+      process.exit(0);
+    } else fail(`option inconnue : ${k}\n\n${HELP}`, 2);
+  }
+  if (!o.livraison || !o.data) fail(HELP, 2);
+  if (!/^[A-Za-z0-9._-]+$/.test(o.livraison)) fail('--livraison : lettres, chiffres, point, tiret, souligné', 2);
+  for (const s of o.scenarios) if (!ALL.includes(s)) fail(`scénario inconnu : ${s}`, 2);
+  for (const n of [...o.levels, o.duration, o.reps, o.sessions]) if (!(Number.isFinite(n) && n > 0)) fail('niveaux, durée, répétitions et sessions : nombres positifs', 2);
+  if (!(Number.isFinite(o.warmup) && o.warmup >= 0)) fail('--warmup : nombre positif ou nul', 2);
+  o.baseUrl = o.baseUrl.replace(/\/+$/, '');
+  return o;
+}
+
+function fail(message, code = 1) {
+  process.stderr.write(`${message.trimEnd()}\n`);
+  process.exit(code);
+}
+const log = (m) => process.stderr.write(`[run-all] ${m}\n`);
+const median = (xs) => {
+  const s = xs.filter((x) => typeof x === 'number' && Number.isFinite(x)).sort((a, b) => a - b);
+  if (s.length === 0) return null;
+  return s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+};
+const round = (x, d = 3) => (x === null || x === undefined ? null : Math.round(x * 10 ** d) / 10 ** d);
+
+function findK6(explicit) {
+  const candidates = explicit ? [explicit] : [path.join(ACCEPTANCE, 'tools', 'bin', 'k6'), 'k6'];
+  for (const bin of candidates) {
+    const r = spawnSync(bin, ['version'], { encoding: 'utf8' });
+    if (r.status === 0) return { bin, version: r.stdout.trim().split('\n')[0] };
+  }
+  fail('k6 introuvable : lancer tools/load/install-k6 (ou donner --k6 <binaire>)', 2);
+}
+
+/** Une exécution de k6 ; rend le résumé écrit par handleSummary, ou { error }. */
+function runK6(k6, env, onStart) {
+  return new Promise((resolve) => {
+    const summary = path.join(env.TMP, `k6-${env.SCENARIO}-${env.VUS}-${Date.now()}.json`);
+    const args = ['run', '--quiet', '--no-usage-report', '--no-color'];
+    for (const [k, v] of Object.entries({ ...env, SUMMARY_OUT: summary })) if (k !== 'TMP') args.push('-e', `${k}=${v}`);
+    args.push(path.join(HERE, 'scenarios.js'));
+    const child = spawn(k6.bin, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (d) => (stderr += d));
+    const stop = onStart ? onStart() : null;
+    child.on('error', (e) => resolve({ error: e.message }));
+    child.on('exit', (code) => {
+      const extra = stop ? stop() : undefined;
+      let result = null;
+      try {
+        result = JSON.parse(fs.readFileSync(summary, 'utf8'));
+        fs.unlinkSync(summary);
+      } catch {}
+      if (code !== 0 || !result || !result.latency_ms) {
+        const last = stderr.trim().split('\n').filter(Boolean).slice(-3).join(' | ');
+        resolve({ error: `k6 a échoué (code ${code})${last ? ` : ${last}` : ''}` });
+      } else resolve({ ...result, extra });
+    });
+  });
+}
+
+async function main() {
+  const o = parse(process.argv.slice(2));
+  const k6 = findK6(o.k6);
+  const date = new Date().toISOString().slice(0, 10);
+  const out = o.out || path.join(REPO, 'mesures', `${date}-${o.livraison}.json`);
+  const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'run-all-'));
+  const notes = [];
+  let app = null;
+  const cleanup = () => {
+    if (app) app.stop();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  };
+  process.on('SIGINT', () => {
+    cleanup();
+    process.exit(130);
+  });
+
+  try {
+    for (const f of ['auth_user.csv', 'lists.csv', 'members.csv', 'tasks.csv', 'tags.csv', 'task_tags.csv']) {
+      if (!fs.existsSync(path.join(o.data, f))) fail(`jeu de données incomplet : ${path.join(o.data, f)} absent`, 2);
+    }
+
+    // 1. Import et démarrage à froid (seulement avec --delivery).
+    let importS = null;
+    let coldStartMs = null;
+    if (o.delivery) {
+      if (!fs.existsSync(path.join(o.delivery, 'run.sh'))) fail(`pas de run.sh dans ${o.delivery}`, 2);
+      if (!o.skipImport) {
+        log(`import du jeu : ./run.sh import ${o.data}`);
+        importS = releves.importData(o.delivery, o.data);
+        log(`import : ${importS} s`);
+      } else notes.push('import non mesuré (--skip-import)');
+      log('démarrage à froid : ./run.sh start');
+      app = await releves.coldStart(o.delivery, o.baseUrl);
+      coldStartMs = app.ms;
+      log(`première réponse 200 après ${coldStartMs} ms`);
+    } else {
+      if ((await releves.responds(o.baseUrl, 3000)) === 0) {
+        fail(`Cible injoignable : rien ne répond sur ${o.baseUrl}. Démarrer l'application, ou donner --delivery <dossier>.`, 3);
+      }
+      notes.push('sans --delivery : import et démarrage à froid non mesurés');
+    }
+
+    const selector = { pids: [...o.pids, ...(app && o.pids.length + o.patterns.length === 0 ? [app.child.pid] : [])], patterns: o.patterns };
+    const hasProcs = selector.pids.length + selector.patterns.length > 0;
+    if (!hasProcs) notes.push('ni --pid ni --pattern : mémoire et nombre de processus non mesurés');
+
+    // 2. Échantillon, sessions et jetons, avant toute mesure.
+    const sample = o.sample || `${o.data.replace(/\/+$/, '')}.sample.json`;
+    if (!fs.existsSync(sample)) {
+      const r = spawnSync(process.execPath, [path.join(HERE, 'prepare'), '--data', o.data, '--out', sample, '--users', String(o.sessions)], { stdio: ['ignore', 2, 2] });
+      if (r.status !== 0) fail('préparation de l\'échantillon impossible', 1);
+    }
+    const sessionsFile = path.join(tmp, 'sessions.json');
+    log('préparation des sessions et des jetons');
+    const s = spawnSync(process.execPath, [path.join(HERE, 'sessions.mjs'), '--sample', sample, '--out', sessionsFile, '--count', String(o.sessions), '--base-url', o.baseUrl], { cwd: ACCEPTANCE, stdio: ['ignore', 2, 2] });
+    if (s.status !== 0) fail('préparation des sessions impossible', s.status === 3 ? 3 : 1);
+    const nSessions = JSON.parse(fs.readFileSync(sessionsFile, 'utf8')).sessions.length;
+
+    // 3. Mémoire au repos.
+    const memoryIdle = hasProcs ? releves.memory(selector) : null;
+
+    // 4. Charge : chaque scénario, à chaque niveau, `reps` fois ; médiane des répétitions.
+    const scenarios = {};
+    const invalid = [];
+    let memoryM1 = null;
+    const top = Math.max(...o.levels);
+    for (const sc of o.scenarios) {
+      scenarios[sc] = {};
+      for (const vus of o.levels) {
+        const runs = [];
+        for (let rep = 1; rep <= o.reps; rep++) {
+          log(`${sc} à ${vus} connexion(s), répétition ${rep}/${o.reps}`);
+          const sampleMemory = hasProcs && sc === 'M1' && vus === top;
+          const r = await runK6(
+            k6,
+            { BASE_URL: o.baseUrl, SESSIONS: sessionsFile, SCENARIO: sc, VUS: vus, WARMUP_S: o.warmup, DURATION_S: o.duration, TMP: tmp },
+            sampleMemory
+              ? () => {
+                  const samples = [];
+                  const timer = setInterval(() => samples.push(releves.memory(selector)), 1000);
+                  return () => {
+                    clearInterval(timer);
+                    return samples;
+                  };
+                }
+              : null,
+          );
+          if (r.error) log(`  ${r.error}`);
+          else log(`  médiane ${round(r.latency_ms.med, 2)} ms, p99 ${round(r.latency_ms.p99, 2)} ms, ${round(r.throughput_rps, 1)} req/s, erreurs ${round(r.error_rate_pct, 3)} %`);
+          if (sampleMemory && r.extra && r.extra.length) {
+            const m = {
+              rss_mb_max: Math.max(...r.extra.map((x) => x.rss_mb)),
+              rss_mb_median: round(median(r.extra.map((x) => x.rss_mb)), 1),
+              pss_mb_max: r.extra.every((x) => x.pss_mb !== null) ? Math.max(...r.extra.map((x) => x.pss_mb)) : null,
+              processes: Math.max(...r.extra.map((x) => x.processes)),
+            };
+            if (!memoryM1 || m.rss_mb_max > memoryM1.rss_mb_max) memoryM1 = m;
+          }
+          delete r.extra;
+          runs.push(r);
+        }
+        const ok = runs.filter((r) => !r.error);
+        // Une mesure avec plus de 0,1 % d'erreurs est invalide ; une répétition invalide invalide le point.
+        const valid = ok.length === o.reps && ok.every((r) => r.error_rate_pct <= 0.1);
+        if (!valid) invalid.push(`${sc}@${vus}`);
+        scenarios[sc][vus] = {
+          valid,
+          latency_median_ms: round(median(ok.map((r) => r.latency_ms.med))),
+          latency_p99_ms: round(median(ok.map((r) => r.latency_ms.p99))),
+          throughput_rps: round(median(ok.map((r) => r.throughput_rps)), 1),
+          error_rate_pct: round(median(ok.map((r) => r.error_rate_pct)), 4),
+          error_rate_pct_max: ok.length ? round(Math.max(...ok.map((r) => r.error_rate_pct)), 4) : null,
+          repetitions: runs.map((r) => (r.error ? { error: r.error } : { latency_median_ms: round(r.latency_ms.med), latency_p99_ms: round(r.latency_ms.p99), throughput_rps: round(r.throughput_rps, 1), error_rate_pct: round(r.error_rate_pct, 4), requests: r.requests })),
+        };
+      }
+    }
+
+    // 5. Poids des pages P1 et P2.
+    let pageWeight = null;
+    const w = spawnSync(process.execPath, [path.join(HERE, 'page-weight.mjs'), '--sample', sample, '--base-url', o.baseUrl], { cwd: ACCEPTANCE, encoding: 'utf8', stdio: ['ignore', 'pipe', 2] });
+    if (w.status === 0) pageWeight = JSON.parse(w.stdout);
+    else notes.push('poids des pages non mesuré (page-weight.mjs a échoué)');
+
+    // 6. Taille sur disque.
+    let diskMb = null;
+    if (o.dataPaths.length) diskMb = round(releves.diskBytes(o.dataPaths) / 1048576, 1);
+    else notes.push('pas de --data-path : taille sur disque non mesurée');
+
+    const result = {
+      livraison: o.livraison,
+      date,
+      base_url: o.baseUrl,
+      tool: { name: 'k6', version: k6.version },
+      machine: releves.machine(),
+      conditions: {
+        dataset: o.data, warmup_s: o.warmup, duration_s: o.duration, repetitions: o.reps, levels: o.levels,
+        sessions: nSessions, aggregation: 'médiane des répétitions', error_threshold_pct: 0.1,
+      },
+      valid: invalid.length === 0,
+      invalid,
+      scenarios,
+      throughput_rps_at_top_level: Object.fromEntries(o.scenarios.map((sc) => [sc, scenarios[sc][top].throughput_rps])),
+      top_level: top,
+      memory: { idle: memoryIdle, under_m1: memoryM1 },
+      processes: memoryIdle ? memoryIdle.processes : null,
+      cold_start_ms: coldStartMs,
+      import_s: importS,
+      disk_mb: diskMb,
+      page_weight: pageWeight,
+      notes,
+    };
+    fs.mkdirSync(path.dirname(out), { recursive: true });
+    fs.writeFileSync(out, JSON.stringify(result, null, 2) + '\n');
+    log(`résultats : ${out}${invalid.length ? ` (mesures invalides : ${invalid.join(', ')})` : ''}`);
+    process.stdout.write(`${out}\n`);
+    cleanup();
+    process.exit(invalid.length ? 1 : 0);
+  } catch (e) {
+    cleanup();
+    fail(`run-all : ${e.message}`, 1);
+  }
+}
+
+main();

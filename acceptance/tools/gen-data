@@ -1,0 +1,352 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Générateur déterministe du jeu de données (annexe C du cahier des charges).
+ *
+ *   tools/gen-data --seed 42 --out <dossier> [--small] [--date AAAA-MM-JJ]
+ *
+ * Mêmes graine, date et taille : fichiers identiques octet pour octet.
+ * Aucune dépendance, aucun Math.random, aucune horloge implicite : la seule
+ * lecture de l'horloge est la valeur par défaut de --date (date du jour UTC).
+ */
+const fs = require('fs');
+const path = require('path');
+
+function usage(code) {
+  process.stderr.write(
+    'Usage : gen-data --out <dossier> [--seed 42] [--small] [--date AAAA-MM-JJ]\n' +
+      '  --seed   graine entière (défaut 42)\n' +
+      '  --out    dossier de sortie (créé au besoin)\n' +
+      '  --small  jeu cent fois plus petit\n' +
+      '  --date   date de génération, UTC (défaut : aujourd\'hui UTC)\n',
+  );
+  process.exit(code);
+}
+
+function parseArgs(argv) {
+  const a = { seed: 42, out: null, small: false, date: null };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const val = () => {
+      if (i + 1 >= argv.length) usage(2);
+      return argv[++i];
+    };
+    if (k === '--seed') a.seed = Number(val());
+    else if (k === '--out') a.out = val();
+    else if (k === '--small') a.small = true;
+    else if (k === '--date') a.date = val();
+    else if (k === '-h' || k === '--help') usage(0);
+    else {
+      process.stderr.write(`Option inconnue : ${k}\n`);
+      usage(2);
+    }
+  }
+  if (!a.out) usage(2);
+  if (!Number.isInteger(a.seed)) {
+    process.stderr.write('--seed doit être un entier\n');
+    process.exit(2);
+  }
+  if (a.date === null) a.date = new Date().toISOString().slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(a.date);
+  const ms = m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  if (!m || Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== a.date) {
+    process.stderr.write('--date doit être une date valide AAAA-MM-JJ\n');
+    process.exit(2);
+  }
+  a.baseMs = ms;
+  return a;
+}
+
+/* ---------- PRNG à graine : un flux indépendant par table ---------- */
+
+function hashLabel(str) {
+  // xmur3
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function makeRng(seed, label) {
+  // mulberry32
+  let s = (hashLabel(`${seed}:${label}`) ^ (seed >>> 0)) >>> 0;
+  const next = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    next,
+    int: (n) => Math.floor(next() * n), // entier dans [0, n[
+  };
+}
+
+function shuffle(arr, rng) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    const t = arr[i];
+    arr[i] = arr[j];
+    arr[j] = t;
+  }
+  return arr;
+}
+
+/* ---------- Écriture en flux ---------- */
+
+class Csv {
+  constructor(file, header) {
+    this.fd = fs.openSync(file, 'w');
+    this.parts = [header, '\n'];
+    this.pending = 0;
+    this.rows = 0;
+  }
+  row(line) {
+    this.parts.push(line, '\n');
+    this.rows++;
+    if (++this.pending >= 8192) this.flush();
+  }
+  flush() {
+    if (this.parts.length) fs.writeSync(this.fd, this.parts.join(''));
+    this.parts = [];
+    this.pending = 0;
+  }
+  close() {
+    this.flush();
+    fs.closeSync(this.fd);
+  }
+}
+
+/* ---------- Vocabulaire (ni virgule, ni guillemet, ni apostrophe, ni saut de ligne) ---------- */
+
+const LIST_THEMES = [
+  'Courses', 'Travail', 'Maison', 'Vacances', 'Santé', 'Lecture', 'Jardin', 'Projets', 'Administratif',
+  'Famille', 'Sport', 'Budget', 'Bricolage', 'Cuisine', 'École', 'Voyage', 'Idées', 'Rendez-vous',
+  'Déménagement', 'Association',
+];
+const VERBS = [
+  'Acheter', 'Préparer', 'Appeler', 'Envoyer', 'Vérifier', 'Réserver', 'Ranger', 'Relire', 'Payer',
+  'Planifier', 'Nettoyer', 'Réparer', 'Commander', 'Rédiger', 'Classer', 'Mettre à jour', 'Confirmer',
+  'Imprimer', 'Renouveler', 'Trier',
+];
+const OBJECTS = [
+  'le pain', 'le dossier', 'la facture', 'les billets', 'le rapport', 'la réunion', 'le courrier',
+  'les photos', 'la commande', 'le contrat', 'les clés', 'le garage', 'la déclaration', 'le devis',
+  'les vaccins', 'la pharmacie', 'le planning', 'les sauvegardes', 'le passeport', 'la chaudière',
+  'les plantes', 'le vélo', 'la lettre', 'les notes', 'le budget',
+];
+const TAG_NAMES = [
+  'urgent', 'maison', 'bureau', 'perso', 'famille', 'santé', 'finances', 'courses', 'idées', 'voyage',
+  'à relire', 'en attente', 'téléphone', 'courriel', 'week-end', 'important', 'rapide', 'long', 'sport',
+  'école', 'jardin', 'voiture', 'banque', 'cadeau', 'projet', 'réunion', 'documents', 'travaux', 'été',
+  'hiver',
+];
+const PRIORITIES = ['low', 'normal', 'normal', 'normal', 'high']; // 20 % / 60 % / 20 %
+
+const pad = (n, w) => String(n).padStart(w, '0');
+const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + 'Z';
+
+/* ---------- Répartitions exactes ---------- */
+
+// Nombre de tâches par liste : de 0 à 2 000, total exact, quelques listes forcées aux bornes.
+function taskCounts(nLists, total, rng) {
+  const MAX = 2000;
+  const counts = new Int32Array(nLists);
+  const order = shuffle(Array.from({ length: nLists }, (_, i) => i), rng);
+  const nMax = Math.max(1, Math.round(nLists / 2000));
+  const nZero = Math.max(1, Math.round(nLists / 100));
+  for (let i = 0; i < nMax; i++) counts[order[i]] = MAX;
+  const free = order.slice(nMax + nZero);
+  const remaining = total - nMax * MAX;
+  const mean = remaining / free.length;
+  let sum = 0;
+  for (const idx of free) {
+    const c = Math.min(MAX, Math.floor(-Math.log(1 - rng.next()) * mean));
+    counts[idx] = c;
+    sum += c;
+  }
+  let diff = remaining - sum;
+  while (diff !== 0) {
+    const idx = free[rng.int(free.length)];
+    if (diff > 0 && counts[idx] < MAX) {
+      counts[idx]++;
+      diff--;
+    } else if (diff < 0 && counts[idx] > 0) {
+      counts[idx]--;
+      diff++;
+    }
+  }
+  return counts;
+}
+
+// Tableau de drapeaux avec exactement `ones` valeurs à 1, mélangé.
+function exactFlags(n, ones, rng) {
+  const f = new Uint8Array(n);
+  f.fill(1, 0, ones);
+  return shuffle(f, rng);
+}
+
+// Nombre d'étiquettes par tâche : 0 à 5, total exact.
+function linkCounts(nTasks, total, rng) {
+  const cum = [0.3, 0.55, 0.77, 0.9, 0.97, 1]; // moyenne proche de 1,5
+  const k = new Uint8Array(nTasks);
+  let sum = 0;
+  for (let i = 0; i < nTasks; i++) {
+    const u = rng.next();
+    let v = 0;
+    while (u >= cum[v]) v++;
+    k[i] = v;
+    sum += v;
+  }
+  let diff = total - sum;
+  while (diff !== 0) {
+    const i = rng.int(nTasks);
+    if (diff > 0 && k[i] < 5) {
+      k[i]++;
+      diff--;
+    } else if (diff < 0 && k[i] > 0) {
+      k[i]--;
+      diff++;
+    }
+  }
+  return k;
+}
+
+/* ---------- Génération ---------- */
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const t0 = process.hrtime.bigint();
+  const div = args.small ? 100 : 1;
+  const N_USERS = 1000 / div;
+  const LISTS_PER_USER = 10;
+  const N_LISTS = N_USERS * LISTS_PER_USER;
+  const N_TASKS = 1000000 / div;
+  const TAGS_PER_LIST = 5;
+  const N_LINKS = 1500000 / div;
+  const DAY = 86400000;
+  const base = args.baseMs;
+
+  fs.mkdirSync(args.out, { recursive: true });
+  const file = (name) => path.join(args.out, name);
+
+  // Utilisateurs
+  const users = new Csv(file('auth_user.csv'), 'id,email,password');
+  for (let u = 1; u <= N_USERS; u++) users.row(`${u},user${pad(u, 4)}@example.test,motdepasse-${u}`);
+  users.close();
+
+  // Listes et membres
+  const rl = makeRng(args.seed, 'lists');
+  const rm = makeRng(args.seed, 'members');
+  const lists = new Csv(file('lists.csv'), 'id,name,created_at');
+  const members = new Csv(file('members.csv'), 'id,list_id,user_id,role');
+  const listCreated = new Float64Array(N_LISTS + 1);
+  let memberId = 0;
+  for (let l = 1; l <= N_LISTS; l++) {
+    const owner = Math.floor((l - 1) / LISTS_PER_USER) + 1;
+    // Créée entre un an et un jour avant la date de génération.
+    const created = base - DAY - rl.int(364 * 86400) * 1000;
+    listCreated[l] = created;
+    lists.row(`${l},${LIST_THEMES[rl.int(LIST_THEMES.length)]} ${pad(l, 5)},${iso(created)}`);
+    let reader = 1 + rm.int(N_USERS - 1);
+    if (reader >= owner) reader++;
+    let writer = 1 + rm.int(N_USERS - 2);
+    const lo = Math.min(owner, reader);
+    const hi = Math.max(owner, reader);
+    if (writer >= lo) writer++;
+    if (writer >= hi) writer++;
+    members.row(`${++memberId},${l},${owner},owner`);
+    members.row(`${++memberId},${l},${reader},read`);
+    members.row(`${++memberId},${l},${writer},write`);
+  }
+  lists.close();
+  members.close();
+
+  // Étiquettes : 5 par liste, noms distincts dans la liste ; identifiants contigus par liste.
+  const rt = makeRng(args.seed, 'tags');
+  const tags = new Csv(file('tags.csv'), 'id,list_id,name');
+  const pool = TAG_NAMES.map((_, i) => i);
+  let tagId = 0;
+  for (let l = 1; l <= N_LISTS; l++) {
+    for (let i = 0; i < TAGS_PER_LIST; i++) {
+      const j = i + rt.int(pool.length - i);
+      const t = pool[i];
+      pool[i] = pool[j];
+      pool[j] = t;
+      tags.row(`${++tagId},${l},${TAG_NAMES[pool[i]]}`);
+    }
+  }
+  tags.close();
+
+  // Tâches et liens
+  const rc = makeRng(args.seed, 'task-counts');
+  const counts = taskCounts(N_LISTS, N_TASKS, rc);
+  const taskList = new Int32Array(N_TASKS);
+  for (let l = 1, p = 0; l <= N_LISTS; l++) {
+    taskList.fill(l, p, p + counts[l - 1]);
+    p += counts[l - 1];
+  }
+  shuffle(taskList, makeRng(args.seed, 'task-order'));
+  const done = exactFlags(N_TASKS, Math.round(N_TASKS * 0.4), makeRng(args.seed, 'done'));
+  const hasDue = exactFlags(N_TASKS, Math.round(N_TASKS * 0.7), makeRng(args.seed, 'has-due'));
+  const nLinks = linkCounts(N_TASKS, N_LINKS, makeRng(args.seed, 'link-counts'));
+
+  // Échéances : 365 jours centrés sur la date de génération.
+  const dueDays = [];
+  for (let d = -182; d <= 182; d++) dueDays.push(new Date(base + d * DAY).toISOString().slice(0, 10));
+
+  const rk = makeRng(args.seed, 'tasks');
+  const rx = makeRng(args.seed, 'links');
+  const tasks = new Csv(file('tasks.csv'), 'id,list_id,title,done,due,priority,created_at');
+  const links = new Csv(file('task_tags.csv'), 'id,task_id,tag_id');
+  const five = [0, 1, 2, 3, 4];
+  let linkId = 0;
+  for (let i = 0; i < N_TASKS; i++) {
+    const id = i + 1;
+    const l = taskList[i];
+    const title = `${VERBS[rk.int(VERBS.length)]} ${OBJECTS[rk.int(OBJECTS.length)]} ${id}`;
+    const due = hasDue[i] ? dueDays[rk.int(dueDays.length)] : '';
+    const priority = PRIORITIES[rk.int(PRIORITIES.length)];
+    // Créée entre la création de sa liste et la date de génération.
+    const span = Math.floor((base - listCreated[l]) / 1000);
+    const created = listCreated[l] + rk.int(span) * 1000;
+    tasks.row(`${id},${l},${title},${done[i] ? 'true' : 'false'},${due},${priority},${iso(created)}`);
+    const k = nLinks[i];
+    const firstTag = (l - 1) * TAGS_PER_LIST + 1;
+    for (let j = 0; j < k; j++) {
+      const p = j + rx.int(5 - j);
+      const t = five[j];
+      five[j] = five[p];
+      five[p] = t;
+      links.row(`${++linkId},${id},${firstTag + five[j]}`);
+    }
+  }
+  tasks.close();
+  links.close();
+
+  const seconds = Number(process.hrtime.bigint() - t0) / 1e9;
+  process.stdout.write(
+    JSON.stringify({
+      out: path.resolve(args.out),
+      seed: args.seed,
+      date: args.date,
+      small: args.small,
+      rows: {
+        'auth_user.csv': users.rows,
+        'lists.csv': lists.rows,
+        'members.csv': members.rows,
+        'tasks.csv': tasks.rows,
+        'tags.csv': tags.rows,
+        'task_tags.csv': links.rows,
+      },
+      seconds: Math.round(seconds * 1000) / 1000,
+    }) + '\n',
+  );
+}
+
+main();

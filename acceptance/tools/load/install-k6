@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Télécharge le binaire officiel de k6 (releases GitHub de grafana/k6) dans tools/bin/.
+# Version épinglée ; l'empreinte SHA-256 de l'archive est vérifiée.
+set -euo pipefail
+K6_VERSION="v2.4.0"
+case "$(uname -s)-$(uname -m)" in
+  Linux-x86_64)  arch="linux-amd64"; sum="5a5ecf23529ccf93135bc7e5b0c1cd5126ecf5f2672e22eed1556a0ab74abb87" ;;
+  Linux-aarch64) arch="linux-arm64"; sum="7bb415f59d81ad649a86f6da6b3e1bd2e4e64e84909deef13e9bca70608abccb" ;;
+  *) echo "Plateforme non prévue : $(uname -s)-$(uname -m)" >&2; exit 2 ;;
+esac
+bin="$(cd "$(dirname "$0")/.." && pwd)/bin"
+mkdir -p "$bin"
+if [ -x "$bin/k6" ] && "$bin/k6" version 2>/dev/null | grep -q "k6 ${K6_VERSION} "; then
+  "$bin/k6" version
+  exit 0
+fi
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+name="k6-${K6_VERSION}-${arch}"
+curl -fsSL -o "$tmp/$name.tar.gz" "https://github.com/grafana/k6/releases/download/${K6_VERSION}/${name}.tar.gz"
+echo "${sum}  $tmp/$name.tar.gz" | sha256sum -c - >/dev/null
+tar -xzf "$tmp/$name.tar.gz" -C "$tmp"
+install -m 0755 "$tmp/$name/k6" "$bin/k6"
+"$bin/k6" version

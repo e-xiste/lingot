@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Relevés hors charge : machine, mémoire et nombre de processus, taille sur disque,
+ * démarrage à froid, durée d'import. Utilisable seul ou depuis run-all.
+ *
+ *   tools/load/releves machine
+ *   tools/load/releves memory [--pid <pid>]... [--pattern <regex>]...
+ *   tools/load/releves disk <chemin>...
+ *   tools/load/releves import --delivery <dossier> --data <dossier>
+ *   tools/load/releves cold-start --delivery <dossier> [--base-url URL]   (arrête l'application ensuite)
+ */
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFileSync, spawn, spawnSync } = require('child_process');
+
+function machine() {
+  const cpus = os.cpus();
+  let distro = null;
+  try {
+    distro = /^PRETTY_NAME="?([^"\n]*)"?/m.exec(fs.readFileSync('/etc/os-release', 'utf8'))?.[1] ?? null;
+  } catch {}
+  return {
+    hostname: os.hostname(),
+    cpu: cpus[0]?.model ?? null,
+    logical_cores: cpus.length,
+    memory_mb: Math.round(os.totalmem() / 1048576),
+    kernel: os.release(),
+    os: distro,
+    node: process.version,
+  };
+}
+
+/** Table pid -> { ppid, cmdline } de tous les processus visibles. */
+function processTable() {
+  const table = new Map();
+  for (const name of fs.readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = fs.readFileSync(`/proc/${name}/stat`, 'utf8');
+      const ppid = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+      const cmdline = fs.readFileSync(`/proc/${name}/cmdline`, 'utf8').replace(/\0/g, ' ').trim();
+      table.set(Number(name), { ppid, cmdline });
+    } catch {}
+  }
+  return table;
+}
+
+/** Processus de l'application : les pid donnés et leurs descendants, plus ceux dont la ligne de commande suit un motif. */
+function resolvePids({ pids = [], patterns = [] }) {
+  const table = processTable();
+  const ancestors = new Set();
+  for (let p = process.pid; p && table.has(p); p = table.get(p).ppid) ancestors.add(p);
+  const found = new Set();
+  const addTree = (pid) => {
+    if (found.has(pid) || !table.has(pid)) return;
+    found.add(pid);
+    for (const [child, info] of table) if (info.ppid === pid) addTree(child);
+  };
+  for (const pid of pids) addTree(Number(pid));
+  for (const pattern of patterns) {
+    const re = new RegExp(pattern);
+    for (const [pid, info] of table) if (!ancestors.has(pid) && info.cmdline !== '' && re.test(info.cmdline)) addTree(pid);
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/** Mémoire résidente (somme des VmRSS) et proportionnelle (Pss, si lisible) des processus. */
+function memory(selector) {
+  const pids = resolvePids(selector);
+  let rssKb = 0;
+  let pssKb = 0;
+  let pssOk = pids.length > 0;
+  let alive = 0;
+  for (const pid of pids) {
+    try {
+      const status = fs.readFileSync(`/proc/${pid}/status`, 'utf8');
+      const rss = /^VmRSS:\s+(\d+) kB/m.exec(status);
+      if (!rss) continue; // fil du noyau ou processus terminé
+      rssKb += Number(rss[1]);
+      alive++;
+    } catch {
+      continue;
+    }
+    try {
+      pssKb += Number(/^Pss:\s+(\d+) kB/m.exec(fs.readFileSync(`/proc/${pid}/smaps_rollup`, 'utf8'))[1]);
+    } catch {
+      pssOk = false;
+    }
+  }
+  const mb = (kb) => Math.round((kb / 1024) * 10) / 10;
+  return { processes: alive, rss_mb: mb(rssKb), pss_mb: pssOk ? mb(pssKb) : null };
+}
+
+function diskBytes(paths) {
+  let total = 0;
+  for (const p of paths) total += Number(execFileSync('du', ['-sb', p], { encoding: 'utf8' }).split('\t')[0]);
+  return total;
+}
+
+/** Lance `./run.sh import <data>` dans la livraison ; rend la durée en secondes. */
+function importData(delivery, data) {
+  const t0 = process.hrtime.bigint();
+  const r = spawnSync('./run.sh', ['import', path.resolve(data)], { cwd: delivery, stdio: ['ignore', 2, 2] });
+  const seconds = Number(process.hrtime.bigint() - t0) / 1e9;
+  if (r.error) throw new Error(`./run.sh import : ${r.error.message}`);
+  if (r.status !== 0) throw new Error(`./run.sh import a échoué (code ${r.status})`);
+  return Math.round(seconds * 1000) / 1000;
+}
+
+async function responds(baseUrl, timeoutMs) {
+  try {
+    const res = await fetch(`${baseUrl}/login`, { redirect: 'manual', signal: AbortSignal.timeout(timeoutMs) });
+    return res.status;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Lance `./run.sh start` et mesure le délai jusqu'à la première réponse 200 (GET /login, page publique).
+ * Rend { ms, child, stop } : l'application reste en marche ; stop() tue son groupe de processus.
+ */
+async function coldStart(delivery, baseUrl, timeoutMs = 120000) {
+  if ((await responds(baseUrl, 1000)) !== 0) throw new Error(`une application répond déjà sur ${baseUrl} : démarrage à froid impossible`);
+  const t0 = process.hrtime.bigint();
+  const child = spawn('./run.sh', ['start'], { cwd: delivery, detached: true, stdio: ['ignore', 'ignore', 'inherit'] });
+  let exited = null;
+  child.on('exit', (code) => (exited = code ?? -1));
+  child.on('error', (e) => (exited = e.message));
+  const stop = () => {
+    try {
+      process.kill(-child.pid, 'SIGTERM');
+    } catch {}
+  };
+  for (;;) {
+    if ((await responds(baseUrl, 500)) === 200) break;
+    const elapsed = Number(process.hrtime.bigint() - t0) / 1e6;
+    if (exited !== null) throw new Error(`./run.sh start s'est arrêté (${exited}) avant de répondre`);
+    if (elapsed > timeoutMs) {
+      stop();
+      throw new Error(`aucune réponse 200 sur ${baseUrl}/login après ${timeoutMs} ms`);
+    }
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  return { ms: Math.round(Number(process.hrtime.bigint() - t0) / 1e6), child, stop };
+}
+
+module.exports = { machine, resolvePids, memory, diskBytes, importData, coldStart, responds };
+
+if (require.main === module) {
+  const [cmd, ...rest] = process.argv.slice(2);
+  const many = (flag) => rest.flatMap((v, i) => (rest[i - 1] === flag ? [v] : []));
+  const one = (flag, dflt) => many(flag)[0] ?? dflt;
+  const print = (o) => process.stdout.write(JSON.stringify(o, null, 2) + '\n');
+  (async () => {
+    if (cmd === 'machine') print(machine());
+    else if (cmd === 'memory') print(memory({ pids: many('--pid'), patterns: many('--pattern') }));
+    else if (cmd === 'disk' && rest.length) print({ disk_mb: Math.round((diskBytes(rest) / 1048576) * 10) / 10 });
+    else if (cmd === 'import' && one('--delivery') && one('--data')) print({ import_s: importData(one('--delivery'), one('--data')) });
+    else if (cmd === 'cold-start' && one('--delivery')) {
+      const r = await coldStart(one('--delivery'), (one('--base-url', process.env.BASE_URL || 'http://localhost:8080')).replace(/\/+$/, ''));
+      print({ cold_start_ms: r.ms });
+      r.stop();
+    } else {
+      process.stderr.write('Usage : releves machine | memory [--pid N]... [--pattern RE]... | disk <chemin>... | import --delivery D --data D | cold-start --delivery D [--base-url URL]\n');
+      process.exit(2);
+    }
+  })().catch((e) => {
+    process.stderr.write(`${e.message}\n`);
+    process.exit(1);
+  });
+}
