@@ -1,0 +1,146 @@
+# Lingot v0
+
+Lingot compile une source déclarative en une application web complète (base, serveur, pages HTML, API JSON). Tout ce qui n'est pas décrit ici est refusé par `lingot check` avec un code d'erreur et un champ `fix`. Lis `lingot://exemples/notes` : c'est une application entière.
+
+## Projet
+
+```
+app/lingot.toml        configuration
+app/*.lingot           déclarations, ordre et découpage libres
+app/templates/*.html   gabarits
+```
+
+```toml
+name = "notes"
+[server]
+port = 8080
+[auth]
+login_page = "/login"      # une page déclarée ; un anonyme y est renvoyé
+password_min_length = 8
+[data]
+path = "data/notes.redb"   # relatif au répertoire courant
+```
+
+## Lexique et types
+
+Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Utilisateur courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
+
+Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (RFC 3339), et les énumérations. Pas de flottants. Tout est `null` possible sauf `not null`.
+
+## Déclarations
+
+```sql
+enum role ('owner', 'editor', 'reader');
+
+table notes (
+  id          id primary key,           -- toujours la première colonne, attribuée par Lingot
+  notebook_id id not null references notebooks(id) on delete cascade,  -- ou restrict
+  title       text not null,
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now(),   -- ou today(), session.user_id, un littéral
+  unique (notebook_id, title)
+);
+```
+
+Aucun index à déclarer : ils sont déduits. Table intégrée en lecture seule : `auth_user (id, email, created_at)`, adresses en minuscules.
+
+```sql
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+```
+
+Un prédicat est une condition nommée, appelée par `can_read(:notebook_id)` ou `can_read(n.notebook_id)`. Pas de récursion.
+
+```sql
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select n.id, n.title, lower(n.title) as sort_key
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.created_at desc, n.id
+  page 20;
+
+view note_detail(note_id id) returns one as
+  select n.id, n.title from notes n where n.id = :note_id;
+```
+
+- Forme : `view nom(param type [= défaut], ...) [returns one] as <select> [page n];`
+- Toute vue porte `returns one` (un objet, 404 si aucune ligne), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000).
+- Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
+- `from` : une table avec alias, puis `join` / `left join` sur des égalités de colonnes.
+- `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.
+- Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
+- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes.
+- Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`. Pas d'arithmétique.
+- `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
+- Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
+
+Performance, vérifiée à la compilation : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité n'est admise que sur la colonne qui suit. Jamais de parcours complet. Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe demande `limit`.
+
+```sql
+action create_note(notebook_id id, title text, remind_on date = null) as
+begin
+  check length(:title) between 1 and 120 else 'title_length';
+  let note_id = insert into notes (notebook_id, title, remind_on)
+                values (:notebook_id, :title, :remind_on) returning id;
+  return :note_id as id;
+end;
+```
+
+Une action est une transaction : tout ou rien. Instructions : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. Une action ne lit pas de valeur autrement que par `check exists`, `insert ... select` ou `let`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`.
+
+Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois.
+
+```sql
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+```
+
+`policy <vue ou action>: public | authenticated | <condition>;` **Chaque vue et chaque action a exactement une règle**, sinon rien ne compile. Une condition lit les paramètres, `session.user_id`, des prédicats, `exists (...)` ; elle doit dépendre de `session.user_id`. Dans une action, chaque `update` et `delete` porte sur une ligne désignée par `session.user_id`, par un paramètre que la règle lit, ou par un `let`.
+
+```sql
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load notes    = notebook_notes(notebook_id => :notebook_id, pinned => :pinned, cursor => :cursor)
+  render "notebook.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+```
+
+- `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400.
+- `load nom = vue(param => valeur, ...)` : arguments nommés ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`.
+- L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404. Une page sans `load` est publique, sauf `authenticated`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Chemins réservés : `/_action/`, `/_lingot/`, `/api/`.
+
+```sql
+expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
+expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
+```
+
+API JSON sous `/api/`, authentifiée par `Authorization: Bearer <jeton>`. Paramètres : chemin, puis chaîne de requête (`get`, plus `cursor`) ou corps JSON (`post`). Réponses : `{"rows": [...], "next_cursor": ...}`, un objet pour `returns one`, l'objet de `return` pour une action. Erreurs `{"error": {"code": "..."}}` : 400, 401, 403, 404.
+
+## Gabarits
+
+HTML avec quatre constructions : `{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
+
+- Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée), `request.result.<nom>` (résultat de la dernière action réussie, lu une fois).
+- Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
+- Conditions : un chemin (faux si `null`, `false`, vide), `==`, `!=`, `and`, `or`, `not`, littéraux. Pas de `{{else if}}`.
+- Interdits : `<script>`, attributs `on*`, interpolation dans `<style>`, `style=`, un commentaire, `<meta>`. Aucun JavaScript.
+- Un attribut d'URL (`href`, `src`...) commence par un littéral `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières, jamais l'intérieur d'une balise.
+
+```html
+<form lingot-action="create_note" lingot-then="/notebooks/{{notebook.id}}">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input name="title">
+  <button>Ajouter</button>
+</form>
+```
+
+Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défaut a un champ. Lingot ajoute la méthode, la cible et le jeton CSRF. Case à cocher absente : `false`. Succès : redirection vers `lingot-then` (défaut : la page courante). Échec : retour à la page, `request.error` porte le code.
+
+## Outils
+
+`lingot_check` après chaque modification : corrige d'après `fix`, puis lis `lingot://erreurs/<code>` si besoin. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles et les tables touchées, `lingot_dev` sert l'application et la recharge à chaque changement.

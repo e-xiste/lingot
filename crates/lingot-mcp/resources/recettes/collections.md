@@ -1,0 +1,35 @@
+# Recette : lignes imbriquées
+
+`array(select ...)` rend, pour chaque ligne, une liste d'objets. La sous-requête est liée à la ligne par une égalité, porte son `order by` et un `limit` ≤ 100.
+
+```sql
+view notebook_notes(notebook_id id) as
+  select n.id, n.title,
+         array(select k.id, k.word
+               from note_keywords nk
+               join keywords k on k.id = nk.keyword_id
+               where nk.note_id = n.id
+               order by k.word, k.id
+               limit 20) as keywords
+  from notes n
+  where n.notebook_id = :notebook_id
+  order by n.id
+  page 20;
+```
+
+Dans le gabarit, la liste se parcourt directement (sans `.rows`) :
+
+```html
+{{#each notes.rows as n}}
+<p>{{n.title}} {{#each n.keywords as k}}<span>{{k.word}}</span>{{/each}}</p>
+{{/each}}
+```
+
+En JSON : `{"id": 1, "title": "...", "keywords": [{"id": 3, "word": "idée"}]}`.
+
+`array` n'existe que dans la projection d'une vue. Pour filtrer sur les lignes liées, utilise `exists` dans le `where` :
+
+```sql
+and (:keyword_id is null or exists (select 1 from note_keywords x
+                                    where x.note_id = n.id and x.keyword_id = :keyword_id))
+```

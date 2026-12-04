@@ -42,7 +42,7 @@ async fn start(name: &str) -> u16 {
     let _ = std::fs::remove_dir_all(&dir);
     let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
     lingot_web::sync_schema(&store, &program, false).unwrap();
-    let app = App::new(store, program, None).unwrap();
+    let app = App::new(store, program, None, false).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     tokio::spawn(lingot_web::serve_on(app, listener));
@@ -188,6 +188,27 @@ async fn pages_forms_and_escaping() {
             .body
             .contains("dashboard-row")
     );
+    // Chaque refus dit pourquoi : en-tête, attribut et phrase.
+    let refused = send(port, "POST", "/_action/create_list", &[FORM, cookie], name).await;
+    assert_eq!(refused.header("x-lingot-error"), Some("csrf"));
+    assert!(refused.body.contains("data-lingot-reason=\"csrf\"") && refused.body.contains("hidden `_csrf` field"));
+    let foreign = send(port, "GET", "/lists/999", &[cookie], "").await;
+    assert_eq!(
+        (foreign.status, foreign.header("x-lingot-error")),
+        (403, Some("policy"))
+    );
+    let malformed = send(port, "GET", "/lists/abc", &[cookie], "").await;
+    assert!(
+        malformed
+            .body
+            .contains("parameter `list_id`: expected id (unsigned integer), required"),
+        "{}",
+        malformed.body
+    );
+    // Un cookie étranger mal encodé ne fait pas perdre la session.
+    let noisy = format!("{session}; other=\u{e9}");
+    assert_eq!(send(port, "GET", "/", &[("cookie", &noisy)], "").await.status, 200);
+    assert_eq!(send(port, "HEAD", "/_lingot/health", &[], "").await.status, 200);
 
     // Avec le jeton : créé, et le nom sort échappé.
     let ok = send(
@@ -218,6 +239,7 @@ async fn pages_forms_and_escaping() {
     )
     .await;
     assert_eq!((bad.status, bad.header("location")), (303, Some("/")));
+    assert_eq!(bad.header("x-lingot-error"), Some("name_length"));
     let flash = format!("{session}; lingot_flash={}", bad.cookie("lingot_flash").unwrap());
     let shown = send(port, "GET", "/", &[("cookie", &flash)], "").await;
     assert!(
@@ -371,29 +393,62 @@ async fn json_api() {
         r#"{"rows":[],"next_cursor":null}"#
     );
 
+    // Une erreur dit quel paramètre et ce qui était attendu.
     for (body, why) in [
-        (r#"{"title":""}"#, "title_length"),
-        (r#"{"title":"x","priority":"urgent"}"#, "invalid_param"),
-        (r#"{"title":"x","due":"31/12/2026"}"#, "invalid_param"),
-        (r#"{"title":5}"#, "invalid_param"),
-        (r#"{"title":"x","list_id":2}"#, "invalid_param"),
-        (r#"{"title":"x","nope":1}"#, "invalid_param"),
-        (r#"{}"#, "invalid_param"),
-        (r#"[1]"#, "invalid_param"),
-        ("{", "invalid_param"),
+        (r#"{"title":""}"#, r#"{"code":"title_length"}"#),
+        (
+            r#"{"title":"x","priority":"urgent"}"#,
+            r#"{"code":"invalid_param","param":"priority","expected":"JSON string: one of: low, normal, high"}"#,
+        ),
+        (
+            r#"{"title":"x","due":"31/12/2026"}"#,
+            r#"{"code":"invalid_param","param":"due","expected":"JSON string: date (YYYY-MM-DD)"}"#,
+        ),
+        (
+            r#"{"title":5}"#,
+            r#"{"code":"invalid_param","param":"title","expected":"JSON string: text, required"}"#,
+        ),
+        (
+            r#"{"title":"x","list_id":2}"#,
+            r#"{"code":"invalid_param","param":"list_id","expected":"a declared parameter, given once"}"#,
+        ),
+        (
+            r#"{"title":"x","nope":1}"#,
+            r#"{"code":"invalid_param","param":"nope","expected":"a declared parameter, given once"}"#,
+        ),
+        (
+            r#"{}"#,
+            r#"{"code":"invalid_param","param":"title","expected":"JSON string: text, required"}"#,
+        ),
+        (r#"[1]"#, r#"{"code":"invalid_json"}"#),
+        ("{", r#"{"code":"invalid_json"}"#),
     ] {
         let r = send(port, "POST", "/api/lists/1/tasks", &[auth, json], body).await;
-        assert_eq!(
-            (r.status, r.body),
-            (400, format!(r#"{{"error":{{"code":"{why}"}}}}"#)),
-            "{body}"
-        );
+        assert_eq!((r.status, r.body), (400, format!(r#"{{"error":{why}}}"#)), "{body}");
     }
+    let r = send(port, "POST", "/api/lists/1/tasks", &[auth], r#"{"title":"x"}"#).await;
     assert_eq!(
-        send(port, "POST", "/api/lists/1/tasks", &[auth], r#"{"title":"x"}"#)
+        (r.status, r.body.as_str()),
+        (415, r#"{"error":{"code":"unsupported_media_type"}}"#)
+    );
+    // Paramètre répété, schéma d'autorisation en minuscules, HEAD, méthode refusée.
+    let twice = send(port, "GET", "/api/lists/1/tasks?done=true&done=false", &[auth], "").await;
+    assert_eq!(twice.status, 400);
+    let lower = format!("bearer {token}");
+    assert_eq!(
+        send(port, "GET", "/api/lists", &[("authorization", &lower)], "")
             .await
             .status,
-        415
+        200
+    );
+    let head = send(port, "HEAD", "/api/lists", &[auth], "").await;
+    assert_eq!((head.status, head.body.as_str()), (200, ""));
+    let put = send(port, "PUT", "/api/lists", &[auth], "").await;
+    assert_eq!((put.status, put.header("allow")), (405, Some("GET, HEAD")));
+    assert_eq!(put.body, r#"{"error":{"code":"method_not_allowed"}}"#);
+    assert_eq!(
+        send(port, "GET", "/api", &[auth], "").await.body,
+        r#"{"error":{"code":"not_found"}}"#
     );
     assert_eq!(
         send(port, "GET", "/api/lists/1/tasks?nope=1", &[auth], "").await.status,

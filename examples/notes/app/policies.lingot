@@ -1,0 +1,48 @@
+-- Toutes les règles d'accès. Une vue ou une action sans règle ne compile pas.
+
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+predicate owns(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate can_read_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id);
+
+predicate can_edit_note(note_id id) as
+  exists (select 1 from notes n
+          join members m on m.notebook_id = n.notebook_id
+          where n.id = :note_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+policy home:              authenticated;
+policy my_notebooks:      authenticated;
+policy reminders:         authenticated;
+policy notebook_detail:   can_read(:notebook_id);
+policy notebook_notes:    can_read(:notebook_id);
+policy notebook_keywords: can_read(:notebook_id);
+policy notebook_members:  owns(:notebook_id);
+policy note_detail:       can_read_note(:note_id);
+
+policy create_notebook:   authenticated;
+policy rename_notebook:   owns(:notebook_id);
+policy delete_notebook:   owns(:notebook_id);
+policy invite_member:     owns(:notebook_id);
+policy remove_member:     exists (select 1 from members x
+                                  where x.id = :member_id and owns(x.notebook_id));
+policy create_note:       can_edit(:notebook_id);
+policy update_note:       can_edit_note(:note_id);
+policy set_pinned:        can_edit_note(:note_id);
+policy delete_note:       can_edit_note(:note_id);
+policy add_keyword:       can_edit_note(:note_id);
+policy remove_keyword:    can_edit_note(:note_id);

@@ -1,0 +1,24 @@
+# Recette : compteurs par groupe
+
+`left join` garde les groupes vides (compteur à 0) ; `count(col)` ne compte que les lignes jointes ; `filter (where ...)` donne plusieurs compteurs en un passage.
+
+```sql
+view home() as
+  select b.id, b.name,
+         count(n.id) as note_count,
+         count(n.id) filter (where n.pinned = true) as pinned_count,
+         count(n.id) filter (where n.remind_on >= today()) as reminder_count
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  left join notes n on n.notebook_id = b.id
+  where m.user_id = session.user_id
+  group by b.id, b.name
+  order by b.name, b.id
+  limit 500;
+```
+
+- Toute colonne projetée hors agrégat figure dans `group by`.
+- Un agrégat porte toujours `as nom`.
+- Une vue groupée se termine par `limit` (pas `page`).
+- Les conditions sur la table du `left join` vont dans `filter (...)` ou dans le `on`, pas dans le `where` (elles élimineraient les groupes vides).
+- Pas de `having` : filtre dans le gabarit, `{{#if b.note_count}}`.

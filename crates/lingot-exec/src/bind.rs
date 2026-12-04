@@ -6,12 +6,38 @@ use lingot_store::value::{parse_text, write_text};
 use lingot_syntax::diag::json_str;
 use lingot_syntax::json::Json;
 
-/// Paramètre manquant ou mal formé (`invalid_param`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BadParam;
+/// Paramètre manquant ou mal formé (`invalid_param`) : son nom et ce qui
+/// était attendu, pour que l'appelant corrige sans deviner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BadParam {
+    pub param: String,
+    pub expected: String,
+}
+
+/// Forme attendue d'un paramètre, en clair.
+pub fn expected(def: &ParamDef, enums: &[Vec<String>]) -> String {
+    let ty = match def.ty {
+        ColType::Id => "id (unsigned integer)".to_string(),
+        ColType::Int => "int".to_string(),
+        ColType::Bool => "bool (true or false)".to_string(),
+        ColType::Text => "text".to_string(),
+        ColType::Date => "date (YYYY-MM-DD)".to_string(),
+        ColType::Timestamp => "timestamp (RFC 3339)".to_string(),
+        ColType::Enum(e) => format!("one of: {}", enums[e as usize].join(", ")),
+    };
+    if def.required { format!("{ty}, required") } else { ty }
+}
+
+fn bad(def: &ParamDef, enums: &[Vec<String>]) -> BadParam {
+    BadParam {
+        param: def.name.clone(),
+        expected: expected(def, enums),
+    }
+}
 
 /// Valeur d'un paramètre à partir de son texte. `form` : une case à cocher
-/// absente vaut `false`. `Err` : valeur mal formée ou paramètre manquant.
+/// absente vaut `false`, cochée sans `value` elle envoie `on`. `Err` : valeur
+/// mal formée ou paramètre manquant.
 pub fn param_from_text(
     def: &ParamDef,
     raw: Option<&str>,
@@ -25,7 +51,7 @@ pub fn param_from_text(
             } else if form && def.ty == ColType::Bool {
                 Ok(Value::Bool(false))
             } else {
-                Err(BadParam)
+                Err(bad(def, enums))
             }
         }
         Some("") => {
@@ -35,32 +61,44 @@ pub fn param_from_text(
             } else if def.ty == ColType::Text {
                 Ok(Value::text(""))
             } else {
-                Err(BadParam)
+                Err(bad(def, enums))
             }
         }
-        Some(s) => parse_text(def.ty, s, enums).ok_or(BadParam),
+        Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
+        Some(s) => parse_text(def.ty, s, enums).ok_or_else(|| bad(def, enums)),
     }
 }
 
 /// Valeur d'un paramètre à partir d'un corps JSON. Les types sont stricts :
 /// nombre pour `id` et `int`, booléen pour `bool`, chaîne pour le reste.
 pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) -> Result<Value, BadParam> {
+    let json_bad = || {
+        let kind = match def.ty {
+            ColType::Id | ColType::Int => "JSON number",
+            ColType::Bool => "JSON boolean",
+            _ => "JSON string",
+        };
+        BadParam {
+            param: def.name.clone(),
+            expected: format!("{kind}: {}", expected(def, enums)),
+        }
+    };
     match j {
         None | Some(Json::Null) => {
             if def.required {
-                Err(BadParam)
+                Err(json_bad())
             } else {
                 Ok(def.default.clone())
             }
         }
         Some(Json::Bool(b)) if def.ty == ColType::Bool => Ok(Value::Bool(*b)),
         Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int) => {
-            parse_text(def.ty, n, enums).ok_or(BadParam)
+            parse_text(def.ty, n, enums).ok_or_else(json_bad)
         }
         Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
-            parse_text(def.ty, s, enums).ok_or(BadParam)
+            parse_text(def.ty, s, enums).ok_or_else(json_bad)
         }
-        _ => Err(BadParam),
+        _ => Err(json_bad()),
     }
 }
 

@@ -273,6 +273,21 @@ Règles de sécurité, vérifiées à la compilation :
 - Succès : redirection 303 vers `lingot-then` (par défaut, la page courante).
 - Échec : redirection 303 vers la page d'origine ; `request.error` porte le code.
 
+### Protocole HTTP des formulaires et des erreurs
+
+Ce que le serveur fait, utile pour tester une application sans navigateur :
+
+- Un formulaire `lingot-action="nom"` devient `POST /_action/nom` (`application/x-www-form-urlencoded`) avec trois champs cachés : `_csrf`, `_back` (la page d'origine) et `_then` (la valeur de `lingot-then`).
+- Le jeton `_csrf` est lié au cookie de session, ou, pour un visiteur anonyme, au cookie `lingot_anon` posé par la page. Pour poster à la main : charger la page, garder ses cookies, reprendre ses champs cachés.
+- Une case à cocher sans `value` envoie `on`, lu comme `true`.
+- Succès : 303 vers `_then`. Échec d'un `check` ou paramètre invalide : 303 vers `_back`, le code dans `request.error`.
+- Toute réponse d'erreur porte l'en-tête `X-Lingot-Error` (le code du `check`, ou `csrf`, `origin`, `policy`, `invalid_param`, `not_found`...). Une page d'erreur porte la raison dans `data-lingot-reason` et une phrase qui dit quoi corriger.
+- API : `{"error": {"code": "invalid_param", "param": "<nom>", "expected": "<forme attendue>"}}`. Autres codes : `invalid_json`, `invalid_cursor`, `unauthenticated`, `forbidden`, `not_found`, `method_not_allowed` (405, avec `Allow`), `body_too_large` (413, corps limité à 64 Kio), `unsupported_media_type` (415). Un paramètre répété ou inconnu est refusé.
+- Une vue `returns one` dont la règle dépend de la ligne répond 403, pas 404, pour une ligne absente : la règle est évaluée d'abord et ne révèle pas l'existence d'une ligne.
+- `GET /_lingot/health` répond `ok`. `HEAD` suit `GET`.
+- `lingot serve` écrit une ligne par requête : horodatage, méthode, chemin, statut, durées, et `error="..."` le cas échéant.
+- `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "errors": "..."}`. Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
+
 ## 6. Commandes
 
 | Commande | Effet |

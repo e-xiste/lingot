@@ -127,11 +127,22 @@ fn start_logger() -> mpsc::Sender<LogLine> {
         loop {
             match rx.recv_timeout(Duration::from_millis(500)) {
                 Ok(l) => {
-                    let _ = writeln!(
+                    let mut ts = String::new();
+                    lingot_store::value::write_text(
+                        &lingot_store::value::Value::Ts(lingot_store::value::now_micros()),
+                        lingot_store::value::ColType::Timestamp,
+                        &[],
+                        &mut ts,
+                    );
+                    let _ = write!(
                         out,
-                        "{} {} {} total_us={} exec_us={}",
+                        "{ts} {} {} {} total_us={} exec_us={}",
                         l.method, l.path, l.status, l.total_us, l.exec_us
                     );
+                    if !l.error.is_empty() {
+                        let _ = write!(out, " error={:?}", l.error);
+                    }
+                    let _ = writeln!(out);
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let _ = out.flush();
@@ -169,6 +180,33 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     Some((newest, count))
 }
 
+/// Recharge la source. En cas d'échec, la version servie reste en place.
+fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
+    let program = load_program(app_dir)?;
+    let live = app.live();
+    let applied = app
+        .store
+        .set_trees(&program.schema.trees)
+        .map_err(|e| e.to_string())
+        .and_then(|_| sync_schema(&app.store, &program, true));
+    if let Err(e) = applied {
+        // La liste des arbres doit rester celle du programme servi.
+        let _ = app.store.set_trees(&live.program.schema.trees);
+        return Err(format!("lingot: {e}"));
+    }
+    let mut summary = format!(
+        "{} views, {} actions, {} pages",
+        program.views.len(),
+        program.actions.len() - 4,
+        program.pages.len()
+    );
+    if program.config.port != live.program.config.port {
+        summary.push_str("; the new `port` applies after a restart");
+    }
+    app.set_live(Live::new(program));
+    Ok(summary)
+}
+
 /// Mode `dev` : surveille les sources et recharge le programme.
 fn watch(app: Arc<App>, app_dir: PathBuf) {
     let spawned = std::thread::Builder::new().name("lingot-watch".into()).spawn(move || {
@@ -180,32 +218,20 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
                 continue;
             }
             seen = now;
-            match load_program(&app_dir) {
-                Err(errors) => eprintln!("{errors}\nlingot: keeping the previous version"),
-                Ok(program) => {
-                    let applied = app
-                        .store
-                        .set_trees(&program.schema.trees)
-                        .map_err(|e| e.to_string())
-                        .and_then(|_| sync_schema(&app.store, &program, true));
-                    match applied {
-                        Ok(()) => {
-                            eprintln!(
-                                "lingot: reloaded ({} views, {} actions, {} pages)",
-                                program.views.len(),
-                                program.actions.len() - 4,
-                                program.pages.len()
-                            );
-                            app.set_live(Live::new(program));
-                        }
-                        Err(e) => {
-                            // La liste des arbres doit rester celle du programme servi.
-                            let _ = app.store.set_trees(&app.live().program.schema.trees);
-                            eprintln!("lingot: {e}\nlingot: keeping the previous version");
-                        }
-                    }
+            // Une panique du compilateur ne doit jamais arrêter le serveur.
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| reload(&app, &app_dir)));
+            let error = match outcome {
+                Ok(Ok(summary)) => {
+                    eprintln!("lingot: reloaded ({summary})");
+                    None
                 }
+                Ok(Err(e)) => Some(e),
+                Err(_) => Some("internal error while checking the source (this is a Lingot bug)".to_string()),
+            };
+            if let Some(e) = &error {
+                eprintln!("{e}\nlingot: keeping the previous version");
             }
+            app.set_dev_error(error);
         }
     });
     if spawned.is_err() {
@@ -223,13 +249,13 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
         (Mode::Serve, _) => Some(start_logger()),
         (Mode::Dev, _) => None,
     };
-    App::new(store, program, log)
+    App::new(store, program, log, mode == Mode::Dev)
 }
 
 /// Sert l'application sur `listener` jusqu'à l'arrêt du processus.
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
     loop {
-        let (stream, _) = match listener.accept().await {
+        let (stream, peer) = match listener.accept().await {
             Ok(s) => s,
             Err(e) => {
                 // Descripteurs épuisés, connexion avortée : on attend et on reprend.
@@ -243,7 +269,7 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
         tokio::spawn(async move {
             let service = service_fn(move |req| {
                 let app = app.clone();
-                async move { Ok::<_, std::convert::Infallible>(app.handle(req).await) }
+                async move { Ok::<_, std::convert::Infallible>(app.handle(req, peer.ip()).await) }
             });
             let mut builder = http1::Builder::new();
             builder

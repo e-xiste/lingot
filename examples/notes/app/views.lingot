@@ -1,0 +1,85 @@
+-- Accueil : les carnets de l'utilisateur et leurs compteurs.
+view home() as
+  select b.id, b.name, m.role,
+         count(n.id) as note_count,
+         count(n.id) filter (where n.pinned = true) as pinned_count,
+         count(n.id) filter (where n.remind_on >= today()) as reminder_count
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  left join notes n on n.notebook_id = b.id
+  where m.user_id = session.user_id
+  group by b.id, b.name, m.role
+  order by b.name, b.id
+  limit 500;
+
+view my_notebooks() as
+  select b.id, b.name, m.role
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  where m.user_id = session.user_id
+  order by b.name, b.id
+  limit 500;
+
+-- Un carnet et le rôle de l'utilisateur courant. Zéro ligne : 404.
+view notebook_detail(notebook_id id) returns one as
+  select b.id, b.name, m.role
+  from notebooks b
+  join members m on m.notebook_id = b.id
+  where b.id = :notebook_id and m.user_id = session.user_id;
+
+-- Notes d'un carnet : filtres optionnels, mots-clés imbriqués, pages de 20.
+view notebook_notes(notebook_id id, pinned bool = null, keyword_id id = null) as
+  select n.id, n.title, n.pinned, n.remind_on,
+         array(select k.id, k.word
+               from note_keywords nk
+               join keywords k on k.id = nk.keyword_id
+               where nk.note_id = n.id
+               order by k.word, k.id
+               limit 20) as keywords
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+    and (:keyword_id is null or exists (select 1 from note_keywords x
+                                        where x.note_id = n.id and x.keyword_id = :keyword_id))
+  order by n.created_at desc, n.id
+  page 20;
+
+view notebook_keywords(notebook_id id) as
+  select k.id, k.word
+  from keywords k
+  where k.notebook_id = :notebook_id
+  order by k.word, k.id
+  limit 200;
+
+view notebook_members(notebook_id id) as
+  select m.id, u.email, m.role
+  from members m
+  join auth_user u on u.id = m.user_id
+  where m.notebook_id = :notebook_id
+  order by u.email, m.id
+  limit 200;
+
+view note_detail(note_id id) returns one as
+  select n.id, n.notebook_id, n.title, n.body, n.pinned, n.remind_on,
+         b.name as notebook_name, m.role,
+         array(select k.id, k.word
+               from note_keywords nk
+               join keywords k on k.id = nk.keyword_id
+               where nk.note_id = n.id
+               order by k.word, k.id
+               limit 20) as keywords
+  from notes n
+  join notebooks b on b.id = n.notebook_id
+  join members m on m.notebook_id = n.notebook_id
+  where n.id = :note_id and m.user_id = session.user_id;
+
+-- Rappels à venir, tous carnets accessibles confondus.
+view reminders() as
+  select n.id, n.title, n.remind_on, b.id as notebook_id, b.name as notebook_name
+  from members m
+  join notebooks b on b.id = m.notebook_id
+  join notes n on n.notebook_id = b.id
+  where m.user_id = session.user_id
+    and n.remind_on >= today()
+  order by n.remind_on, n.id
+  limit 100;

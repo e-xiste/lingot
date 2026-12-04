@@ -119,6 +119,14 @@ Outils de la suite d'acceptation (hors binaire) : `@playwright/test` 1.65.2 avec
 | 2026-12-04 | `lingot dev` | Recharge la source quand la date d'un fichier change (contrôle toutes les 300 ms) ; une source fautive laisse la version précédente en service et imprime les erreurs | Pas de dépendance de surveillance de fichiers |
 | 2026-12-04 | Chemin des données | `data.path` de `lingot.toml` est relatif au répertoire courant du processus | Conforme à `run.sh` de la référence |
 | 2026-12-04 | Lecture « index seul » | Quand un index contient toutes les colonnes qu'une vue lit d'une table (colonnes de largeur fixe), la ligne n'est pas chargée : ses valeurs sont relues de la clé. Si l'ordre du parcours ne compte pas (requête groupée ou triée en mémoire, sans pagination ni bornes), un autre index de même préfixe d'égalités peut remplacer celui du plan. `lingot explain` l'affiche (`IndexOnlyRange`) | Le tableau de bord lisait 3 000 lignes pour trois compteurs par liste : 3,9 ms devient 1,6 ms sur le jeu complet, débit triplé à 64 connexions. Aucun index de plus, rien à écrire dans la source |
+| 2026-12-04 | Erreurs HTTP parlantes | Toute réponse d'erreur porte `X-Lingot-Error` ; les pages d'erreur disent la raison (`data-lingot-reason`) et quoi corriger ; `invalid_param` nomme le paramètre et la forme attendue ; codes distincts pour 405, 413, 415 et JSON mal formé | Test n°2 : `invalid_param` couvrait neuf causes, un 403 quatre. Un agent corrige d'après la réponse, pas d'après le code du framework |
+| 2026-12-04 | Journal des requêtes | Horodatage et `error="<code>"` sur chaque ligne | Un `check` échoué et un succès donnaient la même ligne (303) |
+| 2026-12-04 | Mode `dev` périmé | `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` quand la source est fautive ; une panique du compilateur pendant un rechargement n'arrête plus le serveur ; une contrainte `unique` violée par les lignes existantes refuse le rechargement | Test n°2 : l'ancienne version répondait sans aucun signe, et un index unique construit sur des doublons faisait disparaître des lignes des vues |
+| 2026-12-04 | Case à cocher | `on` vaut `true` pour un `bool` de formulaire | C'est ce qu'envoie un navigateur pour une case sans `value` |
+| 2026-12-04 | Limite de connexion (révision) | 10 tentatives par minute par couple (adresse e-mail, adresse IP) | Par adresse e-mail seule, n'importe qui verrouillait le compte d'un autre |
+| 2026-12-04 | Cookies | L'en-tête `Cookie` est lu en octets | Un cookie mal encodé d'une autre application du même hôte faisait perdre la session |
+| 2026-12-04 | `HEAD`, `Allow`, `/api` | `HEAD` suit `GET` ; un 405 porte `Allow` ; sous `/api` les 404 et 405 sont en JSON ; un paramètre répété est refusé par l'API ; `bearer` insensible à la casse | Conformité HTTP relevée au test n°2 |
+| 2026-12-04 | Import | Un fichier CSV sans table du même nom est une erreur | Il était ignoré en silence |
 
 ## Défauts de la spécification relevés
 

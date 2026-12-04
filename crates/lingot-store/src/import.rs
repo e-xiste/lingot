@@ -109,6 +109,21 @@ pub fn import_dir(
 ) -> Result<Vec<(String, u64)>, ImportError> {
     let enums = schema.enum_values();
     let mut stats = Vec::new();
+    // Un fichier qui ne correspond à aucune table est une erreur, pas un oubli silencieux.
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(table) = name.strip_suffix(".csv")
+                && !schema.tables.iter().any(|t| t.name == table)
+            {
+                let known: Vec<&str> = schema.tables.iter().map(|t| t.name.as_str()).collect();
+                return Err(ImportError(format!(
+                    "{name}: no table named `{table}` (tables: {})",
+                    known.join(", ")
+                )));
+            }
+        }
+    }
     for (ti, t) in schema.tables.iter().enumerate() {
         let path = dir.join(format!("{}.csv", t.name));
         let text = match std::fs::read_to_string(&path) {
@@ -335,7 +350,14 @@ pub fn rebuild_indexes(w: &WriteTx, schema: &Schema) -> Result<(), StoreError> {
             for idx in &t.indexes {
                 if index_key(idx, &vals, *id, &mut key) {
                     if idx.unique {
-                        w.put_raw(idx.tree, &key, &id_key(*id))?;
+                        if w.put_raw(idx.tree, &key, &id_key(*id))? {
+                            let cols: Vec<&str> = idx.cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
+                            return Err(StoreError(format!(
+                                "existing rows of `{}` violate unique ({}), for example id {id}.\n  fix: remove the duplicates or drop the constraint",
+                                t.name,
+                                cols.join(", ")
+                            )));
+                        }
                     } else {
                         w.put_raw(idx.tree, &key, &[])?;
                     }

@@ -1,0 +1,57 @@
+<h1>{{notebook.name}}</h1>
+
+{{#if notebook.role == 'owner'}}
+<form lingot-action="rename_notebook">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input name="name" value="{{notebook.name}}">
+  <button>Renommer</button>
+</form>
+<form lingot-action="delete_notebook" lingot-then="/">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <button>Supprimer le carnet</button>
+</form>
+<a href="/notebooks/{{notebook.id}}/members">Membres</a>
+{{/if}}
+
+<nav>
+  <a href="/notebooks/{{notebook.id}}">Toutes</a>
+  <a href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
+  {{#each keywords.rows as k}}
+  <a href="/notebooks/{{notebook.id}}?keyword_id={{k.id}}">{{k.word}}</a>
+  {{/each}}
+</nav>
+
+<ul>
+  {{#each notes.rows as n}}
+  <li>
+    <a href="/notes/{{n.id}}">{{n.title}}</a> {{n.remind_on}}
+    {{#each n.keywords as k}}<span>{{k.word}}</span>{{/each}}
+    {{#if notebook.role != 'reader'}}
+    <form lingot-action="set_pinned">
+      <input type="hidden" name="note_id" value="{{n.id}}">
+      {{#if n.pinned}}
+      <input type="hidden" name="pinned" value="false"><button>Désépingler</button>
+      {{else}}
+      <input type="hidden" name="pinned" value="true"><button>Épingler</button>
+      {{/if}}
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li>Aucune note.</li>
+  {{/each}}
+</ul>
+
+{{#if notes.next_cursor}}
+<a href="/notebooks/{{notebook.id}}?pinned={{params.pinned}}&amp;keyword_id={{params.keyword_id}}&amp;cursor={{notes.next_cursor}}">Page suivante</a>
+{{/if}}
+
+{{#if notebook.role != 'reader'}}
+<form lingot-action="create_note">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input name="title">
+  <textarea name="body"></textarea>
+  <input type="date" name="remind_on">
+  <button>Ajouter</button>
+</form>
+{{/if}}

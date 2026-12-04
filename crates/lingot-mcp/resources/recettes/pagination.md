@@ -1,0 +1,28 @@
+# Recette : pagination
+
+Une vue `page n` reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor`. Son tri finit par `id` et ne porte que sur la table filtrée.
+
+```sql
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select n.id, n.title, n.pinned
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.created_at desc, n.id
+  page 20;
+
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
+  load notes = notebook_notes(notebook_id => :notebook_id, pinned => :pinned, cursor => :cursor)
+  render "notebook.html";
+```
+
+La page déclare `cursor text = null` et le passe au `load`. Le lien « page suivante » reprend chaque filtre ; une valeur `null` sort vide et reste `null` à l'arrivée :
+
+```html
+{{#each notes.rows as n}}<p>{{n.title}}</p>{{else}}<p>Aucune note.</p>{{/each}}
+{{#if notes.next_cursor}}
+<a href="/notebooks/{{params.notebook_id}}?pinned={{params.pinned}}&amp;cursor={{notes.next_cursor}}">Page suivante</a>
+{{/if}}
+```
+
+Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Un curseur ne vaut que pour la même vue et les mêmes filtres (sinon 400).

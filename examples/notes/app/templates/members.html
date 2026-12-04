@@ -1,0 +1,24 @@
+<h1>Membres de {{notebook.name}}</h1>
+<ul>
+  {{#each members.rows as m}}
+  <li>
+    {{m.email}} ({{m.role}})
+    {{#if m.role != 'owner'}}
+    <form lingot-action="remove_member">
+      <input type="hidden" name="member_id" value="{{m.id}}">
+      <button>Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{/each}}
+</ul>
+<form lingot-action="invite_member">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input type="email" name="email">
+  <select name="role">
+    <option value="reader">Lecture</option>
+    <option value="editor">Écriture</option>
+  </select>
+  <button>Inviter</button>
+</form>
+<a href="/notebooks/{{notebook.id}}">Retour au carnet</a>

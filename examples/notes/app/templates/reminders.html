@@ -1,0 +1,8 @@
+<h1>Rappels à venir</h1>
+<ul>
+  {{#each notes.rows as n}}
+  <li>{{n.remind_on}} <a href="/notes/{{n.id}}">{{n.title}}</a> ({{n.notebook_name}})</li>
+  {{else}}
+  <li>Aucun rappel.</li>
+  {{/each}}
+</ul>

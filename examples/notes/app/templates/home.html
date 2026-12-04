@@ -1,0 +1,15 @@
+<h1>Mes carnets</h1>
+<ul>
+  {{#each notebooks.rows as b}}
+  <li>
+    <a href="/notebooks/{{b.id}}">{{b.name}}</a>
+    {{b.note_count}} notes, {{b.pinned_count}} épinglées, {{b.reminder_count}} rappels
+  </li>
+  {{else}}
+  <li>Aucun carnet.</li>
+  {{/each}}
+</ul>
+<form lingot-action="create_notebook" lingot-then="/">
+  <input name="name">
+  <button>Créer un carnet</button>
+</form>

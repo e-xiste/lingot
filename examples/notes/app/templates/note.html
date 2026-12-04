@@ -1,0 +1,38 @@
+<a href="/notebooks/{{note.notebook_id}}">{{note.notebook_name}}</a>
+<h1>{{note.title}}</h1>
+
+{{#if note.role == 'reader'}}
+<p>{{note.body}}</p>
+{{else}}
+<form lingot-action="update_note" lingot-then="/notebooks/{{note.notebook_id}}">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <input name="title" value="{{note.title}}">
+  <textarea name="body">{{note.body}}</textarea>
+  <input type="date" name="remind_on" value="{{note.remind_on}}">
+  <button>Enregistrer</button>
+</form>
+<form lingot-action="delete_note" lingot-then="/notebooks/{{note.notebook_id}}">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <button>Supprimer</button>
+</form>
+<form lingot-action="add_keyword">
+  <input type="hidden" name="note_id" value="{{note.id}}">
+  <input name="word">
+  <button>Ajouter le mot-clé</button>
+</form>
+{{/if}}
+
+<ul>
+  {{#each note.keywords as k}}
+  <li>
+    {{k.word}}
+    {{#if note.role != 'reader'}}
+    <form lingot-action="remove_keyword">
+      <input type="hidden" name="note_id" value="{{note.id}}">
+      <input type="hidden" name="keyword_id" value="{{k.id}}">
+      <button>Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{/each}}
+</ul>

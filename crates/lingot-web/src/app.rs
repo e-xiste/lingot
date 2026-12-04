@@ -3,20 +3,21 @@
 
 use crate::render::{LoadData, Render};
 use crate::router::{Found, Router, Target};
-use crate::text::{cookie, esc_text, parse_pairs, pct_decode, pct_encode, safe_local};
+use crate::text::{cookie, esc_attr, esc_text, parse_pairs, pct_decode, pct_encode, safe_local};
 use crate::writer::{Write, Writer, Written};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::*;
-use lingot_exec::bind::{json_object, json_rows, param_from_json, param_from_text};
+use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
 use lingot_exec::{ExecError, auth, run_view};
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
 use lingot_syntax::diag::json_str;
 use lingot_syntax::json::{self, Json};
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::Instant;
@@ -98,6 +99,8 @@ pub struct LogLine {
     pub method: &'static str,
     pub path: String,
     pub status: u16,
+    /// Code d'erreur ou raison du refus (`X-Lingot-Error`), vide si tout va bien.
+    pub error: String,
     pub total_us: u64,
     pub exec_us: u64,
 }
@@ -107,7 +110,12 @@ pub struct App {
     pub live: RwLock<Arc<Live>>,
     pub writer: Writer,
     secret: [u8; 32],
-    limiter: Mutex<HashMap<String, (i64, u32)>>,
+    limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
+    /// Mode `dev`.
+    pub dev: bool,
+    /// Mode `dev` : erreurs du dernier rechargement refusé (la version
+    /// précédente reste servie).
+    pub dev_error: RwLock<Option<String>>,
     /// Hachages Argon2 simultanés : un par cœur, pour borner la mémoire.
     hash_slots: tokio::sync::Semaphore,
     /// Incrémenté à chaque validation d'écriture.
@@ -126,6 +134,25 @@ struct Client<'a> {
 
 fn header_str(h: &HeaderMap, name: header::HeaderName) -> &str {
     h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+fn cookie_header(h: &HeaderMap) -> &[u8] {
+    h.get(header::COOKIE).map_or(&[], |v| v.as_bytes())
+}
+
+const ERROR_HEADER: header::HeaderName = header::HeaderName::from_static("x-lingot-error");
+
+/// Marque une réponse de son code d'erreur ou de la raison du refus : lisible
+/// par l'appelant (`curl -i`) et repris par le journal.
+fn mark(mut r: Resp, why: &str) -> Resp {
+    if let Ok(v) = HeaderValue::from_str(why) {
+        r.headers_mut().insert(ERROR_HEADER, v);
+    }
+    r
+}
+
+fn is_api(path: &str) -> bool {
+    path == "/api" || path.starts_with("/api/")
 }
 
 fn base(status: StatusCode, ctype: &'static str, body: impl Into<Bytes>) -> Resp {
@@ -150,18 +177,43 @@ fn html(status: StatusCode, body: String) -> Resp {
 }
 
 fn error_page(status: StatusCode) -> Resp {
-    let reason = status.canonical_reason().unwrap_or("Error");
+    error_why(status, "", "")
+}
+
+/// Page d'erreur avec sa raison (`data-lingot-reason`) et une phrase qui dit
+/// quoi corriger.
+fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
+    let title = status.canonical_reason().unwrap_or("Error");
     let mut body = String::from("<!doctype html><html><head><meta charset=\"utf-8\"><title>");
-    esc_text(reason, &mut body);
+    esc_text(title, &mut body);
     body.push_str("</title></head><body><h1 data-lingot-status=\"");
     body.push_str(status.as_str());
+    body.push_str("\" data-lingot-reason=\"");
+    esc_attr(reason, &mut body);
     body.push_str("\">");
     body.push_str(status.as_str());
     body.push(' ');
-    esc_text(reason, &mut body);
-    body.push_str("</h1></body></html>");
-    html(status, body)
+    esc_text(title, &mut body);
+    body.push_str("</h1>");
+    if !hint.is_empty() {
+        body.push_str("<p>");
+        esc_text(hint, &mut body);
+        body.push_str("</p>");
+    }
+    body.push_str("</body></html>");
+    let fallback = status.as_str().to_string();
+    mark(html(status, body), if reason.is_empty() { &fallback } else { reason })
 }
+
+fn bad_param_page(b: &BadParam) -> Resp {
+    error_why(
+        StatusCode::BAD_REQUEST,
+        "invalid_param",
+        &format!("parameter `{}`: expected {}", b.param, b.expected),
+    )
+}
+
+const CSRF_HINT: &str = "missing or invalid CSRF token: GET the page that contains the form, keep the cookies it sets, and post the form's hidden `_csrf` field with them";
 
 fn redirect(to: &str) -> Resp {
     let mut r = html(StatusCode::SEE_OTHER, String::new());
@@ -175,7 +227,26 @@ fn json(status: StatusCode, body: String) -> Resp {
 }
 
 fn json_error(status: StatusCode, code: &str) -> Resp {
-    json(status, format!("{{\"error\":{{\"code\":{}}}}}", json_str(code)))
+    mark(
+        json(status, format!("{{\"error\":{{\"code\":{}}}}}", json_str(code))),
+        code,
+    )
+}
+
+fn json_bad_param(b: &BadParam) -> Resp {
+    let body = format!(
+        "{{\"error\":{{\"code\":\"invalid_param\",\"param\":{},\"expected\":{}}}}}",
+        json_str(&b.param),
+        json_str(&b.expected)
+    );
+    mark(json(StatusCode::BAD_REQUEST, body), "invalid_param")
+}
+
+fn unknown_param(name: &str) -> BadParam {
+    BadParam {
+        param: name.to_string(),
+        expected: "a declared parameter, given once".to_string(),
+    }
 }
 
 fn set_cookie(r: &mut Resp, name: &str, value: &str, max_age: i64, secure: bool) {
@@ -209,12 +280,32 @@ fn exec_code(e: &ExecError) -> &str {
     }
 }
 
+/// Page d'erreur d'une vue ou d'une action refusée.
+fn exec_page(e: &ExecError, name: &str) -> Resp {
+    let hint = match e {
+        ExecError::Forbidden => format!("the policy of `{name}` refused this user"),
+        ExecError::NotFound => format!("view `{name}` returned no row"),
+        ExecError::BadCursor => "the cursor does not belong to this view and these filters".to_string(),
+        _ => String::new(),
+    };
+    let reason = match e {
+        ExecError::Forbidden => "policy",
+        other => exec_code(other),
+    };
+    error_why(exec_status(e), reason, &hint)
+}
+
 fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     pairs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
 impl App {
-    pub fn new(store: Arc<Store>, program: Program, log: Option<mpsc::Sender<LogLine>>) -> Result<Arc<App>, String> {
+    pub fn new(
+        store: Arc<Store>,
+        program: Program,
+        log: Option<mpsc::Sender<LogLine>>,
+        dev: bool,
+    ) -> Result<Arc<App>, String> {
         let secret = store
             .write(true, |w| -> Result<[u8; 32], lingot_store::StoreError> {
                 let mut buf = Vec::new();
@@ -240,6 +331,8 @@ impl App {
             writer,
             secret,
             limiter: Mutex::new(HashMap::new()),
+            dev,
+            dev_error: RwLock::new(None),
             hash_slots: tokio::sync::Semaphore::new(cores),
             generation,
             log,
@@ -289,7 +382,7 @@ impl App {
     }
 
     fn client<'a>(&self, r: &impl Reader, headers: &'a HeaderMap, now: i64) -> Result<Client<'a>, ExecError> {
-        let cookies = header_str(headers, header::COOKIE);
+        let cookies = cookie_header(headers);
         let session = cookie(cookies, SESSION_COOKIE);
         let user = match session {
             Some(t) => auth::session_user(r, t, now)?,
@@ -312,46 +405,109 @@ impl App {
 
     /// Traite une requête. Ne rend jamais d'erreur : tout échec devient une
     /// réponse HTTP.
-    pub async fn handle(self: &Arc<App>, req: Request<Incoming>) -> Resp {
+    pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
         let live = self.live();
+        let path = req.uri().path().to_string();
+        let api_path = is_api(&path);
         let method = match *req.method() {
             Method::GET => "GET",
+            // `HEAD` suit le chemin de `GET` ; hyper n'envoie pas le corps.
+            Method::HEAD => "HEAD",
             Method::POST => "POST",
-            _ => return error_page(StatusCode::METHOD_NOT_ALLOWED),
+            _ => "OTHER",
         };
-        let path = req.uri().path().to_string();
+        let wrong_method = |allow: &'static str| {
+            let mut r = if api_path {
+                json_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+            } else {
+                error_why(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "")
+            };
+            r.headers_mut().insert(header::ALLOW, HeaderValue::from_static(allow));
+            r
+        };
         let mut exec_us = 0u64;
-        let resp = match live.router.find(&path, method == "POST") {
+        let found = if method == "OTHER" {
+            // `Allow` dit ce que ce chemin accepte.
+            match live.router.find(&path, false) {
+                Found::Hit(..) => Found::WrongMethod("GET, HEAD"),
+                other => other,
+            }
+        } else {
+            live.router.find(&path, method == "POST")
+        };
+        let mut resp = match found {
             Found::None => {
-                if path.starts_with("/api/") {
+                if api_path {
                     json_error(StatusCode::NOT_FOUND, "not_found")
                 } else {
-                    error_page(StatusCode::NOT_FOUND)
+                    error_why(StatusCode::NOT_FOUND, "no_route", "")
                 }
             }
-            Found::WrongMethod => error_page(StatusCode::METHOD_NOT_ALLOWED),
+            Found::WrongMethod(allow) => wrong_method(allow),
             Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+            Found::Hit(Target::DevStatus, _) => {
+                if self.dev {
+                    let err = self.dev_error();
+                    json(
+                        StatusCode::OK,
+                        format!(
+                            "{{\"stale\":{},\"errors\":{}}}",
+                            err.is_some(),
+                            err.map_or("null".to_string(), |e| json_str(&e))
+                        ),
+                    )
+                } else {
+                    error_why(StatusCode::NOT_FOUND, "no_route", "")
+                }
+            }
             Found::Hit(Target::Page(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
                 self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
             }
-            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, &mut exec_us).await,
+            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut exec_us).await,
             Found::Hit(Target::Api(i), segs) => {
                 let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
                 self.api(&live, i, &segs, req, &mut exec_us).await
             }
         };
+        // Mode `dev` : la source courante est fautive, l'ancienne version répond.
+        if self.dev && self.dev_error().is_some() {
+            resp.headers_mut().insert(
+                "x-lingot-dev",
+                HeaderValue::from_static("stale; see /_lingot/dev/status"),
+            );
+        }
         if let Some(log) = &self.log {
             let _ = log.send(LogLine {
                 method,
                 path,
                 status: resp.status().as_u16(),
+                error: resp
+                    .headers()
+                    .get(ERROR_HEADER)
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string(),
                 total_us: start.elapsed().as_micros() as u64,
                 exec_us,
             });
         }
         resp
+    }
+
+    pub fn dev_error(&self) -> Option<String> {
+        match self.dev_error.read() {
+            Ok(e) => e.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    pub fn set_dev_error(&self, e: Option<String>) {
+        match self.dev_error.write() {
+            Ok(mut cur) => *cur = e,
+            Err(p) => *p.into_inner() = e,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -376,7 +532,11 @@ impl App {
         };
         // Paramètres : segments du chemin, puis chaîne de requête.
         let Some(pairs) = parse_pairs(query) else {
-            return error_page(StatusCode::BAD_REQUEST);
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_query",
+                "the query string is not valid percent-encoded UTF-8",
+            );
         };
         let mut params = Vec::with_capacity(page.params.len());
         for (pi, def) in page.params.iter().enumerate() {
@@ -388,13 +548,19 @@ impl App {
                         decoded = d;
                         Some(decoded.as_str())
                     }
-                    None => return error_page(StatusCode::BAD_REQUEST),
+                    None => {
+                        return error_why(
+                            StatusCode::BAD_REQUEST,
+                            "bad_path",
+                            "the path is not valid percent-encoded UTF-8",
+                        );
+                    }
                 },
                 None => last(&pairs, &def.name),
             };
             match param_from_text(def, raw, &live.enums, false) {
                 Ok(v) => params.push(v),
-                Err(_) => return error_page(StatusCode::BAD_REQUEST),
+                Err(b) => return bad_param_page(&b),
             }
         }
         if page.authenticated && client.user.is_none() {
@@ -426,15 +592,14 @@ impl App {
                     LoadData::Rows(res.rows, res.next_cursor)
                 }),
                 Err(ExecError::Unauthenticated) => return self.login_redirect(live),
-                Err(e) => return error_page(exec_status(&e)),
+                Err(e) => return exec_page(&e, &view.name),
             }
         }
         *exec_us = started.elapsed().as_micros() as u64;
         drop(r);
 
         // Message de la dernière action, lu une fois.
-        let cookies = header_str(headers, header::COOKIE);
-        let flash_cookie = cookie(cookies, FLASH_COOKIE);
+        let flash_cookie = cookie(cookie_header(headers), FLASH_COOKIE);
         let flash = match (flash_cookie, client.binding) {
             (Some(f), Some(b)) => self.read_flash(f, b),
             _ => None,
@@ -506,7 +671,7 @@ impl App {
     }
 
     /// Vrai si la limite de tentatives de connexion est atteinte.
-    fn rate_limited(&self, email: &str, now: i64) -> bool {
+    fn rate_limited(&self, email: &str, peer: IpAddr, now: i64) -> bool {
         let minute = now / 60_000_000;
         let mut map = match self.limiter.lock() {
             Ok(m) => m,
@@ -515,7 +680,7 @@ impl App {
         if map.len() > 10_000 {
             map.retain(|_, v| v.0 == minute);
         }
-        let e = map.entry(email.to_string()).or_insert((minute, 0));
+        let e = map.entry((email.to_string(), peer)).or_insert((minute, 0));
         if e.0 != minute {
             *e = (minute, 0);
         }
@@ -537,6 +702,7 @@ impl App {
         params: Vec<Value>,
         user: Option<u64>,
         session: Option<String>,
+        peer: IpAddr,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -570,7 +736,7 @@ impl App {
             Some(Builtin::Login) => {
                 let email = text(0).trim().to_lowercase();
                 let password = text(1);
-                if self.rate_limited(&email, now_micros()) {
+                if self.rate_limited(&email, peer, now_micros()) {
                     return Err(ExecError::Failed("rate_limited".into()));
                 }
                 let (found, stored) = {
@@ -609,12 +775,16 @@ impl App {
     }
 
     /// `POST /_action/<nom>` : formulaire d'une page.
-    async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, exec_us: &mut u64) -> Resp {
+    async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, peer: IpAddr, exec_us: &mut u64) -> Resp {
         let program = &live.program;
         let action = &program.actions[idx];
         let headers = req.headers().clone();
         if !header_str(&headers, header::CONTENT_TYPE).starts_with("application/x-www-form-urlencoded") {
-            return error_page(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+            return error_why(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "unsupported_media_type",
+                "a form posts `application/x-www-form-urlencoded`; JSON goes to the routes declared by `expose`",
+            );
         }
         // Une requête d'une autre origine est refusée avant même le jeton.
         let origin = header_str(&headers, header::ORIGIN);
@@ -622,15 +792,23 @@ impl App {
             let host = header_str(&headers, header::HOST);
             let same = origin.split_once("://").is_some_and(|(_, h)| h == host);
             if !same {
-                return error_page(StatusCode::FORBIDDEN);
+                return error_why(
+                    StatusCode::FORBIDDEN,
+                    "origin",
+                    "the `Origin` header names another host than `Host`",
+                );
             }
         }
         let body = match Self::body(req).await {
             Ok(b) => b,
-            Err(s) => return error_page(s),
+            Err(s) => return error_why(s, "body_too_large", "a request body is limited to 64 KiB"),
         };
         let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
-            return error_page(StatusCode::BAD_REQUEST);
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_body",
+                "the body is not valid percent-encoded UTF-8",
+            );
         };
         let now = now_micros();
         let client = {
@@ -644,37 +822,52 @@ impl App {
         };
         // Jeton CSRF, comparé en temps constant.
         let Some(binding) = client.binding else {
-            return error_page(StatusCode::FORBIDDEN);
+            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         };
         let given = last(&pairs, "_csrf").unwrap_or("");
         if !auth::ct_eq(self.csrf(binding).as_bytes(), given.as_bytes()) {
-            return error_page(StatusCode::FORBIDDEN);
+            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         }
         let back = last(&pairs, "_back").filter(|p| safe_local(p)).unwrap_or("/");
         let then = last(&pairs, "_then").filter(|p| safe_local(p)).unwrap_or(back);
 
-        let fail = |code: &str| {
+        // `detail` : ce qui n'allait pas, dans `X-Lingot-Error` et le journal.
+        let fail = |code: &str, detail: &str| {
             let mut resp = redirect(back);
             let mut payload = String::from("e=");
             pct_encode(code, &mut payload);
             self.flash(&mut resp, binding, &payload, client.secure);
-            resp
+            if detail.is_empty() {
+                mark(resp, code)
+            } else {
+                mark(resp, &format!("{code}; {detail}"))
+            }
         };
         // Paramètres. Un champ inconnu est une requête forgée.
         let known = |k: &str| matches!(k, "_csrf" | "_back" | "_then") || action.params.iter().any(|p| p.name == k);
-        if pairs.iter().any(|(k, _)| !known(k)) {
-            return fail("invalid_param");
+        if let Some((k, _)) = pairs.iter().find(|(k, _)| !known(k)) {
+            let name: String = k
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take(40)
+                .collect();
+            return fail("invalid_param", &format!("unknown field `{name}`"));
         }
         let mut params = Vec::with_capacity(action.params.len());
         for def in &action.params {
             match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
-                Err(_) => return fail("invalid_param"),
+                Err(b) => {
+                    return fail(
+                        "invalid_param",
+                        &format!("field `{}`: expected {}", b.param, b.expected),
+                    );
+                }
             }
         }
         let started = Instant::now();
         let outcome = self
-            .run(live, idx, params, client.user, client.session.map(String::from))
+            .run(live, idx, params, client.user, client.session.map(String::from), peer)
             .await;
         *exec_us = started.elapsed().as_micros() as u64;
         match outcome {
@@ -716,9 +909,9 @@ impl App {
                 }
                 resp
             }
-            Err(ExecError::Failed(code)) => fail(&code),
+            Err(ExecError::Failed(code)) => fail(&code, ""),
             Err(ExecError::Unauthenticated) => self.login_redirect(live),
-            Err(e) => error_page(exec_status(&e)),
+            Err(e) => exec_page(&e, &action.name),
         }
     }
 
@@ -733,7 +926,10 @@ impl App {
         let user = if authz.is_empty() {
             None
         } else {
-            let token = authz.strip_prefix("Bearer ").unwrap_or("");
+            let token = match authz.split_once(' ') {
+                Some((scheme, t)) if scheme.eq_ignore_ascii_case("bearer") => t.trim(),
+                _ => "",
+            };
             let found = self
                 .store
                 .read()
@@ -754,33 +950,35 @@ impl App {
         let mut params: Vec<Option<Value>> = vec![None; defs.len()];
         for (si, pi) in path_params.iter().enumerate() {
             let Some(raw) = pct_decode(&segs[si], false) else {
-                return bad("invalid_param");
+                return bad("bad_path");
             };
             match param_from_text(&defs[*pi], Some(&raw), &live.enums, false) {
                 Ok(v) => params[*pi] = Some(v),
-                Err(_) => return bad("invalid_param"),
+                Err(b) => return json_bad_param(&b),
             }
         }
         let started = Instant::now();
         if api.is_view {
             let view = &program.views[api.target];
             let Some(pairs) = parse_pairs(req.uri().query().unwrap_or("")) else {
-                return bad("invalid_param");
+                return bad("bad_query");
             };
             let mut cursor = None;
+            let mut cursor_seen = false;
             for (k, v) in &pairs {
-                if k == "cursor" && view.paged() {
+                if k == "cursor" && view.paged() && !cursor_seen {
+                    cursor_seen = true;
                     cursor = Some(v.as_str()).filter(|c| !c.is_empty());
                     continue;
                 }
                 match defs.iter().position(|d| d.name == *k) {
-                    Some(pi) if !path_params.contains(&pi) => {
+                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
                         match param_from_text(&defs[pi], Some(v), &live.enums, false) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(_) => return bad("invalid_param"),
+                            Err(b) => return json_bad_param(&b),
                         }
                     }
-                    _ => return bad("invalid_param"),
+                    _ => return json_bad_param(&unknown_param(k)),
                 }
             }
             let mut args = Vec::with_capacity(defs.len());
@@ -790,7 +988,7 @@ impl App {
                     .unwrap_or_else(|| param_from_text(def, None, &live.enums, false))
                 {
                     Ok(v) => args.push(v),
-                    Err(_) => return bad("invalid_param"),
+                    Err(b) => return json_bad_param(&b),
                 }
             }
             let res = self
@@ -821,31 +1019,31 @@ impl App {
         } else {
             let action = &program.actions[api.target];
             if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
-                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid_param");
+                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
             }
             let body = match Self::body(req).await {
                 Ok(b) => b,
-                Err(s) => return json_error(s, "invalid_param"),
+                Err(s) => return json_error(s, "body_too_large"),
             };
             let Some(Json::Obj(items)) = json::parse(&body) else {
-                return bad("invalid_param");
+                return bad("invalid_json");
             };
             for (k, v) in &items {
                 match defs.iter().position(|d| d.name == *k) {
                     Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
                         match param_from_json(&defs[pi], Some(v), &live.enums) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(_) => return bad("invalid_param"),
+                            Err(b) => return json_bad_param(&b),
                         }
                     }
-                    _ => return bad("invalid_param"),
+                    _ => return json_bad_param(&unknown_param(k)),
                 }
             }
             let mut args = Vec::with_capacity(defs.len());
             for (def, p) in defs.iter().zip(params) {
                 match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
                     Ok(v) => args.push(v),
-                    Err(_) => return bad("invalid_param"),
+                    Err(b) => return json_bad_param(&b),
                 }
             }
             let res = self

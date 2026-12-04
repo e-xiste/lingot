@@ -10,6 +10,8 @@ pub enum Target {
     Form(usize),
     Api(usize),
     Health,
+    /// Mode `dev` : état du dernier rechargement.
+    DevStatus,
 }
 
 #[derive(Default)]
@@ -28,8 +30,8 @@ pub struct Router {
 pub enum Found<'a> {
     /// La cible et les segments paramètres, dans l'ordre du chemin.
     Hit(Target, Vec<&'a str>),
-    /// Le chemin existe, pas avec cette méthode.
-    WrongMethod,
+    /// Le chemin existe, pas avec cette méthode ; la valeur de `Allow`.
+    WrongMethod(&'static str),
     None,
 }
 
@@ -62,6 +64,11 @@ impl Router {
             r.add(&segs, !api.is_view, Target::Api(i));
         }
         r.add(&[Some("_lingot"), Some("health")], false, Target::Health);
+        r.add(
+            &[Some("_lingot"), Some("dev"), Some("status")],
+            false,
+            Target::DevStatus,
+        );
         r
     }
 
@@ -100,7 +107,7 @@ impl Router {
         match walk(&self.root, &segs, &mut params) {
             Some(node) => match if post { node.post } else { node.get } {
                 Some(t) => Found::Hit(t, params),
-                None => Found::WrongMethod,
+                None => Found::WrongMethod(if post { "GET, HEAD" } else { "POST" }),
             },
             None => Found::None,
         }

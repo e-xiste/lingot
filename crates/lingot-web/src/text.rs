@@ -95,10 +95,16 @@ pub fn parse_pairs(s: &str) -> Option<Vec<(String, String)>> {
 }
 
 /// Valeur d'un cookie dans l'en-tête `Cookie`.
-pub fn cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
-    header.split(';').find_map(|p| {
-        let (k, v) = p.trim().split_once('=')?;
-        (k == name).then_some(v)
+/// L'en-tête est lu en octets : un autre cookie mal encodé (posé par une
+/// autre application du même hôte) ne fait pas perdre ceux de Lingot.
+pub fn cookie<'a>(header: &'a [u8], name: &str) -> Option<&'a str> {
+    header.split(|b| *b == b';').find_map(|p| {
+        let p = p.trim_ascii();
+        let eq = p.iter().position(|b| *b == b'=')?;
+        if &p[..eq] != name.as_bytes() {
+            return None;
+        }
+        std::str::from_utf8(&p[eq + 1..]).ok()
     })
 }
 
@@ -146,8 +152,9 @@ mod tests {
 
     #[test]
     fn cookies_and_redirects() {
-        assert_eq!(cookie("a=1; lingot_session=xyz; b=2", "lingot_session"), Some("xyz"));
-        assert_eq!(cookie("a=1", "lingot_session"), None);
+        assert_eq!(cookie(b"a=1; lingot_session=xyz; b=2", "lingot_session"), Some("xyz"));
+        assert_eq!(cookie(b"a=1", "lingot_session"), None);
+        assert_eq!(cookie(b"lingot_session=xyz; other=\xe9", "lingot_session"), Some("xyz"));
         for ok in ["/", "/lists/3?done=true&x=%2F", "/a#b"] {
             assert!(safe_local(ok), "{ok}");
         }

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Notes</title>
+</head>
+<body>
+  {{#if session.user_id}}
+  <nav>
+    <a href="/">Carnets</a>
+    <a href="/reminders">Rappels</a>
+    <a href="/settings">Réglages</a>
+    <form lingot-action="auth_logout" lingot-then="/login"><button>Déconnexion</button></form>
+  </nav>
+  {{/if}}
+  {{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+  <main>{{> content}}</main>
+</body>
+</html>

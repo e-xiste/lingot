@@ -64,3 +64,11 @@ Retenu pour le compte rendu final, sans changer le langage : recherche par préf
 - Mesures : import du petit jeu (10 000 tâches, 25 910 lignes) en 0,2 s ; suite d'acceptation complète en 31 s.
 - Aucun JavaScript envoyé ; aucun écart à la spécification.
 - Questions ouvertes : la limite de connexion est par adresse e-mail, pas par adresse IP ; `Secure` n'est posé sur les cookies que derrière un mandataire qui envoie `X-Forwarded-Proto: https`.
+
+### Test n°2 par un agent utilisateur (serveur HTTP)
+
+Environ 600 requêtes hostiles contre son application servie : aucun 500, aucune XSS (25 charges, 14 contextes), 20 variantes CSRF refusées, aucune redirection ouverte, aucun IDOR, curseurs forgés refusés, 40 écritures concurrentes sur une contrainte unique sans doublon.
+
+Corrigé à la suite de son rapport : panique du rechargement à chaud ; contrainte `unique` ajoutée à chaud sur des doublons (des lignes disparaissaient des vues) ; case à cocher sans `value` ; verrouillage d'un compte par un tiers ; cookie étranger mal encodé ; `HEAD`, `Allow`, JSON sous `/api` ; paramètres répétés. Surtout, les erreurs disent maintenant quoi corriger : paramètre nommé, raison du 403, issue des actions au journal, état périmé du mode `dev`. Le protocole des formulaires est décrit dans `docs/02`.
+
+Non traités, notés pour la suite : cookie de message rejouable 60 s par le même navigateur ; pas de limite sur les inscriptions ni sur le nombre de connexions ouvertes ; adresses e-mail validées sommairement ; faux E0203 en cascade après un `let` en erreur ; `lingot dev --reset`.
