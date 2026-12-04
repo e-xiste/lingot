@@ -31,6 +31,8 @@ pub struct SourceSet {
     pub files: Vec<(String, String)>,
     /// (nom du fichier sans dossier, contenu).
     pub templates: Vec<(String, String)>,
+    /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
+    pub unreadable: Vec<(String, String)>,
 }
 
 impl SourceSet {
@@ -47,7 +49,10 @@ impl SourceSet {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                set.files.push((name, std::fs::read_to_string(&path)?));
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => set.files.push((name, text)),
+                    Err(e) => set.unreadable.push((name, e.to_string())),
+                }
             }
         }
         set.files.sort();
@@ -59,7 +64,10 @@ impl SourceSet {
                         .file_name()
                         .map(|n| n.to_string_lossy().to_string())
                         .unwrap_or_default();
-                    set.templates.push((name, std::fs::read_to_string(&path)?));
+                    match std::fs::read_to_string(&path) {
+                        Ok(text) => set.templates.push((name, text)),
+                        Err(e) => set.unreadable.push((format!("templates/{name}"), e.to_string())),
+                    }
                 }
             }
         }
@@ -99,6 +107,15 @@ pub fn check(src: &SourceSet) -> Checked {
     files.push("lingot.toml".to_string());
 
     let mut errs: Vec<Diagnostic> = Vec::new();
+    for (name, cause) in &src.unreadable {
+        errs.push(Diagnostic::new(
+            "E0107",
+            name,
+            Span::new(0, 1, 1),
+            format!("cannot read `{name}`: {cause}"),
+            "save the file as UTF-8 text",
+        ));
+    }
     let mut decls: Vec<Decl> = Vec::new();
     for (i, (name, text)) in src.files.iter().enumerate() {
         let (d, e) = parse_source(i as u32, name, text);
@@ -809,7 +826,9 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             continue;
         }
         if !d.views.iter().any(|v| v.name.name == name) && !d.actions.iter().any(|a| a.name.name == name) {
-            if !c.frozen {
+            // Une déclaration fautive n'est pas connue : ne pas en rajouter.
+            let syntax_errors = c.errs.iter().any(|e| e.code.starts_with("E01"));
+            if !c.frozen && !syntax_errors {
                 let mut names: Vec<&str> = d
                     .views
                     .iter()
@@ -821,7 +840,11 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
                     "E0303",
                     p.target.span,
                     format!("policy for `{name}`, which is neither a view nor an action"),
-                    format!("declared views and actions: {}", names.join(", ")),
+                    if names.is_empty() {
+                        "declare the view or the action first, then its policy".to_string()
+                    } else {
+                        format!("declared views and actions: {}", names.join(", "))
+                    },
                 );
             }
             continue;
@@ -892,6 +915,15 @@ fn compile_policy(
                 );
                 return None;
             }
+            if !compile::any_expr(&t.e, &|x| matches!(x, CExpr::SessionUser)) {
+                c.err(
+                    "E0304",
+                    e.span,
+                    "this policy does not depend on `session.user_id`: it grants the same access to every user",
+                    "test the user's right, for example `exists (select 1 from members m where m.list_id = :list_id and m.user_id = session.user_id)`; write `authenticated` or `public` if no per-user check is intended",
+                );
+                return None;
+            }
             Some((Policy::Expr(t.e), report::fmt_expr(e)))
         }
     }
@@ -934,7 +966,16 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
             );
             ok = false;
         }
-        (false, Some((n, sp)), _) => {
+        (false, Some((n, sp)), limit) => {
+            if let Some((_, lsp)) = limit {
+                c.err(
+                    "E0402",
+                    lsp,
+                    format!("view `{name}` has both `limit` and `page`"),
+                    "keep one: `page n` for cursor pagination, or `limit n` for a bounded list",
+                );
+                ok = false;
+            }
             if !(1..=1000).contains(&n) {
                 c.err(
                     "E0402",
@@ -1055,6 +1096,42 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     let (policy, policy_text) = pol?;
     let (stmts, returns, mut codes) = stmts?;
     codes.insert(0, "invalid_param".to_string());
+    // Une écriture doit être bornée par ce que la règle contrôle : la
+    // session, un paramètre que la règle lit, ou une ligne créée par l'action.
+    if policy != Policy::Public {
+        let checked = |x: &CExpr| match x {
+            CExpr::SessionUser => true,
+            CExpr::Param(i) => {
+                *i >= nparams
+                    || matches!(&policy, Policy::Expr(p) if compile::any_expr(p, &|y| matches!(y, CExpr::Param(j) if j == i)))
+            }
+            _ => false,
+        };
+        let mut covered = true;
+        for st in &stmts {
+            let (verb, table, query) = match st {
+                CStmt::Update { table, query, .. } => ("updates", *table, query),
+                CStmt::Delete { table, query } => ("deletes", *table, query),
+                _ => continue,
+            };
+            if !compile::any_query(query, &checked) {
+                let tn = c.schema.tables[table].name.clone();
+                c.err(
+                    "E0305",
+                    a.name.span,
+                    format!(
+                        "action `{}` {verb} rows of `{tn}` chosen by parameters that its policy `{policy_text}` does not check",
+                        a.name.name
+                    ),
+                    format!("make the policy test the same parameter (for example a predicate over `{tn}` and `session.user_id`), or add a condition on `session.user_id` to the `where`"),
+                );
+                covered = false;
+            }
+        }
+        if !covered {
+            return None;
+        }
+    }
     Some(Action {
         name: a.name.name.clone(),
         params: prm,

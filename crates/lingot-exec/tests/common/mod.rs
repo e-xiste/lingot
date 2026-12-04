@@ -33,6 +33,9 @@ pub fn today() -> i32 {
     lingot_store::value::parse_date("2026-12-04").unwrap()
 }
 
+/// Contenu de tous les arbres : (nom, paires clé-valeur).
+pub type Dump = Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)>;
+
 pub struct App {
     pub p: Program,
     pub store: Store,
@@ -76,7 +79,7 @@ impl App {
     }
 
     /// Nombre total de clés, tous arbres confondus sauf le journal et `meta`.
-    pub fn fingerprint(&self) -> Vec<(String, Vec<(Vec<u8>, Vec<u8>)>)> {
+    pub fn fingerprint(&self) -> Dump {
         use lingot_store::Reader;
         let r = self.store.read().unwrap();
         let mut out = Vec::new();

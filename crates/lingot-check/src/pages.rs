@@ -34,6 +34,8 @@ fn parse_path(c: &mut Compiler, path: &str, span: Span, code: &'static str) -> O
             }
             segs.push(RawSeg::Param(inner.to_string()));
         } else if s.is_empty()
+            || s == "."
+            || s == ".."
             || !s
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
@@ -518,7 +520,8 @@ pub fn compile_pages(
                 "E0603",
                 e.name.span,
                 format!(
-                    "a {kind} cannot be exposed with `{}`",
+                    "{kind} `{}` cannot be exposed with `{}`",
+                    e.name.name,
                     if e.method_post { "post" } else { "get" }
                 ),
                 "views are exposed with `get`, actions with `post`",
@@ -560,6 +563,15 @@ pub fn compile_pages(
             match s {
                 RawSeg::Lit(l) => segs.push(ApiSeg::Lit(l)),
                 RawSeg::Param(name) => match tparams.iter().position(|x| x.name == name) {
+                    Some(i) if !tparams[i].required => {
+                        c.err(
+                            "E0603",
+                            e.path_span,
+                            format!("path parameter `{{{name}}}` is optional in {kind} `{}`", e.name.name),
+                            format!("a path segment is always present: declare `{name}` without a default, or pass it in the query string"),
+                        );
+                        ok = false;
+                    }
                     Some(i) => segs.push(ApiSeg::Param(i)),
                     None => {
                         let list = tparams.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ");

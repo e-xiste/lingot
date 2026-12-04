@@ -95,6 +95,15 @@ const URL_ATTRS: &[&str] = &[
     "poster",
     "cite",
     "data",
+    "xlink:href",
+    "ping",
+    "srcset",
+    "imagesrcset",
+    "background",
+    "manifest",
+    "codebase",
+    "longdesc",
+    "usemap",
     "lingot-then",
 ];
 
@@ -112,7 +121,12 @@ struct P<'a> {
     errs: Vec<Diagnostic>,
     forms: Vec<FormInfo>,
     open_form: Option<usize>,
+    depth: usize,
 }
+
+/// Imbrication maximale des blocs, et taille maximale d'une condition.
+const MAX_BLOCK_DEPTH: usize = 32;
+const MAX_COND_TOKENS: usize = 200;
 
 /// Fin d'une suite de nœuds.
 #[derive(Debug, PartialEq)]
@@ -135,6 +149,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         errs: Vec::new(),
         forms: Vec::new(),
         open_form: None,
+        depth: 0,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -216,6 +231,22 @@ impl<'a> P<'a> {
 
     /// Lit des nœuds jusqu'à la fin, un `{{else}}` ou une fermeture de bloc.
     fn nodes(&mut self) -> TResult<(Vec<TNode>, Stop)> {
+        self.depth += 1;
+        if self.depth > MAX_BLOCK_DEPTH {
+            let span = self.span();
+            return self.fail(
+                "E0106",
+                span,
+                format!("blocks nested more than {MAX_BLOCK_DEPTH} levels deep"),
+                "move the inner blocks to a partial and include it with `{{> name}}`",
+            );
+        }
+        let r = self.nodes_inner();
+        self.depth -= 1;
+        r
+    }
+
+    fn nodes_inner(&mut self) -> TResult<(Vec<TNode>, Stop)> {
         let mut out: Vec<TNode> = Vec::new();
         let mut text = String::new();
         macro_rules! flush {
@@ -517,6 +548,14 @@ impl<'a> P<'a> {
                                     "interpolation is forbidden in `on*`, `style` and `srcdoc` attributes; put the value in a `data-*` attribute or in element content",
                                 );
                             }
+                            if name == "meta" || name == "base" {
+                                return self.fail(
+                                    "E0501",
+                                    sp,
+                                    format!("interpolation in a `<{name}>` tag"),
+                                    format!("`<{name}>` can redirect or re-root the page: keep its attributes literal"),
+                                );
+                            }
                             match self.mustache()? {
                                 Tag::Out(path) => {
                                     if !lit.is_empty() {
@@ -739,9 +778,20 @@ impl<'a> P<'a> {
         let lower = first.to_ascii_lowercase();
         if !dynamic
             && attr != "lingot-then"
-            && (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:"))
+            && (lower.starts_with("https://")
+                || lower.starts_with("http://")
+                || lower.starts_with("mailto:")
+                || lower.starts_with("tel:"))
         {
             return Ok(());
+        }
+        if !dynamic {
+            return self.fail(
+                "E0502",
+                span,
+                format!("literal URL in attribute `{attr}` uses a form that is not allowed"),
+                "literal URLs are local (`/path`, `?query`, `#anchor`) or start with `https://`, `http://`, `mailto:` or `tel:`",
+            );
         }
         self.fail(
             "E0502",
@@ -789,6 +839,23 @@ impl<'a> P<'a> {
                             self,
                             m,
                             "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+                        );
+                    }
+                    if ep.toks.len() > MAX_COND_TOKENS {
+                        return self.fail(
+                            "E0106",
+                            span,
+                            format!("condition longer than {MAX_COND_TOKENS} tokens"),
+                            "compute the flag in the view (a boolean column) and test it with `{{#if row.flag}}`",
+                        );
+                    }
+                    if let (Some(ET::LP), Some(ET::Path(h)), Some(ET::Path(_) | ET::Str(_) | ET::Int(_))) =
+                        (ep.toks.first(), ep.toks.get(1), ep.toks.get(2))
+                    {
+                        return fail(
+                            self,
+                            format!("helper call `({h} ...)` does not exist"),
+                            "write the comparison inline: `{{#if a == b}}`, `{{#if a != 'x'}}`, `{{#if a and not b}}`",
                         );
                     }
                     match ep.expr(inner_span) {
@@ -860,6 +927,12 @@ impl<'a> P<'a> {
             }
         } else if trimmed == "else" {
             Ok(Tag::Else)
+        } else if trimmed.starts_with("else ") {
+            fail(
+                self,
+                "`{{else if ...}}` does not exist".into(),
+                "nest the second test: `{{else}}{{#if ...}} ... {{/if}}{{/if}}`",
+            )
         } else if trimmed.starts_with('!') {
             fail(
                 self,

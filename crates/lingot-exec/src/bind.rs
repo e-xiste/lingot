@@ -6,9 +6,18 @@ use lingot_store::value::{parse_text, write_text};
 use lingot_syntax::diag::json_str;
 use lingot_syntax::json::Json;
 
+/// Paramètre manquant ou mal formé (`invalid_param`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BadParam;
+
 /// Valeur d'un paramètre à partir de son texte. `form` : une case à cocher
 /// absente vaut `false`. `Err` : valeur mal formée ou paramètre manquant.
-pub fn param_from_text(def: &ParamDef, raw: Option<&str>, enums: &[Vec<String>], form: bool) -> Result<Value, ()> {
+pub fn param_from_text(
+    def: &ParamDef,
+    raw: Option<&str>,
+    enums: &[Vec<String>],
+    form: bool,
+) -> Result<Value, BadParam> {
     match raw {
         None => {
             if !def.required {
@@ -16,7 +25,7 @@ pub fn param_from_text(def: &ParamDef, raw: Option<&str>, enums: &[Vec<String>],
             } else if form && def.ty == ColType::Bool {
                 Ok(Value::Bool(false))
             } else {
-                Err(())
+                Err(BadParam)
             }
         }
         Some("") => {
@@ -26,30 +35,32 @@ pub fn param_from_text(def: &ParamDef, raw: Option<&str>, enums: &[Vec<String>],
             } else if def.ty == ColType::Text {
                 Ok(Value::text(""))
             } else {
-                Err(())
+                Err(BadParam)
             }
         }
-        Some(s) => parse_text(def.ty, s, enums).ok_or(()),
+        Some(s) => parse_text(def.ty, s, enums).ok_or(BadParam),
     }
 }
 
 /// Valeur d'un paramètre à partir d'un corps JSON. Les types sont stricts :
 /// nombre pour `id` et `int`, booléen pour `bool`, chaîne pour le reste.
-pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) -> Result<Value, ()> {
+pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) -> Result<Value, BadParam> {
     match j {
         None | Some(Json::Null) => {
             if def.required {
-                Err(())
+                Err(BadParam)
             } else {
                 Ok(def.default.clone())
             }
         }
         Some(Json::Bool(b)) if def.ty == ColType::Bool => Ok(Value::Bool(*b)),
-        Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int) => parse_text(def.ty, n, enums).ok_or(()),
-        Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
-            parse_text(def.ty, s, enums).ok_or(())
+        Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int) => {
+            parse_text(def.ty, n, enums).ok_or(BadParam)
         }
-        _ => Err(()),
+        Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
+            parse_text(def.ty, s, enums).ok_or(BadParam)
+        }
+        _ => Err(BadParam),
     }
 }
 

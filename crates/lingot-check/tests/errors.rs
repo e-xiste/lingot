@@ -36,6 +36,7 @@ fn app(extra: &str, home: &str, toml: &str) -> SourceSet {
         toml: Some(toml.to_string()),
         files: vec![("app.lingot".into(), format!("{BASE}\n{extra}"))],
         templates: vec![("login.html".into(), LOGIN.into()), ("home.html".into(), home.into())],
+        ..Default::default()
     }
 }
 
@@ -64,6 +65,25 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     vec![
         // Syntaxe : les cas détaillés sont dans lingot-syntax ; on vérifie ici qu'ils remontent.
         ("E0101", "view v( as select;", HOME, TOML),
+        ("E0106", Box::leak(format!("view v() as select n.id from notes n where n.owner = session.user_id and {}n.pinned = true{} limit 1; policy v: authenticated;", "(".repeat(40), ")".repeat(40)).into_boxed_str()), HOME, TOML),
+        ("E0106", Box::leak(format!("view v() as select n.id from notes n where n.owner = session.user_id{} limit 1; policy v: authenticated;", " and n.pinned = true".repeat(1200)).into_boxed_str()), HOME, TOML),
+        ("E0106", "", Box::leak(format!("{}x{}", "{{#if notes.rows}}".repeat(40), "{{/if}}".repeat(40)).into_boxed_str()), TOML),
+        ("E0105", "/* note */ enum e ('a');", HOME, TOML),
+        ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - 7 limit 1; policy v: authenticated;", HOME, TOML),
+        ("E0101", "view v(a id) as select n.id from notes n where n.id = $1 limit 1; policy v: public;", HOME, TOML),
+        ("E0101", "policy my_notes2: public or authenticated;", HOME, TOML),
+        ("E0120", "", "{{#if notes.rows}}a{{else if notes.rows}}b{{/if}}", TOML),
+        ("E0120", "", "{{#if (eq notes.next_cursor 'x')}}a{{/if}}", TOML),
+        ("E0304", "view v(a id) as select n.id from notes n where n.id = :a limit 1; policy v: :a = :a;", HOME, TOML),
+        ("E0304", "view v(a id) as select n.id from notes n where n.id = :a limit 1; policy v: exists (select 1 from notes x where x.id = :a);", HOME, TOML),
+        ("E0305", "action a(note_id id) as begin delete from notes where id = :note_id; end; policy a: authenticated;", HOME, TOML),
+        ("E0305", "predicate mine(n id) as exists (select 1 from notes x where x.id = :n and x.owner = session.user_id); action a(a id, b id) as begin update notes set pinned = true where id = :b; end; policy a: mine(:a);", HOME, TOML),
+        ("E0402", "view v() as select n.id from notes n where n.owner = session.user_id order by n.id limit 10 page 5; policy v: authenticated;", HOME, TOML),
+        ("E0501", "", "<meta http-equiv=\"refresh\" content=\"0;url={{params.x}}\">", TOML),
+        ("E0502", "", "{{#each notes.rows as n}}<svg><a xlink:href=\"{{n.title}}\">x</a></svg>{{/each}}", TOML),
+        ("E0502", "", "<svg><a xlink:href=\"javascript:1\">x</a></svg>", TOML),
+        ("E0601", "expose view my_notes as get \"/api/../notes\";", HOME, TOML),
+        ("E0603", "view o(a id = null) as select n.id from notes n where n.owner = session.user_id and (:a is null or n.id = :a) limit 5; policy o: authenticated; expose view o as get \"/api/o/{a}\";", HOME, TOML),
         ("E0102", "create table t (id id primary key);", HOME, TOML),
         ("E0103", "table Things (id id primary key);", HOME, TOML),
         ("E0104", "table auth_things (id id primary key);", HOME, TOML),
@@ -401,9 +421,56 @@ fn every_error_code_has_a_minimal_trigger() {
         );
         seen.push(code);
     }
+    // E0107 (fichier illisible) a son propre test : il ne vient pas d'une source.
+    seen.push("E0107");
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }
+}
+
+#[test]
+fn unreadable_file_is_a_diagnostic() {
+    let mut src = app("", HOME, TOML);
+    src.unreadable
+        .push(("views.lingot".into(), "stream did not contain valid UTF-8".into()));
+    let res = check(&src);
+    assert_eq!(res.errors[0].code, "E0107");
+    assert_eq!(res.errors[0].file, "views.lingot");
+    assert!(res.program.is_none());
+}
+
+/// Régressions relevées par l'agent testeur (rapport n°1).
+#[test]
+fn tester_report_regressions() {
+    // Une inégalité sur `id` reste un filtre du plan.
+    let res = check(&app(
+        "table marks (id id primary key, note_id id not null references notes(id) on delete cascade);
+         view v() as select n.id, m.id as mark from notes n join marks m on m.note_id = n.id where n.owner = session.user_id and m.id > n.id limit 10;
+         policy v: authenticated;",
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let plan = lingot_check::report::explain(&p, "v").unwrap().plan.join("\n");
+    assert!(plan.contains("Filter marks.id > notes.id"), "{plan}");
+    // Une déclaration en erreur de syntaxe ne provoque pas d'erreur de règle en cascade.
+    let got = codes("view v( as select; policy v: authenticated;", HOME, TOML);
+    assert_eq!(got, ["E0101"]);
+    // Un `insert ... select` fautif ne dit pas que ses colonnes manquent de valeur.
+    let got = codes(
+        "action a() as begin insert into notes (owner, title) select n.owner, n.title from notes n; end; policy a: authenticated;",
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0401"]);
+    // Les écritures de la session elle-même sont couvertes.
+    let got = codes(
+        "action a() as begin delete from notes where owner = session.user_id; end; policy a: authenticated;",
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
 }
 
 #[test]

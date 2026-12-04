@@ -100,6 +100,25 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                 i += 1;
                 col += 1;
             }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                errs.push(Diagnostic::new(
+                    "E0105",
+                    file_name,
+                    Span::new(file, line, col),
+                    "block comments `/* ... */` do not exist",
+                    "use line comments: `-- text` up to the end of the line",
+                ));
+                let end = src[i + 2..].find("*/").map_or(b.len(), |e| i + 2 + e + 2);
+                for &c in &b[i..end] {
+                    if c == b'\n' {
+                        line += 1;
+                        col = 1;
+                    } else {
+                        col += 1;
+                    }
+                }
+                i = end;
+            }
             b'-' if b.get(i + 1) == Some(&b'-') => {
                 while i < b.len() && b[i] != b'\n' {
                     i += 1;

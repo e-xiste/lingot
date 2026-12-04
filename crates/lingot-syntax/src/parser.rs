@@ -33,7 +33,17 @@ struct Parser<'a> {
     pos: usize,
     file: &'a str,
     errs: Vec<Diagnostic>,
+    /// Profondeur d'imbrication des expressions en cours d'analyse.
+    depth: usize,
+    /// Opérateurs logiques lus dans la déclaration courante.
+    terms: usize,
 }
+
+/// Imbrication maximale des expressions, et nombre maximal d'opérateurs
+/// logiques par déclaration. Au-delà, E0106 : l'analyse et la vérification
+/// sont récursives, et une source démesurée ne doit pas épuiser la pile.
+const MAX_DEPTH: usize = 32;
+const MAX_TERMS: usize = 1000;
 
 /// Analyse un fichier `.lingot`. Rend les déclarations lues et les erreurs.
 pub fn parse_source(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Diagnostic>) {
@@ -43,9 +53,13 @@ pub fn parse_source(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Di
         pos: 0,
         file: file_name,
         errs,
+        depth: 0,
+        terms: 0,
     };
     let mut decls = Vec::new();
     while !matches!(p.peek(), Tok::Eof) {
+        p.depth = 0;
+        p.terms = 0;
         match p.decl() {
             Ok(d) => decls.push(d),
             Err(Abort) => p.recover(),
@@ -737,6 +751,15 @@ impl<'a> Parser<'a> {
             Tok::Colon,
             "write `policy name: public | authenticated | <boolean expression>;`",
         )?;
+        if (self.is_kw("public") || self.is_kw("authenticated"))
+            && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
+        {
+            self.bump();
+            return self.unexpected(
+                "`;`",
+                "`public` and `authenticated` stand alone: write `policy name: public;`, `policy name: authenticated;`, or a boolean expression (which already implies `authenticated`)",
+            );
+        }
         let rule = if self.is_kw("public") && matches!(self.peek_at(1), Tok::Semi) {
             self.bump();
             PolicyRule::Public
@@ -1039,9 +1062,45 @@ impl<'a> Parser<'a> {
 
     // ---- Expressions ----
 
+    fn enter(&mut self) -> PResult<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            let span = self.span();
+            return self.fail(
+                "E0106",
+                span,
+                format!("expression nested more than {MAX_DEPTH} levels deep"),
+                "name the inner conditions with `predicate` declarations and call them".into(),
+            );
+        }
+        Ok(())
+    }
+
+    fn term(&mut self) -> PResult<()> {
+        self.terms += 1;
+        if self.terms > MAX_TERMS {
+            let span = self.span();
+            return self.fail(
+                "E0106",
+                span,
+                format!("more than {MAX_TERMS} `and`/`or`/`not` operators in one declaration"),
+                "split the condition into `predicate` declarations, or use `in (...)` for a list of literals".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn expr(&mut self) -> PResult<Expr> {
+        self.enter()?;
+        let r = self.or_expr();
+        self.depth -= 1;
+        r
+    }
+
+    fn or_expr(&mut self) -> PResult<Expr> {
         let mut left = self.and_expr()?;
         while self.is_kw("or") {
+            self.term()?;
             let span = self.bump().span;
             let right = self.and_expr()?;
             left = Expr {
@@ -1055,6 +1114,7 @@ impl<'a> Parser<'a> {
     fn and_expr(&mut self) -> PResult<Expr> {
         let mut left = self.not_expr()?;
         while self.is_kw("and") {
+            self.term()?;
             let span = self.bump().span;
             let right = self.not_expr()?;
             left = Expr {
@@ -1067,8 +1127,12 @@ impl<'a> Parser<'a> {
 
     fn not_expr(&mut self) -> PResult<Expr> {
         if self.is_kw("not") {
+            self.term()?;
+            self.enter()?;
             let span = self.bump().span;
-            let inner = self.not_expr()?;
+            let inner = self.not_expr();
+            self.depth -= 1;
+            let inner = inner?;
             let kind = match inner.kind {
                 ExprKind::Exists { select, negated } => ExprKind::Exists {
                     select,
@@ -1082,6 +1146,22 @@ impl<'a> Parser<'a> {
     }
 
     fn cmp_expr(&mut self) -> PResult<Expr> {
+        let e = self.cmp_inner()?;
+        let arithmetic = match self.peek() {
+            Tok::Minus | Tok::Star => true,
+            Tok::Other(o) => matches!(o.as_str(), "+" | "/" | "%"),
+            _ => false,
+        };
+        if arithmetic || self.is_kw("interval") {
+            return self.unsupported(
+                "arithmetic",
+                "Lingot expressions have no arithmetic: compare a column with `now()`, `today()` or a parameter, and let the caller compute other values",
+            );
+        }
+        Ok(e)
+    }
+
+    fn cmp_inner(&mut self) -> PResult<Expr> {
         let left = self.primary()?;
         let span = self.span();
         let op = match self.peek().clone() {
@@ -1186,6 +1266,14 @@ impl<'a> Parser<'a> {
 
     fn primary(&mut self) -> PResult<Expr> {
         let span = self.span();
+        if let Tok::Other(o) = self.peek()
+            && matches!(o.as_str(), "$" | "?" | "@")
+        {
+            return self.unexpected(
+                "a value",
+                "parameters are named: declare `(name type)` in the header and write `:name`",
+            );
+        }
         let kind = match self.peek().clone() {
             Tok::Int(s) => {
                 self.bump();

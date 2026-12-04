@@ -45,7 +45,7 @@ fn run_body(
     schema: &Schema,
     w: &WriteTx,
     action: &Action,
-    params: &mut Vec<Value>,
+    params: &mut [Value],
     user: Option<u64>,
     now: i64,
 ) -> Result<Vec<Value>, ExecError> {

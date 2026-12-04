@@ -127,6 +127,35 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
     }
 }
 
+/// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
+pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
+    if pred(e) {
+        return true;
+    }
+    match e {
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+            any_expr(a, pred)
+        }
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => any_expr(a, pred) || any_expr(b, pred),
+        CExpr::And(v) | CExpr::Or(v) => v.iter().any(|x| any_expr(x, pred)),
+        CExpr::Exists { query, .. } | CExpr::Array(query) => any_query(query, pred),
+        _ => false,
+    }
+}
+
+/// Vrai si `pred` tient pour un nœud des conditions et des accès de la requête.
+pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
+    q.pre.iter().any(|x| any_expr(x, pred))
+        || q.steps.iter().any(|s| {
+            (match &s.access {
+                Access::Point { id } => any_expr(id, pred),
+                Access::Range { eq, lo, hi, .. } => {
+                    eq.iter().any(|x| any_expr(x, pred)) || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
+                }
+            }) || s.on.iter().chain(&s.post).any(|x| any_expr(x, pred))
+        })
+}
+
 /// Emplacements référencés par une expression, sous-requêtes comprises.
 pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
     match e {
@@ -515,7 +544,7 @@ impl<'a> Compiler<'a> {
                             "E0205",
                             it.span,
                             "`in (...)` accepts only non-null literals",
-                            "list literal values: `x in ('a', 'b')`; for other cases write `x = :p or x = :q`",
+                            "list literal values: `x in ('a', 'b')`; a parameter cannot be a list: call the view once per value",
                         );
                         return None;
                     }
@@ -1211,7 +1240,9 @@ impl<'a> Compiler<'a> {
                                 if !eqs.iter().any(|e| e.0 == col) {
                                     eqs.push((col, ci, (**y).clone()));
                                 }
-                            } else if op != CmpOp::Ne {
+                            } else if op != CmpOp::Ne && col != 0 {
+                                // Une inégalité sur `id` reste un filtre : `id`
+                                // n'est une colonne d'index qu'en suffixe.
                                 ranges.push((col, ci, op, (**y).clone()));
                             }
                             break;
@@ -1888,7 +1919,14 @@ impl<'a> Compiler<'a> {
                                     }
                                     sel_query = Some(p.query);
                                 }
-                                None => stmt_ok = false,
+                                None => {
+                                    // Le select est fautif : ses colonnes ne
+                                    // sont pas pour autant « sans valeur ».
+                                    for (i, &c) in targets.iter().enumerate() {
+                                        values[c] = Some(InsertValue::FromSelect(i));
+                                    }
+                                    stmt_ok = false
+                                }
                             }
                         }
                     }
