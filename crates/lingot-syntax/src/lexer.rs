@@ -183,14 +183,7 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                 }
                 i = j;
                 col = c2;
-                push!(
-                    if quote == b'\'' {
-                        Tok::Str(out)
-                    } else {
-                        Tok::DStr(out)
-                    },
-                    sp
-                );
+                push!(if quote == b'\'' { Tok::Str(out) } else { Tok::DStr(out) }, sp);
             }
             b':' if b.get(i + 1) == Some(&b':') => {
                 push!(Tok::Other("::".into()), sp);
@@ -224,11 +217,7 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                 }
             }
             _ => {
-                let two = if i + 1 < b.len() {
-                    &b[i..i + 2]
-                } else {
-                    &b[i..i + 1]
-                };
+                let two = if i + 1 < b.len() { &b[i..i + 2] } else { &b[i..i + 1] };
                 let (tok, n) = match two {
                     b"<>" => (Tok::Ne, 2),
                     b"<=" => (Tok::Le, 2),
@@ -249,10 +238,8 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                         b'>' => (Tok::Gt, 1),
                         b'*' => (Tok::Star, 1),
                         b'-' => (Tok::Minus, 1),
-                        b'+' | b'/' | b'%' | b'|' | b'&' | b'!' | b'[' | b']' | b'{' | b'}'
-                        | b'?' | b'@' | b'#' | b'$' | b'^' | b'~' | b'`' | b'\\' => {
-                            (Tok::Other((c as char).to_string()), 1)
-                        }
+                        b'+' | b'/' | b'%' | b'|' | b'&' | b'!' | b'[' | b']' | b'{' | b'}' | b'?' | b'@' | b'#'
+                        | b'$' | b'^' | b'~' | b'`' | b'\\' => (Tok::Other((c as char).to_string()), 1),
                         _ => {
                             let ch = src[i..].chars().next().unwrap();
                             errs.push(Diagnostic::new(

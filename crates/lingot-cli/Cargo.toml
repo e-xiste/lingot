@@ -13,3 +13,5 @@ name = "lingot"
 path = "src/main.rs"
 
 [dependencies]
+lingot-syntax = { path = "../lingot-syntax" }
+lingot-check = { path = "../lingot-check" }

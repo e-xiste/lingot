@@ -226,10 +226,18 @@ checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 [[package]]
 name = "lingot-check"
 version = "0.0.1"
+dependencies = [
+ "lingot-store",
+ "lingot-syntax",
+]
 
 [[package]]
 name = "lingot-cli"
 version = "0.0.1"
+dependencies = [
+ "lingot-check",
+ "lingot-syntax",
+]
 
 [[package]]
 name = "lingot-exec"

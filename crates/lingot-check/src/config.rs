@@ -1,0 +1,170 @@
+//! Lecture de `lingot.toml` : un sous-ensemble de TOML suffit (sections,
+//! chaînes, entiers), lu à la main.
+
+use crate::ir::Config;
+use lingot_syntax::{Diagnostic, Span};
+
+const FILE: &str = "lingot.toml";
+
+pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option<Config> {
+    let example = "create `lingot.toml` with: name = \"app\", [server] port = 8080, [auth] login_page = \"/login\" and password_min_length = 8, [data] path = \"data/app.redb\"";
+    let Some(src) = src else {
+        errs.push(Diagnostic::new(
+            "E0130",
+            FILE,
+            Span::new(file, 1, 1),
+            "`lingot.toml` is missing",
+            example,
+        ));
+        return None;
+    };
+    let mut cfg = Config {
+        name: String::new(),
+        port: 8080,
+        login_page: "/login".into(),
+        password_min_length: 8,
+        data_path: String::new(),
+    };
+    let mut section = String::new();
+    let mut ok = true;
+    let mut fail = |line: usize, msg: String, fix: &str| {
+        errs.push(Diagnostic::new(
+            "E0130",
+            FILE,
+            Span::new(file, line as u32 + 1, 1),
+            msg,
+            fix,
+        ));
+    };
+    for (ln, raw) in src.lines().enumerate() {
+        let line = strip_comment(raw).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
+            section = sec.trim().to_string();
+            if !matches!(section.as_str(), "server" | "auth" | "data") {
+                fail(
+                    ln,
+                    format!("unknown section `[{section}]`"),
+                    "sections are `[server]`, `[auth]` and `[data]`",
+                );
+                ok = false;
+            }
+            continue;
+        }
+        let Some((key, val)) = line.split_once('=') else {
+            fail(ln, format!("cannot read line `{line}`"), "write `key = value`");
+            ok = false;
+            continue;
+        };
+        let (key, val) = (key.trim(), val.trim());
+        let as_str = |v: &str| {
+            v.strip_prefix('"')
+                .and_then(|x| x.strip_suffix('"'))
+                .map(|x| x.to_string())
+        };
+        let full = if section.is_empty() {
+            key.to_string()
+        } else {
+            format!("{section}.{key}")
+        };
+        match full.as_str() {
+            "name" => match as_str(val) {
+                Some(s)
+                    if !s.is_empty()
+                        && s.bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_' || b == b'-') =>
+                {
+                    cfg.name = s
+                }
+                _ => {
+                    fail(
+                        ln,
+                        "`name` must be a quoted lowercase identifier".into(),
+                        "write `name = \"my-app\"`",
+                    );
+                    ok = false;
+                }
+            },
+            "server.port" => match val.parse::<u16>() {
+                Ok(p) if p > 0 => cfg.port = p,
+                _ => {
+                    fail(
+                        ln,
+                        "`port` must be a number between 1 and 65535".into(),
+                        "write `port = 8080`",
+                    );
+                    ok = false;
+                }
+            },
+            "auth.login_page" => match as_str(val) {
+                Some(s) if s.starts_with('/') => cfg.login_page = s,
+                _ => {
+                    fail(
+                        ln,
+                        "`login_page` must be a quoted path".into(),
+                        "write `login_page = \"/login\"`",
+                    );
+                    ok = false;
+                }
+            },
+            "auth.password_min_length" => match val.parse::<usize>() {
+                Ok(n) if (1..=128).contains(&n) => cfg.password_min_length = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`password_min_length` must be a number between 1 and 128".into(),
+                        "write `password_min_length = 8`",
+                    );
+                    ok = false;
+                }
+            },
+            "data.path" => match as_str(val) {
+                Some(s) if !s.is_empty() => cfg.data_path = s,
+                _ => {
+                    fail(
+                        ln,
+                        "`path` must be a quoted file path".into(),
+                        "write `path = \"data/app.redb\"`",
+                    );
+                    ok = false;
+                }
+            },
+            _ => {
+                fail(
+                    ln,
+                    format!("unknown key `{full}`"),
+                    "keys are `name`, `[server] port`, `[auth] login_page`, `[auth] password_min_length`, `[data] path`",
+                );
+                ok = false;
+            }
+        }
+    }
+    if cfg.name.is_empty() && ok {
+        errs.push(Diagnostic::new(
+            "E0130",
+            FILE,
+            Span::new(file, 1, 1),
+            "`name` is missing",
+            "add `name = \"my-app\"` at the top of lingot.toml",
+        ));
+        ok = false;
+    }
+    if cfg.data_path.is_empty() {
+        cfg.data_path = format!("data/{}.redb", cfg.name);
+    }
+    ok.then_some(cfg)
+}
+
+fn strip_comment(line: &str) -> &str {
+    let mut in_str = false;
+    for (i, ch) in line.char_indices() {
+        match ch {
+            '"' => in_str = !in_str,
+            '#' if !in_str => return &line[..i],
+            _ => {}
+        }
+    }
+    line
+}

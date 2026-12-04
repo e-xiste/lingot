@@ -156,13 +156,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         }
         Err(Abort) => Vec::new(),
     };
-    (
-        Template {
-            nodes,
-            forms: p.forms,
-        },
-        p.errs,
-    )
+    (Template { nodes, forms: p.forms }, p.errs)
 }
 
 impl<'a> P<'a> {
@@ -216,8 +210,7 @@ impl<'a> P<'a> {
         msg: impl Into<String>,
         fix: impl Into<String>,
     ) -> TResult<T> {
-        self.errs
-            .push(Diagnostic::new(code, self.file_name, span, msg, fix));
+        self.errs.push(Diagnostic::new(code, self.file_name, span, msg, fix));
         Err(Abort)
     }
 
@@ -263,12 +256,7 @@ impl<'a> P<'a> {
                                 Vec::new()
                             }
                         };
-                        out.push(TNode::If {
-                            cond,
-                            then,
-                            els,
-                            span,
-                        });
+                        out.push(TNode::If { cond, then, els, span });
                     }
                     Tag::Each(list, var) => {
                         flush!();
@@ -463,9 +451,7 @@ impl<'a> P<'a> {
             }
             let attr_span = self.span();
             let a_start = self.i;
-            while !self.eof()
-                && !self.b[self.i].is_ascii_whitespace()
-                && !matches!(self.b[self.i], b'=' | b'>' | b'/')
+            while !self.eof() && !self.b[self.i].is_ascii_whitespace() && !matches!(self.b[self.i], b'=' | b'>' | b'/')
             {
                 if self.at("{{") {
                     return self.fail(
@@ -536,11 +522,7 @@ impl<'a> P<'a> {
                                     if !lit.is_empty() {
                                         value.push(TNode::Text(std::mem::take(&mut lit)));
                                     }
-                                    value.push(TNode::Out {
-                                        path,
-                                        ctx,
-                                        span: sp,
-                                    });
+                                    value.push(TNode::Out { path, ctx, span: sp });
                                 }
                                 _ => {
                                     return self.fail(
@@ -560,18 +542,13 @@ impl<'a> P<'a> {
                     }
                 } else {
                     let v_start = self.i;
-                    while !self.eof()
-                        && !self.b[self.i].is_ascii_whitespace()
-                        && self.b[self.i] != b'>'
-                    {
+                    while !self.eof() && !self.b[self.i].is_ascii_whitespace() && self.b[self.i] != b'>' {
                         if self.at("{{") {
                             let sp = self.span();
                             return self.fail(
                                 "E0501",
                                 sp,
-                                format!(
-                                    "interpolation in the unquoted value of attribute `{attr}`"
-                                ),
+                                format!("interpolation in the unquoted value of attribute `{attr}`"),
                                 format!("quote the value: `{attr}=\"{{{{...}}}}\"`"),
                             );
                         }
@@ -589,16 +566,11 @@ impl<'a> P<'a> {
                 return self.fail(
                     "E0501",
                     attr_span,
-                    format!(
-                        "event attribute `{attr}` is not allowed: Lingot v0 sends no JavaScript"
-                    ),
+                    format!("event attribute `{attr}` is not allowed: Lingot v0 sends no JavaScript"),
                     "remove the attribute; use a form with `lingot-action` or a link",
                 );
             }
-            if URL_ATTRS.contains(&attr.as_str())
-                && has_value
-                && !(name == "form" && attr == "action")
-            {
+            if URL_ATTRS.contains(&attr.as_str()) && has_value && !(name == "form" && attr == "action") {
                 self.check_url(&attr, &value, attr_span)?;
             }
             match attr.as_str() {
@@ -628,11 +600,7 @@ impl<'a> P<'a> {
                 }
                 "method" | "action" if name == "form" => {
                     has_method_or_action = Some(attr_span);
-                    if attr == "method"
-                        && literal_value
-                            .as_deref()
-                            .is_some_and(|m| !m.eq_ignore_ascii_case("get"))
-                    {
+                    if attr == "method" && literal_value.as_deref().is_some_and(|m| !m.eq_ignore_ascii_case("get")) {
                         return self.fail(
                             "E0507",
                             attr_span,
@@ -663,11 +631,7 @@ impl<'a> P<'a> {
                 _ => {}
             }
             // Réémission de l'attribut tel qu'écrit.
-            let mut lead = if ws.is_empty() {
-                " ".to_string()
-            } else {
-                ws.to_string()
-            };
+            let mut lead = if ws.is_empty() { " ".to_string() } else { ws.to_string() };
             lead.push_str(attr_raw);
             if has_value {
                 lead.push('=');
@@ -766,19 +730,16 @@ impl<'a> P<'a> {
             _ => "",
         };
         let dynamic = value.iter().any(|n| !matches!(n, TNode::Text(_)));
-        let ok_local =
-            (first.starts_with('/') && !first.starts_with("//") && !first.starts_with("/\\"))
-                || first.starts_with('?')
-                || first.starts_with('#');
+        let ok_local = (first.starts_with('/') && !first.starts_with("//") && !first.starts_with("/\\"))
+            || first.starts_with('?')
+            || first.starts_with('#');
         if ok_local {
             return Ok(());
         }
         let lower = first.to_ascii_lowercase();
         if !dynamic
             && attr != "lingot-then"
-            && (lower.starts_with("https://")
-                || lower.starts_with("http://")
-                || lower.starts_with("mailto:"))
+            && (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:"))
         {
             return Ok(());
         }
@@ -803,12 +764,7 @@ impl<'a> P<'a> {
         }
         self.skip(2);
         let Some(end) = self.src[self.i..].find("}}") else {
-            return self.fail(
-                "E0120",
-                span,
-                "`{{` is never closed",
-                "close the tag with `}}`",
-            );
+            return self.fail("E0120", span, "`{{` is never closed", "close the tag with `}}`");
         };
         let inner = &self.src[self.i..self.i + end];
         let inner_span = self.span();
@@ -851,11 +807,7 @@ impl<'a> P<'a> {
                 }
                 "each" => {
                     let words: Vec<&str> = args.split_whitespace().collect();
-                    if words.len() == 3
-                        && words[1] == "as"
-                        && is_path(words[0])
-                        && is_name(words[2])
-                    {
+                    if words.len() == 3 && words[1] == "as" && is_path(words[0]) && is_name(words[2]) {
                         Ok(Tag::Each(
                             words[0].split('.').map(String::from).collect(),
                             words[2].to_string(),
@@ -961,9 +913,7 @@ fn is_name(s: &str) -> bool {
 }
 
 fn is_path(s: &str) -> bool {
-    !s.is_empty()
-        && s.split('.').all(is_name)
-        && !matches!(s, "true" | "false" | "null" | "not" | "and" | "or")
+    !s.is_empty() && s.split('.').all(is_name) && !matches!(s, "true" | "false" | "null" | "not" | "and" | "or")
 }
 
 // ---- Expressions de `#if` ----
@@ -1012,26 +962,18 @@ impl EP {
                 i += end + 2;
             } else if c == b'"' {
                 return Err("double-quoted string in condition; use single quotes".into());
-            } else if c.is_ascii_digit()
-                || (c == b'-' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
-            {
+            } else if c.is_ascii_digit() || (c == b'-' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit())) {
                 let st = i;
                 i += 1;
                 while i < b.len() && b[i].is_ascii_digit() {
                     i += 1;
                 }
-                self.toks.push(ET::Int(
-                    s[st..i]
-                        .parse()
-                        .map_err(|_| "number too large".to_string())?,
-                ));
+                self.toks
+                    .push(ET::Int(s[st..i].parse().map_err(|_| "number too large".to_string())?));
             } else if c.is_ascii_lowercase() || c == b'_' {
                 let st = i;
                 while i < b.len()
-                    && (b[i].is_ascii_lowercase()
-                        || b[i].is_ascii_digit()
-                        || b[i] == b'_'
-                        || b[i] == b'.')
+                    && (b[i].is_ascii_lowercase() || b[i].is_ascii_digit() || b[i] == b'_' || b[i] == b'.')
                 {
                     i += 1;
                 }
@@ -1040,7 +982,9 @@ impl EP {
                 let ch = s[i..].chars().next().unwrap();
                 return Err(match ch {
                     '=' => "`=` in condition; write `==`".to_string(),
-                    '<' | '>' => "ordering comparisons do not exist in templates; compute the flag in the view".to_string(),
+                    '<' | '>' => {
+                        "ordering comparisons do not exist in templates; compute the flag in the view".to_string()
+                    }
                     '&' | '|' | '!' => "write `and`, `or`, `not`".to_string(),
                     _ => format!("unexpected character `{ch}` in condition"),
                 });

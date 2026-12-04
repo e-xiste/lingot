@@ -52,10 +52,7 @@ fn table_decl() {
     assert!(t.columns[0].primary_key);
     let r = t.columns[1].references.as_ref().unwrap();
     assert!(r.cascade && r.table.name == "lists");
-    assert_eq!(
-        t.columns[3].default.as_ref().unwrap().kind,
-        ExprKind::Bool(false)
-    );
+    assert_eq!(t.columns[3].default.as_ref().unwrap().kind, ExprKind::Bool(false));
     assert!(!t.columns[6].references.as_ref().unwrap().cascade);
     assert_eq!(t.uniques[0].columns.len(), 2);
 }
@@ -72,10 +69,7 @@ fn predicate_decl() {
         exists (select 1 from members m where m.list_id = :list_id and m.user_id = session.user_id);");
     let Decl::Predicate(p) = &d[0] else { panic!() };
     assert_eq!(p.params[0].name.name, "list_id");
-    assert!(matches!(
-        p.body.kind,
-        ExprKind::Exists { negated: false, .. }
-    ));
+    assert!(matches!(p.body.kind, ExprKind::Exists { negated: false, .. }));
 }
 
 #[test]
@@ -128,7 +122,8 @@ fn view_returns_one_and_aggregates() {
 
 #[test]
 fn action_decl() {
-    let d = ok("action create_task(list_id id, title text, due date = null, priority priority = 'normal') as
+    let d = ok(
+        "action create_task(list_id id, title text, due date = null, priority priority = 'normal') as
     begin
       check length(:title) between 1 and 200 else 'title_length';
       let task_id = insert into tasks (list_id, title) values (:list_id, :title) returning id;
@@ -136,17 +131,14 @@ fn action_decl() {
       update tasks set title = :title, due = :due where id = :task_id;
       delete from tasks where id = :task_id and done <> true;
       return :task_id as id;
-    end;");
+    end;",
+    );
     let Decl::Action(a) = &d[0] else { panic!() };
     assert_eq!(a.body.len(), 6);
     assert!(matches!(&a.body[0], Stmt::Check { code, .. } if code == "title_length"));
-    let Stmt::Insert(i) = &a.body[1] else {
-        panic!()
-    };
+    let Stmt::Insert(i) = &a.body[1] else { panic!() };
     assert_eq!(i.let_name.as_ref().unwrap().name, "task_id");
-    let Stmt::Insert(i) = &a.body[2] else {
-        panic!()
-    };
+    let Stmt::Insert(i) = &a.body[2] else { panic!() };
     assert!(i.on_conflict_nothing && matches!(i.source, InsertSource::Select(_)));
     assert!(matches!(&a.body[3], Stmt::Update { sets, .. } if sets.len() == 2));
     assert!(matches!(&a.body[4], Stmt::Delete { .. }));
@@ -180,12 +172,9 @@ fn page_decl() {
 
 #[test]
 fn expose_decl() {
-    let d =
-        ok("expose view v as get \"/api/v\"; expose action a as post \"/api/a/{id}\" status 201;");
+    let d = ok("expose view v as get \"/api/v\"; expose action a as post \"/api/a/{id}\" status 201;");
     assert!(matches!(&d[0], Decl::Expose(e) if e.is_view && !e.method_post && e.status.is_none()));
-    assert!(
-        matches!(&d[1], Decl::Expose(e) if !e.is_view && e.method_post && e.status == Some(201))
-    );
+    assert!(matches!(&d[1], Decl::Expose(e) if !e.is_view && e.method_post && e.status == Some(201)));
 }
 
 #[test]
@@ -204,11 +193,7 @@ fn positions_are_reported() {
 
 #[test]
 fn recovery_reports_several_errors() {
-    let (d, errs) = parse_source(
-        0,
-        "t.lingot",
-        "enum a 'x'; enum b ('y'); table t (id); enum c ('z');",
-    );
+    let (d, errs) = parse_source(0, "t.lingot", "enum a 'x'; enum b ('y'); table t (id); enum c ('z');");
     assert_eq!(errs.len(), 2);
     assert_eq!(d.len(), 2);
 }
@@ -266,10 +251,7 @@ fn e0105_lexical() {
 #[test]
 fn e0110_out_of_subset() {
     let cases = [
-        (
-            "view v() as select distinct t.id from t t limit 1;",
-            "group by",
-        ),
+        ("view v() as select distinct t.id from t t limit 1;", "group by"),
         ("view v() as select * from t t limit 1;", "list the columns"),
         (
             "view v() as select t.id from t t union select u.id from u u;",
@@ -288,10 +270,7 @@ fn e0110_out_of_subset() {
             "view v() as select t.id from t t where t.id in (select u.id from u u) limit 1;",
             "exists",
         ),
-        (
-            "view v() as select t.id, (select 1) as x from t t limit 1;",
-            "exists",
-        ),
+        ("view v() as select t.id, (select 1) as x from t t limit 1;", "exists"),
         (
             "view v() as select t.id from t t right join u u on u.id = t.id limit 1;",
             "left join",
@@ -300,14 +279,8 @@ fn e0110_out_of_subset() {
             "view v() as select t.id from t t join u u using (id) limit 1;",
             "on a.col",
         ),
-        (
-            "view v() as select t.id from t t limit 10 offset 5;",
-            "page n",
-        ),
-        (
-            "view v() as select t.a + 1 as x from t t limit 1;",
-            "no arithmetic",
-        ),
+        ("view v() as select t.id from t t limit 10 offset 5;", "page n"),
+        ("view v() as select t.a + 1 as x from t t limit 1;", "no arithmetic"),
         (
             "view v() as select t.id from t t where t.name like 'a%' limit 1;",
             "lower",
@@ -317,15 +290,9 @@ fn e0110_out_of_subset() {
             "coalesce",
         ),
         ("view v() as select t.id from t t, u u limit 1;", "join"),
-        (
-            "view v() as select t.id from (select 1) t limit 1;",
-            "exists",
-        ),
+        ("view v() as select t.id from (select 1) t limit 1;", "exists"),
         ("table t (id id primary key, name varchar(20));", "`text`"),
-        (
-            "table t (id id primary key, x int check (x > 0));",
-            "actions",
-        ),
+        ("table t (id id primary key, x int check (x > 0));", "actions"),
         ("table t (id id primary key, x float default 1.5);", "`int`"),
         ("action a() as begin select 1; end;", "check exists"),
         ("action a() as begin if true then end;", "check"),
@@ -342,19 +309,12 @@ fn e0110_out_of_subset() {
             "view v() as select count(distinct t.id) as n from t t limit 1;",
             "group by",
         ),
-        (
-            "view v() as select t.id::text as x from t t limit 1;",
-            "compile time",
-        ),
+        ("view v() as select t.id::text as x from t t limit 1;", "compile time"),
     ];
     for (src, hint) in cases {
         let e = err(src);
         assert_eq!(e.code, "E0110", "{src} -> {e:?}");
-        assert!(
-            e.fix.contains(hint),
-            "{src} -> fix {:?} lacks {hint:?}",
-            e.fix
-        );
+        assert!(e.fix.contains(hint), "{src} -> fix {:?} lacks {hint:?}", e.fix);
     }
 }
 
@@ -383,13 +343,7 @@ fn template_constructions() {
         .collect();
     assert_eq!(
         outs,
-        [
-            EscCtx::Attr,
-            EscCtx::Text,
-            EscCtx::Url,
-            EscCtx::Url,
-            EscCtx::Text
-        ]
+        [EscCtx::Attr, EscCtx::Text, EscCtx::Url, EscCtx::Url, EscCtx::Text]
     );
     let all = flatten(&t.nodes);
     assert!(
@@ -521,14 +475,8 @@ fn e0503_e0507_forms() {
         terr("<form lingot-action=\"a\"><input name=\"{{n}}\"></form>").code,
         "E0503"
     );
-    assert_eq!(
-        terr("<form method=\"post\" action=\"/x\"></form>").code,
-        "E0507"
-    );
-    assert_eq!(
-        terr("<form lingot-action=\"a\" method=\"get\"></form>").code,
-        "E0507"
-    );
+    assert_eq!(terr("<form method=\"post\" action=\"/x\"></form>").code, "E0507");
+    assert_eq!(terr("<form lingot-action=\"a\" method=\"get\"></form>").code, "E0507");
     assert_eq!(terr("<div lingot-action=\"a\"></div>").code, "E0507");
     assert_eq!(terr("<form lingot-then=\"/x\"></form>").code, "E0507");
 }

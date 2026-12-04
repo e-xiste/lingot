@@ -1,1 +1,15 @@
-//! lingot-store : voir docs/03-architecture-v0.md.
+//! lingot-store : stockage sur redb. Encodage des lignes et des clés, tables,
+//! index, contraintes, cascade, compteurs, journal d'annulation, import CSV.
+
+pub mod codec;
+pub mod db;
+pub mod import;
+pub mod rows;
+pub mod schema;
+pub mod value;
+
+pub use codec::{KeyCol, RowLayout, encode_key_part, prefix_end};
+pub use db::{ReadTx, Reader, Store, StoreError, WriteTx};
+pub use rows::{WriteError, delete_row, insert_row, update_row};
+pub use schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, Schema, TableDef};
+pub use value::{ColType, Value};

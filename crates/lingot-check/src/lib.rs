@@ -1,1 +1,1128 @@
-//! lingot-check : voir docs/03-architecture-v0.md.
+//! lingot-check : résolution des noms, typage, règles d'accès, choix des
+//! index, plans, catalogue d'erreurs.
+//!
+//! Tous les fichiers `.lingot` sont lus comme une seule source. La
+//! vérification se fait en deux passes : la première relève les index dont
+//! les vues et les actions ont besoin, la seconde produit les plans sur les
+//! index figés.
+
+pub mod catalog;
+pub mod compile;
+pub mod config;
+pub mod ir;
+pub mod pages;
+pub mod report;
+
+use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
+use ir::*;
+use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TableDef};
+use lingot_store::{KeyCol, RowLayout};
+use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
+use lingot_syntax::template::Template;
+use lingot_syntax::{Diagnostic, Span, parse_source, parse_template};
+use std::collections::{BTreeSet, HashMap};
+use std::path::Path;
+
+/// Les sources d'une application.
+#[derive(Clone, Debug, Default)]
+pub struct SourceSet {
+    pub toml: Option<String>,
+    /// (nom du fichier, contenu), triés par nom.
+    pub files: Vec<(String, String)>,
+    /// (nom du fichier sans dossier, contenu).
+    pub templates: Vec<(String, String)>,
+}
+
+impl SourceSet {
+    /// Lit `lingot.toml`, les `*.lingot` et `templates/*.html` d'un dossier.
+    pub fn load(dir: &Path) -> std::io::Result<SourceSet> {
+        let mut set = SourceSet {
+            toml: std::fs::read_to_string(dir.join("lingot.toml")).ok(),
+            ..Default::default()
+        };
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().is_some_and(|e| e == "lingot") {
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                set.files.push((name, std::fs::read_to_string(&path)?));
+            }
+        }
+        set.files.sort();
+        if let Ok(rd) = std::fs::read_dir(dir.join("templates")) {
+            for entry in rd {
+                let path = entry?.path();
+                if path.extension().is_some_and(|e| e == "html") {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    set.templates.push((name, std::fs::read_to_string(&path)?));
+                }
+            }
+        }
+        set.templates.sort();
+        Ok(set)
+    }
+}
+
+/// Résultat d'une vérification.
+pub struct Checked {
+    pub program: Option<Program>,
+    pub errors: Vec<Diagnostic>,
+}
+
+const BUILTIN_TYPES: [&str; 6] = ["id", "int", "bool", "text", "date", "timestamp"];
+const BUILTIN_FUNCS: [&str; 9] = [
+    "now", "today", "lower", "length", "coalesce", "count", "sum", "min", "max",
+];
+
+struct Decls<'a> {
+    enums: Vec<&'a ast::EnumDecl>,
+    tables: Vec<&'a ast::TableDecl>,
+    predicates: Vec<&'a ast::PredicateDecl>,
+    views: Vec<&'a ast::ViewDecl>,
+    actions: Vec<&'a ast::ActionDecl>,
+    policies: Vec<&'a ast::PolicyDecl>,
+    pages: Vec<&'a ast::PageDecl>,
+    exposes: Vec<&'a ast::ExposeDecl>,
+}
+
+/// Vérifie toute la source d'une application.
+pub fn check(src: &SourceSet) -> Checked {
+    let mut files: Vec<String> = src.files.iter().map(|f| f.0.clone()).collect();
+    let tpl_base = files.len();
+    files.extend(src.templates.iter().map(|t| format!("templates/{}", t.0)));
+    let toml_file = files.len();
+    files.push("lingot.toml".to_string());
+
+    let mut errs: Vec<Diagnostic> = Vec::new();
+    let mut decls: Vec<Decl> = Vec::new();
+    for (i, (name, text)) in src.files.iter().enumerate() {
+        let (d, e) = parse_source(i as u32, name, text);
+        decls.extend(d);
+        errs.extend(e);
+    }
+    let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
+    for (i, (name, text)) in src.templates.iter().enumerate() {
+        let file = (tpl_base + i) as u32;
+        let (t, e) = parse_template(file, &files[file as usize], text);
+        errs.extend(e);
+        templates.insert(name.clone(), (t, file));
+    }
+    let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
+
+    let mut d = Decls {
+        enums: Vec::new(),
+        tables: Vec::new(),
+        predicates: Vec::new(),
+        views: Vec::new(),
+        actions: Vec::new(),
+        policies: Vec::new(),
+        pages: Vec::new(),
+        exposes: Vec::new(),
+    };
+    for decl in &decls {
+        match decl {
+            Decl::Enum(x) => d.enums.push(x),
+            Decl::Table(x) => d.tables.push(x),
+            Decl::Predicate(x) => d.predicates.push(x),
+            Decl::View(x) => d.views.push(x),
+            Decl::Action(x) => d.actions.push(x),
+            Decl::Policy(x) => d.policies.push(x),
+            Decl::Page(x) => d.pages.push(x),
+            Decl::Expose(x) => d.exposes.push(x),
+        }
+    }
+
+    let mut c = Compiler {
+        files: &files,
+        errs,
+        schema: Schema::default(),
+        enum_vals: Vec::new(),
+        predicates: HashMap::new(),
+        reqs: BTreeSet::new(),
+        frozen: false,
+    };
+    build_schema(&mut c, &d);
+    declare_names(&mut c, &d);
+
+    // Première passe : relève les index nécessaires.
+    let (views, actions) = compile_units(&mut c, &d);
+    let had_errors = !c.errs.is_empty();
+    let (views, actions) = if had_errors {
+        (views, actions)
+    } else {
+        // Seconde passe : index figés, plans définitifs.
+        let reqs = std::mem::take(&mut c.reqs);
+        build_indexes(&mut c.schema, &reqs);
+        link_children(&mut c.schema);
+        c.frozen = true;
+        compile_units(&mut c, &d)
+    };
+
+    let (pages, apis) = pages::compile_pages(
+        &mut c,
+        &d.pages,
+        &d.exposes,
+        &views,
+        &actions,
+        &templates,
+        config.as_ref(),
+    );
+
+    let mut errors = c.errs;
+    errors.sort_by(|a, b| (&a.file, a.line, a.column, a.code).cmp(&(&b.file, b.line, b.column, b.code)));
+    errors.dedup();
+    let program = match (errors.is_empty(), config) {
+        (true, Some(config)) => Some(Program {
+            config,
+            schema: c.schema,
+            views: views.into_iter().flatten().collect(),
+            actions: actions.into_iter().flatten().collect(),
+            pages,
+            apis,
+        }),
+        _ => None,
+    };
+    Checked { program, errors }
+}
+
+/// Vérifie un dossier d'application.
+pub fn check_dir(dir: &Path) -> std::io::Result<Checked> {
+    Ok(check(&SourceSet::load(dir)?))
+}
+
+fn reserved_prefix(c: &mut Compiler, id: &ast::Ident, what: &str) -> bool {
+    if id.name.starts_with("auth_") {
+        c.err(
+            "E0104",
+            id.span,
+            format!("{what} name `{}` uses the reserved prefix `auth_`", id.name),
+            format!("rename it, for example `{}`", id.name.trim_start_matches("auth_")),
+        );
+        true
+    } else {
+        false
+    }
+}
+
+fn build_schema(c: &mut Compiler, d: &Decls) {
+    // Énumérations.
+    for e in &d.enums {
+        reserved_prefix(c, &e.name, "enum");
+        if BUILTIN_TYPES.contains(&e.name.name.as_str()) || c.schema.enums.iter().any(|x| x.0 == e.name.name) {
+            c.err(
+                "E0207",
+                e.name.span,
+                format!("type `{}` is already defined", e.name.name),
+                "choose another enum name",
+            );
+            continue;
+        }
+        let mut vals: Vec<String> = Vec::new();
+        for (v, sp) in &e.values {
+            if vals.contains(v) {
+                c.err(
+                    "E0207",
+                    *sp,
+                    format!("enum value '{v}' is listed twice"),
+                    "list each value once",
+                );
+            } else {
+                vals.push(v.clone());
+            }
+        }
+        if vals.len() > 255 {
+            c.err(
+                "E0209",
+                e.name.span,
+                "an enum has at most 255 values",
+                "use a table for a long list of values",
+            );
+            vals.truncate(255);
+        }
+        c.schema.enums.push((e.name.name.clone(), vals.clone()));
+        c.enum_vals.push(vals);
+    }
+    c.schema.trees = SYS_TREES.iter().map(|s| s.to_string()).collect();
+
+    // Table intégrée `auth_user`.
+    let col = |name: &str, ty, not_null| ColumnDef {
+        name: name.to_string(),
+        ty,
+        not_null,
+        default: DefaultKind::None,
+        references: None,
+    };
+    let auth_cols = vec![
+        col("id", ColType::Id, true),
+        col("email", ColType::Text, true),
+        col("created_at", ColType::Timestamp, true),
+    ];
+    push_table(&mut c.schema, "auth_user", auth_cols);
+    add_unique(&mut c.schema, 0, &[1]);
+
+    // Tables : d'abord les noms, pour résoudre les références.
+    let mut declared: Vec<(usize, &ast::TableDecl)> = Vec::new();
+    for t in &d.tables {
+        reserved_prefix(c, &t.name, "table");
+        if c.schema.table(&t.name.name).is_some() {
+            c.err(
+                "E0207",
+                t.name.span,
+                format!("table `{}` is declared twice", t.name.name),
+                "keep one declaration per table",
+            );
+            continue;
+        }
+        push_table(&mut c.schema, &t.name.name, Vec::new());
+        declared.push((c.schema.tables.len() - 1, t));
+    }
+    for (ti, t) in declared {
+        let mut cols: Vec<ColumnDef> = Vec::new();
+        for (i, cd) in t.columns.iter().enumerate() {
+            if i == 0 {
+                if cd.name.name != "id" || cd.ty.name != "id" || !cd.primary_key {
+                    c.err(
+                        "E0209",
+                        cd.name.span,
+                        format!(
+                            "the first column of table `{}` must be `id id primary key`",
+                            t.name.name
+                        ),
+                        "write `id id primary key` as the first column; its value is assigned by Lingot",
+                    );
+                }
+                cols.push(ColumnDef {
+                    name: "id".into(),
+                    ty: ColType::Id,
+                    not_null: true,
+                    default: DefaultKind::None,
+                    references: None,
+                });
+                continue;
+            }
+            if cd.primary_key {
+                c.err(
+                    "E0209",
+                    cd.name.span,
+                    "only the first column `id` is a primary key",
+                    "remove `primary key`; use `unique (...)` for other keys",
+                );
+            }
+            if cols.iter().any(|x| x.name == cd.name.name) {
+                c.err(
+                    "E0207",
+                    cd.name.span,
+                    format!("column `{}` is declared twice", cd.name.name),
+                    "keep one declaration per column",
+                );
+                continue;
+            }
+            let Some(ty) = c.resolve_type(&cd.ty) else {
+                cols.push(ColumnDef {
+                    name: cd.name.name.clone(),
+                    ty: ColType::Text,
+                    not_null: cd.not_null,
+                    default: DefaultKind::None,
+                    references: None,
+                });
+                continue;
+            };
+            let default = match &cd.default {
+                None => DefaultKind::None,
+                Some(e) => column_default(c, e, ty, cd.not_null),
+            };
+            let references = match &cd.references {
+                None => None,
+                Some(r) => match c.schema.table(&r.table.name) {
+                    None => {
+                        let mut names: Vec<&str> = c.schema.tables.iter().map(|t| t.name.as_str()).collect();
+                        names.sort();
+                        let list = names.join(", ");
+                        c.err(
+                            "E0201",
+                            r.table.span,
+                            format!("unknown table `{}`", r.table.name),
+                            format!("declared tables: {list}"),
+                        );
+                        None
+                    }
+                    Some(rt) => {
+                        if r.column.name != "id" {
+                            c.err(
+                                "E0209",
+                                r.column.span,
+                                "a foreign key references the `id` column",
+                                format!("write `references {}(id)`", r.table.name),
+                            );
+                        }
+                        if ty != ColType::Id {
+                            c.err(
+                                "E0205",
+                                cd.ty.span,
+                                "a column with `references` must have type `id`",
+                                format!("write `{} id ... references {}(id)`", cd.name.name, r.table.name),
+                            );
+                        }
+                        Some((rt, r.cascade))
+                    }
+                },
+            };
+            cols.push(ColumnDef {
+                name: cd.name.name.clone(),
+                ty,
+                not_null: cd.not_null,
+                default,
+                references,
+            });
+        }
+        if cols.is_empty() {
+            cols.push(ColumnDef {
+                name: "id".into(),
+                ty: ColType::Id,
+                not_null: true,
+                default: DefaultKind::None,
+                references: None,
+            });
+        }
+        let types: Vec<ColType> = cols.iter().map(|x| x.ty).collect();
+        c.schema.tables[ti].layout = RowLayout::new(&types);
+        c.schema.tables[ti].cols = cols;
+        for u in &t.uniques {
+            let mut idx = Vec::new();
+            let mut ok = true;
+            for col in &u.columns {
+                match c.schema.tables[ti].col(&col.name) {
+                    Some(ci) if idx.contains(&ci) => {
+                        c.err(
+                            "E0207",
+                            col.span,
+                            format!("column `{}` is listed twice in `unique`", col.name),
+                            "list each column once",
+                        );
+                        ok = false;
+                    }
+                    Some(ci) => idx.push(ci),
+                    None => {
+                        let cols = c.schema.tables[ti]
+                            .cols
+                            .iter()
+                            .map(|c| c.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        c.err(
+                            "E0202",
+                            col.span,
+                            format!("table `{}` has no column `{}`", t.name.name, col.name),
+                            format!("columns of `{}`: {cols}", t.name.name),
+                        );
+                        ok = false;
+                    }
+                }
+            }
+            if ok {
+                if c.schema.tables[ti]
+                    .indexes
+                    .iter()
+                    .any(|ix| ix.unique && ix.cols.iter().map(|k| k.col).collect::<Vec<_>>() == idx)
+                {
+                    c.err(
+                        "E0207",
+                        u.span,
+                        "this `unique` constraint is declared twice",
+                        "keep one",
+                    );
+                } else {
+                    add_unique(&mut c.schema, ti, &idx);
+                }
+            }
+        }
+        // Chaque clé étrangère a son index, pour la cascade.
+        let fk_cols: Vec<usize> = c.schema.tables[ti]
+            .cols
+            .iter()
+            .enumerate()
+            .filter(|(_, x)| x.references.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        for col in fk_cols {
+            c.reqs.insert(IndexReq {
+                table: ti,
+                eq: vec![col],
+                tail: Vec::new(),
+            });
+        }
+    }
+}
+
+fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
+    let tree = schema.trees.len();
+    schema.trees.push(format!("t/{name}"));
+    let types: Vec<ColType> = cols.iter().map(|c| c.ty).collect();
+    schema.tables.push(TableDef {
+        name: name.to_string(),
+        tree,
+        layout: RowLayout::new(&types),
+        cols,
+        indexes: Vec::new(),
+        children: Vec::new(),
+    });
+}
+
+fn add_unique(schema: &mut Schema, ti: usize, cols: &[usize]) {
+    let t = &schema.tables[ti];
+    let name = cols
+        .iter()
+        .map(|&c| t.cols[c].name.as_str())
+        .collect::<Vec<_>>()
+        .join("+");
+    let key: Vec<KeyCol> = cols
+        .iter()
+        .map(|&c| KeyCol {
+            col: c,
+            ty: t.cols[c].ty,
+            nullable: !t.cols[c].not_null,
+            desc: false,
+            nulls_first: false,
+        })
+        .collect();
+    let tree = schema.trees.len();
+    schema.trees.push(format!("u/{}/{}", t.name, name));
+    schema.tables[ti].indexes.push(IndexDef {
+        name,
+        tree,
+        cols: key,
+        unique: true,
+    });
+}
+
+fn column_default(c: &mut Compiler, e: &ast::Expr, ty: ColType, not_null: bool) -> DefaultKind {
+    let fix = "a default is a literal, `now()` (timestamp), `today()` (date) or `session.user_id` (id)";
+    match &e.kind {
+        ExprKind::Call { name, args, .. } if name == "now" && args.is_empty() => {
+            if ty != ColType::Timestamp {
+                c.err(
+                    "E0215",
+                    e.span,
+                    "`now()` is a default for `timestamp` columns only",
+                    fix,
+                );
+            }
+            DefaultKind::Now
+        }
+        ExprKind::Call { name, args, .. } if name == "today" && args.is_empty() => {
+            if ty != ColType::Date {
+                c.err("E0215", e.span, "`today()` is a default for `date` columns only", fix);
+            }
+            DefaultKind::Today
+        }
+        ExprKind::SessionUserId => {
+            if ty != ColType::Id {
+                c.err(
+                    "E0215",
+                    e.span,
+                    "`session.user_id` is a default for `id` columns only",
+                    fix,
+                );
+            }
+            DefaultKind::SessionUser
+        }
+        ExprKind::Null => {
+            if not_null {
+                c.err(
+                    "E0215",
+                    e.span,
+                    "`default null` on a `not null` column",
+                    "remove the default or `not null`",
+                );
+            }
+            DefaultKind::Const(Value::Null)
+        }
+        ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => match c.literal(e, Some(ty)) {
+            Some(t) if t.ty == Some(ty) => match t.e {
+                CExpr::Const(v) => DefaultKind::Const(v),
+                _ => DefaultKind::None,
+            },
+            Some(t) => {
+                let (w, g) = (
+                    compile::type_name(&c.schema, ty),
+                    t.ty.map(|x| compile::type_name(&c.schema, x)).unwrap_or_default(),
+                );
+                c.err(
+                    "E0215",
+                    e.span,
+                    format!("default of type `{g}` for a column of type `{w}`"),
+                    format!("give a `{w}` literal"),
+                );
+                DefaultKind::None
+            }
+            None => DefaultKind::None,
+        },
+        _ => {
+            c.err("E0215", e.span, "this expression cannot be a column default", fix);
+            DefaultKind::None
+        }
+    }
+}
+
+/// Relie chaque table à celles qui la référencent.
+fn link_children(schema: &mut Schema) {
+    let mut links: Vec<(usize, ChildRef)> = Vec::new();
+    for (ti, t) in schema.tables.iter().enumerate() {
+        for (ci, col) in t.cols.iter().enumerate() {
+            if let Some((parent, cascade)) = col.references
+                && let Some(index) = find_index(
+                    schema,
+                    &IndexReq {
+                        table: ti,
+                        eq: vec![ci],
+                        tail: Vec::new(),
+                    },
+                )
+            {
+                links.push((
+                    parent,
+                    ChildRef {
+                        table: ti,
+                        col: ci,
+                        index,
+                        cascade,
+                    },
+                ));
+            }
+        }
+    }
+    for t in &mut schema.tables {
+        t.children.clear();
+    }
+    for (parent, child) in links {
+        schema.tables[parent].children.push(child);
+    }
+}
+
+/// Vérifie l'unicité des noms et enregistre les prédicats.
+fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
+    for p in &d.predicates {
+        reserved_prefix(c, &p.name, "predicate");
+        if BUILTIN_FUNCS.contains(&p.name.name.as_str()) || c.predicates.contains_key(&p.name.name) {
+            c.err(
+                "E0207",
+                p.name.span,
+                format!("`{}` is already a function or a predicate", p.name.name),
+                "choose another predicate name",
+            );
+            continue;
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for prm in &p.params {
+            if seen.contains(&prm.name.name.as_str()) {
+                c.err(
+                    "E0207",
+                    prm.name.span,
+                    format!("parameter `{}` is declared twice", prm.name.name),
+                    "keep one",
+                );
+            }
+            seen.push(&prm.name.name);
+            if prm.default.is_some() {
+                c.err(
+                    "E0215",
+                    prm.name.span,
+                    "a predicate parameter has no default",
+                    "remove the default",
+                );
+            }
+        }
+        c.predicates.insert(p.name.name.clone(), p);
+    }
+    // Chaque prédicat est vérifié seul, même s'il n'est jamais appelé. Les
+    // index qu'il demanderait ne sont pas retenus : seuls les appels comptent.
+    let saved = c.reqs.clone();
+    for p in &d.predicates {
+        if !c.predicates.get(&p.name.name).is_some_and(|x| std::ptr::eq(*x, *p)) {
+            continue;
+        }
+        let mut map = HashMap::new();
+        let mut ok = true;
+        for prm in &p.params {
+            match c.resolve_type(&prm.ty) {
+                Some(ty) => {
+                    map.insert(
+                        prm.name.name.clone(),
+                        compile::Typed {
+                            e: CExpr::Param(0),
+                            ty: Some(ty),
+                            nullable: false,
+                        },
+                    );
+                }
+                None => ok = false,
+            }
+        }
+        if ok {
+            let mut unit = Unit {
+                authenticated: true,
+                pred_stack: vec![p.name.name.clone()],
+                ..Default::default()
+            };
+            let mut scopes = Vec::new();
+            if let Some(t) = c.expr(
+                &mut unit,
+                &mut scopes,
+                &PEnv::Pred(&map),
+                &p.body,
+                Some(ColType::Bool),
+                &mut None,
+            ) && t.ty != Some(ColType::Bool)
+            {
+                c.err(
+                    "E0205",
+                    p.body.span,
+                    format!("predicate `{}` must be a boolean expression", p.name.name),
+                    "write a condition, for example `exists (select 1 from ...)`",
+                );
+            }
+        }
+    }
+    c.reqs = saved;
+    let mut seen: HashMap<&str, &str> = HashMap::new();
+    let names = d
+        .views
+        .iter()
+        .map(|v| (&v.name, "view"))
+        .chain(d.actions.iter().map(|a| (&a.name, "action")));
+    for (id, kind) in names {
+        reserved_prefix(c, id, kind);
+        if let Some(prev) = seen.get(id.name.as_str()) {
+            c.err(
+                "E0207",
+                id.span,
+                format!("`{}` is already declared as a {prev}", id.name),
+                "views and actions share one namespace; choose another name",
+            );
+        } else {
+            seen.insert(&id.name, kind);
+        }
+    }
+}
+
+pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -> Option<Vec<ParamDef>> {
+    let mut out: Vec<ParamDef> = Vec::new();
+    let mut ok = true;
+    for p in list {
+        if out.iter().any(|x| x.name == p.name.name) {
+            c.err(
+                "E0207",
+                p.name.span,
+                format!("parameter `{}` is declared twice", p.name.name),
+                "keep one",
+            );
+            ok = false;
+            continue;
+        }
+        if reserved.contains(&p.name.name.as_str()) {
+            c.err(
+                "E0207",
+                p.name.span,
+                format!("parameter name `{}` is reserved here", p.name.name),
+                "a paged view receives `cursor` implicitly; do not declare it",
+            );
+            ok = false;
+            continue;
+        }
+        let Some(ty) = c.resolve_type(&p.ty) else {
+            ok = false;
+            continue;
+        };
+        let (required, nullable, default) = match &p.default {
+            None => (true, false, Value::Null),
+            Some(e) => {
+                if !matches!(
+                    e.kind,
+                    ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_)
+                ) {
+                    c.err(
+                        "E0215",
+                        e.span,
+                        "a parameter default must be a literal",
+                        "write a literal or `null`",
+                    );
+                    ok = false;
+                    continue;
+                }
+                match c.literal(e, Some(ty)) {
+                    Some(t) if t.ty == Some(ty) => match t.e {
+                        CExpr::Const(v) => (false, v.is_null(), v),
+                        _ => (false, true, Value::Null),
+                    },
+                    Some(t) => {
+                        let (w, g) = (
+                            compile::type_name(&c.schema, ty),
+                            t.ty.map(|x| compile::type_name(&c.schema, x)).unwrap_or_default(),
+                        );
+                        c.err(
+                            "E0215",
+                            e.span,
+                            format!("default of type `{g}` for a parameter of type `{w}`"),
+                            format!("give a `{w}` literal or `null`"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    None => {
+                        ok = false;
+                        continue;
+                    }
+                }
+            }
+        };
+        out.push(ParamDef {
+            name: p.name.name.clone(),
+            ty,
+            required,
+            nullable,
+            default,
+        });
+    }
+    ok.then_some(out)
+}
+
+fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>, Vec<Option<Action>>) {
+    // Règles d'accès : exactement une par vue et par action.
+    let mut policies: HashMap<&str, &ast::PolicyDecl> = HashMap::new();
+    let builtins = ["auth_signup", "auth_login", "auth_logout", "auth_create_token"];
+    for p in &d.policies {
+        let name = p.target.name.as_str();
+        if builtins.contains(&name) {
+            if !c.frozen {
+                c.err(
+                    "E0303",
+                    p.target.span,
+                    format!("built-in action `{name}` already has its policy"),
+                    "remove this policy",
+                );
+            }
+            continue;
+        }
+        if !d.views.iter().any(|v| v.name.name == name) && !d.actions.iter().any(|a| a.name.name == name) {
+            if !c.frozen {
+                let mut names: Vec<&str> = d
+                    .views
+                    .iter()
+                    .map(|v| v.name.name.as_str())
+                    .chain(d.actions.iter().map(|a| a.name.name.as_str()))
+                    .collect();
+                names.sort();
+                c.err(
+                    "E0303",
+                    p.target.span,
+                    format!("policy for `{name}`, which is neither a view nor an action"),
+                    format!("declared views and actions: {}", names.join(", ")),
+                );
+            }
+            continue;
+        }
+        if policies.contains_key(name) {
+            if !c.frozen {
+                c.err(
+                    "E0302",
+                    p.target.span,
+                    format!("`{name}` has two policies"),
+                    "keep exactly one `policy` per view or action",
+                );
+            }
+            continue;
+        }
+        policies.insert(name, p);
+    }
+
+    let mut views = Vec::new();
+    for v in &d.views {
+        views.push(compile_view(c, v, policies.get(v.name.name.as_str()).copied()));
+    }
+    let mut actions: Vec<Option<Action>> = builtin_actions().into_iter().map(Some).collect();
+    for a in &d.actions {
+        actions.push(compile_action(c, a, policies.get(a.name.name.as_str()).copied()));
+    }
+    (views, actions)
+}
+
+fn compile_policy(
+    c: &mut Compiler,
+    unit: &mut Unit,
+    name: &ast::Ident,
+    kind: &str,
+    p: Option<&ast::PolicyDecl>,
+) -> Option<(Policy, String)> {
+    let Some(p) = p else {
+        c.err(
+            "E0301",
+            name.span,
+            format!("{kind} `{}` has no policy", name.name),
+            format!(
+                "add `policy {}: <rule>;` (use `public`, `authenticated` or a predicate)",
+                name.name
+            ),
+        );
+        return None;
+    };
+    match &p.rule {
+        PolicyRule::Public => {
+            unit.authenticated = false;
+            Some((Policy::Public, "public".to_string()))
+        }
+        PolicyRule::Authenticated => {
+            unit.authenticated = true;
+            Some((Policy::Authenticated, "authenticated".to_string()))
+        }
+        PolicyRule::Expr(e) => {
+            unit.authenticated = true;
+            let mut scopes = Vec::new();
+            let t = c.expr(unit, &mut scopes, &PEnv::Unit, e, Some(ColType::Bool), &mut None)?;
+            if t.ty != Some(ColType::Bool) {
+                c.err(
+                    "E0205",
+                    e.span,
+                    "a policy must be a boolean expression",
+                    "write `public`, `authenticated`, a predicate call or a condition",
+                );
+                return None;
+            }
+            Some((Policy::Expr(t.e), report::fmt_expr(e)))
+        }
+    }
+}
+
+fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
+    let reserved: &[&str] = if v.page.is_some() { &["cursor"] } else { &[] };
+    let prm = params(c, &v.params, reserved);
+    let mut unit = Unit {
+        params: prm.clone().unwrap_or_default(),
+        ..Default::default()
+    };
+    let pol = compile_policy(c, &mut unit, &v.name, "view", policy);
+    let prm = prm?;
+    let mut scopes = Vec::new();
+    let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
+    let (policy, policy_text) = pol?;
+    let mut p = planned?;
+    let name = &v.name.name;
+    let mut ok = true;
+    let one_row = p.single_row || (p.query.grouped && p.query.group_by.is_empty());
+    match (v.returns_one, v.page, v.select.limit) {
+        (true, None, None) => {
+            if !one_row {
+                c.err(
+                    "E0405",
+                    v.name.span,
+                    format!("view `{name}` says `returns one` but may return several rows"),
+                    "bound every table by its `id` or by all columns of a `unique` constraint, or remove `returns one` and add `limit n`",
+                );
+                ok = false;
+            }
+        }
+        (true, _, _) => {
+            c.err(
+                "E0402",
+                v.name.span,
+                format!("view `{name}` has `returns one` with `page` or `limit`"),
+                "a `returns one` view takes neither `page` nor `limit`",
+            );
+            ok = false;
+        }
+        (false, Some((n, sp)), _) => {
+            if !(1..=1000).contains(&n) {
+                c.err(
+                    "E0402",
+                    sp,
+                    format!("page size {n} is out of range"),
+                    "use a page size between 1 and 1000",
+                );
+                ok = false;
+            }
+            ok &= check_paged(c, v, &p.query);
+            p.query.page = Some(n);
+        }
+        (false, None, Some((n, sp))) => {
+            if !(1..=1000).contains(&n) {
+                c.err(
+                    "E0402",
+                    sp,
+                    format!("limit {n} is out of range"),
+                    "use `limit n` with n between 1 and 1000, or `page n` for more rows",
+                );
+                ok = false;
+            }
+        }
+        (false, None, None) => {
+            c.err(
+                "E0402",
+                v.name.span,
+                format!("view `{name}` has neither `page` nor `limit`"),
+                "end the view with `page 50` (cursor pagination) or `limit n` (n ≤ 1000), or declare it `returns one`",
+            );
+            ok = false;
+        }
+    }
+    ok.then(|| View {
+        name: name.clone(),
+        params: prm,
+        returns_one: v.returns_one,
+        policy,
+        policy_text,
+        query: p.query,
+        out: p.fields,
+        nslots: unit.nslots,
+    })
+}
+
+/// Règles d'une vue paginée : le tri est servi par l'index de la table qui
+/// mène la requête, et se termine par une colonne unique.
+fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
+    let name = &v.name.name;
+    let span: Span = v.page.map(|p| p.1).unwrap_or(v.name.span);
+    if q.grouped {
+        c.err(
+            "E0403",
+            span,
+            format!("paged view `{name}` cannot aggregate"),
+            "use `limit n` for an aggregated view",
+        );
+        return false;
+    }
+    if v.select.order_by.is_empty() {
+        c.err(
+            "E0403",
+            span,
+            format!("paged view `{name}` has no `order by`"),
+            "add `order by <columns>, t.id` ending with the driving table's `id`",
+        );
+        return false;
+    }
+    let lead = &q.steps[0];
+    let lead_ok = matches!(lead.access, Access::Range { at_most_one: false, .. });
+    let others_ok = q.steps[1..].iter().all(|s| match &s.access {
+        Access::Point { .. } => true,
+        Access::Range { at_most_one, .. } => *at_most_one,
+    });
+    if !q.sort.is_empty() || !lead_ok {
+        let tn = c.schema.tables[lead.table].name.clone();
+        c.err(
+            "E0403",
+            v.select.order_by[0].expr.span,
+            format!("the sort of paged view `{name}` cannot be served by an index"),
+            format!("order only by columns of `{tn}`, the table bounded by the view's equalities; or use `limit n` (in-memory sort)"),
+        );
+        return false;
+    }
+    if !others_ok {
+        c.err(
+            "E0403",
+            span,
+            format!("paged view `{name}` joins a table that can return several rows per row"),
+            "join only by `id` or by all columns of a `unique` constraint; move one-to-many data into `array(select ...)` or `exists (...)`",
+        );
+        return false;
+    }
+    let last = v.select.order_by.last().map(|o| &o.expr);
+    let last_is_id = matches!(last.map(|e| &e.kind), Some(ExprKind::Column { name, .. }) if name == "id");
+    if !last_is_id {
+        c.err(
+            "E0403",
+            last.map(|e| e.span).unwrap_or(span),
+            format!("the `order by` of paged view `{name}` must end with a unique column"),
+            "add the driving table's `id` at the end: `order by t.due, t.id`",
+        );
+        return false;
+    }
+    true
+}
+
+fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::PolicyDecl>) -> Option<Action> {
+    let prm = params(c, &a.params, &[]);
+    let mut unit = Unit {
+        params: prm.clone().unwrap_or_default(),
+        ..Default::default()
+    };
+    let pol = compile_policy(c, &mut unit, &a.name, "action", policy);
+    let prm = prm?;
+    let nparams = prm.len();
+    let stmts = c.statements(&mut unit, &a.body, nparams);
+    let (policy, policy_text) = pol?;
+    let (stmts, returns, mut codes) = stmts?;
+    codes.insert(0, "invalid_param".to_string());
+    Some(Action {
+        name: a.name.name.clone(),
+        params: prm,
+        nlets: unit.params.len() - nparams,
+        policy,
+        policy_text,
+        stmts,
+        returns,
+        builtin: None,
+        nslots: unit.nslots,
+        error_codes: codes,
+    })
+}
+
+fn builtin_actions() -> Vec<Action> {
+    let text = |name: &str| ParamDef {
+        name: name.to_string(),
+        ty: ColType::Text,
+        required: true,
+        nullable: false,
+        default: Value::Null,
+    };
+    let mk = |name: &str,
+              params: Vec<ParamDef>,
+              policy: Policy,
+              b: Builtin,
+              returns: Vec<(String, ColType)>,
+              codes: &[&str]| Action {
+        name: name.to_string(),
+        params,
+        nlets: 0,
+        policy_text: if policy == Policy::Public {
+            "public".into()
+        } else {
+            "authenticated".into()
+        },
+        policy,
+        stmts: Vec::new(),
+        returns,
+        builtin: Some(b),
+        nslots: 0,
+        error_codes: codes.iter().map(|s| s.to_string()).collect(),
+    };
+    vec![
+        mk(
+            "auth_signup",
+            vec![text("email"), text("password")],
+            Policy::Public,
+            Builtin::Signup,
+            vec![],
+            &["invalid_param", "email_invalid", "email_taken", "password_too_short"],
+        ),
+        mk(
+            "auth_login",
+            vec![text("email"), text("password")],
+            Policy::Public,
+            Builtin::Login,
+            vec![],
+            &["invalid_param", "invalid_credentials", "rate_limited"],
+        ),
+        mk("auth_logout", vec![], Policy::Public, Builtin::Logout, vec![], &[]),
+        mk(
+            "auth_create_token",
+            vec![text("label")],
+            Policy::Authenticated,
+            Builtin::CreateToken,
+            vec![("token".to_string(), ColType::Text)],
+            &["invalid_param"],
+        ),
+    ]
+}

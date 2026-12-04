@@ -1,0 +1,396 @@
+//! Encodage des lignes et des clés.
+//!
+//! Ligne : `[bitmap des nuls][colonnes de taille fixe][fins des colonnes
+//! variables, u32][données variables]`. Toute colonne se lit en temps constant,
+//! sans décoder les autres. La colonne `id` n'est pas dans la ligne : c'est la
+//! clé.
+//!
+//! Clé d'index : colonnes encodées de façon comparable octet par octet, pour
+//! que l'ordre de redb soit l'ordre voulu.
+
+use crate::value::{ColType, Value};
+
+fn fixed_size(ty: ColType) -> Option<usize> {
+    match ty {
+        ColType::Id | ColType::Int | ColType::Timestamp => Some(8),
+        ColType::Date => Some(4),
+        ColType::Bool | ColType::Enum(_) => Some(1),
+        ColType::Text => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Slot {
+    /// La colonne `id` : hors de la ligne.
+    Key,
+    Fixed(usize),
+    Var(usize),
+}
+
+/// Disposition physique des lignes d'une table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowLayout {
+    types: Vec<ColType>,
+    slots: Vec<Slot>,
+    bitmap_len: usize,
+    fixed_end: usize,
+    nvar: usize,
+}
+
+impl RowLayout {
+    /// `types[0]` est la colonne `id`.
+    pub fn new(types: &[ColType]) -> RowLayout {
+        let bitmap_len = types.len().saturating_sub(1).div_ceil(8);
+        let mut off = bitmap_len;
+        let mut nvar = 0;
+        let mut slots = Vec::with_capacity(types.len());
+        for (i, ty) in types.iter().enumerate() {
+            if i == 0 {
+                slots.push(Slot::Key);
+            } else if let Some(sz) = fixed_size(*ty) {
+                slots.push(Slot::Fixed(off));
+                off += sz;
+            } else {
+                slots.push(Slot::Var(nvar));
+                nvar += 1;
+            }
+        }
+        RowLayout {
+            types: types.to_vec(),
+            slots,
+            bitmap_len,
+            fixed_end: off,
+            nvar,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.types.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.types.is_empty()
+    }
+
+    pub fn col_type(&self, col: usize) -> ColType {
+        self.types[col]
+    }
+
+    /// Encode une ligne. `vals[0]` (l'identifiant) est ignoré.
+    pub fn encode(&self, vals: &[Value], out: &mut Vec<u8>) {
+        out.clear();
+        out.resize(self.fixed_end + 4 * self.nvar, 0);
+        let var_start = out.len();
+        for (i, v) in vals.iter().enumerate().skip(1) {
+            if v.is_null() {
+                out[(i - 1) / 8] |= 1 << ((i - 1) % 8);
+            }
+            match self.slots[i] {
+                Slot::Key => {}
+                Slot::Fixed(off) => match v {
+                    Value::Id(n) => out[off..off + 8].copy_from_slice(&n.to_le_bytes()),
+                    Value::Int(n) | Value::Ts(n) => out[off..off + 8].copy_from_slice(&n.to_le_bytes()),
+                    Value::Date(d) => out[off..off + 4].copy_from_slice(&d.to_le_bytes()),
+                    Value::Bool(b) => out[off] = *b as u8,
+                    Value::Enum(r) => out[off] = *r,
+                    _ => {}
+                },
+                Slot::Var(k) => {
+                    if let Value::Text(s) = v {
+                        out.extend_from_slice(s.as_bytes());
+                    }
+                    let end = (out.len() - var_start) as u32;
+                    let p = self.fixed_end + 4 * k;
+                    out[p..p + 4].copy_from_slice(&end.to_le_bytes());
+                }
+            }
+        }
+    }
+
+    pub fn is_null(&self, row: &[u8], col: usize) -> bool {
+        col > 0 && row[(col - 1) / 8] & (1 << ((col - 1) % 8)) != 0
+    }
+
+    /// Texte d'une colonne `text`, sans copie. `None` si nul.
+    pub fn text<'a>(&self, row: &'a [u8], col: usize) -> Option<&'a str> {
+        if self.is_null(row, col) {
+            return None;
+        }
+        let Slot::Var(k) = self.slots[col] else {
+            return None;
+        };
+        let var_start = self.fixed_end + 4 * self.nvar;
+        let end_at = |k: usize| {
+            let p = self.fixed_end + 4 * k;
+            u32::from_le_bytes([row[p], row[p + 1], row[p + 2], row[p + 3]]) as usize
+        };
+        let start = if k == 0 { 0 } else { end_at(k - 1) };
+        std::str::from_utf8(&row[var_start + start..var_start + end_at(k)]).ok()
+    }
+
+    /// Lit une colonne. `id` est la clé de la ligne.
+    pub fn get(&self, row: &[u8], id: u64, col: usize) -> Value {
+        if col == 0 {
+            return Value::Id(id);
+        }
+        if self.is_null(row, col) {
+            return Value::Null;
+        }
+        match self.slots[col] {
+            Slot::Key => Value::Id(id),
+            Slot::Fixed(off) => {
+                let b8 = |o: usize| {
+                    let mut a = [0u8; 8];
+                    a.copy_from_slice(&row[o..o + 8]);
+                    a
+                };
+                match self.types[col] {
+                    ColType::Id => Value::Id(u64::from_le_bytes(b8(off))),
+                    ColType::Int => Value::Int(i64::from_le_bytes(b8(off))),
+                    ColType::Timestamp => Value::Ts(i64::from_le_bytes(b8(off))),
+                    ColType::Date => {
+                        Value::Date(i32::from_le_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]]))
+                    }
+                    ColType::Bool => Value::Bool(row[off] != 0),
+                    ColType::Enum(_) => Value::Enum(row[off]),
+                    ColType::Text => Value::Null,
+                }
+            }
+            Slot::Var(_) => match self.text(row, col) {
+                Some(s) => Value::Text(s.into()),
+                None => Value::Null,
+            },
+        }
+    }
+
+    /// Décode toute la ligne.
+    pub fn decode(&self, row: &[u8], id: u64) -> Vec<Value> {
+        (0..self.types.len()).map(|c| self.get(row, id, c)).collect()
+    }
+}
+
+/// Une colonne dans une clé d'index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeyCol {
+    pub col: usize,
+    pub ty: ColType,
+    pub nullable: bool,
+    pub desc: bool,
+    pub nulls_first: bool,
+}
+
+/// Ajoute une valeur à une clé, selon la spécification de la colonne.
+pub fn encode_key_part(out: &mut Vec<u8>, spec: &KeyCol, v: &Value) {
+    if spec.nullable {
+        // Octet de présence : place les nuls avant ou après les valeurs.
+        let null_byte = if spec.nulls_first { 0x00 } else { 0x01 };
+        if v.is_null() {
+            out.push(null_byte);
+            return;
+        }
+        out.push(1 - null_byte);
+    }
+    let start = out.len();
+    match v {
+        Value::Id(n) => out.extend_from_slice(&n.to_be_bytes()),
+        Value::Int(n) | Value::Ts(n) => out.extend_from_slice(&((*n as u64) ^ (1 << 63)).to_be_bytes()),
+        Value::Date(d) => out.extend_from_slice(&((*d as u32) ^ (1 << 31)).to_be_bytes()),
+        Value::Bool(b) => out.push(*b as u8),
+        Value::Enum(r) => out.push(*r),
+        Value::Text(s) => {
+            for &b in s.as_bytes() {
+                out.push(b);
+                if b == 0 {
+                    out.push(0xFF);
+                }
+            }
+            out.extend_from_slice(&[0, 0]);
+        }
+        Value::Null | Value::List(_) => {}
+    }
+    if spec.desc {
+        for b in &mut out[start..] {
+            *b = !*b;
+        }
+    }
+}
+
+/// Plus petite clé strictement supérieure à toutes les clés de préfixe `p`.
+/// `None` si elle n'existe pas (préfixe vide ou tout en `0xFF`).
+pub fn prefix_end(p: &[u8]) -> Option<Vec<u8>> {
+    let mut end = p.to_vec();
+    while let Some(last) = end.last_mut() {
+        if *last < 0xFF {
+            *last += 1;
+            return Some(end);
+        }
+        end.pop();
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Générateur pseudo-aléatoire déterministe (xorshift), pour les tests de
+    /// propriété sans dépendance.
+    pub struct Rng(pub u64);
+    impl Rng {
+        pub fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+    }
+
+    fn random_value(rng: &mut Rng, ty: ColType, nullable: bool) -> Value {
+        if nullable && rng.next().is_multiple_of(5) {
+            return Value::Null;
+        }
+        match ty {
+            ColType::Id => Value::Id(match rng.next() % 4 {
+                0 => rng.next() % 3,
+                1 => u64::MAX - rng.next() % 3,
+                _ => rng.next(),
+            }),
+            ColType::Int => Value::Int(match rng.next() % 4 {
+                0 => (rng.next() % 5) as i64 - 2,
+                1 => i64::MIN + (rng.next() % 3) as i64,
+                2 => i64::MAX - (rng.next() % 3) as i64,
+                _ => rng.next() as i64,
+            }),
+            ColType::Timestamp => Value::Ts(rng.next() as i64 >> (rng.next() % 40)),
+            ColType::Date => Value::Date((rng.next() as i32) >> (rng.next() % 20)),
+            ColType::Bool => Value::Bool(rng.next().is_multiple_of(2)),
+            ColType::Enum(_) => Value::Enum((rng.next() % 4) as u8),
+            ColType::Text => {
+                let len = rng.next() % 5;
+                let alphabet = ["", "a", "b", "\0", "\u{1}", "é", "ab", "\0\0", "z", "\u{ff}"];
+                let mut s = String::new();
+                for _ in 0..len {
+                    s.push_str(alphabet[(rng.next() % alphabet.len() as u64) as usize]);
+                }
+                Value::Text(s.into())
+            }
+        }
+    }
+
+    /// Ordre attendu d'une colonne : nuls selon `nulls_first`, valeurs selon
+    /// `desc`.
+    fn expected(spec: &KeyCol, a: &Value, b: &Value) -> std::cmp::Ordering {
+        use std::cmp::Ordering::*;
+        match (a.is_null(), b.is_null()) {
+            (true, true) => Equal,
+            (true, false) => {
+                if spec.nulls_first {
+                    Less
+                } else {
+                    Greater
+                }
+            }
+            (false, true) => {
+                if spec.nulls_first {
+                    Greater
+                } else {
+                    Less
+                }
+            }
+            (false, false) => {
+                let o = a.compare(b).unwrap();
+                if spec.desc { o.reverse() } else { o }
+            }
+        }
+    }
+
+    #[test]
+    fn key_order_matches_value_order() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let types = [
+            ColType::Id,
+            ColType::Int,
+            ColType::Timestamp,
+            ColType::Date,
+            ColType::Bool,
+            ColType::Enum(0),
+            ColType::Text,
+        ];
+        for round in 0..20_000 {
+            // Clé composée de une à trois colonnes tirées au hasard.
+            let ncols = 1 + (rng.next() % 3) as usize;
+            let specs: Vec<KeyCol> = (0..ncols)
+                .map(|i| KeyCol {
+                    col: i,
+                    ty: types[(rng.next() % types.len() as u64) as usize],
+                    nullable: rng.next().is_multiple_of(2),
+                    desc: rng.next().is_multiple_of(2),
+                    nulls_first: rng.next().is_multiple_of(2),
+                })
+                .collect();
+            let gen_row =
+                |rng: &mut Rng| -> Vec<Value> { specs.iter().map(|s| random_value(rng, s.ty, s.nullable)).collect() };
+            let (a, mut b) = (gen_row(&mut rng), gen_row(&mut rng));
+            // Une fois sur trois, partage un préfixe pour éprouver les colonnes suivantes.
+            if round % 3 == 0 {
+                b[0] = a[0].clone();
+            }
+            let enc = |row: &[Value]| {
+                let mut k = Vec::new();
+                for (s, v) in specs.iter().zip(row) {
+                    encode_key_part(&mut k, s, v);
+                }
+                k
+            };
+            let mut want = std::cmp::Ordering::Equal;
+            for (s, (x, y)) in specs.iter().zip(a.iter().zip(&b)) {
+                want = expected(s, x, y);
+                if want != std::cmp::Ordering::Equal {
+                    break;
+                }
+            }
+            assert_eq!(enc(&a).cmp(&enc(&b)), want, "specs {specs:?}\na {a:?}\nb {b:?}");
+        }
+    }
+
+    #[test]
+    fn rows_round_trip() {
+        let mut rng = Rng(42);
+        let types = [
+            ColType::Id,
+            ColType::Text,
+            ColType::Bool,
+            ColType::Date,
+            ColType::Text,
+            ColType::Enum(0),
+            ColType::Timestamp,
+            ColType::Int,
+            ColType::Id,
+            ColType::Text,
+            ColType::Bool,
+        ];
+        let layout = RowLayout::new(&types);
+        let mut buf = Vec::new();
+        for _ in 0..5_000 {
+            let mut vals: Vec<Value> = types.iter().map(|t| random_value(&mut rng, *t, true)).collect();
+            vals[0] = Value::Id(rng.next());
+            let Value::Id(id) = vals[0] else { unreachable!() };
+            layout.encode(&vals, &mut buf);
+            assert_eq!(layout.decode(&buf, id), vals);
+            for (c, v) in vals.iter().enumerate().skip(1) {
+                assert_eq!(layout.is_null(&buf, c), v.is_null());
+                if let Value::Text(s) = v {
+                    assert_eq!(layout.text(&buf, c), Some(&**s));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn prefix_end_bounds() {
+        assert_eq!(prefix_end(&[1, 2]), Some(vec![1, 3]));
+        assert_eq!(prefix_end(&[1, 0xFF]), Some(vec![2]));
+        assert_eq!(prefix_end(&[0xFF, 0xFF]), None);
+        assert_eq!(prefix_end(&[]), None);
+    }
+}

@@ -1,0 +1,381 @@
+//! Programme vérifié : ce que le runtime exécute. Tout ce qui est
+//! connaissable avant l'exécution est résolu ici (noms en indices, types,
+//! index, ordre des jointures, contextes d'échappement).
+
+pub use lingot_store::{ColType, Schema, Value};
+pub use lingot_syntax::ast::CmpOp;
+pub use lingot_syntax::template::EscCtx;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Config {
+    pub name: String,
+    pub port: u16,
+    pub login_page: String,
+    pub password_min_length: usize,
+    pub data_path: String,
+}
+
+/// Type d'une valeur visible dans un gabarit ou une réponse.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ty {
+    Scalar(ColType),
+    List(Vec<Field>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    pub name: String,
+    pub ty: Ty,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamDef {
+    pub name: String,
+    pub ty: ColType,
+    /// Sans défaut : l'appelant doit le fournir.
+    pub required: bool,
+    /// Défaut `null` : la valeur peut être nulle.
+    pub nullable: bool,
+    pub default: Value,
+}
+
+/// Expression compilée. Les colonnes sont des couples (emplacement, colonne).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CExpr {
+    Const(Value),
+    Param(usize),
+    SessionUser,
+    Col {
+        slot: usize,
+        col: usize,
+    },
+    Now,
+    Today,
+    Lower(Box<CExpr>),
+    Length(Box<CExpr>),
+    Coalesce(Box<CExpr>, Box<CExpr>),
+    Not(Box<CExpr>),
+    And(Vec<CExpr>),
+    Or(Vec<CExpr>),
+    Cmp(CmpOp, Box<CExpr>, Box<CExpr>),
+    IsNull(Box<CExpr>, bool),
+    InList(Box<CExpr>, Vec<Value>),
+    Exists {
+        query: Box<Query>,
+        negated: bool,
+    },
+    /// Lignes imbriquées, en projection seulement.
+    Array(Box<Query>),
+    /// Résultat d'un agrégat, dans une requête groupée.
+    Agg(usize),
+    /// Clé de groupe, dans une requête groupée.
+    GroupKey(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AggFunc {
+    CountStar,
+    Count,
+    Sum,
+    Min,
+    Max,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AggSpec {
+    pub func: AggFunc,
+    pub arg: Option<CExpr>,
+    pub filter: Option<CExpr>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Access {
+    /// Lecture d'une ligne par identifiant.
+    Point { id: CExpr },
+    /// Parcours d'un index sur un préfixe d'égalités, avec bornes éventuelles
+    /// sur la colonne suivante. `(expr, inclusif)`.
+    Range {
+        index: usize,
+        eq: Vec<CExpr>,
+        lo: Option<(CExpr, bool)>,
+        hi: Option<(CExpr, bool)>,
+        /// Les égalités couvrent un index `unique` : une ligne au plus.
+        at_most_one: bool,
+    },
+}
+
+/// Une table dans l'ordre de jointure choisi.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub slot: usize,
+    pub table: usize,
+    pub access: Access,
+    pub left: bool,
+    /// Conditions qui décident si une ligne lue correspond.
+    pub on: Vec<CExpr>,
+    /// Conditions du `where` évaluées une fois la table liée (ligne nulle
+    /// comprise pour un `left join`).
+    pub post: Vec<CExpr>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SortKey {
+    pub expr: CExpr,
+    pub desc: bool,
+    pub nulls_first: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Query {
+    /// Conditions sans colonne de cette requête, évaluées une fois.
+    pub pre: Vec<CExpr>,
+    pub steps: Vec<Step>,
+    pub grouped: bool,
+    pub group_by: Vec<CExpr>,
+    pub aggs: Vec<AggSpec>,
+    pub project: Vec<CExpr>,
+    /// Tri en mémoire ; vide si l'index sert l'ordre.
+    pub sort: Vec<SortKey>,
+    pub limit: Option<u64>,
+    /// Taille de page : pagination par curseur sur l'index de la première
+    /// table.
+    pub page: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Policy {
+    Public,
+    Authenticated,
+    /// Implique `authenticated`.
+    Expr(CExpr),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct View {
+    pub name: String,
+    pub params: Vec<ParamDef>,
+    pub returns_one: bool,
+    pub policy: Policy,
+    /// Texte de la règle, pour `lingot access`.
+    pub policy_text: String,
+    pub query: Query,
+    pub out: Vec<Field>,
+    pub nslots: usize,
+}
+
+impl View {
+    pub fn paged(&self) -> bool {
+        self.query.page.is_some()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Builtin {
+    Signup,
+    Login,
+    Logout,
+    CreateToken,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CStmt {
+    Check {
+        cond: CExpr,
+        code: String,
+    },
+    /// `values (...)` : une expression par colonne de la table (défauts
+    /// compris, `None` = défaut dynamique appliqué à l'exécution).
+    InsertValues {
+        table: usize,
+        values: Vec<InsertValue>,
+        on_conflict_nothing: bool,
+        let_param: Option<(usize, usize)>,
+    },
+    /// `insert ... select` : la requête rend les colonnes `cols`.
+    InsertSelect {
+        table: usize,
+        cols: Vec<usize>,
+        defaults: Vec<InsertValue>,
+        query: Query,
+        on_conflict_nothing: bool,
+    },
+    Update {
+        table: usize,
+        query: Query,
+        sets: Vec<(usize, CExpr)>,
+    },
+    Delete {
+        table: usize,
+        query: Query,
+    },
+    Return {
+        items: Vec<(String, CExpr, ColType)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum InsertValue {
+    Expr(CExpr),
+    Now,
+    Today,
+    SessionUser,
+    /// Colonne fournie par le `select`.
+    FromSelect(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Action {
+    pub name: String,
+    pub params: Vec<ParamDef>,
+    /// Nombre de variables `let`, rangées après les paramètres.
+    pub nlets: usize,
+    pub policy: Policy,
+    pub policy_text: String,
+    pub stmts: Vec<CStmt>,
+    pub returns: Vec<(String, ColType)>,
+    pub builtin: Option<Builtin>,
+    pub nslots: usize,
+    /// Codes d'erreur que l'action peut rendre.
+    pub error_codes: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Seg {
+    Lit(String),
+    /// Indice du paramètre.
+    Param(usize),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ArgSrc {
+    Param(usize),
+    Const(Value),
+    SessionUser,
+    /// Argument absent : défaut de la vue.
+    Default,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Load {
+    pub name: String,
+    pub view: usize,
+    /// Un argument par paramètre de la vue.
+    pub args: Vec<ArgSrc>,
+    /// Source du curseur pour une vue paginée.
+    pub cursor: Option<usize>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
+    pub path: String,
+    pub segs: Vec<Seg>,
+    pub params: Vec<ParamDef>,
+    pub authenticated: bool,
+    pub loads: Vec<Load>,
+    pub template: Vec<Op>,
+    /// Nombre de variables de boucle.
+    pub nvars: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Api {
+    pub is_view: bool,
+    pub target: usize,
+    pub path: String,
+    pub segs: Vec<ApiSeg>,
+    pub status: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ApiSeg {
+    Lit(String),
+    /// Indice du paramètre de la vue ou de l'action.
+    Param(usize),
+}
+
+/// Origine d'une valeur dans un gabarit.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Src {
+    /// Champ du résultat d'un `load` (objet d'une vue `returns one`).
+    LoadField {
+        load: usize,
+        field: usize,
+    },
+    /// Lignes d'une vue.
+    LoadRows {
+        load: usize,
+    },
+    LoadCursor {
+        load: usize,
+    },
+    /// Champ de la ligne courante d'une boucle.
+    VarField {
+        var: usize,
+        field: usize,
+    },
+    Param(usize),
+    SessionUser,
+    RequestPath,
+    RequestError,
+    RequestResult(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Cond {
+    /// Vrai si la valeur n'est ni nulle, ni fausse, ni vide.
+    Truthy(Src),
+    Eq(Src, Value),
+    EqSrc(Src, Src),
+    Const(bool),
+    Not(Box<Cond>),
+    And(Box<Cond>, Box<Cond>),
+    Or(Box<Cond>, Box<Cond>),
+}
+
+/// Instruction d'un gabarit compilé.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    Text(String),
+    Out {
+        src: Src,
+        ty: ColType,
+        ctx: EscCtx,
+    },
+    If {
+        cond: Cond,
+        then: Vec<Op>,
+        els: Vec<Op>,
+    },
+    Each {
+        src: Src,
+        var: usize,
+        body: Vec<Op>,
+        els: Vec<Op>,
+    },
+    /// Balise ouvrante d'un formulaire d'action et ses champs cachés.
+    Form {
+        action: usize,
+        attrs: Vec<Op>,
+        then: Option<Vec<Op>>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Program {
+    pub config: Config,
+    pub schema: Schema,
+    pub views: Vec<View>,
+    pub actions: Vec<Action>,
+    pub pages: Vec<Page>,
+    pub apis: Vec<Api>,
+}
+
+impl Program {
+    pub fn view(&self, name: &str) -> Option<usize> {
+        self.views.iter().position(|v| v.name == name)
+    }
+
+    pub fn action(&self, name: &str) -> Option<usize> {
+        self.actions.iter().position(|a| a.name == name)
+    }
+}

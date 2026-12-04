@@ -1,0 +1,2268 @@
+//! Compilation des expressions, des requêtes et des actions : résolution des
+//! noms, typage, choix des index, ordre des jointures.
+
+use crate::ir::*;
+use lingot_store::schema::{DefaultKind, IndexDef};
+use lingot_store::{KeyCol, value};
+use lingot_syntax::ast::{self, Expr, ExprKind, Ident, InsertSource, Select, Stmt};
+use lingot_syntax::{Diagnostic, Span};
+use std::collections::{BTreeSet, HashMap};
+
+/// Expression typée.
+#[derive(Clone, Debug)]
+pub struct Typed {
+    pub e: CExpr,
+    /// `None` : littéral `null` sans type.
+    pub ty: Option<ColType>,
+    pub nullable: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct Alias {
+    pub name: String,
+    pub table: usize,
+    pub slot: usize,
+    pub nullable: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scope {
+    pub aliases: Vec<Alias>,
+    /// Cible d'un `update` ou d'un `delete` : colonnes sans qualificatif.
+    pub bare: bool,
+}
+
+/// État d'une unité de compilation (vue, action ou règle).
+#[derive(Clone, Debug, Default)]
+pub struct Unit {
+    pub params: Vec<ParamDef>,
+    pub nslots: usize,
+    /// `session.user_id` ne peut pas être nul.
+    pub authenticated: bool,
+    pub pred_stack: Vec<String>,
+}
+
+impl Unit {
+    fn slot(&mut self) -> usize {
+        self.nslots += 1;
+        self.nslots - 1
+    }
+}
+
+/// Environnement des paramètres : ceux de l'unité, ou les arguments d'un
+/// prédicat en cours d'expansion.
+pub enum PEnv<'e> {
+    Unit,
+    Pred(&'e HashMap<String, Typed>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct IndexReq {
+    pub table: usize,
+    pub eq: Vec<usize>,
+    /// (colonne, desc, nulls_first)
+    pub tail: Vec<(usize, bool, bool)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SelMode {
+    View,
+    Exists,
+    Array,
+    InsertSelect,
+}
+
+pub struct Planned {
+    pub query: Query,
+    pub fields: Vec<Field>,
+    /// Type et nullabilité de chaque colonne projetée.
+    pub cols: Vec<(Option<ColType>, bool)>,
+    /// Chaque étape lit une ligne au plus.
+    pub single_row: bool,
+}
+
+pub struct Compiler<'a> {
+    pub files: &'a [String],
+    pub errs: Vec<Diagnostic>,
+    pub schema: Schema,
+    pub enum_vals: Vec<Vec<String>>,
+    pub predicates: HashMap<String, &'a ast::PredicateDecl>,
+    pub reqs: BTreeSet<IndexReq>,
+    /// Seconde passe : les index sont figés, les accès les désignent.
+    pub frozen: bool,
+}
+
+struct Conj {
+    expr: CExpr,
+    deps: Vec<usize>,
+    used: bool,
+    /// `Some(i)` : condition `on` de la source `i` ; `None` : `where`.
+    on_of: Option<usize>,
+}
+
+struct Source {
+    slot: usize,
+    table: usize,
+    left: bool,
+    span: Span,
+    alias: String,
+}
+
+fn lit_kind(e: &Expr) -> bool {
+    matches!(
+        e.kind,
+        ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_)
+    )
+}
+
+pub fn type_name(schema: &Schema, ty: ColType) -> String {
+    match ty {
+        ColType::Id => "id".into(),
+        ColType::Int => "int".into(),
+        ColType::Bool => "bool".into(),
+        ColType::Text => "text".into(),
+        ColType::Date => "date".into(),
+        ColType::Timestamp => "timestamp".into(),
+        ColType::Enum(e) => schema.enums[e as usize].0.clone(),
+    }
+}
+
+/// Emplacements référencés par une expression, sous-requêtes comprises.
+pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
+    match e {
+        CExpr::Col { slot, .. } => {
+            if !out.contains(slot) {
+                out.push(*slot);
+            }
+        }
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+            slots_of(a, out)
+        }
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+            slots_of(a, out);
+            slots_of(b, out);
+        }
+        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| slots_of(x, out)),
+        CExpr::Exists { query, .. } | CExpr::Array(query) => query_slots(query, out),
+        CExpr::Const(_)
+        | CExpr::Param(_)
+        | CExpr::SessionUser
+        | CExpr::Now
+        | CExpr::Today
+        | CExpr::Agg(_)
+        | CExpr::GroupKey(_) => {}
+    }
+}
+
+fn query_slots(q: &Query, out: &mut Vec<usize>) {
+    q.pre.iter().for_each(|x| slots_of(x, out));
+    for s in &q.steps {
+        match &s.access {
+            Access::Point { id } => slots_of(id, out),
+            Access::Range { eq, lo, hi, .. } => {
+                eq.iter().for_each(|x| slots_of(x, out));
+                for b in [lo, hi].into_iter().flatten() {
+                    slots_of(&b.0, out);
+                }
+            }
+        }
+        s.on.iter().chain(&s.post).for_each(|x| slots_of(x, out));
+    }
+    q.group_by.iter().chain(&q.project).for_each(|x| slots_of(x, out));
+    for a in &q.aggs {
+        a.arg.iter().chain(&a.filter).for_each(|x| slots_of(x, out));
+    }
+    q.sort.iter().for_each(|k| slots_of(&k.expr, out));
+}
+
+/// Tables lues par une expression (sous-requêtes).
+pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
+    match e {
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+            expr_tables(a, out)
+        }
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+            expr_tables(a, out);
+            expr_tables(b, out);
+        }
+        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| expr_tables(x, out)),
+        CExpr::Exists { query, .. } | CExpr::Array(query) => query_tables(query, out),
+        _ => {}
+    }
+}
+
+pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
+    q.pre.iter().for_each(|x| expr_tables(x, out));
+    for s in &q.steps {
+        out.insert(s.table);
+        match &s.access {
+            Access::Point { id } => expr_tables(id, out),
+            Access::Range { eq, lo, hi, .. } => {
+                eq.iter().for_each(|x| expr_tables(x, out));
+                for b in [lo, hi].into_iter().flatten() {
+                    expr_tables(&b.0, out);
+                }
+            }
+        }
+        s.on.iter().chain(&s.post).for_each(|x| expr_tables(x, out));
+    }
+    q.group_by.iter().chain(&q.project).for_each(|x| expr_tables(x, out));
+    for a in &q.aggs {
+        a.arg.iter().chain(&a.filter).for_each(|x| expr_tables(x, out));
+    }
+}
+
+fn flatten_and(e: CExpr, out: &mut Vec<CExpr>) {
+    match e {
+        CExpr::And(v) => v.into_iter().for_each(|x| flatten_and(x, out)),
+        other => out.push(other),
+    }
+}
+
+fn flip(op: CmpOp) -> CmpOp {
+    match op {
+        CmpOp::Lt => CmpOp::Gt,
+        CmpOp::Le => CmpOp::Ge,
+        CmpOp::Gt => CmpOp::Lt,
+        CmpOp::Ge => CmpOp::Le,
+        o => o,
+    }
+}
+
+impl<'a> Compiler<'a> {
+    pub fn err(&mut self, code: &'static str, span: Span, msg: impl Into<String>, fix: impl Into<String>) {
+        let file = self.files.get(span.file as usize).cloned().unwrap_or_default();
+        self.errs.push(Diagnostic::new(code, &file, span, msg, fix));
+    }
+
+    fn tname(&self, ty: ColType) -> String {
+        type_name(&self.schema, ty)
+    }
+
+    pub fn resolve_type(&mut self, id: &Ident) -> Option<ColType> {
+        Some(match id.name.as_str() {
+            "id" => ColType::Id,
+            "int" => ColType::Int,
+            "bool" => ColType::Bool,
+            "text" => ColType::Text,
+            "date" => ColType::Date,
+            "timestamp" => ColType::Timestamp,
+            other => {
+                if let Some(i) = self.schema.enums.iter().position(|e| e.0 == other) {
+                    ColType::Enum(i as u16)
+                } else {
+                    let hint = match other {
+                        "integer" | "bigint" | "smallint" | "serial" | "number" => {
+                            "use `int` (or `id` for an identifier)"
+                        }
+                        "boolean" => "use `bool`",
+                        "varchar" | "string" | "char" | "uuid" => "use `text`",
+                        "datetime" | "timestamptz" => "use `timestamp`",
+                        "float" | "double" | "real" | "decimal" | "numeric" => {
+                            "there are no floating-point numbers; use `int` (store cents)"
+                        }
+                        "json" | "jsonb" => "there is no JSON column; use tables and columns",
+                        _ => "types are `id`, `int`, `bool`, `text`, `date`, `timestamp` or a declared `enum`",
+                    };
+                    self.err("E0208", id.span, format!("unknown type `{other}`"), hint);
+                    return None;
+                }
+            }
+        })
+    }
+
+    /// Convertit un littéral vers un type attendu.
+    pub fn literal(&mut self, e: &Expr, hint: Option<ColType>) -> Option<Typed> {
+        let (v, ty) = match (&e.kind, hint) {
+            (ExprKind::Null, h) => {
+                return Some(Typed {
+                    e: CExpr::Const(Value::Null),
+                    ty: h,
+                    nullable: true,
+                });
+            }
+            (ExprKind::Bool(b), _) => (Value::Bool(*b), ColType::Bool),
+            (ExprKind::Int(n), Some(ColType::Id)) => {
+                if *n < 0 {
+                    self.err("E0205", e.span, "an `id` cannot be negative", "use a positive number");
+                    return None;
+                }
+                (Value::Id(*n as u64), ColType::Id)
+            }
+            (ExprKind::Int(n), _) => (Value::Int(*n), ColType::Int),
+            (ExprKind::Str(s), Some(ColType::Enum(en))) => {
+                let vals = &self.enum_vals[en as usize];
+                match vals.iter().position(|v| v == s) {
+                    Some(r) => (Value::Enum(r as u8), ColType::Enum(en)),
+                    None => {
+                        let name = self.schema.enums[en as usize].0.clone();
+                        let list = vals.iter().map(|v| format!("'{v}'")).collect::<Vec<_>>().join(", ");
+                        self.err(
+                            "E0205",
+                            e.span,
+                            format!("'{s}' is not a value of enum `{name}`"),
+                            format!("use one of {list}"),
+                        );
+                        return None;
+                    }
+                }
+            }
+            (ExprKind::Str(s), Some(ColType::Date)) => match value::parse_date(s) {
+                Some(d) => (Value::Date(d), ColType::Date),
+                None => {
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("'{s}' is not a date"),
+                        "write dates as 'YYYY-MM-DD'",
+                    );
+                    return None;
+                }
+            },
+            (ExprKind::Str(s), Some(ColType::Timestamp)) => match value::parse_timestamp(s) {
+                Some(t) => (Value::Ts(t), ColType::Timestamp),
+                None => {
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("'{s}' is not a timestamp"),
+                        "write timestamps as RFC 3339: '2026-01-31T10:00:00Z'",
+                    );
+                    return None;
+                }
+            },
+            (ExprKind::Str(s), _) => (Value::text(s), ColType::Text),
+            _ => return None,
+        };
+        Some(Typed {
+            e: CExpr::Const(v),
+            ty: Some(ty),
+            nullable: false,
+        })
+    }
+
+    fn mismatch(&mut self, span: Span, what: &str, want: ColType, got: Option<ColType>) {
+        let w = self.tname(want);
+        let g = got.map(|t| self.tname(t)).unwrap_or_else(|| "null".into());
+        self.err(
+            "E0205",
+            span,
+            format!("{what}: expected `{w}`, found `{g}`"),
+            format!("use a value of type `{w}`; types never convert implicitly"),
+        );
+    }
+
+    fn want_bool(&mut self, t: &Typed, span: Span, what: &str) -> bool {
+        if t.ty == Some(ColType::Bool) {
+            true
+        } else {
+            let g = t.ty.map(|x| self.tname(x)).unwrap_or_else(|| "null".into());
+            self.err(
+                "E0205",
+                span,
+                format!("{what} must be a boolean, found `{g}`"),
+                "write a condition, for example `col = value`, `col is not null` or `exists (...)`",
+            );
+            false
+        }
+    }
+
+    /// Compile une expression scalaire.
+    #[allow(clippy::too_many_arguments)]
+    pub fn expr(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        hint: Option<ColType>,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        match &e.kind {
+            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => self.literal(e, hint),
+            ExprKind::Param(name) => match penv {
+                PEnv::Pred(map) => match map.get(name) {
+                    Some(t) => Some(t.clone()),
+                    None => {
+                        let known = map.keys().map(|k| format!("`:{k}`")).collect::<Vec<_>>().join(", ");
+                        self.err(
+                            "E0203",
+                            e.span,
+                            format!("unknown parameter `:{name}` in predicate"),
+                            format!("a predicate reads only its own parameters ({known}); add `{name} <type>` to its parameter list"),
+                        );
+                        None
+                    }
+                },
+                PEnv::Unit => match unit.params.iter().position(|p| p.name == *name) {
+                    Some(i) => {
+                        let p = &unit.params[i];
+                        Some(Typed {
+                            e: CExpr::Param(i),
+                            ty: Some(p.ty),
+                            nullable: p.nullable,
+                        })
+                    }
+                    None => {
+                        let known = unit
+                            .params
+                            .iter()
+                            .map(|p| format!("`:{}`", p.name))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        self.err(
+                            "E0203",
+                            e.span,
+                            format!("unknown parameter `:{name}`"),
+                            if known.is_empty() {
+                                format!("declare it in the parameter list: `{name} <type>`")
+                            } else {
+                                format!("declare `{name} <type>` in the parameter list, or use one of {known}")
+                            },
+                        );
+                        None
+                    }
+                },
+            },
+            ExprKind::SessionUserId => Some(Typed {
+                e: CExpr::SessionUser,
+                ty: Some(ColType::Id),
+                nullable: !unit.authenticated,
+            }),
+            ExprKind::Column { table, name } => self.column(scopes, table.as_deref(), name, e.span),
+            ExprKind::Call {
+                name,
+                args,
+                star,
+                filter,
+            } => self.call(unit, scopes, penv, e, name, args, *star, filter.as_deref(), aggs),
+            ExprKind::Not(inner) => {
+                let t = self.expr(unit, scopes, penv, inner, Some(ColType::Bool), aggs)?;
+                if !self.want_bool(&t, inner.span, "operand of `not`") {
+                    return None;
+                }
+                Some(Typed {
+                    e: CExpr::Not(Box::new(t.e)),
+                    ty: Some(ColType::Bool),
+                    nullable: t.nullable,
+                })
+            }
+            ExprKind::And(l, r) | ExprKind::Or(l, r) => {
+                let is_and = matches!(e.kind, ExprKind::And(..));
+                let a = self.expr(unit, scopes, penv, l, Some(ColType::Bool), aggs);
+                let b = self.expr(unit, scopes, penv, r, Some(ColType::Bool), aggs);
+                let (a, b) = (a?, b?);
+                let word = if is_and { "operand of `and`" } else { "operand of `or`" };
+                if !self.want_bool(&a, l.span, word) | !self.want_bool(&b, r.span, word) {
+                    return None;
+                }
+                let mut parts = Vec::new();
+                for x in [a.e, b.e] {
+                    match (is_and, x) {
+                        (true, CExpr::And(v)) | (false, CExpr::Or(v)) => parts.extend(v),
+                        (_, x) => parts.push(x),
+                    }
+                }
+                Some(Typed {
+                    e: if is_and { CExpr::And(parts) } else { CExpr::Or(parts) },
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
+            ExprKind::Cmp(op, l, r) => {
+                let (a, b) = self.pair(unit, scopes, penv, l, r, aggs)?;
+                Some(Typed {
+                    e: CExpr::Cmp(*op, Box::new(a.e), Box::new(b.e)),
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
+            ExprKind::Between(x, lo, hi) => {
+                let (a, l) = self.pair(unit, scopes, penv, x, lo, aggs)?;
+                let (a2, h) = self.pair(unit, scopes, penv, x, hi, aggs)?;
+                Some(Typed {
+                    e: CExpr::And(vec![
+                        CExpr::Cmp(CmpOp::Ge, Box::new(a.e), Box::new(l.e)),
+                        CExpr::Cmp(CmpOp::Le, Box::new(a2.e), Box::new(h.e)),
+                    ]),
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || l.nullable || h.nullable,
+                })
+            }
+            ExprKind::IsNull { expr, negated } => {
+                let t = self.expr(unit, scopes, penv, expr, None, aggs)?;
+                Some(Typed {
+                    e: CExpr::IsNull(Box::new(t.e), *negated),
+                    ty: Some(ColType::Bool),
+                    nullable: false,
+                })
+            }
+            ExprKind::InList(x, items) => {
+                let t = self.expr(unit, scopes, penv, x, None, aggs)?;
+                let Some(ty) = t.ty else {
+                    self.err(
+                        "E0205",
+                        x.span,
+                        "`null in (...)` is never true",
+                        "test a column or a parameter",
+                    );
+                    return None;
+                };
+                let mut vals = Vec::new();
+                for it in items {
+                    if !lit_kind(it) || matches!(it.kind, ExprKind::Null) {
+                        self.err(
+                            "E0205",
+                            it.span,
+                            "`in (...)` accepts only non-null literals",
+                            "list literal values: `x in ('a', 'b')`; for other cases write `x = :p or x = :q`",
+                        );
+                        return None;
+                    }
+                    let l = self.literal(it, Some(ty))?;
+                    if l.ty != Some(ty) {
+                        self.mismatch(it.span, "value in `in (...)`", ty, l.ty);
+                        return None;
+                    }
+                    if let CExpr::Const(v) = l.e {
+                        vals.push(v);
+                    }
+                }
+                Some(Typed {
+                    e: CExpr::InList(Box::new(t.e), vals),
+                    ty: Some(ColType::Bool),
+                    nullable: t.nullable,
+                })
+            }
+            ExprKind::Exists { select, negated } => {
+                let p = self.select(unit, scopes, penv, select, SelMode::Exists, &[])?;
+                Some(Typed {
+                    e: CExpr::Exists {
+                        query: Box::new(p.query),
+                        negated: *negated,
+                    },
+                    ty: Some(ColType::Bool),
+                    nullable: false,
+                })
+            }
+            ExprKind::Array(_) => {
+                self.err(
+                    "E0404",
+                    e.span,
+                    "`array(select ...)` is only allowed as a selected column of a view",
+                    "move it to the select list: `select t.id, array(select ...) as items from ...`",
+                );
+                None
+            }
+        }
+    }
+
+    /// Compile les deux côtés d'une comparaison et vérifie leurs types.
+    fn pair(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        l: &Expr,
+        r: &Expr,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<(Typed, Typed)> {
+        let (a, b) = if lit_kind(l) && !lit_kind(r) {
+            let b = self.expr(unit, scopes, penv, r, None, aggs)?;
+            let a = self.expr(unit, scopes, penv, l, b.ty, aggs)?;
+            (a, b)
+        } else {
+            let a = self.expr(unit, scopes, penv, l, None, aggs)?;
+            let b = self.expr(unit, scopes, penv, r, a.ty, aggs)?;
+            (a, b)
+        };
+        for (t, x) in [(&a, l), (&b, r)] {
+            if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
+                self.err(
+                    "E0205",
+                    x.span,
+                    "a comparison with `null` is never true",
+                    "write `is null` or `is not null`",
+                );
+                return None;
+            }
+        }
+        if a.ty != b.ty {
+            let (ta, tb) = (self.tname(a.ty?), self.tname(b.ty?));
+            self.err(
+                "E0205",
+                r.span,
+                format!("cannot compare `{ta}` with `{tb}`"),
+                format!("both sides must have the same type; declare the parameter or column as `{ta}`"),
+            );
+            return None;
+        }
+        Some((a, b))
+    }
+
+    fn column(&mut self, scopes: &[Scope], table: Option<&str>, name: &str, span: Span) -> Option<Typed> {
+        match table {
+            Some(q) => {
+                for sc in scopes.iter().rev() {
+                    if let Some(a) = sc.aliases.iter().find(|a| a.name == q) {
+                        let t = &self.schema.tables[a.table];
+                        return match t.col(name) {
+                            Some(c) => Some(Typed {
+                                e: CExpr::Col { slot: a.slot, col: c },
+                                ty: Some(t.cols[c].ty),
+                                nullable: a.nullable || !t.cols[c].not_null,
+                            }),
+                            None => {
+                                let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                                let tn = t.name.clone();
+                                self.err(
+                                    "E0202",
+                                    span,
+                                    format!("table `{tn}` has no column `{name}`"),
+                                    format!("columns of `{tn}`: {cols}"),
+                                );
+                                None
+                            }
+                        };
+                    }
+                }
+                let known: Vec<String> = scopes
+                    .iter()
+                    .flat_map(|s| s.aliases.iter().map(|a| format!("`{}`", a.name)))
+                    .collect();
+                self.err(
+                    "E0201",
+                    span,
+                    format!("unknown table alias `{q}`"),
+                    if known.is_empty() {
+                        "no table is in scope here; read rows with `exists (select 1 from t x where ...)`".to_string()
+                    } else {
+                        format!("aliases in scope: {}", known.join(", "))
+                    },
+                );
+                None
+            }
+            None => {
+                if let Some(sc) = scopes.last()
+                    && sc.bare
+                    && let Some(a) = sc.aliases.first()
+                {
+                    let t = &self.schema.tables[a.table];
+                    return match t.col(name) {
+                        Some(c) => Some(Typed {
+                            e: CExpr::Col { slot: a.slot, col: c },
+                            ty: Some(t.cols[c].ty),
+                            nullable: !t.cols[c].not_null,
+                        }),
+                        None => {
+                            let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                            let tn = t.name.clone();
+                            self.err(
+                                "E0202",
+                                span,
+                                format!("table `{tn}` has no column `{name}`"),
+                                format!("columns of `{tn}`: {cols}; parameters are written `:{name}`"),
+                            );
+                            None
+                        }
+                    };
+                }
+                let cands: Vec<String> = scopes
+                    .iter()
+                    .rev()
+                    .flat_map(|s| s.aliases.iter())
+                    .filter(|a| self.schema.tables[a.table].col(name).is_some())
+                    .map(|a| format!("`{}.{name}`", a.name))
+                    .collect();
+                self.err(
+                    "E0210",
+                    span,
+                    format!("column `{name}` must be qualified with its table alias"),
+                    if cands.is_empty() {
+                        format!("write `alias.{name}`; a parameter is written `:{name}`")
+                    } else {
+                        format!("write {}", cands.join(" or "))
+                    },
+                );
+                None
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        name: &str,
+        args: &[Expr],
+        star: bool,
+        filter: Option<&Expr>,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        let is_agg = matches!(name, "count" | "sum" | "min" | "max");
+        if filter.is_some() && !is_agg {
+            self.err(
+                "E0214",
+                e.span,
+                format!("`filter` on `{name}`, which is not an aggregate"),
+                "`filter (where ...)` follows `count`, `sum`, `min` or `max`",
+            );
+            return None;
+        }
+        if star && name != "count" {
+            self.err(
+                "E0204",
+                e.span,
+                format!("`{name}(*)` does not exist"),
+                "only `count(*)` takes `*`",
+            );
+            return None;
+        }
+        let arity = |this: &mut Self, n: usize, sig: &str| -> bool {
+            if args.len() == n {
+                true
+            } else {
+                this.err(
+                    "E0204",
+                    e.span,
+                    format!("`{name}` takes {n} argument(s), found {}", args.len()),
+                    format!("write `{sig}`"),
+                );
+                false
+            }
+        };
+        match name {
+            "now" => arity(self, 0, "now()").then_some(Typed {
+                e: CExpr::Now,
+                ty: Some(ColType::Timestamp),
+                nullable: false,
+            }),
+            "today" => arity(self, 0, "today()").then_some(Typed {
+                e: CExpr::Today,
+                ty: Some(ColType::Date),
+                nullable: false,
+            }),
+            "lower" | "length" => {
+                if !arity(self, 1, &format!("{name}(text)")) {
+                    return None;
+                }
+                let t = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs)?;
+                if t.ty != Some(ColType::Text) {
+                    self.mismatch(args[0].span, &format!("argument of `{name}`"), ColType::Text, t.ty);
+                    return None;
+                }
+                Some(if name == "lower" {
+                    Typed {
+                        e: CExpr::Lower(Box::new(t.e)),
+                        ty: Some(ColType::Text),
+                        nullable: t.nullable,
+                    }
+                } else {
+                    Typed {
+                        e: CExpr::Length(Box::new(t.e)),
+                        ty: Some(ColType::Int),
+                        nullable: t.nullable,
+                    }
+                })
+            }
+            "coalesce" => {
+                if !arity(self, 2, "coalesce(a, b)") {
+                    return None;
+                }
+                let a = self.expr(unit, scopes, penv, &args[0], hint_none(), aggs)?;
+                let b = self.expr(unit, scopes, penv, &args[1], a.ty, aggs)?;
+                let Some(ty) = a.ty else {
+                    self.err(
+                        "E0205",
+                        args[0].span,
+                        "first argument of `coalesce` is `null`",
+                        "pass a column or a parameter first",
+                    );
+                    return None;
+                };
+                if b.ty != Some(ty) {
+                    self.mismatch(args[1].span, "second argument of `coalesce`", ty, b.ty);
+                    return None;
+                }
+                Some(Typed {
+                    e: CExpr::Coalesce(Box::new(a.e), Box::new(b.e)),
+                    ty: Some(ty),
+                    nullable: b.nullable,
+                })
+            }
+            "count" | "sum" | "min" | "max" => {
+                if aggs.is_none() {
+                    self.err(
+                        "E0214",
+                        e.span,
+                        format!("aggregate `{name}` is not allowed here"),
+                        "aggregates belong in the select list of a view; to test for rows use `exists (...)`",
+                    );
+                    return None;
+                }
+                let mut none: Option<&mut Vec<AggSpec>> = None;
+                let (func, arg, ty, nullable) = if star {
+                    (AggFunc::CountStar, None, ColType::Int, false)
+                } else {
+                    if !arity(self, 1, &format!("{name}(column)")) {
+                        return None;
+                    }
+                    let t = self.expr(unit, scopes, penv, &args[0], None, &mut none)?;
+                    let Some(aty) = t.ty else {
+                        self.err("E0205", args[0].span, "aggregate of `null`", "aggregate a column");
+                        return None;
+                    };
+                    match name {
+                        "count" => (AggFunc::Count, Some(t.e), ColType::Int, false),
+                        "sum" => {
+                            if aty != ColType::Int {
+                                self.mismatch(args[0].span, "argument of `sum`", ColType::Int, Some(aty));
+                                return None;
+                            }
+                            (AggFunc::Sum, Some(t.e), ColType::Int, true)
+                        }
+                        "min" => (AggFunc::Min, Some(t.e), aty, true),
+                        _ => (AggFunc::Max, Some(t.e), aty, true),
+                    }
+                };
+                let filter = match filter {
+                    Some(f) => {
+                        let t = self.expr(unit, scopes, penv, f, Some(ColType::Bool), &mut none)?;
+                        if !self.want_bool(&t, f.span, "aggregate filter") {
+                            return None;
+                        }
+                        Some(t.e)
+                    }
+                    None => None,
+                };
+                let list = aggs.as_mut()?;
+                list.push(AggSpec { func, arg, filter });
+                Some(Typed {
+                    e: CExpr::Agg(list.len() - 1),
+                    ty: Some(ty),
+                    nullable,
+                })
+            }
+            _ => {
+                let Some(pred) = self.predicates.get(name).copied() else {
+                    let preds = self.predicates.keys().map(|k| format!("`{k}`")).collect::<Vec<_>>();
+                    let mut preds = preds;
+                    preds.sort();
+                    self.err(
+                        "E0204",
+                        e.span,
+                        format!("unknown function or predicate `{name}`"),
+                        format!(
+                            "functions: `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
+                        ),
+                    );
+                    return None;
+                };
+                if unit.pred_stack.iter().any(|p| p == name) {
+                    self.err(
+                        "E0213",
+                        e.span,
+                        format!("predicate `{name}` calls itself"),
+                        "predicates are not recursive; write the condition with `exists (...)`",
+                    );
+                    return None;
+                }
+                if args.len() != pred.params.len() {
+                    let sig = pred
+                        .params
+                        .iter()
+                        .map(|p| format!("{} {}", p.name.name, p.ty.name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.err(
+                        "E0204",
+                        e.span,
+                        format!(
+                            "predicate `{name}` takes {} argument(s), found {}",
+                            pred.params.len(),
+                            args.len()
+                        ),
+                        format!("call it as `{name}({sig})`"),
+                    );
+                    return None;
+                }
+                let mut map = HashMap::new();
+                let mut none: Option<&mut Vec<AggSpec>> = None;
+                for (p, a) in pred.params.iter().zip(args) {
+                    let pty = self.resolve_type(&p.ty)?;
+                    let t = self.expr(unit, scopes, penv, a, Some(pty), &mut none)?;
+                    if t.ty.is_some() && t.ty != Some(pty) {
+                        self.mismatch(a.span, &format!("argument `{}` of `{name}`", p.name.name), pty, t.ty);
+                        return None;
+                    }
+                    map.insert(
+                        p.name.name.clone(),
+                        Typed {
+                            e: t.e,
+                            ty: Some(pty),
+                            nullable: t.nullable,
+                        },
+                    );
+                }
+                unit.pred_stack.push(name.to_string());
+                // Le corps du prédicat ne voit que ses paramètres : aucune
+                // table de l'appelant.
+                let mut inner: Vec<Scope> = Vec::new();
+                let body = self.expr(
+                    unit,
+                    &mut inner,
+                    &PEnv::Pred(&map),
+                    &pred.body,
+                    Some(ColType::Bool),
+                    &mut none,
+                );
+                unit.pred_stack.pop();
+                let body = body?;
+                if !self.want_bool(&body, pred.body.span, &format!("body of predicate `{name}`")) {
+                    return None;
+                }
+                Some(body)
+            }
+        }
+    }
+
+    // ---- Requêtes ----
+
+    fn table_idx(&mut self, id: &Ident) -> Option<usize> {
+        match self.schema.table(&id.name) {
+            Some(t) => Some(t),
+            None => {
+                let mut names: Vec<&str> = self.schema.tables.iter().map(|t| t.name.as_str()).collect();
+                names.sort();
+                let list = names.join(", ");
+                self.err(
+                    "E0201",
+                    id.span,
+                    format!("unknown table `{}`", id.name),
+                    format!("declared tables: {list}"),
+                );
+                None
+            }
+        }
+    }
+
+    /// Demande un index pour un accès. Rend l'indice de l'index et l'ordre
+    /// des colonnes d'égalité dans sa clé.
+    fn request_index(
+        &mut self,
+        table: usize,
+        eq: &[usize],
+        tail: &[(usize, bool, bool)],
+    ) -> (Option<usize>, Vec<usize>) {
+        let mut eq_sorted = eq.to_vec();
+        eq_sorted.sort();
+        let t = &self.schema.tables[table];
+        let tail: Vec<(usize, bool, bool)> = tail
+            .iter()
+            .map(|&(c, d, nf)| (c, d, nf && !t.cols[c].not_null))
+            .collect();
+        let req = IndexReq {
+            table,
+            eq: eq_sorted.clone(),
+            tail,
+        };
+        let found = find_index(&self.schema, &req);
+        if !self.frozen {
+            self.reqs.insert(req);
+        }
+        match found {
+            Some(i) => {
+                let order = self.schema.tables[table].indexes[i].cols[..eq.len()]
+                    .iter()
+                    .map(|k| k.col)
+                    .collect();
+                (Some(i), order)
+            }
+            None => (None, eq_sorted),
+        }
+    }
+
+    /// Planifie un `select`.
+    pub fn select(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sel: &Select,
+        mode: SelMode,
+        hints: &[ColType],
+    ) -> Option<Planned> {
+        // Sources et portée.
+        let mut scope = Scope::default();
+        let mut sources: Vec<Source> = Vec::new();
+        let mut ok = true;
+        let refs = std::iter::once((&sel.from, false)).chain(sel.joins.iter().map(|j| (&j.table, j.left)));
+        for (tr, left) in refs {
+            let Some(table) = self.table_idx(&tr.table) else {
+                ok = false;
+                continue;
+            };
+            if scope.aliases.iter().any(|a| a.name == tr.alias.name)
+                || scopes.iter().any(|s| s.aliases.iter().any(|a| a.name == tr.alias.name))
+            {
+                self.err(
+                    "E0207",
+                    tr.alias.span,
+                    format!("alias `{}` is already used", tr.alias.name),
+                    "give each table a distinct alias, including in subqueries",
+                );
+                ok = false;
+                continue;
+            }
+            let slot = unit.slot();
+            scope.aliases.push(Alias {
+                name: tr.alias.name.clone(),
+                table,
+                slot,
+                nullable: false,
+            });
+            sources.push(Source {
+                slot,
+                table,
+                left,
+                span: tr.table.span,
+                alias: tr.alias.name.clone(),
+            });
+        }
+        if !ok {
+            return None;
+        }
+        let own: Vec<usize> = sources.iter().map(|s| s.slot).collect();
+        scopes.push(scope);
+        let result = self.select_in_scope(unit, scopes, penv, sel, mode, hints, &sources, &own);
+        scopes.pop();
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn select_in_scope(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sel: &Select,
+        mode: SelMode,
+        hints: &[ColType],
+        sources: &[Source],
+        own: &[usize],
+    ) -> Option<Planned> {
+        let mut none: Option<&mut Vec<AggSpec>> = None;
+        let mut conjs: Vec<Conj> = Vec::new();
+        let mut ok = true;
+        let mut add_conjs = |this: &mut Self,
+                             unit: &mut Unit,
+                             scopes: &mut Vec<Scope>,
+                             e: &Expr,
+                             on_of: Option<usize>,
+                             conjs: &mut Vec<Conj>|
+         -> bool {
+            let Some(t) = this.expr(unit, scopes, penv, e, Some(ColType::Bool), &mut none) else {
+                return false;
+            };
+            if !this.want_bool(
+                &t,
+                e.span,
+                if on_of.is_some() {
+                    "join condition"
+                } else {
+                    "`where` condition"
+                },
+            ) {
+                return false;
+            }
+            let mut parts = Vec::new();
+            flatten_and(t.e, &mut parts);
+            for p in parts {
+                let mut all = Vec::new();
+                slots_of(&p, &mut all);
+                let deps = all.into_iter().filter(|s| own.contains(s)).collect();
+                conjs.push(Conj {
+                    expr: p,
+                    deps,
+                    used: false,
+                    on_of,
+                });
+            }
+            true
+        };
+        for (i, j) in sel.joins.iter().enumerate() {
+            ok &= add_conjs(self, unit, scopes, &j.on, Some(i + 1), &mut conjs);
+        }
+        // Dans `where` et la projection, une table jointe à gauche peut être nulle.
+        if let Some(sc) = scopes.last_mut() {
+            for (a, s) in sc.aliases.iter_mut().zip(sources) {
+                a.nullable = s.left;
+            }
+        }
+        if let Some(w) = &sel.where_ {
+            ok &= add_conjs(self, unit, scopes, w, None, &mut conjs);
+        }
+
+        // Tri demandé.
+        let mut order: Vec<(Typed, bool, bool, Span)> = Vec::new();
+        for o in &sel.order_by {
+            match self.expr(unit, scopes, penv, &o.expr, None, &mut None) {
+                Some(t) => {
+                    if !matches!(t.e, CExpr::Col { .. }) {
+                        self.err(
+                            "E0403",
+                            o.expr.span,
+                            "`order by` accepts only columns",
+                            "order by a column: `order by t.col`",
+                        );
+                        ok = false;
+                    }
+                    order.push((t, o.desc, o.nulls_first.unwrap_or(o.desc), o.expr.span));
+                }
+                None => ok = false,
+            }
+        }
+        if !ok {
+            return None;
+        }
+
+        // Ordre des jointures et accès.
+        let first_left = sources.iter().position(|s| s.left).unwrap_or(sources.len());
+        let mut bound: Vec<usize> = Vec::new();
+        let mut remaining: Vec<usize> = (0..sources.len()).collect();
+        let mut steps: Vec<Step> = Vec::new();
+        let mut step_of_slot: HashMap<usize, usize> = HashMap::new();
+        let mut order_tail_used = false;
+        while !remaining.is_empty() {
+            let pick = {
+                let cand_score = |this: &Self, si: usize, bound: &[usize]| -> u8 {
+                    let s = &sources[si];
+                    let (cols, selective) = eq_cols(&conjs, s, si, bound);
+                    if cols.is_empty() {
+                        0
+                    } else if cols.contains(&0) {
+                        3
+                    } else if this.schema.tables[s.table]
+                        .indexes
+                        .iter()
+                        .any(|ix| ix.unique && ix.cols.iter().all(|k| cols.contains(&k.col)))
+                    {
+                        2
+                    } else {
+                        // Une égalité avec un littéral seul ne borne rien.
+                        selective as u8
+                    }
+                };
+                let reorderable: Vec<usize> = remaining.iter().copied().filter(|&i| i < first_left).collect();
+                if steps.is_empty() {
+                    let mut best = (0u8, reorderable[0]);
+                    for &i in &reorderable {
+                        let sc = cand_score(self, i, &bound);
+                        if sc > best.0 {
+                            best = (sc, i);
+                        }
+                    }
+                    if best.0 == 0 {
+                        self.full_scan(&sources[reorderable[0]], sel, &conjs, mode);
+                        return None;
+                    }
+                    best.1
+                } else if !reorderable.is_empty() {
+                    match reorderable.iter().copied().find(|&i| cand_score(self, i, &bound) > 0) {
+                        Some(i) => i,
+                        None => {
+                            self.full_scan(&sources[reorderable[0]], sel, &conjs, mode);
+                            return None;
+                        }
+                    }
+                } else {
+                    let i = remaining[0];
+                    if cand_score(self, i, &bound) == 0 {
+                        self.full_scan(&sources[i], sel, &conjs, mode);
+                        return None;
+                    }
+                    i
+                }
+            };
+            remaining.retain(|&i| i != pick);
+            let src = &sources[pick];
+            // Égalités utilisables : une par colonne.
+            let mut eqs: Vec<(usize, usize, CExpr)> = Vec::new(); // (col, conj, rhs)
+            let mut ranges: Vec<(usize, usize, CmpOp, CExpr)> = Vec::new();
+            for (ci, c) in conjs.iter().enumerate() {
+                if c.used || !usable(c, src, pick, &bound) {
+                    continue;
+                }
+                if let CExpr::Cmp(op, a, b) = &c.expr {
+                    for (x, y, op) in [(a, b, *op), (b, a, flip(*op))] {
+                        if let CExpr::Col { slot, col } = **x
+                            && slot == src.slot
+                        {
+                            let mut d = Vec::new();
+                            slots_of(y, &mut d);
+                            if d.contains(&src.slot) {
+                                continue;
+                            }
+                            if op == CmpOp::Eq {
+                                if !eqs.iter().any(|e| e.0 == col) {
+                                    eqs.push((col, ci, (**y).clone()));
+                                }
+                            } else if op != CmpOp::Ne {
+                                ranges.push((col, ci, op, (**y).clone()));
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            let access = if let Some(p) = eqs.iter().find(|e| e.0 == 0) {
+                conjs[p.1].used = true;
+                Access::Point { id: p.2.clone() }
+            } else {
+                let mut eq_set: Vec<usize> = eqs.iter().map(|e| e.0).collect();
+                // Si les égalités couvrent un index `unique`, il suffit : une
+                // ligne au plus, les autres égalités deviennent des filtres.
+                let t = &self.schema.tables[src.table];
+                if let Some(ix) = t.indexes.iter().find(|ix| {
+                    ix.unique
+                        && ix
+                            .cols
+                            .iter()
+                            .all(|k| eq_set.contains(&k.col) && t.cols[k.col].not_null)
+                }) {
+                    eq_set = ix.cols.iter().map(|k| k.col).collect();
+                }
+                // Colonnes de tri servies par cette table, si elle mène la requête.
+                let mut tail: Vec<(usize, bool, bool)> = Vec::new();
+                let leads_order = steps.is_empty()
+                    && !order.is_empty()
+                    && order
+                        .iter()
+                        .all(|o| matches!(o.0.e, CExpr::Col { slot, .. } if slot == src.slot));
+                if leads_order {
+                    for o in &order {
+                        if let CExpr::Col { col, .. } = o.0.e
+                            && !eq_set.contains(&col)
+                        {
+                            tail.push((col, o.1, o.2));
+                        }
+                    }
+                    order_tail_used = true;
+                }
+                let range_col = match tail.first() {
+                    Some(t) => Some(t.0).filter(|c| ranges.iter().any(|r| r.0 == *c)),
+                    None => ranges.iter().map(|r| r.0).find(|c| !eq_set.contains(c)),
+                };
+                if tail.is_empty()
+                    && let Some(rc) = range_col
+                {
+                    tail.push((rc, false, false));
+                }
+                let (index, eq_order) = self.request_index(src.table, &eq_set, &tail);
+                let mut eq_exprs = Vec::new();
+                for col in &eq_order {
+                    if let Some(e) = eqs.iter().find(|e| e.0 == *col) {
+                        conjs[e.1].used = true;
+                        eq_exprs.push(e.2.clone());
+                    }
+                }
+                let (mut lo, mut hi) = (None, None);
+                if let Some(rc) = range_col {
+                    for r in ranges.iter().filter(|r| r.0 == rc) {
+                        match r.2 {
+                            CmpOp::Gt | CmpOp::Ge if lo.is_none() => {
+                                lo = Some((r.3.clone(), r.2 == CmpOp::Ge));
+                                conjs[r.1].used = true;
+                            }
+                            CmpOp::Lt | CmpOp::Le if hi.is_none() => {
+                                hi = Some((r.3.clone(), r.2 == CmpOp::Le));
+                                conjs[r.1].used = true;
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                let at_most_one = self.schema.tables[src.table]
+                    .indexes
+                    .iter()
+                    .any(|ix| ix.unique && ix.cols.iter().all(|k| eq_set.contains(&k.col)));
+                Access::Range {
+                    index: index.unwrap_or(0),
+                    eq: eq_exprs,
+                    lo,
+                    hi,
+                    at_most_one,
+                }
+            };
+            step_of_slot.insert(src.slot, steps.len());
+            bound.push(src.slot);
+            steps.push(Step {
+                slot: src.slot,
+                table: src.table,
+                access,
+                left: src.left,
+                on: Vec::new(),
+                post: Vec::new(),
+            });
+        }
+
+        // Conditions restantes : au plus tôt, là où tout est lié.
+        let mut pre = Vec::new();
+        for c in conjs {
+            if c.used {
+                continue;
+            }
+            let last = c.deps.iter().filter_map(|s| step_of_slot.get(s)).max().copied();
+            match (c.on_of, last) {
+                (Some(si), _) if sources[si].left => {
+                    let st = step_of_slot[&sources[si].slot];
+                    steps[st].on.push(c.expr);
+                }
+                (_, None) => pre.push(c.expr),
+                (_, Some(st)) => {
+                    let touches_left = c.deps.iter().any(|s| sources.iter().any(|x| x.slot == *s && x.left));
+                    if touches_left {
+                        steps[st].post.push(c.expr);
+                    } else {
+                        steps[st].on.push(c.expr);
+                    }
+                }
+            }
+        }
+
+        let single_row = steps.iter().all(|s| match &s.access {
+            Access::Point { .. } => true,
+            Access::Range { at_most_one, .. } => *at_most_one,
+        });
+        let order_served = order.is_empty() || single_row || order_tail_used;
+
+        // Projection.
+        let mut aggs: Vec<AggSpec> = Vec::new();
+        let mut project: Vec<CExpr> = Vec::new();
+        let mut fields: Vec<Field> = Vec::new();
+        let mut cols: Vec<(Option<ColType>, bool)> = Vec::new();
+        let mut ok = true;
+        if mode != SelMode::Exists {
+            for (i, item) in sel.items.iter().enumerate() {
+                let (ce, ty, nullable): (CExpr, Ty, bool) = if let ExprKind::Array(sub) = &item.expr.kind {
+                    if mode != SelMode::View {
+                        self.err(
+                            "E0404",
+                            item.expr.span,
+                            "`array(select ...)` is only allowed in the select list of a view",
+                            "remove it here",
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    let Some(p) = self.array(unit, scopes, penv, sub, own) else {
+                        ok = false;
+                        continue;
+                    };
+                    (CExpr::Array(Box::new(p.query)), Ty::List(p.fields), false)
+                } else {
+                    let hint = if mode == SelMode::InsertSelect {
+                        hints.get(i).copied()
+                    } else {
+                        None
+                    };
+                    let mut slot = Some(&mut aggs);
+                    let Some(t) = self.expr(unit, scopes, penv, &item.expr, hint, &mut slot) else {
+                        ok = false;
+                        continue;
+                    };
+                    cols.push((t.ty, t.nullable));
+                    let Some(ty) = t.ty else {
+                        if mode == SelMode::InsertSelect {
+                            project.push(t.e);
+                            continue;
+                        }
+                        self.err(
+                            "E0205",
+                            item.expr.span,
+                            "selected value `null` has no type",
+                            "select a column or remove it",
+                        );
+                        ok = false;
+                        continue;
+                    };
+                    (t.e, Ty::Scalar(ty), t.nullable)
+                };
+                let _ = nullable;
+                if mode == SelMode::InsertSelect {
+                    project.push(ce);
+                    continue;
+                }
+                let name = match (&item.alias, &item.expr.kind) {
+                    (Some(a), _) => a.name.clone(),
+                    (None, ExprKind::Column { name, .. }) => name.clone(),
+                    _ => {
+                        self.err(
+                            "E0206",
+                            item.expr.span,
+                            "selected expression has no name",
+                            "name it with `as`: `count(*) as total`",
+                        );
+                        ok = false;
+                        continue;
+                    }
+                };
+                if fields.iter().any(|f| f.name == name) {
+                    self.err(
+                        "E0207",
+                        item.alias.as_ref().map(|a| a.span).unwrap_or(item.expr.span),
+                        format!("two selected columns are named `{name}`"),
+                        format!("rename one with `as`: `... as other_{name}`"),
+                    );
+                    ok = false;
+                    continue;
+                }
+                fields.push(Field { name, ty });
+                project.push(ce);
+            }
+        }
+
+        // Groupement.
+        let grouped = !aggs.is_empty() || !sel.group_by.is_empty();
+        let mut group_by = Vec::new();
+        for g in &sel.group_by {
+            match self.expr(unit, scopes, penv, g, None, &mut None) {
+                Some(t) if matches!(t.e, CExpr::Col { .. }) => group_by.push(t.e),
+                Some(_) => {
+                    self.err(
+                        "E0214",
+                        g.span,
+                        "`group by` accepts only columns",
+                        "group by a column: `group by t.col`",
+                    );
+                    ok = false;
+                }
+                None => ok = false,
+            }
+        }
+        let mut sort: Vec<SortKey> = Vec::new();
+        if grouped {
+            if mode == SelMode::Exists {
+                self.err(
+                    "E0214",
+                    sel.span,
+                    "`group by` in `exists (...)` has no effect",
+                    "remove `group by`",
+                );
+                ok = false;
+            }
+            for (p, item) in project.iter_mut().zip(&sel.items) {
+                match regroup(p, &group_by) {
+                    Some(e) => *p = e,
+                    None => {
+                        self.err(
+                            "E0214",
+                            item.expr.span,
+                            "selected column is neither grouped nor aggregated",
+                            "add the column to `group by`, or wrap it in `min(...)`, `max(...)` or `count(...)`",
+                        );
+                        ok = false;
+                    }
+                }
+            }
+            for o in &order {
+                match regroup(&o.0.e, &group_by) {
+                    Some(e) => sort.push(SortKey {
+                        expr: e,
+                        desc: o.1,
+                        nulls_first: o.2,
+                    }),
+                    None => {
+                        self.err(
+                            "E0214",
+                            o.3,
+                            "`order by` column is not in `group by`",
+                            "order a grouped view by its `group by` columns",
+                        );
+                        ok = false;
+                    }
+                }
+            }
+        } else if !order_served {
+            for o in &order {
+                sort.push(SortKey {
+                    expr: o.0.e.clone(),
+                    desc: o.1,
+                    nulls_first: o.2,
+                });
+            }
+        }
+        if !ok {
+            return None;
+        }
+        let limit = sel.limit.map(|l| l.0);
+        let query = Query {
+            pre,
+            steps,
+            grouped,
+            group_by,
+            aggs,
+            project,
+            sort,
+            limit,
+            page: None,
+        };
+        Some(Planned {
+            query,
+            fields,
+            cols,
+            single_row,
+        })
+    }
+
+    /// `array(select ...)` : corrélé par égalité, trié, limité à 100.
+    fn array(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sub: &Select,
+        outer: &[usize],
+    ) -> Option<Planned> {
+        let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[])?;
+        let fix =
+            "write `array(select x.a, x.b from t x where x.parent_id = p.id order by x.a, x.id limit 20) as items`";
+        if sub.order_by.is_empty() {
+            self.err("E0404", sub.span, "`array(select ...)` needs an `order by`", fix);
+            return None;
+        }
+        match sub.limit {
+            Some((n, _)) if (1..=100).contains(&n) => {}
+            Some((n, sp)) => {
+                self.err(
+                    "E0404",
+                    sp,
+                    format!("`array(select ...)` limit {n} is out of range"),
+                    "use a `limit` between 1 and 100",
+                );
+                return None;
+            }
+            None => {
+                self.err(
+                    "E0404",
+                    sub.span,
+                    "`array(select ...)` needs a `limit` of at most 100",
+                    fix,
+                );
+                return None;
+            }
+        }
+        let correlated = p.query.steps.iter().any(|s| {
+            let mut d = Vec::new();
+            match &s.access {
+                Access::Point { id } => slots_of(id, &mut d),
+                Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
+            }
+            d.iter().any(|x| outer.contains(x))
+        });
+        if !correlated {
+            self.err(
+                "E0404",
+                sub.span,
+                "`array(select ...)` is not correlated with the outer row by an equality",
+                fix,
+            );
+            return None;
+        }
+        if p.query.grouped {
+            self.err(
+                "E0404",
+                sub.span,
+                "`array(select ...)` cannot aggregate",
+                "select plain columns",
+            );
+            return None;
+        }
+        Some(p)
+    }
+
+    /// Erreur E0401 : aucune égalité ne borne l'accès à une table.
+    fn full_scan(&mut self, src: &Source, sel: &Select, conjs: &[Conj], _mode: SelMode) {
+        let t = &self.schema.tables[src.table];
+        let tn = t.name.clone();
+        let a = &src.alias;
+        let has_range = conjs.iter().any(|c| c.deps.contains(&src.slot));
+        let fk = t.cols.iter().find(|c| c.references.is_some()).map(|c| c.name.clone());
+        let example = match fk {
+            Some(col) => format!("`{a}.{col} = :{col}`"),
+            None => format!("`{a}.id = :id`"),
+        };
+        let _ = sel;
+        self.err(
+            "E0401",
+            src.span,
+            format!("full scan of table `{tn}`: no equality bounds the rows read"),
+            format!(
+                "add an equality on a parameter, on `session.user_id` or on a joined column, for example {example}{}",
+                if has_range {
+                    "; an inequality, an `or` or an equality with a literal alone does not bound the scan"
+                } else {
+                    ""
+                }
+            ),
+        );
+    }
+
+    /// Planifie l'accès d'un `update` ou d'un `delete` : une table, sans alias.
+    pub fn mutation(&mut self, unit: &mut Unit, table: &Ident, cond: &Expr) -> Option<(usize, Query)> {
+        let ti = self.table_idx(table)?;
+        if ti == lingot_store::schema::TABLE_AUTH_USER {
+            self.err(
+                "E0216",
+                table.span,
+                "table `auth_user` is read-only",
+                "accounts are created by the built-in action `auth_signup`",
+            );
+            return None;
+        }
+        let slot = unit.slot();
+        let mut scopes = vec![Scope {
+            aliases: vec![Alias {
+                name: table.name.clone(),
+                table: ti,
+                slot,
+                nullable: false,
+            }],
+            bare: true,
+        }];
+        let sources = [Source {
+            slot,
+            table: ti,
+            left: false,
+            span: table.span,
+            alias: table.name.clone(),
+        }];
+        let fake = Select {
+            items: Vec::new(),
+            from: ast::TableRef {
+                table: table.clone(),
+                alias: table.clone(),
+            },
+            joins: Vec::new(),
+            where_: Some(cond.clone()),
+            group_by: Vec::new(),
+            order_by: Vec::new(),
+            limit: None,
+            span: cond.span,
+        };
+        let p = self.select_in_scope(
+            unit,
+            &mut scopes,
+            &PEnv::Unit,
+            &fake,
+            SelMode::Exists,
+            &[],
+            &sources,
+            &[slot],
+        )?;
+        Some((ti, p.query))
+    }
+
+    // ---- Actions ----
+
+    /// Valeur par défaut d'une colonne absente d'un `insert`.
+    fn default_value(&mut self, unit: &Unit, ti: usize, c: usize, span: Span) -> Option<InsertValue> {
+        let col = self.schema.tables[ti].cols[c].clone();
+        Some(match &col.default {
+            DefaultKind::Const(v) => InsertValue::Expr(CExpr::Const(v.clone())),
+            DefaultKind::Now => InsertValue::Now,
+            DefaultKind::Today => InsertValue::Today,
+            DefaultKind::SessionUser => {
+                if col.not_null && !unit.authenticated {
+                    let (cn, tn) = (col.name.clone(), self.schema.tables[ti].name.clone());
+                    self.err(
+                        "E0205",
+                        span,
+                        format!(
+                            "column `{tn}.{cn}` defaults to `session.user_id`, which may be null in a public action"
+                        ),
+                        "make the action's policy `authenticated` (or a predicate)",
+                    );
+                    return None;
+                }
+                InsertValue::SessionUser
+            }
+            DefaultKind::None => {
+                if col.not_null {
+                    let (cn, tn) = (col.name.clone(), self.schema.tables[ti].name.clone());
+                    self.err(
+                        "E0216",
+                        span,
+                        format!("insert into `{tn}` gives no value for column `{cn}`, which is `not null` and has no default"),
+                        format!("add `{cn}` to the column list and give it a value"),
+                    );
+                    return None;
+                }
+                InsertValue::Expr(CExpr::Const(Value::Null))
+            }
+        })
+    }
+
+    fn assignable(&mut self, ti: usize, c: usize, t: &Typed, span: Span) -> bool {
+        let col = self.schema.tables[ti].cols[c].clone();
+        let tn = self.schema.tables[ti].name.clone();
+        if let Some(ty) = t.ty
+            && ty != col.ty
+        {
+            self.mismatch(span, &format!("value for column `{tn}.{}`", col.name), col.ty, Some(ty));
+            return false;
+        }
+        if col.not_null && t.nullable {
+            self.err(
+                "E0205",
+                span,
+                format!(
+                    "value for `{tn}.{}` may be null, but the column is `not null`",
+                    col.name
+                ),
+                "pass a parameter without a default, a non-null column, or `coalesce(value, <fallback>)`",
+            );
+            return false;
+        }
+        true
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn statements(
+        &mut self,
+        unit: &mut Unit,
+        body: &[Stmt],
+        nparams: usize,
+    ) -> Option<(Vec<CStmt>, Vec<(String, ColType)>, Vec<String>)> {
+        let mut out = Vec::new();
+        let mut returns = Vec::new();
+        let mut codes: Vec<String> = Vec::new();
+        let mut ok = true;
+        let _ = nparams;
+        let mut none: Option<&mut Vec<AggSpec>> = None;
+        for (si, stmt) in body.iter().enumerate() {
+            match stmt {
+                Stmt::Check { cond, code, span } => {
+                    if code.is_empty()
+                        || !code
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+                    {
+                        self.err(
+                            "E0216",
+                            *span,
+                            format!("error code '{code}' is not an identifier"),
+                            "use lowercase letters, digits and `_`, for example 'title_length'",
+                        );
+                        ok = false;
+                    }
+                    let mut scopes = Vec::new();
+                    match self.expr(unit, &mut scopes, &PEnv::Unit, cond, Some(ColType::Bool), &mut none) {
+                        Some(t) if self.want_bool(&t, cond.span, "`check` condition") => {
+                            if !codes.contains(code) {
+                                codes.push(code.clone());
+                            }
+                            out.push(CStmt::Check {
+                                cond: t.e,
+                                code: code.clone(),
+                            });
+                        }
+                        _ => ok = false,
+                    }
+                }
+                Stmt::Insert(ins) => {
+                    let Some(ti) = self.table_idx(&ins.table) else {
+                        ok = false;
+                        continue;
+                    };
+                    if ti == lingot_store::schema::TABLE_AUTH_USER {
+                        self.err(
+                            "E0216",
+                            ins.table.span,
+                            "table `auth_user` is read-only",
+                            "accounts are created by the built-in action `auth_signup`",
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    let ncols = self.schema.tables[ti].cols.len();
+                    let mut targets: Vec<usize> = Vec::new();
+                    let mut cols_ok = true;
+                    for c in &ins.columns {
+                        match self.schema.tables[ti].col(&c.name) {
+                            Some(0) => {
+                                self.err("E0216", c.span, "`id` is assigned by Lingot", "remove `id` from the column list; capture it with `let x = insert ... returning id;`");
+                                cols_ok = false;
+                            }
+                            Some(ci) if targets.contains(&ci) => {
+                                self.err(
+                                    "E0207",
+                                    c.span,
+                                    format!("column `{}` is listed twice", c.name),
+                                    "list each column once",
+                                );
+                                cols_ok = false;
+                            }
+                            Some(ci) => targets.push(ci),
+                            None => {
+                                let t = &self.schema.tables[ti];
+                                let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                                let tn = t.name.clone();
+                                self.err(
+                                    "E0202",
+                                    c.span,
+                                    format!("table `{tn}` has no column `{}`", c.name),
+                                    format!("columns of `{tn}`: {cols}"),
+                                );
+                                cols_ok = false;
+                            }
+                        }
+                    }
+                    if !cols_ok {
+                        ok = false;
+                        continue;
+                    }
+                    let mut values: Vec<Option<InsertValue>> = vec![None; ncols];
+                    values[0] = Some(InsertValue::Expr(CExpr::Const(Value::Null)));
+                    let mut stmt_ok = true;
+                    let mut sel_query = None;
+                    match &ins.source {
+                        InsertSource::Values(vals) => {
+                            if vals.len() != targets.len() {
+                                self.err(
+                                    "E0216",
+                                    ins.span,
+                                    format!("insert lists {} column(s) but {} value(s)", targets.len(), vals.len()),
+                                    "give exactly one value per listed column",
+                                );
+                                ok = false;
+                                continue;
+                            }
+                            for (&c, v) in targets.iter().zip(vals) {
+                                let hint = self.schema.tables[ti].cols[c].ty;
+                                let mut scopes = Vec::new();
+                                match self.expr(unit, &mut scopes, &PEnv::Unit, v, Some(hint), &mut none) {
+                                    Some(t) if self.assignable(ti, c, &t, v.span) => {
+                                        values[c] = Some(InsertValue::Expr(t.e))
+                                    }
+                                    _ => stmt_ok = false,
+                                }
+                            }
+                        }
+                        InsertSource::Select(sel) => {
+                            if sel.items.len() != targets.len() {
+                                self.err(
+                                    "E0216",
+                                    ins.span,
+                                    format!(
+                                        "insert lists {} column(s) but the select returns {}",
+                                        targets.len(),
+                                        sel.items.len()
+                                    ),
+                                    "select exactly one value per listed column",
+                                );
+                                ok = false;
+                                continue;
+                            }
+                            let hints: Vec<ColType> =
+                                targets.iter().map(|&c| self.schema.tables[ti].cols[c].ty).collect();
+                            let mut scopes = Vec::new();
+                            match self.select(unit, &mut scopes, &PEnv::Unit, sel, SelMode::InsertSelect, &hints) {
+                                Some(p) => {
+                                    for (i, &c) in targets.iter().enumerate() {
+                                        let (ty, nullable) = p.cols[i];
+                                        let t = Typed {
+                                            e: CExpr::Const(Value::Null),
+                                            ty,
+                                            nullable,
+                                        };
+                                        if self.assignable(ti, c, &t, sel.items[i].expr.span) {
+                                            values[c] = Some(InsertValue::FromSelect(i));
+                                        } else {
+                                            stmt_ok = false;
+                                        }
+                                    }
+                                    sel_query = Some(p.query);
+                                }
+                                None => stmt_ok = false,
+                            }
+                        }
+                    }
+                    let mut full: Vec<InsertValue> = Vec::with_capacity(ncols);
+                    for (c, v) in values.into_iter().enumerate() {
+                        match v {
+                            Some(v) => full.push(v),
+                            None => match self.default_value(unit, ti, c, ins.span) {
+                                Some(v) => full.push(v),
+                                None => stmt_ok = false,
+                            },
+                        }
+                    }
+                    let mut let_param = None;
+                    if let (Some(name), Some(ret)) = (&ins.let_name, &ins.returning) {
+                        if ins.on_conflict_nothing || sel_query.is_some() {
+                            self.err(
+                                "E0216",
+                                name.span,
+                                "`let` needs an insert that always creates exactly one row",
+                                "use `insert ... values (...)` without `on conflict do nothing`",
+                            );
+                            stmt_ok = false;
+                        }
+                        match self.schema.tables[ti].col(&ret.name) {
+                            Some(rc) => {
+                                if unit.params.iter().any(|p| p.name == name.name) {
+                                    self.err(
+                                        "E0207",
+                                        name.span,
+                                        format!("`{}` is already a parameter or a variable", name.name),
+                                        "choose another name",
+                                    );
+                                    stmt_ok = false;
+                                } else if stmt_ok {
+                                    let col = &self.schema.tables[ti].cols[rc];
+                                    unit.params.push(ParamDef {
+                                        name: name.name.clone(),
+                                        ty: col.ty,
+                                        required: true,
+                                        nullable: !(col.not_null || rc == 0),
+                                        default: Value::Null,
+                                    });
+                                    let_param = Some((unit.params.len() - 1, rc));
+                                }
+                            }
+                            None => {
+                                let tn = self.schema.tables[ti].name.clone();
+                                self.err(
+                                    "E0202",
+                                    ret.span,
+                                    format!("table `{tn}` has no column `{}`", ret.name),
+                                    "return a column of the inserted row, usually `id`",
+                                );
+                                stmt_ok = false;
+                            }
+                        }
+                    }
+                    if !stmt_ok {
+                        ok = false;
+                        continue;
+                    }
+                    for c in ["unique_violation", "foreign_key_violation"] {
+                        if !codes.iter().any(|x| x == c) {
+                            codes.push(c.to_string());
+                        }
+                    }
+                    out.push(match sel_query {
+                        Some(query) => CStmt::InsertSelect {
+                            table: ti,
+                            cols: targets,
+                            defaults: full,
+                            query,
+                            on_conflict_nothing: ins.on_conflict_nothing,
+                        },
+                        None => CStmt::InsertValues {
+                            table: ti,
+                            values: full,
+                            on_conflict_nothing: ins.on_conflict_nothing,
+                            let_param,
+                        },
+                    });
+                }
+                Stmt::Update { table, sets, cond, .. } => {
+                    let Some((ti, query)) = self.mutation(unit, table, cond) else {
+                        ok = false;
+                        continue;
+                    };
+                    let mut csets = Vec::new();
+                    let slot = query.steps[0].slot;
+                    for (col, e) in sets {
+                        let Some(c) = self.schema.tables[ti].col(&col.name) else {
+                            let t = &self.schema.tables[ti];
+                            let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                            let tn = t.name.clone();
+                            self.err(
+                                "E0202",
+                                col.span,
+                                format!("table `{tn}` has no column `{}`", col.name),
+                                format!("columns of `{tn}`: {cols}"),
+                            );
+                            ok = false;
+                            continue;
+                        };
+                        if c == 0 {
+                            self.err("E0216", col.span, "`id` cannot be changed", "remove `id` from `set`");
+                            ok = false;
+                            continue;
+                        }
+                        if csets.iter().any(|(x, _)| *x == c) {
+                            self.err(
+                                "E0207",
+                                col.span,
+                                format!("column `{}` is set twice", col.name),
+                                "set each column once",
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        let hint = self.schema.tables[ti].cols[c].ty;
+                        let mut scopes = vec![Scope {
+                            aliases: vec![Alias {
+                                name: table.name.clone(),
+                                table: ti,
+                                slot,
+                                nullable: false,
+                            }],
+                            bare: true,
+                        }];
+                        match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none) {
+                            Some(t) if self.assignable(ti, c, &t, e.span) => csets.push((c, t.e)),
+                            _ => ok = false,
+                        }
+                    }
+                    for c in ["unique_violation", "foreign_key_violation"] {
+                        if !codes.iter().any(|x| x == c) {
+                            codes.push(c.to_string());
+                        }
+                    }
+                    out.push(CStmt::Update {
+                        table: ti,
+                        query,
+                        sets: csets,
+                    });
+                }
+                Stmt::Delete { table, cond, .. } => match self.mutation(unit, table, cond) {
+                    Some((ti, query)) => {
+                        if !codes.iter().any(|x| x == "foreign_key_violation") {
+                            codes.push("foreign_key_violation".to_string());
+                        }
+                        out.push(CStmt::Delete { table: ti, query });
+                    }
+                    None => ok = false,
+                },
+                Stmt::Return { items, span } => {
+                    if si != body.len() - 1 {
+                        self.err(
+                            "E0216",
+                            *span,
+                            "`return` must be the last statement",
+                            "move `return` to the end of the action",
+                        );
+                        ok = false;
+                    }
+                    let mut citems = Vec::new();
+                    for it in items {
+                        let mut scopes = Vec::new();
+                        let Some(t) = self.expr(unit, &mut scopes, &PEnv::Unit, &it.expr, None, &mut none) else {
+                            ok = false;
+                            continue;
+                        };
+                        let Some(ty) = t.ty else {
+                            self.err(
+                                "E0205",
+                                it.expr.span,
+                                "returned value `null` has no type",
+                                "return a parameter or a `let` variable",
+                            );
+                            ok = false;
+                            continue;
+                        };
+                        let name = it.alias.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+                        if citems.iter().any(|(n, _, _): &(String, CExpr, ColType)| *n == name) {
+                            self.err(
+                                "E0207",
+                                it.expr.span,
+                                format!("two returned values are named `{name}`"),
+                                "give each returned value a distinct name",
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        returns.push((name.clone(), ty));
+                        citems.push((name, t.e, ty));
+                    }
+                    out.push(CStmt::Return { items: citems });
+                }
+            }
+        }
+        ok.then_some((out, returns, codes))
+    }
+}
+
+fn hint_none() -> Option<ColType> {
+    None
+}
+
+/// Une condition peut-elle servir d'accès à la source `si` ?
+fn usable(c: &Conj, src: &Source, si: usize, bound: &[usize]) -> bool {
+    if src.left && c.on_of != Some(si) {
+        return false;
+    }
+    c.deps.iter().all(|d| *d == src.slot || bound.contains(d))
+}
+
+/// Colonnes de la source contraintes par une égalité utilisable.
+fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usize>, bool) {
+    let mut cols = Vec::new();
+    let mut selective = false;
+    for c in conjs {
+        if c.used || !usable(c, src, si, bound) {
+            continue;
+        }
+        if let CExpr::Cmp(CmpOp::Eq, a, b) = &c.expr {
+            for (x, y) in [(a, b), (b, a)] {
+                if let CExpr::Col { slot, col } = **x
+                    && slot == src.slot
+                {
+                    let mut d = Vec::new();
+                    slots_of(y, &mut d);
+                    if !d.contains(&src.slot) {
+                        selective |= varies(y);
+                        if !cols.contains(&col) {
+                            cols.push(col);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (cols, selective)
+}
+
+/// L'expression dépend-elle d'un paramètre, de la session ou d'une colonne ?
+fn varies(e: &CExpr) -> bool {
+    match e {
+        CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } => true,
+        CExpr::Lower(a) | CExpr::Length(a) => varies(a),
+        CExpr::Coalesce(a, b) => varies(a) || varies(b),
+        _ => false,
+    }
+}
+
+/// Réécrit une expression pour une requête groupée : les colonnes deviennent
+/// des clés de groupe. `None` si une colonne n'est pas groupée.
+fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
+    if let Some(i) = group_by.iter().position(|g| g == e) {
+        return Some(CExpr::GroupKey(i));
+    }
+    Some(match e {
+        CExpr::Col { .. } => return None,
+        CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
+        CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
+        CExpr::Not(a) => CExpr::Not(Box::new(regroup(a, group_by)?)),
+        CExpr::IsNull(a, n) => CExpr::IsNull(Box::new(regroup(a, group_by)?), *n),
+        CExpr::InList(a, v) => CExpr::InList(Box::new(regroup(a, group_by)?), v.clone()),
+        CExpr::Coalesce(a, b) => CExpr::Coalesce(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::Cmp(op, a, b) => CExpr::Cmp(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Exists { .. } | CExpr::Array(_) => {
+            let mut d = Vec::new();
+            slots_of(e, &mut d);
+            // Une sous-requête corrélée à une colonne non groupée est refusée.
+            let _ = d;
+            return None;
+        }
+        other => other.clone(),
+    })
+}
+
+/// Cherche un index qui sert une demande.
+pub fn find_index(schema: &Schema, req: &IndexReq) -> Option<usize> {
+    let t = &schema.tables[req.table];
+    // Les index `unique` d'abord : ils disent « une ligne au plus ».
+    let mut order: Vec<usize> = (0..t.indexes.len()).collect();
+    order.sort_by_key(|&i| !t.indexes[i].unique);
+    order.into_iter().find(|&i| serves(t, &t.indexes[i], req))
+}
+
+fn serves(t: &lingot_store::TableDef, ix: &IndexDef, req: &IndexReq) -> bool {
+    let k = req.eq.len();
+    if ix.cols.len() < k {
+        return false;
+    }
+    if ix.unique && ix.cols.iter().any(|c| !t.cols[c.col].not_null) {
+        return false;
+    }
+    let mut prefix: Vec<usize> = ix.cols[..k].iter().map(|c| c.col).collect();
+    prefix.sort();
+    if prefix != req.eq {
+        return false;
+    }
+    let rest = &ix.cols[k..];
+    let (tail, ends_with_id) = match req.tail.last() {
+        Some(&(0, false, _)) => (&req.tail[..req.tail.len() - 1], true),
+        _ => (&req.tail[..], false),
+    };
+    if rest.len() < tail.len() {
+        return false;
+    }
+    for (kc, &(col, desc, nf)) in rest.iter().zip(tail) {
+        if kc.col != col || kc.desc != desc || (kc.nullable && kc.nulls_first != nf) {
+            return false;
+        }
+    }
+    !ends_with_id || rest.len() == tail.len()
+}
+
+/// Construit les index demandés, sans doublon : un index dont un autre est le
+/// préfixe n'est pas créé.
+pub fn build_indexes(schema: &mut Schema, reqs: &BTreeSet<IndexReq>) {
+    let mut list: Vec<&IndexReq> = reqs.iter().collect();
+    // Les demandes les plus longues d'abord : elles servent les plus courtes.
+    list.sort_by_key(|r| std::cmp::Reverse(r.eq.len() + r.tail.len()));
+    for req in list {
+        if find_index(schema, req).is_some() {
+            continue;
+        }
+        let t = &schema.tables[req.table];
+        let mut cols: Vec<KeyCol> = Vec::new();
+        let mut name = String::new();
+        let tail: Vec<(usize, bool, bool)> = match req.tail.last() {
+            Some(&(0, false, _)) => req.tail[..req.tail.len() - 1].to_vec(),
+            _ => req.tail.clone(),
+        };
+        for &c in &req.eq {
+            cols.push(KeyCol {
+                col: c,
+                ty: t.cols[c].ty,
+                nullable: !t.cols[c].not_null,
+                desc: false,
+                nulls_first: false,
+            });
+        }
+        for &(c, desc, nf) in &tail {
+            cols.push(KeyCol {
+                col: c,
+                ty: t.cols[c].ty,
+                nullable: !t.cols[c].not_null,
+                desc,
+                nulls_first: nf,
+            });
+        }
+        for kc in &cols {
+            if !name.is_empty() {
+                name.push('+');
+            }
+            name.push_str(&t.cols[kc.col].name);
+            if kc.desc {
+                name.push_str("~desc");
+            }
+            if kc.nullable && kc.nulls_first {
+                name.push_str("~nf");
+            }
+        }
+        let tree_name = format!("i/{}/{}", t.name, name);
+        let tree = schema.trees.len();
+        schema.trees.push(tree_name);
+        schema.tables[req.table].indexes.push(IndexDef {
+            name,
+            tree,
+            cols,
+            unique: false,
+        });
+    }
+}

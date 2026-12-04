@@ -1,0 +1,250 @@
+//! Écriture des lignes : index, contraintes `unique`, clés étrangères,
+//! suppression en cascade, compteurs d'identifiants.
+
+use crate::codec::{encode_key_part, prefix_end};
+use crate::db::{Reader, StoreError, WriteTx};
+use crate::schema::{IndexDef, Schema, TREE_META, TableDef};
+use crate::value::Value;
+use std::ops::Bound;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WriteError {
+    /// Contrainte `unique` violée (table, index).
+    Unique(usize, usize),
+    /// Clé étrangère violée (table, colonne).
+    ForeignKey(usize, usize),
+    /// Valeur nulle dans une colonne `not null` (table, colonne).
+    NotNull(usize, usize),
+    Store(StoreError),
+}
+
+impl From<StoreError> for WriteError {
+    fn from(e: StoreError) -> Self {
+        WriteError::Store(e)
+    }
+}
+
+pub fn id_key(id: u64) -> [u8; 8] {
+    id.to_be_bytes()
+}
+
+/// Clé d'un index pour une ligne. `None` pour un index `unique` dont une
+/// colonne est nulle : la ligne n'y figure pas.
+pub fn index_key(idx: &IndexDef, vals: &[Value], id: u64, out: &mut Vec<u8>) -> bool {
+    out.clear();
+    for kc in &idx.cols {
+        let v = &vals[kc.col];
+        if idx.unique && v.is_null() {
+            return false;
+        }
+        encode_key_part(out, kc, v);
+    }
+    if !idx.unique {
+        out.extend_from_slice(&id_key(id));
+    }
+    true
+}
+
+fn counter_key(t: &TableDef) -> Vec<u8> {
+    format!("seq:{}", t.name).into_bytes()
+}
+
+/// Prochain identifiant libre d'une table.
+pub fn next_id(w: &WriteTx, t: &TableDef) -> Result<u64, StoreError> {
+    let mut buf = Vec::new();
+    let key = counter_key(t);
+    let next = if w.get(TREE_META, &key, &mut buf)? && buf.len() == 8 {
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&buf);
+        u64::from_le_bytes(a)
+    } else {
+        1
+    };
+    w.put(TREE_META, &key, &(next + 1).to_le_bytes())?;
+    Ok(next)
+}
+
+/// Relève le compteur pour qu'il dépasse `id` (import avec identifiants
+/// fournis).
+pub fn bump_counter(w: &WriteTx, t: &TableDef, max_id: u64) -> Result<(), StoreError> {
+    let mut buf = Vec::new();
+    let key = counter_key(t);
+    let cur = if w.get(TREE_META, &key, &mut buf)? && buf.len() == 8 {
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&buf);
+        u64::from_le_bytes(a)
+    } else {
+        1
+    };
+    if max_id >= cur {
+        w.put(TREE_META, &key, &(max_id + 1).to_le_bytes())?;
+    }
+    Ok(())
+}
+
+fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteError> {
+    for (c, col) in t.cols.iter().enumerate().skip(1) {
+        if col.not_null && vals[c].is_null() {
+            return Err(WriteError::NotNull(ti, c));
+        }
+    }
+    Ok(())
+}
+
+fn check_fk(w: &WriteTx, s: &Schema, ti: usize, c: usize, v: &Value) -> Result<(), WriteError> {
+    if let (Some((rt, _)), Value::Id(id)) = (s.tables[ti].cols[c].references, v)
+        && !w.contains(s.tables[rt].tree, &id_key(*id))?
+    {
+        return Err(WriteError::ForeignKey(ti, c));
+    }
+    Ok(())
+}
+
+/// Insère une ligne. `vals[0]` est l'identifiant, ou `Null` pour en attribuer
+/// un. Rend l'identifiant, ou `None` si un conflit `unique` a été ignoré
+/// (`on conflict do nothing`).
+pub fn insert_row(
+    w: &WriteTx,
+    s: &Schema,
+    ti: usize,
+    vals: &mut [Value],
+    on_conflict_nothing: bool,
+) -> Result<Option<u64>, WriteError> {
+    let t = &s.tables[ti];
+    check_not_null(t, ti, vals)?;
+    for (c, v) in vals.iter().enumerate().skip(1) {
+        check_fk(w, s, ti, c, v)?;
+    }
+    let mut key = Vec::new();
+    for (ii, idx) in t.indexes.iter().enumerate() {
+        if idx.unique && index_key(idx, vals, 0, &mut key) && w.contains(idx.tree, &key)? {
+            if on_conflict_nothing {
+                return Ok(None);
+            }
+            return Err(WriteError::Unique(ti, ii));
+        }
+    }
+    let id = match vals[0] {
+        Value::Id(id) => {
+            if w.contains(t.tree, &id_key(id))? {
+                if on_conflict_nothing {
+                    return Ok(None);
+                }
+                return Err(WriteError::Unique(ti, usize::MAX));
+            }
+            bump_counter(w, t, id)?;
+            id
+        }
+        _ => next_id(w, t)?,
+    };
+    vals[0] = Value::Id(id);
+    let mut row = Vec::new();
+    t.layout.encode(vals, &mut row);
+    w.put(t.tree, &id_key(id), &row)?;
+    for idx in &t.indexes {
+        if index_key(idx, vals, id, &mut key) {
+            if idx.unique {
+                w.put(idx.tree, &key, &id_key(id))?;
+            } else {
+                w.put(idx.tree, &key, &[])?;
+            }
+        }
+    }
+    Ok(Some(id))
+}
+
+/// Remplace une ligne. `old` et `new` sont les valeurs décodées, `id` compris.
+pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], new: &[Value]) -> Result<(), WriteError> {
+    let t = &s.tables[ti];
+    check_not_null(t, ti, new)?;
+    for c in 1..t.cols.len() {
+        if old[c] != new[c] {
+            check_fk(w, s, ti, c, &new[c])?;
+        }
+    }
+    let (mut ko, mut kn) = (Vec::new(), Vec::new());
+    // Contraintes d'abord, écritures ensuite.
+    for (ii, idx) in t.indexes.iter().enumerate() {
+        if !idx.unique {
+            continue;
+        }
+        let has_old = index_key(idx, old, id, &mut ko);
+        let has_new = index_key(idx, new, id, &mut kn);
+        if has_new && (!has_old || ko != kn) && w.contains(idx.tree, &kn)? {
+            return Err(WriteError::Unique(ti, ii));
+        }
+    }
+    for idx in &t.indexes {
+        let has_old = index_key(idx, old, id, &mut ko);
+        let has_new = index_key(idx, new, id, &mut kn);
+        if has_old == has_new && ko == kn {
+            continue;
+        }
+        if has_old {
+            w.del(idx.tree, &ko)?;
+        }
+        if has_new {
+            if idx.unique {
+                w.put(idx.tree, &kn, &id_key(id))?;
+            } else {
+                w.put(idx.tree, &kn, &[])?;
+            }
+        }
+    }
+    let mut row = Vec::new();
+    t.layout.encode(new, &mut row);
+    w.put(t.tree, &id_key(id), &row)?;
+    Ok(())
+}
+
+/// Identifiants des lignes d'une table enfant qui référencent `id`.
+fn child_ids(w: &WriteTx, s: &Schema, table: usize, index: usize, id: u64) -> Result<Vec<u64>, StoreError> {
+    let idx = &s.tables[table].indexes[index];
+    let mut prefix = Vec::new();
+    encode_key_part(&mut prefix, &idx.cols[0], &Value::Id(id));
+    let end = prefix_end(&prefix);
+    let hi = match &end {
+        Some(e) => Bound::Excluded(e.as_slice()),
+        None => Bound::Unbounded,
+    };
+    let mut ids = Vec::new();
+    w.scan(idx.tree, Bound::Included(&prefix), hi, &mut |k, v| {
+        let src = if idx.unique { v } else { &k[k.len() - 8..] };
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&src[..8]);
+        ids.push(u64::from_be_bytes(a));
+        Ok(true)
+    })?;
+    Ok(ids)
+}
+
+/// Supprime une ligne et, selon les clés étrangères, ses dépendances. Rend
+/// `false` si la ligne n'existe pas.
+pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, WriteError> {
+    let t = &s.tables[ti];
+    let mut row = Vec::new();
+    if !w.get(t.tree, &id_key(id), &mut row)? {
+        return Ok(false);
+    }
+    for child in &t.children {
+        let ids = child_ids(w, s, child.table, child.index, id)?;
+        if ids.is_empty() {
+            continue;
+        }
+        if !child.cascade {
+            return Err(WriteError::ForeignKey(child.table, child.col));
+        }
+        for cid in ids {
+            delete_row(w, s, child.table, cid)?;
+        }
+    }
+    let vals = t.layout.decode(&row, id);
+    let mut key = Vec::new();
+    for idx in &t.indexes {
+        if index_key(idx, &vals, id, &mut key) {
+            w.del(idx.tree, &key)?;
+        }
+    }
+    w.del(t.tree, &id_key(id))?;
+    Ok(true)
+}

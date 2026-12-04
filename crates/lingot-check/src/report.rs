@@ -1,0 +1,523 @@
+//! Rapports pour l'humain et pour l'agent : `lingot access` (règle et tables
+//! de chaque vue et action) et `lingot explain` (plan, index, lignes lues).
+
+use crate::compile::{expr_tables, query_tables};
+use crate::ir::*;
+use lingot_syntax::ast::{Expr, ExprKind, Select};
+use lingot_syntax::diag::json_str;
+use std::collections::BTreeSet;
+
+/// Réécrit une expression source sur une ligne.
+pub fn fmt_expr(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Null => "null".into(),
+        ExprKind::Bool(b) => b.to_string(),
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Str(s) => format!("'{}'", s.replace('\'', "''")),
+        ExprKind::Param(p) => format!(":{p}"),
+        ExprKind::SessionUserId => "session.user_id".into(),
+        ExprKind::Column { table: Some(t), name } => format!("{t}.{name}"),
+        ExprKind::Column { table: None, name } => name.clone(),
+        ExprKind::Call {
+            name,
+            args,
+            star,
+            filter,
+        } => {
+            let a = if *star {
+                "*".to_string()
+            } else {
+                args.iter().map(fmt_expr).collect::<Vec<_>>().join(", ")
+            };
+            match filter {
+                Some(f) => format!("{name}({a}) filter (where {})", fmt_expr(f)),
+                None => format!("{name}({a})"),
+            }
+        }
+        ExprKind::Not(a) => format!("not ({})", fmt_expr(a)),
+        ExprKind::And(a, b) => format!("{} and {}", fmt_operand(a), fmt_operand(b)),
+        ExprKind::Or(a, b) => format!("({} or {})", fmt_expr(a), fmt_expr(b)),
+        ExprKind::Cmp(op, a, b) => format!("{} {} {}", fmt_expr(a), op.symbol(), fmt_expr(b)),
+        ExprKind::Between(x, lo, hi) => format!("{} between {} and {}", fmt_expr(x), fmt_expr(lo), fmt_expr(hi)),
+        ExprKind::IsNull { expr, negated } => {
+            format!("{} is {}null", fmt_expr(expr), if *negated { "not " } else { "" })
+        }
+        ExprKind::InList(x, items) => format!(
+            "{} in ({})",
+            fmt_expr(x),
+            items.iter().map(fmt_expr).collect::<Vec<_>>().join(", ")
+        ),
+        ExprKind::Exists { select, negated } => {
+            format!("{}exists ({})", if *negated { "not " } else { "" }, fmt_select(select))
+        }
+        ExprKind::Array(select) => format!("array({})", fmt_select(select)),
+    }
+}
+
+fn fmt_operand(e: &Expr) -> String {
+    fmt_expr(e)
+}
+
+fn fmt_select(s: &Select) -> String {
+    let mut out = format!(
+        "select {} from {} {}",
+        s.items.iter().map(|i| fmt_expr(&i.expr)).collect::<Vec<_>>().join(", "),
+        s.from.table.name,
+        s.from.alias.name
+    );
+    for j in &s.joins {
+        out.push_str(&format!(
+            " {}join {} {} on {}",
+            if j.left { "left " } else { "" },
+            j.table.table.name,
+            j.table.alias.name,
+            fmt_expr(&j.on)
+        ));
+    }
+    if let Some(w) = &s.where_ {
+        out.push_str(&format!(" where {}", fmt_expr(w)));
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AccessEntry {
+    pub name: String,
+    pub kind: &'static str,
+    pub policy: String,
+    pub reads: Vec<String>,
+    pub writes: Vec<String>,
+}
+
+fn names(p: &Program, set: &BTreeSet<usize>) -> Vec<String> {
+    let mut v: Vec<String> = set.iter().map(|&t| p.schema.tables[t].name.clone()).collect();
+    v.sort();
+    v
+}
+
+fn cascade(p: &Program, table: usize, out: &mut BTreeSet<usize>) {
+    for ch in &p.schema.tables[table].children {
+        if ch.cascade && out.insert(ch.table) {
+            cascade(p, ch.table, out);
+        }
+    }
+}
+
+/// Pour chaque vue et action : sa règle et les tables lues ou écrites.
+pub fn access(p: &Program) -> Vec<AccessEntry> {
+    let mut out = Vec::new();
+    for v in &p.views {
+        let mut reads = BTreeSet::new();
+        query_tables(&v.query, &mut reads);
+        if let Policy::Expr(e) = &v.policy {
+            expr_tables(e, &mut reads);
+        }
+        out.push(AccessEntry {
+            name: v.name.clone(),
+            kind: "view",
+            policy: v.policy_text.clone(),
+            reads: names(p, &reads),
+            writes: Vec::new(),
+        });
+    }
+    for a in &p.actions {
+        let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
+        if let Policy::Expr(e) = &a.policy {
+            expr_tables(e, &mut reads);
+        }
+        match a.builtin {
+            Some(Builtin::Signup) => {
+                writes.insert(0);
+            }
+            Some(Builtin::Login) => {
+                reads.insert(0);
+            }
+            _ => {}
+        }
+        for s in &a.stmts {
+            match s {
+                CStmt::Check { cond, .. } => expr_tables(cond, &mut reads),
+                CStmt::InsertValues { table, values, .. } => {
+                    writes.insert(*table);
+                    for v in values {
+                        if let InsertValue::Expr(e) = v {
+                            expr_tables(e, &mut reads);
+                        }
+                    }
+                }
+                CStmt::InsertSelect { table, query, .. } => {
+                    writes.insert(*table);
+                    query_tables(query, &mut reads);
+                }
+                CStmt::Update { table, query, sets } => {
+                    writes.insert(*table);
+                    let mut r = BTreeSet::new();
+                    query_tables(query, &mut r);
+                    r.remove(table);
+                    reads.extend(r);
+                    for (_, e) in sets {
+                        expr_tables(e, &mut reads);
+                    }
+                }
+                CStmt::Delete { table, query } => {
+                    writes.insert(*table);
+                    cascade(p, *table, &mut writes);
+                    let mut r = BTreeSet::new();
+                    query_tables(query, &mut r);
+                    r.remove(table);
+                    reads.extend(r);
+                }
+                CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
+            }
+        }
+        out.push(AccessEntry {
+            name: a.name.clone(),
+            kind: "action",
+            policy: a.policy_text.clone(),
+            reads: names(p, &reads),
+            writes: names(p, &writes),
+        });
+    }
+    out
+}
+
+fn json_list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
+}
+
+pub fn access_json(p: &Program) -> String {
+    let entries: Vec<String> = access(p)
+        .iter()
+        .map(|e| {
+            format!(
+                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}}}",
+                json_str(&e.name),
+                json_str(e.kind),
+                json_str(&e.policy),
+                json_list(&e.reads),
+                json_list(&e.writes)
+            )
+        })
+        .collect();
+    format!("[{}]", entries.join(","))
+}
+
+pub fn access_text(p: &Program) -> String {
+    let mut out = String::new();
+    for e in access(p) {
+        out.push_str(&format!("{} {}\n  policy: {}\n", e.kind, e.name, e.policy));
+        if !e.reads.is_empty() {
+            out.push_str(&format!("  reads:  {}\n", e.reads.join(", ")));
+        }
+        if !e.writes.is_empty() {
+            out.push_str(&format!("  writes: {}\n", e.writes.join(", ")));
+        }
+    }
+    out
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Explain {
+    pub plan: Vec<String>,
+    pub indexes: Vec<String>,
+    pub rows_read_bound: Option<u64>,
+}
+
+struct Ex<'a> {
+    p: &'a Program,
+    /// Table de chaque emplacement.
+    slots: Vec<Option<usize>>,
+    lines: Vec<String>,
+    indexes: BTreeSet<String>,
+}
+
+fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
+    for s in &q.steps {
+        if slots.len() <= s.slot {
+            slots.resize(s.slot + 1, None);
+        }
+        slots[s.slot] = Some(s.table);
+    }
+    let mut visit = |e: &CExpr| collect_expr_slots(e, slots);
+    q.pre.iter().for_each(&mut visit);
+    for s in &q.steps {
+        s.on.iter().chain(&s.post).for_each(&mut visit);
+    }
+    q.project.iter().for_each(&mut visit);
+    for a in &q.aggs {
+        a.filter.iter().for_each(&mut visit);
+    }
+}
+
+fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
+    match e {
+        CExpr::Exists { query, .. } | CExpr::Array(query) => collect_slots(query, slots),
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+            collect_expr_slots(a, slots)
+        }
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+            collect_expr_slots(a, slots);
+            collect_expr_slots(b, slots);
+        }
+        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        _ => {}
+    }
+}
+
+impl Ex<'_> {
+    fn expr(&self, e: &CExpr, params: &[ParamDef]) -> String {
+        match e {
+            CExpr::Const(v) => match v {
+                Value::Null => "null".into(),
+                Value::Text(s) => format!("'{s}'"),
+                Value::Id(n) => n.to_string(),
+                Value::Int(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                Value::Enum(r) => format!("#{r}"),
+                other => format!("{other:?}"),
+            },
+            CExpr::Param(i) => format!(":{}", params.get(*i).map(|p| p.name.as_str()).unwrap_or("?")),
+            CExpr::SessionUser => "session.user_id".into(),
+            CExpr::Col { slot, col } => match self.slots.get(*slot).copied().flatten() {
+                Some(t) => format!(
+                    "{}.{}",
+                    self.p.schema.tables[t].name, self.p.schema.tables[t].cols[*col].name
+                ),
+                None => format!("${slot}.{col}"),
+            },
+            CExpr::Now => "now()".into(),
+            CExpr::Today => "today()".into(),
+            CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
+            CExpr::Length(a) => format!("length({})", self.expr(a, params)),
+            CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Not(a) => format!("not ({})", self.expr(a, params)),
+            CExpr::And(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" and "),
+            CExpr::Or(v) => format!(
+                "({})",
+                v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" or ")
+            ),
+            CExpr::Cmp(op, a, b) => format!("{} {} {}", self.expr(a, params), op.symbol(), self.expr(b, params)),
+            CExpr::IsNull(a, n) => format!("{} is {}null", self.expr(a, params), if *n { "not " } else { "" }),
+            CExpr::InList(a, v) => format!("{} in ({} values)", self.expr(a, params), v.len()),
+            CExpr::Exists { negated, .. } => {
+                format!("{}exists(...)", if *negated { "not " } else { "" })
+            }
+            CExpr::Array(_) => "array(...)".into(),
+            CExpr::Agg(i) => format!("agg#{i}"),
+            CExpr::GroupKey(i) => format!("group#{i}"),
+        }
+    }
+
+    fn sub(&mut self, e: &CExpr, params: &[ParamDef], depth: usize) {
+        match e {
+            CExpr::Exists { query, negated } => {
+                self.line(
+                    depth,
+                    format!("SemiJoin {}", if *negated { "not exists" } else { "exists" }),
+                );
+                self.query(query, params, depth + 1);
+            }
+            CExpr::Array(query) => {
+                self.line(depth, "Collect array, one sub-plan per row".to_string());
+                self.query(query, params, depth + 1);
+            }
+            CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+                self.sub(a, params, depth)
+            }
+            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+                self.sub(a, params, depth);
+                self.sub(b, params, depth);
+            }
+            CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            _ => {}
+        }
+    }
+
+    fn line(&mut self, depth: usize, s: String) {
+        self.lines.push(format!("{}{}", "  ".repeat(depth), s));
+    }
+
+    fn query(&mut self, q: &Query, params: &[ParamDef], depth: usize) {
+        for f in &q.pre {
+            let s = self.expr(f, params);
+            self.line(depth, format!("Filter (once) {s}"));
+            self.sub(f, params, depth + 1);
+        }
+        for (i, s) in q.steps.iter().enumerate() {
+            let t = &self.p.schema.tables[s.table];
+            let prefix = match (i, s.left) {
+                (0, _) => "",
+                (_, true) => "Lookup (left) ",
+                (_, false) => "Lookup ",
+            };
+            let line = match &s.access {
+                Access::Point { id } => format!("{prefix}PointGet {} where id = {}", t.name, self.expr(id, params)),
+                Access::Range {
+                    index,
+                    eq,
+                    lo,
+                    hi,
+                    at_most_one,
+                } => {
+                    let ix = &t.indexes[*index];
+                    let tree = self.p.schema.trees[ix.tree].clone();
+                    self.indexes.insert(tree.clone());
+                    let mut conds: Vec<String> = ix
+                        .cols
+                        .iter()
+                        .zip(eq)
+                        .map(|(k, e)| format!("{} = {}", t.cols[k.col].name, self.expr(e, params)))
+                        .collect();
+                    if let Some(k) = ix.cols.get(eq.len()) {
+                        if let Some((e, inc)) = lo {
+                            conds.push(format!(
+                                "{} {} {}",
+                                t.cols[k.col].name,
+                                if *inc { ">=" } else { ">" },
+                                self.expr(e, params)
+                            ));
+                        }
+                        if let Some((e, inc)) = hi {
+                            conds.push(format!(
+                                "{} {} {}",
+                                t.cols[k.col].name,
+                                if *inc { "<=" } else { "<" },
+                                self.expr(e, params)
+                            ));
+                        }
+                    }
+                    format!(
+                        "{prefix}IndexRange {} using {tree} where {}{}",
+                        t.name,
+                        conds.join(" and "),
+                        if *at_most_one { " (at most one row)" } else { "" }
+                    )
+                }
+            };
+            self.line(depth, line);
+            for f in s.on.iter().chain(&s.post) {
+                let txt = self.expr(f, params);
+                self.line(depth + 1, format!("Filter {txt}"));
+                self.sub(f, params, depth + 2);
+            }
+        }
+        if q.grouped {
+            self.line(
+                depth,
+                format!(
+                    "Aggregate {} group column(s), {} aggregate(s)",
+                    q.group_by.len(),
+                    q.aggs.len()
+                ),
+            );
+        }
+        for e in &q.project {
+            self.sub(e, params, depth);
+        }
+        if !q.sort.is_empty() {
+            self.line(depth, format!("Sort in memory on {} column(s)", q.sort.len()));
+        }
+        match (q.page, q.limit) {
+            (Some(n), _) => self.line(depth, format!("Limit {n} per page, cursor on the index key")),
+            (None, Some(n)) => self.line(depth, format!("Limit {n}")),
+            _ => {}
+        }
+    }
+}
+
+/// Borne des lignes lues par une requête, quand elle est connue.
+fn bound(q: &Query) -> Option<u64> {
+    let single = |s: &Step| {
+        matches!(
+            &s.access,
+            Access::Point { .. } | Access::Range { at_most_one: true, .. }
+        )
+    };
+    let has_exists = |v: &[CExpr]| {
+        v.iter().any(|e| {
+            let mut t = BTreeSet::new();
+            expr_tables(e, &mut t);
+            !t.is_empty()
+        })
+    };
+    if has_exists(&q.pre) || q.steps.iter().any(|s| has_exists(&s.on) || has_exists(&s.post)) {
+        return None;
+    }
+    let first = q.steps.first()?;
+    let filtered = q.steps.iter().any(|s| !s.on.is_empty() || !s.post.is_empty());
+    let driving = if single(first) {
+        1
+    } else if !q.grouped && q.sort.is_empty() && !filtered {
+        q.page.or(q.limit)? + 1
+    } else {
+        return None;
+    };
+    if !q.steps[1..].iter().all(single) {
+        return None;
+    }
+    let mut total = driving * q.steps.len() as u64;
+    for e in &q.project {
+        if let CExpr::Array(sub) = e {
+            total += driving * bound(sub)?;
+        }
+    }
+    Some(total)
+}
+
+/// Plan d'une vue.
+pub fn explain(p: &Program, view: &str) -> Option<Explain> {
+    let v = p.views.iter().find(|v| v.name == view)?;
+    let mut slots = Vec::new();
+    collect_slots(&v.query, &mut slots);
+    if let Policy::Expr(e) = &v.policy {
+        collect_expr_slots(e, &mut slots);
+    }
+    let mut ex = Ex {
+        p,
+        slots,
+        lines: Vec::new(),
+        indexes: BTreeSet::new(),
+    };
+    match &v.policy {
+        Policy::Public => ex.line(0, "Policy public".into()),
+        Policy::Authenticated => ex.line(0, "Policy authenticated".into()),
+        Policy::Expr(e) => {
+            ex.line(0, format!("Policy {}", v.policy_text));
+            ex.sub(e, &v.params, 1);
+        }
+    }
+    ex.query(&v.query, &v.params, 0);
+    Some(Explain {
+        plan: ex.lines,
+        indexes: ex.indexes.into_iter().collect(),
+        rows_read_bound: bound(&v.query),
+    })
+}
+
+pub fn explain_json(e: &Explain) -> String {
+    format!(
+        "{{\"plan\":{},\"indexes\":{},\"rows_read_bound\":{}}}",
+        json_list(&e.plan),
+        json_list(&e.indexes),
+        e.rows_read_bound
+            .map(|n| n.to_string())
+            .unwrap_or_else(|| "null".into())
+    )
+}
+
+pub fn explain_text(e: &Explain) -> String {
+    let mut out = e.plan.join("\n");
+    out.push_str(&format!(
+        "\nindexes: {}\n",
+        if e.indexes.is_empty() {
+            "primary keys only".to_string()
+        } else {
+            e.indexes.join(", ")
+        }
+    ));
+    out.push_str(&match e.rows_read_bound {
+        Some(n) => format!("rows read at most: {n}\n"),
+        None => "rows read at most: bounded by the index prefix (data dependent)\n".to_string(),
+    });
+    out
+}

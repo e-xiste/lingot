@@ -9,9 +9,8 @@ use crate::lexer::{Tok, Token, lex};
 
 /// Mots qui ne peuvent jamais servir d'identifiant.
 const RESERVED: &[&str] = &[
-    "select", "from", "where", "join", "left", "on", "and", "or", "not", "is", "null", "in",
-    "exists", "between", "as", "order", "group", "by", "limit", "true", "false", "insert",
-    "update", "delete", "into", "values", "set", "session",
+    "select", "from", "where", "join", "left", "on", "and", "or", "not", "is", "null", "in", "exists", "between", "as",
+    "order", "group", "by", "limit", "true", "false", "insert", "update", "delete", "into", "values", "set", "session",
 ];
 
 const DECL_KEYWORDS: &[&str] = &[
@@ -104,8 +103,7 @@ impl<'a> Parser<'a> {
     }
 
     fn fail<T>(&mut self, code: &'static str, span: Span, msg: String, fix: String) -> PResult<T> {
-        self.errs
-            .push(Diagnostic::new(code, self.file, span, msg, fix));
+        self.errs.push(Diagnostic::new(code, self.file, span, msg, fix));
         Err(Abort)
     }
 
@@ -124,12 +122,7 @@ impl<'a> Parser<'a> {
     /// Erreur E0110 : construction SQL hors du sous-ensemble.
     fn unsupported<T>(&mut self, what: &str, fix: &str) -> PResult<T> {
         let span = self.span();
-        self.fail(
-            "E0110",
-            span,
-            format!("{what} is not part of Lingot"),
-            fix.to_string(),
-        )
+        self.fail("E0110", span, format!("{what} is not part of Lingot"), fix.to_string())
     }
 
     fn expect(&mut self, t: Tok, fix: &str) -> PResult<Span> {
@@ -173,10 +166,7 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Ident { name: text, span })
             }
-            _ => self.unexpected(
-                what,
-                &format!("write {what} here (letters `a-z`, digits and `_`)"),
-            ),
+            _ => self.unexpected(what, &format!("write {what} here (letters `a-z`, digits and `_`)")),
         }
     }
 
@@ -341,10 +331,7 @@ impl<'a> Parser<'a> {
     fn table_decl(&mut self) -> PResult<TableDecl> {
         self.bump();
         let name = self.ident("a table name")?;
-        self.expect(
-            Tok::LParen,
-            "list the columns: `table name (id id primary key, ...);`",
-        )?;
+        self.expect(Tok::LParen, "list the columns: `table name (id id primary key, ...);`")?;
         let mut columns = Vec::new();
         let mut uniques = Vec::new();
         loop {
@@ -359,10 +346,7 @@ impl<'a> Parser<'a> {
                     }
                 }
                 self.expect(Tok::RParen, "close the column list with `)`")?;
-                uniques.push(UniqueDecl {
-                    columns: cols,
-                    span,
-                });
+                uniques.push(UniqueDecl { columns: cols, span });
             } else if self.is_kw("primary") || self.is_kw("foreign") || self.is_kw("constraint") {
                 return self.unsupported(
                     "a table-level key constraint",
@@ -374,10 +358,7 @@ impl<'a> Parser<'a> {
                     "validate in actions: `check <condition> else 'code';`",
                 );
             } else if self.is_kw("index") || self.is_kw("key") {
-                return self.unsupported(
-                    "an index declaration",
-                    "remove it: indexes are deduced by the compiler",
-                );
+                return self.unsupported("an index declaration", "remove it: indexes are deduced by the compiler");
             } else {
                 columns.push(self.column_decl()?);
             }
@@ -385,16 +366,9 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(
-            Tok::RParen,
-            "separate columns with `,` and close the table with `)`",
-        )?;
+        self.expect(Tok::RParen, "separate columns with `,` and close the table with `)`")?;
         self.end_decl("table")?;
-        Ok(TableDecl {
-            name,
-            columns,
-            uniques,
-        })
+        Ok(TableDecl { name, columns, uniques })
     }
 
     fn column_decl(&mut self) -> PResult<ColumnDecl> {
@@ -434,14 +408,10 @@ impl<'a> Parser<'a> {
             } else if self.is_kw("references") {
                 self.bump();
                 let table = self.ident("a table name")?;
-                self.expect(
-                    Tok::LParen,
-                    "name the referenced column: `references t(id)`",
-                )?;
+                self.expect(Tok::LParen, "name the referenced column: `references t(id)`")?;
                 let column = self.ident("a column name")?;
                 self.expect(Tok::RParen, "close with `)`")?;
-                let fix =
-                    "write `on delete cascade` or `on delete restrict` after `references t(id)`";
+                let fix = "write `on delete cascade` or `on delete restrict` after `references t(id)`";
                 self.expect_kw("on", fix)?;
                 self.expect_kw("delete", fix)?;
                 let cascade = if self.eat_kw("cascade") {
@@ -451,11 +421,7 @@ impl<'a> Parser<'a> {
                 } else {
                     return self.unexpected("`cascade` or `restrict`", fix);
                 };
-                col.references = Some(Reference {
-                    table,
-                    column,
-                    cascade,
-                });
+                col.references = Some(Reference { table, column, cascade });
             } else if self.is_kw("unique") {
                 let n = col.name.name.clone();
                 return self.unexpected(
@@ -467,10 +433,7 @@ impl<'a> Parser<'a> {
                     "a `check` column constraint",
                     "validate in actions: `check <condition> else 'code';`",
                 );
-            } else if self.is_kw("auto_increment")
-                || self.is_kw("autoincrement")
-                || self.is_kw("generated")
-            {
+            } else if self.is_kw("auto_increment") || self.is_kw("autoincrement") || self.is_kw("generated") {
                 return self.unsupported(
                     "an auto-increment clause",
                     "remove it: the `id` column is assigned by Lingot",
@@ -483,10 +446,7 @@ impl<'a> Parser<'a> {
     }
 
     fn params(&mut self) -> PResult<Vec<Param>> {
-        self.expect(
-            Tok::LParen,
-            "write the parameter list, `()` when there is none",
-        )?;
+        self.expect(Tok::LParen, "write the parameter list, `()` when there is none")?;
         let mut out = Vec::new();
         if self.eat(&Tok::RParen) {
             return Ok(out);
@@ -503,10 +463,7 @@ impl<'a> Parser<'a> {
             let default = if self.eat(&Tok::Eq) {
                 Some(self.primary()?)
             } else if self.is_kw("default") {
-                return self.unexpected(
-                    "`,` or `)`",
-                    "write the default with `=`: `name type = value`",
-                );
+                return self.unexpected("`,` or `)`", "write the default with `=`: `name type = value`");
             } else {
                 None
             };
@@ -515,10 +472,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect(
-            Tok::RParen,
-            "separate parameters with `,` and close the list with `)`",
-        )?;
+        self.expect(Tok::RParen, "separate parameters with `,` and close the list with `)`")?;
         Ok(out)
     }
 
@@ -526,10 +480,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let name = self.ident("a predicate name")?;
         let params = self.params()?;
-        self.expect_kw(
-            "as",
-            "write `predicate name(params) as <boolean expression>;`",
-        )?;
+        self.expect_kw("as", "write `predicate name(params) as <boolean expression>;`")?;
         let body = self.expr()?;
         self.end_decl("predicate")?;
         Ok(PredicateDecl { name, params, body })
@@ -541,16 +492,10 @@ impl<'a> Parser<'a> {
         let params = self.params()?;
         let mut returns_one = false;
         if self.eat_kw("returns") {
-            self.expect_kw(
-                "one",
-                "write `returns one` (the only form) or remove `returns`",
-            )?;
+            self.expect_kw("one", "write `returns one` (the only form) or remove `returns`")?;
             returns_one = true;
         }
-        self.expect_kw(
-            "as",
-            "write `view name(params) [returns one] as select ...;`",
-        )?;
+        self.expect_kw("as", "write `view name(params) [returns one] as select ...;`")?;
         if !self.is_kw("select") {
             return self.unexpected("`select`", "a view body is a single `select`");
         }
@@ -617,8 +562,7 @@ impl<'a> Parser<'a> {
                 }
                 let mut ins = self.insert()?;
                 if ins.returning.is_none() {
-                    return self
-                        .unexpected("`returning`", "end the insert with `returning <column>`");
+                    return self.unexpected("`returning`", "end the insert with `returning <column>`");
                 }
                 ins.let_name = Some(name);
                 Stmt::Insert(ins)
@@ -630,8 +574,7 @@ impl<'a> Parser<'a> {
                         "E0101",
                         span,
                         "`returning` is only allowed in a `let`".into(),
-                        "write `let name = insert into ... returning col;` or remove `returning`"
-                            .into(),
+                        "write `let name = insert into ... returning col;` or remove `returning`".into(),
                     );
                 }
                 Stmt::Insert(ins)
@@ -722,10 +665,7 @@ impl<'a> Parser<'a> {
         let span = self.bump().span;
         self.expect_kw("into", "write `insert into t (cols) values (...)`")?;
         let table = self.ident("a table name")?;
-        self.expect(
-            Tok::LParen,
-            "list the columns: `insert into t (a, b) values (...)`",
-        )?;
+        self.expect(Tok::LParen, "list the columns: `insert into t (a, b) values (...)`")?;
         let mut columns = Vec::new();
         loop {
             columns.push(self.ident("a column name")?);
@@ -754,10 +694,7 @@ impl<'a> Parser<'a> {
         } else if self.is_kw("select") {
             InsertSource::Select(Box::new(self.select()?))
         } else {
-            return self.unexpected(
-                "`values` or `select`",
-                "write `values (...)` or `select ...`",
-            );
+            return self.unexpected("`values` or `select`", "write `values (...)` or `select ...`");
         };
         let mut on_conflict_nothing = false;
         if self.is_kw("on") {
@@ -871,7 +808,8 @@ impl<'a> Parser<'a> {
 
     fn expose_decl(&mut self) -> PResult<ExposeDecl> {
         self.bump();
-        let fix = "write `expose view name as get \"/api/...\";` or `expose action name as post \"/api/...\" [status 201];`";
+        let fix =
+            "write `expose view name as get \"/api/...\";` or `expose action name as post \"/api/...\" [status 201];`";
         let is_view = if self.eat_kw("view") {
             true
         } else if self.eat_kw("action") {
@@ -941,8 +879,7 @@ impl<'a> Parser<'a> {
             let alias = if self.eat_kw("as") {
                 Some(self.ident("an alias")?)
             } else if matches!(self.peek(), Tok::Word { text, .. } if text != "from") {
-                return self
-                    .unexpected("`,` or `from`", "write the alias with `as`: `expr as name`");
+                return self.unexpected("`,` or `from`", "write the alias with `as`: `expr as name`");
             } else {
                 None
             };
@@ -951,10 +888,7 @@ impl<'a> Parser<'a> {
                 break;
             }
         }
-        self.expect_kw(
-            "from",
-            "a select reads from a table: `select ... from table alias`",
-        )?;
+        self.expect_kw("from", "a select reads from a table: `select ... from table alias`")?;
         let from = self.table_ref()?;
         if matches!(self.peek(), Tok::Comma) {
             return self.unsupported(
@@ -976,11 +910,7 @@ impl<'a> Parser<'a> {
                 true
             } else if self.is_kw("inner") {
                 return self.unexpected("a clause", "write `join` (without `inner`)");
-            } else if self.is_kw("right")
-                || self.is_kw("full")
-                || self.is_kw("cross")
-                || self.is_kw("natural")
-            {
+            } else if self.is_kw("right") || self.is_kw("full") || self.is_kw("cross") || self.is_kw("natural") {
                 return self.unsupported(
                     "this kind of join",
                     "use `join` or `left join` with `on a.col = b.col`; reorder the tables instead of a right join",
@@ -992,18 +922,11 @@ impl<'a> Parser<'a> {
             if self.is_kw("using") {
                 return self.unsupported("`join ... using`", "write `on a.col = b.col`");
             }
-            self.expect_kw(
-                "on",
-                "a join needs its condition: `join t x on x.col = y.col`",
-            )?;
+            self.expect_kw("on", "a join needs its condition: `join t x on x.col = y.col`")?;
             let on = self.expr()?;
             joins.push(Join { left, table, on });
         }
-        let where_ = if self.eat_kw("where") {
-            Some(self.expr()?)
-        } else {
-            None
-        };
+        let where_ = if self.eat_kw("where") { Some(self.expr()?) } else { None };
         let mut group_by = Vec::new();
         if self.eat_kw("group") {
             self.expect_kw("by", "write `group by`")?;
@@ -1037,10 +960,7 @@ impl<'a> Parser<'a> {
                     } else if self.eat_kw("last") {
                         Some(false)
                     } else {
-                        return self.unexpected(
-                            "`first` or `last`",
-                            "write `nulls first` or `nulls last`",
-                        );
+                        return self.unexpected("`first` or `last`", "write `nulls first` or `nulls last`");
                     }
                 } else {
                     None
@@ -1099,17 +1019,13 @@ impl<'a> Parser<'a> {
         }
         let table = self.ident("a table name")?;
         if self.is_kw("as") {
-            return self.unexpected(
-                "an alias",
-                &format!("write the alias without `as`: `{} x`", table.name),
-            );
+            return self.unexpected("an alias", &format!("write the alias without `as`: `{} x`", table.name));
         }
         let first = table.name.chars().next().unwrap_or('t');
         match self.peek() {
             Tok::Word { text, .. }
                 if !RESERVED.contains(&text.as_str())
-                    && !["inner", "right", "full", "cross", "natural", "using"]
-                        .contains(&text.as_str()) =>
+                    && !["inner", "right", "full", "cross", "natural", "using"].contains(&text.as_str()) =>
             {
                 let alias = self.ident("an alias")?;
                 Ok(TableRef { table, alias })
@@ -1221,9 +1137,7 @@ impl<'a> Parser<'a> {
                 span,
             });
         }
-        if self.is_kw("not")
-            && (self.is_kw_at(1, "in") || self.is_kw_at(1, "between") || self.is_kw_at(1, "like"))
-        {
+        if self.is_kw("not") && (self.is_kw_at(1, "in") || self.is_kw_at(1, "between") || self.is_kw_at(1, "like")) {
             return self.unexpected(
                 "an operator",
                 "put `not` in front of the whole condition: `not (x in (...))`, `not (x between a and b)`",
@@ -1282,8 +1196,7 @@ impl<'a> Parser<'a> {
                             "E0101",
                             span,
                             format!("number {s} does not fit in an `int`"),
-                            "use a value between -9223372036854775808 and 9223372036854775807"
-                                .into(),
+                            "use a value between -9223372036854775808 and 9223372036854775807".into(),
                         );
                     }
                 }
@@ -1363,10 +1276,7 @@ impl<'a> Parser<'a> {
                     let select = Box::new(self.select()?);
                     self.expect(Tok::RParen, "close the subquery with `)`")?;
                     if text == "exists" {
-                        ExprKind::Exists {
-                            select,
-                            negated: false,
-                        }
+                        ExprKind::Exists { select, negated: false }
                     } else {
                         ExprKind::Array(select)
                     }
@@ -1375,10 +1285,7 @@ impl<'a> Parser<'a> {
                     self.bump();
                     self.expect(Tok::Dot, "the only session value is `session.user_id`")?;
                     if !self.eat_kw("user_id") {
-                        return self.unexpected(
-                            "`user_id`",
-                            "the only session value is `session.user_id`",
-                        );
+                        return self.unexpected("`user_id`", "the only session value is `session.user_id`");
                     }
                     ExprKind::SessionUserId
                 }

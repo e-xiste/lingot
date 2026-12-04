@@ -27,13 +27,7 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn new(
-        code: &'static str,
-        file: &str,
-        span: Span,
-        message: impl Into<String>,
-        fix: impl Into<String>,
-    ) -> Self {
+    pub fn new(code: &'static str, file: &str, span: Span, message: impl Into<String>, fix: impl Into<String>) -> Self {
         Diagnostic {
             code,
             file: file.to_string(),
