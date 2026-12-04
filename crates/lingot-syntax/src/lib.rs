@@ -1,1 +1,15 @@
-//! lingot-syntax : voir docs/03-architecture-v0.md.
+//! lingot-syntax : analyse lexicale et syntaxique des fichiers `.lingot` et
+//! des gabarits, AST avec positions, erreurs E01xx.
+//!
+//! Les analyseurs sont écrits à la main, en descente récursive : c'est ce qui
+//! permet des erreurs précises avec une correction proposée.
+
+pub mod ast;
+pub mod diag;
+pub mod lexer;
+pub mod parser;
+pub mod template;
+
+pub use diag::{Diagnostic, Span};
+pub use parser::parse_source;
+pub use template::parse_template;

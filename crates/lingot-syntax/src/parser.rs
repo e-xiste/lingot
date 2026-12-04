@@ -1,0 +1,1472 @@
+//! Analyse syntaxique des fichiers `.lingot`, en descente récursive.
+//!
+//! Une seule façon d'écrire chaque chose : quand une forme SQL courante est
+//! refusée, l'erreur nomme la forme admise.
+
+use crate::ast::*;
+use crate::diag::{Diagnostic, Span};
+use crate::lexer::{Tok, Token, lex};
+
+/// Mots qui ne peuvent jamais servir d'identifiant.
+const RESERVED: &[&str] = &[
+    "select", "from", "where", "join", "left", "on", "and", "or", "not", "is", "null", "in",
+    "exists", "between", "as", "order", "group", "by", "limit", "true", "false", "insert",
+    "update", "delete", "into", "values", "set", "session",
+];
+
+const DECL_KEYWORDS: &[&str] = &[
+    "enum",
+    "table",
+    "predicate",
+    "view",
+    "action",
+    "policy",
+    "page",
+    "expose",
+    "create",
+];
+
+struct Abort;
+type PResult<T> = Result<T, Abort>;
+
+struct Parser<'a> {
+    toks: Vec<Token>,
+    pos: usize,
+    file: &'a str,
+    errs: Vec<Diagnostic>,
+}
+
+/// Analyse un fichier `.lingot`. Rend les déclarations lues et les erreurs.
+pub fn parse_source(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Diagnostic>) {
+    let (toks, errs) = lex(file, file_name, src);
+    let mut p = Parser {
+        toks,
+        pos: 0,
+        file: file_name,
+        errs,
+    };
+    let mut decls = Vec::new();
+    while !matches!(p.peek(), Tok::Eof) {
+        match p.decl() {
+            Ok(d) => decls.push(d),
+            Err(Abort) => p.recover(),
+        }
+    }
+    (decls, p.errs)
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> &Tok {
+        &self.toks[self.pos].tok
+    }
+
+    fn peek_at(&self, n: usize) -> &Tok {
+        let i = (self.pos + n).min(self.toks.len() - 1);
+        &self.toks[i].tok
+    }
+
+    fn span(&self) -> Span {
+        self.toks[self.pos].span
+    }
+
+    fn bump(&mut self) -> Token {
+        let t = self.toks[self.pos].clone();
+        if self.pos < self.toks.len() - 1 {
+            self.pos += 1;
+        }
+        t
+    }
+
+    fn is_kw(&self, kw: &str) -> bool {
+        matches!(self.peek(), Tok::Word { text, .. } if text == kw)
+    }
+
+    fn is_kw_at(&self, n: usize, kw: &str) -> bool {
+        matches!(self.peek_at(n), Tok::Word { text, .. } if text == kw)
+    }
+
+    fn eat_kw(&mut self, kw: &str) -> bool {
+        if self.is_kw(kw) {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn eat(&mut self, t: &Tok) -> bool {
+        if self.peek() == t {
+            self.bump();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn fail<T>(&mut self, code: &'static str, span: Span, msg: String, fix: String) -> PResult<T> {
+        self.errs
+            .push(Diagnostic::new(code, self.file, span, msg, fix));
+        Err(Abort)
+    }
+
+    /// Erreur E0101 sur le jeton courant.
+    fn unexpected<T>(&mut self, expected: &str, fix: &str) -> PResult<T> {
+        let span = self.span();
+        let found = self.peek().show();
+        self.fail(
+            "E0101",
+            span,
+            format!("unexpected {found}, expected {expected}"),
+            fix.to_string(),
+        )
+    }
+
+    /// Erreur E0110 : construction SQL hors du sous-ensemble.
+    fn unsupported<T>(&mut self, what: &str, fix: &str) -> PResult<T> {
+        let span = self.span();
+        self.fail(
+            "E0110",
+            span,
+            format!("{what} is not part of Lingot"),
+            fix.to_string(),
+        )
+    }
+
+    fn expect(&mut self, t: Tok, fix: &str) -> PResult<Span> {
+        if *self.peek() == t {
+            Ok(self.bump().span)
+        } else {
+            let shown = t.show();
+            self.unexpected(&shown, fix)
+        }
+    }
+
+    fn expect_kw(&mut self, kw: &str, fix: &str) -> PResult<Span> {
+        if self.is_kw(kw) {
+            Ok(self.bump().span)
+        } else {
+            self.unexpected(&format!("`{kw}`"), fix)
+        }
+    }
+
+    /// Lit un identifiant : minuscules, non réservé.
+    fn ident(&mut self, what: &str) -> PResult<Ident> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Word { text, upper } => {
+                if RESERVED.contains(&text.as_str()) {
+                    return self.fail(
+                        "E0101",
+                        span,
+                        format!("`{text}` is a reserved word and cannot be used as {what}"),
+                        format!("choose another name, for example `{text}_`"),
+                    );
+                }
+                if upper {
+                    return self.fail(
+                        "E0103",
+                        span,
+                        format!("identifier used as {what} must be lowercase"),
+                        format!("write `{text}`"),
+                    );
+                }
+                self.bump();
+                Ok(Ident { name: text, span })
+            }
+            _ => self.unexpected(
+                what,
+                &format!("write {what} here (letters `a-z`, digits and `_`)"),
+            ),
+        }
+    }
+
+    fn dstring(&mut self, what: &str) -> PResult<(String, Span)> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::DStr(s) => {
+                self.bump();
+                Ok((s, span))
+            }
+            Tok::Str(s) => self.fail(
+                "E0101",
+                span,
+                format!("{what} must be written in double quotes"),
+                format!("write \"{s}\""),
+            ),
+            _ => self.unexpected(what, &format!("write {what} in double quotes")),
+        }
+    }
+
+    fn sstring(&mut self, what: &str) -> PResult<(String, Span)> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Str(s) => {
+                self.bump();
+                Ok((s, span))
+            }
+            Tok::DStr(s) => self.fail(
+                "E0101",
+                span,
+                format!("{what} must be written in single quotes"),
+                format!("write '{}'", s.replace('\'', "''")),
+            ),
+            _ => self.unexpected(what, &format!("write {what} in single quotes")),
+        }
+    }
+
+    fn uint(&mut self, what: &str) -> PResult<(u64, Span)> {
+        let span = self.span();
+        match self.peek().clone() {
+            Tok::Int(s) => match s.parse::<u64>() {
+                Ok(n) => {
+                    self.bump();
+                    Ok((n, span))
+                }
+                Err(_) => self.fail(
+                    "E0101",
+                    span,
+                    format!("number {s} is too large"),
+                    "use a smaller number".into(),
+                ),
+            },
+            _ => self.unexpected(what, &format!("write {what} as a positive integer")),
+        }
+    }
+
+    /// Après une erreur : saute jusqu'au `;` qui précède une déclaration.
+    fn recover(&mut self) {
+        loop {
+            match self.peek() {
+                Tok::Eof => return,
+                Tok::Semi => {
+                    self.bump();
+                    let next_is_decl = match self.peek() {
+                        Tok::Eof => true,
+                        Tok::Word { text, .. } => DECL_KEYWORDS.contains(&text.as_str()),
+                        _ => false,
+                    };
+                    if next_is_decl {
+                        return;
+                    }
+                }
+                _ => {
+                    self.bump();
+                }
+            }
+        }
+    }
+
+    fn end_decl(&mut self, what: &str) -> PResult<()> {
+        self.expect(Tok::Semi, &format!("end the {what} declaration with `;`"))
+            .map(|_| ())
+    }
+
+    // ---- Déclarations ----
+
+    fn decl(&mut self) -> PResult<Decl> {
+        let word = match self.peek() {
+            Tok::Word { text, .. } => text.clone(),
+            _ => String::new(),
+        };
+        match word.as_str() {
+            "enum" => self.enum_decl().map(Decl::Enum),
+            "table" => self.table_decl().map(Decl::Table),
+            "predicate" => self.predicate_decl().map(Decl::Predicate),
+            "view" => self.view_decl().map(Decl::View),
+            "action" => self.action_decl().map(Decl::Action),
+            "policy" => self.policy_decl().map(Decl::Policy),
+            "page" => self.page_decl().map(Decl::Page),
+            "expose" => self.expose_decl().map(Decl::Expose),
+            "create" => {
+                let span = self.span();
+                let next = match self.peek_at(1) {
+                    Tok::Word { text, .. } => text.clone(),
+                    _ => String::new(),
+                };
+                let (msg, fix) = match next.as_str() {
+                    "index" | "unique" => (
+                        "`create index` is not part of Lingot".to_string(),
+                        "remove it: indexes are deduced by the compiler from views, actions and `unique` constraints".to_string(),
+                    ),
+                    "table" | "view" | "type" => (
+                        format!("`create {next}` is written without `create`"),
+                        if next == "type" {
+                            "write `enum name ('a', 'b');`".to_string()
+                        } else {
+                            format!("write `{next} name ...` (remove `create`)")
+                        },
+                    ),
+                    _ => (
+                        "`create` is not part of Lingot".to_string(),
+                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page` or `expose`".to_string(),
+                    ),
+                };
+                self.fail("E0102", span, msg, fix)
+            }
+            "with" => self.unsupported(
+                "`with` (common table expression)",
+                "write one `view` per query; share conditions with a `predicate`",
+            ),
+            "select" => self.unexpected(
+                "a declaration",
+                "wrap the query in a view: `view name(params) as select ...;`",
+            ),
+            "insert" | "update" | "delete" => self.unexpected(
+                "a declaration",
+                "wrap the write in an action: `action name(params) as begin ... end;`",
+            ),
+            _ => self.unexpected(
+                "a declaration",
+                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page` or `expose`",
+            ),
+        }
+    }
+
+    fn enum_decl(&mut self) -> PResult<EnumDecl> {
+        self.bump();
+        let name = self.ident("an enum name")?;
+        self.expect(Tok::LParen, "list the values: `enum name ('a', 'b');`")?;
+        let mut values = Vec::new();
+        loop {
+            values.push(self.sstring("an enum value")?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "close the value list with `)`")?;
+        self.end_decl("enum")?;
+        Ok(EnumDecl { name, values })
+    }
+
+    fn table_decl(&mut self) -> PResult<TableDecl> {
+        self.bump();
+        let name = self.ident("a table name")?;
+        self.expect(
+            Tok::LParen,
+            "list the columns: `table name (id id primary key, ...);`",
+        )?;
+        let mut columns = Vec::new();
+        let mut uniques = Vec::new();
+        loop {
+            if self.is_kw("unique") && matches!(self.peek_at(1), Tok::LParen) {
+                let span = self.bump().span;
+                self.bump();
+                let mut cols = Vec::new();
+                loop {
+                    cols.push(self.ident("a column name")?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen, "close the column list with `)`")?;
+                uniques.push(UniqueDecl {
+                    columns: cols,
+                    span,
+                });
+            } else if self.is_kw("primary") || self.is_kw("foreign") || self.is_kw("constraint") {
+                return self.unsupported(
+                    "a table-level key constraint",
+                    "the first column is `id id primary key`; write foreign keys on the column: `col id references t(id) on delete cascade`",
+                );
+            } else if self.is_kw("check") {
+                return self.unsupported(
+                    "a `check` table constraint",
+                    "validate in actions: `check <condition> else 'code';`",
+                );
+            } else if self.is_kw("index") || self.is_kw("key") {
+                return self.unsupported(
+                    "an index declaration",
+                    "remove it: indexes are deduced by the compiler",
+                );
+            } else {
+                columns.push(self.column_decl()?);
+            }
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(
+            Tok::RParen,
+            "separate columns with `,` and close the table with `)`",
+        )?;
+        self.end_decl("table")?;
+        Ok(TableDecl {
+            name,
+            columns,
+            uniques,
+        })
+    }
+
+    fn column_decl(&mut self) -> PResult<ColumnDecl> {
+        let name = self.ident("a column name")?;
+        let ty = self.ident("a column type")?;
+        if matches!(self.peek(), Tok::LParen) {
+            return self.unsupported(
+                "a type with a size",
+                "use `text` (or `int`) and validate the size in actions: `check length(:p) between 1 and 200 else 'code';`",
+            );
+        }
+        let mut col = ColumnDecl {
+            name,
+            ty,
+            primary_key: false,
+            not_null: false,
+            default: None,
+            references: None,
+        };
+        loop {
+            if self.is_kw("primary") {
+                self.bump();
+                self.expect_kw("key", "write `primary key`")?;
+                col.primary_key = true;
+            } else if self.is_kw("not") {
+                self.bump();
+                self.expect_kw("null", "write `not null`")?;
+                col.not_null = true;
+            } else if self.is_kw("null") {
+                return self.unexpected(
+                    "a column constraint",
+                    "remove `null`: a column is nullable unless it says `not null`",
+                );
+            } else if self.is_kw("default") {
+                self.bump();
+                col.default = Some(self.primary()?);
+            } else if self.is_kw("references") {
+                self.bump();
+                let table = self.ident("a table name")?;
+                self.expect(
+                    Tok::LParen,
+                    "name the referenced column: `references t(id)`",
+                )?;
+                let column = self.ident("a column name")?;
+                self.expect(Tok::RParen, "close with `)`")?;
+                let fix =
+                    "write `on delete cascade` or `on delete restrict` after `references t(id)`";
+                self.expect_kw("on", fix)?;
+                self.expect_kw("delete", fix)?;
+                let cascade = if self.eat_kw("cascade") {
+                    true
+                } else if self.eat_kw("restrict") {
+                    false
+                } else {
+                    return self.unexpected("`cascade` or `restrict`", fix);
+                };
+                col.references = Some(Reference {
+                    table,
+                    column,
+                    cascade,
+                });
+            } else if self.is_kw("unique") {
+                let n = col.name.name.clone();
+                return self.unexpected(
+                    "a column constraint",
+                    &format!("write the constraint at table level: `unique ({n})`"),
+                );
+            } else if self.is_kw("check") {
+                return self.unsupported(
+                    "a `check` column constraint",
+                    "validate in actions: `check <condition> else 'code';`",
+                );
+            } else if self.is_kw("auto_increment")
+                || self.is_kw("autoincrement")
+                || self.is_kw("generated")
+            {
+                return self.unsupported(
+                    "an auto-increment clause",
+                    "remove it: the `id` column is assigned by Lingot",
+                );
+            } else {
+                break;
+            }
+        }
+        Ok(col)
+    }
+
+    fn params(&mut self) -> PResult<Vec<Param>> {
+        self.expect(
+            Tok::LParen,
+            "write the parameter list, `()` when there is none",
+        )?;
+        let mut out = Vec::new();
+        if self.eat(&Tok::RParen) {
+            return Ok(out);
+        }
+        loop {
+            if let Tok::Param(p) = self.peek().clone() {
+                return self.unexpected(
+                    "a parameter name",
+                    &format!("declare the parameter without `:` : `{p} <type>`"),
+                );
+            }
+            let name = self.ident("a parameter name")?;
+            let ty = self.ident("a parameter type")?;
+            let default = if self.eat(&Tok::Eq) {
+                Some(self.primary()?)
+            } else if self.is_kw("default") {
+                return self.unexpected(
+                    "`,` or `)`",
+                    "write the default with `=`: `name type = value`",
+                );
+            } else {
+                None
+            };
+            out.push(Param { name, ty, default });
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(
+            Tok::RParen,
+            "separate parameters with `,` and close the list with `)`",
+        )?;
+        Ok(out)
+    }
+
+    fn predicate_decl(&mut self) -> PResult<PredicateDecl> {
+        self.bump();
+        let name = self.ident("a predicate name")?;
+        let params = self.params()?;
+        self.expect_kw(
+            "as",
+            "write `predicate name(params) as <boolean expression>;`",
+        )?;
+        let body = self.expr()?;
+        self.end_decl("predicate")?;
+        Ok(PredicateDecl { name, params, body })
+    }
+
+    fn view_decl(&mut self) -> PResult<ViewDecl> {
+        self.bump();
+        let name = self.ident("a view name")?;
+        let params = self.params()?;
+        let mut returns_one = false;
+        if self.eat_kw("returns") {
+            self.expect_kw(
+                "one",
+                "write `returns one` (the only form) or remove `returns`",
+            )?;
+            returns_one = true;
+        }
+        self.expect_kw(
+            "as",
+            "write `view name(params) [returns one] as select ...;`",
+        )?;
+        if !self.is_kw("select") {
+            return self.unexpected("`select`", "a view body is a single `select`");
+        }
+        let select = self.select()?;
+        let page = if self.eat_kw("page") {
+            Some(self.uint("a page size")?)
+        } else {
+            None
+        };
+        if self.is_kw("limit") {
+            return self.unexpected("`;`", "a view has either `limit n` or `page n`, not both");
+        }
+        self.end_decl("view")?;
+        Ok(ViewDecl {
+            name,
+            params,
+            returns_one,
+            select,
+            page,
+        })
+    }
+
+    fn action_decl(&mut self) -> PResult<ActionDecl> {
+        self.bump();
+        let name = self.ident("an action name")?;
+        let params = self.params()?;
+        self.expect_kw("as", "write `action name(params) as begin ... end;`")?;
+        self.expect_kw("begin", "write `action name(params) as begin ... end;`")?;
+        let mut body = Vec::new();
+        while !self.is_kw("end") {
+            if matches!(self.peek(), Tok::Eof) {
+                return self.unexpected("`end`", "close the action body with `end;`");
+            }
+            body.push(self.stmt()?);
+        }
+        self.bump();
+        self.end_decl("action")?;
+        Ok(ActionDecl { name, params, body })
+    }
+
+    fn stmt(&mut self) -> PResult<Stmt> {
+        let span = self.span();
+        let word = match self.peek() {
+            Tok::Word { text, .. } => text.clone(),
+            _ => String::new(),
+        };
+        let stmt = match word.as_str() {
+            "check" => {
+                self.bump();
+                let cond = self.expr()?;
+                self.expect_kw("else", "write `check <condition> else 'error_code';`")?;
+                let (code, _) = self.sstring("an error code")?;
+                Stmt::Check { cond, code, span }
+            }
+            "let" => {
+                self.bump();
+                let name = self.ident("a variable name")?;
+                self.expect(Tok::Eq, "write `let name = insert into ... returning col;`")?;
+                if !self.is_kw("insert") {
+                    return self.unsupported(
+                        "`let` with anything but an insert",
+                        "`let` only captures a generated value: `let name = insert into t (...) values (...) returning id;`",
+                    );
+                }
+                let mut ins = self.insert()?;
+                if ins.returning.is_none() {
+                    return self
+                        .unexpected("`returning`", "end the insert with `returning <column>`");
+                }
+                ins.let_name = Some(name);
+                Stmt::Insert(ins)
+            }
+            "insert" => {
+                let ins = self.insert()?;
+                if ins.returning.is_some() {
+                    return self.fail(
+                        "E0101",
+                        span,
+                        "`returning` is only allowed in a `let`".into(),
+                        "write `let name = insert into ... returning col;` or remove `returning`"
+                            .into(),
+                    );
+                }
+                Stmt::Insert(ins)
+            }
+            "update" => {
+                self.bump();
+                let table = self.ident("a table name")?;
+                self.expect_kw("set", "write `update t set col = value where <condition>;`")?;
+                let mut sets = Vec::new();
+                loop {
+                    let col = self.ident("a column name")?;
+                    self.expect(Tok::Eq, "write `col = value`")?;
+                    sets.push((col, self.expr()?));
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                if !self.is_kw("where") {
+                    return self.unexpected(
+                        "`where`",
+                        "an update must say which rows it changes: add `where <condition>`",
+                    );
+                }
+                self.bump();
+                let cond = self.expr()?;
+                Stmt::Update {
+                    table,
+                    sets,
+                    cond,
+                    span,
+                }
+            }
+            "delete" => {
+                self.bump();
+                self.expect_kw("from", "write `delete from t where <condition>;`")?;
+                let table = self.ident("a table name")?;
+                if !self.is_kw("where") {
+                    return self.unexpected(
+                        "`where`",
+                        "a delete must say which rows it removes: add `where <condition>`",
+                    );
+                }
+                self.bump();
+                let cond = self.expr()?;
+                Stmt::Delete { table, cond, span }
+            }
+            "return" => {
+                self.bump();
+                let mut items = Vec::new();
+                loop {
+                    let expr = self.expr()?;
+                    self.expect_kw("as", "name each returned value: `return :task_id as id;`")?;
+                    let alias = self.ident("a result name")?;
+                    items.push(SelectItem {
+                        expr,
+                        alias: Some(alias),
+                    });
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                Stmt::Return { items, span }
+            }
+            "select" => {
+                return self.unsupported(
+                    "a bare `select` statement in an action",
+                    "use `check exists (select ...) else 'code';` to validate, or `insert into t (...) select ...;` to copy rows",
+                );
+            }
+            "if" | "case" | "while" | "for" => {
+                return self.unsupported(
+                    "control flow in an action",
+                    "use `check <condition> else 'code';` to stop, and `where` conditions to restrict writes",
+                );
+            }
+            _ => {
+                return self.unexpected(
+                    "an action statement",
+                    "statements are `check`, `let`, `insert`, `update`, `delete`, `return`; close the body with `end;`",
+                );
+            }
+        };
+        self.expect(Tok::Semi, "end each statement with `;`")?;
+        Ok(stmt)
+    }
+
+    fn insert(&mut self) -> PResult<Insert> {
+        let span = self.bump().span;
+        self.expect_kw("into", "write `insert into t (cols) values (...)`")?;
+        let table = self.ident("a table name")?;
+        self.expect(
+            Tok::LParen,
+            "list the columns: `insert into t (a, b) values (...)`",
+        )?;
+        let mut columns = Vec::new();
+        loop {
+            columns.push(self.ident("a column name")?);
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "close the column list with `)`")?;
+        let source = if self.eat_kw("values") {
+            self.expect(Tok::LParen, "write `values (a, b)`")?;
+            let mut vals = Vec::new();
+            loop {
+                vals.push(self.expr()?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "close the value list with `)`")?;
+            if matches!(self.peek(), Tok::Comma) {
+                return self.unsupported(
+                    "an insert with several rows",
+                    "write one `insert` per row, or `insert into t (...) select ...`",
+                );
+            }
+            InsertSource::Values(vals)
+        } else if self.is_kw("select") {
+            InsertSource::Select(Box::new(self.select()?))
+        } else {
+            return self.unexpected(
+                "`values` or `select`",
+                "write `values (...)` or `select ...`",
+            );
+        };
+        let mut on_conflict_nothing = false;
+        if self.is_kw("on") {
+            self.bump();
+            let fix = "the only form is `on conflict do nothing`";
+            self.expect_kw("conflict", fix)?;
+            if matches!(self.peek(), Tok::LParen) {
+                return self.unsupported("a conflict target", fix);
+            }
+            self.expect_kw("do", fix)?;
+            if self.is_kw("update") {
+                return self.unsupported(
+                    "`on conflict do update`",
+                    "use `on conflict do nothing` followed by an `update` statement",
+                );
+            }
+            self.expect_kw("nothing", fix)?;
+            on_conflict_nothing = true;
+        }
+        let returning = if self.eat_kw("returning") {
+            Some(self.ident("a column name")?)
+        } else {
+            None
+        };
+        Ok(Insert {
+            table,
+            columns,
+            source,
+            on_conflict_nothing,
+            let_name: None,
+            returning,
+            span,
+        })
+    }
+
+    fn policy_decl(&mut self) -> PResult<PolicyDecl> {
+        self.bump();
+        let target = self.ident("a view or action name")?;
+        self.expect(
+            Tok::Colon,
+            "write `policy name: public | authenticated | <boolean expression>;`",
+        )?;
+        let rule = if self.is_kw("public") && matches!(self.peek_at(1), Tok::Semi) {
+            self.bump();
+            PolicyRule::Public
+        } else if self.is_kw("authenticated") && matches!(self.peek_at(1), Tok::Semi) {
+            self.bump();
+            PolicyRule::Authenticated
+        } else {
+            PolicyRule::Expr(self.expr()?)
+        };
+        self.end_decl("policy")?;
+        Ok(PolicyDecl { target, rule })
+    }
+
+    fn page_decl(&mut self) -> PResult<PageDecl> {
+        self.bump();
+        let (path, span) = self.dstring("a page path")?;
+        let params = self.params()?;
+        let authenticated = self.eat_kw("authenticated");
+        let mut loads = Vec::new();
+        while self.eat_kw("load") {
+            let name = self.ident("a name for the loaded data")?;
+            self.expect(Tok::Eq, "write `load name = view(param => value, ...)`")?;
+            let view = self.ident("a view name")?;
+            self.expect(Tok::LParen, "write `load name = view(param => value, ...)`")?;
+            let mut args = Vec::new();
+            if !self.eat(&Tok::RParen) {
+                loop {
+                    if !matches!(self.peek_at(1), Tok::Arrow) {
+                        return self.unexpected(
+                            "a named argument",
+                            "arguments are always named: `view(param => :value)`",
+                        );
+                    }
+                    let arg = self.ident("an argument name")?;
+                    self.bump();
+                    args.push((arg, self.primary()?));
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen, "close the argument list with `)`")?;
+            }
+            loads.push(Load { name, view, args });
+        }
+        if self.is_kw("authenticated") {
+            return self.unexpected("`render`", "write `authenticated` before the first `load`");
+        }
+        self.expect_kw(
+            "render",
+            "write `page \"/path\" (params) [authenticated] [load ...] render \"file.html\" [layout \"base.html\"];`",
+        )?;
+        let render = self.dstring("a template file name")?;
+        let layout = if self.eat_kw("layout") {
+            Some(self.dstring("a layout file name")?)
+        } else {
+            None
+        };
+        self.end_decl("page")?;
+        Ok(PageDecl {
+            path,
+            span,
+            params,
+            authenticated,
+            loads,
+            render,
+            layout,
+        })
+    }
+
+    fn expose_decl(&mut self) -> PResult<ExposeDecl> {
+        self.bump();
+        let fix = "write `expose view name as get \"/api/...\";` or `expose action name as post \"/api/...\" [status 201];`";
+        let is_view = if self.eat_kw("view") {
+            true
+        } else if self.eat_kw("action") {
+            false
+        } else {
+            return self.unexpected("`view` or `action`", fix);
+        };
+        let name = self.ident("a view or action name")?;
+        self.expect_kw("as", fix)?;
+        let method_post = if self.eat_kw("get") {
+            false
+        } else if self.eat_kw("post") {
+            true
+        } else {
+            return self.unexpected(
+                "`get` or `post`",
+                "views are exposed with `get`, actions with `post` (no put, patch or delete)",
+            );
+        };
+        let (path, path_span) = self.dstring("an API path")?;
+        let status = if self.eat_kw("status") {
+            let (n, sp) = self.uint("an HTTP status")?;
+            if !(200..=299).contains(&n) {
+                return self.fail(
+                    "E0101",
+                    sp,
+                    format!("status {n} is not a success status"),
+                    "use a status between 200 and 299, for example `status 201`".into(),
+                );
+            }
+            Some(n as u16)
+        } else {
+            None
+        };
+        self.end_decl("expose")?;
+        Ok(ExposeDecl {
+            is_view,
+            name,
+            method_post,
+            path,
+            path_span,
+            status,
+        })
+    }
+
+    // ---- select ----
+
+    fn select(&mut self) -> PResult<Select> {
+        let span = self.bump().span;
+        if self.is_kw("distinct") {
+            return self.unsupported(
+                "`distinct`",
+                "use `group by` on the selected columns, or `exists (...)` instead of a join that duplicates rows",
+            );
+        }
+        let mut items = Vec::new();
+        loop {
+            if matches!(self.peek(), Tok::Star)
+                || (matches!(self.peek_at(1), Tok::Dot) && matches!(self.peek_at(2), Tok::Star))
+            {
+                return self.unsupported(
+                    "`select *`",
+                    "list the columns the screen needs: `select t.id, t.title`",
+                );
+            }
+            let expr = self.expr()?;
+            let alias = if self.eat_kw("as") {
+                Some(self.ident("an alias")?)
+            } else if matches!(self.peek(), Tok::Word { text, .. } if text != "from") {
+                return self
+                    .unexpected("`,` or `from`", "write the alias with `as`: `expr as name`");
+            } else {
+                None
+            };
+            items.push(SelectItem { expr, alias });
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect_kw(
+            "from",
+            "a select reads from a table: `select ... from table alias`",
+        )?;
+        let from = self.table_ref()?;
+        if matches!(self.peek(), Tok::Comma) {
+            return self.unsupported(
+                "a comma-separated `from` list",
+                "join tables explicitly: `from a x join b y on y.a_id = x.id`",
+            );
+        }
+        let mut joins = Vec::new();
+        loop {
+            let left = if self.is_kw("join") {
+                self.bump();
+                false
+            } else if self.is_kw("left") {
+                self.bump();
+                if self.is_kw("outer") {
+                    return self.unexpected("`join`", "write `left join` (without `outer`)");
+                }
+                self.expect_kw("join", "write `left join`")?;
+                true
+            } else if self.is_kw("inner") {
+                return self.unexpected("a clause", "write `join` (without `inner`)");
+            } else if self.is_kw("right")
+                || self.is_kw("full")
+                || self.is_kw("cross")
+                || self.is_kw("natural")
+            {
+                return self.unsupported(
+                    "this kind of join",
+                    "use `join` or `left join` with `on a.col = b.col`; reorder the tables instead of a right join",
+                );
+            } else {
+                break;
+            };
+            let table = self.table_ref()?;
+            if self.is_kw("using") {
+                return self.unsupported("`join ... using`", "write `on a.col = b.col`");
+            }
+            self.expect_kw(
+                "on",
+                "a join needs its condition: `join t x on x.col = y.col`",
+            )?;
+            let on = self.expr()?;
+            joins.push(Join { left, table, on });
+        }
+        let where_ = if self.eat_kw("where") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        let mut group_by = Vec::new();
+        if self.eat_kw("group") {
+            self.expect_kw("by", "write `group by`")?;
+            loop {
+                group_by.push(self.primary()?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+        }
+        if self.is_kw("having") {
+            return self.unsupported(
+                "`having`",
+                "filter rows with `where` before grouping, or use `count(...) filter (where ...)`",
+            );
+        }
+        let mut order_by = Vec::new();
+        if self.eat_kw("order") {
+            self.expect_kw("by", "write `order by`")?;
+            loop {
+                let expr = self.primary()?;
+                let desc = if self.eat_kw("desc") {
+                    true
+                } else {
+                    self.eat_kw("asc");
+                    false
+                };
+                let nulls_first = if self.eat_kw("nulls") {
+                    if self.eat_kw("first") {
+                        Some(true)
+                    } else if self.eat_kw("last") {
+                        Some(false)
+                    } else {
+                        return self.unexpected(
+                            "`first` or `last`",
+                            "write `nulls first` or `nulls last`",
+                        );
+                    }
+                } else {
+                    None
+                };
+                order_by.push(OrderItem {
+                    expr,
+                    desc,
+                    nulls_first,
+                });
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+        }
+        let limit = if self.eat_kw("limit") {
+            Some(self.uint("a row limit")?)
+        } else {
+            None
+        };
+        if self.is_kw("offset") {
+            return self.unsupported(
+                "`offset`",
+                "use cursor pagination: end the view with `page n` and pass `cursor`",
+            );
+        }
+        if self.is_kw("union") || self.is_kw("intersect") || self.is_kw("except") {
+            return self.unsupported(
+                "a set operation (`union`, `intersect`, `except`)",
+                "write one view per query, or combine conditions with `or` and `exists (...)`",
+            );
+        }
+        if self.is_kw("where") || self.is_kw("group") || self.is_kw("order") || self.is_kw("join") {
+            return self.unexpected(
+                "the end of the select",
+                "clauses come in this order: `from`, `join`, `where`, `group by`, `order by`, `limit`",
+            );
+        }
+        Ok(Select {
+            items,
+            from,
+            joins,
+            where_,
+            group_by,
+            order_by,
+            limit,
+            span,
+        })
+    }
+
+    fn table_ref(&mut self) -> PResult<TableRef> {
+        if matches!(self.peek(), Tok::LParen) {
+            return self.unsupported(
+                "a subquery in `from`",
+                "read from tables only; use `exists (...)` or `array(select ...)` for nested data",
+            );
+        }
+        let table = self.ident("a table name")?;
+        if self.is_kw("as") {
+            return self.unexpected(
+                "an alias",
+                &format!("write the alias without `as`: `{} x`", table.name),
+            );
+        }
+        let first = table.name.chars().next().unwrap_or('t');
+        match self.peek() {
+            Tok::Word { text, .. }
+                if !RESERVED.contains(&text.as_str())
+                    && !["inner", "right", "full", "cross", "natural", "using"]
+                        .contains(&text.as_str()) =>
+            {
+                let alias = self.ident("an alias")?;
+                Ok(TableRef { table, alias })
+            }
+            _ => self.unexpected(
+                "a table alias",
+                &format!("every table has an alias: `{} {first}`", table.name),
+            ),
+        }
+    }
+
+    // ---- Expressions ----
+
+    fn expr(&mut self) -> PResult<Expr> {
+        let mut left = self.and_expr()?;
+        while self.is_kw("or") {
+            let span = self.bump().span;
+            let right = self.and_expr()?;
+            left = Expr {
+                kind: ExprKind::Or(Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+        Ok(left)
+    }
+
+    fn and_expr(&mut self) -> PResult<Expr> {
+        let mut left = self.not_expr()?;
+        while self.is_kw("and") {
+            let span = self.bump().span;
+            let right = self.not_expr()?;
+            left = Expr {
+                kind: ExprKind::And(Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+        Ok(left)
+    }
+
+    fn not_expr(&mut self) -> PResult<Expr> {
+        if self.is_kw("not") {
+            let span = self.bump().span;
+            let inner = self.not_expr()?;
+            let kind = match inner.kind {
+                ExprKind::Exists { select, negated } => ExprKind::Exists {
+                    select,
+                    negated: !negated,
+                },
+                _ => ExprKind::Not(Box::new(inner)),
+            };
+            return Ok(Expr { kind, span });
+        }
+        self.cmp_expr()
+    }
+
+    fn cmp_expr(&mut self) -> PResult<Expr> {
+        let left = self.primary()?;
+        let span = self.span();
+        let op = match self.peek().clone() {
+            Tok::Eq => Some(CmpOp::Eq),
+            Tok::Ne => Some(CmpOp::Ne),
+            Tok::Lt => Some(CmpOp::Lt),
+            Tok::Le => Some(CmpOp::Le),
+            Tok::Gt => Some(CmpOp::Gt),
+            Tok::Ge => Some(CmpOp::Ge),
+            Tok::Other(o) => {
+                return match o.as_str() {
+                    "!=" => self.unexpected("an operator", "write `<>` for « not equal »"),
+                    "==" => self.unexpected("an operator", "write `=` for « equal »"),
+                    "||" => self.unsupported("string concatenation", "build the text in the template instead"),
+                    "::" => self.unsupported(
+                        "a type cast",
+                        "types are checked at compile time; declare the parameter or column with the right type",
+                    ),
+                    _ => self.unsupported(
+                        &format!("the operator `{o}`"),
+                        "Lingot expressions have no arithmetic; compute the value in the caller or store it",
+                    ),
+                };
+            }
+            Tok::Star | Tok::Minus => {
+                return self.unsupported(
+                    "arithmetic",
+                    "Lingot expressions have no arithmetic; compute the value in the caller or store it",
+                );
+            }
+            _ => None,
+        };
+        if let Some(op) = op {
+            self.bump();
+            let right = self.primary()?;
+            return Ok(Expr {
+                kind: ExprKind::Cmp(op, Box::new(left), Box::new(right)),
+                span,
+            });
+        }
+        if self.is_kw("is") {
+            self.bump();
+            let negated = self.eat_kw("not");
+            if self.is_kw("true") || self.is_kw("false") {
+                return self.unexpected("`null`", "compare booleans with `=`: `col = true`");
+            }
+            self.expect_kw("null", "write `is null` or `is not null`")?;
+            return Ok(Expr {
+                kind: ExprKind::IsNull {
+                    expr: Box::new(left),
+                    negated,
+                },
+                span,
+            });
+        }
+        if self.is_kw("not")
+            && (self.is_kw_at(1, "in") || self.is_kw_at(1, "between") || self.is_kw_at(1, "like"))
+        {
+            return self.unexpected(
+                "an operator",
+                "put `not` in front of the whole condition: `not (x in (...))`, `not (x between a and b)`",
+            );
+        }
+        if self.is_kw("in") {
+            self.bump();
+            self.expect(Tok::LParen, "write `in ('a', 'b')` with literal values")?;
+            if self.is_kw("select") {
+                return self.unsupported(
+                    "`in (select ...)`",
+                    "write `exists (select 1 from t x where x.col = <value> and ...)`",
+                );
+            }
+            let mut items = Vec::new();
+            loop {
+                items.push(self.primary()?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "close the list with `)`")?;
+            return Ok(Expr {
+                kind: ExprKind::InList(Box::new(left), items),
+                span,
+            });
+        }
+        if self.is_kw("between") {
+            self.bump();
+            let lo = self.primary()?;
+            self.expect_kw("and", "write `between <low> and <high>`")?;
+            let hi = self.primary()?;
+            return Ok(Expr {
+                kind: ExprKind::Between(Box::new(left), Box::new(lo), Box::new(hi)),
+                span,
+            });
+        }
+        if self.is_kw("like") || self.is_kw("ilike") || self.is_kw("similar") {
+            return self.unsupported(
+                "pattern matching (`like`)",
+                "compare with `=`; for a case-insensitive match use `lower(col) = lower(:p)`",
+            );
+        }
+        Ok(left)
+    }
+
+    fn primary(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let kind = match self.peek().clone() {
+            Tok::Int(s) => {
+                self.bump();
+                match s.parse::<i64>() {
+                    Ok(n) => ExprKind::Int(n),
+                    Err(_) => {
+                        return self.fail(
+                            "E0101",
+                            span,
+                            format!("number {s} does not fit in an `int`"),
+                            "use a value between -9223372036854775808 and 9223372036854775807"
+                                .into(),
+                        );
+                    }
+                }
+            }
+            Tok::Minus => {
+                self.bump();
+                match self.peek().clone() {
+                    Tok::Int(s) => {
+                        self.bump();
+                        match format!("-{s}").parse::<i64>() {
+                            Ok(n) => ExprKind::Int(n),
+                            Err(_) => {
+                                return self.fail(
+                                    "E0101",
+                                    span,
+                                    format!("number -{s} does not fit in an `int`"),
+                                    "use a value between -9223372036854775808 and 9223372036854775807".into(),
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        return self.unsupported(
+                            "arithmetic negation",
+                            "`-` is only allowed in front of a number literal",
+                        );
+                    }
+                }
+            }
+            Tok::Str(s) => {
+                self.bump();
+                ExprKind::Str(s)
+            }
+            Tok::DStr(s) => {
+                return self.fail(
+                    "E0101",
+                    span,
+                    "text values are written in single quotes".into(),
+                    format!("write '{}'", s.replace('\'', "''")),
+                );
+            }
+            Tok::Param(p) => {
+                self.bump();
+                ExprKind::Param(p)
+            }
+            Tok::LParen => {
+                self.bump();
+                if self.is_kw("select") {
+                    return self.unsupported(
+                        "a scalar subquery",
+                        "use `exists (select ...)` for a test, `array(select ...)` for nested rows, or a `join`",
+                    );
+                }
+                let inner = self.expr()?;
+                self.expect(Tok::RParen, "close the parenthesis with `)`")?;
+                return Ok(inner);
+            }
+            Tok::Word { text, .. } => match text.as_str() {
+                "null" => {
+                    self.bump();
+                    ExprKind::Null
+                }
+                "true" => {
+                    self.bump();
+                    ExprKind::Bool(true)
+                }
+                "false" => {
+                    self.bump();
+                    ExprKind::Bool(false)
+                }
+                "exists" | "array" => {
+                    self.bump();
+                    self.expect(Tok::LParen, &format!("write `{text}(select ...)`"))?;
+                    if !self.is_kw("select") {
+                        return self.unexpected("`select`", &format!("write `{text}(select ...)`"));
+                    }
+                    let select = Box::new(self.select()?);
+                    self.expect(Tok::RParen, "close the subquery with `)`")?;
+                    if text == "exists" {
+                        ExprKind::Exists {
+                            select,
+                            negated: false,
+                        }
+                    } else {
+                        ExprKind::Array(select)
+                    }
+                }
+                "session" => {
+                    self.bump();
+                    self.expect(Tok::Dot, "the only session value is `session.user_id`")?;
+                    if !self.eat_kw("user_id") {
+                        return self.unexpected(
+                            "`user_id`",
+                            "the only session value is `session.user_id`",
+                        );
+                    }
+                    ExprKind::SessionUserId
+                }
+                "case" => {
+                    return self.unsupported(
+                        "`case`",
+                        "use `coalesce(a, b)`, a `filter (where ...)` on an aggregate, or `{{#if}}` in the template",
+                    );
+                }
+                "cast" => {
+                    return self.unsupported(
+                        "`cast`",
+                        "types are checked at compile time; declare the parameter or column with the right type",
+                    );
+                }
+                "select" => {
+                    return self.unsupported(
+                        "a subquery here",
+                        "use `exists (select ...)`, `array(select ...)` or a `join`",
+                    );
+                }
+                _ => {
+                    let name = self.ident("a value")?;
+                    if matches!(self.peek(), Tok::LParen) {
+                        self.bump();
+                        let mut args = Vec::new();
+                        let mut star = false;
+                        if matches!(self.peek(), Tok::Star) {
+                            self.bump();
+                            star = true;
+                        } else if self.is_kw("distinct") {
+                            return self.unsupported(
+                                "`distinct` in an aggregate",
+                                "count rows of a table where the value is unique, or `group by` first",
+                            );
+                        } else if !matches!(self.peek(), Tok::RParen) {
+                            loop {
+                                args.push(self.expr()?);
+                                if !self.eat(&Tok::Comma) {
+                                    break;
+                                }
+                            }
+                        }
+                        self.expect(Tok::RParen, "close the argument list with `)`")?;
+                        let filter = if self.is_kw("filter") {
+                            self.bump();
+                            self.expect(Tok::LParen, "write `filter (where <condition>)`")?;
+                            self.expect_kw("where", "write `filter (where <condition>)`")?;
+                            let f = self.expr()?;
+                            self.expect(Tok::RParen, "close the filter with `)`")?;
+                            Some(Box::new(f))
+                        } else {
+                            None
+                        };
+                        if self.is_kw("over") {
+                            return self.unsupported(
+                                "a window function (`over`)",
+                                "use `group by` with aggregates, or `array(select ... order by ... limit n)`",
+                            );
+                        }
+                        ExprKind::Call {
+                            name: name.name,
+                            args,
+                            star,
+                            filter,
+                        }
+                    } else if matches!(self.peek(), Tok::Dot) {
+                        self.bump();
+                        let col = self.ident("a column name")?;
+                        ExprKind::Column {
+                            table: Some(name.name),
+                            name: col.name,
+                        }
+                    } else {
+                        ExprKind::Column {
+                            table: None,
+                            name: name.name,
+                        }
+                    }
+                }
+            },
+            _ => {
+                return self.unexpected(
+                    "a value",
+                    "write a column, a `:parameter`, a literal or a function call",
+                );
+            }
+        };
+        Ok(Expr { kind, span })
+    }
+}

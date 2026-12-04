@@ -1,0 +1,1135 @@
+//! Analyse des gabarits : HTML avec un sous-ensemble de Handlebars.
+//!
+//! L'analyseur suit l'état du HTML pour connaître, à la compilation, le
+//! contexte d'échappement de chaque interpolation (texte, attribut, URL) et
+//! refuser celles qui sont dangereuses (`<script>`, `<style>`, `on*`).
+//! Les blocs (`#if`, `#each`, `else`, inclusions) ne sont admis qu'entre les
+//! balises : une balise HTML est donc toujours lue d'un seul tenant.
+
+use crate::diag::{Diagnostic, Span};
+
+/// Contexte d'échappement d'une sortie.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EscCtx {
+    /// Contenu d'élément.
+    Text,
+    /// Valeur d'attribut entre guillemets.
+    Attr,
+    /// Valeur d'attribut d'URL : encodage en pourcent.
+    Url,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TExpr {
+    Path(Vec<String>, Span),
+    Str(String),
+    Int(i64),
+    Bool(bool),
+    Null,
+    Eq(Box<TExpr>, Box<TExpr>),
+    Ne(Box<TExpr>, Box<TExpr>),
+    And(Box<TExpr>, Box<TExpr>),
+    Or(Box<TExpr>, Box<TExpr>),
+    Not(Box<TExpr>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TNode {
+    Text(String),
+    Out {
+        path: Vec<String>,
+        ctx: EscCtx,
+        span: Span,
+    },
+    If {
+        cond: TExpr,
+        then: Vec<TNode>,
+        els: Vec<TNode>,
+        span: Span,
+    },
+    Each {
+        list: Vec<String>,
+        var: String,
+        body: Vec<TNode>,
+        els: Vec<TNode>,
+        span: Span,
+    },
+    Include {
+        name: String,
+        span: Span,
+    },
+    /// Balise ouvrante d'un formulaire `lingot-action`. Le runtime écrit la
+    /// méthode, la cible, puis les champs cachés (CSRF, retour, suite).
+    Form {
+        form: usize,
+        attrs: Vec<TNode>,
+        then: Option<Vec<TNode>>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormField {
+    pub name: String,
+    pub span: Span,
+    pub checkbox: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct FormInfo {
+    pub action: String,
+    pub span: Span,
+    pub fields: Vec<FormField>,
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Template {
+    pub nodes: Vec<TNode>,
+    pub forms: Vec<FormInfo>,
+}
+
+const URL_ATTRS: &[&str] = &[
+    "href",
+    "src",
+    "action",
+    "formaction",
+    "poster",
+    "cite",
+    "data",
+    "lingot-then",
+];
+
+struct Abort;
+type TResult<T> = Result<T, Abort>;
+
+struct P<'a> {
+    src: &'a str,
+    b: &'a [u8],
+    i: usize,
+    line: u32,
+    col: u32,
+    file: u32,
+    file_name: &'a str,
+    errs: Vec<Diagnostic>,
+    forms: Vec<FormInfo>,
+    open_form: Option<usize>,
+}
+
+/// Fin d'une suite de nœuds.
+#[derive(Debug, PartialEq)]
+enum Stop {
+    Eof,
+    Else,
+    Close(String),
+}
+
+/// Analyse un gabarit.
+pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<Diagnostic>) {
+    let mut p = P {
+        src,
+        b: src.as_bytes(),
+        i: 0,
+        line: 1,
+        col: 1,
+        file,
+        file_name,
+        errs: Vec::new(),
+        forms: Vec::new(),
+        open_form: None,
+    };
+    let nodes = match p.nodes() {
+        Ok((nodes, Stop::Eof)) => nodes,
+        Ok((nodes, stop)) => {
+            let sp = p.span();
+            let what = match stop {
+                Stop::Else => "{{else}}".to_string(),
+                Stop::Close(n) => format!("{{{{/{n}}}}}"),
+                Stop::Eof => unreachable!(),
+            };
+            p.errs.push(Diagnostic::new(
+                "E0120",
+                file_name,
+                sp,
+                format!("`{what}` has no matching opening block"),
+                "remove it, or open the block first with `{{#if ...}}` or `{{#each ... as name}}`",
+            ));
+            nodes
+        }
+        Err(Abort) => Vec::new(),
+    };
+    (
+        Template {
+            nodes,
+            forms: p.forms,
+        },
+        p.errs,
+    )
+}
+
+impl<'a> P<'a> {
+    fn span(&self) -> Span {
+        Span::new(self.file, self.line, self.col)
+    }
+
+    fn at(&self, s: &str) -> bool {
+        self.src[self.i..].starts_with(s)
+    }
+
+    fn at_ci(&self, s: &str) -> bool {
+        let end = self.i + s.len();
+        end <= self.b.len() && self.b[self.i..end].eq_ignore_ascii_case(s.as_bytes())
+    }
+
+    fn eof(&self) -> bool {
+        self.i >= self.b.len()
+    }
+
+    /// Avance d'un caractère et le rend.
+    fn next(&mut self) -> char {
+        let c = self.src[self.i..].chars().next().unwrap();
+        self.i += c.len_utf8();
+        if c == '\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        c
+    }
+
+    fn skip(&mut self, n: usize) {
+        let end = self.i + n;
+        while self.i < end {
+            self.next();
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while !self.eof() && self.b[self.i].is_ascii_whitespace() {
+            self.next();
+        }
+    }
+
+    fn fail<T>(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        msg: impl Into<String>,
+        fix: impl Into<String>,
+    ) -> TResult<T> {
+        self.errs
+            .push(Diagnostic::new(code, self.file_name, span, msg, fix));
+        Err(Abort)
+    }
+
+    /// Lit des nœuds jusqu'à la fin, un `{{else}}` ou une fermeture de bloc.
+    fn nodes(&mut self) -> TResult<(Vec<TNode>, Stop)> {
+        let mut out: Vec<TNode> = Vec::new();
+        let mut text = String::new();
+        macro_rules! flush {
+            () => {
+                if !text.is_empty() {
+                    out.push(TNode::Text(std::mem::take(&mut text)));
+                }
+            };
+        }
+        loop {
+            if self.eof() {
+                flush!();
+                return Ok((out, Stop::Eof));
+            }
+            if self.at("{{") {
+                let span = self.span();
+                let tag = self.mustache()?;
+                match tag {
+                    Tag::Out(path) => {
+                        flush!();
+                        out.push(TNode::Out {
+                            path,
+                            ctx: EscCtx::Text,
+                            span,
+                        });
+                    }
+                    Tag::If(cond) => {
+                        flush!();
+                        let (then, stop) = self.nodes()?;
+                        let els = match stop {
+                            Stop::Else => {
+                                let (els, stop2) = self.nodes()?;
+                                self.expect_close(stop2, "if", span)?;
+                                els
+                            }
+                            other => {
+                                self.expect_close(other, "if", span)?;
+                                Vec::new()
+                            }
+                        };
+                        out.push(TNode::If {
+                            cond,
+                            then,
+                            els,
+                            span,
+                        });
+                    }
+                    Tag::Each(list, var) => {
+                        flush!();
+                        let (body, stop) = self.nodes()?;
+                        let els = match stop {
+                            Stop::Else => {
+                                let (els, stop2) = self.nodes()?;
+                                self.expect_close(stop2, "each", span)?;
+                                els
+                            }
+                            other => {
+                                self.expect_close(other, "each", span)?;
+                                Vec::new()
+                            }
+                        };
+                        out.push(TNode::Each {
+                            list,
+                            var,
+                            body,
+                            els,
+                            span,
+                        });
+                    }
+                    Tag::Include(name) => {
+                        flush!();
+                        out.push(TNode::Include { name, span });
+                    }
+                    Tag::Else => {
+                        flush!();
+                        return Ok((out, Stop::Else));
+                    }
+                    Tag::Close(name) => {
+                        flush!();
+                        return Ok((out, Stop::Close(name)));
+                    }
+                }
+            } else if self.at("<!--") {
+                let span = self.span();
+                let Some(end) = self.src[self.i..].find("-->") else {
+                    return self.fail(
+                        "E0120",
+                        span,
+                        "unterminated HTML comment",
+                        "close the comment with `-->`",
+                    );
+                };
+                let body = &self.src[self.i..self.i + end + 3];
+                if body.contains("{{") {
+                    return self.fail(
+                        "E0501",
+                        span,
+                        "interpolation inside an HTML comment",
+                        "remove the `{{...}}` from the comment, or remove the comment",
+                    );
+                }
+                text.push_str(body);
+                self.skip(end + 3);
+            } else if self.b[self.i] == b'<'
+                && self
+                    .b
+                    .get(self.i + 1)
+                    .is_some_and(|c| c.is_ascii_alphabetic() || *c == b'/' || *c == b'!')
+            {
+                flush!();
+                self.tag(&mut out)?;
+            } else {
+                text.push(self.next());
+            }
+        }
+    }
+
+    fn expect_close(&mut self, stop: Stop, block: &str, open: Span) -> TResult<()> {
+        match stop {
+            Stop::Close(n) if n == block => Ok(()),
+            Stop::Close(n) => {
+                let sp = self.span();
+                self.fail(
+                    "E0120",
+                    sp,
+                    format!("`{{{{/{n}}}}}` closes a `{{{{#{block}}}}}` block"),
+                    format!("write `{{{{/{block}}}}}`"),
+                )
+            }
+            _ => self.fail(
+                "E0120",
+                open,
+                format!("`{{{{#{block}}}}}` is never closed"),
+                format!("add `{{{{/{block}}}}}` after the block"),
+            ),
+        }
+    }
+
+    /// Lit une balise HTML entière (ouvrante, fermante ou déclaration).
+    fn tag(&mut self, out: &mut Vec<TNode>) -> TResult<()> {
+        let tag_span = self.span();
+        let mut text = String::new();
+        text.push(self.next()); // '<'
+        if self.b[self.i] == b'!' {
+            // <!doctype ...>
+            while !self.eof() && self.b[self.i] != b'>' {
+                if self.at("{{") {
+                    return self.fail(
+                        "E0501",
+                        tag_span,
+                        "interpolation inside a declaration",
+                        "remove the `{{...}}`",
+                    );
+                }
+                text.push(self.next());
+            }
+            if !self.eof() {
+                text.push(self.next());
+            }
+            out.push(TNode::Text(text));
+            return Ok(());
+        }
+        let closing = self.b[self.i] == b'/';
+        if closing {
+            text.push(self.next());
+        }
+        let name_start = self.i;
+        while !self.eof() && (self.b[self.i].is_ascii_alphanumeric() || self.b[self.i] == b'-') {
+            self.next();
+        }
+        let name = self.src[name_start..self.i].to_ascii_lowercase();
+        text.push_str(&self.src[name_start..self.i]);
+        if closing {
+            while !self.eof() && self.b[self.i] != b'>' {
+                if self.at("{{") {
+                    return self.fail(
+                        "E0501",
+                        tag_span,
+                        "interpolation inside a closing tag",
+                        "remove the `{{...}}`",
+                    );
+                }
+                text.push(self.next());
+            }
+            if !self.eof() {
+                text.push(self.next());
+            }
+            if name == "form" {
+                self.open_form = None;
+            }
+            out.push(TNode::Text(text));
+            return Ok(());
+        }
+        if name == "script" {
+            return self.fail(
+                "E0501",
+                tag_span,
+                "`<script>` is not allowed: Lingot v0 sends no JavaScript to the browser",
+                "remove the `<script>` element; use forms with `lingot-action` and links for interactions",
+            );
+        }
+        // Attributs. `parts` reçoit le texte de la balise et ses sorties.
+        let mut parts: Vec<TNode> = Vec::new();
+        let mut lingot_action: Option<(String, Span)> = None;
+        let mut lingot_then: Option<Vec<TNode>> = None;
+        let mut field_name: Option<(String, Span)> = None;
+        let mut is_checkbox = false;
+        let mut has_method_or_action: Option<Span> = None;
+        loop {
+            let ws_start = self.i;
+            self.skip_ws();
+            let ws = &self.src[ws_start..self.i];
+            if self.eof() {
+                return self.fail(
+                    "E0120",
+                    tag_span,
+                    format!("tag `<{name}` is never closed"),
+                    "close the tag with `>`",
+                );
+            }
+            if self.b[self.i] == b'>' {
+                self.next();
+                break;
+            }
+            if self.at("/>") {
+                self.skip(2);
+                parts.push(TNode::Text(" /".into()));
+                break;
+            }
+            if self.at("{{") {
+                let sp = self.span();
+                return self.fail(
+                    "E0501",
+                    sp,
+                    "interpolation inside a tag, outside a quoted attribute value",
+                    "interpolate only in element content or inside a quoted attribute value: `attr=\"{{value}}\"`; wrap whole elements in `{{#if}}` for conditional attributes",
+                );
+            }
+            let attr_span = self.span();
+            let a_start = self.i;
+            while !self.eof()
+                && !self.b[self.i].is_ascii_whitespace()
+                && !matches!(self.b[self.i], b'=' | b'>' | b'/')
+            {
+                if self.at("{{") {
+                    return self.fail(
+                        "E0501",
+                        attr_span,
+                        "interpolation in an attribute name",
+                        "attribute names are literal; interpolate inside the quoted value",
+                    );
+                }
+                self.next();
+            }
+            if self.i == a_start {
+                // `/` isolé
+                self.next();
+                continue;
+            }
+            let attr_raw = &self.src[a_start..self.i];
+            let attr = attr_raw.to_ascii_lowercase();
+            let mut value: Vec<TNode> = Vec::new();
+            let mut has_value = false;
+            let mut quote = '"';
+            if !self.eof() && self.b[self.i] == b'=' {
+                self.next();
+                has_value = true;
+                if self.eof() {
+                    return self.fail(
+                        "E0120",
+                        attr_span,
+                        "attribute value is missing",
+                        "write `attr=\"value\"`",
+                    );
+                }
+                let q = self.b[self.i];
+                if q == b'"' || q == b'\'' {
+                    quote = q as char;
+                    self.next();
+                    let ctx = if URL_ATTRS.contains(&attr.as_str()) {
+                        EscCtx::Url
+                    } else {
+                        EscCtx::Attr
+                    };
+                    let mut lit = String::new();
+                    loop {
+                        if self.eof() {
+                            return self.fail(
+                                "E0120",
+                                attr_span,
+                                format!("value of attribute `{attr}` is never closed"),
+                                format!("close the value with `{quote}`"),
+                            );
+                        }
+                        if self.b[self.i] == q {
+                            self.next();
+                            break;
+                        }
+                        if self.at("{{") {
+                            let sp = self.span();
+                            if attr.starts_with("on") || attr == "style" || attr == "srcdoc" {
+                                return self.fail(
+                                    "E0501",
+                                    sp,
+                                    format!("interpolation in attribute `{attr}`"),
+                                    "interpolation is forbidden in `on*`, `style` and `srcdoc` attributes; put the value in a `data-*` attribute or in element content",
+                                );
+                            }
+                            match self.mustache()? {
+                                Tag::Out(path) => {
+                                    if !lit.is_empty() {
+                                        value.push(TNode::Text(std::mem::take(&mut lit)));
+                                    }
+                                    value.push(TNode::Out {
+                                        path,
+                                        ctx,
+                                        span: sp,
+                                    });
+                                }
+                                _ => {
+                                    return self.fail(
+                                        "E0501",
+                                        sp,
+                                        "block tag inside an attribute value",
+                                        "only `{{path}}` is allowed in an attribute value; wrap the whole element in `{{#if}}` or `{{#each}}`",
+                                    );
+                                }
+                            }
+                        } else {
+                            lit.push(self.next());
+                        }
+                    }
+                    if !lit.is_empty() {
+                        value.push(TNode::Text(lit));
+                    }
+                } else {
+                    let v_start = self.i;
+                    while !self.eof()
+                        && !self.b[self.i].is_ascii_whitespace()
+                        && self.b[self.i] != b'>'
+                    {
+                        if self.at("{{") {
+                            let sp = self.span();
+                            return self.fail(
+                                "E0501",
+                                sp,
+                                format!(
+                                    "interpolation in the unquoted value of attribute `{attr}`"
+                                ),
+                                format!("quote the value: `{attr}=\"{{{{...}}}}\"`"),
+                            );
+                        }
+                        self.next();
+                    }
+                    value.push(TNode::Text(self.src[v_start..self.i].to_string()));
+                }
+            }
+            let literal_value: Option<String> = match value.as_slice() {
+                [] => Some(String::new()),
+                [TNode::Text(t)] => Some(t.clone()),
+                _ => None,
+            };
+            if attr.starts_with("on") && attr.len() > 2 {
+                return self.fail(
+                    "E0501",
+                    attr_span,
+                    format!(
+                        "event attribute `{attr}` is not allowed: Lingot v0 sends no JavaScript"
+                    ),
+                    "remove the attribute; use a form with `lingot-action` or a link",
+                );
+            }
+            if URL_ATTRS.contains(&attr.as_str())
+                && has_value
+                && !(name == "form" && attr == "action")
+            {
+                self.check_url(&attr, &value, attr_span)?;
+            }
+            match attr.as_str() {
+                "lingot-action" => {
+                    let Some(v) = literal_value else {
+                        return self.fail(
+                            "E0507",
+                            attr_span,
+                            "`lingot-action` must be a literal action name",
+                            "write `lingot-action=\"action_name\"` and pass values with form fields",
+                        );
+                    };
+                    if name != "form" {
+                        return self.fail(
+                            "E0507",
+                            attr_span,
+                            format!("`lingot-action` on `<{name}>`"),
+                            "put `lingot-action` on a `<form>` element",
+                        );
+                    }
+                    lingot_action = Some((v, attr_span));
+                    continue;
+                }
+                "lingot-then" => {
+                    lingot_then = Some(value);
+                    continue;
+                }
+                "method" | "action" if name == "form" => {
+                    has_method_or_action = Some(attr_span);
+                    if attr == "method"
+                        && literal_value
+                            .as_deref()
+                            .is_some_and(|m| !m.eq_ignore_ascii_case("get"))
+                    {
+                        return self.fail(
+                            "E0507",
+                            attr_span,
+                            "a form that writes must call an action",
+                            "replace `method` and `action` with `lingot-action=\"action_name\"`; the compiler adds method, target and CSRF token",
+                        );
+                    }
+                    if attr == "action" {
+                        self.check_url(&attr, &value, attr_span)?;
+                    }
+                }
+                "name" => {
+                    let Some(v) = literal_value.clone() else {
+                        return self.fail(
+                            "E0503",
+                            attr_span,
+                            "field `name` must be literal",
+                            "write a literal `name` that matches an action parameter; put variable data in `value`",
+                        );
+                    };
+                    field_name = Some((v, attr_span));
+                }
+                "type" => {
+                    is_checkbox = literal_value
+                        .as_deref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
+                }
+                _ => {}
+            }
+            // Réémission de l'attribut tel qu'écrit.
+            let mut lead = if ws.is_empty() {
+                " ".to_string()
+            } else {
+                ws.to_string()
+            };
+            lead.push_str(attr_raw);
+            if has_value {
+                lead.push('=');
+                lead.push(quote);
+                parts.push(TNode::Text(lead));
+                parts.extend(value);
+                parts.push(TNode::Text(quote.to_string()));
+            } else {
+                parts.push(TNode::Text(lead));
+            }
+        }
+        // Champs de formulaire.
+        if let Some((fname, fspan)) = field_name
+            && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
+            && let Some(fi) = self.open_form
+        {
+            self.forms[fi].fields.push(FormField {
+                name: fname,
+                span: fspan,
+                checkbox: is_checkbox,
+            });
+        }
+        if name == "form" {
+            if let Some((action, aspan)) = lingot_action {
+                if let Some(sp) = has_method_or_action {
+                    return self.fail(
+                        "E0507",
+                        sp,
+                        "a `lingot-action` form must not set `method` or `action`",
+                        "remove `method` and `action`: the compiler adds them",
+                    );
+                }
+                self.forms.push(FormInfo {
+                    action,
+                    span: aspan,
+                    fields: Vec::new(),
+                });
+                let idx = self.forms.len() - 1;
+                self.open_form = Some(idx);
+                out.push(TNode::Form {
+                    form: idx,
+                    attrs: merge_text(parts),
+                    then: lingot_then,
+                });
+                return Ok(());
+            }
+            if lingot_then.is_some() {
+                return self.fail(
+                    "E0507",
+                    tag_span,
+                    "`lingot-then` without `lingot-action`",
+                    "add `lingot-action=\"action_name\"` to the form",
+                );
+            }
+            self.open_form = None;
+        } else if lingot_then.is_some() {
+            return self.fail(
+                "E0507",
+                tag_span,
+                format!("`lingot-then` on `<{name}>`"),
+                "put `lingot-then` on a `<form lingot-action=\"...\">` element",
+            );
+        }
+        let mut all = vec![TNode::Text(text)];
+        all.extend(parts);
+        all.push(TNode::Text(">".into()));
+        out.extend(merge_text(all));
+        if name == "style" {
+            // Contenu brut jusqu'à </style>, sans interpolation.
+            let span = self.span();
+            let start = self.i;
+            while !self.eof() && !self.at_ci("</style") {
+                if self.at("{{") {
+                    let sp = self.span();
+                    return self.fail(
+                        "E0501",
+                        sp,
+                        "interpolation inside `<style>`",
+                        "keep `<style>` literal; put variable data in element content or attributes",
+                    );
+                }
+                self.next();
+            }
+            if self.eof() {
+                return self.fail("E0120", span, "`<style>` is never closed", "add `</style>`");
+            }
+            out.push(TNode::Text(self.src[start..self.i].to_string()));
+        }
+        Ok(())
+    }
+
+    /// Règle E0502 : une URL commence par un littéral `/`, `?` ou `#`.
+    fn check_url(&mut self, attr: &str, value: &[TNode], span: Span) -> TResult<()> {
+        let first = match value.first() {
+            Some(TNode::Text(t)) => t.as_str(),
+            _ => "",
+        };
+        let dynamic = value.iter().any(|n| !matches!(n, TNode::Text(_)));
+        let ok_local =
+            (first.starts_with('/') && !first.starts_with("//") && !first.starts_with("/\\"))
+                || first.starts_with('?')
+                || first.starts_with('#');
+        if ok_local {
+            return Ok(());
+        }
+        let lower = first.to_ascii_lowercase();
+        if !dynamic
+            && attr != "lingot-then"
+            && (lower.starts_with("https://")
+                || lower.starts_with("http://")
+                || lower.starts_with("mailto:"))
+        {
+            return Ok(());
+        }
+        self.fail(
+            "E0502",
+            span,
+            format!("URL in attribute `{attr}` must start with a literal `/`, `?` or `#`"),
+            format!("write `{attr}=\"/path/{{{{value}}}}\"`: start with a literal path, then interpolate"),
+        )
+    }
+
+    /// Lit `{{ ... }}`.
+    fn mustache(&mut self) -> TResult<Tag> {
+        let span = self.span();
+        if self.at("{{{") {
+            return self.fail(
+                "E0501",
+                span,
+                "unescaped output `{{{...}}}` does not exist in Lingot",
+                "write `{{path}}`: every output is escaped",
+            );
+        }
+        self.skip(2);
+        let Some(end) = self.src[self.i..].find("}}") else {
+            return self.fail(
+                "E0120",
+                span,
+                "`{{` is never closed",
+                "close the tag with `}}`",
+            );
+        };
+        let inner = &self.src[self.i..self.i + end];
+        let inner_span = self.span();
+        self.skip(end + 2);
+        let trimmed = inner.trim();
+        let mut ep = EP {
+            toks: Vec::new(),
+            pos: 0,
+        };
+        let fail = |this: &mut Self, msg: String, fix: &str| -> TResult<Tag> {
+            this.fail("E0120", span, msg, fix.to_string())
+        };
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let (kw, args) = match rest.find(char::is_whitespace) {
+                Some(k) => (&rest[..k], rest[k..].trim()),
+                None => (rest, ""),
+            };
+            match kw {
+                "if" => {
+                    if let Err(m) = ep.lex(args) {
+                        return fail(
+                            self,
+                            m,
+                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+                        );
+                    }
+                    match ep.expr(inner_span) {
+                        Ok(e) if ep.done() => Ok(Tag::If(e)),
+                        Ok(_) => fail(
+                            self,
+                            format!("unexpected `{}` in condition", ep.rest()),
+                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+                        ),
+                        Err(m) => fail(
+                            self,
+                            m,
+                            "conditions use paths, literals, `==`, `!=`, `and`, `or`, `not`",
+                        ),
+                    }
+                }
+                "each" => {
+                    let words: Vec<&str> = args.split_whitespace().collect();
+                    if words.len() == 3
+                        && words[1] == "as"
+                        && is_path(words[0])
+                        && is_name(words[2])
+                    {
+                        Ok(Tag::Each(
+                            words[0].split('.').map(String::from).collect(),
+                            words[2].to_string(),
+                        ))
+                    } else {
+                        fail(
+                            self,
+                            "malformed `{{#each}}`".into(),
+                            "write `{{#each list as item}} ... {{/each}}` (for a view: `{{#each name.rows as item}}`)",
+                        )
+                    }
+                }
+                "unless" => fail(
+                    self,
+                    "`{{#unless}}` does not exist".into(),
+                    "write `{{#if not <condition>}}`",
+                ),
+                "with" => fail(
+                    self,
+                    "`{{#with}}` does not exist".into(),
+                    "write full paths: `{{item.field}}`",
+                ),
+                _ => fail(
+                    self,
+                    format!("unknown block `{{{{#{kw}}}}}`"),
+                    "the blocks are `{{#if}}` and `{{#each}}`",
+                ),
+            }
+        } else if let Some(rest) = trimmed.strip_prefix('/') {
+            let n = rest.trim();
+            if n == "if" || n == "each" {
+                Ok(Tag::Close(n.to_string()))
+            } else {
+                fail(
+                    self,
+                    format!("unknown closing tag `{{{{/{n}}}}}`"),
+                    "the blocks are `{{/if}}` and `{{/each}}`",
+                )
+            }
+        } else if let Some(rest) = trimmed.strip_prefix('>') {
+            let n = rest.trim();
+            if is_name(n) {
+                Ok(Tag::Include(n.to_string()))
+            } else {
+                fail(
+                    self,
+                    "malformed inclusion".into(),
+                    "write `{{> name}}` to include `templates/_name.html` (in a layout, `{{> content}}` places the page)",
+                )
+            }
+        } else if trimmed == "else" {
+            Ok(Tag::Else)
+        } else if trimmed.starts_with('!') {
+            fail(
+                self,
+                "template comments do not exist".into(),
+                "use an HTML comment `<!-- ... -->` or remove it",
+            )
+        } else if trimmed.starts_with('&') {
+            self.fail(
+                "E0501",
+                span,
+                "unescaped output does not exist in Lingot",
+                "write `{{path}}`: every output is escaped",
+            )
+        } else if is_path(trimmed) {
+            Ok(Tag::Out(trimmed.split('.').map(String::from).collect()))
+        } else {
+            fail(
+                self,
+                format!("`{{{{{trimmed}}}}}` is not a path"),
+                "an output is a single path such as `{{item.title}}`; put conditions in `{{#if ...}}`, there are no helpers",
+            )
+        }
+    }
+}
+
+enum Tag {
+    Out(Vec<String>),
+    If(TExpr),
+    Each(Vec<String>, String),
+    Include(String),
+    Else,
+    Close(String),
+}
+
+fn merge_text(nodes: Vec<TNode>) -> Vec<TNode> {
+    let mut out: Vec<TNode> = Vec::new();
+    for n in nodes {
+        match (out.last_mut(), n) {
+            (Some(TNode::Text(a)), TNode::Text(b)) => a.push_str(&b),
+            (_, n) => out.push(n),
+        }
+    }
+    out
+}
+
+fn is_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
+        && !s.as_bytes()[0].is_ascii_digit()
+}
+
+fn is_path(s: &str) -> bool {
+    !s.is_empty()
+        && s.split('.').all(is_name)
+        && !matches!(s, "true" | "false" | "null" | "not" | "and" | "or")
+}
+
+// ---- Expressions de `#if` ----
+
+#[derive(Clone, Debug, PartialEq)]
+enum ET {
+    Path(String),
+    Str(String),
+    Int(i64),
+    EqEq,
+    NotEq,
+    LP,
+    RP,
+}
+
+struct EP {
+    toks: Vec<ET>,
+    pos: usize,
+}
+
+impl EP {
+    fn lex(&mut self, s: &str) -> Result<(), String> {
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            if c.is_ascii_whitespace() {
+                i += 1;
+            } else if c == b'(' {
+                self.toks.push(ET::LP);
+                i += 1;
+            } else if c == b')' {
+                self.toks.push(ET::RP);
+                i += 1;
+            } else if s[i..].starts_with("==") {
+                self.toks.push(ET::EqEq);
+                i += 2;
+            } else if s[i..].starts_with("!=") {
+                self.toks.push(ET::NotEq);
+                i += 2;
+            } else if c == b'\'' {
+                let Some(end) = s[i + 1..].find('\'') else {
+                    return Err("unterminated string in condition".into());
+                };
+                self.toks.push(ET::Str(s[i + 1..i + 1 + end].to_string()));
+                i += end + 2;
+            } else if c == b'"' {
+                return Err("double-quoted string in condition; use single quotes".into());
+            } else if c.is_ascii_digit()
+                || (c == b'-' && b.get(i + 1).is_some_and(|d| d.is_ascii_digit()))
+            {
+                let st = i;
+                i += 1;
+                while i < b.len() && b[i].is_ascii_digit() {
+                    i += 1;
+                }
+                self.toks.push(ET::Int(
+                    s[st..i]
+                        .parse()
+                        .map_err(|_| "number too large".to_string())?,
+                ));
+            } else if c.is_ascii_lowercase() || c == b'_' {
+                let st = i;
+                while i < b.len()
+                    && (b[i].is_ascii_lowercase()
+                        || b[i].is_ascii_digit()
+                        || b[i] == b'_'
+                        || b[i] == b'.')
+                {
+                    i += 1;
+                }
+                self.toks.push(ET::Path(s[st..i].to_string()));
+            } else {
+                let ch = s[i..].chars().next().unwrap();
+                return Err(match ch {
+                    '=' => "`=` in condition; write `==`".to_string(),
+                    '<' | '>' => "ordering comparisons do not exist in templates; compute the flag in the view".to_string(),
+                    '&' | '|' | '!' => "write `and`, `or`, `not`".to_string(),
+                    _ => format!("unexpected character `{ch}` in condition"),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn done(&self) -> bool {
+        self.pos >= self.toks.len()
+    }
+
+    fn rest(&self) -> String {
+        format!("{:?}", self.toks.get(self.pos))
+    }
+
+    fn is_word(&self, w: &str) -> bool {
+        matches!(self.toks.get(self.pos), Some(ET::Path(p)) if p == w)
+    }
+
+    fn expr(&mut self, span: Span) -> Result<TExpr, String> {
+        let mut l = self.and(span)?;
+        while self.is_word("or") {
+            self.pos += 1;
+            let r = self.and(span)?;
+            l = TExpr::Or(Box::new(l), Box::new(r));
+        }
+        Ok(l)
+    }
+
+    fn and(&mut self, span: Span) -> Result<TExpr, String> {
+        let mut l = self.not(span)?;
+        while self.is_word("and") {
+            self.pos += 1;
+            let r = self.not(span)?;
+            l = TExpr::And(Box::new(l), Box::new(r));
+        }
+        Ok(l)
+    }
+
+    fn not(&mut self, span: Span) -> Result<TExpr, String> {
+        if self.is_word("not") {
+            self.pos += 1;
+            return Ok(TExpr::Not(Box::new(self.not(span)?)));
+        }
+        let l = self.atom(span)?;
+        match self.toks.get(self.pos) {
+            Some(ET::EqEq) => {
+                self.pos += 1;
+                let r = self.atom(span)?;
+                Ok(TExpr::Eq(Box::new(l), Box::new(r)))
+            }
+            Some(ET::NotEq) => {
+                self.pos += 1;
+                let r = self.atom(span)?;
+                Ok(TExpr::Ne(Box::new(l), Box::new(r)))
+            }
+            _ => Ok(l),
+        }
+    }
+
+    fn atom(&mut self, span: Span) -> Result<TExpr, String> {
+        let t = self.toks.get(self.pos).cloned();
+        self.pos += 1;
+        match t {
+            Some(ET::LP) => {
+                let e = self.expr(span)?;
+                if self.toks.get(self.pos) != Some(&ET::RP) {
+                    return Err("missing `)` in condition".into());
+                }
+                self.pos += 1;
+                Ok(e)
+            }
+            Some(ET::Str(s)) => Ok(TExpr::Str(s)),
+            Some(ET::Int(n)) => Ok(TExpr::Int(n)),
+            Some(ET::Path(p)) => Ok(match p.as_str() {
+                "true" => TExpr::Bool(true),
+                "false" => TExpr::Bool(false),
+                "null" => TExpr::Null,
+                "and" | "or" | "not" => return Err(format!("unexpected `{p}` in condition")),
+                _ => {
+                    if !is_path(&p) {
+                        return Err(format!("`{p}` is not a valid path"));
+                    }
+                    TExpr::Path(p.split('.').map(String::from).collect(), span)
+                }
+            }),
+            Some(other) => Err(format!("unexpected {other:?} in condition")),
+            None => Err("condition is incomplete".into()),
+        }
+    }
+}
