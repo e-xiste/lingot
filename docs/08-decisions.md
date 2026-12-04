@@ -145,3 +145,15 @@ Chacun est tranché ci-dessus ou noté ici pour le compte rendu final. Aucun n'a
 | Fichiers statiques | Aucun moyen de servir une feuille de style, et la politique de sécurité de contenu interdit le style en ligne | Hors v0 ; les pages de la référence sont sans style. À traiter après le POC |
 | « tâches planifiées » | Le mot figure dans la liste « Hors v0 », alors que la documentation MCP ne doit pas contenir « tâche » | La documentation MCP écrit « travaux planifiés » |
 
+
+## Corrections du test n°3 (4 décembre 2026)
+
+- **Conséquences d'une déclaration fautive non signalées.** L'analyseur rend le mot-clé et le nom des déclarations abandonnées (`parse_source_full`). Une vue ou une action qui ne s'analyse pas compte comme « déclarée mais en échec » : ses usages ne sont plus dits inconnus. Une page dont un chargement échoue ne signale plus les chemins de son gabarit. Une variable `let` dont l'insertion est en erreur n'est plus dite inconnue ensuite. Option stricte retenue : on préfère taire une erreur qui dépend d'une autre plutôt que noyer la cause ; elle réapparaît au `check` suivant si elle est réelle.
+- **Ordre des erreurs** : `lingot.toml`, puis les fichiers `.lingot`, puis les gabarits. Le plafond de 20 du serveur MCP s'applique après ce tri.
+- **`exists (select count(*) ...)` refusé** (E0214) : l'agrégat était ignoré en silence. Option stricte.
+- **`request.result` refusé dans `lingot-then`** (E0507) : la valeur est calculée à l'affichage du formulaire, avant l'action ; elle était vide. Option stricte. Besoin réel non couvert : rediriger vers la ligne créée. Proposition pour après le v0 : un gabarit de redirection résolu après l'action. Le langage n'est pas étendu ici.
+- **`lingot_dev`** : la réponse porte `path` et `data` (chemin absolu du fichier de données) ; `status` et `stop` sur une autre application que celle servie rendent une erreur ; `start` remplace l'application servie. Le test unitaire qui fixait l'ancienne forme exacte de la réponse a été mis à jour : c'est le contrat de l'outil qui change, pas un défaut masqué.
+- **`GET /_lingot/dev/status`** : champ `reloads`, compteur des rechargements appliqués.
+- **Lot JSON-RPC** : réponse `-32600` au lieu du silence.
+- **Fiches d'erreur** : lecture insensible à la casse du code. Les `fix` des E0304, E0403 et E0110 ne portent plus de noms de tables d'une application particulière.
+- Non traités : avertissement sur l'attribut `style` littéral (`check` n'a pas d'avertissements ; la spécification MCP dit maintenant que le v0 ne sert ni style ni fichier statique) ; `lingot_explain` sur une action ; index des codes d'erreur comme ressource ; quota ou capacité dans un `check` (hors v0).

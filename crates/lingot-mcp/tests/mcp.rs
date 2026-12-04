@@ -355,6 +355,10 @@ fn tools_answer_and_usage_is_logged() {
         access.contains(r#""name":"create_note","kind":"action","policy":"can_edit(:notebook_id)""#),
         "{access}"
     );
+    // Un lot JSON-RPC est refusé, pas ignoré ; une fiche se lit en minuscules.
+    let batch = server.handle(r#"[{"jsonrpc":"2.0","id":10,"method":"ping"}]"#).unwrap();
+    assert!(batch.contains("-32600"), "{batch}");
+    assert!(lingot_mcp::resources::read("lingot://erreurs/e0101").is_some());
     let status = call(
         &mut server,
         "tools/call",
@@ -362,7 +366,7 @@ fn tools_answer_and_usage_is_logged() {
     );
     assert_eq!(
         text_of(&status, "content"),
-        r#"{"running":false,"url":null,"last_error":null}"#
+        r#"{"running":false,"url":null,"path":null,"data":null,"last_error":null}"#
     );
     let nope = call(&mut server, "tools/call", r#"{"name":"nope","arguments":{}}"#);
     assert_eq!(

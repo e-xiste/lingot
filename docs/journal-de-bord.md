@@ -115,3 +115,13 @@ Lecture des chiffres :
 - Lectures en ligne ou en section bloquante (`LINGOT_READS=blocking`) : essai court à 64 connexions, les lectures en ligne donnent 10 à 20 % de débit en plus et un p99 environ deux fois plus bas. Le défaut reste les lectures en ligne ; le commutateur est gardé pour refaire la comparaison.
 
 Questions ouvertes : le fichier de données grossit de 544 à 816 Mo pendant la campagne (pas de compactage dans le v0) ; M1 à 64 connexions a le p99 le plus élevé (62 ms), les lectures y attendent derrière les commits.
+
+## Test n°3 de l'agent testeur : serveur MCP (4 décembre 2026)
+
+Application de réservation de créneaux (3 tables, 8 vues, 7 actions, 9 pages, 5 routes d'API) écrite avec la seule documentation MCP : acceptée au **premier appel** de `lingot_check`, servie par `lingot_dev`, conforme sur une quarantaine de requêtes. Réserve du testeur : il n'était pas un agent neuf, c'est une borne basse. Vingt-sept fautes provoquées : message et `fix` suffisent dans 20 cas sur 22 sans lire la fiche.
+
+Deux défauts hauts corrigés (erreurs en cascade qui masquaient la cause, `lingot_dev` ambigu avec deux applications), plus les moyens et bas listés dans `docs/08-decisions.md`. La spécification MCP gagne une section « Précisions » de quinze règles que le testeur avait dû deviner (12 500 octets, environ 3 700 tokens estimés, sous la cible de 5 000).
+
+Vérifications après corrections : 90 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation rejouée sur base vide : 95 sur 95.
+
+Questions ouvertes : rediriger vers la ligne créée ; styles et fichiers statiques ; capacité ou quota dans une action ; une épreuve par un agent qui n'a jamais vu Lingot, sur un cahier des charges éloigné de l'exemple.

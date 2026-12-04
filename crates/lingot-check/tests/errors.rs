@@ -489,3 +489,62 @@ fn messages_name_the_offender() {
     assert_eq!((e.file.as_str(), e.line, e.column), ("templates/home.html", 3, 3));
     assert!(e.fix.contains("notes"));
 }
+
+/// Régressions relevées par l'agent testeur (rapport n°3) : la cause seule,
+/// jamais ses conséquences.
+#[test]
+fn consequences_of_a_broken_declaration_are_not_reported() {
+    // Vue fautive (défaut non littéral) : pas de « chemin inconnu » dans le gabarit.
+    let src = app("", HOME, TOML);
+    let mut broken = src.clone();
+    broken.files[0].1 = broken.files[0]
+        .1
+        .replace("view my_notes() as", "view my_notes(day date = today()) as");
+    let got: Vec<_> = check(&broken).errors.iter().map(|e| e.code).collect();
+    assert_eq!(got, ["E0215"]);
+    // Action qui ne s'analyse pas : ni la page ni le gabarit ne la disent inconnue.
+    let mut broken = src.clone();
+    broken.files[0].1 = broken.files[0].1.replace(
+        "insert into notes (owner, title) values (session.user_id, :title);",
+        "check length(:title) + 1 > 2 else 'x';",
+    );
+    let got: Vec<_> = check(&broken).errors.iter().map(|e| e.code).collect();
+    assert_eq!(got, ["E0110"]);
+    // Un `let` en erreur : sa variable n'est pas « inconnue » ensuite.
+    let got = codes(
+        "action a() as begin let n = insert into notes (owner, title) values (session.user_id, 'a', 1) returning id; return :n as id; end; policy a: authenticated;",
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0216"]);
+    // Une variable vraiment inconnue reste signalée.
+    let got = codes(
+        "action a() as begin return :n as id; end; policy a: authenticated;",
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0203"]);
+    // Les erreurs de la source passent avant celles des gabarits.
+    let res = check(&app(
+        "view w() as select n.id from notes n limit 5; policy w: authenticated;",
+        "{{nope.x}}",
+        TOML,
+    ));
+    let files: Vec<_> = res.errors.iter().map(|e| e.file.as_str()).collect();
+    assert_eq!(files.first(), Some(&"app.lingot"), "{files:?}");
+    assert_eq!(files.last(), Some(&"templates/home.html"), "{files:?}");
+    // Un agrégat dans `exists` est refusé au lieu d'être ignoré.
+    let got = codes(
+        "action a() as begin check not exists (select count(*) from notes n where n.owner = session.user_id) else 'full'; end; policy a: authenticated;",
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0214"]);
+    // `request.result` n'est pas lisible dans `lingot-then`.
+    let got = codes(
+        "",
+        "{{#each notes.rows as n}}{{n.title}}{{/each}}<form lingot-action=\"add_note\" lingot-then=\"/n/{{request.result.id}}\"><input name=\"title\"></form>",
+        TOML,
+    );
+    assert_eq!(got, ["E0507"]);
+}

@@ -120,7 +120,7 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/`, authentifiée par `Authorization: Bearer <jeton>`. Paramètres : chemin, puis chaîne de requête (`get`, plus `cursor`) ou corps JSON (`post`). Réponses : `{"rows": [...], "next_cursor": ...}`, un objet pour `returns one`, l'objet de `return` pour une action. Erreurs `{"error": {"code": "..."}}` : 400, 401, 403, 404.
+API JSON sous `/api/`, authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). Un `post` exige `Content-Type: application/json` et un corps, `{}` s'il n'y a aucun paramètre. Paramètres : chemin, puis chaîne de requête (`get`, plus `cursor`) ou corps JSON (`post`). Réponses : `{"rows": [...], "next_cursor": ...}`, un objet pour `returns one`, l'objet de `return` pour une action. Erreurs `{"error": {"code": "..."}}` : 400, 401, 403, 404.
 
 ## Gabarits
 
@@ -148,4 +148,22 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 
 ## Essayer par HTTP
 
-`lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "errors": "..."}` si la source est fautive (l'ancienne version répond alors). Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.
+`lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` si la source est fautive ; `reloads` augmente à chaque rechargement appliqué, attends qu'il change après une modification (l'ancienne version répond alors). Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.
+
+## Précisions
+
+- Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
+- Les alias de table sont locaux à chaque requête et sous-requête : le même alias se réutilise ailleurs.
+- L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
+- Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression.
+- Un paramètre de vue, d'action, de page ou de chemin peut être une énumération ; une valeur hors liste rend 400. Un paramètre peut porter le nom de son type (`category category`).
+- Dans un `load`, les arguments optionnels s'omettent, `cursor` compris.
+- Un `update` ou un `delete` qui ne touche aucune ligne réussit en silence. Pour signaler l'absence : `check exists (select 1 from t x where x.id = :id and x.owner = session.user_id) else 'not_found';` avant l'écriture.
+- `exists` teste la présence d'une ligne, jamais un nombre : pas de `count` dans un `check`, pas d'arithmétique. Une limite de capacité s'exprime par une contrainte `unique`.
+- `on delete restrict` : supprimer une ligne encore référencée échoue avec le code `foreign_key_violation`.
+- Formulaire : un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
+- `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible. Pour ouvrir la ligne créée, redirige vers une page fixe qui affiche `<a href="/items/{{request.result.id}}">`.
+- Gabarit : `{{#if a == b}}` compare deux chemins ou un chemin et un littéral ; pas de `<`, `>`.
+- Garde de page : une vue `returns one` filtrée par `session.user_id` rend 404 à qui n'a pas la ligne.
+- Style : le v0 ne sert aucun fichier statique (ni CSS, ni image) et l'en-tête `Content-Security-Policy: default-src 'self'` neutralise l'attribut `style`. Les pages sont du HTML sans style.
+- `data.path` de `lingot.toml` est relatif au répertoire du processus ; `lingot_dev` rend le chemin absolu dans `data`.

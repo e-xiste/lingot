@@ -25,7 +25,10 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 
 | Statut | Corps | Cause |
 |---|---|---|
-| 400 | `{"error": {"code": "invalid_param"}}` | paramètre absent, inconnu ou mal formé |
+| 400 | `{"error": {"code": "invalid_param", "param": "day", "expected": "date (YYYY-MM-DD)"}}` | paramètre absent, inconnu ou mal formé |
+| 405 | `method_not_allowed` | mauvaise méthode ; l'en-tête `Allow` donne la bonne |
+| 413 | `body_too_large` | corps trop gros |
+| 415 | `unsupported_media_type` | `post` sans `Content-Type: application/json` |
 | 400 | `{"error": {"code": "title_length"}}` | le code du `check` échoué |
 | 400 | `{"error": {"code": "invalid_cursor"}}` | curseur d'une autre requête |
 | 401 | `{"error": {"code": "unauthenticated"}}` | jeton absent ou invalide |

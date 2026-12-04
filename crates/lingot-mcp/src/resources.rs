@@ -186,6 +186,7 @@ pub fn fixed() -> Vec<Resource> {
 /// Contenu d'une ressource, fiches d'erreur comprises.
 pub fn read(uri: &str) -> Option<String> {
     if let Some(code) = uri.strip_prefix("lingot://erreurs/") {
+        let code = code.to_ascii_uppercase();
         return sheets().iter().find(|s| s.code == code).map(sheet_text);
     }
     fixed().into_iter().find(|r| r.uri == uri).map(|r| r.text)

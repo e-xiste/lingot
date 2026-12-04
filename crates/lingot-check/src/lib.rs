@@ -19,7 +19,7 @@ use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
 use lingot_syntax::template::Template;
-use lingot_syntax::{Diagnostic, Span, parse_source, parse_template};
+use lingot_syntax::{Diagnostic, Span, parse_source_full, parse_template};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -117,11 +117,15 @@ pub fn check(src: &SourceSet) -> Checked {
         ));
     }
     let mut decls: Vec<Decl> = Vec::new();
+    // Déclarations abandonnées par l'analyseur : (mot-clé, nom).
+    let mut broken: Vec<(String, String)> = Vec::new();
     for (i, (name, text)) in src.files.iter().enumerate() {
-        let (d, e) = parse_source(i as u32, name, text);
+        let (d, e, b) = parse_source_full(i as u32, name, text);
         decls.extend(d);
         errs.extend(e);
+        broken.extend(b);
     }
+    let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
     let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
     for (i, (name, text)) in src.templates.iter().enumerate() {
         let file = (tpl_base + i) as u32;
@@ -180,7 +184,15 @@ pub fn check(src: &SourceSet) -> Checked {
         compile_units(&mut c, &d)
     };
 
-    let mut views = views;
+    let (mut views, mut actions) = (views, actions);
+    // Une déclaration qui ne s'analyse pas existe quand même : ses usages ne
+    // doivent pas être signalés comme des noms inconnus.
+    if broken_kind("view") {
+        views.push(None);
+    }
+    if broken_kind("action") {
+        actions.push(None);
+    }
     for v in views.iter_mut().flatten().filter(|_| c.errs.is_empty()) {
         compile::index_only(&c.schema, &mut v.query);
     }
@@ -196,7 +208,26 @@ pub fn check(src: &SourceSet) -> Checked {
     );
 
     let mut errors = c.errs;
-    errors.sort_by(|a, b| (&a.file, a.line, a.column, a.code).cmp(&(&b.file, b.line, b.column, b.code)));
+    // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
+    // est rendue.
+    let consequences: &[(&str, &[&str])] = &[
+        ("table", &["E0201"]),
+        ("enum", &["E0208"]),
+        ("predicate", &["E0204"]),
+        ("view", &["E0303", "E0211"]),
+        ("action", &["E0303", "E0211"]),
+        ("policy", &["E0301"]),
+    ];
+    for (kind, codes) in consequences {
+        if broken_kind(kind) {
+            errors.retain(|e| !codes.contains(&e.code));
+        }
+    }
+    // Les causes d'abord : configuration, source, puis gabarits.
+    let rank = |f: &str| (f.starts_with("templates/"), f != "lingot.toml");
+    errors.sort_by(|a, b| {
+        (rank(&a.file), &a.file, a.line, a.column, a.code).cmp(&(rank(&b.file), &b.file, b.line, b.column, b.code))
+    });
     errors.dedup();
     let program = match (errors.is_empty(), config) {
         (true, Some(config)) => Some(Program {
@@ -925,7 +956,7 @@ fn compile_policy(
                     "E0304",
                     e.span,
                     "this policy does not depend on `session.user_id`: it grants the same access to every user",
-                    "test the user's right, for example `exists (select 1 from members m where m.list_id = :list_id and m.user_id = session.user_id)`; write `authenticated` or `public` if no per-user check is intended",
+                    "test the user's right, for example `exists (select 1 from <table> x where x.<owner_column> = session.user_id and x.id = :<param>)`; write `authenticated` or `public` if no per-user check is intended",
                 );
                 return None;
             }
@@ -1081,7 +1112,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
             "E0403",
             last.map(|e| e.span).unwrap_or(span),
             format!("the `order by` of paged view `{name}` must end with a unique column"),
-            "add the driving table's `id` at the end: `order by t.due, t.id`",
+            "add the driving table's `id` at the end: `order by x.<column>, x.id`",
         );
         return false;
     }

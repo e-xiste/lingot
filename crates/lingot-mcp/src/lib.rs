@@ -41,6 +41,11 @@ fn to_string(j: &Json) -> String {
 /// Serveur de développement lancé par `lingot_dev`.
 struct Dev {
     child: Child,
+    /// Dossier de l'application servie, tel que demandé et canonique.
+    path: String,
+    canonical: std::path::PathBuf,
+    /// Fichier de données, chemin absolu.
+    data: String,
     url: String,
     /// Sortie d'erreur depuis le dernier rechargement réussi.
     pending: Arc<Mutex<String>>,
@@ -79,7 +84,7 @@ fn tool_error(message: &str) -> String {
     tool_result(&format!("{{\"error\":{}}}", json_str(message)), true)
 }
 
-const TOOLS: &str = r#"[{"name":"lingot_check","description":"Check a Lingot application. Returns {ok, total, errors}; each error has code, file, line, column, message and fix. At most 20 errors are returned; total counts them all. Run it after every change.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_explain","description":"Execution plan of a view: steps, indexes used, worst-case rows read (null when it depends on the data).","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"view":{"type":"string"}},"required":["path","view"]}},{"name":"lingot_access","description":"For every view and action: its policy and the tables it reads and writes.","inputSchema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}},{"name":"lingot_dev","description":"Start, stop or query the development server (reloads on every change; data path is relative to the working directory). Returns {running, url, last_error}.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"command":{"type":"string","enum":["start","stop","status"]}},"required":["path","command"]}}]"#;
+const TOOLS: &str = r#"[{"name":"lingot_check","description":"Check a Lingot application. Returns {ok, total, errors}; each error has code, file, line, column, message and fix. At most 20 errors are returned; total counts them all. Run it after every change.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_explain","description":"Execution plan of a view (not of an action): steps, indexes used, worst-case rows read (null when it depends on the data).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"view":{"type":"string","description":"Name of a declared view"}},"required":["path","view"]}},{"name":"lingot_access","description":"For every view and action: its policy and the tables it reads and writes.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_dev","description":"Start, stop or query the development server. One server per session: `start` replaces the application served. It reloads on every source change; `GET <url>/_lingot/dev/status` returns {stale, reloads, errors} and `reloads` grows at each reload. Returns {running, url, path, data, last_error}; `data` is the absolute path of the data file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"command":{"type":"string","enum":["start","stop","status"]}},"required":["path","command"]}}]"#;
 
 impl Server {
     pub fn new(log_dir: Option<std::path::PathBuf>) -> Server {
@@ -142,7 +147,7 @@ impl Server {
 
     fn dev_status(&mut self) -> String {
         let Some(dev) = &mut self.dev else {
-            return "{\"running\":false,\"url\":null,\"last_error\":null}".into();
+            return "{\"running\":false,\"url\":null,\"path\":null,\"data\":null,\"last_error\":null}".into();
         };
         let exited = !matches!(dev.child.try_wait(), Ok(None));
         let last = if exited {
@@ -152,9 +157,11 @@ impl Server {
             lock(&dev.last_error).clone()
         };
         let out = format!(
-            "{{\"running\":{},\"url\":{},\"last_error\":{}}}",
+            "{{\"running\":{},\"url\":{},\"path\":{},\"data\":{},\"last_error\":{}}}",
             !exited,
             json_str(&dev.url),
+            json_str(&dev.path),
+            json_str(&dev.data),
             last.map_or("null".to_string(), |e| json_str(e.trim()))
         );
         if exited {
@@ -171,6 +178,18 @@ impl Server {
     }
 
     fn dev(&mut self, path: &str, command: &str) -> String {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| Path::new(path).to_path_buf());
+        // Un seul serveur par session : `status` et `stop` sur une autre
+        // application que celle servie le disent au lieu de répondre pour elle.
+        if matches!(command, "status" | "stop")
+            && let Some(dev) = &self.dev
+            && dev.canonical != canonical
+        {
+            return tool_error(&format!(
+                "`{path}` is not served by this session; the application served is `{}` ({}). `start` replaces it.",
+                dev.path, dev.url
+            ));
+        }
         match command {
             "status" => tool_result(&self.dev_status(), false),
             "stop" => {
@@ -180,10 +199,10 @@ impl Server {
             "start" => {
                 self.dev_stop();
                 let port = match check_dir(Path::new(path)) {
-                    Ok(r) => r.program.map(|p| p.config.port),
+                    Ok(r) => r.program.map(|p| (p.config.port, p.config.data_path)),
                     Err(e) => return tool_error(&format!("cannot read `{path}`: {e}")),
                 };
-                let Some(port) = port else {
+                let Some((port, data)) = port else {
                     return tool_error("the application does not pass lingot_check; fix its errors before starting it");
                 };
                 let exe = match std::env::current_exe() {
@@ -222,6 +241,11 @@ impl Server {
                 }
                 self.dev = Some(Dev {
                     child,
+                    path: path.to_string(),
+                    canonical,
+                    data: std::path::absolute(&data)
+                        .map(|p| p.display().to_string())
+                        .unwrap_or(data),
                     url: format!("http://localhost:{port}"),
                     pending,
                     last_error,
@@ -280,6 +304,12 @@ impl Server {
                 "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32700,\"message\":\"Parse error\"}}".into(),
             );
         };
+        // Les lots ne font pas partie de MCP : un tableau est refusé, pas ignoré.
+        if line.trim_start().starts_with('[') {
+            return Some(
+                "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request: batches are not supported, send one request per line\"}}".into(),
+            );
+        }
         let id = msg.get("id").map(to_string);
         let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
         let params = msg.get("params");

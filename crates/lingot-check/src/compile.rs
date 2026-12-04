@@ -40,6 +40,9 @@ pub struct Unit {
     /// `session.user_id` ne peut pas être nul.
     pub authenticated: bool,
     pub pred_stack: Vec<String>,
+    /// Variables `let` dont l'instruction est en erreur : leurs usages ne
+    /// sont pas signalés une seconde fois.
+    pub failed_lets: Vec<String>,
 }
 
 impl Unit {
@@ -432,6 +435,7 @@ impl<'a> Compiler<'a> {
                             nullable: p.nullable,
                         })
                     }
+                    None if unit.failed_lets.contains(name) => None,
                     None => {
                         let known = unit
                             .params
@@ -1378,6 +1382,23 @@ impl<'a> Compiler<'a> {
         let mut fields: Vec<Field> = Vec::new();
         let mut cols: Vec<(Option<ColType>, bool)> = Vec::new();
         let mut ok = true;
+        if mode == SelMode::Exists {
+            // `exists (select count(*) ...)` serait toujours vrai : refusé
+            // plutôt qu'ignoré.
+            for item in &sel.items {
+                if let ExprKind::Call { name, .. } = &item.expr.kind
+                    && matches!(name.as_str(), "count" | "sum" | "min" | "max")
+                {
+                    self.err(
+                        "E0214",
+                        item.expr.span,
+                        format!("`{name}` has no effect inside `exists (...)`: `exists` only tests whether a row matches"),
+                        "write `exists (select 1 from ... where ...)`; Lingot v0 cannot compare a count inside a condition",
+                    );
+                    ok = false;
+                }
+            }
+        }
         if mode != SelMode::Exists {
             for (i, item) in sel.items.iter().enumerate() {
                 let (ce, ty, nullable): (CExpr, Ty, bool) = if let ExprKind::Array(sub) = &item.expr.kind {
@@ -1777,6 +1798,13 @@ impl<'a> Compiler<'a> {
         let _ = nparams;
         let mut none: Option<&mut Vec<AggSpec>> = None;
         for (si, stmt) in body.iter().enumerate() {
+            if si > 0
+                && let Stmt::Insert(prev) = &body[si - 1]
+                && let Some(name) = &prev.let_name
+                && !unit.params.iter().any(|p| p.name == name.name)
+            {
+                unit.failed_lets.push(name.name.clone());
+            }
             match stmt {
                 Stmt::Check { cond, code, span } => {
                     if code.is_empty()

@@ -113,6 +113,8 @@ pub struct App {
     limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
+    /// Nombre de rechargements appliqués (mode `dev`).
+    reloads: std::sync::atomic::AtomicU64,
     /// Mode `dev`.
     pub dev: bool,
     /// Mode `dev` : erreurs du dernier rechargement refusé (la version
@@ -334,6 +336,7 @@ impl App {
             secret,
             limiter: Mutex::new(HashMap::new()),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
+            reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
             dev_error: RwLock::new(None),
             hash_slots: tokio::sync::Semaphore::new(cores),
@@ -350,6 +353,7 @@ impl App {
     }
 
     pub fn set_live(&self, live: Live) {
+        self.reloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let live = Arc::new(live);
         match self.live.write() {
             Ok(mut l) => *l = live,
@@ -455,8 +459,9 @@ impl App {
                     json(
                         StatusCode::OK,
                         format!(
-                            "{{\"stale\":{},\"errors\":{}}}",
+                            "{{\"stale\":{},\"reloads\":{},\"errors\":{}}}",
                             err.is_some(),
+                            self.reloads.load(std::sync::atomic::Ordering::Relaxed),
                             err.map_or("null".to_string(), |e| json_str(&e))
                         ),
                     )

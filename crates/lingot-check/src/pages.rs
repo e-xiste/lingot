@@ -73,6 +73,8 @@ struct TEnv<'a> {
     templates: &'a HashMap<String, (Template, u32)>,
     actions: &'a [Option<Action>],
     include_stack: Vec<String>,
+    /// Compilation de la valeur d'un `lingot-then`.
+    in_then: bool,
 }
 
 enum Resolved {
@@ -163,6 +165,9 @@ pub fn compile_pages(
         // Chargements.
         let mut loads: Vec<Load> = Vec::new();
         let mut load_tys: Vec<(String, LoadTy)> = Vec::new();
+        // Un chargement en erreur : les chemins du gabarit qui en dépendent
+        // ne sont pas signalés en plus.
+        let mut load_failed = false;
         for l in &p.loads {
             if loads.iter().any(|x| x.name == l.name.name)
                 || matches!(l.name.name.as_str(), "params" | "session" | "request")
@@ -191,9 +196,11 @@ pub fn compile_pages(
                     );
                 }
                 ok = false;
+                load_failed = true;
                 continue;
             };
             let Some(view) = views[vi].as_ref() else {
+                load_failed = true;
                 continue;
             };
             let mut args = vec![ArgSrc::Default; view.params.len()];
@@ -393,10 +400,12 @@ pub fn compile_pages(
             templates,
             actions,
             include_stack: Vec::new(),
+            in_then: false,
         };
         let Some((page_tpl, _)) = find_template(c, templates, &p.render.0, p.render.1) else {
             continue;
         };
+        let before_template = c.errs.len();
         let ops = match &p.layout {
             Some((lname, lspan)) => {
                 let Some((layout, _)) = find_template(c, templates, lname, *lspan) else {
@@ -416,6 +425,9 @@ pub fn compile_pages(
             None => compile_nodes(c, &mut env, page_tpl, &page_tpl.nodes, None),
         };
         let nvars = env.nvars;
+        if load_failed {
+            c.errs.truncate(before_template);
+        }
         let Some(ops) = ops else { continue };
         if !ok {
             continue;
@@ -770,6 +782,15 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
         ("session", [_, f]) if f == "user_id" => Some(Resolved::Scalar(Src::SessionUser, ColType::Id)),
         ("request", [_, f]) if f == "path" => Some(Resolved::Scalar(Src::RequestPath, ColType::Text)),
         ("request", [_, f]) if f == "error" => Some(Resolved::Scalar(Src::RequestError, ColType::Text)),
+        ("request", [_, r, _]) if r == "result" && env.in_then => {
+            c.err(
+                "E0507",
+                span,
+                "`request.result` cannot be read in `lingot-then`: the address is computed when the form is displayed, before the action runs",
+                "redirect to a fixed page and read `{{request.result.<name>}}` there, for example to link to the created row",
+            );
+            None
+        }
         ("request", [_, r, name]) if r == "result" => {
             Some(Resolved::Scalar(Src::RequestResult(name.clone()), ColType::Text))
         }
@@ -1101,7 +1122,12 @@ fn compile_nodes(
                 }
                 let a = compile_nodes(c, env, tpl, attrs, content);
                 let t = match then {
-                    Some(t) => compile_nodes(c, env, tpl, t, content).map(Some),
+                    Some(t) => {
+                        env.in_then = true;
+                        let t = compile_nodes(c, env, tpl, t, content).map(Some);
+                        env.in_then = false;
+                        t
+                    }
                     None => Some(None),
                 };
                 match (a, t) {

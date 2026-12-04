@@ -47,6 +47,14 @@ const MAX_TERMS: usize = 1000;
 
 /// Analyse un fichier `.lingot`. Rend les déclarations lues et les erreurs.
 pub fn parse_source(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Diagnostic>) {
+    let (decls, errs, _) = parse_source_full(file, file_name, src);
+    (decls, errs)
+}
+
+/// Comme `parse_source`, et rend en plus les déclarations abandonnées sur
+/// erreur : (mot-clé, nom). Le compilateur s'en sert pour ne pas signaler
+/// « nom inconnu » sur une déclaration qui existe mais ne s'analyse pas.
+pub fn parse_source_full(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Diagnostic>, Vec<(String, String)>) {
     let (toks, errs) = lex(file, file_name, src);
     let mut p = Parser {
         toks,
@@ -57,15 +65,24 @@ pub fn parse_source(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, Vec<Di
         terms: 0,
     };
     let mut decls = Vec::new();
+    let mut broken = Vec::new();
     while !matches!(p.peek(), Tok::Eof) {
         p.depth = 0;
         p.terms = 0;
+        let word = |t: &Tok| match t {
+            Tok::Word { text, .. } => text.clone(),
+            _ => String::new(),
+        };
+        let head = (word(p.peek()), word(p.peek_at(1)));
         match p.decl() {
             Ok(d) => decls.push(d),
-            Err(Abort) => p.recover(),
+            Err(Abort) => {
+                broken.push(head);
+                p.recover()
+            }
         }
     }
-    (decls, p.errs)
+    (decls, p.errs, broken)
 }
 
 impl<'a> Parser<'a> {
@@ -893,10 +910,7 @@ impl<'a> Parser<'a> {
             if matches!(self.peek(), Tok::Star)
                 || (matches!(self.peek_at(1), Tok::Dot) && matches!(self.peek_at(2), Tok::Star))
             {
-                return self.unsupported(
-                    "`select *`",
-                    "list the columns the screen needs: `select t.id, t.title`",
-                );
+                return self.unsupported("`select *`", "list the columns the screen needs: `select x.id, x.name`");
             }
             let expr = self.expr()?;
             let alias = if self.eat_kw("as") {
