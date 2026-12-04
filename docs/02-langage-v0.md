@@ -11,6 +11,8 @@ app/
   templates/*.html     gabarits de pages
 ```
 
+`login_page` désigne une page déclarée par `page`.
+
 Tous les fichiers `.lingot` sont lus comme une seule source. Le découpage conseillé est `schema.lingot`, `policies.lingot`, `views.lingot`, `actions.lingot`, `pages.lingot`.
 
 `lingot.toml` :
@@ -203,7 +205,8 @@ page "/lists/{list_id}" (list_id id, done bool = null, tag_id id = null, cursor 
 ```
 
 - Les segments `{nom}` du chemin sont des paramètres déclarés ; les autres viennent de la chaîne de requête. Une valeur vide vaut `null`. Une valeur mal formée donne 400.
-- `load nom = vue(param => expr, ...)` : les arguments sont toujours nommés.
+- `load nom = vue(param => expr, ...)` : les arguments sont toujours nommés. Un argument est un paramètre de la page (`:nom`), un littéral ou `session.user_id`. Un `load` ne lit pas le résultat d'un autre `load` : si une page a besoin d'une valeur dérivée, la vue la calcule par jointure.
+- Les chemins qui commencent par `/_action/`, `/_lingot/` ou `/api/` sont réservés. Un segment `{nom}` correspond à un paramètre sans défaut.
 - `layout` est facultatif. Le gabarit de mise en page place le contenu avec `{{> content}}`.
 - L'accès à la page découle des vues chargées : visiteur anonyme renvoyé vers `login_page`, règle refusée donnant 403, vue `returns one` vide donnant 404.
 - Une page sans `load` est publique. Pour la réserver aux utilisateurs connectés, écrire `authenticated` avant `render` :
@@ -240,6 +243,8 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 | `{{#if expr}} ... {{else}} ... {{/if}}` | Condition |
 | `{{> nom}}` | Inclusion de `templates/_nom.html`, dans la portée courante |
 
+Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page.
+
 Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée) et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
 
 Expressions de `#if` : un chemin (faux si `null`, `false`, chaîne vide ou liste vide), `==`, `!=`, `and`, `or`, `not`, et les littéraux.
@@ -248,8 +253,9 @@ Il n'existe aucune sortie non échappée.
 
 Règles de sécurité, vérifiées à la compilation :
 
-- Aucune interpolation dans `<script>`, dans `<style>` ni dans un attribut `on*`.
-- La valeur d'un attribut d'URL (`href`, `src`, `action`) commence par un littéral `/`, `?` ou `#`.
+- `<script>` et les attributs `on*` sont refusés. Aucune interpolation dans `<style>`, dans un attribut `style` ou `srcdoc`, dans un commentaire HTML, ni dans `<meta>` ou `<base>`.
+- La valeur d'un attribut d'URL (`href`, `src`, `action` et les autres attributs qui portent une URL) commence par un littéral `/`, `?` ou `#`. Chaque valeur interpolée y est encodée en pourcent. Une URL sans interpolation peut aussi commencer par `https://`, `http://`, `mailto:` ou `tel:`.
+- Les blocs `{{#if}}` et `{{#each}}` s'écrivent autour des balises, pas à l'intérieur d'une balise.
 
 ### Formulaires
 
@@ -303,6 +309,63 @@ Chaque erreur a cette forme en JSON :
 | E06xx | Exposition | chemin hors de `/api/` ; routes en conflit |
 
 Le champ `fix` est obligatoire. Pour E0110, il nomme la construction admise la plus proche.
+
+Liste complète des codes :
+
+| Code | Sens |
+|---|---|
+| E0101 | Jeton inattendu |
+| E0102 | `create ...` écrit au lieu de la déclaration Lingot |
+| E0103 | Identifiant avec majuscule |
+| E0104 | Préfixe réservé `auth_` |
+| E0105 | Erreur lexicale (caractère inconnu, chaîne non fermée, commentaire `/* */`) |
+| E0106 | Imbrication ou condition trop grande |
+| E0107 | Fichier source illisible |
+| E0110 | Construction SQL hors du sous-ensemble |
+| E0120 | Syntaxe de gabarit |
+| E0130 | `lingot.toml` invalide |
+| E0201 | Table ou alias inconnu |
+| E0202 | Colonne inconnue |
+| E0203 | Paramètre inconnu |
+| E0204 | Fonction ou prédicat inconnu, ou mauvais nombre d'arguments |
+| E0205 | Types incompatibles |
+| E0206 | Expression sélectionnée sans alias |
+| E0207 | Nom en double |
+| E0208 | Type inconnu |
+| E0209 | Définition de table invalide |
+| E0210 | Colonne non qualifiée |
+| E0211 | Vue ou action inconnue |
+| E0212 | Argument de `load` invalide |
+| E0213 | Prédicat récursif |
+| E0214 | Agrégat ou groupement invalide |
+| E0215 | Valeur par défaut invalide |
+| E0216 | Instruction d'écriture invalide |
+| E0301 | Vue ou action sans règle |
+| E0302 | Règle en double |
+| E0303 | Règle pour une cible inconnue ou intégrée |
+| E0304 | Règle qui ne dépend pas de l'utilisateur |
+| E0305 | Écriture non couverte par la règle |
+| E0401 | Parcours complet |
+| E0402 | Vue sans `page` ni `limit`, ou borne invalide |
+| E0403 | Tri paginé non servi par un index |
+| E0404 | `array(select ...)` invalide |
+| E0405 | `returns one` sur une vue qui peut rendre plusieurs lignes |
+| E0501 | Interpolation ou balise interdite |
+| E0502 | URL non admise |
+| E0503 | Champ de formulaire inconnu |
+| E0504 | Paramètre obligatoire sans champ |
+| E0505 | Chemin de gabarit inconnu ou mal typé |
+| E0506 | Gabarit introuvable |
+| E0507 | Formulaire invalide |
+| E0508 | Page ou route de page invalide |
+| E0601 | Chemin d'API hors de `/api/` ou mal formé |
+| E0602 | Routes en conflit |
+| E0603 | Exposition invalide |
+
+Règles d'accès vérifiées en plus de la présence d'une règle :
+
+- E0304 : une règle écrite comme expression dépend de `session.user_id`, directement, par un prédicat ou par `exists (...)`. `policy v: :a = :a;` est refusée.
+- E0305 : dans une action qui n'est pas `public`, chaque `update` et chaque `delete` est borné par `session.user_id`, par un paramètre que la règle lit, ou par une ligne que l'action vient de créer.
 
 ## 8. Hors v0
 

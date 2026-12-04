@@ -47,12 +47,76 @@ Elles ne te bloquent pas. Si l'une te gêne, tranche au plus strict et consigne.
 
 ## Dépendances retenues
 
+Versions relevées sur crates.io le 4 décembre 2026.
+
 | Crate | Version | Utilisé par | Raison |
 |---|---|---|---|
-| | | | |
+| redb | 5.0.1 | lingot-store | Stockage imposé (D3) |
+| hyper | 1.13 (`http1`, `server`) | lingot-web | Serveur imposé (D4) |
+| hyper-util | 0.1.21 (`tokio`) | lingot-web | Adaptateur d'entrées-sorties entre tokio et hyper 1.x ; hyper n'en fournit plus |
+| http-body-util | 0.1.5 | lingot-web | Lecture bornée des corps de requête et corps de réponse (`Full`) ; hyper 1.x n'a plus de type de corps |
+| tokio | 1.54 (`rt-multi-thread`, `net`, `sync`, `time`, `macros`) | lingot-web | Exécuteur asynchrone de hyper |
+| argon2 | 0.6 (sans fonctions par défaut, `alloc`) | lingot-exec | Argon2id (RustCrypto). On n'utilise que `hash_password_into` ; le format de stockage est écrit à la main, ce qui évite `password-hash` |
+| sha2 | 0.11 | lingot-exec | SHA-256 : empreintes des sessions et des jetons, HMAC du jeton CSRF |
+| getrandom | 0.4 | lingot-exec | Aléa du système pour les identifiants de session, les jetons et les sels |
+| subtle | 2.6 | lingot-exec | Comparaison en temps constant |
+
+Écrits à la main, sans dépendance : lecture et écriture JSON, lecture de `lingot.toml` (sous-ensemble de TOML), lecture CSV, HMAC-SHA-256, base64 d'URL, encodage en pourcent, tests de propriété (générateur xorshift), surveillance des fichiers en mode `dev` (dates de modification). Chacun tient en moins de deux cents lignes.
+
+Non retenus : `serde` et `serde_json` (le JSON produit suit le type des vues, connu à la compilation), `rmcp` 3.12.1 (le serveur MCP parle JSON-RPC sur l'entrée et la sortie standard, voir le jalon 9), `toml`, `csv`, `notify`.
+
+Outils de la suite d'acceptation (hors binaire) : `@playwright/test` 1.65.2 avec Chromium Headless Shell 159, k6 2.4.0, Node 22.
 
 ## Journal des décisions
 
 | Date | Sujet | Décision | Raison |
 |---|---|---|---|
-| | | | |
+| 2026-12-04 | Dépôt | Le dossier de démarrage `initital-doc/` est déversé à la racine | Demande du porteur du projet |
+| 2026-12-04 | Critère de décision | En cas de doute, on choisit ce qui sert la performance du produit servi et la réussite d'un agent IA au premier essai, pas le confort d'un auteur humain | Recadrage du porteur du projet le 4 décembre 2026 |
+| 2026-12-04 | Ordre des jalons | La suite d'acceptation (jalon 1) a été écrite par un agent séparé, en parallèle des jalons 2 et 3, sans voir le framework ni la référence. Elle est gelée au tag `suite-gelee` | Garder l'indépendance voulue par la règle de gel tout en avançant ; l'agent n'avait que `docs/04` et `docs/05` |
+| 2026-12-04 | Crates | `Value`, `ColType` et `Schema` vivent dans `lingot-store` ; `lingot-check` en dépend | Le programme vérifié porte le schéma physique et des valeurs constantes ; l'architecture écrivait check → syntax seulement |
+| 2026-12-04 | Crates | Le lecteur JSON est dans `lingot-syntax` | Il sert au serveur web et au serveur MCP, qui ne partagent que cette crate |
+| 2026-12-04 | Lexique | Seuls les mots qui ouvrent une déclaration sont réservés ; les autres mots-clés sont contextuels. Un identifiant avec majuscule est l'erreur E0103 | Une colonne peut s'appeler `name`, `role`, `date` ; la forme canonique reste en minuscules |
+| 2026-12-04 | Lexique | `!=`, `==`, `not in`, `as` devant un alias de table, `/* */`, `$1`, `?` sont refusés avec la forme admise dans `fix` | Ce sont les habitudes SQL les plus fréquentes d'un agent |
+| 2026-12-04 | Limites | E0106 : 32 niveaux d'imbrication d'expressions ou de blocs, 1 000 opérateurs logiques par déclaration, 200 jetons par condition de gabarit | Rapport de test n°1 : une source démesurée épuisait la pile. Les analyseurs sont récursifs par choix (D5) |
+| 2026-12-04 | Colonnes | Dans un `select`, toute colonne est qualifiée par son alias (E0210). Dans `update` et `delete`, les colonnes ne sont pas qualifiées | Une seule écriture possible ; pas d'ambiguïté à la jointure |
+| 2026-12-04 | Alias | Un alias est unique dans toute la déclaration, sous-requêtes comprises (E0207) | Pas de masquage : un nom désigne une seule table |
+| 2026-12-04 | `returns one` | La vue doit être mono-ligne par construction : chaque table est lue par `id` ou par toutes les colonnes d'une contrainte `unique` (E0405) | Option la plus stricte ; évite un « première ligne au hasard » |
+| 2026-12-04 | Pagination | Le tri d'une vue paginée porte sur des colonnes de la table bornée par les égalités, finit par son `id`, et les jointures sont 1:1 (E0403). `limit` et `page` ensemble sont refusés (E0402) | Le curseur est la clé d'index de la dernière ligne : il faut une ligne de résultat par entrée d'index |
+| 2026-12-04 | Curseur | Le curseur est la clé d'index complète en base64 d'URL. Il doit porter le préfixe d'égalités de la requête et tomber dans ses bornes, sinon 400. Un curseur sur une vue non paginée est une erreur | Un curseur rejoué sur une autre liste est refusé (S8) sans rien signer |
+| 2026-12-04 | Index | Un index `unique` ne sert de chemin d'accès « une ligne au plus » que si toutes ses colonnes sont `not null`. Une égalité avec un littéral seul ne borne pas un accès (E0401). Une inégalité sur `id` reste un filtre | `unique` laisse passer plusieurs `null` ; `where done = false` seul lirait la moitié de la table |
+| 2026-12-04 | Tri | Par défaut, `asc` place les nuls à la fin et `desc` au début | Convention de PostgreSQL, attendue par un agent |
+| 2026-12-04 | Types | Affecter une valeur qui peut être nulle à une colonne `not null` est une erreur de compilation (E0205). `length` compte des caractères Unicode. Les comparaisons de texte sont en octets UTF-8 | Pas d'échec à l'exécution que le compilateur pouvait voir ; pas de collation, donc un ordre identique partout |
+| 2026-12-04 | `let` | `let` exige un `insert ... values` sans `on conflict` : exactement une ligne créée | Sinon la variable pourrait ne pas exister |
+| 2026-12-04 | Accès | E0304 : une règle écrite comme expression doit dépendre de `session.user_id` (directement, par prédicat ou par `exists`) | Rapport de test n°1 : `policy v: true`, `1 = 1`, `:a = :a` étaient acceptées et ouvraient tout à tout utilisateur connecté |
+| 2026-12-04 | Accès | E0305 : dans une action non publique, chaque `update` et `delete` est borné par `session.user_id`, par un paramètre que la règle lit, ou par une ligne créée par l'action | Rapport de test n°1 : une règle sur `:book_id` laissait écrire par `:contact_id`. C'est le défaut d'autorisation le plus courant ; il est décidable ici. Contournement explicite : `policy x: public` |
+| 2026-12-04 | Gabarits | `<script>` et les attributs `on*` sont refusés même sans interpolation. Interpolation interdite dans `style`, `srcdoc`, les commentaires HTML, `<meta>` et `<base>`. Les blocs `{{#if}}` et `{{#each}}` s'écrivent hors des balises | Zéro JavaScript (D10) ; `<meta http-equiv=refresh>` redirigeait selon les données |
+| 2026-12-04 | URL | Attributs d'URL : `href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `xlink:href`, `ping`, `srcset`, `imagesrcset`, `background`, `manifest`, `codebase`, `longdesc`, `usemap`, `lingot-then`. Une URL interpolée commence par un littéral `/`, `?` ou `#`, et chaque valeur interpolée y est encodée en pourcent, `/` compris. Une URL entièrement littérale peut aussi commencer par `https://`, `http://`, `mailto:` ou `tel:` | `/{{x}}` ne peut pas devenir `//hôte` ; un lien externe écrit par l'auteur n'est pas une injection |
+| 2026-12-04 | Routes | Préfixes réservés : `/_action/` et `/_lingot/`. Les segments `.` et `..` sont refusés. Un paramètre de chemin est obligatoire, pour une page comme pour une route d'API | Routes connues à la compilation, sans ambiguïté |
+| 2026-12-04 | Formulaires | Un formulaire d'action reçoit `method=post`, `action=/_action/<nom>` et trois champs cachés : `_csrf`, `_then` (cible après succès) et `_back` (page d'origine). `_then` et `_back` sont revérifiés à la réception : chemin local seulement | La spécification dit « redirection vers la page d'origine » sans dire comment la connaître sans JavaScript ni en-tête `Referer` fiable |
+| 2026-12-04 | CSRF | Le jeton est `HMAC(secret du serveur, cookie de session)`. Un visiteur anonyme reçoit un cookie `lingot_anon` aléatoire qui joue ce rôle pour les formulaires publics (inscription, connexion) | La spécification parle d'un jeton « par session » mais les formulaires de connexion n'ont pas de session. Aucun état à stocker |
+| 2026-12-04 | Messages d'une action | `request.error` et `request.result.<nom>` passent par un cookie signé `lingot_flash`, lu et effacé à l'affichage suivant | Lisible une fois, sans stockage, sans paramètre d'URL |
+| 2026-12-04 | Cookie `Secure` | Le cookie de session porte `Secure` quand la requête arrive avec `X-Forwarded-Proto: https`. En HTTP direct il ne le porte pas | Défaut de spécification : « Secure en production » et « pas de TLS dans le v0 » se contredisent ; un navigateur n'envoie pas un cookie `Secure` en HTTP hors de localhost, et la suite d'acceptation tourne en HTTP |
+| 2026-12-04 | Sessions | Seule l'empreinte SHA-256 de l'identifiant de session est stockée ; durée de vie de trente jours | Une copie de la base ne donne aucune session |
+| 2026-12-04 | Connexion | `auth_login` peut rendre `rate_limited` : dix tentatives par minute et par adresse, compteur en mémoire | Limite demandée par l'architecture ; il fallait un code pour la dire |
+| 2026-12-04 | Journal | Une entrée par action réussie : instant, utilisateur, nom, paramètres en texte. Les actions `auth_*` n'y écrivent pas leurs paramètres | Un mot de passe ne doit pas entrer au journal |
+| 2026-12-04 | `data.path` | Chemin relatif au répertoire courant du processus | `run.sh` fait `cd` dans la livraison puis `lingot import app` : les données vont dans `data/`, à côté de `app/` |
+| 2026-12-04 | Import | Un champ vide vaut `null`, sauf pour une colonne `text not null` où il vaut la chaîne vide. Les clés étrangères sont contrôlées à la fin, par valeurs distinctes de l'index | Annexe C : « champ vide pour une valeur absente » |
+| 2026-12-04 | Écriture | Les actions passent par un seul fil écrivain qui regroupe celles en attente dans une transaction redb : une validation durable par lot, et un journal d'annulation par action pour défaire celle qui échoue sans toucher aux autres | redb n'a qu'un écrivain ; un `fsync` par action plafonnerait le débit d'écriture. La durabilité reste entière : la réponse part après la validation |
+| 2026-12-04 | Mesure « temps redb » | Le serveur journalise la durée d'exécution des plans (lectures redb comprises), pas le temps passé dans redb seul | Chronométrer chaque appel coûterait plus que ce qu'il mesure |
+| 2026-12-04 | Test du stockage | « Arrêt brutal » : le fichier est copié au milieu d'une transaction puis rouvert | Reproductible sans tuer un processus ; redb valide par bascule atomique |
+
+## Défauts de la spécification relevés
+
+Chacun est tranché ci-dessus ou noté ici pour le compte rendu final. Aucun n'a demandé d'étendre le langage.
+
+| Sujet | Défaut | Traitement |
+|---|---|---|
+| F4, vingt étiquettes au plus | Le maximum de vingt étiquettes par tâche ne s'exprime pas : il n'y a ni `count` dans un `check`, ni sous-requête scalaire | La référence ne le vérifie pas à l'écriture ; les vues en montrent vingt au plus. À corriger dans le langage après le POC (agrégat dans `check`) |
+| `.rows` | La spécification ne disait pas qu'une vue sans `returns one` s'itère par `{{#each nom.rows as x}}` | Ajouté à `docs/02`, section 5 |
+| Arguments de `load` | Non dit : un argument est un paramètre de la page, un littéral ou `session.user_id` ; un `load` ne lit pas le résultat d'un autre | Ajouté à `docs/02`, section 4.7 |
+| `login_page` | Non dit : ce doit être une page déclarée | Ajouté à `docs/02`, section 1 |
+| Codes d'erreur | La table de la section 7 ne citait qu'une partie des codes | Table complète ajoutée à `docs/02` |
+| Fichiers statiques | Aucun moyen de servir une feuille de style, et la politique de sécurité de contenu interdit le style en ligne | Hors v0 ; les pages de la référence sont sans style. À traiter après le POC |
+| « tâches planifiées » | Le mot figure dans la liste « Hors v0 », alors que la documentation MCP ne doit pas contenir « tâche » | La documentation MCP écrit « travaux planifiés » |
+
