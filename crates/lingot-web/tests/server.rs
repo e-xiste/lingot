@@ -1,0 +1,502 @@
+//! Le serveur de bout en bout, sur un port libre, avec la Todo de référence.
+//! La suite d'acceptation (Playwright) couvre le contrat complet ; ces tests
+//! gardent les invariants du serveur dans `cargo test`.
+
+use lingot_store::Store;
+use lingot_web::app::App;
+use std::path::PathBuf;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+struct Resp {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+impl Resp {
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.head.lines().find_map(|l| {
+            let v = l.strip_prefix("set-cookie: ")?.strip_prefix(name)?.strip_prefix('=')?;
+            Some(v.split(';').next().unwrap_or("").to_string())
+        })
+    }
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+    }
+    fn hidden(&self, name: &str) -> String {
+        let key = format!("name=\"{name}\" value=\"");
+        let at = self
+            .body
+            .find(&key)
+            .unwrap_or_else(|| panic!("no field {name} in {}", self.body))
+            + key.len();
+        self.body[at..].split('"').next().unwrap().to_string()
+    }
+}
+
+async fn start(name: &str) -> u16 {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let program = lingot_web::load_program(&root.join("reference/todo/app")).unwrap();
+    let dir = std::env::temp_dir().join(format!("lingot-web-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = App::new(store, program, None).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(lingot_web::serve_on(app, listener));
+    port
+}
+
+async fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!(
+        "{method} {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    // Noms d'en-tête en minuscules ; les valeurs (cookies en base64) restent telles quelles.
+    let lowered: Vec<String> = head
+        .lines()
+        .map(|l| match l.split_once(": ") {
+            Some((k, v)) => format!("{}: {v}", k.to_lowercase()),
+            None => l.to_string(),
+        })
+        .collect();
+    Resp {
+        status: head[9..12].parse().unwrap(),
+        head: lowered.join("\n"),
+        body: body.to_string(),
+    }
+}
+
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+/// Inscrit un utilisateur et rend son cookie de session.
+async fn signup(port: u16, email: &str) -> String {
+    let page = send(port, "GET", "/signup", &[], "").await;
+    assert_eq!(page.status, 200);
+    let anon = page.cookie("lingot_anon").expect("anonymous cookie for the CSRF token");
+    let body = format!(
+        "_csrf={}&_back=%2Fsignup&_then=%2F&email={email}&password=motdepasse",
+        page.hidden("_csrf")
+    );
+    let done = send(
+        port,
+        "POST",
+        "/_action/auth_signup",
+        &[FORM, ("cookie", &format!("lingot_anon={anon}"))],
+        &body,
+    )
+    .await;
+    assert_eq!(
+        (done.status, done.header("location")),
+        (303, Some("/")),
+        "{}",
+        done.head
+    );
+    let set = done
+        .head
+        .lines()
+        .find(|l| l.starts_with("set-cookie: lingot_session="))
+        .unwrap();
+    assert!(set.contains("HttpOnly") && set.contains("SameSite=Lax"), "{set}");
+    format!("lingot_session={}", done.cookie("lingot_session").unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn pages_forms_and_escaping() {
+    let port = start("pages").await;
+    assert_eq!(send(port, "GET", "/_lingot/health", &[], "").await.body, "ok");
+    let anon = send(port, "GET", "/", &[], "").await;
+    assert_eq!((anon.status, anon.header("location")), (303, Some("/login")));
+    assert_eq!(send(port, "GET", "/nope", &[], "").await.status, 404);
+    assert_eq!(send(port, "PUT", "/", &[], "").await.status, 405);
+    assert_eq!(send(port, "POST", "/", &[], "").await.status, 405);
+
+    let session = signup(port, "ana%40example.org").await;
+    let home = send(port, "GET", "/", &[("cookie", &session)], "").await;
+    assert_eq!(home.status, 200);
+    assert_eq!(
+        home.header("content-security-policy"),
+        Some("default-src 'self'; frame-ancestors 'none'")
+    );
+    assert_eq!(home.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(home.header("referrer-policy"), Some("same-origin"));
+    assert!(!home.body.to_lowercase().contains("<script"), "no JavaScript is sent");
+    let csrf = home.hidden("_csrf");
+
+    // Sans jeton, avec un mauvais jeton, depuis une autre origine : refus, rien d'écrit.
+    let name = "name=%3Cscript%3Ealert(1)%3C%2Fscript%3E%22%3E";
+    let cookie = ("cookie", session.as_str());
+    assert_eq!(
+        send(port, "POST", "/_action/create_list", &[FORM, cookie], name)
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        send(
+            port,
+            "POST",
+            "/_action/create_list",
+            &[FORM, cookie],
+            &format!("_csrf=AAAA&{name}")
+        )
+        .await
+        .status,
+        403
+    );
+    let cross = [FORM, cookie, ("origin", "https://evil.example")];
+    assert_eq!(
+        send(
+            port,
+            "POST",
+            "/_action/create_list",
+            &cross,
+            &format!("_csrf={csrf}&{name}")
+        )
+        .await
+        .status,
+        403
+    );
+    assert_eq!(
+        send(
+            port,
+            "POST",
+            "/_action/create_list",
+            &[cookie],
+            &format!("_csrf={csrf}&{name}")
+        )
+        .await
+        .status,
+        415
+    );
+    assert!(
+        !send(port, "GET", "/", &[cookie], "")
+            .await
+            .body
+            .contains("dashboard-row")
+    );
+
+    // Avec le jeton : créé, et le nom sort échappé.
+    let ok = send(
+        port,
+        "POST",
+        "/_action/create_list",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&_back=%2F&{name}"),
+    )
+    .await;
+    assert_eq!((ok.status, ok.header("location")), (303, Some("/")));
+    let home = send(port, "GET", "/", &[cookie], "").await;
+    assert!(
+        home.body.contains("&lt;script&gt;alert(1)&lt;/script&gt;&quot;&gt;")
+            || home.body.contains("&lt;script&gt;alert(1)&lt;/script&gt;\"&gt;"),
+        "{}",
+        home.body
+    );
+    assert!(!home.body.contains("<script>alert"));
+
+    // Validation refusée : retour à la page d'origine, erreur lue une seule fois.
+    let bad = send(
+        port,
+        "POST",
+        "/_action/create_list",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&_back=%2F&name="),
+    )
+    .await;
+    assert_eq!((bad.status, bad.header("location")), (303, Some("/")));
+    let flash = format!("{session}; lingot_flash={}", bad.cookie("lingot_flash").unwrap());
+    let shown = send(port, "GET", "/", &[("cookie", &flash)], "").await;
+    assert!(
+        shown.body.contains("data-testid=\"form-error\">name_length<"),
+        "{}",
+        shown.body
+    );
+    assert_eq!(
+        shown.cookie("lingot_flash").as_deref(),
+        Some(""),
+        "the flash cookie is cleared"
+    );
+    // Le message d'un autre navigateur n'est pas accepté.
+    let other = signup(port, "bob%40example.org").await;
+    let stolen = format!("{other}; lingot_flash={}", bad.cookie("lingot_flash").unwrap());
+    assert!(
+        !send(port, "GET", "/", &[("cookie", &stolen)], "")
+            .await
+            .body
+            .contains("form-error")
+    );
+
+    // Redirection ouverte refusée : `_then` externe ignoré.
+    let evil = format!("_csrf={csrf}&_back=%2F&_then=%2F%2Fevil.example&name=x");
+    assert_eq!(
+        send(port, "POST", "/_action/create_list", &[FORM, cookie], &evil)
+            .await
+            .header("location"),
+        Some("/")
+    );
+    // Paramètre mal formé : 400. Liste d'autrui : 403.
+    assert_eq!(send(port, "GET", "/lists/abc", &[cookie], "").await.status, 400);
+    assert_eq!(
+        send(port, "GET", "/lists/1?done=maybe", &[cookie], "").await.status,
+        400
+    );
+    assert_eq!(
+        send(port, "GET", "/lists/1?cursor=%27+OR+1%3D1", &[cookie], "")
+            .await
+            .status,
+        400
+    );
+    assert_eq!(
+        send(port, "GET", "/lists/1", &[("cookie", &other)], "").await.status,
+        403
+    );
+    assert_eq!(send(port, "GET", "/lists/1", &[cookie], "").await.status, 200);
+
+    // Déconnexion : la session ne vaut plus rien.
+    let out = send(
+        port,
+        "POST",
+        "/_action/auth_logout",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&_then=%2Flogin"),
+    )
+    .await;
+    assert_eq!((out.status, out.header("location")), (303, Some("/login")));
+    assert_eq!(send(port, "GET", "/", &[cookie], "").await.status, 303);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_api() {
+    let port = start("api").await;
+    let session = signup(port, "ana%40example.org").await;
+    let cookie = ("cookie", session.as_str());
+    let settings = send(port, "GET", "/settings", &[cookie], "").await;
+    let csrf = settings.hidden("_csrf");
+    let made = send(
+        port,
+        "POST",
+        "/_action/auth_create_token",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&_then=%2Fsettings&label=api"),
+    )
+    .await;
+    let with_flash = format!("{session}; lingot_flash={}", made.cookie("lingot_flash").unwrap());
+    let shown = send(port, "GET", "/settings", &[("cookie", &with_flash)], "").await;
+    let token = shown
+        .body
+        .split("data-testid=\"token-value\">")
+        .nth(1)
+        .unwrap()
+        .split('<')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(token.starts_with("lgt_"));
+    assert!(
+        !send(port, "GET", "/settings", &[cookie], "")
+            .await
+            .body
+            .contains("token-value"),
+        "shown once"
+    );
+    send(
+        port,
+        "POST",
+        "/_action/create_list",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&name=Courses"),
+    )
+    .await;
+
+    let bearer = format!("Bearer {token}");
+    let auth = ("authorization", bearer.as_str());
+    let json = ("content-type", "application/json");
+    // Jeton absent, faux, ou cookie seul : 401.
+    assert_eq!(send(port, "GET", "/api/lists", &[], "").await.status, 401);
+    assert_eq!(
+        send(port, "GET", "/api/lists", &[("authorization", "Bearer lgt_nope")], "")
+            .await
+            .status,
+        401
+    );
+    assert_eq!(send(port, "GET", "/api/lists", &[cookie], "").await.status, 401);
+
+    let lists = send(port, "GET", "/api/lists", &[auth], "").await;
+    assert_eq!(lists.header("content-type"), Some("application/json"));
+    assert_eq!(
+        lists.body,
+        r#"{"rows":[{"id":1,"name":"Courses","role":"owner"}],"next_cursor":null}"#
+    );
+
+    let created = send(
+        port,
+        "POST",
+        "/api/lists/1/tasks",
+        &[auth, json],
+        r#"{"title":"Lait \"entier\"","due":"2026-12-31"}"#,
+    )
+    .await;
+    assert_eq!((created.status, created.body.as_str()), (201, r#"{"id":1}"#));
+    send(
+        port,
+        "POST",
+        "/api/lists/1/tasks",
+        &[auth, json],
+        r#"{"title":"Pain","due":null,"priority":"high"}"#,
+    )
+    .await;
+    let tasks = send(port, "GET", "/api/lists/1/tasks", &[auth], "").await;
+    assert_eq!(
+        tasks.body,
+        r#"{"rows":[{"id":1,"title":"Lait \"entier\"","done":false,"due":"2026-12-31","priority":"normal","tags":[]},{"id":2,"title":"Pain","done":false,"due":null,"priority":"high","tags":[]}],"next_cursor":null}"#
+    );
+    assert_eq!(
+        send(port, "GET", "/api/lists/1/tasks?done=true", &[auth], "")
+            .await
+            .body,
+        r#"{"rows":[],"next_cursor":null}"#
+    );
+
+    for (body, why) in [
+        (r#"{"title":""}"#, "title_length"),
+        (r#"{"title":"x","priority":"urgent"}"#, "invalid_param"),
+        (r#"{"title":"x","due":"31/12/2026"}"#, "invalid_param"),
+        (r#"{"title":5}"#, "invalid_param"),
+        (r#"{"title":"x","list_id":2}"#, "invalid_param"),
+        (r#"{"title":"x","nope":1}"#, "invalid_param"),
+        (r#"{}"#, "invalid_param"),
+        (r#"[1]"#, "invalid_param"),
+        ("{", "invalid_param"),
+    ] {
+        let r = send(port, "POST", "/api/lists/1/tasks", &[auth, json], body).await;
+        assert_eq!(
+            (r.status, r.body),
+            (400, format!(r#"{{"error":{{"code":"{why}"}}}}"#)),
+            "{body}"
+        );
+    }
+    assert_eq!(
+        send(port, "POST", "/api/lists/1/tasks", &[auth], r#"{"title":"x"}"#)
+            .await
+            .status,
+        415
+    );
+    assert_eq!(
+        send(port, "GET", "/api/lists/1/tasks?nope=1", &[auth], "").await.status,
+        400
+    );
+    assert_eq!(
+        send(port, "GET", "/api/lists/1/tasks?cursor=zzz", &[auth], "")
+            .await
+            .body,
+        r#"{"error":{"code":"invalid_cursor"}}"#
+    );
+    assert_eq!(send(port, "GET", "/api/lists/x/tasks", &[auth], "").await.status, 400);
+    let foreign = send(port, "GET", "/api/lists/999/tasks", &[auth], "").await;
+    assert_eq!(
+        (foreign.status, foreign.body.as_str()),
+        (403, r#"{"error":{"code":"forbidden"}}"#)
+    );
+    assert_eq!(
+        send(port, "POST", "/api/lists/999/tasks", &[auth, json], r#"{"title":"x"}"#)
+            .await
+            .status,
+        403
+    );
+    assert_eq!(
+        send(port, "GET", "/api/nope", &[auth], "").await.body,
+        r#"{"error":{"code":"not_found"}}"#
+    );
+    // Un corps trop gros est refusé sans être lu en entier.
+    let big = format!(r#"{{"title":"{}"}}"#, "x".repeat(70_000));
+    assert_eq!(
+        send(port, "POST", "/api/lists/1/tasks", &[auth, json], &big)
+            .await
+            .status,
+        413
+    );
+}
+
+/// Écritures concurrentes : chacune reçoit son identifiant, aucune ne se perd.
+#[tokio::test(flavor = "multi_thread")]
+async fn concurrent_writes_are_grouped_and_all_applied() {
+    let port = start("concurrent").await;
+    let session = signup(port, "ana%40example.org").await;
+    let cookie = ("cookie", session.as_str());
+    let csrf = send(port, "GET", "/settings", &[cookie], "").await.hidden("_csrf");
+    let made = send(
+        port,
+        "POST",
+        "/_action/auth_create_token",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&label=api"),
+    )
+    .await;
+    let with_flash = format!("{session}; lingot_flash={}", made.cookie("lingot_flash").unwrap());
+    let shown = send(port, "GET", "/settings", &[("cookie", &with_flash)], "").await;
+    let token = shown
+        .body
+        .split("data-testid=\"token-value\">")
+        .nth(1)
+        .unwrap()
+        .split('<')
+        .next()
+        .unwrap()
+        .to_string();
+    send(
+        port,
+        "POST",
+        "/_action/create_list",
+        &[FORM, cookie],
+        &format!("_csrf={csrf}&name=L"),
+    )
+    .await;
+    let mut handles = Vec::new();
+    for n in 0..120 {
+        let bearer = format!("Bearer {token}");
+        handles.push(tokio::spawn(async move {
+            let body = format!(r#"{{"title":"t{n}"}}"#);
+            let r = send(
+                port,
+                "POST",
+                "/api/lists/1/tasks",
+                &[("authorization", &bearer), ("content-type", "application/json")],
+                &body,
+            )
+            .await;
+            assert_eq!(r.status, 201, "{}", r.body);
+            r.body
+        }));
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    for h in handles {
+        ids.insert(h.await.unwrap());
+    }
+    assert_eq!(ids.len(), 120, "every write got its own id");
+    let bearer = format!("Bearer {token}");
+    let mut seen = 0;
+    let mut path = "/api/lists/1/tasks".to_string();
+    loop {
+        let page = send(port, "GET", &path, &[("authorization", &bearer)], "").await;
+        seen += page.body.matches("\"title\"").count();
+        match page.body.split("\"next_cursor\":\"").nth(1) {
+            Some(c) => path = format!("/api/lists/1/tasks?cursor={}", c.trim_end_matches("\"}")),
+            None => break,
+        }
+    }
+    assert_eq!(seen, 120);
+}

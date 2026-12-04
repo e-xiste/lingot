@@ -12,7 +12,7 @@ use redb::{
 use std::cell::{OnceCell, RefCell};
 use std::ops::Bound;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
@@ -67,7 +67,10 @@ pub trait Reader {
 
 pub struct Store {
     db: Database,
-    trees: Arc<[String]>,
+    /// Noms des arbres ; l'indice est l'identifiant utilisé par les plans.
+    /// Remplaçable à chaud (mode `dev`) : une transaction garde la liste
+    /// qu'elle a vue à son ouverture.
+    trees: RwLock<Arc<[String]>>,
 }
 
 impl Store {
@@ -83,28 +86,39 @@ impl Store {
         let db = builder.create(path)?;
         let store = Store {
             db,
-            trees: trees.into(),
+            trees: RwLock::new(Arc::from(Vec::new())),
         };
-        let txn = store.db.begin_write()?;
-        for name in store.trees.iter() {
-            txn.open_table(def(name))?;
-        }
-        txn.commit()?;
+        store.set_trees(trees)?;
         Ok(store)
     }
 
-    pub fn tree_names(&self) -> &[String] {
-        &self.trees
+    fn trees(&self) -> Arc<[String]> {
+        match self.trees.read() {
+            Ok(t) => t.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    /// Remplace la liste des arbres et crée ceux qui manquent.
+    pub fn set_trees(&self, trees: &[String]) -> Result<(), StoreError> {
+        let txn = self.db.begin_write()?;
+        for name in trees {
+            txn.open_table(def(name))?;
+        }
+        txn.commit()?;
+        let new: Arc<[String]> = trees.into();
+        match self.trees.write() {
+            Ok(mut t) => *t = new,
+            Err(p) => *p.into_inner() = new,
+        }
+        Ok(())
     }
 
     pub fn read(&self) -> Result<ReadTx, StoreError> {
+        let trees = self.trees();
         let txn = self.db.begin_read()?;
-        let tables = (0..self.trees.len()).map(|_| OnceCell::new()).collect();
-        Ok(ReadTx {
-            txn,
-            tables,
-            trees: self.trees.clone(),
-        })
+        let tables = (0..trees.len()).map(|_| OnceCell::new()).collect();
+        Ok(ReadTx { txn, tables, trees })
     }
 
     /// Exécute `f` dans une transaction d'écriture, validée si `f` rend `Ok`.
@@ -114,6 +128,7 @@ impl Store {
         durable: bool,
         f: impl FnOnce(&WriteTx) -> Result<R, E>,
     ) -> Result<R, E> {
+        let trees = self.trees();
         let mut txn = self.db.begin_write().map_err(StoreError::from)?;
         if !durable {
             txn.set_durability(Durability::None).map_err(StoreError::from)?;
@@ -121,8 +136,8 @@ impl Store {
         let result = {
             let w = WriteTx {
                 txn: &txn,
-                tables: (0..self.trees.len()).map(|_| RefCell::new(None)).collect(),
-                trees: &self.trees,
+                tables: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
+                trees: &trees,
                 undo: RefCell::new(Vec::new()),
             };
             f(&w)

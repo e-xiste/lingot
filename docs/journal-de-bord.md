@@ -48,3 +48,19 @@ Retenu pour le compte rendu final, sans changer le langage : recherche par préf
 - Les huit vues de la référence rendent, sur le petit jeu (10 000 tâches), le résultat d'un calcul naïf en mémoire, pour dix utilisateurs, tous les filtres et toutes les pages (plus de 600 pages lues).
 - Lignes lues bornées : une page de `list_tasks` lit au plus 562 lignes ; `list_detail` en lit 3.
 - Un curseur d'une autre liste, tronqué ou forgé est refusé.
+
+## Jalon 6 : actions (4 décembre 2026)
+
+- Une action s'exécute dans la transaction du fil écrivain : règle d'accès, `check`, `let`, écritures, `return`. Un échec défait ses écritures par le journal d'annulation.
+- Actions `auth_*` : Argon2id (m = 19 Mio, t = 2), sessions de 30 jours, jetons d'API dont seule l'empreinte SHA-256 est gardée.
+- Onze tests : réussite, chaque code d'erreur, chaque refus d'accès, et l'empreinte de la base inchangée après un échec.
+
+## Jalon 7 : web (4 décembre 2026)
+
+- Serveur hyper, routeur en arbre de segments, sessions, CSRF, messages signés, rendu des gabarits compilés, formulaires, passerelle JSON, en-têtes de sécurité, `lingot serve`, `lingot dev` (rechargement à chaud), `lingot import`.
+- Fil écrivain unique : les écritures en attente partagent une transaction et un `fsync` ; chaque réponse part après la validation.
+- **Suite d'acceptation : 95 tests sur 95** (F1 à F10, S1 à S8) sur une base vide, du premier lancement, sans toucher à la suite gelée.
+- Trois tests de bout en bout dans `cargo test` : pages et formulaires, API, 120 écritures concurrentes toutes appliquées.
+- Mesures : import du petit jeu (10 000 tâches, 25 910 lignes) en 0,2 s ; suite d'acceptation complète en 31 s.
+- Aucun JavaScript envoyé ; aucun écart à la spécification.
+- Questions ouvertes : la limite de connexion est par adresse e-mail, pas par adresse IP ; `Secure` n'est posé sur les cookies que derrière un mandataire qui envoie `X-Forwarded-Proto: https`.

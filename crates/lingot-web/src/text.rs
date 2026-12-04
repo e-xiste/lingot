@@ -1,0 +1,167 @@
+//! Texte du web : échappement HTML, encodage en pourcent, chaînes de requête,
+//! cookies. Écrit à la main ; chaque fonction tient en quelques lignes.
+
+/// Échappe du texte pour un contenu d'élément.
+pub fn esc_text(s: &str, out: &mut String) {
+    let mut last = 0;
+    for (i, b) in s.bytes().enumerate() {
+        let rep = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => continue,
+        };
+        out.push_str(&s[last..i]);
+        out.push_str(rep);
+        last = i + 1;
+    }
+    out.push_str(&s[last..]);
+}
+
+/// Échappe du texte pour une valeur d'attribut, quel que soit son délimiteur.
+pub fn esc_attr(s: &str, out: &mut String) {
+    let mut last = 0;
+    for (i, b) in s.bytes().enumerate() {
+        let rep = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            b'"' => "&quot;",
+            b'\'' => "&#39;",
+            b'`' => "&#96;",
+            _ => continue,
+        };
+        out.push_str(&s[last..i]);
+        out.push_str(rep);
+        last = i + 1;
+    }
+    out.push_str(&s[last..]);
+}
+
+/// Encode en pourcent tout ce qui n'est pas un caractère non réservé. `/` est
+/// encodé : une valeur ne peut pas ajouter de segment ni changer d'hôte. Le
+/// résultat est sûr dans un attribut.
+pub fn pct_encode(s: &str, out: &mut String) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
+            out.push(b as char);
+        } else {
+            out.push('%');
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 15) as usize] as char);
+        }
+    }
+}
+
+/// Décode une valeur encodée en pourcent. `plus` : `+` vaut une espace
+/// (formulaires). `None` si l'encodage ou l'UTF-8 est invalide.
+pub fn pct_decode(s: &str, plus: bool) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'%' => {
+                let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(h, 16).ok()?);
+                i += 3;
+            }
+            b'+' if plus => {
+                out.push(b' ');
+                i += 1;
+            }
+            c => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// Paires d'une chaîne de requête ou d'un corps de formulaire. `None` si une
+/// paire est mal encodée.
+pub fn parse_pairs(s: &str) -> Option<Vec<(String, String)>> {
+    let mut out = Vec::new();
+    for part in s.split('&') {
+        if part.is_empty() {
+            continue;
+        }
+        let (k, v) = part.split_once('=').unwrap_or((part, ""));
+        out.push((pct_decode(k, true)?, pct_decode(v, true)?));
+    }
+    Some(out)
+}
+
+/// Valeur d'un cookie dans l'en-tête `Cookie`.
+pub fn cookie<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    header.split(';').find_map(|p| {
+        let (k, v) = p.trim().split_once('=')?;
+        (k == name).then_some(v)
+    })
+}
+
+/// Un chemin local sûr pour une redirection : commence par `/`, jamais par
+/// `//` ni `/\`, sans caractère de contrôle.
+pub fn safe_local(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/\\")
+        && path.len() <= 2048
+        && path.bytes().all(|b| b > 0x20 && b != 0x7f && b != b'\\')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn escaping() {
+        let mut s = String::new();
+        esc_text("a <b> & \"c\"", &mut s);
+        assert_eq!(s, "a &lt;b&gt; &amp; \"c\"");
+        s.clear();
+        esc_attr("\"><img onerror='x'>`", &mut s);
+        assert_eq!(s, "&quot;&gt;&lt;img onerror=&#39;x&#39;&gt;&#96;");
+        s.clear();
+        pct_encode("/evil.example/é a?b=c&d", &mut s);
+        assert_eq!(s, "%2Fevil.example%2F%C3%A9%20a%3Fb%3Dc%26d");
+        assert_eq!(pct_decode(&s, false).unwrap(), "/evil.example/é a?b=c&d");
+    }
+
+    #[test]
+    fn decoding() {
+        assert_eq!(pct_decode("a+b%20c", true).unwrap(), "a b c");
+        assert_eq!(pct_decode("a+b", false).unwrap(), "a+b");
+        assert_eq!(pct_decode("%", false), None);
+        assert_eq!(pct_decode("%zz", false), None);
+        assert_eq!(pct_decode("%ff", false), None, "invalid UTF-8");
+        assert_eq!(
+            parse_pairs("a=1&b=&c&d=%27+OR+1%3D1").unwrap(),
+            [("a", "1"), ("b", ""), ("c", ""), ("d", "' OR 1=1")].map(|(k, v)| (k.to_string(), v.to_string()))
+        );
+        assert_eq!(parse_pairs("a=%"), None);
+    }
+
+    #[test]
+    fn cookies_and_redirects() {
+        assert_eq!(cookie("a=1; lingot_session=xyz; b=2", "lingot_session"), Some("xyz"));
+        assert_eq!(cookie("a=1", "lingot_session"), None);
+        for ok in ["/", "/lists/3?done=true&x=%2F", "/a#b"] {
+            assert!(safe_local(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example",
+            "/a\nb",
+            "/a b",
+            "javascript:1",
+            "/a\\b",
+        ] {
+            assert!(!safe_local(bad), "{bad}");
+        }
+    }
+}

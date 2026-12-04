@@ -1,0 +1,171 @@
+//! Rendu d'une page : exécution des instructions du gabarit compilé. Le
+//! contexte d'échappement de chaque sortie a été fixé à la compilation.
+
+use crate::text::{esc_attr, esc_text, pct_encode};
+use lingot_check::ir::*;
+use lingot_store::value::write_text;
+use std::borrow::Cow;
+
+/// Résultat d'un `load`.
+pub enum LoadData {
+    One(Vec<Value>),
+    Rows(Vec<Vec<Value>>, Option<String>),
+}
+
+pub struct Render<'a> {
+    pub program: &'a Program,
+    pub enums: &'a [Vec<String>],
+    pub loads: &'a [LoadData],
+    pub params: &'a [Value],
+    pub user: Option<u64>,
+    pub path: &'a str,
+    /// Chemin et chaîne de requête de la page : où revenir après une action.
+    pub back: &'a str,
+    pub error: Option<&'a str>,
+    pub result: &'a [(String, String)],
+    pub csrf: &'a str,
+}
+
+static NULL: Value = Value::Null;
+
+impl<'a> Render<'a> {
+    pub fn page(&self, page: &'a Page) -> String {
+        let mut out = String::with_capacity(8192);
+        let mut vars: Vec<&'a [Value]> = vec![&[]; page.nvars];
+        self.ops(&page.template, &mut vars, &mut out);
+        out
+    }
+
+    fn value(&self, src: &'a Src, vars: &[&'a [Value]]) -> Cow<'a, Value> {
+        match src {
+            Src::LoadField { load, field } => match &self.loads[*load] {
+                LoadData::One(row) => Cow::Borrowed(&row[*field]),
+                LoadData::Rows(..) => Cow::Borrowed(&NULL),
+            },
+            Src::LoadRows { .. } => Cow::Borrowed(&NULL),
+            Src::LoadCursor { load } => match &self.loads[*load] {
+                LoadData::Rows(_, Some(c)) => Cow::Owned(Value::text(c)),
+                _ => Cow::Borrowed(&NULL),
+            },
+            Src::VarField { var, field } => Cow::Borrowed(vars[*var].get(*field).unwrap_or(&NULL)),
+            Src::Param(i) => Cow::Borrowed(&self.params[*i]),
+            Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),
+            Src::RequestPath => Cow::Owned(Value::text(self.path)),
+            Src::RequestError => Cow::Owned(self.error.map_or(Value::Null, Value::text)),
+            Src::RequestResult(name) => Cow::Owned(
+                self.result
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map_or(Value::Null, |(_, v)| Value::text(v)),
+            ),
+        }
+    }
+
+    fn rows(&self, src: &'a Src, vars: &[&'a [Value]]) -> &'a [Vec<Value>] {
+        match src {
+            Src::LoadRows { load } => match &self.loads[*load] {
+                LoadData::Rows(rows, _) => rows,
+                LoadData::One(_) => &[],
+            },
+            Src::VarField { var, field } => match vars[*var].get(*field) {
+                Some(Value::List(rows)) => rows,
+                _ => &[],
+            },
+            Src::LoadField { load, field } => match &self.loads[*load] {
+                LoadData::One(row) => match &row[*field] {
+                    Value::List(rows) => rows,
+                    _ => &[],
+                },
+                LoadData::Rows(..) => &[],
+            },
+            _ => &[],
+        }
+    }
+
+    fn truthy(&self, src: &'a Src, vars: &[&'a [Value]]) -> bool {
+        if matches!(src, Src::LoadRows { .. }) {
+            return !self.rows(src, vars).is_empty();
+        }
+        match &*self.value(src, vars) {
+            Value::Null | Value::Bool(false) => false,
+            Value::Text(t) => !t.is_empty(),
+            Value::List(l) => !l.is_empty(),
+            _ => true,
+        }
+    }
+
+    fn cond(&self, c: &'a Cond, vars: &[&'a [Value]]) -> bool {
+        match c {
+            Cond::Truthy(s) => self.truthy(s, vars),
+            Cond::Eq(s, v) => *self.value(s, vars) == *v,
+            Cond::EqSrc(a, b) => {
+                let (x, y) = (self.value(a, vars), self.value(b, vars));
+                !x.is_null() && *x == *y
+            }
+            Cond::Const(b) => *b,
+            Cond::Not(a) => !self.cond(a, vars),
+            Cond::And(a, b) => self.cond(a, vars) && self.cond(b, vars),
+            Cond::Or(a, b) => self.cond(a, vars) || self.cond(b, vars),
+        }
+    }
+
+    fn ops(&self, ops: &'a [Op], vars: &mut Vec<&'a [Value]>, out: &mut String) {
+        for op in ops {
+            match op {
+                Op::Text(t) => out.push_str(t),
+                Op::Out { src, ty, ctx } => {
+                    let v = self.value(src, vars);
+                    match (&*v, ctx) {
+                        (Value::Null, _) => {}
+                        (Value::Text(t), EscCtx::Text) => esc_text(t, out),
+                        (Value::Text(t), EscCtx::Attr) => esc_attr(t, out),
+                        (Value::Text(t), EscCtx::Url) => pct_encode(t, out),
+                        (v, EscCtx::Url) => {
+                            let mut s = String::new();
+                            write_text(v, *ty, self.enums, &mut s);
+                            pct_encode(&s, out);
+                        }
+                        // Nombres, booléens, dates, valeurs d'énumération :
+                        // leur forme texte n'a aucun caractère à échapper.
+                        (v, _) => write_text(v, *ty, self.enums, out),
+                    }
+                }
+                Op::If { cond, then, els } => {
+                    if self.cond(cond, vars) {
+                        self.ops(then, vars, out);
+                    } else {
+                        self.ops(els, vars, out);
+                    }
+                }
+                Op::Each { src, var, body, els } => {
+                    let rows = self.rows(src, vars);
+                    if rows.is_empty() {
+                        self.ops(els, vars, out);
+                    }
+                    for row in rows {
+                        vars[*var] = row;
+                        self.ops(body, vars, out);
+                    }
+                }
+                Op::Form { action, attrs, then } => {
+                    out.push_str("<form method=\"post\" action=\"/_action/");
+                    out.push_str(&self.program.actions[*action].name);
+                    out.push('"');
+                    self.ops(attrs, vars, out);
+                    out.push_str("><input type=\"hidden\" name=\"_csrf\" value=\"");
+                    out.push_str(self.csrf);
+                    out.push_str("\"><input type=\"hidden\" name=\"_back\" value=\"");
+                    esc_attr(self.back, out);
+                    out.push_str("\">");
+                    if let Some(then) = then {
+                        // Le littéral vient du gabarit (déjà du HTML d'attribut),
+                        // les valeurs interpolées sont encodées en pourcent.
+                        out.push_str("<input type=\"hidden\" name=\"_then\" value=\"");
+                        self.ops(then, vars, out);
+                        out.push_str("\">");
+                    }
+                }
+            }
+        }
+    }
+}

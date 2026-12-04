@@ -236,12 +236,24 @@ name = "lingot-cli"
 version = "0.0.1"
 dependencies = [
  "lingot-check",
+ "lingot-exec",
+ "lingot-store",
  "lingot-syntax",
+ "lingot-web",
 ]
 
 [[package]]
 name = "lingot-exec"
 version = "0.0.1"
+dependencies = [
+ "argon2",
+ "getrandom",
+ "lingot-check",
+ "lingot-store",
+ "lingot-syntax",
+ "sha2",
+ "subtle",
+]
 
 [[package]]
 name = "lingot-mcp"
@@ -262,13 +274,13 @@ version = "0.0.1"
 name = "lingot-web"
 version = "0.0.1"
 dependencies = [
- "argon2",
- "getrandom",
  "http-body-util",
  "hyper",
  "hyper-util",
- "sha2",
- "subtle",
+ "lingot-check",
+ "lingot-exec",
+ "lingot-store",
+ "lingot-syntax",
  "tokio",
 ]
 
@@ -289,7 +301,6 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aab41826031698d6ffcd9cff78ef56ef998e39dc7e5067cdfebe373842d4723b"
 dependencies = [
- "getrandom",
  "phc",
 ]
 
@@ -301,7 +312,6 @@ checksum = "44dc769b75f93afdddd8c7fa12d685292ddeff1e66f7f0f3a234cf1818afe892"
 dependencies = [
  "base64ct",
  "ctutils",
- "getrandom",
 ]
 
 [[package]]
@@ -393,6 +403,7 @@ version = "1.54.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
 dependencies = [
+ "bytes",
  "libc",
  "mio",
  "pin-project-lite",

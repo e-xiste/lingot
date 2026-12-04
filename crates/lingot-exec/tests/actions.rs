@@ -221,7 +221,12 @@ fn share_and_unshare() {
 
     let (owner_row, reader_row) = (m[0][0].clone(), m[1][0].clone());
     for u in [f.writer, f.reader, f.stranger] {
-        f.refused("unshare_list", &[reader_row.clone()], Some(u), ExecError::Forbidden);
+        f.refused(
+            "unshare_list",
+            std::slice::from_ref(&reader_row),
+            Some(u),
+            ExecError::Forbidden,
+        );
     }
     f.refused("unshare_list", &[id(9999)], Some(f.owner), ExecError::Forbidden);
     // Le propriétaire ne se retire pas : l'action réussit sans rien supprimer.

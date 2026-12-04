@@ -53,7 +53,14 @@ fn main() -> ExitCode {
         ["check", app] => match checked(app, json) {
             Ok(p) => {
                 if json {
-                    println!("{{\"ok\":true,\"total\":0,\"errors\":[]}}");
+                    println!(
+                        "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}}}",
+                        p.schema.tables.len() - 1,
+                        p.views.len(),
+                        p.actions.len() - 4,
+                        p.pages.len(),
+                        p.apis.len()
+                    );
                 } else {
                     println!(
                         "ok: {} tables, {} views, {} actions, {} pages, {} API routes",
@@ -97,6 +104,61 @@ fn main() -> ExitCode {
             },
             Err(code) => code,
         },
+        ["serve", app] => serve(app, lingot_web::Mode::Serve),
+        ["dev", app] => serve(app, lingot_web::Mode::Dev),
+        ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         _ => usage(),
+    }
+}
+
+fn serve(app: &str, mode: lingot_web::Mode) -> ExitCode {
+    match lingot_web::run(Path::new(app), mode) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Hache les mots de passe d'un import, répartis sur tous les cœurs.
+fn hash_all(passwords: &[String]) -> Vec<String> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = passwords.len().div_ceil(threads).max(1);
+    std::thread::scope(|s| {
+        let handles: Vec<_> = passwords
+            .chunks(chunk)
+            .map(|part| {
+                s.spawn(move || {
+                    part.iter()
+                        .map(|p| lingot_exec::auth::hash_password(p))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+fn import(app: &str, dir: &str) -> ExitCode {
+    let started = std::time::Instant::now();
+    let run = || -> Result<Vec<(String, u64)>, String> {
+        let program = lingot_web::load_program(Path::new(app))?;
+        let store = lingot_web::open_store(&program)?;
+        lingot_web::sync_schema(&store, &program, false)?;
+        lingot_store::import::import_dir(&store, &program.schema, Path::new(dir), &hash_all).map_err(|e| e.to_string())
+    };
+    match run() {
+        Ok(stats) => {
+            for (table, rows) in &stats {
+                println!("{table}: {rows} rows");
+            }
+            println!("imported in {:.1} s", started.elapsed().as_secs_f64());
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            ExitCode::from(1)
+        }
     }
 }

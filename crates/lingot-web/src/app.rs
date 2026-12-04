@@ -1,0 +1,881 @@
+//! L'application servie : état partagé et traitement des requêtes (pages,
+//! formulaires d'action, API JSON).
+
+use crate::render::{LoadData, Render};
+use crate::router::{Found, Router, Target};
+use crate::text::{cookie, esc_text, parse_pairs, pct_decode, pct_encode, safe_local};
+use crate::writer::{Write, Writer, Written};
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::{Bytes, Incoming};
+use hyper::header::{self, HeaderMap, HeaderValue};
+use hyper::{Method, Request, Response, StatusCode};
+use lingot_check::ir::*;
+use lingot_exec::bind::{json_object, json_rows, param_from_json, param_from_text};
+use lingot_exec::{ExecError, auth, run_view};
+use lingot_store::value::{now_micros, write_text};
+use lingot_store::{Reader, Store};
+use lingot_syntax::diag::json_str;
+use lingot_syntax::json::{self, Json};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::time::Instant;
+
+pub type Resp = Response<Full<Bytes>>;
+
+const SESSION_COOKIE: &str = "lingot_session";
+const ANON_COOKIE: &str = "lingot_anon";
+const FLASH_COOKIE: &str = "lingot_flash";
+/// Taille maximale d'un corps de requête.
+const MAX_BODY: usize = 64 * 1024;
+/// Tentatives de connexion par adresse et par minute.
+const LOGIN_LIMIT: u32 = 10;
+
+/// Le programme servi et ce qui en dérive. Remplacé d'un bloc en mode `dev`.
+pub struct Live {
+    pub program: Arc<Program>,
+    pub router: Router,
+    pub enums: Vec<Vec<String>>,
+    /// Positions des segments paramètres de chaque page : indice du paramètre.
+    page_path_params: Vec<Vec<usize>>,
+    api_path_params: Vec<Vec<usize>>,
+    page_has_form: Vec<bool>,
+}
+
+fn has_form(ops: &[Op]) -> bool {
+    ops.iter().any(|op| match op {
+        Op::Form { .. } => true,
+        Op::If { then, els, .. } => has_form(then) || has_form(els),
+        Op::Each { body, els, .. } => has_form(body) || has_form(els),
+        _ => false,
+    })
+}
+
+impl Live {
+    pub fn new(program: Program) -> Live {
+        let router = Router::new(&program);
+        let enums = program.schema.enum_values();
+        let page_path_params = program
+            .pages
+            .iter()
+            .map(|p| {
+                p.segs
+                    .iter()
+                    .filter_map(|s| match s {
+                        Seg::Param(i) => Some(*i),
+                        Seg::Lit(_) => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        let api_path_params = program
+            .apis
+            .iter()
+            .map(|a| {
+                a.segs
+                    .iter()
+                    .filter_map(|s| match s {
+                        ApiSeg::Param(i) => Some(*i),
+                        ApiSeg::Lit(_) => None,
+                    })
+                    .collect()
+            })
+            .collect();
+        let page_has_form = program.pages.iter().map(|p| has_form(&p.template)).collect();
+        Live {
+            program: Arc::new(program),
+            router,
+            enums,
+            page_path_params,
+            api_path_params,
+            page_has_form,
+        }
+    }
+}
+
+/// Une ligne du journal des requêtes (mode `serve`).
+pub struct LogLine {
+    pub method: &'static str,
+    pub path: String,
+    pub status: u16,
+    pub total_us: u64,
+    pub exec_us: u64,
+}
+
+pub struct App {
+    pub store: Arc<Store>,
+    pub live: RwLock<Arc<Live>>,
+    pub writer: Writer,
+    secret: [u8; 32],
+    limiter: Mutex<HashMap<String, (i64, u32)>>,
+    /// Hachages Argon2 simultanés : un par cœur, pour borner la mémoire.
+    hash_slots: tokio::sync::Semaphore,
+    /// Incrémenté à chaque validation d'écriture.
+    pub generation: Arc<AtomicU64>,
+    pub log: Option<mpsc::Sender<LogLine>>,
+}
+
+/// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
+struct Client<'a> {
+    user: Option<u64>,
+    session: Option<&'a str>,
+    /// Cookie auquel le jeton CSRF est lié : la session, sinon le cookie anonyme.
+    binding: Option<&'a str>,
+    secure: bool,
+}
+
+fn header_str(h: &HeaderMap, name: header::HeaderName) -> &str {
+    h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
+}
+
+fn base(status: StatusCode, ctype: &'static str, body: impl Into<Bytes>) -> Resp {
+    let mut r = Response::new(Full::new(body.into()));
+    *r.status_mut() = status;
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
+fn html(status: StatusCode, body: String) -> Resp {
+    let mut r = base(status, "text/html; charset=utf-8", body);
+    let h = r.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'"),
+    );
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    r
+}
+
+fn error_page(status: StatusCode) -> Resp {
+    let reason = status.canonical_reason().unwrap_or("Error");
+    let mut body = String::from("<!doctype html><html><head><meta charset=\"utf-8\"><title>");
+    esc_text(reason, &mut body);
+    body.push_str("</title></head><body><h1 data-lingot-status=\"");
+    body.push_str(status.as_str());
+    body.push_str("\">");
+    body.push_str(status.as_str());
+    body.push(' ');
+    esc_text(reason, &mut body);
+    body.push_str("</h1></body></html>");
+    html(status, body)
+}
+
+fn redirect(to: &str) -> Resp {
+    let mut r = html(StatusCode::SEE_OTHER, String::new());
+    let loc = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/"));
+    r.headers_mut().insert(header::LOCATION, loc);
+    r
+}
+
+fn json(status: StatusCode, body: String) -> Resp {
+    base(status, "application/json", body)
+}
+
+fn json_error(status: StatusCode, code: &str) -> Resp {
+    json(status, format!("{{\"error\":{{\"code\":{}}}}}", json_str(code)))
+}
+
+fn set_cookie(r: &mut Resp, name: &str, value: &str, max_age: i64, secure: bool) {
+    let c = format!(
+        "{name}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
+        if secure { "; Secure" } else { "" }
+    );
+    if let Ok(v) = HeaderValue::from_str(&c) {
+        r.headers_mut().append(header::SET_COOKIE, v);
+    }
+}
+
+fn exec_status(e: &ExecError) -> StatusCode {
+    match e {
+        ExecError::Unauthenticated => StatusCode::UNAUTHORIZED,
+        ExecError::Forbidden => StatusCode::FORBIDDEN,
+        ExecError::NotFound => StatusCode::NOT_FOUND,
+        ExecError::BadCursor | ExecError::Failed(_) => StatusCode::BAD_REQUEST,
+        ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn exec_code(e: &ExecError) -> &str {
+    match e {
+        ExecError::Unauthenticated => "unauthenticated",
+        ExecError::Forbidden => "forbidden",
+        ExecError::NotFound => "not_found",
+        ExecError::BadCursor => "invalid_cursor",
+        ExecError::Failed(c) => c,
+        ExecError::Store(_) => "internal",
+    }
+}
+
+fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    pairs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+impl App {
+    pub fn new(store: Arc<Store>, program: Program, log: Option<mpsc::Sender<LogLine>>) -> Result<Arc<App>, String> {
+        let secret = store
+            .write(true, |w| -> Result<[u8; 32], lingot_store::StoreError> {
+                let mut buf = Vec::new();
+                if w.get(lingot_store::schema::TREE_META, b"secret", &mut buf)?
+                    && let Ok(s) = <[u8; 32]>::try_from(buf.as_slice())
+                {
+                    return Ok(s);
+                }
+                let s: [u8; 32] = auth::random_bytes();
+                w.put(lingot_store::schema::TREE_META, b"secret", &s)?;
+                Ok(s)
+            })
+            .map_err(|e| e.to_string())?;
+        let generation = Arc::new(AtomicU64::new(0));
+        let g = generation.clone();
+        let writer = Writer::start(store.clone(), move || {
+            g.fetch_add(1, Ordering::Release);
+        });
+        let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        Ok(Arc::new(App {
+            store,
+            live: RwLock::new(Arc::new(Live::new(program))),
+            writer,
+            secret,
+            limiter: Mutex::new(HashMap::new()),
+            hash_slots: tokio::sync::Semaphore::new(cores),
+            generation,
+            log,
+        }))
+    }
+
+    pub fn live(&self) -> Arc<Live> {
+        match self.live.read() {
+            Ok(l) => l.clone(),
+            Err(p) => p.into_inner().clone(),
+        }
+    }
+
+    pub fn set_live(&self, live: Live) {
+        let live = Arc::new(live);
+        match self.live.write() {
+            Ok(mut l) => *l = live,
+            Err(p) => *p.into_inner() = live,
+        }
+    }
+
+    fn csrf(&self, binding: &str) -> String {
+        auth::b64_encode(&auth::hmac_sha256(&self.secret, format!("csrf\0{binding}").as_bytes()))
+    }
+
+    fn flash_mac(&self, binding: &str, payload: &str) -> String {
+        auth::b64_encode(&auth::hmac_sha256(
+            &self.secret,
+            format!("flash\0{binding}\0{payload}").as_bytes(),
+        ))
+    }
+
+    /// Cookie flash : `e=<code>` ou paires du résultat, signé et lié au navigateur.
+    fn flash(&self, r: &mut Resp, binding: &str, payload: &str, secure: bool) {
+        let value = format!(
+            "{}.{}",
+            auth::b64_encode(payload.as_bytes()),
+            self.flash_mac(binding, payload)
+        );
+        set_cookie(r, FLASH_COOKIE, &value, 60, secure);
+    }
+
+    fn read_flash(&self, value: &str, binding: &str) -> Option<String> {
+        let (p, mac) = value.split_once('.')?;
+        let payload = String::from_utf8(auth::b64_decode(p)?).ok()?;
+        auth::ct_eq(self.flash_mac(binding, &payload).as_bytes(), mac.as_bytes()).then_some(payload)
+    }
+
+    fn client<'a>(&self, r: &impl Reader, headers: &'a HeaderMap, now: i64) -> Result<Client<'a>, ExecError> {
+        let cookies = header_str(headers, header::COOKIE);
+        let session = cookie(cookies, SESSION_COOKIE);
+        let user = match session {
+            Some(t) => auth::session_user(r, t, now)?,
+            None => None,
+        };
+        let session = session.filter(|_| user.is_some());
+        let binding = session.or_else(|| cookie(cookies, ANON_COOKIE).filter(|c| c.len() == 43));
+        let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
+        Ok(Client {
+            user,
+            session,
+            binding,
+            secure,
+        })
+    }
+
+    fn login_redirect(&self, live: &Live) -> Resp {
+        redirect(&live.program.config.login_page)
+    }
+
+    /// Traite une requête. Ne rend jamais d'erreur : tout échec devient une
+    /// réponse HTTP.
+    pub async fn handle(self: &Arc<App>, req: Request<Incoming>) -> Resp {
+        let start = Instant::now();
+        let live = self.live();
+        let method = match *req.method() {
+            Method::GET => "GET",
+            Method::POST => "POST",
+            _ => return error_page(StatusCode::METHOD_NOT_ALLOWED),
+        };
+        let path = req.uri().path().to_string();
+        let mut exec_us = 0u64;
+        let resp = match live.router.find(&path, method == "POST") {
+            Found::None => {
+                if path.starts_with("/api/") {
+                    json_error(StatusCode::NOT_FOUND, "not_found")
+                } else {
+                    error_page(StatusCode::NOT_FOUND)
+                }
+            }
+            Found::WrongMethod => error_page(StatusCode::METHOD_NOT_ALLOWED),
+            Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+            Found::Hit(Target::Page(i), segs) => {
+                let query = req.uri().query().unwrap_or("");
+                self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
+            }
+            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, &mut exec_us).await,
+            Found::Hit(Target::Api(i), segs) => {
+                let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
+                self.api(&live, i, &segs, req, &mut exec_us).await
+            }
+        };
+        if let Some(log) = &self.log {
+            let _ = log.send(LogLine {
+                method,
+                path,
+                status: resp.status().as_u16(),
+                total_us: start.elapsed().as_micros() as u64,
+                exec_us,
+            });
+        }
+        resp
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn page(
+        &self,
+        live: &Live,
+        idx: usize,
+        path: &str,
+        segs: &[&str],
+        query: &str,
+        headers: &HeaderMap,
+        exec_us: &mut u64,
+    ) -> Resp {
+        let program = &live.program;
+        let page = &program.pages[idx];
+        let now = now_micros();
+        let Ok(r) = self.store.read() else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let Ok(client) = self.client(&r, headers, now) else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        // Paramètres : segments du chemin, puis chaîne de requête.
+        let Some(pairs) = parse_pairs(query) else {
+            return error_page(StatusCode::BAD_REQUEST);
+        };
+        let mut params = Vec::with_capacity(page.params.len());
+        for (pi, def) in page.params.iter().enumerate() {
+            let from_path = live.page_path_params[idx].iter().position(|p| *p == pi);
+            let decoded;
+            let raw = match from_path {
+                Some(si) => match pct_decode(segs[si], false) {
+                    Some(d) => {
+                        decoded = d;
+                        Some(decoded.as_str())
+                    }
+                    None => return error_page(StatusCode::BAD_REQUEST),
+                },
+                None => last(&pairs, &def.name),
+            };
+            match param_from_text(def, raw, &live.enums, false) {
+                Ok(v) => params.push(v),
+                Err(_) => return error_page(StatusCode::BAD_REQUEST),
+            }
+        }
+        if page.authenticated && client.user.is_none() {
+            return self.login_redirect(live);
+        }
+        let started = Instant::now();
+        let mut loads = Vec::with_capacity(page.loads.len());
+        for load in &page.loads {
+            let view = &program.views[load.view];
+            let args: Vec<Value> = load
+                .args
+                .iter()
+                .zip(&view.params)
+                .map(|(a, def)| match a {
+                    ArgSrc::Param(i) => params[*i].clone(),
+                    ArgSrc::Const(v) => v.clone(),
+                    ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
+                    ArgSrc::Default => def.default.clone(),
+                })
+                .collect();
+            let cursor = load.cursor.and_then(|pi| match &params[pi] {
+                Value::Text(t) => Some(&**t),
+                _ => None,
+            });
+            match run_view(&program.schema, &r, view, &args, client.user, cursor, now) {
+                Ok(mut res) => loads.push(if view.returns_one {
+                    LoadData::One(res.rows.swap_remove(0))
+                } else {
+                    LoadData::Rows(res.rows, res.next_cursor)
+                }),
+                Err(ExecError::Unauthenticated) => return self.login_redirect(live),
+                Err(e) => return error_page(exec_status(&e)),
+            }
+        }
+        *exec_us = started.elapsed().as_micros() as u64;
+        drop(r);
+
+        // Message de la dernière action, lu une fois.
+        let cookies = header_str(headers, header::COOKIE);
+        let flash_cookie = cookie(cookies, FLASH_COOKIE);
+        let flash = match (flash_cookie, client.binding) {
+            (Some(f), Some(b)) => self.read_flash(f, b),
+            _ => None,
+        };
+        let (mut error, mut result) = (None, Vec::new());
+        if let Some(payload) = &flash {
+            for (k, v) in parse_pairs(payload).unwrap_or_default() {
+                if k == "e" {
+                    error = Some(v);
+                } else if let Some(name) = k.strip_prefix("r.") {
+                    result.push((name.to_string(), v));
+                }
+            }
+        }
+        // Jeton CSRF : lié à la session, sinon à un cookie anonyme posé ici.
+        let mut new_anon = None;
+        let csrf = if live.page_has_form[idx] {
+            let binding = match client.binding {
+                Some(b) => b.to_string(),
+                None => {
+                    let a = auth::b64_encode(&auth::random_bytes::<32>());
+                    new_anon = Some(a.clone());
+                    a
+                }
+            };
+            self.csrf(&binding)
+        } else {
+            String::new()
+        };
+        let back = if query.is_empty() {
+            path.to_string()
+        } else {
+            format!("{path}?{query}")
+        };
+        let body = Render {
+            program,
+            enums: &live.enums,
+            loads: &loads,
+            params: &params,
+            user: client.user,
+            path,
+            back: if safe_local(&back) { &back } else { "/" },
+            error: error.as_deref(),
+            result: &result,
+            csrf: &csrf,
+        }
+        .page(page);
+        let mut resp = html(StatusCode::OK, body);
+        if let Some(a) = new_anon {
+            set_cookie(
+                &mut resp,
+                ANON_COOKIE,
+                &a,
+                auth::SESSION_MICROS / 1_000_000,
+                client.secure,
+            );
+        }
+        if flash_cookie.is_some() {
+            set_cookie(&mut resp, FLASH_COOKIE, "", 0, client.secure);
+        }
+        resp
+    }
+
+    async fn body(req: Request<Incoming>) -> Result<Bytes, StatusCode> {
+        match Limited::new(req.into_body(), MAX_BODY).collect().await {
+            Ok(c) => Ok(c.to_bytes()),
+            Err(_) => Err(StatusCode::PAYLOAD_TOO_LARGE),
+        }
+    }
+
+    /// Vrai si la limite de tentatives de connexion est atteinte.
+    fn rate_limited(&self, email: &str, now: i64) -> bool {
+        let minute = now / 60_000_000;
+        let mut map = match self.limiter.lock() {
+            Ok(m) => m,
+            Err(p) => p.into_inner(),
+        };
+        if map.len() > 10_000 {
+            map.retain(|_, v| v.0 == minute);
+        }
+        let e = map.entry(email.to_string()).or_insert((minute, 0));
+        if e.0 != minute {
+            *e = (minute, 0);
+        }
+        e.1 += 1;
+        e.1 > LOGIN_LIMIT
+    }
+
+    async fn hash<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ExecError> {
+        let internal = || ExecError::Store(lingot_store::StoreError("hashing failed".into()));
+        let _slot = self.hash_slots.acquire().await.map_err(|_| internal())?;
+        tokio::task::spawn_blocking(f).await.map_err(|_| internal())
+    }
+
+    /// Exécute une action intégrée ou déclarée.
+    async fn run(
+        &self,
+        live: &Live,
+        idx: usize,
+        params: Vec<Value>,
+        user: Option<u64>,
+        session: Option<String>,
+    ) -> Result<Written, ExecError> {
+        let program = &live.program;
+        let action = &program.actions[idx];
+        let text = |i: usize| match params.get(i) {
+            Some(Value::Text(t)) => t.to_string(),
+            _ => String::new(),
+        };
+        match action.builtin {
+            None => {
+                self.writer
+                    .send(
+                        program.clone(),
+                        Write::Action {
+                            action: idx,
+                            params,
+                            user,
+                        },
+                    )
+                    .await
+            }
+            Some(Builtin::Signup) => {
+                let password = text(1);
+                let email = auth::check_signup(&text(0), &password, program.config.password_min_length)?;
+                let known = auth::find_user(&self.store.read()?, &program.schema, &email)?;
+                if known.is_some() {
+                    return Err(ExecError::Failed("email_taken".into()));
+                }
+                let hash = self.hash(move || auth::hash_password(&password)).await?;
+                self.writer.send(program.clone(), Write::Signup { email, hash }).await
+            }
+            Some(Builtin::Login) => {
+                let email = text(0).trim().to_lowercase();
+                let password = text(1);
+                if self.rate_limited(&email, now_micros()) {
+                    return Err(ExecError::Failed("rate_limited".into()));
+                }
+                let (found, stored) = {
+                    let r = self.store.read()?;
+                    match auth::find_user(&r, &program.schema, &email)? {
+                        Some(u) => (Some(u), auth::password_hash(&r, u)?),
+                        None => (None, None),
+                    }
+                };
+                // Une adresse inconnue coûte le même hachage qu'une adresse connue.
+                let ok = self
+                    .hash(move || match stored {
+                        Some(h) => auth::verify_password(&password, &h),
+                        None => {
+                            auth::hash_password(&password);
+                            false
+                        }
+                    })
+                    .await?;
+                match (found, ok) {
+                    (Some(user), true) => self.writer.send(program.clone(), Write::OpenSession { user }).await,
+                    _ => Err(ExecError::Failed("invalid_credentials".into())),
+                }
+            }
+            Some(Builtin::Logout) => match session {
+                Some(token) => self.writer.send(program.clone(), Write::CloseSession { token }).await,
+                None => Ok(Written::default()),
+            },
+            Some(Builtin::CreateToken) => {
+                let user = user.ok_or(ExecError::Unauthenticated)?;
+                self.writer
+                    .send(program.clone(), Write::CreateToken { user, label: text(0) })
+                    .await
+            }
+        }
+    }
+
+    /// `POST /_action/<nom>` : formulaire d'une page.
+    async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, exec_us: &mut u64) -> Resp {
+        let program = &live.program;
+        let action = &program.actions[idx];
+        let headers = req.headers().clone();
+        if !header_str(&headers, header::CONTENT_TYPE).starts_with("application/x-www-form-urlencoded") {
+            return error_page(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+        // Une requête d'une autre origine est refusée avant même le jeton.
+        let origin = header_str(&headers, header::ORIGIN);
+        if !origin.is_empty() {
+            let host = header_str(&headers, header::HOST);
+            let same = origin.split_once("://").is_some_and(|(_, h)| h == host);
+            if !same {
+                return error_page(StatusCode::FORBIDDEN);
+            }
+        }
+        let body = match Self::body(req).await {
+            Ok(b) => b,
+            Err(s) => return error_page(s),
+        };
+        let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
+            return error_page(StatusCode::BAD_REQUEST);
+        };
+        let now = now_micros();
+        let client = {
+            let Ok(r) = self.store.read() else {
+                return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            match self.client(&r, &headers, now) {
+                Ok(c) => c,
+                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            }
+        };
+        // Jeton CSRF, comparé en temps constant.
+        let Some(binding) = client.binding else {
+            return error_page(StatusCode::FORBIDDEN);
+        };
+        let given = last(&pairs, "_csrf").unwrap_or("");
+        if !auth::ct_eq(self.csrf(binding).as_bytes(), given.as_bytes()) {
+            return error_page(StatusCode::FORBIDDEN);
+        }
+        let back = last(&pairs, "_back").filter(|p| safe_local(p)).unwrap_or("/");
+        let then = last(&pairs, "_then").filter(|p| safe_local(p)).unwrap_or(back);
+
+        let fail = |code: &str| {
+            let mut resp = redirect(back);
+            let mut payload = String::from("e=");
+            pct_encode(code, &mut payload);
+            self.flash(&mut resp, binding, &payload, client.secure);
+            resp
+        };
+        // Paramètres. Un champ inconnu est une requête forgée.
+        let known = |k: &str| matches!(k, "_csrf" | "_back" | "_then") || action.params.iter().any(|p| p.name == k);
+        if pairs.iter().any(|(k, _)| !known(k)) {
+            return fail("invalid_param");
+        }
+        let mut params = Vec::with_capacity(action.params.len());
+        for def in &action.params {
+            match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
+                Ok(v) => params.push(v),
+                Err(_) => return fail("invalid_param"),
+            }
+        }
+        let started = Instant::now();
+        let outcome = self
+            .run(live, idx, params, client.user, client.session.map(String::from))
+            .await;
+        *exec_us = started.elapsed().as_micros() as u64;
+        match outcome {
+            Ok(written) => {
+                let mut resp = redirect(then);
+                let mut payload = String::new();
+                let mut add = |name: &str, value: &str| {
+                    if !payload.is_empty() {
+                        payload.push('&');
+                    }
+                    payload.push_str("r.");
+                    pct_encode(name, &mut payload);
+                    payload.push('=');
+                    pct_encode(value, &mut payload);
+                };
+                for ((name, ty), v) in action.returns.iter().zip(&written.values) {
+                    let mut s = String::new();
+                    write_text(v, *ty, &live.enums, &mut s);
+                    add(name, &s);
+                }
+                if let Some(t) = &written.token {
+                    add("token", t);
+                }
+                // Le message est lié au cookie que le navigateur portera à la page suivante.
+                let next_binding = written.session.as_deref().unwrap_or(binding);
+                if let Some(s) = &written.session {
+                    set_cookie(
+                        &mut resp,
+                        SESSION_COOKIE,
+                        s,
+                        auth::SESSION_MICROS / 1_000_000,
+                        client.secure,
+                    );
+                }
+                if action.builtin == Some(Builtin::Logout) {
+                    set_cookie(&mut resp, SESSION_COOKIE, "", 0, client.secure);
+                } else if !payload.is_empty() {
+                    self.flash(&mut resp, next_binding, &payload, client.secure);
+                }
+                resp
+            }
+            Err(ExecError::Failed(code)) => fail(&code),
+            Err(ExecError::Unauthenticated) => self.login_redirect(live),
+            Err(e) => error_page(exec_status(&e)),
+        }
+    }
+
+    /// Routes `/api/` : jeton en `Authorization: Bearer`, cookies ignorés.
+    async fn api(&self, live: &Live, idx: usize, segs: &[String], req: Request<Incoming>, exec_us: &mut u64) -> Resp {
+        let program = &live.program;
+        let api = &program.apis[idx];
+        let bad = |code: &str| json_error(StatusCode::BAD_REQUEST, code);
+        let now = now_micros();
+        // Jeton : absent, l'appel est anonyme ; présent et faux, il est refusé.
+        let authz = header_str(req.headers(), header::AUTHORIZATION).to_string();
+        let user = if authz.is_empty() {
+            None
+        } else {
+            let token = authz.strip_prefix("Bearer ").unwrap_or("");
+            let found = self
+                .store
+                .read()
+                .map_err(ExecError::from)
+                .and_then(|r| auth::token_user(&r, token));
+            match found {
+                Ok(Some(u)) => Some(u),
+                Ok(None) => return json_error(StatusCode::UNAUTHORIZED, "unauthenticated"),
+                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+            }
+        };
+        let defs: &[ParamDef] = if api.is_view {
+            &program.views[api.target].params
+        } else {
+            &program.actions[api.target].params
+        };
+        let path_params = &live.api_path_params[idx];
+        let mut params: Vec<Option<Value>> = vec![None; defs.len()];
+        for (si, pi) in path_params.iter().enumerate() {
+            let Some(raw) = pct_decode(&segs[si], false) else {
+                return bad("invalid_param");
+            };
+            match param_from_text(&defs[*pi], Some(&raw), &live.enums, false) {
+                Ok(v) => params[*pi] = Some(v),
+                Err(_) => return bad("invalid_param"),
+            }
+        }
+        let started = Instant::now();
+        if api.is_view {
+            let view = &program.views[api.target];
+            let Some(pairs) = parse_pairs(req.uri().query().unwrap_or("")) else {
+                return bad("invalid_param");
+            };
+            let mut cursor = None;
+            for (k, v) in &pairs {
+                if k == "cursor" && view.paged() {
+                    cursor = Some(v.as_str()).filter(|c| !c.is_empty());
+                    continue;
+                }
+                match defs.iter().position(|d| d.name == *k) {
+                    Some(pi) if !path_params.contains(&pi) => {
+                        match param_from_text(&defs[pi], Some(v), &live.enums, false) {
+                            Ok(val) => params[pi] = Some(val),
+                            Err(_) => return bad("invalid_param"),
+                        }
+                    }
+                    _ => return bad("invalid_param"),
+                }
+            }
+            let mut args = Vec::with_capacity(defs.len());
+            for (def, p) in defs.iter().zip(params) {
+                match p
+                    .map(Ok)
+                    .unwrap_or_else(|| param_from_text(def, None, &live.enums, false))
+                {
+                    Ok(v) => args.push(v),
+                    Err(_) => return bad("invalid_param"),
+                }
+            }
+            let res = self
+                .store
+                .read()
+                .map_err(ExecError::from)
+                .and_then(|r| run_view(&program.schema, &r, view, &args, user, cursor, now));
+            *exec_us = started.elapsed().as_micros() as u64;
+            match res {
+                Ok(res) => {
+                    let mut out = String::with_capacity(4096);
+                    if view.returns_one {
+                        json_object(&res.rows[0], &view.out, &live.enums, &mut out);
+                    } else {
+                        out.push_str("{\"rows\":");
+                        json_rows(&res.rows, &view.out, &live.enums, &mut out);
+                        out.push_str(",\"next_cursor\":");
+                        match &res.next_cursor {
+                            Some(c) => out.push_str(&json_str(c)),
+                            None => out.push_str("null"),
+                        }
+                        out.push('}');
+                    }
+                    json(StatusCode::OK, out)
+                }
+                Err(e) => json_error(exec_status(&e), exec_code(&e)),
+            }
+        } else {
+            let action = &program.actions[api.target];
+            if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
+                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "invalid_param");
+            }
+            let body = match Self::body(req).await {
+                Ok(b) => b,
+                Err(s) => return json_error(s, "invalid_param"),
+            };
+            let Some(Json::Obj(items)) = json::parse(&body) else {
+                return bad("invalid_param");
+            };
+            for (k, v) in &items {
+                match defs.iter().position(|d| d.name == *k) {
+                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
+                        match param_from_json(&defs[pi], Some(v), &live.enums) {
+                            Ok(val) => params[pi] = Some(val),
+                            Err(_) => return bad("invalid_param"),
+                        }
+                    }
+                    _ => return bad("invalid_param"),
+                }
+            }
+            let mut args = Vec::with_capacity(defs.len());
+            for (def, p) in defs.iter().zip(params) {
+                match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
+                    Ok(v) => args.push(v),
+                    Err(_) => return bad("invalid_param"),
+                }
+            }
+            let res = self
+                .writer
+                .send(
+                    program.clone(),
+                    Write::Action {
+                        action: api.target,
+                        params: args,
+                        user,
+                    },
+                )
+                .await;
+            *exec_us = started.elapsed().as_micros() as u64;
+            match res {
+                Ok(written) => {
+                    let fields: Vec<Field> = action
+                        .returns
+                        .iter()
+                        .map(|(n, t)| Field {
+                            name: n.clone(),
+                            ty: Ty::Scalar(*t),
+                        })
+                        .collect();
+                    let mut out = String::new();
+                    json_object(&written.values, &fields, &live.enums, &mut out);
+                    json(StatusCode::from_u16(api.status).unwrap_or(StatusCode::OK), out)
+                }
+                Err(e) => json_error(exec_status(&e), exec_code(&e)),
+            }
+        }
+    }
+}
