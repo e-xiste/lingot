@@ -22,3 +22,20 @@ view home() as
 - Une vue groupée se termine par `limit` (pas `page`).
 - Les conditions sur la table du `left join` vont dans `filter (...)` ou dans le `on`, pas dans le `where` (elles élimineraient les groupes vides).
 - Pas de `having` : filtre dans le gabarit, `{{#if b.note_count}}`.
+
+## Total par ligne dans une page de détail
+
+Une vue `returns one` ne mélange pas colonnes simples et agrégat, et une vue `page` ne groupe pas. Sépare : une vue pour la ligne, une vue pour le total (un agrégat sans `group by` rend toujours une ligne).
+
+```sql
+view notebook_size(notebook_id id) returns one as
+  select count(n.id) as note_count, coalesce(sum(n.size), 0) as total_size
+  from notes n where n.notebook_id = :notebook_id;
+```
+
+```sql
+page "/notebooks/{notebook_id}" (notebook_id id)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load size = notebook_size(notebook_id => :notebook_id)
+  render "notebook.html";
+```

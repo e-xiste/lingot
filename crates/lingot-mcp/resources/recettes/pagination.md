@@ -25,4 +25,4 @@ La page déclare `cursor text = null` et le passe au `load`. Le lien « page sui
 {{/if}}
 ```
 
-Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Un curseur ne vaut que pour la même vue et les mêmes filtres (sinon 400).
+Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Un curseur illisible rend 400 `invalid_cursor`. Un curseur est une position dans le tri : réutilise-le avec les mêmes filtres, sinon la page rendue n'a pas de sens (pas d'erreur).

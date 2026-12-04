@@ -125,3 +125,21 @@ Deux défauts hauts corrigés (erreurs en cascade qui masquaient la cause, `ling
 Vérifications après corrections : 90 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation rejouée sur base vide : 95 sur 95.
 
 Questions ouvertes : rediriger vers la ligne créée ; styles et fichiers statiques ; capacité ou quota dans une action ; une épreuve par un agent qui n'a jamais vu Lingot, sur un cahier des charges éloigné de l'exemple.
+
+## Épreuve par un agent neuf (5 décembre 2026)
+
+Un agent qui n'avait jamais vu Lingot, avec le seul serveur MCP, a écrit « Réserve », une gestion de stock choisie loin de l'exemple : produits, fournisseurs, mouvements signés dont la somme fait le stock, commandes à statuts avec lignes imbriquées, tableau de bord, catalogue public, API par jeton. 5 tables, 15 vues, 10 actions, 10 pages, 5 routes d'API.
+
+- **`lingot check` sans erreur au 5ᵉ appel**, aucune retouche ensuite. Environ quatre minutes et demie en tout (lecture 1 min, écriture 1 min, corrections 45 s, essais HTTP 2 min), d'après l'horloge relevée par l'agent.
+- Appels : 1) E0101, E0404, E0405 ; 2) E0214 ×2 ; 3) E0404 ×2 ; 4) E0214 ×7 ; 5) ok. Une faute d'inattention (`order` comme nom de `load`, mot réservé listé). Toutes les autres viennent d'une seule question sans réponse dans la documentation : projeter un total par ligne.
+- Servie puis vérifiée par HTTP par l'agent : comptes, stock (36 puis 40 après un mouvement par l'API), pagination filtrée (20 puis 5), transitions de commande permises et refusées, suppression refusée, cloisonnement entre deux utilisateurs (404 en lecture, 403 en écriture, API comprise), catalogue sans cookie, API (401, 201, 404, 415, 405). Aucune erreur 500.
+- Une exigence en variante : liste paginée des produits avec leur stock. Une vue groupée ne se pagine pas et le langage n'a pas d'arithmétique pour tenir un stock à jour. Limite du v0, pas de la documentation.
+- Un écart entre documentation et exécution : la recette pagination promettait 400 pour un curseur réutilisé avec d'autres filtres ; le serveur rend 200. La recette est corrigée (un curseur est une position, pas une preuve).
+
+Corrigé à la suite :
+
+- `array(select ...)` avec agrégat : le refus est dit dès la première erreur, avec la marche à suivre, au lieu d'arriver après deux autres messages.
+- Colonnes ni groupées ni agrégées : une erreur par requête au lieu d'une par colonne.
+- Spécification MCP : total par ligne, agrégat sans `group by`, « aujourd'hui par défaut », fuseau UTC, tri d'une énumération, expressions d'un `check`, case à cocher, `<meta>` littéral permis (la phrase le disait interdit, l'exemple l'utilisait). Recette agrégats : section « total par ligne ». Fiche E0404 complétée. Spécification : 13 600 octets, environ 4 000 tokens estimés.
+
+Questions ouvertes relevées : total par ligne dans une vue paginée ; `today()` en UTC pour une application locale ; 403 plutôt que 404 quand une règle par prédicat porte sur une ligne absente.

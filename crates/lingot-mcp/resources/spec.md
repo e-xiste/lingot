@@ -129,7 +129,7 @@ HTML avec quatre constructions : `{{chemin}}` (toujours échappé), `{{#if cond}
 - Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée), `request.result.<nom>` (résultat de la dernière action réussie, lu une fois).
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==`, `!=`, `and`, `or`, `not`, littéraux. Pas de `{{else if}}`.
-- Interdits : `<script>`, attributs `on*`, interpolation dans `<style>`, `style=`, un commentaire, `<meta>`. Aucun JavaScript.
+- Interdits : `<script>` et les attributs `on*` ; toute interpolation `{{...}}` dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>` (ces balises restent permises en littéral : `<meta charset="utf-8">`). Aucun JavaScript.
 - Un attribut d'URL (`href`, `src`...) commence par un littéral `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières, jamais l'intérieur d'une balise.
 
 ```html
@@ -155,7 +155,14 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 - Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
 - Les alias de table sont locaux à chaque requête et sous-requête : le même alias se réutilise ailleurs.
 - L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
-- Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression.
+- Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
+- `today()` et `now()` sont en UTC.
+- Agrégat sans `group by` : une seule ligne, toujours présente ; admis avec `returns one` (`select coalesce(sum(m.qty), 0) as stock from moves m where m.item_id = :item_id`).
+- Total par ligne : ni dans une vue `page`, ni dans `array(...)`, ni à côté de colonnes simples dans un `returns one`. Écris une vue groupée à `limit`, ou une seconde vue `returns one` qui ne porte que l'agrégat, chargée par un second `load`. Voir `lingot://recettes/agregats`.
+- Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
+- `check` et `values` acceptent les mêmes expressions qu'un `where` : `and`, `or`, `not`, comparaisons, `exists`, fonctions.
+- Case à cocher : `<input type="checkbox" name="x">` envoie `on`, lu comme `true` ; absente, `false`.
+- JSON d'une vue à `limit` : `{"rows": [...], "next_cursor": null}`.
 - Un paramètre de vue, d'action, de page ou de chemin peut être une énumération ; une valeur hors liste rend 400. Un paramètre peut porter le nom de son type (`category category`).
 - Dans un `load`, les arguments optionnels s'omettent, `cursor` compris.
 - Un `update` ou un `delete` qui ne touche aucune ligne réussit en silence. Pour signaler l'absence : `check exists (select 1 from t x where x.id = :id and x.owner = session.user_id) else 'not_found';` avant l'écriture.

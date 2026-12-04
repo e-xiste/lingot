@@ -241,7 +241,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-La sous-requête est liée à la ligne par une égalité, porte un `limit` ≤ 100, et n'existe que dans la projection d'une vue.
+La sous-requête est liée à la ligne par une égalité, porte un `limit` ≤ 100, et n'existe que dans la projection d'une vue, avec un `order by`. Elle ne projette que des colonnes simples : pas de `count` ni de `sum` (pour un total par ligne, une vue groupée à `limit` ou une seconde vue `returns one`).
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;

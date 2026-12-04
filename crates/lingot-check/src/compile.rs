@@ -1508,10 +1508,14 @@ impl<'a> Compiler<'a> {
                 );
                 ok = false;
             }
+            // Une seule erreur pour la requête, sur la première colonne fautive.
+            let mut reported = false;
             for (p, item) in project.iter_mut().zip(&sel.items) {
                 match regroup(p, &group_by) {
                     Some(e) => *p = e,
+                    None if reported => {}
                     None => {
+                        reported = true;
                         self.err(
                             "E0214",
                             item.expr.span,
@@ -1581,6 +1585,22 @@ impl<'a> Compiler<'a> {
         sub: &Select,
         outer: &[usize],
     ) -> Option<Planned> {
+        // Dit d'abord, avant toute autre règle : un agrégat n'a pas sa place ici.
+        let aggregates = !sub.group_by.is_empty()
+            || sub.items.iter().any(|i| {
+                matches!(&i.expr.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"))
+                    || matches!(&i.expr.kind, ExprKind::Call { name, args, .. } if name == "coalesce"
+                        && args.iter().any(|a| matches!(&a.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"))))
+            });
+        if aggregates {
+            self.err(
+                "E0404",
+                sub.span,
+                "`array(select ...)` cannot aggregate",
+                "for a total per row, write a grouped view (`left join ... group by ... limit n`), or a second `returns one` view holding only the aggregate and load both",
+            );
+            return None;
+        }
         let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[])?;
         let fix =
             "write `array(select x.a, x.b from t x where x.parent_id = p.id order by x.a, x.id limit 20) as items`";
