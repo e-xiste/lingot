@@ -1,0 +1,76 @@
+<h1 data-testid="list-name">{{list.name}}</h1>
+
+{{#if list.role == 'owner'}}
+<form lingot-action="rename_list" lingot-then="/lists/{{list.id}}">
+  <input type="hidden" name="list_id" value="{{list.id}}">
+  <input name="name" value="{{list.name}}" data-testid="rename-list-name">
+  <button data-testid="rename-list-submit">Renommer</button>
+</form>
+<form lingot-action="delete_list" lingot-then="/">
+  <input type="hidden" name="list_id" value="{{list.id}}">
+  <button data-testid="delete-list">Supprimer la liste</button>
+</form>
+<a href="/lists/{{list.id}}/share" data-testid="share-link">Partager</a>
+{{/if}}
+
+<nav>
+  <a href="/lists/{{list.id}}" data-testid="filter-all">Toutes</a>
+  <a href="/lists/{{list.id}}?done=false" data-testid="filter-open">Ouvertes</a>
+  <a href="/lists/{{list.id}}?done=true" data-testid="filter-done">Terminées</a>
+  {{#each tags.rows as tag}}
+  <a href="/lists/{{list.id}}?tag_id={{tag.id}}" data-testid="tag-filter" data-tag-id="{{tag.id}}">{{tag.name}}</a>
+  {{/each}}
+</nav>
+
+<ul>
+  {{#each tasks.rows as task}}
+  <li data-testid="task-row" data-task-id="{{task.id}}" data-done="{{task.done}}">
+    <a href="/tasks/{{task.id}}" data-testid="task-edit-link"><span data-testid="task-title">{{task.title}}</span></a>
+    <span data-testid="task-due">{{task.due}}</span>
+    <span data-testid="task-priority">{{task.priority}}</span>
+    {{#each task.tags as tag}}
+    <span data-testid="task-tag">{{tag.name}}</span>
+    {{/each}}
+    {{#if list.role != 'read'}}
+    {{#if task.done}}
+    <form lingot-action="set_task_done" lingot-then="/lists/{{list.id}}">
+      <input type="hidden" name="task_id" value="{{task.id}}">
+      <input type="hidden" name="done" value="false">
+      <button data-testid="task-toggle">Rouvrir</button>
+    </form>
+    {{else}}
+    <form lingot-action="set_task_done" lingot-then="/lists/{{list.id}}">
+      <input type="hidden" name="task_id" value="{{task.id}}">
+      <input type="hidden" name="done" value="true">
+      <button data-testid="task-toggle">Terminer</button>
+    </form>
+    {{/if}}
+    <form lingot-action="delete_task" lingot-then="/lists/{{list.id}}">
+      <input type="hidden" name="task_id" value="{{task.id}}">
+      <button data-testid="task-delete">Supprimer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li data-testid="tasks-empty">Aucune tâche.</li>
+  {{/each}}
+</ul>
+
+{{#if tasks.next_cursor}}
+<a href="/lists/{{list.id}}?done={{params.done}}&amp;tag_id={{params.tag_id}}&amp;cursor={{tasks.next_cursor}}" data-testid="next-page">Page suivante</a>
+{{/if}}
+
+{{#if list.role != 'read'}}
+<h2>Nouvelle tâche</h2>
+<form lingot-action="create_task" lingot-then="/lists/{{list.id}}">
+  <input type="hidden" name="list_id" value="{{list.id}}">
+  <input name="title" data-testid="new-task-title">
+  <input type="date" name="due" data-testid="new-task-due">
+  <select name="priority" data-testid="new-task-priority">
+    <option value="low">Basse</option>
+    <option value="normal" selected>Normale</option>
+    <option value="high">Haute</option>
+  </select>
+  <button data-testid="new-task-submit">Ajouter</button>
+</form>
+{{/if}}

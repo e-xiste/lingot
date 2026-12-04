@@ -1,0 +1,40 @@
+<p><a href="/lists/{{task.list_id}}" data-testid="task-list-link">{{task.list_name}}</a></p>
+<h1 data-testid="task-title">{{task.title}}</h1>
+
+{{#if task.role != 'read'}}
+<form lingot-action="update_task" lingot-then="/lists/{{task.list_id}}">
+  <input type="hidden" name="task_id" value="{{task.id}}">
+  <input name="title" value="{{task.title}}" data-testid="edit-title">
+  <input type="date" name="due" value="{{task.due}}" data-testid="edit-due">
+  <select name="priority" data-testid="edit-priority">
+    {{#if task.priority == 'low'}}<option value="low" selected>Basse</option>{{else}}<option value="low">Basse</option>{{/if}}
+    {{#if task.priority == 'normal'}}<option value="normal" selected>Normale</option>{{else}}<option value="normal">Normale</option>{{/if}}
+    {{#if task.priority == 'high'}}<option value="high" selected>Haute</option>{{else}}<option value="high">Haute</option>{{/if}}
+  </select>
+  <button data-testid="edit-submit">Enregistrer</button>
+</form>
+{{/if}}
+
+<h2>Étiquettes</h2>
+<ul>
+  {{#each task.tags as tag}}
+  <li data-testid="task-tag" data-tag-id="{{tag.id}}">
+    <span data-testid="task-tag-name">{{tag.name}}</span>
+    {{#if task.role != 'read'}}
+    <form lingot-action="remove_tag" lingot-then="/tasks/{{task.id}}">
+      <input type="hidden" name="task_id" value="{{task.id}}">
+      <input type="hidden" name="tag_id" value="{{tag.id}}">
+      <button data-testid="remove-tag">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{/each}}
+</ul>
+
+{{#if task.role != 'read'}}
+<form lingot-action="add_tag" lingot-then="/tasks/{{task.id}}">
+  <input type="hidden" name="task_id" value="{{task.id}}">
+  <input name="name" data-testid="add-tag-name">
+  <button data-testid="add-tag-submit">Ajouter l'étiquette</button>
+</form>
+{{/if}}

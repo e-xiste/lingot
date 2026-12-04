@@ -1,0 +1,309 @@
+# Langage Lingot v0
+
+Cette spécification est le contrat du compilateur. Tout ce qui n'y figure pas est refusé avec une erreur. L'application `reference/todo/` l'illustre en entier.
+
+## 1. Projet
+
+```
+app/
+  lingot.toml          configuration
+  *.lingot             déclarations (ordre et découpage libres)
+  templates/*.html     gabarits de pages
+```
+
+Tous les fichiers `.lingot` sont lus comme une seule source. Le découpage conseillé est `schema.lingot`, `policies.lingot`, `views.lingot`, `actions.lingot`, `pages.lingot`.
+
+`lingot.toml` :
+
+```toml
+name = "todo"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"     # où renvoyer un visiteur anonyme
+password_min_length = 8
+
+[data]
+path = "data/todo.redb"
+```
+
+## 2. Lexique
+
+- Mots-clés insensibles à la casse ; la forme canonique est en minuscules.
+- Identifiants : `[a-z_][a-z0-9_]*`. Le préfixe `auth_` est réservé.
+- Commentaires : `--` jusqu'à la fin de ligne.
+- Chaînes : apostrophes simples, `''` pour une apostrophe.
+- Paramètres : `:nom`.
+- Session : `session.user_id` (type `id`, `null` pour un visiteur anonyme).
+- Chaque déclaration se termine par `;`.
+
+## 3. Types
+
+| Type | Valeurs | Forme texte (URL, formulaire, JSON) |
+|---|---|---|
+| `id` | entier non signé 64 bits | décimal |
+| `int` | entier signé 64 bits | décimal |
+| `bool` | vrai, faux | `true`, `false` |
+| `text` | UTF-8 | tel quel |
+| `date` | jour civil | `AAAA-MM-JJ` |
+| `timestamp` | instant UTC | RFC 3339 |
+| énumération | une des valeurs déclarées | la valeur |
+
+Il n'y a pas de nombres flottants. Toute valeur peut être `null` sauf contrainte `not null`.
+
+## 4. Déclarations
+
+Il existe huit déclarations : `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose`.
+
+### 4.1 `enum`
+
+```sql
+enum priority ('low', 'normal', 'high');
+```
+
+L'ordre des valeurs est celui de la déclaration.
+
+### 4.2 `table`
+
+```sql
+table tasks (
+  id         id primary key,
+  list_id    id not null references lists(id) on delete cascade,
+  title      text not null,
+  done       bool not null default false,
+  due        date,
+  priority   priority not null default 'normal',
+  created_at timestamp not null default now(),
+  unique (list_id, title)
+);
+```
+
+Règles :
+
+- La première colonne est toujours `id id primary key`. Sa valeur est attribuée par Lingot.
+- `references t(id)` exige `on delete cascade` ou `on delete restrict`.
+- `default` accepte un littéral, `now()`, `today()` ou `session.user_id`.
+- `unique (a, b, ...)` est la seule contrainte de table.
+- Les index ne se déclarent pas : le compilateur les déduit des vues, des actions et des contraintes.
+
+Table intégrée, en lecture seule : `auth_user (id id, email text, created_at timestamp)`. Les adresses y sont en minuscules et uniques. Le hachage du mot de passe n'est pas accessible.
+
+### 4.3 `predicate`
+
+Une expression booléenne nommée, réutilisable dans les règles, les vues et les actions.
+
+```sql
+predicate can_read_list(list_id id) as
+  exists (select 1 from members m
+          where m.list_id = :list_id and m.user_id = session.user_id);
+```
+
+Appel : `can_read_list(:list_id)` ou `can_read_list(t.list_id)`. Les prédicats ne sont pas récursifs.
+
+### 4.4 `view`
+
+```sql
+view list_tasks(list_id id, done bool = null, tag_id id = null) as
+  select t.id, t.title, t.done, t.due, t.priority
+  from tasks t
+  where t.list_id = :list_id
+    and (:done is null or t.done = :done)
+  order by t.due nulls last, t.id
+  page 50;
+```
+
+Forme : `view nom(param type [= défaut], ...) [returns one] as <select> [page n];`
+
+- Un paramètre sans défaut est obligatoire.
+- `returns one` : la vue rend un objet. Zéro ligne donne « introuvable » (404).
+- `page n` : pagination par curseur. La vue reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor` (`null` à la fin). Le `order by` doit se terminer par une colonne unique.
+- Toute vue sans `returns one` porte soit `page n`, soit `limit n` avec n ≤ 1000.
+
+Sous-ensemble de `select` accepté :
+
+| Élément | Formes acceptées |
+|---|---|
+| Projection | colonnes, expressions avec `as alias` obligatoire, `array(select ...) as nom` |
+| `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
+| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
+| Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
+| Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif |
+| `group by` | colonnes |
+| `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
+| Fonctions | `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
+
+`array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100.
+
+Règles de performance, vérifiées à la compilation :
+
+- Chaque accès à une table est borné par au moins une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure. Un parcours complet de table est une erreur.
+- Une inégalité est admise sur la colonne qui suit les égalités.
+- Le tri d'une vue paginée est servi par un index. Un tri en mémoire n'est admis que pour une vue à `limit`.
+
+### 4.5 `action`
+
+```sql
+action create_task(list_id id, title text, due date = null,
+                   priority priority = 'normal') as
+begin
+  check length(:title) between 1 and 200 else 'title_length';
+  let task_id = insert into tasks (list_id, title, due, priority)
+                values (:list_id, :title, :due, :priority) returning id;
+  return :task_id as id;
+end;
+```
+
+Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions admises, dans l'ordre d'écriture :
+
+| Instruction | Forme |
+|---|---|
+| `check` | `check <expression booléenne> else '<code>';` Échec : l'action s'arrête avec ce code |
+| `insert` | `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif |
+| `let` | `let nom = insert ... returning col;` La valeur se lit ensuite par `:nom` |
+| `update` | `update t set col = expr, ... where <condition>;` Le `where` est obligatoire |
+| `delete` | `delete from t where <condition>;` Le `where` est obligatoire |
+| `return` | `return <expr> as nom, ...;` Dernière instruction, facultative |
+
+Les règles de performance des vues s'appliquent aux `where` et aux `select` des actions.
+
+Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`.
+
+Actions intégrées :
+
+| Action | Paramètres | Résultat | Codes d'erreur |
+|---|---|---|---|
+| `auth_signup` | `email text, password text` | ouvre la session | `email_invalid`, `email_taken`, `password_too_short` |
+| `auth_login` | `email text, password text` | ouvre la session | `invalid_credentials` |
+| `auth_logout` | aucun | ferme la session | aucun |
+| `auth_create_token` | `label text` | `token` (montré une seule fois) | aucun |
+
+### 4.6 `policy`
+
+```sql
+policy list_tasks: can_read_list(:list_id);
+policy my_lists: authenticated;
+```
+
+Forme : `policy <vue ou action>: public | authenticated | <expression booléenne>;`
+
+- L'expression lit les paramètres, `session.user_id`, les prédicats et `exists (...)`.
+- Une expression implique `authenticated`.
+- La règle est évaluée avant l'exécution, dans la même transaction pour une action.
+- **Toute vue et toute action a exactement une règle.** Son absence est une erreur de compilation.
+
+### 4.7 `page`
+
+```sql
+page "/lists/{list_id}" (list_id id, done bool = null, tag_id id = null, cursor text = null)
+  load list  = list_detail(list_id => :list_id)
+  load tasks = list_tasks(list_id => :list_id, done => :done, tag_id => :tag_id, cursor => :cursor)
+  render "list.html" layout "base.html";
+```
+
+- Les segments `{nom}` du chemin sont des paramètres déclarés ; les autres viennent de la chaîne de requête. Une valeur vide vaut `null`. Une valeur mal formée donne 400.
+- `load nom = vue(param => expr, ...)` : les arguments sont toujours nommés.
+- `layout` est facultatif. Le gabarit de mise en page place le contenu avec `{{> content}}`.
+- L'accès à la page découle des vues chargées : visiteur anonyme renvoyé vers `login_page`, règle refusée donnant 403, vue `returns one` vide donnant 404.
+- Une page sans `load` est publique. Pour la réserver aux utilisateurs connectés, écrire `authenticated` avant `render` :
+
+```sql
+page "/settings" ()
+  authenticated
+  render "settings.html" layout "base.html";
+```
+
+Forme complète : `page "<chemin>" (<params>) [authenticated] [load ...]* render "<gabarit>" [layout "<gabarit>"];`
+
+### 4.8 `expose`
+
+```sql
+expose view list_tasks as get "/api/lists/{list_id}/tasks";
+expose action create_task as post "/api/lists/{list_id}/tasks" status 201;
+```
+
+- Le chemin commence par `/api/`.
+- Paramètres : segments du chemin, puis chaîne de requête (`get`) ou corps JSON (`post`).
+- Authentification : `Authorization: Bearer <jeton>`. Les cookies sont ignorés sur `/api/`.
+- Réponses : vue paginée ou à `limit` `{"rows": [...], "next_cursor": ...}` ; vue `returns one` un objet ; action l'objet de `return`, ou `{}`.
+- Erreurs : `{"error": {"code": "..."}}` avec 400 (paramètre ou `check`), 401 (jeton absent ou invalide), 403 (règle refusée), 404 (introuvable).
+
+## 5. Gabarits
+
+Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
+
+| Construction | Effet |
+|---|---|
+| `{{ chemin }}` | Sortie échappée selon le contexte (texte, attribut, URL) |
+| `{{#each liste as nom}} ... {{else}} ... {{/each}}` | Boucle ; `else` si la liste est vide |
+| `{{#if expr}} ... {{else}} ... {{/if}}` | Condition |
+| `{{> nom}}` | Inclusion de `templates/_nom.html`, dans la portée courante |
+
+Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée) et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
+
+Expressions de `#if` : un chemin (faux si `null`, `false`, chaîne vide ou liste vide), `==`, `!=`, `and`, `or`, `not`, et les littéraux.
+
+Il n'existe aucune sortie non échappée.
+
+Règles de sécurité, vérifiées à la compilation :
+
+- Aucune interpolation dans `<script>`, dans `<style>` ni dans un attribut `on*`.
+- La valeur d'un attribut d'URL (`href`, `src`, `action`) commence par un littéral `/`, `?` ou `#`.
+
+### Formulaires
+
+```html
+<form lingot-action="create_task" lingot-then="/lists/{{list.id}}">
+  <input type="hidden" name="list_id" value="{{list.id}}">
+  <input name="title">
+  <button>Ajouter</button>
+</form>
+```
+
+- Le compilateur vérifie que chaque champ `name` est un paramètre de l'action et que chaque paramètre obligatoire a un champ.
+- Il ajoute la méthode, la cible et le jeton CSRF.
+- Une case à cocher absente vaut `false`. Un champ vide vaut `null` pour un paramètre à défaut `null`.
+- Succès : redirection 303 vers `lingot-then` (par défaut, la page courante).
+- Échec : redirection 303 vers la page d'origine ; `request.error` porte le code.
+
+## 6. Commandes
+
+| Commande | Effet |
+|---|---|
+| `lingot check <app> [--json]` | Vérifie toute la source |
+| `lingot explain <app> <vue> [--json]` | Plan, index utilisés, lignes lues au pire |
+| `lingot access <app> [--json]` | Pour chaque vue et action : sa règle et les tables qu'elle lit ou écrit |
+| `lingot dev <app>` | Sert l'application et recharge à chaque changement |
+| `lingot serve <app>` | Sert l'application en mode production |
+| `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table |
+
+## 7. Erreurs
+
+Chaque erreur a cette forme en JSON :
+
+```json
+{
+  "code": "E0301",
+  "file": "views.lingot",
+  "line": 12,
+  "column": 6,
+  "message": "view `list_tasks` has no policy",
+  "fix": "add `policy list_tasks: <rule>;` (use `authenticated` or a predicate)"
+}
+```
+
+| Plage | Famille | Exemples |
+|---|---|---|
+| E01xx | Syntaxe | E0101 jeton inattendu ; E0102 `create table` écrit au lieu de `table` ; E0110 construction SQL hors du sous-ensemble |
+| E02xx | Noms et types | table, colonne, paramètre ou prédicat inconnu ; types incompatibles ; alias manquant |
+| E03xx | Accès | E0301 vue ou action sans règle ; E0302 règle en double |
+| E04xx | Performance | E0401 parcours complet ; E0402 vue sans `page` ni `limit` ; E0403 tri paginé non servi par un index |
+| E05xx | Pages | E0501 interpolation interdite ; E0502 URL non littérale ; E0503 champ inconnu ; E0504 paramètre obligatoire sans champ ; chemin de gabarit inconnu |
+| E06xx | Exposition | chemin hors de `/api/` ; routes en conflit |
+
+Le champ `fix` est obligatoire. Pour E0110, il nomme la construction admise la plus proche.
+
+## 8. Hors v0
+
+Ces éléments sont refusés par E0110 ou n'existent pas : `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists` et `array`, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

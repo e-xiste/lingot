@@ -1,0 +1,13 @@
+<h1>Aujourd'hui</h1>
+<ul>
+  {{#each tasks.rows as task}}
+  <li data-testid="task-row" data-task-id="{{task.id}}">
+    <a href="/tasks/{{task.id}}" data-testid="task-edit-link"><span data-testid="task-title">{{task.title}}</span></a>
+    <span data-testid="task-due">{{task.due}}</span>
+    <span data-testid="task-priority">{{task.priority}}</span>
+    <a href="/lists/{{task.list_id}}" data-testid="task-list-name">{{task.list_name}}</a>
+  </li>
+  {{else}}
+  <li data-testid="tasks-empty">Rien à faire aujourd'hui.</li>
+  {{/each}}
+</ul>

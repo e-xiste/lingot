@@ -1,0 +1,12 @@
+<h1>Réglages</h1>
+
+<h2>Jeton d'API</h2>
+{{#if request.result.token}}
+<p>Copiez ce jeton maintenant, il ne sera plus affiché :</p>
+<code data-testid="token-value">{{request.result.token}}</code>
+{{/if}}
+
+<form lingot-action="auth_create_token" lingot-then="/settings">
+  <input name="label" value="api" data-testid="token-label">
+  <button data-testid="create-token">Créer un jeton</button>
+</form>

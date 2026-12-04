@@ -1,0 +1,11 @@
+name = "todo"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/todo.redb"

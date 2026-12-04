@@ -1,0 +1,44 @@
+-- Todo de référence : schéma.
+-- L'appartenance à une liste passe par `members`, propriétaire compris.
+-- Il n'y a donc qu'un seul chemin d'accès : members -> lists -> tasks.
+
+enum priority ('low', 'normal', 'high');
+enum member_role ('owner', 'write', 'read');
+
+table lists (
+  id         id primary key,
+  name       text not null,
+  created_at timestamp not null default now()
+);
+
+table members (
+  id       id primary key,
+  list_id  id not null references lists(id) on delete cascade,
+  user_id  id not null references auth_user(id) on delete cascade,
+  role     member_role not null,
+  unique (list_id, user_id)
+);
+
+table tasks (
+  id         id primary key,
+  list_id    id not null references lists(id) on delete cascade,
+  title      text not null,
+  done       bool not null default false,
+  due        date,
+  priority   priority not null default 'normal',
+  created_at timestamp not null default now()
+);
+
+table tags (
+  id       id primary key,
+  list_id  id not null references lists(id) on delete cascade,
+  name     text not null,
+  unique (list_id, name)
+);
+
+table task_tags (
+  id       id primary key,
+  task_id  id not null references tasks(id) on delete cascade,
+  tag_id   id not null references tags(id) on delete cascade,
+  unique (task_id, tag_id)
+);

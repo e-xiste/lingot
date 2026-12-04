@@ -1,0 +1,24 @@
+<h1>Mes listes</h1>
+<table>
+  <thead>
+    <tr><th>Liste</th><th>Ouvertes</th><th>En retard</th><th>Terminées</th></tr>
+  </thead>
+  <tbody>
+    {{#each lists.rows as list}}
+    <tr data-testid="dashboard-row" data-list-id="{{list.id}}">
+      <td><a href="/lists/{{list.id}}" data-testid="list-link">{{list.name}}</a></td>
+      <td data-testid="count-open">{{list.open_count}}</td>
+      <td data-testid="count-late">{{list.late_count}}</td>
+      <td data-testid="count-done">{{list.done_count}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" data-testid="dashboard-empty">Aucune liste.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+
+<h2>Nouvelle liste</h2>
+<form lingot-action="create_list" lingot-then="/">
+  <input name="name" data-testid="new-list-name">
+  <button data-testid="new-list-submit">Créer</button>
+</form>

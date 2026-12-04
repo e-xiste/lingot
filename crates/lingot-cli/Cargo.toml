@@ -1,0 +1,15 @@
+[package]
+name = "lingot-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "lingot"
+path = "src/main.rs"
+
+[dependencies]

@@ -1,0 +1,86 @@
+-- Todo de référence : actions. Chaque action est une transaction.
+
+action create_list(name text) as
+begin
+  check length(:name) between 1 and 100 else 'name_length';
+  let list_id = insert into lists (name) values (:name) returning id;
+  insert into members (list_id, user_id, role)
+    values (:list_id, session.user_id, 'owner');
+  return :list_id as id;
+end;
+
+action rename_list(list_id id, name text) as
+begin
+  check length(:name) between 1 and 100 else 'name_length';
+  update lists set name = :name where id = :list_id;
+end;
+
+action delete_list(list_id id) as
+begin
+  delete from lists where id = :list_id;
+end;
+
+action share_list(list_id id, email text, role member_role) as
+begin
+  check :role in ('read', 'write') else 'invalid_role';
+  check exists (select 1 from auth_user u where u.email = lower(:email))
+    else 'user_not_found';
+  check not exists (select 1 from members m
+                    join auth_user u on u.id = m.user_id
+                    where m.list_id = :list_id and u.email = lower(:email))
+    else 'already_member';
+  insert into members (list_id, user_id, role)
+    select :list_id, u.id, :role from auth_user u where u.email = lower(:email);
+end;
+
+action unshare_list(member_id id) as
+begin
+  delete from members where id = :member_id and role <> 'owner';
+end;
+
+action create_task(list_id id, title text, due date = null,
+                   priority priority = 'normal') as
+begin
+  check length(:title) between 1 and 200 else 'title_length';
+  let task_id = insert into tasks (list_id, title, due, priority)
+                values (:list_id, :title, :due, :priority) returning id;
+  return :task_id as id;
+end;
+
+action update_task(task_id id, title text, due date = null,
+                   priority priority = 'normal') as
+begin
+  check length(:title) between 1 and 200 else 'title_length';
+  update tasks set title = :title, due = :due, priority = :priority
+    where id = :task_id;
+end;
+
+action set_task_done(task_id id, done bool) as
+begin
+  update tasks set done = :done where id = :task_id;
+end;
+
+action delete_task(task_id id) as
+begin
+  delete from tasks where id = :task_id;
+end;
+
+-- Crée l'étiquette dans la liste de la tâche si elle manque, puis l'attache.
+action add_tag(task_id id, name text) as
+begin
+  check length(:name) between 1 and 50 else 'tag_length';
+  insert into tags (list_id, name)
+    select t.list_id, :name from tasks t where t.id = :task_id
+    on conflict do nothing;
+  insert into task_tags (task_id, tag_id)
+    select :task_id, g.id
+    from tasks t
+    join tags g on g.list_id = t.list_id
+    where t.id = :task_id and g.name = :name
+    on conflict do nothing;
+end;
+
+action remove_tag(task_id id, tag_id id) as
+begin
+  delete from task_tags where task_id = :task_id and tag_id = :tag_id;
+end;

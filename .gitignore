@@ -1,0 +1,9 @@
+/target
+data/
+node_modules/
+.lingot/
+/acceptance/tools/bin/
+/acceptance/report*.json
+/acceptance/test-results/
+/jeux/
+*.redb

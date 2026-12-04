@@ -1,0 +1,39 @@
+-- Todo de référence : pages et API.
+
+page "/signup" ()
+  render "signup.html" layout "base.html";
+
+page "/login" ()
+  render "login.html" layout "base.html";
+
+page "/" ()
+  load lists = dashboard()
+  render "dashboard.html" layout "base.html";
+
+page "/today" ()
+  load tasks = today()
+  render "today.html" layout "base.html";
+
+page "/lists/{list_id}" (list_id id, done bool = null, tag_id id = null, cursor text = null)
+  load list  = list_detail(list_id => :list_id)
+  load tasks = list_tasks(list_id => :list_id, done => :done, tag_id => :tag_id, cursor => :cursor)
+  load tags  = list_tags(list_id => :list_id)
+  render "list.html" layout "base.html";
+
+page "/lists/{list_id}/share" (list_id id)
+  load list    = list_detail(list_id => :list_id)
+  load members = list_members(list_id => :list_id)
+  render "share.html" layout "base.html";
+
+page "/tasks/{task_id}" (task_id id)
+  load task = task_detail(task_id => :task_id)
+  render "task.html" layout "base.html";
+
+page "/settings" ()
+  authenticated
+  render "settings.html" layout "base.html";
+
+-- API JSON, par jeton.
+expose view my_lists      as get  "/api/lists";
+expose view list_tasks    as get  "/api/lists/{list_id}/tasks";
+expose action create_task as post "/api/lists/{list_id}/tasks" status 201;

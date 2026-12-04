@@ -1,0 +1,29 @@
+<h1>Partage de <span data-testid="list-name">{{list.name}}</span></h1>
+
+<ul>
+  {{#each members.rows as member}}
+  <li data-testid="share-row" data-user-email="{{member.email}}">
+    <span data-testid="share-email-value">{{member.email}}</span>
+    <span data-testid="share-role">{{member.role}}</span>
+    {{#if member.role != 'owner'}}
+    <form lingot-action="unshare_list" lingot-then="/lists/{{list.id}}/share">
+      <input type="hidden" name="member_id" value="{{member.id}}">
+      <button data-testid="share-revoke">Retirer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{/each}}
+</ul>
+
+<h2>Inviter</h2>
+<form lingot-action="share_list" lingot-then="/lists/{{list.id}}/share">
+  <input type="hidden" name="list_id" value="{{list.id}}">
+  <input type="email" name="email" data-testid="share-email">
+  <select name="role" data-testid="share-role-select">
+    <option value="read">Lecture</option>
+    <option value="write">Écriture</option>
+  </select>
+  <button data-testid="share-submit">Partager</button>
+</form>
+
+<a href="/lists/{{list.id}}">Retour à la liste</a>
