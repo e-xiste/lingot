@@ -111,6 +111,8 @@ pub struct App {
     pub writer: Writer,
     secret: [u8; 32],
     limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
+    /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
+    block_reads: bool,
     /// Mode `dev`.
     pub dev: bool,
     /// Mode `dev` : erreurs du dernier rechargement refusé (la version
@@ -331,6 +333,7 @@ impl App {
             writer,
             secret,
             limiter: Mutex::new(HashMap::new()),
+            block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             dev,
             dev_error: RwLock::new(None),
             hash_slots: tokio::sync::Semaphore::new(cores),
@@ -463,7 +466,14 @@ impl App {
             }
             Found::Hit(Target::Page(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
-                self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
+                if self.block_reads {
+                    // Mesure : la lecture signale au runtime qu'elle bloque.
+                    tokio::task::block_in_place(|| {
+                        self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
+                    })
+                } else {
+                    self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
+                }
             }
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut exec_us).await,
             Found::Hit(Target::Api(i), segs) => {

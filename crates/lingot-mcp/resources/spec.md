@@ -23,7 +23,7 @@ path = "data/notes.redb"   # relatif au répertoire courant
 
 ## Lexique et types
 
-Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Utilisateur courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
+Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom (table, colonne, alias, paramètre, `load`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Utilisateur courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
 Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (RFC 3339), et les énumérations. Pas de flottants. Tout est `null` possible sauf `not null`.
 
@@ -72,13 +72,13 @@ view note_detail(note_id id) returns one as
 - `from` : une table avec alias, puis `join` / `left join` sur des égalités de colonnes.
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
-- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes.
-- `order by` : colonnes, `asc` / `desc`, `nulls first` / `nulls last`.
+- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
+- `order by` : colonnes, `asc` / `desc` (y compris sur la dernière), `nulls first` / `nulls last`.
 - Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`. Pas d'arithmétique.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
 - Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
 
-Performance, vérifiée à la compilation : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité n'est admise que sur la colonne qui suit. Jamais de parcours complet. Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe demande `limit`.
+Performance, vérifiée à la compilation : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité n'est admise que sur la colonne qui suit. Jamais de parcours complet. Le tri d'une vue `page` suit les colonnes de la table filtrée ; elle peut joindre d'autres tables, mais un tri sur une table jointe demande `limit`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as

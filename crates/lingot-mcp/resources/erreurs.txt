@@ -1,5 +1,5 @@
 # E0101 Jeton inattendu
-Le texte ne suit pas la grammaire Lingot à cet endroit. Les paramètres s'écrivent `:nom`, jamais `$1`, `?` ni `@nom`.
+Le texte ne suit pas la grammaire Lingot à cet endroit. Deux causes fréquentes : un mot réservé (`group`, `order`, `set`, `values`, `session`, `left`...) pris comme nom, que le message nomme et qu'il suffit de renommer (`grp`) ; un paramètre écrit `$1`, `?` ou `@nom` au lieu de `:nom`.
 --- bad lingot
 view v(a id) as select n.id from notes n where n.id = $1 limit 1;
 policy v: authenticated;

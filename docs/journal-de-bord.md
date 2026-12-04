@@ -72,3 +72,46 @@ Environ 600 requêtes hostiles contre son application servie : aucun 500, aucune
 Corrigé à la suite de son rapport : panique du rechargement à chaud ; contrainte `unique` ajoutée à chaud sur des doublons (des lignes disparaissaient des vues) ; case à cocher sans `value` ; verrouillage d'un compte par un tiers ; cookie étranger mal encodé ; `HEAD`, `Allow`, JSON sous `/api` ; paramètres répétés. Surtout, les erreurs disent maintenant quoi corriger : paramètre nommé, raison du 403, issue des actions au journal, état périmé du mode `dev`. Le protocole des formulaires est décrit dans `docs/02`.
 
 Non traités, notés pour la suite : cookie de message rejouable 60 s par le même navigateur ; pas de limite sur les inscriptions ni sur le nombre de connexions ouvertes ; adresses e-mail validées sommairement ; faux E0203 en cascade après un `let` en erreur ; `lingot dev --reset`.
+
+## Jalon 9 : documentation MCP (4 décembre 2026)
+
+- `lingot mcp` : JSON-RPC sur l'entrée et la sortie standard, écrit à la main. Neuf ressources fixes (spécification, application d'exemple, sept recettes), une fiche par code d'erreur (47), quatre outils (`lingot_check`, `lingot_explain`, `lingot_access`, `lingot_dev`), journal d'usage dans `.lingot/mcp-log.jsonl`.
+- `examples/notes/` : carnets de notes partagés, passe `lingot check`, essayée de bout en bout avec `lingot dev`.
+- Tests : chaque ressource répond ; chaque code du catalogue a sa fiche, dont l'exemple fautif rend ce code et l'exemple corrigé compile ; aucun mot du domaine de la référence ; la spécification nomme chaque construction de la référence ; `lingot_check` répond en moins de 100 ms et s'arrête à 20 erreurs.
+- Tailles : spécification environ 10 000 octets (près de 3 000 tokens estimés, cible 5 000) ; exemple environ 14 000 octets (près de 4 200 tokens estimés, cible 4 000, légèrement dépassée). Estimation sans tokeniseur.
+
+### Épreuve à blanc
+
+Un agent neuf, avec le seul serveur MCP, a reçu le cahier des charges d'une application de dépenses partagées (groupes, rôles, dépenses paginées et filtrées, compteurs, API). Résultat : `lingot check` sans erreur au **deuxième appel**. Un seul défaut au premier (E0101, deux fois) : `group` pris comme nom de `load`, mot réservé que la documentation ne listait pas. Le message et le `fix` ont suffi ; la fiche E0101 n'en parlait pas. Huit ressources lues avant d'écrire, une fiche après l'erreur. L'application n'a pas été servie pendant l'épreuve.
+
+Corrigé à la suite : liste des mots réservés dans la spécification, fiche E0101, valeur de `sum` sur un groupe vide, tri `desc` et jointure dans une vue paginée, filtre optionnel sur une énumération.
+
+Limite de l'épreuve, relevée par l'agent : le cahier des charges ressemblait beaucoup à l'exemple, elle mesure donc surtout la transposition.
+
+## Jalon 8 : mesures (4 décembre 2026)
+
+Campagne complète (`acceptance/tools/load/run-all`, k6 2.4.0, jeu d'un million de tâches, 30 s de chauffe, 60 s de mesure, 3 répétitions, médiane des répétitions). Fichier : `mesures/2026-12-04-lingot.json`. Machine : i7-9700KF, 8 cœurs, 64 Go. Campagne valide, **0 % d'erreurs** sur les 81 mesures.
+
+Médiane / p99 en millisecondes, débit en requêtes par seconde :
+
+| Scénario | 1 connexion | 16 connexions | 64 connexions |
+|---|---|---|---|
+| P1 | 1,28 / 2,18, 729 | 2,94 / 6,89, 5 079 | 12,11 / 24,19, 5 194 |
+| P2 | 0,38 / 0,50, 2 459 | 0,93 / 2,80, 14 993 | 3,55 / 9,50, 16 594 |
+| P3 | 0,37 / 1,01, 2 093 | 1,09 / 3,18, 12 925 | 4,23 / 10,74, 14 070 |
+| P4 | 1,11 / 1,78, 840 | 3,33 / 7,97, 4 429 | 14,11 / 29,12, 4 436 |
+| P5 | 0,08 / 0,16, 7 087 | 0,25 / 1,26, 43 914 | 1,05 / 4,37, 48 036 |
+| A1 | 0,11 / 0,20, 5 986 | 0,33 / 1,47, 36 264 | 1,24 / 4,98, 41 328 |
+| A2 | 0,36 / 0,49, 2 603 | 0,90 / 2,73, 15 350 | 3,46 / 9,06, 17 178 |
+| A3 | 9,41 / 15,00, 102 | 20,06 / 31,44, 774 | 23,36 / 43,35, 2 606 |
+| M1 | 3,94 / 11,80, 231 | 5,45 / 26,44, 2 145 | 25,80 / 62,22, 2 312 |
+
+Autres relevés : import 14,1 s ; démarrage à froid 26 ms ; un seul processus ; mémoire 125 Mo au repos, 553 Mo au maximum sous M1 ; 816 Mo sur disque après la campagne ; page P1 9,4 Ko, page P2 64,5 Ko, une requête chacune, aucun JavaScript.
+
+Lecture des chiffres :
+
+- Les écritures (A3) sont durables une à une : à une connexion, chaque requête attend sa synchronisation sur disque (9 ms). Le commit groupé fait monter le débit avec la concurrence (102, puis 774, puis 2 606 requêtes par seconde).
+- P1 et P4 plafonnent vers 5 000 requêtes par seconde dès 16 connexions : la limite est le processeur, pas l'attente.
+- Lectures en ligne ou en section bloquante (`LINGOT_READS=blocking`) : essai court à 64 connexions, les lectures en ligne donnent 10 à 20 % de débit en plus et un p99 environ deux fois plus bas. Le défaut reste les lectures en ligne ; le commutateur est gardé pour refaire la comparaison.
+
+Questions ouvertes : le fichier de données grossit de 544 à 816 Mo pendant la campagne (pas de compactage dans le v0) ; M1 à 64 connexions a le p99 le plus élevé (62 ms), les lectures y attendent derrière les commits.

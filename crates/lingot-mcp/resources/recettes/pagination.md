@@ -1,6 +1,6 @@
 # Recette : pagination
 
-Une vue `page n` reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor`. Son tri finit par `id` et ne porte que sur la table filtrée.
+Une vue `page n` reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor`. Son tri finit par `id` (croissant ou `desc`) et ne porte que sur la table filtrée ; la vue peut joindre d'autres tables pour en projeter des colonnes. Un filtre optionnel accepte tout type, énumération comprise (`color color = null`).
 
 ```sql
 view notebook_notes(notebook_id id, pinned bool = null) as
