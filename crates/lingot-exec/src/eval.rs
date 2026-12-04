@@ -46,6 +46,8 @@ struct SlotRow {
 pub struct Slots {
     rows: Vec<SlotRow>,
     lead_key: Vec<u8>,
+    /// Valeurs relues d'une clé d'index (lecture « index seul »).
+    scratch: Vec<Value>,
     gkeys: Vec<Value>,
     gaggs: Vec<Value>,
 }
@@ -55,6 +57,7 @@ impl Slots {
         Slots {
             rows: (0..n).map(|_| SlotRow::default()).collect(),
             lead_key: Vec::new(),
+            scratch: Vec::new(),
             gkeys: Vec::new(),
             gaggs: Vec::new(),
         }
@@ -433,7 +436,16 @@ impl<'a, R: Reader> Exec<'a, R> {
                             return Ok(true);
                         };
                         let row = &mut s.rows[st.slot];
-                        if !self.r.get(t.tree, &idb, &mut row.buf)? {
+                        if st.index_only {
+                            // La clé porte tout ce que la requête lit : on en
+                            // refait une ligne, sans aller chercher la vraie.
+                            s.scratch.clear();
+                            s.scratch.resize(t.cols.len(), Value::Null);
+                            if !lingot_store::codec::decode_key(&idx.cols, k, &mut s.scratch) {
+                                return Ok(true);
+                            }
+                            t.layout.encode(&s.scratch, &mut row.buf);
+                        } else if !self.r.get(t.tree, &idb, &mut row.buf)? {
                             return Ok(true);
                         }
                         row.present = true;

@@ -110,6 +110,8 @@ pub struct Step {
     pub slot: usize,
     pub table: usize,
     pub access: Access,
+    /// L'index contient toutes les colonnes lues : la ligne n'est pas chargée.
+    pub index_only: bool,
     pub left: bool,
     /// Conditions qui décident si une ligne lue correspond.
     pub on: Vec<CExpr>,

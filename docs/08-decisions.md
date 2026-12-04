@@ -118,6 +118,7 @@ Outils de la suite d'acceptation (hors binaire) : `@playwright/test` 1.65.2 avec
 | 2026-12-04 | Schéma et données | Le fichier de données garde l'empreinte des tables et des index. `serve` refuse de démarrer si elles diffèrent ; `dev` reconstruit les index, et refuse un changement de tables sur une base non vide | Le v0 ne migre pas ; mieux vaut un refus clair qu'une ligne mal décodée |
 | 2026-12-04 | `lingot dev` | Recharge la source quand la date d'un fichier change (contrôle toutes les 300 ms) ; une source fautive laisse la version précédente en service et imprime les erreurs | Pas de dépendance de surveillance de fichiers |
 | 2026-12-04 | Chemin des données | `data.path` de `lingot.toml` est relatif au répertoire courant du processus | Conforme à `run.sh` de la référence |
+| 2026-12-04 | Lecture « index seul » | Quand un index contient toutes les colonnes qu'une vue lit d'une table (colonnes de largeur fixe), la ligne n'est pas chargée : ses valeurs sont relues de la clé. Si l'ordre du parcours ne compte pas (requête groupée ou triée en mémoire, sans pagination ni bornes), un autre index de même préfixe d'égalités peut remplacer celui du plan. `lingot explain` l'affiche (`IndexOnlyRange`) | Le tableau de bord lisait 3 000 lignes pour trois compteurs par liste : 3,9 ms devient 1,6 ms sur le jeu complet, débit triplé à 64 connexions. Aucun index de plus, rien à écrire dans la source |
 
 ## Défauts de la spécification relevés
 

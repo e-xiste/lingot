@@ -180,6 +180,11 @@ pub fn check(src: &SourceSet) -> Checked {
         compile_units(&mut c, &d)
     };
 
+    let mut views = views;
+    for v in views.iter_mut().flatten().filter(|_| c.errs.is_empty()) {
+        compile::index_only(&c.schema, &mut v.query);
+    }
+
     let (pages, apis) = pages::compile_pages(
         &mut c,
         &d.pages,

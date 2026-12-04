@@ -1335,6 +1335,7 @@ impl<'a> Compiler<'a> {
                 slot: src.slot,
                 table: src.table,
                 access,
+                index_only: false,
                 left: src.left,
                 on: Vec::new(),
                 post: Vec::new(),
@@ -2206,6 +2207,101 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         }
         other => other.clone(),
     })
+}
+
+/// Visite toutes les expressions d'une requête, sous-requêtes comprises.
+fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
+    let mut each = |e: &CExpr| visit_expr(e, f);
+    q.pre.iter().for_each(&mut each);
+    for s in &q.steps {
+        match &s.access {
+            Access::Point { id } => each(id),
+            Access::Range { eq, lo, hi, .. } => {
+                eq.iter().for_each(&mut each);
+                [lo, hi].into_iter().flatten().for_each(|b| each(&b.0));
+            }
+        }
+        s.on.iter().chain(&s.post).for_each(&mut each);
+    }
+    q.group_by.iter().chain(&q.project).for_each(&mut each);
+    for a in &q.aggs {
+        a.arg.iter().chain(&a.filter).for_each(&mut each);
+    }
+    q.sort.iter().for_each(|k| each(&k.expr));
+}
+
+fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
+    f(e);
+    match e {
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
+            visit_expr(a, f)
+        }
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+            visit_expr(a, f);
+            visit_expr(b, f);
+        }
+        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| visit_expr(x, f)),
+        CExpr::Exists { query, .. } | CExpr::Array(query) => visit_query(query, f),
+        _ => {}
+    }
+}
+
+/// Lecture « index seul ». Pour chaque parcours d'index d'une requête, si un
+/// index contient toutes les colonnes que la requête lit de cette table, la
+/// ligne n'est plus chargée. Un autre index de même préfixe d'égalités peut
+/// remplacer celui du plan quand l'ordre du parcours ne compte pas (requête
+/// triée en mémoire ou groupée, sans pagination ni bornes).
+pub fn index_only(schema: &Schema, q: &mut Query) {
+    for si in 0..q.steps.len() {
+        let (slot, table) = (q.steps[si].slot, q.steps[si].table);
+        let Access::Range { index, eq, lo, hi, .. } = &q.steps[si].access else {
+            continue;
+        };
+        let mut used: Vec<usize> = Vec::new();
+        visit_query(q, &mut |e| {
+            if let CExpr::Col { slot: s, col } = e
+                && *s == slot
+                && *col != 0
+                && !used.contains(col)
+            {
+                used.push(*col);
+            }
+        });
+        let t = &schema.tables[table];
+        let covers = |ix: &IndexDef| {
+            lingot_store::codec::key_decodable(&ix.cols) && used.iter().all(|c| ix.cols.iter().any(|k| k.col == *c))
+        };
+        // Source fautive : l'index du plan peut manquer.
+        let Some(current) = t.indexes.get(*index) else {
+            continue;
+        };
+        let free_order = (!q.sort.is_empty() || q.grouped) && q.page.is_none() && lo.is_none() && hi.is_none();
+        let n = eq.len();
+        let chosen = if covers(current) {
+            Some(*index)
+        } else if free_order && !current.unique {
+            // Même préfixe d'égalités, dans le même ordre ; le plus court d'abord.
+            let mut alts: Vec<usize> = (0..t.indexes.len())
+                .filter(|&i| {
+                    let ix = &t.indexes[i];
+                    !ix.unique
+                        && ix.cols.len() >= n
+                        && ix.cols[..n].iter().zip(&current.cols[..n]).all(|(a, b)| a.col == b.col)
+                        && covers(ix)
+                })
+                .collect();
+            alts.sort_by_key(|&i| t.indexes[i].cols.len());
+            alts.first().copied()
+        } else {
+            None
+        };
+        if let Some(i) = chosen {
+            if let Access::Range { index, .. } = &mut q.steps[si].access {
+                *index = i;
+            }
+            q.steps[si].index_only = true;
+        }
+    }
 }
 
 /// Cherche un index qui sert une demande.

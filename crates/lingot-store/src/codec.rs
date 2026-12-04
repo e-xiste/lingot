@@ -215,6 +215,54 @@ pub fn encode_key_part(out: &mut Vec<u8>, spec: &KeyCol, v: &Value) {
     }
 }
 
+/// Vrai si les colonnes d'une clé se relisent par [`decode_key`].
+pub fn key_decodable(cols: &[KeyCol]) -> bool {
+    cols.iter().all(|c| c.ty != ColType::Text)
+}
+
+/// Relit les colonnes d'une clé d'index dans `vals` (indexé par colonne de la
+/// table). Inverse de [`encode_key_part`] pour les types de largeur fixe.
+/// `false` si la clé est trop courte ou contient une colonne `text`.
+pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
+    let mut at = 0;
+    for spec in cols {
+        if spec.nullable {
+            let Some(&b) = key.get(at) else { return false };
+            at += 1;
+            if b == u8::from(!spec.nulls_first) {
+                vals[spec.col] = Value::Null;
+                continue;
+            }
+        }
+        let width = match spec.ty {
+            ColType::Id | ColType::Int | ColType::Timestamp => 8,
+            ColType::Date => 4,
+            ColType::Bool | ColType::Enum(_) => 1,
+            ColType::Text => return false,
+        };
+        let Some(part) = key.get(at..at + width) else {
+            return false;
+        };
+        at += width;
+        let mut raw = [0u8; 8];
+        raw[8 - width..].copy_from_slice(part);
+        let mut n = u64::from_be_bytes(raw);
+        if spec.desc {
+            n = !n & (u64::MAX >> (64 - 8 * width));
+        }
+        vals[spec.col] = match spec.ty {
+            ColType::Id => Value::Id(n),
+            ColType::Int => Value::Int((n ^ (1 << 63)) as i64),
+            ColType::Timestamp => Value::Ts((n ^ (1 << 63)) as i64),
+            ColType::Date => Value::Date(((n as u32) ^ (1 << 31)) as i32),
+            ColType::Bool => Value::Bool(n != 0),
+            ColType::Enum(_) => Value::Enum(n as u8),
+            ColType::Text => return false,
+        };
+    }
+    true
+}
+
 /// Plus petite clé strictement supérieure à toutes les clés de préfixe `p`.
 /// `None` si elle n'existe pas (préfixe vide ou tout en `0xFF`).
 pub fn prefix_end(p: &[u8]) -> Option<Vec<u8>> {
@@ -392,5 +440,51 @@ mod tests {
         assert_eq!(prefix_end(&[1, 0xFF]), Some(vec![2]));
         assert_eq!(prefix_end(&[0xFF, 0xFF]), None);
         assert_eq!(prefix_end(&[]), None);
+    }
+
+    /// Une clé de colonnes de largeur fixe se relit à l'identique, quels que
+    /// soient l'ordre, le sens et la place des nuls.
+    #[test]
+    fn decode_key_round_trip() {
+        let mut rng = Rng(7);
+        let types = [
+            ColType::Id,
+            ColType::Int,
+            ColType::Date,
+            ColType::Bool,
+            ColType::Timestamp,
+            ColType::Enum(0),
+        ];
+        for _ in 0..5000 {
+            let n = 1 + (rng.next() % 4) as usize;
+            let cols: Vec<KeyCol> = (0..n)
+                .map(|c| KeyCol {
+                    col: c + 1,
+                    ty: types[(rng.next() % 6) as usize],
+                    nullable: rng.next().is_multiple_of(2),
+                    desc: rng.next().is_multiple_of(2),
+                    nulls_first: rng.next().is_multiple_of(2),
+                })
+                .collect();
+            let vals: Vec<Value> = cols.iter().map(|c| random_value(&mut rng, c.ty, c.nullable)).collect();
+            let mut key = Vec::new();
+            for (c, v) in cols.iter().zip(&vals) {
+                encode_key_part(&mut key, c, v);
+            }
+            key.extend_from_slice(&42u64.to_be_bytes());
+            let mut back = vec![Value::Null; n + 1];
+            assert!(key_decodable(&cols));
+            assert!(decode_key(&cols, &key, &mut back));
+            assert_eq!(&back[1..], vals.as_slice(), "{cols:?}");
+            assert!(!decode_key(&cols, &key[..key.len() - 9], &mut back) || vals.last().unwrap().is_null());
+        }
+        let text = [KeyCol {
+            col: 1,
+            ty: ColType::Text,
+            nullable: false,
+            desc: false,
+            nulls_first: false,
+        }];
+        assert!(!key_decodable(&text));
     }
 }

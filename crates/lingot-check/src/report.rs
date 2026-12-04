@@ -387,7 +387,8 @@ impl Ex<'_> {
                         }
                     }
                     format!(
-                        "{prefix}IndexRange {} using {tree} where {}{}",
+                        "{prefix}{} {} using {tree} where {}{}",
+                        if s.index_only { "IndexOnlyRange" } else { "IndexRange" },
                         t.name,
                         conds.join(" and "),
                         if *at_most_one { " (at most one row)" } else { "" }
