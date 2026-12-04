@@ -7,3 +7,4 @@ node_modules/
 /acceptance/test-results/
 /jeux/
 *.redb
+essais/
