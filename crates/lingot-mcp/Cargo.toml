@@ -9,3 +9,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+lingot-syntax = { path = "../lingot-syntax" }
+lingot-check = { path = "../lingot-check" }
+lingot-store = { path = "../lingot-store" }

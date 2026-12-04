@@ -1,0 +1,192 @@
+//! Ressources du serveur MCP : spécification, application d'exemple,
+//! recettes et fiches d'erreur. Tout est compilé dans le binaire.
+
+pub struct Resource {
+    pub uri: String,
+    pub name: &'static str,
+    pub description: &'static str,
+    pub text: String,
+}
+
+const SPEC: &str = include_str!("../resources/spec.md");
+const ERRORS: &str = include_str!("../resources/erreurs.txt");
+
+const RECIPES: &[(&str, &str, &str)] = &[
+    (
+        "pagination",
+        "Vue paginée, lien « page suivante », filtres conservés",
+        include_str!("../resources/recettes/pagination.md"),
+    ),
+    (
+        "partage",
+        "Table de membres, prédicats de lecture et d'écriture, règles",
+        include_str!("../resources/recettes/partage.md"),
+    ),
+    (
+        "agregats",
+        "Compteurs par groupe avec count(...) filter et left join",
+        include_str!("../resources/recettes/agregats.md"),
+    ),
+    (
+        "collections",
+        "array(select ...) pour des lignes imbriquées",
+        include_str!("../resources/recettes/collections.md"),
+    ),
+    (
+        "formulaires",
+        "Action, formulaire, erreur affichée, résultat lu une fois",
+        include_str!("../resources/recettes/formulaires.md"),
+    ),
+    (
+        "api",
+        "expose, jeton, formes de réponses et d'erreurs",
+        include_str!("../resources/recettes/api.md"),
+    ),
+    (
+        "auth",
+        "Pages d'inscription et de connexion avec les actions intégrées",
+        include_str!("../resources/recettes/auth.md"),
+    ),
+];
+
+macro_rules! example_files {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_str!(concat!("../../../examples/notes/app/", $path)))),*]
+    };
+}
+
+/// Fichiers de l'application d'exemple, dans l'ordre de lecture conseillé.
+pub const EXAMPLE: &[(&str, &str)] = example_files![
+    "lingot.toml",
+    "schema.lingot",
+    "policies.lingot",
+    "views.lingot",
+    "actions.lingot",
+    "pages.lingot",
+    "templates/base.html",
+    "templates/signup.html",
+    "templates/login.html",
+    "templates/home.html",
+    "templates/notebook.html",
+    "templates/note.html",
+    "templates/members.html",
+    "templates/reminders.html",
+    "templates/settings.html",
+];
+
+/// L'application d'exemple, tous fichiers concaténés avec leur chemin.
+pub fn example() -> String {
+    let mut out = String::from(
+        "# Application d'exemple : carnets de notes partagés\n\nUne application Lingot complète. Chaque fichier est précédé de son chemin.\n",
+    );
+    for (path, text) in EXAMPLE {
+        out.push_str("\n=== app/");
+        out.push_str(path);
+        out.push('\n');
+        out.push_str(text.trim_end());
+        out.push('\n');
+    }
+    out
+}
+
+/// Une fiche d'erreur, telle qu'écrite dans `erreurs.txt`.
+pub struct Sheet {
+    pub code: &'static str,
+    pub title: &'static str,
+    pub cause: String,
+    /// (`lingot`, `home`, `toml` ou `none`, texte)
+    pub bad: (&'static str, String),
+    pub good: (&'static str, String),
+}
+
+pub fn sheets() -> Vec<Sheet> {
+    let mut out = Vec::new();
+    for block in ERRORS.split("\n# ").map(|b| b.trim_start_matches("# ")) {
+        let Some((head, rest)) = block.split_once('\n') else {
+            continue;
+        };
+        let Some((code, title)) = head.split_once(' ') else {
+            continue;
+        };
+        let Some((cause, rest)) = rest.split_once("--- bad ") else {
+            continue;
+        };
+        let Some((bad, good)) = rest.split_once("--- good ") else {
+            continue;
+        };
+        let part = |s: &'static str| -> (&'static str, String) {
+            let (kind, text) = s.split_once('\n').unwrap_or((s, ""));
+            (kind.trim(), text.trim().to_string())
+        };
+        out.push(Sheet {
+            code,
+            title,
+            cause: cause.trim().to_string(),
+            bad: part(bad),
+            good: part(good),
+        });
+    }
+    out
+}
+
+const CONTEXT: &str = "Contexte des exemples : une table `notes (id, owner, title, color, pinned, due)`, une vue `my_notes()`, une action `add_note(title)` et une page `/` qui charge `notes = my_notes()`.";
+
+fn fence(kind: &str) -> &'static str {
+    match kind {
+        "lingot" => "sql",
+        "home" => "html",
+        _ => "toml",
+    }
+}
+
+/// Texte d'une fiche : cause, exemple fautif, exemple corrigé.
+pub fn sheet_text(s: &Sheet) -> String {
+    let mut out = format!("# {} : {}\n\n{}\n", s.code, s.title, s.cause);
+    if s.bad.0 != "none" {
+        out.push_str(&format!("\nFautif :\n```{}\n{}\n```\n", fence(s.bad.0), s.bad.1));
+        if s.good.1.is_empty() {
+            out.push_str("\nCorrigé : supprime cette déclaration.\n");
+        } else {
+            out.push_str(&format!("\nCorrigé :\n```{}\n{}\n```\n", fence(s.good.0), s.good.1));
+        }
+        out.push('\n');
+        out.push_str(CONTEXT);
+        out.push('\n');
+    }
+    out
+}
+
+/// Ressources fixes (les fiches d'erreur passent par un gabarit d'URI).
+pub fn fixed() -> Vec<Resource> {
+    let mut out = vec![
+        Resource {
+            uri: "lingot://spec".into(),
+            name: "Spécification Lingot v0",
+            description: "Le langage complet : projet, types, huit déclarations, gabarits, formulaires, outils. À lire en premier.",
+            text: SPEC.to_string(),
+        },
+        Resource {
+            uri: "lingot://exemples/notes".into(),
+            name: "Application d'exemple",
+            description: "Une application complète (carnets de notes partagés), tous fichiers avec leur chemin. À lire en second.",
+            text: example(),
+        },
+    ];
+    for (slug, description, text) in RECIPES {
+        out.push(Resource {
+            uri: format!("lingot://recettes/{slug}"),
+            name: "Recette",
+            description,
+            text: text.to_string(),
+        });
+    }
+    out
+}
+
+/// Contenu d'une ressource, fiches d'erreur comprises.
+pub fn read(uri: &str) -> Option<String> {
+    if let Some(code) = uri.strip_prefix("lingot://erreurs/") {
+        return sheets().iter().find(|s| s.code == code).map(sheet_text);
+    }
+    fixed().into_iter().find(|r| r.uri == uri).map(|r| r.text)
+}

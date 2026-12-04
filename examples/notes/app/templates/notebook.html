@@ -1,31 +1,19 @@
 <h1>{{notebook.name}}</h1>
 
 {{#if notebook.role == 'owner'}}
-<form lingot-action="rename_notebook">
-  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-  <input name="name" value="{{notebook.name}}">
-  <button>Renommer</button>
-</form>
-<form lingot-action="delete_notebook" lingot-then="/">
-  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
-  <button>Supprimer le carnet</button>
-</form>
 <a href="/notebooks/{{notebook.id}}/members">Membres</a>
 {{/if}}
 
 <nav>
   <a href="/notebooks/{{notebook.id}}">Toutes</a>
   <a href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a>
-  {{#each keywords.rows as k}}
-  <a href="/notebooks/{{notebook.id}}?keyword_id={{k.id}}">{{k.word}}</a>
-  {{/each}}
 </nav>
 
 <ul>
   {{#each notes.rows as n}}
   <li>
     <a href="/notes/{{n.id}}">{{n.title}}</a> {{n.remind_on}}
-    {{#each n.keywords as k}}<span>{{k.word}}</span>{{/each}}
+    {{#each n.keywords as k}}<a href="/notebooks/{{notebook.id}}?keyword_id={{k.id}}">{{k.word}}</a>{{/each}}
     {{#if notebook.role != 'reader'}}
     <form lingot-action="set_pinned">
       <input type="hidden" name="note_id" value="{{n.id}}">

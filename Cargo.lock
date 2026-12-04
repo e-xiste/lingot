@@ -237,6 +237,7 @@ version = "0.0.1"
 dependencies = [
  "lingot-check",
  "lingot-exec",
+ "lingot-mcp",
  "lingot-store",
  "lingot-syntax",
  "lingot-web",
@@ -258,6 +259,11 @@ dependencies = [
 [[package]]
 name = "lingot-mcp"
 version = "0.0.1"
+dependencies = [
+ "lingot-check",
+ "lingot-store",
+ "lingot-syntax",
+]
 
 [[package]]
 name = "lingot-store"

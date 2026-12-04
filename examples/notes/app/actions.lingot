@@ -1,5 +1,3 @@
--- Chaque action est une transaction : tout réussit, ou rien n'est écrit.
-
 action create_notebook(name text) as
 begin
   check length(:name) between 1 and 80 else 'name_length';
@@ -7,17 +5,6 @@ begin
   insert into members (notebook_id, user_id, role)
     values (:notebook_id, session.user_id, 'owner');
   return :notebook_id as id;
-end;
-
-action rename_notebook(notebook_id id, name text) as
-begin
-  check length(:name) between 1 and 80 else 'name_length';
-  update notebooks set name = :name where id = :notebook_id;
-end;
-
-action delete_notebook(notebook_id id) as
-begin
-  delete from notebooks where id = :notebook_id;
 end;
 
 action invite_member(notebook_id id, email text, role role) as
@@ -59,11 +46,6 @@ begin
   update notes set pinned = :pinned where id = :note_id;
 end;
 
-action delete_note(note_id id) as
-begin
-  delete from notes where id = :note_id;
-end;
-
 -- Crée le mot-clé dans le carnet de la note s'il manque, puis l'attache.
 action add_keyword(note_id id, word text) as
 begin
@@ -77,9 +59,4 @@ begin
     join keywords k on k.notebook_id = n.notebook_id
     where n.id = :note_id and k.word = :word
     on conflict do nothing;
-end;
-
-action remove_keyword(note_id id, keyword_id id) as
-begin
-  delete from note_keywords where note_id = :note_id and keyword_id = :keyword_id;
 end;

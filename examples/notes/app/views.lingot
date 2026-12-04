@@ -12,14 +12,6 @@ view home() as
   order by b.name, b.id
   limit 500;
 
-view my_notebooks() as
-  select b.id, b.name, m.role
-  from members m
-  join notebooks b on b.id = m.notebook_id
-  where m.user_id = session.user_id
-  order by b.name, b.id
-  limit 500;
-
 -- Un carnet et le rôle de l'utilisateur courant. Zéro ligne : 404.
 view notebook_detail(notebook_id id) returns one as
   select b.id, b.name, m.role
@@ -44,13 +36,6 @@ view notebook_notes(notebook_id id, pinned bool = null, keyword_id id = null) as
   order by n.created_at desc, n.id
   page 20;
 
-view notebook_keywords(notebook_id id) as
-  select k.id, k.word
-  from keywords k
-  where k.notebook_id = :notebook_id
-  order by k.word, k.id
-  limit 200;
-
 view notebook_members(notebook_id id) as
   select m.id, u.email, m.role
   from members m
@@ -61,13 +46,7 @@ view notebook_members(notebook_id id) as
 
 view note_detail(note_id id) returns one as
   select n.id, n.notebook_id, n.title, n.body, n.pinned, n.remind_on,
-         b.name as notebook_name, m.role,
-         array(select k.id, k.word
-               from note_keywords nk
-               join keywords k on k.id = nk.keyword_id
-               where nk.note_id = n.id
-               order by k.word, k.id
-               limit 20) as keywords
+         b.name as notebook_name, m.role
   from notes n
   join notebooks b on b.id = n.notebook_id
   join members m on m.notebook_id = n.notebook_id

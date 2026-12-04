@@ -19,7 +19,7 @@ Ce fichier porte les décisions prises avant le développement, puis celles que 
 | D11 | Tests écrits en Lingot | Reportés | Le v0 est jugé par la suite d'acceptation externe |
 | D12 | Messages du compilateur | Anglais | Convention des outils ; à réévaluer selon les traces du POC |
 | D13 | Documentation MCP | Français | Même langue que le cahier des charges ; à réévaluer |
-| D14 | Licence | Double licence MIT et Apache-2.0 | Orientation, à confirmer par un juriste avant publication |
+| D14 | Licence | MIT, dépôt public `e-xiste/lingot` | Décision du porteur du projet le 4 décembre 2026 (remplace l'orientation « MIT et Apache-2.0 ») |
 
 ## À vérifier avant de coder
 
@@ -127,6 +127,9 @@ Outils de la suite d'acceptation (hors binaire) : `@playwright/test` 1.65.2 avec
 | 2026-12-04 | Cookies | L'en-tête `Cookie` est lu en octets | Un cookie mal encodé d'une autre application du même hôte faisait perdre la session |
 | 2026-12-04 | `HEAD`, `Allow`, `/api` | `HEAD` suit `GET` ; un 405 porte `Allow` ; sous `/api` les 404 et 405 sont en JSON ; un paramètre répété est refusé par l'API ; `bearer` insensible à la casse | Conformité HTTP relevée au test n°2 |
 | 2026-12-04 | Import | Un fichier CSV sans table du même nom est une erreur | Il était ignoré en silence |
+| 2026-12-04 | Serveur MCP | JSON-RPC écrit à la main sur l'entrée et la sortie standard, sans le SDK `rmcp` (3.12.1 vérifié sur crates.io). Répond aux deux générations du protocole : poignée de main `initialize` (2024-11-05 à 2025-11-25) et sans état (2026-07-28, `server/discover`) | Sept méthodes à servir, un lecteur JSON déjà présent : le SDK apporterait tokio, serde et des macros pour économiser peu de lignes |
+| 2026-12-04 | Fiches d'erreur | Un fichier `erreurs.txt` : cause, exemple fautif, exemple corrigé. Un test compile chaque exemple : le fautif doit rendre son code, le corrigé aucun | Une fiche fausse coûterait plus cher à l'agent que pas de fiche |
+| 2026-12-04 | Taille des ressources | Sans tokeniseur dans le dépôt, le test borne la spécification à 15 000 octets (trois octets par token, borne prudente) ; elle en fait environ 9 700, soit près de 3 000 tokens. L'exemple fait environ 14 000 octets, près de 4 200 tokens estimés : un peu au-dessus de la cible de 4 000 | Mesure indirecte, notée comme telle |
 
 ## Défauts de la spécification relevés
 

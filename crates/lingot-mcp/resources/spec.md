@@ -73,6 +73,7 @@ view note_detail(note_id id) returns one as
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes.
+- `order by` : colonnes, `asc` / `desc`, `nulls first` / `nulls last`.
 - Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`. Pas d'arithmétique.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
 - Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
@@ -144,3 +145,7 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 ## Outils
 
 `lingot_check` après chaque modification : corrige d'après `fix`, puis lis `lingot://erreurs/<code>` si besoin. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles et les tables touchées, `lingot_dev` sert l'application et la recharge à chaque changement.
+
+## Essayer par HTTP
+
+`lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "errors": "..."}` si la source est fautive (l'ancienne version répond alors). Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.

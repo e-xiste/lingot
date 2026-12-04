@@ -18,3 +18,4 @@ lingot-check = { path = "../lingot-check" }
 lingot-store = { path = "../lingot-store" }
 lingot-exec = { path = "../lingot-exec" }
 lingot-web = { path = "../lingot-web" }
+lingot-mcp = { path = "../lingot-mcp" }

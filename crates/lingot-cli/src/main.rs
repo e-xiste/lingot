@@ -104,6 +104,10 @@ fn main() -> ExitCode {
             },
             Err(code) => code,
         },
+        ["mcp"] => {
+            lingot_mcp::run();
+            ExitCode::SUCCESS
+        }
         ["serve", app] => serve(app, lingot_web::Mode::Serve),
         ["dev", app] => serve(app, lingot_web::Mode::Dev),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),

@@ -1,5 +1,4 @@
--- Carnets de notes partagés. L'accès passe toujours par `members`,
--- propriétaire compris : members -> notebooks -> notes.
+-- L'accès passe toujours par `members`, propriétaire compris.
 
 enum role ('owner', 'editor', 'reader');
 
