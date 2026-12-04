@@ -160,6 +160,19 @@ pub fn valid_email(email: &str) -> bool {
         && email.chars().all(|c| !c.is_whitespace() && !c.is_control())
 }
 
+/// Contrôle une inscription et rend l'adresse en minuscules. Codes :
+/// `email_invalid`, `password_too_short`.
+pub fn check_signup(email: &str, password: &str, min_len: usize) -> Result<String, ExecError> {
+    let email = email.trim().to_lowercase();
+    if !valid_email(&email) {
+        return Err(ExecError::Failed("email_invalid".into()));
+    }
+    if password.chars().count() < min_len {
+        return Err(ExecError::Failed("password_too_short".into()));
+    }
+    Ok(email)
+}
+
 /// Identifiant de l'utilisateur qui porte cette adresse (en minuscules).
 pub fn find_user(r: &impl Reader, schema: &Schema, email: &str) -> Result<Option<u64>, ExecError> {
     let t = &schema.tables[TABLE_AUTH_USER];
