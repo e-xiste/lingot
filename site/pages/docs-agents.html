@@ -1,0 +1,65 @@
+path: /docs/agents/
+section: docs
+title: Brancher un agent IA sur Lingot
+h1: Brancher un agent
+description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, des recettes et les outils de vérification.
+---
+<p class="lede">Lingot n'est pas fait pour être écrit à la main. Le binaire embarque un serveur MCP qui donne à un agent tout ce qu'il lui faut : le langage, un exemple, des recettes et les outils pour se corriger.</p>
+
+<h2 id="brancher">Brancher le serveur</h2>
+<p>Le serveur parle MCP sur l'entrée et la sortie standard : <code>lingot mcp</code>. Avec Claude Code :</p>
+```sh
+claude mcp add lingot -- /chemin/vers/lingot mcp
+```
+<p>Avec un autre client, déclarez un serveur local de commande <code>lingot</code> et d'argument <code>mcp</code> :</p>
+```text
+{
+  "mcpServers": {
+    "lingot": { "command": "/chemin/vers/lingot", "args": ["mcp"] }
+  }
+}
+```
+
+<h2 id="ressources">Ce que l'agent peut lire</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Ressource</th><th>Contenu</th></tr></thead>
+<tbody>
+<tr><th><code>lingot://spec</code></th><td>La spécification du langage, en moins de 15 000 octets. À lire en premier.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière : carnets partagés, rôles, mots-clés, rappels, API.</td></tr>
+<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Sept recettes : agrégats, API, authentification, collections, formulaires, pagination, partage.</td></tr>
+<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>Le détail d'une erreur du compilateur et sa correction.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="outils">Ce que l'agent peut lancer</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Outil</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>lingot_check</code></th><td>Vérifie la source. Chaque erreur a un code, une position et un champ <code>fix</code>.</td></tr>
+<tr><th><code>lingot_explain</code></th><td>Montre le plan d'une vue : index utilisés, lignes lues au plus.</td></tr>
+<tr><th><code>lingot_access</code></th><td>Liste, pour chaque vue et action, sa règle d'accès et les tables touchées.</td></tr>
+<tr><th><code>lingot_dev</code></th><td>Sert l'application et la recharge à chaque changement, pour l'essayer par HTTP.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="consigne">Une consigne de départ</h2>
+<p>Donnez à l'agent votre cahier des charges et une consigne de ce genre :</p>
+```text
+Écris cette application en Lingot dans le dossier app/.
+Lis d'abord lingot://spec puis lingot://exemples/notes.
+Lance lingot_check après chaque modification et corrige d'après le champ fix.
+Quand lingot_check ne rend plus d'erreur, sers l'application avec lingot_dev
+et essaie chaque exigence par HTTP.
+```
+<p>Dans le <a href="/poc/">POC</a>, un agent Claude Opus 5.5 parti de cette seule documentation a livré une application de tâches partagées qui passait les 95 tests d'acceptation au premier tour, en 8 minutes 27.</p>
+
+<h2 id="relire">Ce qu'il vous reste à relire</h2>
+<p>La source reste courte et lisible. Deux lectures suffisent à l'auditer :</p>
+<ul>
+<li><strong>Les règles d'accès.</strong> <code>lingot access app</code> les liste toutes, avec les tables que chaque vue et chaque action touchent.</li>
+<li><strong>Les plans.</strong> <code>lingot explain app &lt;vue&gt;</code> montre ce que chaque écran lit réellement.</li>
+</ul>

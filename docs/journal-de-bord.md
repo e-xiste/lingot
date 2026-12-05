@@ -216,3 +216,9 @@ Mémoire : A 94 Mo au repos, 549 Mo sous M1. Pour B le relevé (911 Mo au repos,
 Limites : un essai par pile, pas de variance ; les deux agents développaient en même temps sur la même machine ; le jury est l'auteur de Lingot ; la livraison B a des pages stylées, la A non (Lingot ne sert pas de fichier statique) ; B a choisi au second tour des sessions verrouillées, qui coûtent en charge ; machine de bureau non dédiée.
 
 Défauts de Lingot relevés par l'agent A : la limite de vingt étiquettes ne s'exprime qu'en variante (colonne d'emplacements), et ne tient pas pour les tâches importées ; la limite de connexions compte les connexions réussies et ne se règle pas ; le port de `lingot dev` ne se choisit que dans `lingot.toml` ; le sort des colonnes absentes d'un CSV à l'import n'est pas documenté.
+
+## Site lingot.run (5 décembre 2026)
+
+Site statique dans `site/` : accueil, page du POC et des tests, quatre pages de documentation (démarrer, langage, brancher un agent, commandes et production), page 404. Six pages, 17 fichiers, aucun JavaScript. Décisions dans `docs/08-decisions.md`.
+
+Questions ouvertes : le site est en français seulement ; les chiffres des pages sont recopiés à la main depuis `mesures/`.

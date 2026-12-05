@@ -1,0 +1,128 @@
+path: /docs/langage/
+section: docs
+title: Le langage Lingot
+h1: Le langage
+description: Tables, vues, actions, règles d'accès, pages, API et gabarits : ce que la source d'une application Lingot peut contenir.
+---
+<p class="lede">Lingot reprend SQL pour les données et HTML pour les pages, en n'acceptant qu'une façon d'écrire chaque chose. Tout ce qui n'est pas décrit ici est refusé par <code>lingot check</code>, avec un code d'erreur et une correction proposée.</p>
+
+<p>Cette page résume le langage. La référence complète est la <a href="{{github}}/blob/main/crates/lingot-mcp/resources/spec.md">spécification servie aux agents</a>.</p>
+
+<h2 id="types">Lexique et types</h2>
+<ul>
+<li>Mots-clés et identifiants en minuscules. Chaque déclaration finit par <code>;</code>. Commentaires <code>--</code>.</li>
+<li>Chaînes entre apostrophes. Paramètres <code>:nom</code>. Utilisateur courant : <code>session.user_id</code>, <code>null</code> pour un anonyme.</li>
+<li>Types : <code>id</code>, <code>int</code>, <code>bool</code>, <code>text</code>, <code>date</code>, <code>timestamp</code> et les énumérations. Pas de flottants.</li>
+</ul>
+
+<h2 id="tables">Tables</h2>
+```lingot
+enum role ('owner', 'editor', 'reader');
+
+table notes (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title       text not null,
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now(),
+  unique (notebook_id, title)
+);
+```
+<p>La première colonne est toujours <code>id</code>, attribuée par Lingot. Aucun index ne se déclare : ils sont déduits des vues. La table <code>auth_user (id, email, created_at)</code> est fournie, en lecture seule ; le hachage du mot de passe n'est jamais lisible.</p>
+
+<h2 id="vues">Vues</h2>
+<p>Une vue est une requête nommée, une par besoin d'écran.</p>
+```lingot
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select n.id, n.title, lower(n.title) as sort_key
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.created_at desc, n.id
+  page 20;
+
+view note_detail(note_id id) returns one as
+  select n.id, n.title from notes n where n.id = :note_id;
+```
+<ul>
+<li>Toute vue est bornée : <code>returns one</code> (un objet, 404 sans ligne), <code>page n</code> (pagination par curseur) ou <code>limit n</code>.</li>
+<li>Jointures <code>join</code> et <code>left join</code> sur des égalités de colonnes ; <code>exists</code> ; agrégats <code>count</code>, <code>sum</code>, <code>min</code>, <code>max</code> avec <code>filter (where ...)</code> et <code>group by</code>.</li>
+<li>Lignes imbriquées par <code>array(select ...) as nom</code> ; total par ligne par <code>(select count(*) from ... where x.parent_id = p.id) as nom</code>.</li>
+<li>Refusés : <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, le fenêtrage, l'arithmétique.</li>
+</ul>
+<div class="callout"><p><strong>Jamais de parcours complet.</strong> Chaque table doit être atteinte par une égalité sur un paramètre, sur <code>session.user_id</code> ou sur une colonne de jointure. Une vue qui lirait toute une table ne compile pas. <code>lingot explain</code> montre le plan retenu.</p></div>
+
+<h2 id="actions">Actions</h2>
+<p>Une action est une transaction : tout réussit ou rien n'est écrit.</p>
+```lingot
+action create_note(notebook_id id, title text, remind_on date = null) as
+begin
+  check length(:title) between 1 and 120 else 'title_length';
+  let note_id = insert into notes (notebook_id, title, remind_on)
+                values (:notebook_id, :title, :remind_on) returning id;
+  return :note_id as id;
+end;
+```
+<ul>
+<li><code>check &lt;condition&gt; else '&lt;code&gt;';</code> arrête l'action et rend le code à la page ou à l'API.</li>
+<li><code>insert</code>, <code>update ... where</code>, <code>delete ... where</code> : le <code>where</code> est obligatoire et borné comme une vue.</li>
+<li>Actions fournies : <code>auth_signup</code>, <code>auth_login</code>, <code>auth_logout</code>, <code>auth_create_token</code>.</li>
+</ul>
+
+<h2 id="acces">Règles d'accès</h2>
+```lingot
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy landing:        public;
+```
+<p>Chaque vue et chaque action a exactement une règle : <code>public</code>, <code>authenticated</code> ou une condition qui dépend de <code>session.user_id</code>. Sans règle, rien ne compile. Un prédicat nomme une condition pour la réutiliser. Les règles sont courtes et regroupées : c'est la partie de la source qu'un humain relit.</p>
+
+<h2 id="pages">Pages et API</h2>
+```lingot
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load notes    = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+                                 cursor => :cursor)
+  render "notebook.html" layout "base.html";
+
+expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
+expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
+```
+<ul>
+<li>L'accès d'une page découle des vues qu'elle charge : un anonyme est renvoyé à la page de connexion, une règle refusée rend 403, une vue <code>returns one</code> vide rend 404.</li>
+<li>L'API JSON s'authentifie par <code>Authorization: Bearer &lt;jeton&gt;</code>. Une vue rend <code>{"rows": [...], "next_cursor": ...}</code> ; une erreur rend <code>{"error": {"code": "..."}}</code>.</li>
+</ul>
+
+<h2 id="gabarits">Gabarits</h2>
+<p>Du HTML avec quatre constructions : <code>{{chemin}}</code>, <code>{{#if}}</code>, <code>{{#each}}</code> et <code>{{&gt; nom}}</code> pour inclure un fragment.</p>
+```html
+<h1>{{notebook.name}}</h1>
+
+<ul>
+  {{#each notes.rows as n}}
+  <li><a href="/notes/{{n.id}}">{{n.title}}</a></li>
+  {{else}}
+  <li>Aucune note.</li>
+  {{/each}}
+</ul>
+
+<form lingot-action="create_note">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  <input name="title">
+  <button>Ajouter</button>
+</form>
+```
+<ul>
+<li>Toute valeur est échappée. Il n'existe aucune construction pour sortir du HTML brut.</li>
+<li><code>&lt;script&gt;</code> et les attributs <code>on*</code> sont refusés à la compilation.</li>
+<li>Un formulaire <code>lingot-action</code> reçoit de Lingot sa méthode, sa cible et son jeton CSRF. Chaque champ doit correspondre à un paramètre de l'action, vérifié à la compilation.</li>
+<li>Après un échec, <code>{{request.error}}</code> porte le code de l'action.</li>
+</ul>
+
+<h2 id="erreurs">Erreurs du compilateur</h2>
+<p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent.</p>

@@ -185,3 +185,14 @@ Lancé à la demande de l'utilisateur. Les questions laissées ouvertes sont tra
 - **Correction avant départ** : la spécification MCP ne décrivait ni `lingot serve` ni `lingot import`, sans lesquels le `run.sh` du cahier des charges ne s'écrit pas. Une section « Production » de trois lignes est ajoutée avant le lancement.
 
 Limites connues : un seul essai par pile (pas de répétition, donc pas de variance) ; les deux agents partagent la machine pendant le développement ; le jury est l'auteur de Lingot.
+
+## Site lingot.run (5 décembre 2026)
+
+Demandé par l'utilisateur : un site simple qui présente le projet, le POC et les tests, avec un lien vers GitHub et un début de documentation.
+
+- **Statique, hors du framework** : le dossier `site/` ne dépend d'aucune crate. Lingot v0 ne sert ni feuille de style ni image, il ne peut donc pas servir son propre site.
+- **Aucune dépendance, aucun JavaScript** : `site/build.py` (Python, bibliothèque standard) assemble les pages de `site/pages/` dans `site/dist/`, échappe et colore les blocs de code.
+- **Habillage** : ergonomie d'angular.dev (rail de navigation, menu de documentation, sommaire de page), habillage de rust-lang.org (bandes de couleur pleines, Alfa Slab One, Fira Sans). Polices sous licence OFL, hébergées avec le site.
+- **Langue** : français, comme la documentation du dépôt.
+- **Hébergement** : Cloudflare Workers en fichiers seuls (`site/wrangler.jsonc`), domaine `lingot.run`.
+- **Contenu vérifié** : l'application du tutoriel (`memo`) passe `lingot check` et a été essayée par HTTP (inscription, ajout, renvoi d'un anonyme vers `/login`). Les chiffres viennent du journal de bord et de `mesures/`.

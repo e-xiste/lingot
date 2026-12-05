@@ -1,0 +1,63 @@
+path: /docs/commandes/
+section: docs
+title: Commandes de Lingot et mise en production
+h1: Commandes et production
+description: Les sept commandes du binaire lingot, l'import de données CSV et ce qu'il faut savoir avant de servir une application.
+---
+<p class="lede">Un seul binaire fait tout : vérifier la source, expliquer une vue, servir l'application et charger des données.</p>
+
+<h2 id="commandes">Les commandes</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Commande</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction.</td></tr>
+<tr><th><code>lingot explain &lt;app&gt; &lt;vue&gt; [--json]</code></th><td>Montre le plan d'une vue et les index déduits.</td></tr>
+<tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Liste les règles d'accès et les tables touchées.</td></tr>
+<tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>
+<tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
+<tr><th><code>lingot mcp</code></th><td>Lance le serveur MCP pour un <a href="/docs/agents/">agent</a>.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="dev">Développer</h2>
+<p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend l'état du rechargement en JSON, pour un agent qui attend que sa modification soit servie.</p>
+<p>Quand les index déduits changent, <code>dev</code> les reconstruit. Quand une table change alors que la base contient des lignes, Lingot refuse de démarrer : le v0 ne migre pas les données. Supprimez le fichier de données, ou réimportez.</p>
+
+<h2 id="serve">Servir</h2>
+```sh
+lingot serve app
+```
+<ul>
+<li>Le port et le chemin du fichier de données viennent de <code>lingot.toml</code>. Le chemin est relatif au dossier d'où le processus est lancé.</li>
+<li><code>serve</code> écrit une ligne par requête sur la sortie standard ; <code>LINGOT_LOG=off</code> les coupe.</li>
+<li><code>LINGOT_CACHE_MB</code> règle le cache du stockage, 512 Mo par défaut.</li>
+<li>Lingot sert du HTTP/1.1 sans TLS : placez un mandataire devant lui.</li>
+<li><code>serve</code> refuse de démarrer si le schéma de la source diffère de celui du fichier de données.</li>
+</ul>
+
+<h2 id="import">Importer des données</h2>
+```sh
+lingot import app --dir donnees/
+```
+<p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés. Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import.</p>
+<p>Pour repartir de zéro, supprimez le fichier de données.</p>
+
+<h2 id="fuseau">Fuseau horaire</h2>
+<p><code>now()</code> et les <code>timestamp</code> sont en UTC. <code>today()</code> suit le fuseau de l'application :</p>
+```toml
+[server]
+port = 8080
+timezone = "Europe/Paris"
+```
+
+<h2 id="limites">Limites connues</h2>
+<ul>
+<li>Aucun fichier statique, donc ni feuille de style ni image.</li>
+<li>Une seule transaction d'écriture à la fois.</li>
+<li>Pas de migration de schéma sur une base remplie.</li>
+<li>La limite de tentatives de connexion ne se règle pas.</li>
+</ul>
+<p>Le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> tient la liste des défauts ouverts, et les <a href="{{github}}/issues">tickets GitHub</a> sont ouverts aux retours.</p>

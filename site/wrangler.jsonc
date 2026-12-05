@@ -1,0 +1,11 @@
+// Site statique lingot.run, servi par Cloudflare Workers (fichiers seuls, sans code).
+// Publier : python3 site/build.py && (cd site && npx wrangler deploy)
+{
+  "name": "lingot-site",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  }
+}

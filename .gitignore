@@ -8,3 +8,5 @@ node_modules/
 /jeux/
 *.redb
 essais/
+/site/dist/
+.wrangler/
