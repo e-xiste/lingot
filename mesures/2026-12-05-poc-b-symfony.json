@@ -1,0 +1,947 @@
+{
+  "livraison": "poc-b-symfony",
+  "date": "2026-12-05",
+  "base_url": "http://localhost:8080",
+  "tool": {
+    "name": "k6",
+    "version": "k6 v2.4.0 (commit/dd9395906d, go1.26.11, linux/amd64)"
+  },
+  "machine": {
+    "hostname": "fedora.home",
+    "cpu": "Intel(R) Core(TM) i7-9700KF CPU @ 3.60GHz",
+    "logical_cores": 8,
+    "memory_mb": 64220,
+    "kernel": "7.3.6-300.fc45.x86_64",
+    "os": "Fedora Linux 45 (KDE Plasma Desktop Edition)",
+    "node": "v22.23.3"
+  },
+  "conditions": {
+    "dataset": "/home/e-xiste/PhpstormProjects/e-xiste/lingot/jeux/complet",
+    "warmup_s": 30,
+    "duration_s": 60,
+    "repetitions": 3,
+    "levels": [
+      1,
+      16,
+      64
+    ],
+    "sessions": 64,
+    "aggregation": "médiane des répétitions",
+    "error_threshold_pct": 0.1
+  },
+  "valid": true,
+  "invalid": [],
+  "scenarios": {
+    "P1": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 3.247,
+        "latency_p99_ms": 4.986,
+        "throughput_rps": 285.6,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 3.229,
+            "latency_p99_ms": 4.9,
+            "throughput_rps": 289.8,
+            "error_rate_pct": 0,
+            "requests": 17386
+          },
+          {
+            "latency_median_ms": 3.247,
+            "latency_p99_ms": 5.07,
+            "throughput_rps": 285.6,
+            "error_rate_pct": 0,
+            "requests": 17138
+          },
+          {
+            "latency_median_ms": 3.251,
+            "latency_p99_ms": 4.986,
+            "throughput_rps": 283.3,
+            "error_rate_pct": 0,
+            "requests": 16999
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 8.098,
+        "latency_p99_ms": 23.435,
+        "throughput_rps": 1701.6,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 7.71,
+            "latency_p99_ms": 21.139,
+            "throughput_rps": 1806.8,
+            "error_rate_pct": 0,
+            "requests": 108409
+          },
+          {
+            "latency_median_ms": 8.098,
+            "latency_p99_ms": 23.435,
+            "throughput_rps": 1701.6,
+            "error_rate_pct": 0,
+            "requests": 102093
+          },
+          {
+            "latency_median_ms": 9.72,
+            "latency_p99_ms": 35.457,
+            "throughput_rps": 1366.5,
+            "error_rate_pct": 0,
+            "requests": 81989
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 29.111,
+        "latency_p99_ms": 228.138,
+        "throughput_rps": 1757.9,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 30.883,
+            "latency_p99_ms": 234.881,
+            "throughput_rps": 1653.6,
+            "error_rate_pct": 0,
+            "requests": 99215
+          },
+          {
+            "latency_median_ms": 27.768,
+            "latency_p99_ms": 228.138,
+            "throughput_rps": 1831.5,
+            "error_rate_pct": 0,
+            "requests": 109890
+          },
+          {
+            "latency_median_ms": 29.111,
+            "latency_p99_ms": 224.973,
+            "throughput_rps": 1757.9,
+            "error_rate_pct": 0,
+            "requests": 105471
+          }
+        ]
+      }
+    },
+    "P2": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 3.481,
+        "latency_p99_ms": 5.157,
+        "throughput_rps": 276.8,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 3.479,
+            "latency_p99_ms": 5.157,
+            "throughput_rps": 277.7,
+            "error_rate_pct": 0,
+            "requests": 16661
+          },
+          {
+            "latency_median_ms": 3.481,
+            "latency_p99_ms": 5.291,
+            "throughput_rps": 274.9,
+            "error_rate_pct": 0,
+            "requests": 16495
+          },
+          {
+            "latency_median_ms": 3.484,
+            "latency_p99_ms": 5.147,
+            "throughput_rps": 276.8,
+            "error_rate_pct": 0,
+            "requests": 16608
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 7.614,
+        "latency_p99_ms": 20.549,
+        "throughput_rps": 1814.6,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 7.681,
+            "latency_p99_ms": 20.033,
+            "throughput_rps": 1815.9,
+            "error_rate_pct": 0,
+            "requests": 108952
+          },
+          {
+            "latency_median_ms": 7.614,
+            "latency_p99_ms": 20.647,
+            "throughput_rps": 1804.2,
+            "error_rate_pct": 0,
+            "requests": 108251
+          },
+          {
+            "latency_median_ms": 7.613,
+            "latency_p99_ms": 20.549,
+            "throughput_rps": 1814.6,
+            "error_rate_pct": 0,
+            "requests": 108878
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 28.233,
+        "latency_p99_ms": 192.563,
+        "throughput_rps": 1878.3,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 28.135,
+            "latency_p99_ms": 192.563,
+            "throughput_rps": 1887.6,
+            "error_rate_pct": 0,
+            "requests": 113256
+          },
+          {
+            "latency_median_ms": 28.233,
+            "latency_p99_ms": 181.258,
+            "throughput_rps": 1878.3,
+            "error_rate_pct": 0,
+            "requests": 112698
+          },
+          {
+            "latency_median_ms": 28.348,
+            "latency_p99_ms": 220.902,
+            "throughput_rps": 1849.3,
+            "error_rate_pct": 0,
+            "requests": 110957
+          }
+        ]
+      }
+    },
+    "P3": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 3.105,
+        "latency_p99_ms": 5.1,
+        "throughput_rps": 290.8,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 3.088,
+            "latency_p99_ms": 5.04,
+            "throughput_rps": 293.4,
+            "error_rate_pct": 0,
+            "requests": 17602
+          },
+          {
+            "latency_median_ms": 3.105,
+            "latency_p99_ms": 5.1,
+            "throughput_rps": 290.1,
+            "error_rate_pct": 0,
+            "requests": 17405
+          },
+          {
+            "latency_median_ms": 3.118,
+            "latency_p99_ms": 5.25,
+            "throughput_rps": 290.8,
+            "error_rate_pct": 0,
+            "requests": 17446
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 7.264,
+        "latency_p99_ms": 19.967,
+        "throughput_rps": 1891.4,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 7.264,
+            "latency_p99_ms": 19.967,
+            "throughput_rps": 1891.4,
+            "error_rate_pct": 0,
+            "requests": 113485
+          },
+          {
+            "latency_median_ms": 7.305,
+            "latency_p99_ms": 20.061,
+            "throughput_rps": 1888.4,
+            "error_rate_pct": 0,
+            "requests": 113304
+          },
+          {
+            "latency_median_ms": 7.23,
+            "latency_p99_ms": 19.515,
+            "throughput_rps": 1908.9,
+            "error_rate_pct": 0,
+            "requests": 114533
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 26.526,
+        "latency_p99_ms": 227.486,
+        "throughput_rps": 1949,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 26.526,
+            "latency_p99_ms": 230.869,
+            "throughput_rps": 1949,
+            "error_rate_pct": 0,
+            "requests": 116938
+          },
+          {
+            "latency_median_ms": 26.299,
+            "latency_p99_ms": 227.486,
+            "throughput_rps": 1978.9,
+            "error_rate_pct": 0,
+            "requests": 118735
+          },
+          {
+            "latency_median_ms": 26.733,
+            "latency_p99_ms": 224.864,
+            "throughput_rps": 1936.4,
+            "error_rate_pct": 0,
+            "requests": 116183
+          }
+        ]
+      }
+    },
+    "P4": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 3.701,
+        "latency_p99_ms": 5.43,
+        "throughput_rps": 250.2,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 3.701,
+            "latency_p99_ms": 5.41,
+            "throughput_rps": 250.2,
+            "error_rate_pct": 0,
+            "requests": 15010
+          },
+          {
+            "latency_median_ms": 3.696,
+            "latency_p99_ms": 5.43,
+            "throughput_rps": 251.8,
+            "error_rate_pct": 0,
+            "requests": 15110
+          },
+          {
+            "latency_median_ms": 3.71,
+            "latency_p99_ms": 5.6,
+            "throughput_rps": 247.8,
+            "error_rate_pct": 0,
+            "requests": 14869
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 8.793,
+        "latency_p99_ms": 23.545,
+        "throughput_rps": 1580.5,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 8.793,
+            "latency_p99_ms": 22.895,
+            "throughput_rps": 1593,
+            "error_rate_pct": 0,
+            "requests": 95579
+          },
+          {
+            "latency_median_ms": 8.835,
+            "latency_p99_ms": 24.507,
+            "throughput_rps": 1568.3,
+            "error_rate_pct": 0,
+            "requests": 94097
+          },
+          {
+            "latency_median_ms": 8.79,
+            "latency_p99_ms": 23.545,
+            "throughput_rps": 1580.5,
+            "error_rate_pct": 0,
+            "requests": 94828
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 32.226,
+        "latency_p99_ms": 256.927,
+        "throughput_rps": 1625.4,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 32.226,
+            "latency_p99_ms": 256.927,
+            "throughput_rps": 1625.4,
+            "error_rate_pct": 0,
+            "requests": 97521
+          },
+          {
+            "latency_median_ms": 31.915,
+            "latency_p99_ms": 231.05,
+            "throughput_rps": 1638.6,
+            "error_rate_pct": 0,
+            "requests": 98313
+          },
+          {
+            "latency_median_ms": 34.215,
+            "latency_p99_ms": 272.194,
+            "throughput_rps": 1444.5,
+            "error_rate_pct": 0,
+            "requests": 86670
+          }
+        ]
+      }
+    },
+    "P5": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 1.91,
+        "latency_p99_ms": 3.462,
+        "throughput_rps": 465.1,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 1.906,
+            "latency_p99_ms": 3.413,
+            "throughput_rps": 461.4,
+            "error_rate_pct": 0,
+            "requests": 27684
+          },
+          {
+            "latency_median_ms": 1.911,
+            "latency_p99_ms": 3.462,
+            "throughput_rps": 465.1,
+            "error_rate_pct": 0,
+            "requests": 27908
+          },
+          {
+            "latency_median_ms": 1.91,
+            "latency_p99_ms": 3.495,
+            "throughput_rps": 474.5,
+            "error_rate_pct": 0,
+            "requests": 28470
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 4.289,
+        "latency_p99_ms": 15.212,
+        "throughput_rps": 2912.1,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 4.166,
+            "latency_p99_ms": 15.534,
+            "throughput_rps": 2912.1,
+            "error_rate_pct": 0,
+            "requests": 174726
+          },
+          {
+            "latency_median_ms": 4.289,
+            "latency_p99_ms": 13.135,
+            "throughput_rps": 2945.8,
+            "error_rate_pct": 0,
+            "requests": 176746
+          },
+          {
+            "latency_median_ms": 4.307,
+            "latency_p99_ms": 15.212,
+            "throughput_rps": 2866.6,
+            "error_rate_pct": 0,
+            "requests": 171997
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 15.999,
+        "latency_p99_ms": 177.167,
+        "throughput_rps": 3057.8,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 15.923,
+            "latency_p99_ms": 177.167,
+            "throughput_rps": 3067.2,
+            "error_rate_pct": 0,
+            "requests": 184030
+          },
+          {
+            "latency_median_ms": 16.133,
+            "latency_p99_ms": 189.431,
+            "throughput_rps": 2992,
+            "error_rate_pct": 0,
+            "requests": 179520
+          },
+          {
+            "latency_median_ms": 15.999,
+            "latency_p99_ms": 174.355,
+            "throughput_rps": 3057.8,
+            "error_rate_pct": 0,
+            "requests": 183469
+          }
+        ]
+      }
+    },
+    "A1": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 1.17,
+        "latency_p99_ms": 3.008,
+        "throughput_rps": 770.5,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 1.184,
+            "latency_p99_ms": 4.102,
+            "throughput_rps": 720.5,
+            "error_rate_pct": 0,
+            "requests": 43232
+          },
+          {
+            "latency_median_ms": 1.16,
+            "latency_p99_ms": 3.008,
+            "throughput_rps": 770.5,
+            "error_rate_pct": 0,
+            "requests": 46229
+          },
+          {
+            "latency_median_ms": 1.17,
+            "latency_p99_ms": 2.666,
+            "throughput_rps": 776.1,
+            "error_rate_pct": 0,
+            "requests": 46567
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 2.867,
+        "latency_p99_ms": 7.043,
+        "throughput_rps": 5037.5,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 2.867,
+            "latency_p99_ms": 6.992,
+            "throughput_rps": 5043,
+            "error_rate_pct": 0,
+            "requests": 302580
+          },
+          {
+            "latency_median_ms": 2.883,
+            "latency_p99_ms": 7.143,
+            "throughput_rps": 5001.5,
+            "error_rate_pct": 0,
+            "requests": 300090
+          },
+          {
+            "latency_median_ms": 2.864,
+            "latency_p99_ms": 7.043,
+            "throughput_rps": 5037.5,
+            "error_rate_pct": 0,
+            "requests": 302252
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 11.068,
+        "latency_p99_ms": 26.169,
+        "throughput_rps": 5423.2,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 11.007,
+            "latency_p99_ms": 25.809,
+            "throughput_rps": 5458.7,
+            "error_rate_pct": 0,
+            "requests": 327519
+          },
+          {
+            "latency_median_ms": 11.346,
+            "latency_p99_ms": 27.634,
+            "throughput_rps": 5264.4,
+            "error_rate_pct": 0,
+            "requests": 315861
+          },
+          {
+            "latency_median_ms": 11.068,
+            "latency_p99_ms": 26.169,
+            "throughput_rps": 5423.2,
+            "error_rate_pct": 0,
+            "requests": 325391
+          }
+        ]
+      }
+    },
+    "A2": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 2.1,
+        "latency_p99_ms": 3.619,
+        "throughput_rps": 453.1,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 2.098,
+            "latency_p99_ms": 3.525,
+            "throughput_rps": 453.7,
+            "error_rate_pct": 0,
+            "requests": 27219
+          },
+          {
+            "latency_median_ms": 2.1,
+            "latency_p99_ms": 3.619,
+            "throughput_rps": 453.1,
+            "error_rate_pct": 0,
+            "requests": 27185
+          },
+          {
+            "latency_median_ms": 2.107,
+            "latency_p99_ms": 3.636,
+            "throughput_rps": 451.2,
+            "error_rate_pct": 0,
+            "requests": 27072
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 5.076,
+        "latency_p99_ms": 10.949,
+        "throughput_rps": 2948.3,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 5.076,
+            "latency_p99_ms": 10.949,
+            "throughput_rps": 2948.3,
+            "error_rate_pct": 0,
+            "requests": 176899
+          },
+          {
+            "latency_median_ms": 5.071,
+            "latency_p99_ms": 10.949,
+            "throughput_rps": 2954.1,
+            "error_rate_pct": 0,
+            "requests": 177247
+          },
+          {
+            "latency_median_ms": 5.097,
+            "latency_p99_ms": 11.119,
+            "throughput_rps": 2937.4,
+            "error_rate_pct": 0,
+            "requests": 176246
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 19.375,
+        "latency_p99_ms": 42.71,
+        "throughput_rps": 3115.8,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 19.424,
+            "latency_p99_ms": 42.71,
+            "throughput_rps": 3112.8,
+            "error_rate_pct": 0,
+            "requests": 186770
+          },
+          {
+            "latency_median_ms": 19.375,
+            "latency_p99_ms": 42.879,
+            "throughput_rps": 3115.8,
+            "error_rate_pct": 0,
+            "requests": 186945
+          },
+          {
+            "latency_median_ms": 19.185,
+            "latency_p99_ms": 41.817,
+            "throughput_rps": 3153.4,
+            "error_rate_pct": 0,
+            "requests": 189202
+          }
+        ]
+      }
+    },
+    "A3": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 9.266,
+        "latency_p99_ms": 13.791,
+        "throughput_rps": 104.1,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 5.801,
+            "latency_p99_ms": 12.03,
+            "throughput_rps": 145.4,
+            "error_rate_pct": 0,
+            "requests": 8722
+          },
+          {
+            "latency_median_ms": 9.365,
+            "latency_p99_ms": 13.863,
+            "throughput_rps": 103.3,
+            "error_rate_pct": 0,
+            "requests": 6197
+          },
+          {
+            "latency_median_ms": 9.266,
+            "latency_p99_ms": 13.791,
+            "throughput_rps": 104.1,
+            "error_rate_pct": 0,
+            "requests": 6244
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 14.15,
+        "latency_p99_ms": 28.724,
+        "throughput_rps": 1050.5,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 14.227,
+            "latency_p99_ms": 28.329,
+            "throughput_rps": 1046.5,
+            "error_rate_pct": 0,
+            "requests": 62792
+          },
+          {
+            "latency_median_ms": 14.15,
+            "latency_p99_ms": 28.724,
+            "throughput_rps": 1052.8,
+            "error_rate_pct": 0,
+            "requests": 63169
+          },
+          {
+            "latency_median_ms": 14.069,
+            "latency_p99_ms": 28.82,
+            "throughput_rps": 1050.5,
+            "error_rate_pct": 0,
+            "requests": 63027
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 32.219,
+        "latency_p99_ms": 56.574,
+        "throughput_rps": 1897.3,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 32.334,
+            "latency_p99_ms": 58.701,
+            "throughput_rps": 1877.5,
+            "error_rate_pct": 0,
+            "requests": 112647
+          },
+          {
+            "latency_median_ms": 32.219,
+            "latency_p99_ms": 56.574,
+            "throughput_rps": 1897.3,
+            "error_rate_pct": 0,
+            "requests": 113840
+          },
+          {
+            "latency_median_ms": 31.839,
+            "latency_p99_ms": 53.695,
+            "throughput_rps": 1924.8,
+            "error_rate_pct": 0,
+            "requests": 115490
+          }
+        ]
+      }
+    },
+    "M1": {
+      "1": {
+        "valid": true,
+        "latency_median_ms": 4.086,
+        "latency_p99_ms": 111.046,
+        "throughput_rps": 104.9,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 4.191,
+            "latency_p99_ms": 111.046,
+            "throughput_rps": 102.7,
+            "error_rate_pct": 0,
+            "requests": 6159
+          },
+          {
+            "latency_median_ms": 4.086,
+            "latency_p99_ms": 110.552,
+            "throughput_rps": 111.6,
+            "error_rate_pct": 0,
+            "requests": 6693
+          },
+          {
+            "latency_median_ms": 4.075,
+            "latency_p99_ms": 111.33,
+            "throughput_rps": 104.9,
+            "error_rate_pct": 0,
+            "requests": 6296
+          }
+        ]
+      },
+      "16": {
+        "valid": true,
+        "latency_median_ms": 8.382,
+        "latency_p99_ms": 179.459,
+        "throughput_rps": 769.4,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 9.031,
+            "latency_p99_ms": 203.572,
+            "throughput_rps": 727.1,
+            "error_rate_pct": 0,
+            "requests": 43625
+          },
+          {
+            "latency_median_ms": 8.382,
+            "latency_p99_ms": 179.459,
+            "throughput_rps": 769.4,
+            "error_rate_pct": 0,
+            "requests": 46164
+          },
+          {
+            "latency_median_ms": 8.352,
+            "latency_p99_ms": 176.48,
+            "throughput_rps": 788.8,
+            "error_rate_pct": 0,
+            "requests": 47327
+          }
+        ]
+      },
+      "64": {
+        "valid": true,
+        "latency_median_ms": 51.386,
+        "latency_p99_ms": 408.407,
+        "throughput_rps": 829.6,
+        "error_rate_pct": 0,
+        "error_rate_pct_max": 0,
+        "repetitions": [
+          {
+            "latency_median_ms": 51.065,
+            "latency_p99_ms": 408.407,
+            "throughput_rps": 840.3,
+            "error_rate_pct": 0,
+            "requests": 50418
+          },
+          {
+            "latency_median_ms": 51.386,
+            "latency_p99_ms": 398.352,
+            "throughput_rps": 829.6,
+            "error_rate_pct": 0,
+            "requests": 49778
+          },
+          {
+            "latency_median_ms": 51.493,
+            "latency_p99_ms": 416.99,
+            "throughput_rps": 823.4,
+            "error_rate_pct": 0,
+            "requests": 49401
+          }
+        ]
+      }
+    }
+  },
+  "throughput_rps_at_top_level": {
+    "P1": 1757.9,
+    "P2": 1878.3,
+    "P3": 1949,
+    "P4": 1625.4,
+    "P5": 3057.8,
+    "A1": 5423.2,
+    "A2": 3115.8,
+    "A3": 1897.3,
+    "M1": 829.6
+  },
+  "top_level": 64,
+  "memory": {
+    "idle": {
+      "processes": 14,
+      "rss_mb": 911.1,
+      "pss_mb": null
+    },
+    "under_m1": {
+      "rss_mb_max": 16760.2,
+      "rss_mb_median": 16204.9,
+      "pss_mb_max": null,
+      "processes": 43
+    }
+  },
+  "processes": 14,
+  "cold_start_ms": 908,
+  "import_s": 12.278,
+  "disk_mb": null,
+  "page_weight": {
+    "P1": {
+      "url": "/",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 12172,
+      "css_bytes": 2974,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "transfer_bytes": 4105,
+      "total_bytes": 15146
+    },
+    "P2": {
+      "url": "/lists/8478",
+      "status": 200,
+      "requests": 2,
+      "html_bytes": 78253,
+      "css_bytes": 2974,
+      "js_bytes": 0,
+      "other_bytes": 0,
+      "transfer_bytes": 6206,
+      "total_bytes": 81227
+    }
+  },
+  "notes": [
+    "pas de --data-path : taille sur disque non mesurée"
+  ]
+}

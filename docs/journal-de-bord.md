@@ -176,3 +176,43 @@ Un autre agent neuf, avec le seul serveur MCP, a écrit « Prêts », la bibliot
 Précisions ajoutées à la spécification MCP d'après ses remarques : `filter` admis dans le total par ligne, avec un exemple ; `is null` est un filtre après lecture de l'index ; un formulaire refusé par une règle rend une page 403 nue, l'API rend `forbidden` ; `request.error` ne porte pas le nom du champ fautif. Spécification : 14 700 octets.
 
 Questions ouvertes : `request.error` ne dit pas quel champ est fautif pour `invalid_param` ; un refus de règle sur un formulaire sort de la mise en page de l'application ; un champ obligatoire vide et une date mal formée donnent le même message.
+
+## POC : Lingot contre Symfony (5 décembre 2026)
+
+Protocole dans `docs/08-decisions.md`. Deux agents Claude Opus 5.5, le même cahier des charges, la suite gelée cachée, un essai par pile. Livraisons et traces du jury gardées dans `essais/poc/` (hors dépôt).
+
+Développement :
+
+| | A, Lingot | B, Symfony 8.2, Doctrine, PostgreSQL 18, FrankenPHP |
+|---|---|---|
+| Tours de jury pour 95 sur 95 | 1 | 2 (80 sur 95 au premier) |
+| Durée de travail de l'agent | 8 min 27 s | 39 min 17 s |
+| Tokens | 117 000 | 300 000 |
+| Appels d'outils | 42 | 135 |
+| Lignes écrites | 568 | environ 2 680 |
+
+Les 15 échecs de B au premier tour : 14 venaient du refus d'une adresse accentuée à l'inscription (d'après son propre diagnostic), un d'un formulaire placé dans un paragraphe.
+
+Charge (`mesures/2026-12-05-poc-a-lingot.json`, `mesures/2026-12-05-poc-b-symfony.json`), campagnes valides, 0 % d'erreurs des deux côtés. Débit à 64 connexions, médiane / p99 en ms :
+
+| Scénario | A | B | Rapport de débit |
+|---|---|---|---|
+| P1 | 5 332, 11,8 / 23,6 | 1 758, 29,1 / 228 | 3,0 |
+| P2 | 16 881, 3,5 / 9,5 | 1 878, 28,2 / 193 | 9,0 |
+| P3 | 13 998, 4,2 / 11,0 | 1 949, 26,5 / 227 | 7,2 |
+| P4 | 5 070, 12,4 / 24,9 | 1 625, 32,2 / 257 | 3,1 |
+| P5 | 51 627, 1,0 / 4,1 | 3 058, 16,0 / 177 | 16,9 |
+| A1 | 44 219, 1,2 / 4,7 | 5 423, 11,1 / 26,2 | 8,2 |
+| A2 | 18 380, 3,2 / 8,7 | 3 116, 19,4 / 42,7 | 5,9 |
+| A3 | 2 607, 23,7 / 45,5 | 1 897, 32,2 / 56,6 | 1,4 |
+| M1 | 2 442, 24,6 / 59,6 | 830, 51,4 / 408 | 2,9 |
+
+B est devant sur un point : A3 à 16 connexions (1 051 contre 760 requêtes par seconde) ; à une connexion les deux sont à égalité (104 contre 102).
+
+Autres relevés : import 12,9 s (A) et 12,3 s (B) ; démarrage à froid 27 ms et 908 ms ; processus 1 et 14 au repos (43 sous M1) ; données sur disque après campagne 1 090 Mo et 694 Mo (B : `pg_database_size`, relevé à la main) ; page P1 8,8 Ko en une requête et 15,1 Ko en deux (B sert une feuille de style, A n'en a pas).
+
+Mémoire : A 94 Mo au repos, 549 Mo sous M1. Pour B le relevé (911 Mo au repos, 16,8 Go sous M1) additionne la mémoire résidente de chaque processus PostgreSQL, qui compte plusieurs fois les 2 Go de tampons partagés : il surestime, et le PSS n'a pas pu être lu. Non comparable en l'état.
+
+Limites : un essai par pile, pas de variance ; les deux agents développaient en même temps sur la même machine ; le jury est l'auteur de Lingot ; la livraison B a des pages stylées, la A non (Lingot ne sert pas de fichier statique) ; B a choisi au second tour des sessions verrouillées, qui coûtent en charge ; machine de bureau non dédiée.
+
+Défauts de Lingot relevés par l'agent A : la limite de vingt étiquettes ne s'exprime qu'en variante (colonne d'emplacements), et ne tient pas pour les tâches importées ; la limite de connexions compte les connexions réussies et ne se règle pas ; le port de `lingot dev` ne se choisit que dans `lingot.toml` ; le sort des colonnes absentes d'un CSV à l'import n'est pas documenté.
