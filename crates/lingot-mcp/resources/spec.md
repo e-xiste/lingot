@@ -159,9 +159,11 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 - L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
 - `now()` et les `timestamp` sont en UTC. `today()` suit `[server] timezone = "Europe/Paris"` de `lingot.toml` (nom IANA ; UTC si la clé est absente).
-- Écriture refusée par une règle : 403 `forbidden`, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Lecture d'une ligne absente ou d'autrui par `returns one` : 404.
+- Écriture refusée par une règle : 403, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Par l'API : `{"error": {"code": "forbidden"}}`. Par un formulaire : une page 403 nue, sans retour à la page ni `request.error` ; ne propose le formulaire qu'à qui a le droit. Lecture d'une ligne absente ou d'autrui par `returns one` : 404.
 - Agrégat sans `group by` : une seule ligne, toujours présente ; admis avec `returns one` (`select coalesce(sum(m.qty), 0) as stock from moves m where m.item_id = :item_id`).
-- Total par ligne (stock, nombre d'éléments) : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock` dans la projection. Voir `lingot://recettes/agregats`.
+- Total par ligne (stock, nombre d'éléments) : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock` dans la projection. `filter` et d'autres conditions y sont admis : `(select count(*) filter (where l.returned_on is null) from loans l where l.item_id = i.id) as open_loans`. Voir `lingot://recettes/agregats`.
+- `x is null` et `x is not null` sont des filtres appliqués après la lecture de l'index, pas des égalités d'index.
+- `request.error` ne porte que le code (`invalid_param`), pas le nom du champ fautif.
 - Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
 - `check` et `values` acceptent les mêmes expressions qu'un `where` : `and`, `or`, `not`, comparaisons, `exists`, fonctions.
 - Case à cocher : `<input type="checkbox" name="x">` envoie `on`, lu comme `true` ; absente, `false`.

@@ -162,3 +162,17 @@ Rejouée deux fois avec les mêmes conditions que celle du jalon 8. Les deux son
 - **Écart restant sur P2 et P3** : il ne vient pas du code. Essai croisé à 64 connexions, même base, binaire du jalon 8 contre binaire courant : P2 14 236 et 14 544 contre 14 452 et 14 522 ; P3 917 et 901 contre 920 et 912. Le binaire du jalon 8 ne retrouve donc pas non plus ses chiffres du 4 décembre : l'écart tient à l'état de la machine (poste de bureau, pas de machine dédiée). La cause exacte n'est pas cherchée.
 
 Enseignement : une campagne ne se compare à une autre qu'avec un essai croisé des deux binaires le même jour. Les essais croisés tournent sur la base laissée par la campagne (plus de tâches par liste), leurs débits absolus ne se comparent pas à ceux des campagnes.
+
+## Seconde épreuve par un agent neuf (5 décembre 2026)
+
+Un autre agent neuf, avec le seul serveur MCP, a écrit « Prêts », la bibliothèque d'objets d'une association : objets, adhérents, prêts avec retour, retards, tableau de bord, vitrine publique, API par jeton. Le cahier des charges exigeait sans les nommer les deux nouveautés : un compteur par ligne dans trois listes paginées, et « aujourd'hui » à l'heure de Kiritimati (UTC+14).
+
+- **`lingot check` sans erreur au premier appel.** Un seul appel en tout. Moins de trois minutes d'après l'horloge relevée par l'agent (12:55:52 au début, 12:57:20 au premier `check`, 12:58:35 à la fin). `check` rejoué ici sur son application : ok.
+- Les douze exigences sont faites, aucune en variante. Les totaux par ligne sont écrits par `(select count(*) filter (...) ...)` et `(select min(...) filter (...) ...)`, y compris dans la vitrine et l'API.
+- Vérifié par HTTP par l'agent : compteurs par objet et par adhérent avant et après un retour, pagination et filtre conservé, double retour refusé, prêt d'un objet cassé ou retiré refusé, suppression d'adhérent refusée, retards triés, cloisonnement entre deux utilisateurs (404 en lecture, 403 en écriture, API comprise), vitrine sans cookie, API (401, 201, 404, 400). Aucune erreur 500.
+- Fuseau : la date UTC valait 2026-12-05 et celle de Kiritimati 2026-12-06 ; l'application a enregistré 2026-12-06.
+- Non vérifié par l'agent : pagination de la vitrine, des adhérents et des retards au-delà d'une page ; limitation de débit ; rechargement à chaud. Les messages d'erreur du compilateur n'ont pas été exercés, faute d'erreur.
+
+Précisions ajoutées à la spécification MCP d'après ses remarques : `filter` admis dans le total par ligne, avec un exemple ; `is null` est un filtre après lecture de l'index ; un formulaire refusé par une règle rend une page 403 nue, l'API rend `forbidden` ; `request.error` ne porte pas le nom du champ fautif. Spécification : 14 700 octets.
+
+Questions ouvertes : `request.error` ne dit pas quel champ est fautif pour `invalid_param` ; un refus de règle sur un formulaire sort de la mise en page de l'application ; un champ obligatoire vide et une date mal formée donnent le même message.
