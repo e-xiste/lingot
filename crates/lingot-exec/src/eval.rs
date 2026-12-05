@@ -96,6 +96,9 @@ pub struct Exec<'a, R: Reader> {
     /// Instant de l'exécution, en microsecondes : `now()` et `today()` sont
     /// stables pendant toute l'exécution.
     pub now: i64,
+    /// Jour de `now` dans le fuseau de l'application, calculé une fois :
+    /// `today()` est évalué par ligne et ne doit pas prendre de verrou.
+    today: i32,
     /// Lignes lues dans les tables.
     pub rows_read: Cell<u64>,
 }
@@ -197,6 +200,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             params,
             user,
             now,
+            today: day_of(now),
             rows_read: Cell::new(0),
         }
     }
@@ -220,7 +224,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 }
             }
             CExpr::Now => Value::Ts(self.now),
-            CExpr::Today => Value::Date(day_of(self.now)),
+            CExpr::Today => Value::Date(self.today),
             CExpr::Lower(a) => match self.eval(a, s)? {
                 Value::Text(t) => Value::Text(t.to_lowercase().into()),
                 _ => Value::Null,
