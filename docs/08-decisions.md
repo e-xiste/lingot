@@ -170,3 +170,18 @@ Traitées à la demande de l'utilisateur ; les deux premières étendent le lang
 ## `today()` calculé une fois par exécution (5 décembre 2026)
 
 La campagne de charge rejouée a montré 13,7 % de débit en moins sur P1 : `today()` lisait le verrou du fuseau à chaque ligne. Le jour courant est maintenant calculé à la création de l'exécution, comme `now()` : il est stable pendant toute l'exécution et ne coûte aucun verrou par ligne. Les mesures d'avant correctif sont gardées dans `mesures/2026-12-05-lingot-avant-correctif.json`.
+
+## Protocole du POC (5 décembre 2026)
+
+Lancé à la demande de l'utilisateur. Les questions laissées ouvertes sont tranchées ainsi :
+
+- **Agents** : deux agents Claude Opus 5.5, lancés en même temps, sans contexte commun. Chacun reçoit `docs/04-todo-cahier-des-charges.md` tel quel, le même jeu d'essai réduit (`gen-data --small --seed 42`) et les mêmes consignes de déroulé et de rapport.
+- **Agent A** : Lingot, avec le serveur MCP pour seule source (par un client en ligne de commande, un serveur neuf par appel) et le binaire du commit courant. Interdiction de lire le dépôt.
+- **Agent B** : Symfony, Doctrine et PostgreSQL (l'hypothèse de départ), PostgreSQL par Docker, serveur de production à son choix, accès à sa connaissance de la pile et à sa documentation. Interdiction de lire le dépôt.
+- **Jury** : la suite gelée, cachée. Après chaque livraison, l'agent ne reçoit que les noms des tests en échec. Quatre tours de jury au plus.
+- **Budget** : pas de plafond de tokens ni de durée ; les deux sont relevés (durée et tokens rendus par l'outil, heures notées par l'agent).
+- **Ports** : 8080 réservé au jury, 8081 et 8082 pour le développement, puisque les deux agents travaillent en même temps sur la même machine.
+- **Mesures** : campagne `run-all` complète sur chaque livraison finale, l'une après l'autre, sur la même machine.
+- **Correction avant départ** : la spécification MCP ne décrivait ni `lingot serve` ni `lingot import`, sans lesquels le `run.sh` du cahier des charges ne s'écrit pas. Une section « Production » de trois lignes est ajoutée avant le lancement.
+
+Limites connues : un seul essai par pile (pas de répétition, donc pas de variance) ; les deux agents partagent la machine pendant le développement ; le jury est l'auteur de Lingot.
