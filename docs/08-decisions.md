@@ -166,3 +166,7 @@ Traitées à la demande de l'utilisateur ; les deux premières étendent le lang
 - **`[server] timezone` dans `lingot.toml`.** `today()` suit ce fuseau (nom IANA), UTC par défaut. `now()` et les `timestamp` restent en UTC. Lecture directe des fichiers TZif de `/usr/share/zoneinfo` (transitions, puis règle POSIX du pied de fichier), environ 200 lignes, sans dépendance : une bibliothèque de fuseaux aurait apporté sa propre base. Un nom inconnu est une E0130 dès `check`. Limites : les règles POSIX en jours juliens (`Jn`) ne sont pas lues (le décalage d'hiver s'applique) ; le fuseau est un état du processus, fixé au chargement du programme.
 - **403 plutôt que 404 sur une écriture refusée par un prédicat.** Conservé : la règle est évaluée avant l'action et ne distingue pas une ligne absente d'une ligne d'autrui, ce qui ne révèle pas l'existence d'une ligne. Documenté dans la spécification MCP.
 - Le test de syntaxe existant qui exige E0110 pour `(select 1)` est resté tel quel : l'analyseur ne laisse passer que les sous-requêtes qui commencent par un agrégat.
+
+## `today()` calculé une fois par exécution (5 décembre 2026)
+
+La campagne de charge rejouée a montré 13,7 % de débit en moins sur P1 : `today()` lisait le verrou du fuseau à chaque ligne. Le jour courant est maintenant calculé à la création de l'exécution, comme `now()` : il est stable pendant toute l'exécution et ne coûte aucun verrou par ligne. Les mesures d'avant correctif sont gardées dans `mesures/2026-12-05-lingot-avant-correctif.json`.

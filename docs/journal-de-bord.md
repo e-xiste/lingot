@@ -150,4 +150,15 @@ Questions ouvertes relevées : total par ligne dans une vue paginée ; `today()`
 - Fuseau de `today()` : `[server] timezone`. Essayé de bout en bout à 23 h 41 UTC le 4 décembre : un mouvement créé porte le 4 en `Pacific/Pago_Pago` et le 5 en `Pacific/Kiritimati`.
 - 403 sur écriture refusée : conservé et documenté.
 - Vérifications : 94 tests unitaires, `fmt` et `clippy` propres, `reference/todo` et `examples/notes` passent `check`, suite d'acceptation rejouée sur base vide : 95 sur 95.
-- Non mesuré : l'effet de la lecture du fuseau sur le débit (un verrou en lecture par appel de `today()`), et le coût d'un total par ligne sur de gros volumes.
+- Non mesuré : le coût d'un total par ligne sur de gros volumes. L'effet du fuseau sur le débit a été mesuré et corrigé depuis (voir « Campagne de charge rejouée »).
+
+## Campagne de charge rejouée (5 décembre 2026)
+
+Rejouée deux fois avec les mêmes conditions que celle du jalon 8. Les deux sont valides, 0 % d'erreurs sur les 81 mesures.
+
+- **Première reprise** (`mesures/2026-12-05-lingot-avant-correctif.json`, commit `1efdac7`) : P1 perd 13,7 % de débit à 64 connexions (5 194, puis 4 481 requêtes par seconde). Cause : depuis l'ajout du fuseau, `today()` lisait un verrou partagé à chaque ligne comptée par le tableau de bord. Essai croisé sur P1 à 16 connexions, même base : binaire du jalon 8, 769 et 762 ; binaire fautif, 529 et 524 ; binaire corrigé, 771 et 765.
+- **Correctif** : le jour courant est calculé une fois par exécution (`Exec::today`), plus aucun verrou par ligne.
+- **Seconde reprise** (`mesures/2026-12-05-lingot.json`, commit `eb04cd1`), débit à 64 connexions, entre parenthèses l'écart au 4 décembre : P1 4 970 (−4,3 %), P2 15 196 (−8,4 %), P3 13 027 (−7,4 %), P4 4 552 (+2,6 %), P5 47 306 (−1,5 %), A1 40 544 (−1,9 %), A2 16 959 (−1,3 %), A3 2 628 (+0,8 %), M1 2 325 (+0,6 %). Import 14,3 s, démarrage à froid 33 ms, mémoire 127 Mo au repos et 565 Mo au maximum, 816 Mo sur disque.
+- **Écart restant sur P2 et P3** : il ne vient pas du code. Essai croisé à 64 connexions, même base, binaire du jalon 8 contre binaire courant : P2 14 236 et 14 544 contre 14 452 et 14 522 ; P3 917 et 901 contre 920 et 912. Le binaire du jalon 8 ne retrouve donc pas non plus ses chiffres du 4 décembre : l'écart tient à l'état de la machine (poste de bureau, pas de machine dédiée). La cause exacte n'est pas cherchée.
+
+Enseignement : une campagne ne se compare à une autre qu'avec un essai croisé des deux binaires le même jour. Les essais croisés tournent sur la base laissée par la campagne (plus de tâches par liste), leurs débits absolus ne se comparent pas à ceux des campagnes.
