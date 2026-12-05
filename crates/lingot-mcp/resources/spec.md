@@ -148,6 +148,10 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 
 `lingot_check` après chaque modification : corrige d'après `fix`, puis lis `lingot://erreurs/<code>` si besoin. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles et les tables touchées, `lingot_dev` sert l'application et la recharge à chaque changement.
 
+## Production
+
+`lingot serve <app>` sert en production. `lingot import <app> --dir <d>` charge un `<table>.csv` par table (en-tête = colonnes, `id` conservés ; `auth_user.csv` : `id,email,password` en clair, haché). Pour vider : supprime le fichier de données.
+
 ## Essayer par HTTP
 
 `lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` si la source est fautive ; `reloads` augmente à chaque rechargement appliqué, attends qu'il change après une modification (l'ancienne version répond alors). Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.
