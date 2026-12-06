@@ -630,20 +630,15 @@ fn the_bounds_of_a_page_size_are_checked() {
         "unexpected `max`",
         "`max` follows a page size only",
     );
-    // Dans une vue, `limit` reste un mot réservé : aucun paramètre ne porte
-    // ce nom.
+    // Une vue `page n max m` reçoit `limit` d'office : elle ne le déclare
+    // pas. Ailleurs, un paramètre peut porter ce nom réservé.
     refused(
         "view v(staff_id id, limit int = null) as select b.id from bookings b where b.staff_id = :staff_id order by b.start, b.id page 50 max 100; policy v: is_staff();",
-        "E0101",
-        "`limit` is a reserved word",
-        "limit_",
+        "E0207",
+        "parameter name `limit` is reserved here",
+        "receives `limit` implicitly",
     );
-    refused(
-        "action a(limit int) as begin return :limit as n; end; policy a: authenticated;",
-        "E0101",
-        "`limit` is a reserved word",
-        "limit_",
-    );
+    prog("action a(limit int) as begin return :limit as n; end; policy a: authenticated;");
 }
 
 #[test]

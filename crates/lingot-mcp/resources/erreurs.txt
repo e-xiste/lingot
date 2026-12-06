@@ -58,7 +58,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section manquante ou valeur mal typée. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `[data] path`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune : un nom de variable d'environnement en majuscules, un en-tête qui commence par `X-`). Section `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne (liste : `lingot://recettes/api-contrat`), une fois par code.
+Clé inconnue, section manquante ou valeur hors bornes. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000, défaut 200000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute` (1 à 1000), `[data] path`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune : une variable d'environnement en majuscules, un en-tête en `X-`). `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne (liste : `lingot://recettes/api-contrat`), une fois par code.
 --- bad toml
 name = "notes"
 colour = "red"
@@ -304,7 +304,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-`array(select ...)` : liée à la ligne par une égalité (ou menée par une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.parent_id = p.id) as n`, un seul agrégat, une égalité avec la ligne, sans `group by`, `order by` ni `limit`. Les deux n'existent que dans la projection d'une vue.
+`array(select ...)` : liée à la ligne par une égalité (ou une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.p_id = p.id) as n`, une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, sans `group by`, `order by`, `limit`. Projection d'une vue seulement.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;
@@ -387,6 +387,12 @@ page "/notes/{note_id}" (note_id id) render "login.html";
 Une URL `/static/<nom>` désigne un fichier présent dans `static/`, écrit en entier, sans `{{...}}` : `<link rel="stylesheet" href="/static/app.css">`. `href="/static/{{params.theme}}.css"` est refusé ; pour choisir entre deux fichiers, entoure des balises entières d'un `{{#if}}`.
 --- bad none
 --- good none
+# E0510 `else` d'un paramètre invalide
+`page "/p" (day date = null else 'bad_day')` : mal formé dans la chaîne de requête, le paramètre prend son défaut, la page est rendue (200) et `{{request.error}}` vaut le code (le message d'un formulaire l'emporte). Seulement sur un paramètre de page, avec un défaut, hors segment du chemin, d'un autre type que `text` ; le code a la forme de ceux de `check`. Sans `else`, la page répond 400.
+--- bad lingot
+page "/day" (day date else 'bad_day') render "login.html";
+--- good lingot
+page "/day" (day date = null else 'bad_day') render "login.html";
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot
@@ -428,3 +434,13 @@ expose action add_note as post "/api/notes" returns my_notes();
 view note_count() returns one as select count(*) as notes from notes n where n.owner = session.user_id;
 policy note_count: authenticated;
 expose action add_note as post "/api/notes" status 201 returns note_count();
+# E0607 `or` entre vues invalide
+`expose view a or b as get "...";`, `load x = a(...) or b(...)` : deux à quatre vues ; la première dont la règle admet l'appelant répond. Mêmes colonnes, même forme (`returns one`, `page`, `limit`) ; pour `expose`, mêmes paramètres. Une vue `public` en dernier ; ni `operator`, ni action.
+--- bad lingot
+view all_notes() as select n.id from notes n order by n.id limit 100 scan (notes);
+policy all_notes: authenticated;
+expose view all_notes or my_notes as get "/api/notes";
+--- good lingot
+view all_notes() as select n.id, n.title, n.color from notes n order by n.title, n.id limit 100 scan (notes);
+policy all_notes: exists (select 1 from notes n where n.owner = session.user_id and n.pinned = true);
+expose view all_notes or my_notes as get "/api/notes";

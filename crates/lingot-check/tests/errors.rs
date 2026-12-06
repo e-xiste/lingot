@@ -487,6 +487,30 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0510",
+            "page \"/day\" (day date else 'bad_day') render \"login.html\";",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0510",
+            "view v(day date = null else 'bad_day') as select n.id from notes n where n.owner = session.user_id limit 1; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0607",
+            "view all_notes() as select n.id, n.title from notes n order by n.title, n.id limit 100 scan (notes); policy all_notes: authenticated; expose view all_notes or my_notes as get \"/api/notes\";",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0607",
+            "expose view my_notes or my_notes as get \"/api/notes\";",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

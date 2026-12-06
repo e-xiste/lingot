@@ -1129,17 +1129,19 @@ fn a_view_reads_its_checks_and_its_maximum_page_size() {
     let Decl::Page(p) = &d[0] else { panic!() };
     assert_eq!(p.params[1].name.name, "limit");
     assert_eq!(p.loads[0].args[1].0.name, "limit");
+    // Un paramètre peut porter un nom réservé ; le nom d'un `load`, non.
     for src in [
         "view v(limit int) as select b.id from bookings b limit 1;",
         "action a(limit int) as begin return :limit as n; end;",
         "predicate p(limit int) as :limit > 0;",
         "download \"/f/{id}\" (id id, limit int = null) from v(id => :id);",
         "page \"/a\" (order int = null) render \"a.html\";",
-        "page \"/a\" (n int = null) load limit = v() render \"a.html\";",
     ] {
-        let e = err(src);
-        assert!(e.code == "E0101" && e.message.contains("reserved word"), "{src}: {e:?}");
+        ok(src);
     }
+    let src = "page \"/a\" (n int = null) load limit = v() render \"a.html\";";
+    let e = err(src);
+    assert!(e.code == "E0101" && e.message.contains("reserved word"), "{src}: {e:?}");
 }
 
 /// `returns <vue>(<param> => <nom>, ...)` : après le chemin et `status`, des

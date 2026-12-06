@@ -1233,8 +1233,65 @@ fn view_as<R: Reader>(
     let mut s = Slots::new(view.nslots);
     // La règle d'abord : un refus ne révèle rien des conditions d'entrée.
     check_policy(&ex, &view.policy, &mut s)?;
+    view_admitted(&ex, &mut s, view, cursor, limit)
+}
+
+/// Un appel parmi ceux d'un `or` de vues : la vue, ses arguments, son
+/// curseur et la taille de page demandée.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewCall<'a> {
+    pub view: &'a View,
+    pub params: &'a [Value],
+    pub cursor: Option<&'a str>,
+    pub limit: Option<u64>,
+}
+
+/// `expose view a or b` et `load x = a(...) or b(...)` : les vues sont
+/// essayées dans l'ordre ; la première dont la règle admet l'appelant répond,
+/// et ses `check`, ses erreurs et son résultat sont définitifs. Si toutes
+/// refusent, l'erreur est celle du dernier refus. Rend aussi le rang de la
+/// vue qui a répondu (ou refusé en dernier). Les lectures des règles et de
+/// la vue retenue partagent le budget `spent`.
+pub fn run_view_first<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    calls: &[ViewCall<'_>],
+    caller: Caller,
+    now: i64,
+    spent: &Cell<u64>,
+) -> (usize, Result<ViewResult, ExecError>) {
+    let (user, operator) = match caller {
+        Caller::User(u) => (u, false),
+        Caller::Operator => (None, true),
+    };
+    let mut last = (0, Err(ExecError::Forbidden));
+    for (i, call) in calls.iter().enumerate() {
+        let ex = Exec::new(schema, r, call.params, user, now)
+            .as_operator(operator)
+            .sharing(spent);
+        let mut s = Slots::new(call.view.nslots);
+        match check_policy(&ex, &call.view.policy, &mut s) {
+            Ok(()) => return (i, view_admitted(&ex, &mut s, call.view, call.cursor, call.limit)),
+            // La règle refuse : la vue suivante est essayée.
+            Err(e @ (ExecError::Unauthenticated | ExecError::Forbidden | ExecError::NotFound)) => last = (i, Err(e)),
+            // La règle n'a pas pu être jugée (budget, calcul) : définitif.
+            Err(e) => return (i, Err(e)),
+        }
+    }
+    last
+}
+
+/// La suite d'une vue dont la règle a admis l'appelant : conditions
+/// d'entrée, curseur, requête.
+fn view_admitted<R: Reader>(
+    ex: &Exec<'_, R>,
+    s: &mut Slots,
+    view: &View,
+    cursor: Option<&str>,
+    limit: Option<u64>,
+) -> Result<ViewResult, ExecError> {
     for k in &view.checks {
-        if !matches!(ex.eval(&k.cond, &mut s)?, Value::Bool(true)) {
+        if !matches!(ex.eval(&k.cond, s)?, Value::Bool(true)) {
             return Err(ExecError::Failed(k.code.clone()));
         }
     }
@@ -1252,7 +1309,7 @@ fn view_as<R: Reader>(
         Some(_) => return Err(ExecError::BadCursor),
         None => None,
     };
-    let rows = ex.query_sized(&view.query, &mut s, cursor.as_deref(), page)?;
+    let rows = ex.query_sized(&view.query, s, cursor.as_deref(), page)?;
     if view.returns_one && rows.rows.is_empty() {
         return Err(ExecError::NotFound);
     }

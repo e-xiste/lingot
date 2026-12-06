@@ -123,7 +123,11 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         Write::ClockSet { at } => {
             clock.set(at);
             Written {
-                values: vec![Value::Ts(clock.at(real)), Value::Bool(at.is_some())],
+                // L'heure réelle est rendue à la seconde entière.
+                values: vec![
+                    Value::Ts(at.unwrap_or(real.div_euclid(1_000_000) * 1_000_000)),
+                    Value::Bool(at.is_some()),
+                ],
                 ..Default::default()
             }
         }

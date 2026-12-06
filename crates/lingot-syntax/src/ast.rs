@@ -64,6 +64,10 @@ pub struct Param {
     pub name: Ident,
     pub ty: Ident,
     pub default: Option<Expr>,
+    /// `else '<code>'` après le défaut : sur une page, une valeur mal formée
+    /// de la chaîne de requête donne le défaut et ce code dans
+    /// `request.error`, au lieu d'une page 400.
+    pub else_code: Option<(String, Span)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,12 +216,18 @@ pub struct Load {
     pub name: Ident,
     pub view: Ident,
     pub args: Vec<(Ident, Expr)>,
+    /// `load x = a(...) or b(...)` : les vues suivantes, chacune avec ses
+    /// arguments. La première dont la règle admet l'appelant répond.
+    pub alts: Vec<(Ident, Vec<(Ident, Expr)>)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExposeDecl {
     pub is_view: bool,
     pub name: Ident,
+    /// `expose view a or b as get ...` : les vues suivantes. La première
+    /// dont la règle admet l'appelant répond.
+    pub alts: Vec<Ident>,
     /// Vrai pour `post` seulement ; `method` dit tout.
     pub method_post: bool,
     pub method: Method,

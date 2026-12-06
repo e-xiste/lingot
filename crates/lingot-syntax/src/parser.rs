@@ -207,19 +207,19 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// Un identifiant, ou le mot réservé `limit` : le paramètre implicite
-    /// d'une vue `page n max m`, que seuls une page et un argument nommé
-    /// peuvent écrire.
-    fn ident_or_limit(&mut self, what: &str) -> PResult<Ident> {
-        if self.is_kw("limit") {
-            let span = self.span();
-            self.bump();
-            return Ok(Ident {
-                name: "limit".into(),
-                span,
-            });
+    /// Le nom d'un paramètre, déclaré ou donné en argument nommé : un mot
+    /// réservé y est admis (`from date = null`, `from => :from`), la place
+    /// suffit à le distinguer du mot-clé.
+    fn param_name(&mut self, what: &str) -> PResult<Ident> {
+        let span = self.span();
+        match self.peek() {
+            Tok::Word { text, upper: false } if RESERVED.contains(&text.as_str()) => {
+                let name = text.clone();
+                self.bump();
+                Ok(Ident { name, span })
+            }
+            _ => self.ident(what),
         }
-        self.ident(what)
     }
 
     fn dstring(&mut self, what: &str) -> PResult<(String, Span)> {
@@ -501,7 +501,7 @@ impl<'a> Parser<'a> {
 
     /// `limit_ok` : la liste est celle d'une page, qui peut déclarer un
     /// paramètre `limit` pour le passer à une vue `page n max m`.
-    fn params(&mut self, limit_ok: bool) -> PResult<Vec<Param>> {
+    fn params(&mut self) -> PResult<Vec<Param>> {
         self.expect(Tok::LParen, "write the parameter list, `()` when there is none")?;
         let mut out = Vec::new();
         if self.eat(&Tok::RParen) {
@@ -514,8 +514,10 @@ impl<'a> Parser<'a> {
                     &format!("declare the parameter without `:` : `{p} <type>`"),
                 );
             }
-            let name = if limit_ok {
-                self.ident_or_limit("a parameter name")?
+            // Un mot réservé n'est un nom de paramètre que suivi de son
+            // type : `(from date)`. Sinon l'erreur reste sur ce mot.
+            let name = if matches!(self.peek_at(1), Tok::Word { text, .. } if !RESERVED.contains(&text.as_str())) {
+                self.param_name("a parameter name")?
             } else {
                 self.ident("a parameter name")?
             };
@@ -527,7 +529,19 @@ impl<'a> Parser<'a> {
             } else {
                 None
             };
-            out.push(Param { name, ty, default });
+            // `else 'code'` : le code qu'une page lit dans `request.error`
+            // quand la valeur reçue est mal formée.
+            let else_code = if self.eat_kw("else") {
+                Some(self.sstring("an error code")?)
+            } else {
+                None
+            };
+            out.push(Param {
+                name,
+                ty,
+                default,
+                else_code,
+            });
             if !self.eat(&Tok::Comma) {
                 break;
             }
@@ -539,7 +553,7 @@ impl<'a> Parser<'a> {
     fn predicate_decl(&mut self) -> PResult<PredicateDecl> {
         self.bump();
         let name = self.ident("a predicate name")?;
-        let params = self.params(false)?;
+        let params = self.params()?;
         self.expect_kw("as", "write `predicate name(params) as <boolean expression>;`")?;
         if self.is_kw("check") {
             return self.unexpected(
@@ -555,7 +569,7 @@ impl<'a> Parser<'a> {
     fn view_decl(&mut self) -> PResult<ViewDecl> {
         self.bump();
         let name = self.ident("a view name")?;
-        let params = self.params(false)?;
+        let params = self.params()?;
         let mut returns_one = false;
         if self.eat_kw("returns") {
             self.expect_kw("one", "write `returns one` (the only form) or remove `returns`")?;
@@ -668,7 +682,7 @@ impl<'a> Parser<'a> {
     fn action_decl(&mut self) -> PResult<ActionDecl> {
         self.bump();
         let name = self.ident("an action name")?;
-        let params = self.params(false)?;
+        let params = self.params()?;
         self.expect_kw("as", "write `action name(params) as begin ... end;`")?;
         self.expect_kw("begin", "write `action name(params) as begin ... end;`")?;
         let mut body = Vec::new();
@@ -1012,7 +1026,7 @@ impl<'a> Parser<'a> {
                         "arguments are always named: `view(param => :value)`",
                     );
                 }
-                let arg = self.ident_or_limit("an argument name")?;
+                let arg = self.param_name("an argument name")?;
                 self.bump();
                 args.push((arg, self.primary()?));
                 if !self.eat(&Tok::Comma) {
@@ -1029,7 +1043,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
         let (path, span) = self.dstring("a download path")?;
-        let params = self.params(false)?;
+        let params = self.params()?;
         self.expect_kw("from", fix)?;
         let view = self.ident("a view name")?;
         let args = self.named_args(fix)?;
@@ -1046,7 +1060,7 @@ impl<'a> Parser<'a> {
     fn page_decl(&mut self) -> PResult<PageDecl> {
         self.bump();
         let (path, span) = self.dstring("a page path")?;
-        let params = self.params(true)?;
+        let params = self.params()?;
         let authenticated = self.eat_kw("authenticated");
         let mut loads = Vec::new();
         while self.eat_kw("load") {
@@ -1054,7 +1068,15 @@ impl<'a> Parser<'a> {
             self.expect(Tok::Eq, "write `load name = view(param => value, ...)`")?;
             let view = self.ident("a view name")?;
             let args = self.named_args("write `load name = view(param => value, ...)`")?;
-            loads.push(Load { name, view, args });
+            // `or autre_vue(...)` : la première vue dont la règle admet
+            // l'appelant répond.
+            let mut alts = Vec::new();
+            while self.eat_kw("or") {
+                let fix = "write `load name = view_a(param => value, ...) or view_b(param => value, ...)`";
+                let alt = self.ident("a view name")?;
+                alts.push((alt, self.named_args(fix)?));
+            }
+            loads.push(Load { name, view, args, alts });
         }
         if self.is_kw("authenticated") {
             return self.unexpected("`render`", "write `authenticated` before the first `load`");
@@ -1093,6 +1115,11 @@ impl<'a> Parser<'a> {
             return self.unexpected("`view` or `action`", fix);
         };
         let name = self.ident("a view or action name")?;
+        // `expose view a or b as get ...` : plusieurs vues, une route.
+        let mut alts = Vec::new();
+        while self.eat_kw("or") {
+            alts.push(self.ident("a view name")?);
+        }
         self.expect_kw("as", fix)?;
         let Some(method) = Method::ALL.into_iter().find(|m| self.is_kw(m.word())) else {
             return self.unexpected(
@@ -1125,6 +1152,7 @@ impl<'a> Parser<'a> {
         Ok(ExposeDecl {
             is_view,
             name,
+            alts,
             method_post: method == Method::Post,
             method,
             path,
@@ -1144,13 +1172,15 @@ impl<'a> Parser<'a> {
         let mut args = Vec::new();
         if !self.eat(&Tok::RParen) {
             loop {
-                let param = self.ident("a parameter name of the view")?;
+                let param = self.param_name("a parameter name of the view")?;
                 self.expect(Tok::Arrow, fix)?;
                 // Ni `:param`, ni littéral, ni `session.user_id`.
-                if !matches!(self.peek(), Tok::Word { .. }) || self.is_kw("session") || self.is_kw("null") {
+                if !matches!(self.peek(), Tok::Word { .. })
+                    || ["session", "null", "true", "false"].iter().any(|k| self.is_kw(k))
+                {
                     return self.unexpected("the name of a returned value or of an action parameter", fix);
                 }
-                args.push((param, self.ident("a name")?));
+                args.push((param, self.param_name("a name")?));
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
@@ -1789,9 +1819,29 @@ impl<'a> Parser<'a> {
             Tok::LParen => {
                 self.bump();
                 if self.is_kw("select") {
-                    // Seule la sous-requête d'agrégat existe.
-                    let aggregate = matches!(self.peek_at(1), Tok::Word { text, .. }
-                        if matches!(text.as_str(), "count" | "sum" | "min" | "max" | "coalesce"));
+                    // Seule la sous-requête d'agrégat existe : sa projection
+                    // appelle `count`, `sum`, `min` ou `max`, seul ou dans un
+                    // calcul (`(100 * sum(x.a) + 270) / 540`).
+                    let mut aggregate = false;
+                    let (mut n, mut depth) = (1, 0usize);
+                    loop {
+                        match self.peek_at(n) {
+                            Tok::Eof => break,
+                            Tok::LParen => depth += 1,
+                            Tok::RParen if depth == 0 => break,
+                            Tok::RParen => depth -= 1,
+                            Tok::Word { text, .. } if depth == 0 && text == "from" => break,
+                            Tok::Word { text, .. }
+                                if matches!(text.as_str(), "count" | "sum" | "min" | "max")
+                                    && matches!(self.peek_at(n + 1), Tok::LParen) =>
+                            {
+                                aggregate = true;
+                                break;
+                            }
+                            _ => {}
+                        }
+                        n += 1;
+                    }
                     if !aggregate {
                         return self.unsupported(
                             "a scalar subquery",

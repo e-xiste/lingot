@@ -110,6 +110,17 @@ pub fn json_value(v: &Value, ty: &Ty, enums: &[Vec<String>], out: &mut String) {
     match (v, ty) {
         (Value::Null, _) => out.push_str("null"),
         (Value::List(rows), Ty::List(fields)) => json_rows(rows, fields, enums, out),
+        // Liste de valeurs nues : chaque ligne porte une seule valeur.
+        (Value::List(rows), Ty::Values(t)) => {
+            out.push('[');
+            for (i, r) in rows.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                json_value(r.first().unwrap_or(&Value::Null), &Ty::Scalar(*t), enums, out);
+            }
+            out.push(']');
+        }
         (Value::Id(_) | Value::Int(_) | Value::Bool(_), Ty::Scalar(t)) => write_text(v, *t, enums, out),
         (_, Ty::Scalar(t)) => {
             let mut s = String::new();

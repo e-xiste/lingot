@@ -27,6 +27,8 @@ Dans le gabarit, la liste se parcourt directement (sans `.rows`) :
 
 En JSON : `{"id": 1, "title": "...", "keywords": [{"id": 3, "word": "idée"}]}`.
 
+Une seule expression **sans alias** rend des valeurs nues : `array(select k.word from ... limit 20) as words` donne `"words": ["idée", "plan"]`, lu par `{{#each n.words as w}}{{w}}{{/each}}`. Avec `k.word as word`, ou plusieurs colonnes : des objets, lus par `{{k.word}}`.
+
 `array` n'existe que dans la projection d'une vue. Pour filtrer sur les lignes liées, utilise `exists` dans le `where` :
 
 ```sql

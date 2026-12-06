@@ -13,6 +13,11 @@ const ERRORS: &str = include_str!("../resources/erreurs.txt");
 
 const RECIPES: &[(&str, &str, &str)] = &[
     (
+        "exploitation",
+        "Servir, importer des CSV, essayer par HTTP",
+        include_str!("../resources/recettes/exploitation.md"),
+    ),
+    (
         "pagination",
         "Vue paginée, lien « page suivante », filtres conservés",
         include_str!("../resources/recettes/pagination.md"),

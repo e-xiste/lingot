@@ -34,6 +34,7 @@ path = "data/todo.redb"
 ### Clés ajoutées après le POC (6 décembre 2026)
 
 - `[server] proxies = n` (0 à 4, 0 par défaut) : nombre de mandataires de confiance devant Lingot. L'adresse du client est alors la n-ième entrée de `X-Forwarded-For` en partant de la fin, celle qu'a écrite le mandataire le plus éloigné ; les entrées plus à gauche viennent du client et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
+- `[server] max_rows_read = n` (1 000 à 100 000 000, 200 000 par défaut) : lignes qu'une vue ou une action peut lire (section « Budget de lecture »).
 - `[auth] login_attempts_per_minute = n` (1 à 1000, 10 par défaut) : échecs de connexion admis par minute, par adresse e-mail et par client. Seuls les échecs comptent ; la limite atteinte, `auth_login` rend `rate_limited` jusqu'à la minute suivante.
 
 ## 2. Lexique
@@ -146,9 +147,9 @@ Sous-ensemble de `select` accepté :
 `today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
 
 
-`array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100. Depuis le 6 décembre 2026, elle peut aussi partir d'une suite `generate_series`, sans égalité avec la ligne (section « Forme des réponses de l'API »).
+`array(select ...)` rend une liste d'objets pour chaque ligne (une liste de valeurs nues si elle projette une seule expression sans alias : « Suites du premier jet de Réservations »). La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100. Depuis le 6 décembre 2026, elle peut aussi partir d'une suite `generate_series`, sans égalité avec la ligne (section « Forme des réponses de l'API »).
 
-`(select <agrégat> from ... where ...) as nom` rend un total pour chaque ligne (ajout du 5 décembre 2026). Elle projette un seul agrégat (`count`, `sum`, `min`, `max`, ou `coalesce` d'un agrégat), est corrélée par égalité, et ne porte ni `group by`, ni `order by`, ni `limit`. Elle n'existe que dans la projection d'une vue ; on ne trie ni ne filtre sur sa valeur. Une infraction est une E0404.
+`(select <agrégat> from ... where ...) as nom` rend un total pour chaque ligne (ajout du 5 décembre 2026). Elle projette une seule valeur faite d'agrégats (`count`, `sum`, `min`, `max`, seuls ou pris dans un calcul, un `coalesce` ou un `case` : « Suites du premier jet de Réservations »), est corrélée par égalité, et ne porte ni `group by`, ni `order by`, ni `limit`. Elle n'existe que dans la projection d'une vue ; on ne trie ni ne filtre sur sa valeur. Une infraction est une E0404.
 
 Règles de performance, vérifiées à la compilation :
 
@@ -343,7 +344,7 @@ page "/lists/{list_id}" (list_id id, done bool = null, tag_id id = null, cursor 
   render "list.html" layout "base.html";
 ```
 
-- Les segments `{nom}` du chemin sont des paramètres déclarés ; les autres viennent de la chaîne de requête. Une valeur vide vaut `null`. Une valeur mal formée donne 400.
+- Les segments `{nom}` du chemin sont des paramètres déclarés ; les autres viennent de la chaîne de requête. Une valeur vide vaut `null`. Une valeur mal formée donne 400, sauf pour un paramètre qui porte `else '<code>'` (« Suites du premier jet de Réservations »).
 - `load nom = vue(param => expr, ...)` : les arguments sont toujours nommés. Un argument est un paramètre de la page (`:nom`), un littéral ou `session.user_id`. Un `load` ne lit pas le résultat d'un autre `load` : si une page a besoin d'une valeur dérivée, la vue la calcule par jointure.
 - Les chemins qui commencent par `/_action/`, `/_lingot/` ou `/api/` sont réservés. Un segment `{nom}` correspond à un paramètre sans défaut.
 - `layout` est facultatif. Le gabarit de mise en page place le contenu avec `{{> content}}`.
@@ -493,7 +494,7 @@ expose action rename as put "/api/items/{id}";
 expose action remove as delete "/api/items/{id}";
 ```
 
-Toute action s'expose en `post`, `put` ou `delete`. `put` lit un corps JSON, comme `post`. `delete` ne demande ni corps ni `Content-Type` : ses paramètres viennent du chemin et de la chaîne de requête.
+Toute action s'expose en `post`, `put` ou `delete`. `put` lit un corps JSON, comme `post` ; un corps vide vaut `{}` (« Suites du premier jet de Réservations »). `delete` ne demande ni corps ni `Content-Type` : ses paramètres viennent du chemin et de la chaîne de requête.
 
 ### L'horloge
 
@@ -936,7 +937,7 @@ view service_slots(service_id id, staff_id id, day date) returns one as
 
 La réponse est `{"slots": [{"starts_at": "2027-03-02T09:00:00Z"}, {"starts_at": "2027-03-02T09:15:00Z"}]}`, et 404 (`not_found`) si la prestation manque : c'est la ligne externe qui décide de l'existence, la suite ne fait que remplir la liste.
 
-- Forme rendue : un `array(...)` est toujours une liste d'objets, même à une seule colonne (`[{"starts_at": "..."}]`, jamais `["..."]`). Ce rendu ne change pas.
+- Forme rendue : une liste d'objets dès qu'une colonne porte un alias ou qu'il y en a plusieurs (`[{"starts_at": "..."}]`). Une seule expression sans alias rend, depuis les « Suites du premier jet de Réservations », une liste de valeurs (`["..."]`).
 - La sous-requête d'un `array(...)` peut partir d'une suite, et elle seule : une suite reste refusée (E0407) dans `exists (...)`, dans une sous-requête d'agrégat par ligne, dans une règle, un prédicat et un `check`.
 - Les règles d'`array(...)` tiennent : `order by` obligatoire, `limit` entre 1 et 100, pas d'agrégat (E0404). L'égalité avec la ligne externe n'est pas exigée quand la sous-requête part d'une suite : la suite la borne d'elle-même (1 000 valeurs au plus).
 - Les règles de la suite tiennent : première source, alias obligatoire, bornes et pas constants pour la requête, jamais nuls. Les bornes lisent les paramètres, pas la ligne externe (`generate_series(0, s.n)` est une E0407) : une valeur de la ligne se compare à `g.value` dans le `where`.
@@ -962,7 +963,7 @@ page "/staff/{staff_id}" (staff_id id, cursor text = null, limit int = null)
 - API : `?limit=20`. Hors bornes ou mal formé : 400 `{"error": {"code": "invalid_param", "param": "limit", "expected": "an integer from 1 to 100"}}`. Donné deux fois : paramètre inconnu, comme `cursor`. Sur une vue sans `max`, `limit` est un paramètre inconnu (400 `invalid_param`), comme avant.
 - Page : elle déclare `limit int = null` et le passe par `limit => :limit` ; `null` vaut n. La source est un paramètre `int` de la page, jamais un littéral (E0212). Hors bornes : la page 400 d'un paramètre mal formé (`invalid_param`). Passer `limit` à une vue sans `max` est une E0212. Un `load` peut omettre `limit`.
 - Le curseur est une position dans le tri, indépendante de la taille : il reste valable quand `limit` change d'une page à l'autre.
-- Lexique : `limit` reste un mot réservé. Deux écritures seulement lui sont ouvertes : le nom d'un paramètre **de page** (`limit int = null`) et le nom d'un argument de `load` (`limit => ...`). Aucun paramètre de vue, d'action, de prédicat ou de `download` ne peut s'appeler `limit` (E0101) : une vue `page n max m` ne peut donc pas le déclarer elle-même.
+- Lexique : `limit` reste un mot réservé, admis comme nom de paramètre comme les autres mots réservés (« Suites du premier jet de Réservations »). Une vue `page n max m` ne peut pas le déclarer elle-même (E0207) : elle le reçoit implicitement.
 - `lingot explain` écrit `Limit 50 per page, at most 100 (`limit`), cursor on the index key` et borne les lignes lues par la plus grande page. Sans `max`, la ligne est inchangée.
 - Coût : aucun pour une vue sans `max` (la taille reste lue dans le plan).
 
@@ -1122,12 +1123,15 @@ Liste complète des codes :
 | E0506 | Gabarit introuvable |
 | E0507 | Formulaire invalide |
 | E0508 | Page ou route de page invalide |
+| E0509 | Fichier statique inconnu ou interpolé |
+| E0510 | `else` d'un paramètre invalide |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
 | E0604 | Planification (`schedule`) invalide |
 | E0605 | `download` invalide |
 | E0606 | `returns` invalide sur un `expose` |
+| E0607 | `or` entre vues invalide |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
@@ -1141,3 +1145,72 @@ Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en
 ## Budget de lecture (6 décembre 2026)
 
 Les règles de compilation (chaque table atteinte par une égalité, `scan` déclaré) disent *comment* une requête lit, pas *combien*. Une jointure sur une colonne peu sélective, un parcours déclaré suivi d'un filtre rare, un agrégat sur une grande plage restent des lectures longues. À l'exécution, chaque vue et chaque action a donc un budget : au-delà de `max_rows_read` lignes lues (200 000 par défaut, de 1 000 à 100 000 000, section `[server]` de `lingot.toml`), elle s'arrête avec le code `too_costly` (400) ; une action est annulée. Les unités `operator` n'ont pas de budget. Un tri en mémoire borné par `limit` ne garde que les `limit` meilleures lignes vues.
+
+## Suites du premier jet de Réservations (6 décembre 2026)
+
+Une application de réservation écrite par un agent avec la seule documentation a buté sur huit manques. Ils sont comblés ici ; rien d'autre ne change, et les applications existantes répondent octet pour octet comme avant.
+
+### Corps vide d'une action exposée
+
+Un `post`, un `put` ou un `delete` dont le corps est vide (zéro octet) est lu comme `{}`, avec ou sans `Content-Type`. Un corps non vide reste du JSON annoncé par `Content-Type: application/json` (415 `unsupported_media_type` sinon) et valide (400 `invalid_json`). Un paramètre obligatoire absent reste un 400 `invalid_param`.
+
+### L'authentification avant la validation
+
+Sur toute route `expose` dont la règle n'est pas `public` (aucune des vues d'un `or`), un appel sans jeton répond 401 `unauthenticated` avant toute validation : chemin, chaîne de requête, `Content-Type`, corps, paramètre inconnu, absent ou mal formé. Un appelant non authentifié n'apprend rien de la forme attendue. La règle elle-même reste jugée après la validation des paramètres, qu'elle lit. Pages et `download` : un visiteur anonyme, sur une page `authenticated` ou dont un `load` n'a aucune vue `public`, est renvoyé à `login_page` là où il aurait reçu un 400.
+
+### Liste de valeurs nues
+
+`array(select <une expression, sans alias> from ...)` rend une liste de valeurs : `["2027-03-02T09:00:00Z", "2027-03-02T09:15:00Z"]`. Avec un alias, même sur une seule colonne, ou avec plusieurs colonnes, le rendu reste une liste d'objets. Gabarit : `{{#each x.slots as s}}{{s}}{{/each}}`. `{{s}}` seul n'est admis que pour une liste de valeurs, `{{s.champ}}` que pour une liste d'objets (E0505). Une colonne nue sans alias (`array(select k.word from ...)`) suit la même règle : c'est une liste de valeurs ; pour des objets, écris `k.word as word`.
+
+### Mots réservés comme noms de paramètres
+
+Un paramètre de vue, d'action, de page, de prédicat ou de `download` peut porter un mot réservé : `(from date = null, to date = null)`, lu par `:from`, passé par `from => :from`. Deux noms restent refusés (E0207) : `cursor` sur une vue `page`, et `limit` sur une vue `page n max m`, qui les reçoivent implicitement. Tables, colonnes, alias, noms de `load` et valeurs d'un `return` gardent leur règle (E0101).
+
+### `else '<code>'` d'un paramètre de page
+
+`page "/slots" (service_id id, day date = null else 'bad_day') ...` : si `day` est mal formé dans la chaîne de requête, il prend sa valeur par défaut, la page est rendue (200) et `request.error` vaut `bad_day`. Le message d'un formulaire (échec d'une action) l'emporte ; de deux paramètres fautifs, le premier déclaré donne son code. Le gabarit le lit comme un échec de formulaire : `{{#if request.error}}...{{/if}}`, `{{#if request.error == 'bad_day'}}`.
+
+- Seulement sur un paramètre de page, avec un défaut, lu dans la chaîne de requête (pas un segment du chemin), d'un autre type que `text` (jamais mal formé) ; le code a la forme de ceux de `check`. Sinon E0510.
+- Vaut aussi pour `limit` hors bornes sur une vue `page n max m` : taille par défaut et code.
+- Sans `else`, le 400 d'un paramètre mal formé ne change pas.
+
+### Table jointe atteinte par un paramètre
+
+`join services s on s.id = :service_id` est une égalité qui atteint la table jointe (`PointGet` par le paramètre), y compris quand la première table porte `scan (...)` : celle-ci mène, la table jointe est lue une fois par ligne. Dans une vue `page`, la première table garde la tête et le tri. E0401 nomme toujours la table que rien ne borne, pas celle qui attendait une autre table.
+
+### Une route, plusieurs vues : `or`
+
+```sql
+expose view all_bookings or my_bookings as get "/api/bookings";
+page "/bookings" (status status = null)
+  load b = all_bookings(status => :status) or my_bookings(status => :status)
+  render "bookings.html";
+```
+
+Les vues sont essayées dans l'ordre. La première dont la **règle** admet l'appelant répond : ses `check`, ses erreurs et son résultat sont définitifs. Si toutes refusent, le refus de la dernière répond (401, 403). Chaque branche garde son plan : un parcours déclaré pour le personnel, un index pour le client. Contraintes (E0607) :
+
+- deux à quatre vues, chacune une fois ; jamais une vue `operator` ; une vue `public`, qui admet tout le monde, vient en dernier ; pas de `or` après une action ;
+- mêmes colonnes projetées : noms, types, objets imbriqués, ordre ;
+- même forme : `returns one`, `page n [max m]` ou `limit n` identiques ;
+- `expose` : mêmes paramètres (noms, types, défauts, ordre). `load` : chaque appel a ses propres arguments.
+
+Les lectures des règles essayées et de la vue retenue partagent un seul budget. `lingot access` montre le lien (`or: get /api/bookings: all_bookings or my_bookings`, clé JSON `or`) ; `lingot explain` l'écrit en tête du plan de chaque vue (`Or ...`).
+
+### Expression d'agrégats dans une sous-requête scalaire
+
+`(select coalesce((100 * sum(b.duration_min) + 270) / 540, 0) from bookings b where b.staff_id = p.user_id) as occupancy` : la valeur projetée est un agrégat ou une expression d'agrégats (calcul, `coalesce`, `case`, plusieurs agrégats). Une colonne hors agrégat est une E0214. Le reste ne change pas : une seule valeur, une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit`.
+
+### Petits correctifs
+
+- Après `check :x is not null else '...';` dans une action (cette forme exacte, seule ou reliée par `and`), `:x` n'est plus « peut-être nul » pour les instructions suivantes. Ni `or`, ni `not (:x is null)`.
+- `let nom = <case ou littéral>` dont toutes les valeurs sont des littéraux d'une même énumération s'écrit dans une colonne de cette énumération et s'y compare. La variable reste un `text` ailleurs.
+- Une valeur fautive dans `values (...)` (E0205) n'ajoute plus une E0216 « gives no value for column ».
+- `clock_read`, et la réponse de `clock_set` quand l'horloge redevient réelle, rendent l'instant à la seconde entière. `now()` garde ses microsecondes.
+- Rappels de bornes : `login_attempts_per_minute` de 1 à 1000 ; `max_rows_read` de 1 000 à 100 000 000, 200 000 par défaut.
+
+### Précisions demandées par ce premier jet
+
+- Un `exists` peut contenir un `exists` ou un `not exists` ; chacun reste borné par une égalité.
+- Le `on` d'un `left join` porte, après son égalité, des inégalités et d'autres conditions sur la table jointe (`on b.staff_id = p.user_id and b.start >= :day + interval '0 seconds'`) : elles gardent les lignes sans correspondance, ce qu'un `where` ne ferait pas.
+- Les agrégats se combinent par le calcul dans une projection : `(2 * sum(b.total) + count(*)) / (2 * count(*))`.
+- Un `timestamp` est rendu `2027-03-02T09:00:00Z` (UTC, `Z`), avec six décimales seulement s'il porte une fraction de seconde ; dans une URL de gabarit, il est encodé (`%3A`).

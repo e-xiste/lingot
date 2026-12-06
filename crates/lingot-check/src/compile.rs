@@ -60,6 +60,15 @@ pub struct Unit {
     pub secrets: Vec<String>,
     /// Statut de chaque code de `check` de l'action (400 par défaut).
     pub statuses: Vec<(String, u16)>,
+    /// Paramètres et variables qu'un `check :x is not null else '...'` a
+    /// déjà contrôlés : pour les instructions suivantes, ils ne sont plus
+    /// « peut-être nuls ».
+    pub not_null: Vec<usize>,
+    /// Variables `let` de type `text` dont toutes les valeurs possibles sont
+    /// des littéraux (`let r = case when ... then 'a' else 'b' end;`) : là
+    /// où une énumération est attendue, la variable se convertit comme le
+    /// ferait chacun de ses littéraux.
+    pub text_lets: Vec<(usize, Vec<String>)>,
 }
 
 impl Unit {
@@ -141,6 +150,9 @@ pub struct Compiler<'a> {
     pub file_view: bool,
     /// Parcours déclaré de la vue en cours de compilation.
     pub view_scan: ViewScan,
+    /// La vue en cours de compilation est paginée (`page n`) : son tri vient
+    /// de l'index de sa première table. Consommé par la requête de la vue.
+    pub paged_view: bool,
 }
 
 /// Clé de tri demandée par `order by`.
@@ -565,10 +577,41 @@ impl<'a> Compiler<'a> {
                 PEnv::Unit => match unit.params.iter().position(|p| p.name == *name) {
                     Some(i) => {
                         let p = &unit.params[i];
+                        let nullable = p.nullable && !unit.not_null.contains(&i);
+                        // Une variable faite de littéraux, là où une
+                        // énumération est attendue : chaque littéral devient
+                        // la valeur de l'énumération, comme écrit sur place.
+                        if let Some(ColType::Enum(en)) = hint
+                            && p.ty == ColType::Text
+                            && let Some((_, lits)) = unit.text_lets.iter().find(|l| l.0 == i)
+                        {
+                            let vals = &self.enum_vals[en as usize];
+                            let ranks: Option<Vec<usize>> =
+                                lits.iter().map(|l| vals.iter().position(|v| v == l)).collect();
+                            if let Some(ranks) = ranks {
+                                let whens = lits
+                                    .iter()
+                                    .zip(ranks)
+                                    .map(|(l, r)| {
+                                        let is = CExpr::Cmp(
+                                            CmpOp::Eq,
+                                            Box::new(CExpr::Param(i)),
+                                            Box::new(CExpr::Const(Value::text(l))),
+                                        );
+                                        (is, CExpr::Const(Value::Enum(r as u8)))
+                                    })
+                                    .collect();
+                                return Some(Typed {
+                                    e: CExpr::Case(whens, Box::new(CExpr::Const(Value::Null))),
+                                    ty: Some(ColType::Enum(en)),
+                                    nullable,
+                                });
+                            }
+                        }
                         Some(Typed {
                             e: CExpr::Param(i),
                             ty: Some(p.ty),
-                            nullable: p.nullable,
+                            nullable,
                         })
                     }
                     None if unit.failed_lets.contains(name) => None,
@@ -1875,6 +1918,7 @@ impl<'a> Compiler<'a> {
             v if mode == SelMode::View => v,
             _ => ViewScan::No,
         };
+        let paged_view = std::mem::take(&mut self.paged_view) && mode == SelMode::View;
         // Vue de téléchargement : `returns one`, une colonne `file` seule.
         let file_view = std::mem::take(&mut self.file_view) && mode == SelMode::View && sel.items.len() == 1;
         let mut conjs: Vec<Conj> = Vec::new();
@@ -2034,7 +2078,22 @@ impl<'a> Compiler<'a> {
                 let reorderable: Vec<usize> = remaining.iter().copied().filter(|&i| i < first_left).collect();
                 // Sans égalité qui borne : refus, sauf dans une unité
                 // `operator`, où la table est parcourue (`unbounded`).
-                let (i, score) = if steps.is_empty() && !reorderable.is_empty() {
+                // Toutes les sources supposées liées : une table dont le
+                // score reste nul n'est bornée par rien, quoi qu'on lise
+                // avant elle.
+                let all_slots: Vec<usize> = sources.iter().map(|s| s.slot).chain(bound.iter().copied()).collect();
+                // La table filtrée d'une vue qui la déclare par `scan (...)`
+                // mène la requête quand rien ne peut la borner : une table
+                // jointe atteinte par un paramètre (`join services s on s.id
+                // = :service_id`) ne prend pas sa place.
+                let declared_lead = steps.is_empty()
+                    && view_scan == ViewScan::Declared
+                    && series.is_none()
+                    && reorderable.contains(&0)
+                    && cand_score(self, 0, &all_slots) == 0;
+                let (i, score) = if declared_lead {
+                    (0, 0)
+                } else if steps.is_empty() && !reorderable.is_empty() {
                     let mut best = (0u8, reorderable[0]);
                     for &i in &reorderable {
                         let sc = cand_score(self, i, &bound);
@@ -2042,10 +2101,30 @@ impl<'a> Compiler<'a> {
                             best = (sc, i);
                         }
                     }
+                    // Vue paginée : la première table, bornée par sa propre
+                    // égalité, mène et donne le tri ; une table jointe lue
+                    // par un paramètre (une ligne au plus) ne prend pas sa
+                    // place. Sans cela la vue serait refusée (E0403).
+                    if paged_view && best.1 != 0 && best.0 >= 2 && series.is_none() && reorderable.contains(&0) {
+                        let sc = cand_score(self, 0, &bound);
+                        if sc > 0 {
+                            best = (sc, 0);
+                        }
+                    }
                     (best.1, best.0)
                 } else if !reorderable.is_empty() {
                     match reorderable.iter().copied().find(|&i| cand_score(self, i, &bound) > 0) {
                         Some(i) => (i, 1),
+                        // Aucune n'est atteignable : E0401 nomme celle que
+                        // rien ne borne, pas celle qui attend une autre.
+                        None if !unit.operator => (
+                            reorderable
+                                .iter()
+                                .copied()
+                                .find(|&i| cand_score(self, i, &all_slots) == 0)
+                                .unwrap_or(reorderable[0]),
+                            0,
+                        ),
                         None => (reorderable[0], 0),
                     }
                 } else {
@@ -2055,7 +2134,10 @@ impl<'a> Compiler<'a> {
                 // Seule la table filtrée d'une vue se déclare par `scan (...)`.
                 let filtered = steps.is_empty() && i == 0 && series.is_none();
                 if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) {
-                    self.full_scan(&sources[i], &conjs, filtered && view_scan == ViewScan::Hint);
+                    // La première table d'une vue peut se déclarer, même si
+                    // une table jointe par un paramètre a été lue avant elle.
+                    let first_table = i == 0 && series.is_none();
+                    self.full_scan(&sources[i], &conjs, first_table && view_scan == ViewScan::Hint);
                     return None;
                 }
                 (i, score == 0)
@@ -2295,7 +2377,13 @@ impl<'a> Compiler<'a> {
                         ok = false;
                         continue;
                     };
-                    (CExpr::Array(Box::new(p.query)), Ty::List(p.fields), false)
+                    // Une seule expression sans alias : une liste de valeurs
+                    // nues. Avec un alias ou plusieurs colonnes : des objets.
+                    let ty = match (sub.items.as_slice(), p.fields.first().map(|f| &f.ty)) {
+                        ([one], Some(Ty::Scalar(t))) if one.alias.is_none() => Ty::Values(*t),
+                        _ => Ty::List(p.fields),
+                    };
+                    (CExpr::Array(Box::new(p.query)), ty, false)
                 } else if let ExprKind::Scalar(sub) = &item.expr.kind {
                     if mode != SelMode::View {
                         self.err(
@@ -2595,7 +2683,9 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// `(select <agrégat> from ...)` : un agrégat seul, corrélé par égalité.
+    /// `(select <agrégat> from ...)` : une valeur calculée sur des agrégats
+    /// (`sum(x.a)`, `coalesce((100 * sum(x.a) + 270) / 540, 0)`), corrélée
+    /// par égalité.
     fn scalar(
         &mut self,
         unit: &mut Unit,
@@ -2604,7 +2694,7 @@ impl<'a> Compiler<'a> {
         sub: &Select,
         outer: &[usize],
     ) -> Option<(Query, ColType, bool)> {
-        let fix = "write `(select coalesce(sum(x.qty), 0) from t x where x.parent_id = p.id) as total`: one aggregate, an equality with the outer row, no `group by`, `order by` or `limit`";
+        let fix = "write `(select coalesce(sum(x.qty), 0) from t x where x.parent_id = p.id) as total`: one value made of aggregates (`count`, `sum`, `min`, `max`, with arithmetic, `coalesce` or `case` around them), an equality with the outer row, no `group by`, `order by` or `limit`";
         if sub.series.is_some() {
             self.series_in_subquery(sub);
             return None;
@@ -2612,10 +2702,10 @@ impl<'a> Compiler<'a> {
         if !self.flat_aliases(sub, "`(select <aggregate> ...)`") {
             return None;
         }
-        let is_agg = |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"));
-        let one_agg = sub.items.len() == 1
-            && (is_agg(&sub.items[0].expr)
-                || matches!(&sub.items[0].expr.kind, ExprKind::Call { name, args, .. } if name == "coalesce" && args.first().is_some_and(is_agg)));
+        // Une seule valeur, calculée sur un ou plusieurs agrégats : ce que la
+        // projection d'une vue groupée admet (une colonne hors agrégat y est
+        // refusée, E0214).
+        let one_agg = sub.items.len() == 1 && has_aggregate(&sub.items[0].expr);
         if !one_agg || !sub.group_by.is_empty() || !sub.order_by.is_empty() || sub.limit.is_some() {
             self.err(
                 "E0404",
@@ -2709,6 +2799,21 @@ impl<'a> Compiler<'a> {
             );
             return None;
         }
+        // Une seule expression sans alias : une liste de valeurs, que la
+        // colonne externe nomme. Le nom interne ne sort jamais.
+        let named;
+        let sub = match sub.items.as_slice() {
+            [one] if one.alias.is_none() && !matches!(one.expr.kind, ExprKind::Column { .. }) => {
+                let mut n = sub.clone();
+                n.items[0].alias = Some(Ident {
+                    name: "value".into(),
+                    span: sub.span,
+                });
+                named = n;
+                &named
+            }
+            _ => sub,
+        };
         let p = self.select(unit, scopes, penv, sub, SelMode::Array, &[])?;
         let fix =
             "write `array(select x.a, x.b from t x where x.parent_id = p.id order by x.a, x.id limit 20) as items`";
@@ -3227,6 +3332,11 @@ impl<'a> Compiler<'a> {
             return None;
         }
         let param = self.declare_let(unit, name, ty, t.nullable)?;
+        if ty == ColType::Text
+            && let Some(lits) = text_literals(expr)
+        {
+            unit.text_lets.push((param, lits));
+        }
         Some(CStmt::Let { param, expr: t.e })
     }
 
@@ -3386,6 +3496,15 @@ impl<'a> Compiler<'a> {
                                 cond: t.e,
                                 code: code.clone(),
                             });
+                            // `check :x is not null else '...'` : `:x` n'est
+                            // plus nul pour la suite de l'action.
+                            let mut proven = Vec::new();
+                            not_null_params(cond, &mut proven);
+                            for name in proven {
+                                if let Some(i) = unit.params.iter().position(|p| p.name == *name) {
+                                    unit.not_null.push(i);
+                                }
+                            }
                         }
                         _ => ok = false,
                     }
@@ -3468,7 +3587,12 @@ impl<'a> Compiler<'a> {
                                     Some(t) if self.assignable(ti, c, &t, v.span) => {
                                         values[c] = Some(InsertValue::Expr(t.e))
                                     }
-                                    _ => stmt_ok = false,
+                                    // La valeur est fautive : la colonne
+                                    // n'est pas pour autant « sans valeur ».
+                                    _ => {
+                                        values[c] = Some(InsertValue::Expr(CExpr::Const(Value::Null)));
+                                        stmt_ok = false
+                                    }
                                 }
                             }
                         }
@@ -3781,6 +3905,42 @@ impl<'a> Compiler<'a> {
 /// (sous-requêtes exclues : elles ont leurs propres règles).
 /// Forme d'un code de `check`, d'une action ou d'une vue : minuscules,
 /// chiffres et `_`, non vide.
+/// Paramètres qu'une condition de `check` prouve non nuls : `:x is not
+/// null`, seule ou reliée par `and`. Rien d'autre ne rétrécit.
+fn not_null_params<'e>(e: &'e Expr, out: &mut Vec<&'e String>) {
+    match &e.kind {
+        ExprKind::And(a, b) => {
+            not_null_params(a, out);
+            not_null_params(b, out);
+        }
+        ExprKind::IsNull { expr, negated: true } => {
+            if let ExprKind::Param(p) = &expr.kind {
+                out.push(p);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Littéraux texte que peut valoir l'expression d'un `let` : un littéral, ou
+/// un `case` dont chaque branche en est un. `None` pour toute autre forme.
+fn text_literals(e: &Expr) -> Option<Vec<String>> {
+    match &e.kind {
+        ExprKind::Str(s) => Some(vec![s.clone()]),
+        ExprKind::Case { whens, els } => {
+            let mut out = Vec::new();
+            for v in whens.iter().map(|w| &w.1).chain(els.as_deref()) {
+                match &v.kind {
+                    ExprKind::Str(s) => out.push(s.clone()),
+                    _ => return None,
+                }
+            }
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn check_code_ok(code: &str) -> bool {
     !code.is_empty()
         && code

@@ -352,6 +352,7 @@ pub fn check(src: &SourceSet) -> Checked {
         file_ok: false,
         file_view: false,
         view_scan: compile::ViewScan::No,
+        paged_view: false,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -909,6 +910,7 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
             }
         }
         no_file_params(c, &p.params, "predicate");
+        no_else_params(c, &p.params, "predicate");
         c.predicates.insert(p.name.name.clone(), p);
     }
     // Chaque prédicat est vérifié seul, même s'il n'est jamais appelé. Les
@@ -1005,6 +1007,27 @@ pub(crate) fn no_file_params(c: &mut Compiler, list: &[ast::Param], what: &str) 
             ),
         );
         ok = false;
+    }
+    ok
+}
+
+/// `else 'code'` n'a de sens que sur un paramètre de page : ailleurs, une
+/// valeur mal formée est toujours refusée. Rend `false` s'il y en avait un.
+pub(crate) fn no_else_params(c: &mut Compiler, list: &[ast::Param], what: &str) -> bool {
+    let mut ok = true;
+    for p in list {
+        if let Some((_, span)) = &p.else_code {
+            c.err(
+                "E0510",
+                *span,
+                format!("parameter `{}` of a {what} cannot have `else '<code>'`", p.name.name),
+                format!(
+                    "remove `else '...'`: only a page parameter read from the query string takes it (`page \"/list\" ({} {} = null else 'bad_{}') ...`); a {what} always refuses a malformed value",
+                    p.name.name, p.ty.name, p.name.name
+                ),
+            );
+            ok = false;
+        }
     }
     ok
 }
@@ -1251,7 +1274,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         _ => &[],
     };
     let prm = params(c, &v.params, reserved);
-    let no_files = no_file_params(c, &v.params, "view");
+    let no_files = no_file_params(c, &v.params, "view") & no_else_params(c, &v.params, "view");
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
@@ -1277,9 +1300,11 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     // Déclaration fautive : la requête se juge comme si elle était bonne,
     // pour ne pas ajouter une erreur de parcours.
     c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
+    c.paged_view = v.page.is_some();
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
     c.file_view = false;
     c.view_scan = compile::ViewScan::No;
+    c.paged_view = false;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
     let checks = checks?;
@@ -1603,6 +1628,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
 
 fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<Action> {
     let prm = params(c, &a.params, &[]);
+    no_else_params(c, &a.params, "action");
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
