@@ -452,3 +452,14 @@ Un agent a écrit l'application du second cahier des charges avec la seule docum
 - Manques contournés : calcul autour d'un agrégat dans une sous-requête ; jointure d'une table par un paramètre (`join s on s.id = :service_id`) ; une route servie par deux chemins d'accès selon le rôle (écrit avec `or` et `scan`, donc `too_costly` sur le grand jeu sans relever `max_rows_read`) ; contrôle d'un jeu de caractères ; `let` d'un prédicat ; type d'énumération d'un `let` ; valeur encore « peut-être nulle » après un `check ... is not null` ; format des montants recopié onze fois.
 - Documentation : bornes de `login_attempts_per_minute` et de `max_rows_read` absentes ; E0401 accuse la mauvaise table pour une jointure par paramètre ; E0216 en cascade derrière E0205 ; plusieurs constructions admises et non décrites.
 - Le cahier ne dit pas que `confirm`, `cancel` et `jobs/run` sont sans corps : à trancher dans le cahier (les deux lectures se défendent).
+
+## Revue de l'application Réservations par le testeur (6 décembre 2026)
+
+Rapport n° 11 : le cloisonnement et les règles métier de l'application écrite par un agent tiennent partout où ils ont été attaqués (réservation et pièce jointe d'autrui, actions d'administration, points de test, vingt créations simultanées du même créneau, codes de remise, états, mot de passe oublié, tâche rejouée). Aucun 500, aucun défaut grave. Quatre défauts :
+
+- **Compte sans profil (framework), corrigé.** `POST /_action/auth_signup` restait servi alors que l'application enveloppe l'inscription dans sa propre action : on obtenait une session sans nom ni rôle. Désormais **une action n'a de route de formulaire que si un gabarit porte ce formulaire** ; cela vaut pour les actions intégrées comme pour celles de l'application (une action réservée à l'API n'a plus de porte de formulaire). Deux assertions de `crates/lingot-web/tests/accounts.rs` affirmaient que la route intégrée restait ouverte : alignées.
+- **Début à une fraction de seconde accepté (application).** `extract(second from ...) = 0` rend un entier ; un `timestamp` garde les microsecondes et la spec ne le disait pas. À dire dans la spec.
+- **Parcours complet pour chaque client (langage).** `(client = session.user_id or is_staff()) ... scan` : comblé par le `or` de vues de la tranche en cours.
+- Cahier : les sections 3.5 et 3.6 se contredisent sur une réservation `pending` dont le début est atteint.
+
+Relecture : chaque `unscoped`, `scan`, `public` et `check` de vue de l'application est justifié, sauf ce `scan`. Mais `lingot access` ne suffit pas à un relecteur : il ne montre ni le filtre par `session.user_id` des vues, ni le corps des prédicats, ni les routes (pages, `expose`, `download`, `schedule`), ni les réglages de `lingot.toml` qui s'écartent du défaut. À faire.

@@ -378,8 +378,8 @@ async fn signup_with_profile_is_one_transaction() {
     let bob = register(port, "bob%40example.org", "Bob", "staff").await;
     assert_eq!(bob.header("location"), Some("/welcome"), "{}", bob.head);
     assert_eq!(totals(port).await, "{\"users\":2,\"profiles\":2,\"resets\":0}");
-    // L'action intégrée reste utilisable par l'API interne des formulaires :
-    // ici aucun formulaire ne la vise, mais sa route existe toujours.
+    // Aucun formulaire ne vise l'action intégrée : elle n'a pas de route
+    // (rapport n° 11 du testeur : elle ouvrait un compte sans profil).
     let builtin = form(
         port,
         "/signup",
@@ -388,7 +388,9 @@ async fn signup_with_profile_is_one_transaction() {
         "email=eve%40example.org&password=motdepasse",
     )
     .await;
-    assert!(builtin.cookie("lingot_session").is_some(), "{}", builtin.head);
+    assert_eq!(builtin.header("x-lingot-error"), Some("no_route"), "{}", builtin.head);
+    assert!(builtin.cookie("lingot_session").is_none());
+    assert_eq!(totals(port).await, "{\"users\":2,\"profiles\":2,\"resets\":0}");
 }
 
 /// Connexion par une action : redirection selon une colonne lue par `:uid`,
@@ -439,7 +441,8 @@ async fn login_redirects_by_role_and_keeps_the_attempt_limit() {
         blocked.head
     );
     assert!(blocked.cookie("lingot_session").is_none());
-    // ... et la limite est commune aux deux voies.
+    // ... et l'action intégrée, qu'aucun formulaire ne vise, n'est pas une
+    // seconde voie pour essayer des mots de passe.
     let builtin = form(
         port,
         "/login",
@@ -448,7 +451,7 @@ async fn login_redirects_by_role_and_keeps_the_attempt_limit() {
         "email=target%40example.org&password=motdepasse",
     )
     .await;
-    assert_eq!(builtin.header("x-lingot-error"), Some("rate_limited"));
+    assert_eq!(builtin.header("x-lingot-error"), Some("no_route"));
     // Les réussites ne comptent pas.
     for _ in 0..12 {
         let r = sign_in(port, "staff%40example.org", "motdepasse").await;
