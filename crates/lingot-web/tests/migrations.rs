@@ -777,3 +777,114 @@ async fn an_empty_data_file_takes_the_schema_of_the_source() {
         lingot_store::migrate::Model::of(&program.schema)
     );
 }
+
+/// Deux renommages successifs du même nom restent déclarés ensemble : une
+/// base en retard d'une version ou de deux arrive au même schéma.
+#[tokio::test(flavor = "multi_thread")]
+async fn successive_renames_stay_declared_together() {
+    let named = |col: &str| swap(TABLES, "  title text not null,", &format!("  {col} text not null,"));
+    let first = "migrate rename column notes.title to name;";
+    let both = "migrate rename column notes.title to name;\nmigrate rename column notes.name to label;";
+    let last = app(&named("label"), "notes", "label", COLS, both);
+
+    // Base restée deux versions en arrière.
+    let c = Case::new("chain-two");
+    c.seed();
+    assert_eq!(c.applied(&last), ["rename column notes.title to label (3 rows)"]);
+    assert_eq!(c.read(&last, "/_test/notes").await, ROWS_A);
+
+    // Base qui a déjà reçu le premier renommage.
+    let c = Case::new("chain-one");
+    c.seed();
+    c.applied(&app(&named("name"), "notes", "name", COLS, first));
+    assert_eq!(c.applied(&last), ["rename column notes.name to label (3 rows)"]);
+    assert_eq!(c.read(&last, "/_test/notes").await, ROWS_A);
+
+    // Renommée puis supprimée : la suppression vaut pour l'ancien nom aussi.
+    let c = Case::new("chain-drop");
+    c.seed();
+    let gone = app(
+        &swap(TABLES, "  body text,\n", ""),
+        "notes",
+        "title",
+        ", n.color, n.ref_id",
+        "migrate rename column notes.body to text;\nmigrate drop column notes.text;",
+    );
+    assert_eq!(c.applied(&gone), ["drop column notes.body (3 rows)"]);
+}
+
+/// Mode `dev` : des écritures arrivent pendant qu'un rechargement migre la
+/// base. Aucune ligne ne doit rester à l'ancien format (rapport n° 20).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_hot_migration_under_writes_leaves_no_old_row() {
+    let c = Case::new("hot");
+    c.seed();
+    let s = c.serve(&source_a()).await.unwrap();
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut writers = Vec::new();
+    for w in 0..3 {
+        let (port, stop) = (s.port, stop.clone());
+        writers.push(tokio::spawn(async move {
+            let mut ok = 0u64;
+            let mut i = 0;
+            while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                i += 1;
+                let body = format!("{{\"list_id\":1,\"title\":\"w{w}-{i}\"}}");
+                if send(port, "POST", "/_test/notes", &body).await.0 == 200 {
+                    ok += 1;
+                }
+            }
+            ok
+        }));
+    }
+    let with = |cols: &str| {
+        app(
+            &swap(TABLES, "  ref_id id\n", &format!("  ref_id id{cols}\n")),
+            "notes",
+            "title",
+            "",
+            "",
+        )
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Trois migrations à chaud de suite, écritures en cours.
+    for cols in [
+        ",\n  a int not null default 1",
+        ",\n  a int not null default 1,\n  b text",
+        ",\n  b text",
+    ] {
+        let source = with(cols);
+        let extra = if cols.contains(" a ") {
+            ""
+        } else {
+            "migrate drop column notes.a;"
+        };
+        std::fs::write(c.dir.join("app.lingot"), format!("{source}{extra}")).unwrap();
+        let (app, dir) = (s.app.clone(), c.dir.clone());
+        tokio::task::spawn_blocking(move || lingot_web::reload(&app, &dir))
+            .await
+            .unwrap()
+            .unwrap_or_else(|e| panic!("{e}"));
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let mut written = 0;
+    for w in writers {
+        written += w.await.unwrap();
+    }
+    assert!(written > 20, "only {written} writes went through");
+    s.stop().await;
+    // Une migration de plus relit et réécrit chaque ligne : elle compte
+    // exactement les lignes acquittées, et aucune n'est illisible.
+    let next = format!(
+        "{}migrate drop column notes.a;",
+        with(",\n  b text,\n  c int not null default 7")
+    );
+    assert_eq!(
+        c.applied(&next),
+        [format!(
+            "add column notes.c int not null default 7 ({} rows)",
+            written + 3
+        )]
+    );
+}

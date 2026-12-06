@@ -667,3 +667,12 @@ Test modifié : `crates/lingot-mcp/tests/mcp.rs` attend 21 ressources au lieu de
 Vérifié : 375 tests ; sur la base de Réservations, deux colonnes ajoutées à `services`, `serve` refuse avec le plan, `migrate` applique, la suite passe 312/312 sur la base migrée. Mesure du sous-agent, non refaite : un million de lignes (table renommée, colonne ajoutée) en 1,9 s, 281 Mo.
 
 Ouverts : en mode `dev`, une requête servie pendant la migration peut lire une ligne déjà réécrite avec l'ancien programme ; les arbres d'une table supprimée restent, vides, dans le fichier ; le rechargement à chaud de `dev` et la libération des fichiers par un vrai téléversement n'ont pas de test de bout en bout ; pas de changement de type ; pas de migration sans coupure.
+
+### Rapport n° 20 du testeur sur les migrations (7 décembre 2026)
+
+`lingot migrate` tient : une soixantaine de migrations relues ligne à ligne, 14 arrêts brutaux sans dégât, sessions et jetons conservés. Un défaut grave et un défaut moyen corrigés :
+
+- **Mode `dev`, migration à chaud sous écritures : base abîmée.** Une écriture déjà en file était exécutée avec l'ancien programme après la migration, et laissait une ligne à l'ancien format ; la lecture suivante arrêtait le processus. Le défaut couvrait aussi les lectures, et existait avant les migrations pour un changement d'index. Correction : l'application garde le programme dont le schéma est celui de la base (`App.base`), sous un verrou que le rechargement tient pendant toute la migration ; une lecture s'ouvre sous ce verrou, un lot d'écritures le tient ; une requête partie avec un autre schéma est refusée (« the source was reloaded… send it again »). Un test rejoue le scénario (trois écrivains, trois migrations à chaud) ; il échoue sans la correction.
+- **Renommages successifs refusés** (`title` vers `name`, puis `name` vers `label`) : les déclarations se chaînent maintenant, et une base en retard d'une ou de deux versions arrive au même schéma ; une colonne renommée puis supprimée aussi.
+
+Laissés ouverts : une ligne illisible arrête le serveur entier (`panic = "abort"`), à traiter avec le décodage ; le plan n'affiche pas les `references` perdus par la suppression d'une table, ni un `unique` ajouté qui passe ; une déclaration `migrate` au nom mal écrit compile et reste sans effet (la base n'est pas connue du compilateur) ; `--dry-run` change les octets du fichier sans en changer le contenu ; l'échange de deux noms en une migration reste impossible.

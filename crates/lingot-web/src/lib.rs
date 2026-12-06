@@ -170,6 +170,12 @@ pub fn operator_token(program: &Program) -> Option<String> {
 pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     let program = load_program(app_dir)?;
     let live = app.live();
+    // Jusqu'à la fin : ni lecture ouverte ni lot d'écritures commencé pendant
+    // que le schéma de la base change.
+    let mut base = match app.base.write() {
+        Ok(b) => b,
+        Err(p) => p.into_inner(),
+    };
     let applied = app
         .store
         .set_trees(&program.schema.trees)
@@ -197,7 +203,10 @@ pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     } else {
         operator_token(&program)
     };
-    app.set_live(Live::with_operator(program, token));
+    let live = Live::with_operator(program, token);
+    *base = live.program.clone();
+    app.set_live(live);
+    drop(base);
     // Les pages en direct relisent la nouvelle version.
     app.changes.send_modify(|n| *n += 1);
     Ok(summary)

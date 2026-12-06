@@ -169,10 +169,24 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
     })
 }
 
+/// Réponse à une requête partie avant un changement de schéma.
+pub const RELOADED: &str =
+    "the source was reloaded and its tables changed while this request was running; send it again";
+
+/// `program` lit-il et écrit-il les lignes au format de la base ?
+pub fn same_schema(base: &Arc<Program>, program: &Program) -> bool {
+    std::ptr::eq(&**base, program) || base.schema == program.schema
+}
+
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
     /// validation réussie.
-    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn(bool) + Send + 'static) -> Writer {
+    pub fn start(
+        store: Arc<Store>,
+        clock: Arc<Clock>,
+        base: Arc<std::sync::RwLock<Arc<Program>>>,
+        on_commit: impl Fn(bool) + Send + 'static,
+    ) -> Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -183,8 +197,18 @@ impl Writer {
                     jobs.push(j);
                 }
                 let mut replies: Vec<(Reply, Result<Written, ExecError>)> = Vec::with_capacity(jobs.len());
+                // Tenu pour tout le lot : un rechargement qui migre attend sa
+                // fin, et le lot suivant voit le nouveau schéma.
+                let current = match base.read() {
+                    Ok(b) => b,
+                    Err(p) => p.into_inner(),
+                };
                 let committed: Result<(), StoreError> = store.write(true, |w| {
                     for job in jobs {
+                        if !same_schema(&current, &job.program) {
+                            replies.push((job.reply, Err(ExecError::Store(StoreError(RELOADED.into())))));
+                            continue;
+                        }
                         let mark = w.mark();
                         let res = apply(w, &job.program, &clock, job.write);
                         if res.is_err() {
@@ -197,6 +221,7 @@ impl Writer {
                     }
                     Ok(())
                 });
+                drop(current);
                 match committed {
                     Ok(()) => {
                         on_commit(replies.iter().any(|(_, r)| r.as_ref().is_ok_and(|w| w.changed)));

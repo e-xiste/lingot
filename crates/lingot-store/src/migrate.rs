@@ -467,16 +467,24 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
         if old.table(&t.name).is_some() {
             continue;
         }
-        for d in directives {
-            if let Directive::RenameTable(a, b) = d
-                && *b == t.name
-                && let Some(oi) = old.table(a)
+        // Remonte les renommages : `a` vers `b` puis `b` vers `c` mène de
+        // `c` à la table `a` d'une base restée deux versions en arrière.
+        let mut name = t.name.as_str();
+        for _ in 0..directives.len() {
+            let Some(from) = directives.iter().find_map(|d| match d {
+                Directive::RenameTable(a, b) if b == name => Some(a.as_str()),
+                _ => None,
+            }) else {
+                break;
+            };
+            if let Some(oi) = old.table(from)
                 && !taken[oi]
-                && origin[ti].is_none()
             {
                 origin[ti] = Some(oi);
                 taken[oi] = true;
+                break;
             }
+            name = from;
         }
     }
     for (ti, t) in schema.tables.iter().enumerate() {
@@ -500,10 +508,26 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
             continue;
         }
         let n = count_rows(r, cx.old_tree(oi)?)?;
-        if !directives
-            .iter()
-            .any(|d| matches!(d, Directive::DropTable(t) if *t == ot.name))
-        {
+        // Supprimée sous son nom, ou sous un nom que des renommages lui ont donné.
+        let mut name = ot.name.as_str();
+        let mut declared = false;
+        for _ in 0..=directives.len() {
+            if directives
+                .iter()
+                .any(|d| matches!(d, Directive::DropTable(t) if t == name))
+            {
+                declared = true;
+                break;
+            }
+            let Some(next) = directives.iter().find_map(|d| match d {
+                Directive::RenameTable(a, b) if a == name => Some(b.as_str()),
+                _ => None,
+            }) else {
+                break;
+            };
+            name = next;
+        }
+        if !declared {
             return Err(Refusal::new(
                 format!(
                     "table `{}` is in the data file ({}) but the source no longer declares it",
@@ -556,22 +580,44 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
             if origins[ci].is_some() {
                 continue;
             }
-            origins[ci] = directives.iter().find_map(|d| match d {
-                Directive::RenameColumn(dt, a, b) if *dt == t.name && *b == c.name => ot.col(a).filter(|oc| !used[*oc]),
-                _ => None,
-            });
-            if let Some(oc) = origins[ci] {
-                used[oc] = true;
+            let mut name = c.name.as_str();
+            for _ in 0..directives.len() {
+                let Some(from) = directives.iter().find_map(|d| match d {
+                    Directive::RenameColumn(dt, a, b) if *dt == t.name && b == name => Some(a.as_str()),
+                    _ => None,
+                }) else {
+                    break;
+                };
+                if let Some(oc) = ot.col(from).filter(|oc| !used[*oc]) {
+                    origins[ci] = Some(oc);
+                    used[oc] = true;
+                    break;
+                }
+                name = from;
             }
         }
         // Une colonne disparue sans déclaration : refusée avant de regarder
         // les colonnes nouvelles, dont l'une est peut-être son nouveau nom.
         for (oc, o) in ot.cols.iter().enumerate() {
-            if !used[oc]
-                && !directives
+            let mut name = o.name.as_str();
+            let mut declared = false;
+            for _ in 0..=directives.len() {
+                if directives
                     .iter()
-                    .any(|d| matches!(d, Directive::DropColumn(dt, dc) if *dt == t.name && *dc == o.name))
-            {
+                    .any(|d| matches!(d, Directive::DropColumn(dt, dc) if *dt == t.name && dc == name))
+                {
+                    declared = true;
+                    break;
+                }
+                let Some(next) = directives.iter().find_map(|d| match d {
+                    Directive::RenameColumn(dt, a, b) if *dt == t.name && a == name => Some(b.as_str()),
+                    _ => None,
+                }) else {
+                    break;
+                };
+                name = next;
+            }
+            if !used[oc] && !declared {
                 return Err(Refusal::new(
                     format!(
                         "column `{}.{}` is in the data file ({rows}) but the source no longer declares it",

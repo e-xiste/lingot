@@ -221,6 +221,11 @@ pub struct App {
     /// Flux `lingot-live` ouverts par adresse de client.
     pub live_clients: Mutex<HashMap<IpAddr, u32>>,
     pub live: RwLock<Arc<Live>>,
+    /// Le programme dont le schéma est celui de la base. Un rechargement le
+    /// tient en écriture tant qu'il migre : aucune lecture ne s'ouvre et
+    /// aucun lot d'écritures ne commence pendant ce temps, et une requête
+    /// partie avec l'ancien schéma est refusée ensuite.
+    pub base: Arc<RwLock<Arc<Program>>>,
     pub writer: Writer,
     secret: [u8; 32],
     limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
@@ -716,7 +721,9 @@ impl App {
         let clock = Arc::new(Clock::new());
         let (changes, _) = tokio::sync::watch::channel(0u64);
         let notify = changes.clone();
-        let writer = Writer::start(store.clone(), clock.clone(), move |changed| {
+        let live = Arc::new(Live::with_operator(program, operator_token));
+        let base = Arc::new(RwLock::new(live.program.clone()));
+        let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |changed| {
             g.fetch_add(1, Ordering::Release);
             if changed {
                 notify.send_modify(|n| *n += 1);
@@ -728,7 +735,8 @@ impl App {
             changes,
             live_streams: std::sync::atomic::AtomicUsize::new(0),
             live_clients: Mutex::new(HashMap::new()),
-            live: RwLock::new(Arc::new(Live::with_operator(program, operator_token))),
+            live: RwLock::new(live),
+            base,
             writer,
             secret,
             limiter: Mutex::new(HashMap::new()),
@@ -746,6 +754,21 @@ impl App {
             schedule_runs: AtomicU64::new(0),
             schedule_failures: AtomicU64::new(0),
         }))
+    }
+
+    /// Ouvre une lecture pour une requête qui a pris `program`. Refusée si
+    /// la base a changé de schéma depuis (rechargement en mode `dev`) : ses
+    /// lignes ne se décodent plus avec ce programme.
+    pub(crate) fn read(&self, program: &Program) -> Result<lingot_store::db::ReadTx, lingot_store::StoreError> {
+        let base = match self.base.read() {
+            Ok(b) => b,
+            Err(p) => p.into_inner(),
+        };
+        if !crate::writer::same_schema(&base, program) {
+            return Err(lingot_store::StoreError(crate::writer::RELOADED.into()));
+        }
+        // Ouverte sous le verrou : jamais au milieu d'un rechargement.
+        self.store.read()
     }
 
     pub fn live(&self) -> Arc<Live> {
@@ -979,7 +1002,7 @@ impl App {
         // la source.
         let real = now_micros();
         let now = self.clock.at(real);
-        let Ok(r) = self.store.read() else {
+        let Ok(r) = self.read(program) else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
         let Ok(client) = self.client(&r, headers, real) else {
@@ -1204,7 +1227,7 @@ impl App {
         let view = &program.views[dl.view];
         let real = now_micros();
         let now = self.clock.at(real);
-        let Ok(r) = self.store.read() else {
+        let Ok(r) = self.read(program) else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
         let Ok(client) = self.client(&r, headers, real) else {
@@ -1346,7 +1369,7 @@ impl App {
             return Err(ExecError::Failed("rate_limited".into()));
         }
         let (found, stored) = {
-            let r = self.store.read()?;
+            let r = self.read(program)?;
             match auth::find_user(&r, &program.schema, &email)? {
                 Some(u) => (Some(u), auth::password_hash(&r, u)?),
                 None => (None, None),
@@ -1380,7 +1403,7 @@ impl App {
         password: String,
     ) -> Result<(String, String), ExecError> {
         let email = auth::check_signup(email, &password, program.config.password_min_length)?;
-        let known = auth::find_user(&self.store.read()?, &program.schema, &email)?;
+        let known = auth::find_user(&self.read(program)?, &program.schema, &email)?;
         if known.is_some() {
             return Err(ExecError::Failed("email_taken".into()));
         }
@@ -1526,7 +1549,7 @@ impl App {
         // action qui demande une session. Rien n'est lu pour eux.
         let now = now_micros();
         let client = {
-            let Ok(r) = self.store.read() else {
+            let Ok(r) = self.read(program) else {
                 return error_page(StatusCode::INTERNAL_SERVER_ERROR);
             };
             match self.client(&r, &headers, now) {
@@ -1697,7 +1720,7 @@ impl App {
             if action.builtin.is_some() {
                 return None;
             }
-            let r = self.store.read().ok()?;
+            let r = self.read(program).ok()?;
             let e = refuses(
                 &program.schema,
                 &r,
@@ -2024,7 +2047,7 @@ impl App {
         // Un champ inconnu ne passe pas devant un paramètre absent ou mal formé.
         if let Some(b) = fault.or(stray) {
             if !api.operator
-                && let Ok(r) = self.store.read()
+                && let Ok(r) = self.read(program)
             {
                 let judge = |policy: &Policy, nvals: usize, nslots: usize| {
                     refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now)
@@ -2059,7 +2082,7 @@ impl App {
             } else {
                 Caller::User(user)
             };
-            let res = match self.store.read().map_err(ExecError::from) {
+            let res = match self.read(program).map_err(ExecError::from) {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
                     run_view_sized(&program.schema, &r, view, &args, caller, cursor, limit, now)
@@ -2164,7 +2187,7 @@ impl App {
                     {
                         Err(ExecError::NotFound)
                     } else {
-                        self.store.read().map_err(ExecError::from).and_then(|r| {
+                        self.read(program).map_err(ExecError::from).and_then(|r| {
                             let caller = if api.operator {
                                 Caller::Operator
                             } else {

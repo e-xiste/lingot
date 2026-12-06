@@ -2045,6 +2045,15 @@ fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Dire
     // Ce que chaque déclaration retire et ce qu'elle nomme à neuf.
     let mut sources: Vec<String> = Vec::new();
     let mut targets: Vec<String> = Vec::new();
+    // Noms qu'une déclaration quitte : un renommage peut y mener sans que la
+    // source les déclare encore (`title` vers `name`, puis `name` vers `label`).
+    let leaving: Vec<String> = decls
+        .iter()
+        .map(|m| match &m.op {
+            Op::DropTable(t) | Op::RenameTable(t, _) => t.name.clone(),
+            Op::DropColumn(t, col) | Op::RenameColumn(t, col, _) => format!("{}.{}", t.name, col.name),
+        })
+        .collect();
     for m in decls {
         let has_table = |c: &Compiler, t: &str| c.schema.table(t).is_some();
         let has_col = |c: &Compiler, t: &str, col: &str| {
@@ -2112,7 +2121,7 @@ fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Dire
                     col.name, t.name
                 ),
             )),
-            Op::RenameTable(a, b) if !has_table(c, &b.name) => Some((
+            Op::RenameTable(a, b) if !has_table(c, &b.name) && !leaving.contains(&b.name) => Some((
                 b.span,
                 format!(
                     "`migrate rename table {} to {1}` but the table `{1}` is not declared",
@@ -2134,17 +2143,21 @@ fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Dire
                     a.name
                 ),
             )),
-            Op::RenameColumn(t, a, b) if !has_col(c, &t.name, &b.name) => Some((
-                b.span,
-                format!(
-                    "`migrate rename column {0}.{1} to {2}` but the table `{0}` has no column `{2}`",
-                    t.name, a.name, b.name
-                ),
-                format!(
-                    "declare the column under its new name `{}` in `table {}`, or remove this `migrate` declaration",
-                    b.name, t.name
-                ),
-            )),
+            Op::RenameColumn(t, a, b)
+                if !has_col(c, &t.name, &b.name) && !leaving.contains(&format!("{}.{}", t.name, b.name)) =>
+            {
+                Some((
+                    b.span,
+                    format!(
+                        "`migrate rename column {0}.{1} to {2}` but the table `{0}` has no column `{2}`",
+                        t.name, a.name, b.name
+                    ),
+                    format!(
+                        "declare the column under its new name `{}` in `table {}`, or remove this `migrate` declaration",
+                        b.name, t.name
+                    ),
+                ))
+            }
             Op::RenameColumn(t, a, b) if has_col(c, &t.name, &a.name) => Some((
                 a.span,
                 format!(

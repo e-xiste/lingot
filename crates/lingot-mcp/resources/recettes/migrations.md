@@ -4,7 +4,7 @@ La source est la vérité : pas de fichier de migration. Tu modifies les `table`
 
 - `lingot migrate <app> --dry-run` affiche le plan et le contrôle sur les lignes sans rien écrire ; `lingot migrate <app>` l'applique, en une transaction : tout ou rien.
 - `lingot serve` ne migre jamais : si le schéma diffère, il refuse et affiche le plan. `lingot dev` (et `lingot_dev`) l'applique seul.
-- Passe seul : table nouvelle ; colonne nouvelle, remplie par son défaut (littéral, `now()`, `today()`), sinon `null` ; valeur ajoutée en fin d'`enum` ; `not null` ou `references` retiré.
+- Passe seul : table nouvelle ; colonne nouvelle, remplie par son défaut (littéral ; `now()`, `today()` : l'instant de la migration, le même pour toutes les lignes), sinon `null` ; valeur ajoutée en fin d'`enum` ; `not null` ou `references` retiré.
 - Demande une déclaration dans la source, qui peut y rester ensuite :
 
 ```lingot
@@ -14,7 +14,7 @@ migrate rename table lists to notebooks;
 migrate rename column notes.title to name;
 ```
 
-`drop` nomme ce que la source n'a plus ; `rename` va d'un nom qu'elle n'a plus vers un nom qu'elle déclare. Identifiants, lignes et index suivent.
+`drop` nomme ce que la source n'a plus ; `rename` va d'un nom qu'elle n'a plus vers un nom qu'elle déclare. Identifiants, lignes et index suivent. Un second renommage s'ajoute au premier (`title to name;` puis `name to label;`) : une base en retard suit la chaîne.
 
 - Refusé, avec la ligne fautive en exemple : colonne nouvelle `not null` sans défaut littéral sur une table remplie ; `not null` ajouté alors qu'une ligne porte `null` ; `references` ou `unique` ajouté que des lignes violent ; valeur d'`enum` retirée, renommée ou déplacée.
 - Changer un type : refusé. Ajoute une colonne du nouveau type, migre, recopie par une action, retire l'ancienne et déclare son `migrate drop column`.
