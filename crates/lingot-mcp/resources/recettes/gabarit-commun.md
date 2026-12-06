@@ -1,0 +1,35 @@
+# Recette : ce que le gabarit commun affiche (utilisateur courant, menu)
+
+Le gabarit `layout` sert toutes les pages. Ce qu'il lit se déclare une fois, pas dans chaque page :
+
+```sql
+view who() returns one as
+  select p.name, p.role, p.role = 'admin' as admin
+  from profiles p where p.user_id = session.user_id;
+policy who: public;
+
+layout "base.html" load me = who();
+
+page "/" () load items = catalogue() render "home.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+```
+
+```html
+<nav>
+  {{#if me.name}}
+    <span>{{me.name}}</span>
+    {{#if me.admin}}<a href="/admin">Administration</a>{{/if}}
+    <form lingot-action="auth_logout" lingot-then="/"><button>Quitter</button></form>
+  {{else}}
+    <a href="/login">Connexion</a>
+  {{/if}}
+</nav>
+{{> content}}
+```
+
+- La vue est `public` et se filtre par `session.user_id` : elle ne rend que la ligne de l'appelant, rien pour un anonyme. Sinon E0511.
+- `returns one` sans ligne : les champs valent `null` (`{{#if me.name}}`), la page n'est pas refusée. Dans un `load` de page, la même vue répondrait 404.
+- Arguments : littéraux ou `session.user_id`, jamais un paramètre de page. Plusieurs `load` à la suite, une déclaration par gabarit.
+- Le nom (`me`) est lu par le gabarit commun, la page et leurs inclusions ; une page ne déclare pas un `load` du même nom.
+- Un gabarit ne compare pas par `<` ni `>` : projette le drapeau dans la vue (`p.role = 'admin' as admin`).
+- Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`.

@@ -21,6 +21,6 @@ GET /api/staff/999/slots?day=2027-03-02 404 {"error": {"code": "unknown_staff"}}
 - Statut : 400, ou `status` 403, 404, 409, 422. Un code (minuscules, chiffres, `_`) a un seul statut par vue. Huit `check` au plus.
 - La condition lit les paramètres, `session.user_id`, `now()`, `today()`, des prédicats, des `exists (...)` bornés (E0401) ; ni colonne de la vue, ni agrégat, ni `generate_series`. `null` échoue : pour un paramètre optionnel, `check :n is null or :n > 0 else 'bad_n'`.
 - Toute vue : `returns one`, `page`, `limit`. Un prédicat n'a pas de `check`.
-- Page HTML (`load`) et `download` : la page d'erreur du statut ; le code est dans l'en-tête `X-Lingot-Error`. Un gabarit ne le lit pas.
+- Page HTML (`load`) et `download` : la page d'erreur du statut ; le code est dans l'en-tête `X-Lingot-Error`. Un gabarit ne le lit pas : pour le dire dans la page, projette un drapeau (`:day >= today() as day_ok`) et teste-le.
 - Paramètre de page mal formé : `page "/slots" (day date = null else 'bad_day')` rend la page avec le défaut et `{{#if request.error == 'bad_day'}}` (`lingot://erreurs/E0510`).
 - `lingot_explain` liste les `check`. Erreurs : `lingot://erreurs/E0221`.

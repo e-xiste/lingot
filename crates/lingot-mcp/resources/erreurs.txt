@@ -393,6 +393,16 @@ Une URL `/static/<nom>` désigne un fichier présent dans `static/`, écrit en e
 page "/day" (day date else 'bad_day') render "login.html";
 --- good lingot
 page "/day" (day date = null else 'bad_day') render "login.html";
+# E0511 Déclaration `layout` invalide
+`layout "base.html" load me = who();` : ce que le gabarit commun charge pour chaque page qui le nomme. Une déclaration par fichier ; arguments littéraux ou `session.user_id`, jamais un paramètre de page. La vue est `public` (le gabarit sert tout visiteur) et se filtre par `session.user_id`. `returns one` sans ligne : champs à `null`, `{{#if me.email}}`.
+--- bad lingot
+view who() returns one as select u.email from auth_user u where u.id = session.user_id;
+policy who: authenticated;
+layout "login.html" load me = who();
+--- good lingot
+view who() returns one as select u.email from auth_user u where u.id = session.user_id;
+policy who: public;
+layout "login.html" load me = who();
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

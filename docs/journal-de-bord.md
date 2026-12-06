@@ -318,3 +318,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 311/312 au premier lancement de la suite (250/312 pour le premier jet du matin) ; 4 appels à `lingot check` dont 1 en erreur (12 dont 6) ; 800 lignes de source, 375 de gabarits ; 13 min 41 s.
 - **Écarts** : aucun.
 - **Questions ouvertes** : les huit points de coût relevés par l'agent (`docs/08-decisions.md`), en tête l'utilisateur courant dans le gabarit commun et la troncature de `now()` à la seconde ; répéter l'essai pour connaître la variance ; même sujet sur une pile classique pour comparer.
+
+## Suites du second jet (6 décembre 2026)
+
+- **Fait** : `function`, `only`, `layout ... load` (E0511), `now()` à la seconde ; recette `gabarit-commun` ; recettes `exploitation` et `verifications` complétées.
+- **Mesures** : 350 tests cargo ; suite Réservations 312/312 ; suite gelée Todo 95/95 ; spec 19 490 octets, 19 ressources MCP.
+- **Écarts** : aucun.
+- **Questions ouvertes** : l'application de référence Réservations n'utilise pas encore ces ajouts ; aucun agent neuf ne les a encore essayés ; campagne de charge non refaite.

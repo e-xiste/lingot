@@ -1,6 +1,6 @@
 # Lingot v0
 
-Lingot compile une source déclarative en une application web complète : base, serveur, pages HTML, API JSON. Ce qui n'est pas décrit ici est refusé par `lingot check`, avec un code et un `fix`. Exemple entier : `lingot://exemples/notes`.
+Une source déclarative, une application web complète. Ce qui n'est pas décrit ici est refusé par `lingot check`, avec un code et un `fix`. Exemple entier : `lingot://exemples/notes`.
 
 ## Projet
 
@@ -56,7 +56,7 @@ predicate can_read(notebook_id id) as
     where m.notebook_id = :notebook_id and m.user_id = session.user_id);
 ```
 
-Prédicat : condition nommée, appelée `can_read(n.notebook_id)` ; pas de récursion.
+Prédicat : condition nommée, appelée `can_read(n.notebook_id)` ; pas de récursion. Expression nommée, de tout type : `function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';`, appelée `euros(sum(b.price))` (`14,92 €`).
 
 ```sql
 view notebook_notes(notebook_id id, pinned bool = null) as
@@ -79,15 +79,15 @@ view note_detail(note_id id) returns one as
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`. Ils se combinent : `(2 * sum(n.x) + count(*)) / (2 * count(*))`.
 - `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
-- Fonctions : `now()`, `today()`, `lower(t)`, `upper(t)` (Unicode, accents gardés), `trim(t)`, `length(t)` (caractères), `coalesce(a, b)`.
-- Recherche : `contains(t, motif)`, vrai si `motif` est une sous-chaîne de `t`, octet pour octet (`%`, `_`, `*` littéraux ; motif vide : vrai ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Toujours un filtre après lecture, jamais une borne d'index.
+- Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)` (Unicode, accents gardés), `trim(t)`, `length(t)` (caractères), `coalesce(a, b)`, `only(t, 'ABC123')` (tout caractère de `t` est dans la liste).
+- Recherche : `contains(t, motif)`, vrai si `motif` est une sous-chaîne de `t`, octet pour octet (`%`, `_` littéraux ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Filtre après lecture, jamais une borne d'index.
 - Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses, sans colonne. `a > b` : aucune ligne ; plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
 - Parcours déclaré : une vue sans égalité sur sa première table (catalogue, liste d'administration) finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. Refusé si une égalité borne déjà la table, sur une table jointe, hors d'une vue. `lingot://recettes/listes`.
 - `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux (`case when :d <> 0 then :n / :d else 0 end`).
 - Calcul entre `int` : `+ - * / %` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `/` tronque : arrondi `(p * :pct + 50) / 100`. `date ± int` (jours), `date - date`. `null` donne `null` ; erreurs `overflow`, `division_by_zero`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
 - Durée : `interval '90 minutes'` (`second minute hour day` ; `:n * interval '1 minute'`), jamais colonne, paramètre ni résultat. `timestamp ± interval` ; `timestamp - timestamp` se compare à une durée ; `date ± interval` : l'instant à cette heure locale (`:d + interval '9 hours'` ; le jour : `n.at >= :d + interval '0 seconds' and n.at < :d + interval '1 day'`).
 - `extract(c from x)`, un `int` : `year month day hour minute second dow` (0 = dimanche) `epoch`, en heure locale ; `epoch` d'une durée : ses secondes. `date(ts)` : jour local.
-- Texte : `a || b` (sous `+ -`) : un côté `text`, l'autre aussi `int`, `date`, `timestamp` ou énumération (forme JSON), ni `bool` ni `id`. `lpad(x, n, 'c')` (`n` ≤ 100) complète à gauche : `(c / 100) || ',' || lpad(c % 100, 2, '0') || ' €'` rend `14,92 €`.
+- Texte : `a || b` (sous `+ -`) : un côté `text`, l'autre aussi `int`, `date`, `timestamp` ou énumération (forme JSON), ni `bool` ni `id`. `lpad(x, n, 'c')` (`n` ≤ 100) complète à gauche.
 - Fichier (`lingot://recettes/fichiers`) : type `file`, colonne ou paramètre d'action (`<input type="file">`), lu par `file_name(f)`, `file_size(f)`, `file_type(f)` (`'pdf'`, `'png'`…), servi par `download "/f/{id}" (id id) from vue(id => :id);`.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue : une liste d'objets (`[{"v": 1}]`) ; une seule expression sans alias rend des valeurs (`["a", "b"]`, gabarit `{{#each x.slots as s}}{{s}}{{/each}}`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`.
 - Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. `lingot://recettes/api-contrat`.
@@ -138,7 +138,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
 - `load nom = vue(param => valeur, ...)` : arguments nommés, les optionnels s'omettent (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`). Une page sans `load` est publique, sauf `authenticated`.
-- Le gabarit `layout` place le contenu par `{{> content}}`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit lui-même (utilisateur courant, menu) se charge une fois pour toutes ses pages : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 
 ```sql
 expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
@@ -177,7 +177,7 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles, les tables touchées, les parcours déclarés et les dérogations, `lingot_dev` sert l'application et la recharge à chaque changement. Servir, importer des CSV, essayer par HTTP : `lingot://recettes/exploitation`.
+`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` ce que chaque règle laisse lire et écrire, `lingot_dev` sert et recharge l'application. Servir, importer des CSV, essayer par HTTP : `lingot://recettes/exploitation`.
 
 ## Précisions
 
@@ -191,4 +191,3 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
 - Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. Nom écrit en entier, fichier existant. `style=` et `<style>` sont neutralisés.
-- `data.path` de `lingot.toml` est relatif au répertoire du processus.

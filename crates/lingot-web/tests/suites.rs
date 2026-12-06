@@ -259,11 +259,32 @@ page \"/slots/{service_id}\" (service_id id, day date = null else 'bad_day', n i
 
 page \"/signup\" () render \"signup.html\";
 page \"/tokens\" () authenticated render \"tokens.html\";
+function label(name text, minutes int) as :name || ' (' || :minutes || ' min)';
+view whoami() returns one as select u.email from auth_user u where u.id = session.user_id;
+policy whoami: public;
+layout \"base.html\" load me = whoami();
+view labels() as
+  select s.id, label(s.name, s.duration_min) as label, only(s.name, 'Coupe') as plain, only(s.name, 'abc') as other
+  from services s order by s.id limit 10 scan (services);
+policy labels: public;
+expose view labels as get \"/api/labels\" rows only;
+page \"/labels\" () load l = labels() render \"labels.html\" layout \"base.html\";
+view tick(id id) returns one as select now() as at from services s where s.id = :id;
+policy tick: public;
+expose view tick as get \"/api/tick/{id}\";
 page \"/private\" (n int = null) authenticated render \"private.html\";
 page \"/login\" () render \"login.html\";
 ";
 
-const TEMPLATES: [(&str, &str); 6] = [
+const TEMPLATES: [(&str, &str); 8] = [
+    (
+        "base.html",
+        "<header>{{#if me.email}}{{me.email}}{{else}}anonyme{{/if}}</header>{{> content}}",
+    ),
+    (
+        "labels.html",
+        "{{#each l.rows as x}}[{{x.label}} {{x.plain}} {{x.other}}]{{/each}}",
+    ),
     ("login.html", "<p>login</p>"),
     (
         "signup.html",
@@ -803,5 +824,42 @@ async fn rows_only_drops_the_cursor_of_a_limit_view() {
     assert_eq!(
         get(port, "/api/services-bare").await,
         (200, format!("{{\"rows\":[{{\"id\":{id},\"name\":\"Coupe\"}}]}}"))
+    );
+}
+
+// ---- Fonction, `only`, `layout ... load`, horloge à la seconde ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_layout_loads_the_current_user_for_every_page() {
+    let s = start("layout").await;
+    let port = s.port;
+    let svc = service(port).await;
+    assert_eq!(
+        get(port, "/api/labels").await,
+        (
+            200,
+            "{\"rows\":[{\"id\":1,\"label\":\"Coupe (30 min)\",\"plain\":true,\"other\":false}]}".to_string()
+        )
+    );
+    // Anonyme : la vue `returns one` du gabarit commun ne rend rien, la page
+    // est servie quand même.
+    assert_eq!(
+        get(port, "/labels").await,
+        (200, "<header>anonyme</header>[Coupe (30 min) true false]".to_string())
+    );
+    let (session, _) = account(port, "ana@example.org").await;
+    assert_eq!(
+        get_as(port, "/labels", &session).await,
+        (
+            200,
+            "<header>ana@example.org</header>[Coupe (30 min) true false]".to_string()
+        )
+    );
+    // `now()` est à la seconde.
+    let (status, body) = get(port, &format!("/api/tick/{svc}")).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(
+        body.len() == "{\"at\":\"2027-03-02T09:00:00Z\"}".len() && body.ends_with("Z\"}"),
+        "{body}"
     );
 }

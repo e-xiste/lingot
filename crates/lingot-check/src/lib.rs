@@ -123,8 +123,9 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 19] = [
+const BUILTIN_FUNCS: [&str; 20] = [
     "contains",
+    "only",
     "file_name",
     "file_size",
     "file_type",
@@ -156,6 +157,7 @@ struct Decls<'a> {
     exposes: Vec<&'a ast::ExposeDecl>,
     schedules: Vec<&'a ast::ScheduleDecl>,
     downloads: Vec<&'a ast::DownloadDecl>,
+    layouts: Vec<&'a ast::LayoutDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -321,6 +323,7 @@ pub fn check(src: &SourceSet) -> Checked {
         exposes: Vec::new(),
         schedules: Vec::new(),
         downloads: Vec::new(),
+        layouts: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -334,6 +337,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Expose(x) => d.exposes.push(x),
             Decl::Schedule(x) => d.schedules.push(x),
             Decl::Download(x) => d.downloads.push(x),
+            Decl::Layout(x) => d.layouts.push(x),
         }
     }
 
@@ -387,6 +391,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let (pages, apis, downloads) = pages::compile_pages(
         &mut c,
         &d.pages,
+        &d.layouts,
         &d.downloads,
         &d.exposes,
         &views,
@@ -963,9 +968,10 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
                 &mut scopes,
                 &PEnv::Pred(&map),
                 &p.body,
-                Some(ColType::Bool),
+                (!p.value).then_some(ColType::Bool),
                 &mut None,
-            ) && t.ty != Some(ColType::Bool)
+            ) && !p.value
+                && t.ty != Some(ColType::Bool)
             {
                 c.err(
                     "E0205",

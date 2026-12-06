@@ -58,6 +58,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0508", "invalid page path"),
     ("E0509", "unknown or interpolated static file"),
     ("E0510", "invalid `else` of a parameter"),
+    ("E0511", "invalid `layout` declaration"),
     ("E0601", "exposed path outside `/api/`"),
     ("E0602", "conflicting routes"),
     ("E0603", "invalid exposition"),

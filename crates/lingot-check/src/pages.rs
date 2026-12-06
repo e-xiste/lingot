@@ -90,6 +90,7 @@ enum Resolved {
 pub fn compile_pages(
     c: &mut Compiler,
     pages: &[&ast::PageDecl],
+    layouts: &[&ast::LayoutDecl],
     downloads: &[&ast::DownloadDecl],
     exposes: &[&ast::ExposeDecl],
     views: &[Option<View>],
@@ -99,6 +100,38 @@ pub fn compile_pages(
 ) -> (Vec<Page>, Vec<Api>, Vec<Download>) {
     let mut out = Vec::new();
     let mut shapes: HashMap<String, String> = HashMap::new();
+    // Ce que chaque gabarit commun charge pour ses pages.
+    let mut layout_loads: HashMap<&str, &ast::LayoutDecl> = HashMap::new();
+    for l in layouts {
+        if find_template(c, templates, &l.file.0, l.file.1).is_none() {
+            continue;
+        }
+        if layout_loads.contains_key(l.file.0.as_str()) {
+            c.err(
+                "E0511",
+                l.file.1,
+                format!("layout \"{}\" is declared twice", l.file.0),
+                "keep one `layout` declaration per file, with all its `load`",
+            );
+            continue;
+        }
+        layout_loads.insert(l.file.0.as_str(), l);
+        // Un gabarit commun sert tout visiteur : ses vues sont `public`.
+        for load in &l.loads {
+            let view = views.iter().flatten().find(|v| v.name == load.view.name);
+            if let Some(view) = view.filter(|v| v.policy != Policy::Public) {
+                c.err(
+                    "E0511",
+                    load.view.span,
+                    format!("layout loads view `{}`, whose policy is not `public`", view.name),
+                    format!(
+                        "a layout is rendered for every visitor: write `policy {}: public;` and filter the view by `session.user_id` (no row for an anonymous visitor)",
+                        view.name
+                    ),
+                );
+            }
+        }
+    }
     for p in pages {
         let Some(raw) = parse_path(c, &p.path, p.span, "E0508") else {
             continue;
@@ -177,7 +210,17 @@ pub fn compile_pages(
         // Un chargement en erreur : les chemins du gabarit qui en dépendent
         // ne sont pas signalés en plus.
         let mut load_failed = false;
-        for l in &p.loads {
+        let from_layout = p
+            .layout
+            .as_ref()
+            .and_then(|(name, _)| layout_loads.get(name.as_str()))
+            .map_or(&[][..], |l| l.loads.as_slice());
+        for (l, optional) in p
+            .loads
+            .iter()
+            .map(|l| (l, false))
+            .chain(from_layout.iter().map(|l| (l, true)))
+        {
             if loads.iter().any(|x| x.name == l.name.name)
                 || matches!(l.name.name.as_str(), "params" | "session" | "request")
             {
@@ -240,7 +283,33 @@ pub fn compile_pages(
                 load_failed = true;
                 continue;
             }
-            let (args, (cursor, limit), args_ok) = view_args(c, view, &l.args, &params, l.view.span, "page");
+            if optional && view.policy != Policy::Public {
+                // Déjà signalé à la déclaration du `layout`.
+                ok = false;
+                load_failed = true;
+                continue;
+            }
+            // Un gabarit commun ne connaît pas les paramètres de la page.
+            if optional && let Some((_, arg)) = l.args.iter().find(|(_, e)| matches!(e.kind, ast::ExprKind::Param(_))) {
+                c.err(
+                    "E0511",
+                    arg.span,
+                    "a layout load reads no page parameter",
+                    "pass a literal or `session.user_id`; what depends on a page parameter is a `load` of that page",
+                );
+                ok = false;
+                load_failed = true;
+                continue;
+            }
+            let none: &[ParamDef] = &[];
+            let (args, (cursor, limit), args_ok) = view_args(
+                c,
+                view,
+                &l.args,
+                if optional { none } else { &params },
+                l.view.span,
+                "page",
+            );
             ok &= args_ok;
             // `or` : les vues suivantes, de mêmes colonnes et de même forme.
             let mut alts = Vec::new();
@@ -276,6 +345,7 @@ pub fn compile_pages(
                 cursor,
                 limit,
                 alts,
+                optional,
             });
         }
         // Gabarit.

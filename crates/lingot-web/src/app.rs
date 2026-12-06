@@ -1080,6 +1080,8 @@ impl App {
                 } else {
                     LoadData::Rows(res.rows, res.next_cursor)
                 }),
+                // Chargement d'un `layout` sans ligne : champs à `null`.
+                Err(ExecError::NotFound) if load.optional => loads.push(LoadData::Rows(Vec::new(), None)),
                 Err(ExecError::Unauthenticated) => return self.login_redirect(live),
                 Err(e) => return view_page(&e, view),
             }

@@ -1255,3 +1255,31 @@ Les lectures des règles essayées et de la vue retenue partagent un seul budget
 ## Liste sans curseur (6 décembre 2026)
 
 `expose view v as get "/chemin" rows only;` : la réponse est `{"rows": [...]}`, sans `next_cursor`. Seulement pour une vue à `limit` (chacune des vues d'un `or`). Sur une vue `page`, une vue `returns one` ou une action : E0608. Sans `rows only`, rien ne change : une vue à `limit` rend toujours `"next_cursor": null`.
+
+## Suites du second jet de Réservations (6 décembre 2026)
+
+Quatre ajouts, demandés par l'agent qui a réécrit Réservations avec la seule documentation (`docs/08-decisions.md`).
+
+### `function` : une expression nommée
+
+```sql
+function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';
+```
+
+Comme un prédicat, mais de n'importe quel type : le corps ne lit que ses paramètres, il est recopié à chaque appel, sans récursion (E0213). Son type est celui du corps. Un argument peut être un agrégat (`euros(sum(b.price))`). Une fonction et un prédicat partagent leurs noms (E0207). Une fonction n'est une condition que si son corps est un booléen ; `predicate` garde son contrôle (E0205).
+
+### `only(t, caractères)`
+
+Vrai si chaque caractère de `t` figure dans la liste ; `null` si l'un des deux est `null` ; un texte vide donne vrai. « 3 à 20 caractères parmi `A-Z` et `0-9` » : `length(:code) between 3 and 20 and only(:code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')`. Pas d'expression régulière.
+
+### `layout ... load`
+
+```sql
+layout "base.html" load me = who();
+```
+
+Ce que le gabarit commun charge pour chaque page qui le nomme. Règles (E0511) : une déclaration par fichier ; la vue est `public`, parce que le gabarit sert tout visiteur ; les arguments sont des littéraux ou `session.user_id`, jamais un paramètre de page ; pas de `or`. Une vue `returns one` sans ligne laisse ses champs à `null` au lieu de répondre 404. Le nom du chargement ne peut pas être repris par un `load` d'une page de ce gabarit (E0207). Ce chargement ne change pas l'accès de la page.
+
+### `now()` à la seconde
+
+`now()` et le défaut `default now()` rendent l'instant tronqué à la seconde, pour qu'un instant écrit se relise tel qu'il est rendu (`2027-03-02T09:00:00Z`). Le type `timestamp` garde les microsecondes : un instant reçu en paramètre ou importé peut porter une fraction.

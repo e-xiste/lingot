@@ -424,7 +424,8 @@ impl<'a, R: Reader> Exec<'a, R> {
                     Value::Null
                 }
             }
-            CExpr::Now => Value::Ts(self.now),
+            // À la seconde : un instant écrit se relit tel qu'il est rendu.
+            CExpr::Now => Value::Ts(self.now.div_euclid(1_000_000) * 1_000_000),
             CExpr::Today => Value::Date(self.today),
             CExpr::Lower(a) => match self.eval(a, s)? {
                 Value::Text(t) => Value::Text(t.to_lowercase().into()),
@@ -437,6 +438,10 @@ impl<'a, R: Reader> Exec<'a, R> {
             // spécial, un motif vide est toujours présent.
             CExpr::Contains(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
                 (Value::Text(t), Value::Text(p)) => Value::Bool(t.contains(&*p)),
+                _ => Value::Null,
+            },
+            CExpr::Only(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
+                (Value::Text(t), Value::Text(set)) => Value::Bool(t.chars().all(|c| set.contains(c))),
                 _ => Value::Null,
             },
             CExpr::Length(a) => match self.eval(a, s)? {

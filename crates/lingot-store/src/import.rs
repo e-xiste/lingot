@@ -197,7 +197,7 @@ fn import_table(
     let mut pw_ids: Vec<u64> = Vec::new();
     let mut row = Vec::new();
     let mut key = Vec::new();
-    let now = now_micros();
+    let now = now_micros().div_euclid(1_000_000) * 1_000_000;
     let mut vals: Vec<Value> = vec![Value::Null; t.cols.len()];
     parse_csv(text, |line, rec| {
         if map.is_empty() {

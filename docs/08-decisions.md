@@ -588,3 +588,16 @@ Ce qui lui a coûté, par ordre, et reste à traiter :
 6. Pas de contrôle de caractères d'un texte (`A-Z`, `0-9`).
 7. Petits manques de la documentation : colonne de la ligne écrite dans un `exists` d'un `delete`, énumération nulle dans `||`, import (champ vide, booléen, durée du hachage), plafond de 1 000 lignes, formulaire sans fichier posté en `multipart`.
 8. Réglages relevés pour passer : `max_rows_read` à 5 000 000 (recherche sans résultat sur le grand jeu), limite de connexion à 1 000 par minute.
+
+### Suites du second jet : `function`, `only`, `layout ... load`, `now()` à la seconde (6 décembre 2026)
+
+Quatre des six premiers points de coût relevés par l'agent du second jet sont traités dans le langage ; détail dans `docs/02-langage-v0.md`.
+
+- **`function nom(params) as <expr>;`** : le prédicat généralisé à tout type. Même mécanique (corps recopié à l'appel), donc aucune nouvelle analyse de sécurité : les contrôles voient l'expression développée.
+- **`only(t, caractères)`** plutôt qu'une expression régulière : une seule règle à apprendre, pas de moteur ni de coût imprévisible.
+- **`layout "f.html" load nom = vue();`** : choix strict, la vue doit être `public` et ne lit aucun paramètre de page. Un chargement de gabarit ne peut donc ni refuser une page ni en changer l'accès. Écartés : des chemins intégrés (`session.email`), trop étroits (le rôle vient d'une table de l'application) ; un `load` optionnel dans chaque page, qui garde la répétition.
+- **`now()` à la seconde** : la spécification rendait `2027-03-02T09:00:00Z`, la réalité six décimales. Écarté : tronquer le type entier, car les jeux de données importés portent des fractions. Conséquence : deux lignes écrites dans la même seconde ont le même `created_at` ; un tri « plus récent d'abord » finit par `id desc`.
+
+Tests alignés parce qu'ils affirmaient un comportement délibérément changé : le nombre de ressources MCP (18 → 19). Budget : spec 19 490 octets, après retrait de la phrase d'introduction longue et de la ligne `data.path` (reprise dans la recette `exploitation`).
+
+Non traités, toujours ouverts : défaut de paramètre tiré des données ; erreur d'un `check` de vue montrée dans la page (la recette `verifications` dit désormais de projeter un drapeau) ; plafond de 1 000 lignes d'une vue ; `coalesce` sur une énumération ; `examples/notes` ne montre pas `layout ... load` (l'exemple n'est pas retouché).

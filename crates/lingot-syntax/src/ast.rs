@@ -21,6 +21,7 @@ pub enum Decl {
     Expose(ExposeDecl),
     Schedule(ScheduleDecl),
     Download(DownloadDecl),
+    Layout(LayoutDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +76,17 @@ pub struct PredicateDecl {
     pub name: Ident,
     pub params: Vec<Param>,
     pub body: Expr,
+    /// `function` : une expression nommée de n'importe quel type, au lieu
+    /// d'une condition.
+    pub value: bool,
+}
+
+/// `layout "base.html" load me = current_user();` : ce que le gabarit commun
+/// charge pour chaque page qui le nomme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LayoutDecl {
+    pub file: (String, Span),
+    pub loads: Vec<Load>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -88,6 +88,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/api-contrat.md"),
     ),
     (
+        "gabarit-commun",
+        "Utilisateur courant et menu dans le gabarit commun : layout ... load",
+        include_str!("../resources/recettes/gabarit-commun.md"),
+    ),
+    (
         "verifications",
         "Refuser un paramètre dans une vue : check ... else 'code' [status n] avant le select",
         include_str!("../resources/recettes/verifications.md"),

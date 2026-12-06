@@ -210,7 +210,11 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => expr_scans(p, a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
@@ -1436,7 +1440,11 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => collect_expr_slots(a, slots),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
@@ -1477,6 +1485,7 @@ impl Ex<'_> {
             CExpr::Today => "today()".into(),
             CExpr::SeriesValue(_) => "generate_series.value".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
@@ -1560,7 +1569,7 @@ impl Ex<'_> {
             | CExpr::Not(a)
             | CExpr::IsNull(a, _)
             | CExpr::InList(a, _) => self.sub(a, params, depth),
-            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Contains(a, b) => {
+            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Contains(a, b) | CExpr::Only(a, b) => {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }

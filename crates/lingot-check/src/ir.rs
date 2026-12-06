@@ -146,6 +146,9 @@ pub enum CExpr {
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
     /// octet pour octet. Un opérande nul donne nul.
     Contains(Box<CExpr>, Box<CExpr>),
+    /// `only(t, caractères)` : vrai si chaque caractère de `t` figure dans
+    /// la liste.
+    Only(Box<CExpr>, Box<CExpr>),
     Coalesce(Box<CExpr>, Box<CExpr>),
     /// `case when ... then ... else ... end` : les branches dans l'ordre,
     /// puis la valeur du `else` (`null` sans lui). Évaluation paresseuse :
@@ -675,6 +678,9 @@ pub struct Load {
     /// l'ordre quand la règle de la précédente refuse l'appelant. Vide pour
     /// un chargement ordinaire.
     pub alts: Vec<LoadAlt>,
+    /// Chargement d'une déclaration `layout` : une vue `returns one` sans
+    /// ligne laisse ses champs à `null` au lieu de répondre 404.
+    pub optional: bool,
 }
 
 /// Une vue de plus d'un `load ... or ...` : mêmes colonnes et même forme que

@@ -17,6 +17,8 @@ const DECL_KEYWORDS: &[&str] = &[
     "enum",
     "table",
     "predicate",
+    "function",
+    "layout",
     "view",
     "action",
     "policy",
@@ -313,7 +315,9 @@ impl<'a> Parser<'a> {
         match word.as_str() {
             "enum" => self.enum_decl().map(Decl::Enum),
             "table" => self.table_decl().map(Decl::Table),
-            "predicate" => self.predicate_decl().map(Decl::Predicate),
+            "predicate" => self.predicate_decl(false).map(Decl::Predicate),
+            "function" => self.predicate_decl(true).map(Decl::Predicate),
+            "layout" => self.layout_decl().map(Decl::Layout),
             "view" => self.view_decl().map(Decl::View),
             "action" => self.action_decl().map(Decl::Action),
             "policy" => self.policy_decl().map(Decl::Policy),
@@ -342,7 +346,7 @@ impl<'a> Parser<'a> {
                     ),
                     _ => (
                         "`create` is not part of Lingot".to_string(),
-                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose`, `schedule` or `download`".to_string(),
+                        "declarations start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule` or `download`".to_string(),
                     ),
                 };
                 self.fail("E0102", span, msg, fix)
@@ -361,7 +365,7 @@ impl<'a> Parser<'a> {
             ),
             _ => self.unexpected(
                 "a declaration",
-                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose`, `schedule` or `download`",
+                "start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule` or `download`",
             ),
         }
     }
@@ -550,11 +554,18 @@ impl<'a> Parser<'a> {
         Ok(out)
     }
 
-    fn predicate_decl(&mut self) -> PResult<PredicateDecl> {
+    fn predicate_decl(&mut self, value: bool) -> PResult<PredicateDecl> {
         self.bump();
-        let name = self.ident("a predicate name")?;
+        let name = self.ident(if value { "a function name" } else { "a predicate name" })?;
         let params = self.params()?;
-        self.expect_kw("as", "write `predicate name(params) as <boolean expression>;`")?;
+        self.expect_kw(
+            "as",
+            if value {
+                "write `function name(params) as <expression>;`"
+            } else {
+                "write `predicate name(params) as <boolean expression>;`"
+            },
+        )?;
         if self.is_kw("check") {
             return self.unexpected(
                 "a condition",
@@ -562,8 +573,13 @@ impl<'a> Parser<'a> {
             );
         }
         let body = self.expr()?;
-        self.end_decl("predicate")?;
-        Ok(PredicateDecl { name, params, body })
+        self.end_decl(if value { "function" } else { "predicate" })?;
+        Ok(PredicateDecl {
+            name,
+            params,
+            body,
+            value,
+        })
     }
 
     fn view_decl(&mut self) -> PResult<ViewDecl> {
@@ -1055,6 +1071,31 @@ impl<'a> Parser<'a> {
             view,
             args,
         })
+    }
+
+    /// `layout "<gabarit>" load <nom> = <vue>(...) [load ...];`
+    fn layout_decl(&mut self) -> PResult<LayoutDecl> {
+        self.bump();
+        let fix = "write `layout \"base.html\" load me = current_user();`";
+        let file = self.dstring("a layout file name")?;
+        let mut loads = Vec::new();
+        while self.eat_kw("load") {
+            let name = self.ident("a name for the loaded data")?;
+            self.expect(Tok::Eq, fix)?;
+            let view = self.ident("a view name")?;
+            let args = self.named_args(fix)?;
+            loads.push(Load {
+                name,
+                view,
+                args,
+                alts: Vec::new(),
+            });
+        }
+        if loads.is_empty() {
+            return self.unexpected("`load`", fix);
+        }
+        self.end_decl("layout")?;
+        Ok(LayoutDecl { file, loads })
     }
 
     fn page_decl(&mut self) -> PResult<PageDecl> {

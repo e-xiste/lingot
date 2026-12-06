@@ -911,3 +911,143 @@ fn a_case_policy_depends_on_the_user_when_every_branch_does() {
         );
     }
 }
+
+// ---- Fonction : une expression nommée ----
+
+#[test]
+fn a_function_names_an_expression_of_any_type() {
+    let p = prog(
+        "function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';
+         function ends(start timestamp, minutes int) as :start + :minutes * interval '1 minute';
+         view v(service_id id) as
+           select b.id, euros(b.duration_min) as price, ends(b.start, b.duration_min) as until
+           from bookings b where b.service_id = :service_id and ends(b.start, b.duration_min) > now()
+           order by b.id limit 10;
+         policy v: public;
+         view t(service_id id) returns one as
+           select euros(coalesce(sum(b.duration_min), 0)) as total from bookings b where b.service_id = :service_id;
+         policy t: public;",
+    );
+    let v = view(&p, "v");
+    assert_eq!(
+        v.out[1].ty,
+        lingot_check::ir::Ty::Scalar(lingot_store::value::ColType::Text)
+    );
+    assert_eq!(
+        v.out[2].ty,
+        lingot_check::ir::Ty::Scalar(lingot_store::value::ColType::Timestamp)
+    );
+    // Une fonction n'est pas une condition, un prédicat reste un booléen.
+    let got = errs_with(
+        "function twice(n int) as :n * 2;
+         view v(service_id id) as select b.id from bookings b where b.service_id = :service_id and twice(b.duration_min) order by b.id limit 10;
+         policy v: public;",
+        &[],
+    );
+    assert!(got.iter().all(|e| e.0 == "E0205") && !got.is_empty(), "{got:#?}");
+    refused(
+        "predicate twice(n int) as :n * 2;",
+        "E0205",
+        "must be a boolean expression",
+        "write a condition",
+    );
+    refused(
+        "function a(n int) as a(:n) + 1;",
+        "E0213",
+        "calls itself",
+        "not recursive",
+    );
+    refused(
+        "function euros(c int) as :c / 100; predicate euros(c int) as :c > 0;",
+        "E0207",
+        "already a function or a predicate",
+        "another",
+    );
+}
+
+#[test]
+fn only_checks_the_characters_of_a_text() {
+    prog(
+        "action a(code text) as begin
+           check length(:code) between 3 and 20 and only(:code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789') else 'bad_code';
+         end;
+         policy a: authenticated;",
+    );
+    refused(
+        "action a(n int) as begin check only(:n, '0123456789') else 'bad'; end; policy a: authenticated;",
+        "E0205",
+        "first argument of `only`",
+        "",
+    );
+}
+
+// ---- `layout ... load` ----
+
+const ME: &str = "view me() returns one as select p.name, p.role from profiles p where p.user_id = session.user_id;
+view catalogue() as select s.id, s.name from services s order by s.id limit 50 scan (services);
+policy catalogue: public;";
+const BASE_HTML: (&str, &str) = (
+    "base.html",
+    "<nav>{{#if me.name}}{{me.name}} {{me.role}}{{/if}}</nav>{{> content}}",
+);
+const HOME_HTML: (&str, &str) = ("home.html", "{{#each c.rows as s}}{{s.name}}{{/each}}");
+
+#[test]
+fn a_layout_declares_what_it_loads() {
+    let page = "page \"/\" () load c = catalogue() render \"home.html\" layout \"base.html\";";
+    let p = prog_with(
+        &format!("{ME} policy me: public; layout \"base.html\" load me = me(); {page}"),
+        &[BASE_HTML, HOME_HTML],
+    );
+    let home = p.pages.iter().find(|x| x.path == "/").unwrap();
+    assert_eq!(
+        home.loads
+            .iter()
+            .map(|l| (l.name.as_str(), l.optional))
+            .collect::<Vec<_>>(),
+        [("c", false), ("me", true)]
+    );
+    // La page ne demande pas de session pour autant.
+    assert!(!p.page_session(home));
+    refused_with(
+        &format!("{ME} policy me: authenticated; layout \"base.html\" load me = me(); {page}"),
+        &[BASE_HTML, HOME_HTML],
+        "E0511",
+        "whose policy is not `public`",
+        "policy me: public;",
+    );
+    refused_with(
+        &format!(
+            "{ME} policy me: public; layout \"base.html\" load me = me(); layout \"base.html\" load you = me(); {page}"
+        ),
+        &[BASE_HTML, HOME_HTML],
+        "E0511",
+        "declared twice",
+        "keep one",
+    );
+    refused_with(
+        &format!("{ME} policy me: public; layout \"base.html\" load c = me(); {page}"),
+        &[("base.html", "{{> content}}"), HOME_HTML],
+        "E0207",
+        "load name `c` is already used",
+        "distinct name",
+    );
+    refused_with(
+        &format!("{ME} policy me: public; layout \"nope.html\" load me = me(); {page}"),
+        &[("base.html", "{{> content}}"), HOME_HTML],
+        "E0506",
+        "nope.html",
+        "",
+    );
+    // Un gabarit commun ne lit pas les paramètres d'une page.
+    let got = errs_with(
+        "view one(id id) returns one as select s.name from services s where s.id = :id; policy one: public;
+         layout \"base.html\" load me = one(id => :id);
+         page \"/s/{id}\" (id id) render \"home.html\" layout \"base.html\";",
+        &[("base.html", "{{me.name}}{{> content}}"), ("home.html", "<p>x</p>")],
+    );
+    assert!(
+        got.len() == 1 && got[0].0 == "E0511" && got[0].1.contains("no page parameter"),
+        "{got:#?}"
+    );
+}

@@ -262,7 +262,11 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => slots_of(a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             slots_of(a, out);
             slots_of(b, out);
         }
@@ -317,7 +321,11 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => expr_tables(a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             expr_tables(a, out);
             expr_tables(b, out);
         }
@@ -1474,6 +1482,26 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
+            "only" => {
+                if !arity(self, 2, "only(text, characters)") {
+                    return None;
+                }
+                let a = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs);
+                let b = self.expr(unit, scopes, penv, &args[1], Some(ColType::Text), aggs);
+                let (a, b) = (a?, b?);
+                for (t, x, what) in [(&a, &args[0], "first"), (&b, &args[1], "second")] {
+                    if t.ty != Some(ColType::Text) || matches!(t.e, CExpr::Const(Value::Null)) {
+                        let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                        self.mismatch(x.span, &format!("{what} argument of `only`"), ColType::Text, got);
+                        return None;
+                    }
+                }
+                Some(Typed {
+                    e: CExpr::Only(Box::new(a.e), Box::new(b.e)),
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
             "coalesce" => {
                 if !arity(self, 2, "coalesce(a, b)") {
                     return None;
@@ -1575,7 +1603,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -1613,7 +1641,12 @@ impl<'a> Compiler<'a> {
                 let mut none: Option<&mut Vec<AggSpec>> = None;
                 for (p, a) in pred.params.iter().zip(args) {
                     let pty = self.resolve_type(&p.ty)?;
-                    let t = self.expr(unit, scopes, penv, a, Some(pty), &mut none)?;
+                    // Une fonction reçoit aussi un agrégat : `euros(sum(b.price))`.
+                    let t = if pred.value {
+                        self.expr(unit, scopes, penv, a, Some(pty), aggs)?
+                    } else {
+                        self.expr(unit, scopes, penv, a, Some(pty), &mut none)?
+                    };
                     if t.ty.is_some() && t.ty != Some(pty) {
                         self.mismatch(a.span, &format!("argument `{}` of `{name}`", p.name.name), pty, t.ty);
                         return None;
@@ -1636,12 +1669,12 @@ impl<'a> Compiler<'a> {
                     &mut inner,
                     &PEnv::Pred(&map),
                     &pred.body,
-                    Some(ColType::Bool),
+                    (!pred.value).then_some(ColType::Bool),
                     &mut none,
                 );
                 unit.pred_stack.pop();
                 let body = body?;
-                if !self.want_bool(&body, pred.body.span, &format!("body of predicate `{name}`")) {
+                if !pred.value && !self.want_bool(&body, pred.body.span, &format!("body of predicate `{name}`")) {
                     return None;
                 }
                 Some(body)
@@ -4031,6 +4064,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
     Some(match e {
         CExpr::Col { .. } | CExpr::SeriesValue(_) => return None,
         CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::Only(a, b) => CExpr::Only(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
         CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
         CExpr::Unary(op, a) => CExpr::Unary(*op, Box::new(regroup(a, group_by)?)),
@@ -4111,7 +4145,11 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => visit_expr_ref(a, f),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             visit_expr_ref(a, f);
             visit_expr_ref(b, f);
         }
@@ -4137,7 +4175,11 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => visit_expr(a, f),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::Only(a, b) => {
             visit_expr(a, f);
             visit_expr(b, f);
         }

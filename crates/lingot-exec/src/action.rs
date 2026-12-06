@@ -208,7 +208,7 @@ fn run_body(
             |v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[Value]| -> Result<Value, ExecError> {
                 Ok(match v {
                     InsertValue::Expr(e) => ex.eval(e, s)?,
-                    InsertValue::Now => Value::Ts(now),
+                    InsertValue::Now => Value::Ts(now.div_euclid(1_000_000) * 1_000_000),
                     InsertValue::Today => Value::Date(day_of(now)),
                     InsertValue::SessionUser => user.map_or(Value::Null, Value::Id),
                     InsertValue::FromSelect(i) => row[*i].clone(),
