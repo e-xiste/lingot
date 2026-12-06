@@ -57,6 +57,12 @@ pub const API_ERROR_CODES: [&str; 20] = [
     "unsupported_media_type",
 ];
 
+/// Défauts des réglages de `lingot.toml` qui touchent la sécurité :
+/// `lingot access` signale ceux dont l'application s'écarte.
+pub const DEFAULT_PASSWORD_MIN_LENGTH: usize = 8;
+pub const DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE: u32 = 10;
+pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
+
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
 /// `[uploads] max_file_bytes`.
 pub const UPLOAD_DEFAULT_BYTES: usize = 2 << 20;
@@ -388,6 +394,10 @@ pub struct View {
     pub policy: Policy,
     /// Texte de la règle, pour `lingot access`.
     pub policy_text: String,
+    /// Conditions du `where` (et des `join ... on`) qui dépendent de
+    /// `session.user_id`, directement ou par un prédicat : texte source, pour
+    /// `lingot access`.
+    pub user_conds: Vec<String>,
     /// Conditions d'entrée (`check ... else 'code'`), dans l'ordre de la
     /// source : jugées après la règle d'accès, avant le curseur et la
     /// requête. Vide pour la plupart des vues.
@@ -843,6 +853,17 @@ pub struct Program {
     pub schedules: Vec<Schedule>,
     /// Routes de téléchargement déclarées par `download`.
     pub downloads: Vec<Download>,
+    /// Prédicats déclarés, dans l'ordre de la source, pour `lingot access`.
+    pub predicates: Vec<PredicateText>,
+}
+
+/// Texte d'un prédicat : son nom, ses paramètres (`id id, day date`) et son
+/// corps réécrit sur une ligne.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PredicateText {
+    pub name: String,
+    pub params: String,
+    pub body: String,
 }
 
 /// `schedule <action> every interval '...'` : une action `operator` lancée
@@ -892,6 +913,49 @@ impl Program {
 
     pub fn action(&self, name: &str) -> Option<usize> {
         self.actions.iter().position(|a| a.name == name)
+    }
+
+    /// Pour chaque action : un formulaire la poste-t-il ? Une action n'a de
+    /// route `POST /_action/<nom>` que si un gabarit porte ce formulaire :
+    /// une action intégrée que l'application enveloppe (`auth_signup` appelée
+    /// par sa propre action d'inscription) ou une action réservée à l'API n'a
+    /// pas de porte que l'auteur n'a pas écrite. Une action `operator` n'a
+    /// jamais de formulaire.
+    pub fn form_routes(&self) -> Vec<bool> {
+        fn mark(ops: &[Op], posted: &mut [bool]) {
+            for op in ops {
+                match op {
+                    Op::Form { action, .. } => posted[*action] = true,
+                    Op::If { then, els, .. } => {
+                        mark(then, posted);
+                        mark(els, posted);
+                    }
+                    Op::Each { body, els, .. } => {
+                        mark(body, posted);
+                        mark(els, posted);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut posted = vec![false; self.actions.len()];
+        for page in &self.pages {
+            mark(&page.template, &mut posted);
+        }
+        for (i, a) in self.actions.iter().enumerate() {
+            posted[i] &= a.policy != Policy::Operator;
+        }
+        posted
+    }
+
+    /// La page exige une session : elle est `authenticated`, ou l'un de ses
+    /// `load` n'a aucune vue `public`.
+    pub fn page_session(&self, page: &Page) -> bool {
+        page.authenticated
+            || page
+                .loads
+                .iter()
+                .any(|l| l.calls().all(|c| self.views[c.0].policy != Policy::Public))
     }
 
     /// Nombre d'actions déclarées par l'application (sans les intégrées).

@@ -430,6 +430,20 @@ pub fn check(src: &SourceSet) -> Checked {
             statics,
             schedules,
             downloads,
+            predicates: d
+                .predicates
+                .iter()
+                .map(|p| PredicateText {
+                    name: p.name.name.clone(),
+                    params: p
+                        .params
+                        .iter()
+                        .map(|x| format!("{} {}", x.name.name, x.ty.name))
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    body: report::fmt_expr(&p.body),
+                })
+                .collect(),
         }),
         _ => None,
     };
@@ -1434,6 +1448,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         returns_one: v.returns_one,
         policy,
         policy_text,
+        user_conds: report::user_conds(&v.select, &c.predicates),
         checks,
         query: p.query,
         out: p.fields,

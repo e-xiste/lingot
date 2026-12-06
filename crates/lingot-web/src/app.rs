@@ -174,16 +174,7 @@ impl Live {
             })
             .collect();
         let page_has_form = program.pages.iter().map(|p| has_form(&p.template)).collect();
-        let page_session = program
-            .pages
-            .iter()
-            .map(|p| {
-                p.authenticated
-                    || p.loads
-                        .iter()
-                        .any(|l| l.calls().all(|c| program.views[c.0].policy != Policy::Public))
-            })
-            .collect();
+        let page_session = program.pages.iter().map(|p| program.page_session(p)).collect();
         let statics = program
             .statics
             .iter()

@@ -79,11 +79,11 @@ use lingot_store::schema::{DefaultKind, TABLE_AUTH_USER};
 
 /// Égalité de premier niveau : `table.col = rhs`, la colonne étant celle de
 /// l'étape `slot` de la requête.
-struct TopEq<'a> {
-    slot: usize,
-    table: usize,
-    col: usize,
-    rhs: &'a CExpr,
+pub(crate) struct TopEq<'a> {
+    pub slot: usize,
+    pub table: usize,
+    pub col: usize,
+    pub rhs: &'a CExpr,
 }
 
 /// Ce que la règle compare à un paramètre : la colonne et son domaine.
@@ -135,7 +135,7 @@ fn conj<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
 
 /// Termes de la conjonction des conditions d'une requête. La condition `on`
 /// d'un `left join` n'en fait pas partie : elle ne retire aucune ligne.
-fn top_terms(q: &Query) -> Vec<&CExpr> {
+pub(crate) fn top_terms(q: &Query) -> Vec<&CExpr> {
     let mut out = Vec::new();
     q.pre.iter().for_each(|e| conj(e, &mut out));
     for s in &q.steps {
@@ -147,7 +147,7 @@ fn top_terms(q: &Query) -> Vec<&CExpr> {
     out
 }
 
-fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
+pub(crate) fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
     let mut out = Vec::new();
     for s in q.steps.iter().filter(|s| !s.left) {
         match &s.access {

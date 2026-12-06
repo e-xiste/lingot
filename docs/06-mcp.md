@@ -51,7 +51,7 @@ Elle passe `lingot check` et tourne avec `lingot dev`. Elle reste volontairement
 |---|---|---|
 | `lingot_check` | `path` | `{"ok": bool, "errors": [...]}` au format de la spécification, section Erreurs |
 | `lingot_explain` | `path`, `view` | `{"plan": [...], "indexes": [...], "rows_read_bound": n ou null}` |
-| `lingot_access` | `path` | Pour chaque vue et action : `{"name", "kind", "policy", "reads": [...], "writes": [...]}` |
+| `lingot_access` | `path` | `{"entries": [...]}` : pour chaque vue et action, `{"name", "kind", "policy", "reads": [...], "writes": [...]}`, plus `scope` (vues), `routes`, `form` (actions) et `api` ; puis les éléments de `kind` `predicate`, `route` et `setting` (même tableau que `lingot access --json`) |
 | `lingot_dev` | `path`, `command` : `start`, `stop` ou `status` | `{"running": bool, "url": "...", "last_error": ...}` |
 
 Les outils appellent les mêmes fonctions que la ligne de commande. `lingot_check` répond en moins de 100 ms sur une application de la taille de la Todo : mesure-le.

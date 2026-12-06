@@ -497,12 +497,12 @@ fn unscoped_exempts_named_tables_and_shows_in_access() {
     );
     let json = access_json(&prog);
     assert!(
-        json.contains("\"name\":\"hit\",\"kind\":\"action\",\"policy\":\"public unscoped (counters)\",\"reads\":[],\"writes\":[\"counters\"],\"unscoped\":[\"counters\"]}"),
+        json.contains("\"name\":\"hit\",\"kind\":\"action\",\"policy\":\"public unscoped (counters)\",\"reads\":[],\"writes\":[\"counters\"],\"unscoped\":[\"counters\"],\"routes\":"),
         "{json}"
     );
     assert!(
         json.contains(
-            "\"name\":\"pay\",\"kind\":\"action\",\"policy\":\"authenticated\",\"reads\":[],\"writes\":[\"orders\"]}"
+            "\"name\":\"pay\",\"kind\":\"action\",\"policy\":\"authenticated\",\"reads\":[],\"writes\":[\"orders\"],\"routes\":"
         ),
         "{json}"
     );

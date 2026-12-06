@@ -1036,10 +1036,37 @@ unauthenticated = "unauthorized"
 |---|---|
 | `lingot check <app> [--json]` | Vérifie toute la source |
 | `lingot explain <app> <vue> [--json]` | Plan, index utilisés, lignes lues au pire |
-| `lingot access <app> [--json]` | Pour chaque vue et action : sa règle, les tables qu'elle lit ou écrit, ses parcours (`operator` ou déclarés par `scan`) et ses dérogations |
+| `lingot access <app> [--json]` | Rapport de relecture : pour chaque vue et action, sa règle, les tables qu'elle lit ou écrit, ses parcours (`operator` ou déclarés par `scan`), ses dérogations, ce qui lie ses lignes à l'appelant et ses routes ; puis les prédicats, toutes les routes et les réglages de sécurité changés (voir ci-dessous) |
 | `lingot dev <app>` | Sert l'application et recharge à chaque changement |
 | `lingot serve <app>` | Sert l'application en mode production |
 | `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table |
+
+### `lingot access` : le rapport de relecture
+
+Le rapport suffit à relire la sécurité d'une application sans ouvrir toute la source. Il a quatre parties, dans cet ordre.
+
+**1. Une entrée par vue et par action.** Aux lignes `policy`, `reads`, `writes`, `scans`, `auth`, `unscoped` et `or` s'ajoutent :
+
+- `scope` (vues) : ce qui, dans la requête, lie les lignes rendues à l'appelant. Quatre cas, du plus sûr au moins sûr :
+
+| Texte | `kind` en JSON | Sens |
+|---|---|---|
+| `scope: bookings.client_id = session.user_id` | `user` | Une égalité avec `session.user_id` est un terme de la conjonction du `where` (ou d'un `join ... on`) : toute ligne rendue la satisfait. La table est nommée, car l'égalité peut porter sur une table jointe |
+| `scope: exists (members.user_id = session.user_id) tied to the row` | `exists` | Un `exists` du `where`, écrit ou venu d'un prédicat, porte cette égalité et lit une colonne de la ligne courante |
+| `scope: not scoped by user in every case: <conditions>` | `conditional` | `session.user_id` figure dans les conditions sans borner toutes les lignes : branche d'un `or`, rôle (`is_staff()`), `exists` sans lien avec la ligne, `left join`. Les conditions source concernées sont citées |
+| `scope: not scoped by user (all rows the rule admits)` | `none` | La requête ne dépend pas de l'appelant : seule la règle décide |
+
+  Le rapport n'affirme `user` ou `exists` que si la forme de la requête compilée le prouve ; dans le doute il dit `conditional`. Une vue `where b.id = :id` sous la règle `can_see_booking(:id)` est `none` : c'est la règle qui cloisonne, et son prédicat est déplié plus bas.
+
+- `routes` : par où l'unité s'atteint (`page /bookings`, `api get /api/bookings`, `download get /attachments/{id}`, `response of post /api/bookings`, `form post /_action/cancel`, `schedule every 1 minute`), ou `none`. Une action n'a de route de formulaire que si un gabarit la poste : une action intégrée (`auth_signup`, `auth_login`, `auth_logout`, `auth_create_token`) que rien ne poste figure avec `routes: none`. Le routeur et le rapport partagent ce calcul.
+
+**2. `predicates`** : chaque prédicat, ses paramètres et son corps sur une ligne.
+
+**3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
+
+**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
+
+`--json` rend un tableau. Les entrées de vues et d'actions viennent d'abord, avec leurs clés d'avant (`name`, `kind`, `policy`, `reads`, `writes`, et selon le cas `scans`, `declared_scans`, `auth`, `unscoped`, `or`) et, en plus, `scope` (`{"kind", "by": [...], "where": [...]}`, vues), `routes`, `form` (actions) et `api`. Suivent des éléments d'autres `kind` : `predicate` (`name`, `params`, `body`), `route` (`name`, `via`, `method`, `path`, `policy`, `targets` : `[{"kind", "name", "policy", "role"}]`, `role` valant `load <nom>`, `alternative` ou `response`, absent pour la cible même) et `setting` (`name`, `value`, `default`). Qui ne veut que les vues et les actions filtre sur `kind`.
 
 ## 7. Erreurs
 

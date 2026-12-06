@@ -1,11 +1,12 @@
 //! Rapports pour l'humain et pour l'agent : `lingot access` (règle et tables
 //! de chaque vue et action) et `lingot explain` (plan, index, lignes lues).
 
-use crate::compile::{expr_tables, query_tables};
+use crate::compile::{any_query, expr_tables, query_tables, slots_of};
 use crate::ir::*;
-use lingot_syntax::ast::{Expr, ExprKind, Select};
+use crate::writes::{top_eqs, top_terms};
+use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// Réécrit une expression source sur une ligne.
 pub fn fmt_expr(e: &Expr) -> String {
@@ -143,6 +144,16 @@ pub struct AccessEntry {
     /// Routes et pages qui lient cette vue à d'autres par `or` : `get
     /// /api/bookings: all_bookings or my_bookings`.
     pub or_routes: Vec<String>,
+    /// Vue : ce qui lie ses lignes à l'appelant. `None` pour une action.
+    pub scope: Option<Scope>,
+    /// Par où l'unité s'atteint : `page /bookings`, `api get /api/bookings`,
+    /// `download ...`, `response of post ...`, `form post /_action/x`,
+    /// `schedule every 1 minute`. Vide : aucune route n'y mène.
+    pub routes: Vec<String>,
+    /// Action : un gabarit la poste, elle a la route `POST /_action/<nom>`.
+    pub form: bool,
+    /// Une route `expose` mène à l'unité.
+    pub api: bool,
 }
 
 /// Les `or` où figure la vue `vi` : une ligne par route `expose` et par
@@ -229,8 +240,426 @@ fn cascade(p: &Program, table: usize, out: &mut BTreeSet<usize>) {
     }
 }
 
+/// Vrai si l'expression source dépend de `session.user_id`, directement ou
+/// par un prédicat qu'elle appelle. `depth` borne la descente : un prédicat
+/// récursif est une erreur signalée ailleurs.
+fn mentions_user(e: &Expr, preds: &HashMap<String, &PredicateDecl>, depth: usize) -> bool {
+    let m = |x: &Expr| mentions_user(x, preds, depth);
+    let sel = |s: &Select| {
+        s.items.iter().any(|i| m(&i.expr))
+            || s.series.iter().flatten().any(m)
+            || s.joins.iter().any(|j| m(&j.on))
+            || s.where_.iter().any(m)
+    };
+    match &e.kind {
+        ExprKind::SessionUserId => true,
+        ExprKind::Null
+        | ExprKind::Bool(_)
+        | ExprKind::Int(_)
+        | ExprKind::Str(_)
+        | ExprKind::Param(_)
+        | ExprKind::Column { .. }
+        | ExprKind::Interval { .. } => false,
+        ExprKind::Call { name, args, filter, .. } => {
+            args.iter().any(m)
+                || filter.as_deref().is_some_and(m)
+                || (depth < 32
+                    && preds
+                        .get(name)
+                        .is_some_and(|p| mentions_user(&p.body, preds, depth + 1)))
+        }
+        ExprKind::Not(a) | ExprKind::Neg(a) => m(a),
+        ExprKind::Extract { expr, .. } | ExprKind::IsNull { expr, .. } => m(expr),
+        ExprKind::And(a, b)
+        | ExprKind::Or(a, b)
+        | ExprKind::Cmp(_, a, b)
+        | ExprKind::Arith(_, a, b)
+        | ExprKind::Concat(a, b) => m(a) || m(b),
+        ExprKind::Between(x, lo, hi) => m(x) || m(lo) || m(hi),
+        ExprKind::InList(x, items) => m(x) || items.iter().any(m),
+        ExprKind::Exists { select, .. } => sel(select),
+        ExprKind::Array(select) | ExprKind::Scalar(select) => sel(select),
+        ExprKind::Case { whens, els } => whens.iter().any(|(c, v)| m(c) || m(v)) || els.as_deref().is_some_and(m),
+    }
+}
+
+/// Conditions d'une vue qui dépendent de `session.user_id` : les termes du
+/// `where` et des `join ... on` (hors `left join`, qui ne retire aucune
+/// ligne), réécrits sur une ligne.
+pub fn user_conds(s: &Select, preds: &HashMap<String, &PredicateDecl>) -> Vec<String> {
+    fn terms<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+        match &e.kind {
+            ExprKind::And(a, b) => {
+                terms(a, out);
+                terms(b, out);
+            }
+            _ => out.push(e),
+        }
+    }
+    let mut all = Vec::new();
+    for j in s.joins.iter().filter(|j| !j.left) {
+        terms(&j.on, &mut all);
+    }
+    if let Some(w) = &s.where_ {
+        terms(w, &mut all);
+    }
+    all.into_iter()
+        .filter(|e| mentions_user(e, preds, 0))
+        .map(fmt_expr)
+        .collect()
+}
+
+/// Ce qui, dans la requête d'une vue, lie ses lignes à l'appelant.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Scope {
+    /// `user` : une égalité `colonne = session.user_id` borne les lignes ;
+    /// `exists` : un `exists` lié à la ligne porte cette égalité ;
+    /// `conditional` : `session.user_id` figure dans les conditions sans
+    /// borner toutes les lignes (branche d'un `or`, `exists` sans lien avec
+    /// la ligne) ; `none` : la requête n'en dépend pas.
+    pub kind: &'static str,
+    /// Les égalités retenues, noms de tables en clair : `bookings.client_id
+    /// = session.user_id`. Vide pour `conditional` et `none`.
+    pub by: Vec<String>,
+    /// Texte source des conditions qui dépendent de `session.user_id`.
+    pub conds: Vec<String>,
+}
+
+/// Égalités avec `session.user_id` que toute ligne rendue par `q` satisfait :
+/// (directe ?, description). Une égalité directe est un terme de la
+/// conjonction ; les autres sont portées par un `exists` qui lit la ligne.
+fn scoped_by(p: &Program, q: &Query) -> Vec<(bool, String)> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    for eq in top_eqs(q).iter().filter(|eq| *eq.rhs == CExpr::SessionUser) {
+        let t = &p.schema.tables[eq.table];
+        let line = (true, format!("{}.{} = session.user_id", t.name, t.cols[eq.col].name));
+        if !out.contains(&line) {
+            out.push(line);
+        }
+    }
+    let own: Vec<usize> = q
+        .steps
+        .iter()
+        .map(|s| s.slot)
+        .chain(q.series.iter().map(|g| g.slot))
+        .collect();
+    for term in top_terms(q) {
+        let CExpr::Exists { query, negated: false } = term else {
+            continue;
+        };
+        let inner = scoped_by(p, query);
+        if inner.is_empty() {
+            continue;
+        }
+        // Sans lecture de la ligne courante, l'`exists` est un rôle (« est
+        // administrateur »), pas un cloisonnement.
+        let mut slots = Vec::new();
+        slots_of(term, &mut slots);
+        if slots.iter().any(|s| own.contains(s)) {
+            let by: Vec<&str> = inner.iter().map(|x| x.1.as_str()).collect();
+            let line = (false, format!("exists ({}) tied to the row", by.join(" and ")));
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+fn view_scope(p: &Program, v: &View) -> Scope {
+    let by = scoped_by(p, &v.query);
+    let is_user = |e: &CExpr| *e == CExpr::SessionUser;
+    let kind = if by.iter().any(|b| b.0) {
+        "user"
+    } else if !by.is_empty() {
+        "exists"
+    } else if !v.user_conds.is_empty() || any_query(&v.query, &is_user) {
+        "conditional"
+    } else {
+        "none"
+    };
+    Scope {
+        kind,
+        by: by.into_iter().map(|b| b.1).collect(),
+        conds: v.user_conds.clone(),
+    }
+}
+
+/// Une cible d'une route : la vue ou l'action, et sa règle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteTarget {
+    /// `view` ou `action`.
+    pub kind: &'static str,
+    pub name: String,
+    pub policy: String,
+    /// Rôle dans la route : `load <nom>` (page), `alternative` (vue suivante
+    /// d'un `or`), `response` (vue d'un `returns`) ; vide pour la cible même.
+    pub role: String,
+}
+
+/// Une porte de l'application : ce qu'une requête HTTP (ou le planificateur)
+/// atteint, et sous quelle règle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    /// `get`, `post`, `put`, `delete` ; vide pour un `schedule`.
+    pub method: &'static str,
+    /// Chemin ; pour un `schedule`, sa période (`every 1 minute`).
+    pub path: String,
+    /// `page`, `form`, `expose`, `download`, `schedule`, `static`, `health`.
+    pub via: &'static str,
+    /// Règle qui garde la route : `public` ou `authenticated` pour une page
+    /// (chaque `load` garde en plus sa règle), celle de la cible sinon.
+    pub policy: String,
+    pub targets: Vec<RouteTarget>,
+}
+
+fn view_target(p: &Program, vi: usize, role: impl Into<String>) -> RouteTarget {
+    RouteTarget {
+        kind: "view",
+        name: p.views[vi].name.clone(),
+        policy: p.views[vi].policy_text.clone(),
+        role: role.into(),
+    }
+}
+
+fn action_target(p: &Program, ai: usize) -> RouteTarget {
+    RouteTarget {
+        kind: "action",
+        name: p.actions[ai].name.clone(),
+        policy: p.actions[ai].policy_text.clone(),
+        role: String::new(),
+    }
+}
+
+/// Période d'un `schedule` : `every 1 minute`.
+fn every(micros: i64) -> String {
+    let lit = fmt_interval(micros);
+    format!("every {}", lit.trim_start_matches("interval '").trim_end_matches('\''))
+}
+
+/// Toutes les routes de l'application : pages, téléchargements, formulaires
+/// d'action, routes `expose`, travaux planifiés, fichiers statiques.
+pub fn routes(p: &Program) -> Vec<Route> {
+    let mut out = Vec::new();
+    for page in &p.pages {
+        let mut targets = Vec::new();
+        for l in &page.loads {
+            for (i, c) in l.calls().enumerate() {
+                let role = if i == 0 {
+                    format!("load {}", l.name)
+                } else {
+                    "alternative".to_string()
+                };
+                targets.push(view_target(p, c.0, role));
+            }
+        }
+        out.push(Route {
+            method: "get",
+            path: page.path.clone(),
+            via: "page",
+            policy: if p.page_session(page) {
+                "authenticated"
+            } else {
+                "public"
+            }
+            .to_string(),
+            targets,
+        });
+    }
+    for d in &p.downloads {
+        out.push(Route {
+            method: "get",
+            path: d.path.clone(),
+            via: "download",
+            policy: p.views[d.view].policy_text.clone(),
+            targets: vec![view_target(p, d.view, "")],
+        });
+    }
+    for (ai, _) in p.form_routes().iter().enumerate().filter(|x| *x.1) {
+        out.push(Route {
+            method: "post",
+            path: format!("/_action/{}", p.actions[ai].name),
+            via: "form",
+            policy: p.actions[ai].policy_text.clone(),
+            targets: vec![action_target(p, ai)],
+        });
+    }
+    for a in &p.apis {
+        let mut targets = Vec::new();
+        let policy;
+        if a.is_view {
+            targets.push(view_target(p, a.target, ""));
+            targets.extend(a.alts.iter().map(|&v| view_target(p, v, "alternative")));
+            policy = if a.alts.is_empty() {
+                targets[0].policy.clone()
+            } else {
+                let all: Vec<&str> = targets.iter().map(|t| t.policy.as_str()).collect();
+                format!("first of: {}", all.join("; "))
+            };
+        } else {
+            targets.push(action_target(p, a.target));
+            policy = targets[0].policy.clone();
+            if let Some(r) = &a.returns {
+                targets.push(view_target(p, r.view, "response"));
+            }
+        }
+        out.push(Route {
+            method: a.method.word(),
+            path: a.path.clone(),
+            via: "expose",
+            policy,
+            targets,
+        });
+    }
+    for s in &p.schedules {
+        out.push(Route {
+            method: "",
+            path: every(s.every_micros),
+            via: "schedule",
+            policy: p.actions[s.action].policy_text.clone(),
+            targets: vec![action_target(p, s.action)],
+        });
+    }
+    if !p.statics.is_empty() {
+        out.push(Route {
+            method: "get",
+            path: "/static/<file>".to_string(),
+            via: "static",
+            policy: "public".to_string(),
+            targets: Vec::new(),
+        });
+    }
+    out.push(Route {
+        method: "get",
+        path: "/_lingot/health".to_string(),
+        via: "health",
+        policy: "public".to_string(),
+        targets: Vec::new(),
+    });
+    out
+}
+
+impl Route {
+    /// `get /api/bookings` ; pour un `schedule`, `every 1 minute`.
+    pub fn name(&self) -> String {
+        if self.method.is_empty() {
+            self.path.clone()
+        } else {
+            format!("{} {}", self.method, self.path)
+        }
+    }
+
+    /// Les cibles sur une ligne : `view a [règle] or b [règle]`, `action x
+    /// [règle], returns view v [règle]`, `loads me [public], b = booking [règle]`.
+    fn targets_text(&self, statics: usize) -> String {
+        let mut out = String::new();
+        for t in &self.targets {
+            let item = format!("{} [{}]", t.name, t.policy);
+            let piece = match t.role.as_str() {
+                "alternative" => format!(" or {item}"),
+                "response" => format!(", returns view {item}"),
+                "" => format!("{} {item}", t.kind),
+                load => {
+                    let var = load.trim_start_matches("load ");
+                    let sep = if out.is_empty() { "loads " } else { ", " };
+                    if var == t.name {
+                        format!("{sep}{item}")
+                    } else {
+                        format!("{sep}{var} = {item}")
+                    }
+                }
+            };
+            out.push_str(&piece);
+        }
+        match self.via {
+            "page" if out.is_empty() => format!("{}, no load", self.policy),
+            "page" => format!("{}; {out}", self.policy),
+            "static" => format!("public, {statics} file(s)"),
+            "health" => "public, liveness probe".to_string(),
+            _ => out,
+        }
+    }
+}
+
+/// Routes d'une vue ou d'une action, pour son entrée : `page /bookings (load
+/// items)`, `api get /api/bookings`, `form post /_action/x`...
+fn entry_routes(routes: &[Route], kind: &str, name: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in routes {
+        for t in r.targets.iter().filter(|t| t.kind == kind && t.name == name) {
+            let line = match (r.via, t.role.as_str()) {
+                ("page", _) => format!("page {}", r.path),
+                ("expose", "response") => format!("response of {}", r.name()),
+                ("expose", _) => format!("api {}", r.name()),
+                ("schedule", _) => format!("schedule {}", r.path),
+                (via, _) => format!("{via} {}", r.name()),
+            };
+            if !out.contains(&line) {
+                out.push(line);
+            }
+        }
+    }
+    out
+}
+
+/// Un réglage de `lingot.toml` qui touche la sécurité et s'écarte du défaut.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setting {
+    /// `[server] max_rows_read`, `[operator]`...
+    pub name: &'static str,
+    /// Valeur et défaut, écrits en JSON.
+    pub value: String,
+    pub default: String,
+}
+
+/// Les réglages de sécurité que l'application a changés.
+pub fn settings(p: &Program) -> Vec<Setting> {
+    let c = &p.config;
+    let mut out = Vec::new();
+    let mut num = |name: &'static str, value: u64, default: u64| {
+        if value != default {
+            out.push(Setting {
+                name,
+                value: value.to_string(),
+                default: default.to_string(),
+            });
+        }
+    };
+    num("[server] max_rows_read", c.max_rows_read, DEFAULT_MAX_ROWS_READ);
+    num("[server] proxies", c.proxies as u64, 0);
+    num(
+        "[auth] login_attempts_per_minute",
+        u64::from(c.login_attempts_per_minute),
+        u64::from(DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE),
+    );
+    num(
+        "[auth] password_min_length",
+        c.password_min_length as u64,
+        DEFAULT_PASSWORD_MIN_LENGTH as u64,
+    );
+    num(
+        "[uploads] max_file_bytes",
+        c.max_file_bytes as u64,
+        UPLOAD_DEFAULT_BYTES as u64,
+    );
+    if let Some(op) = &c.operator {
+        out.push(Setting {
+            name: "[operator]",
+            value: format!(
+                "{{\"header\":{},\"token_env\":{}}}",
+                json_str(&op.header),
+                json_str(&op.token_env)
+            ),
+            default: "null".to_string(),
+        });
+    }
+    out
+}
+
 /// Pour chaque vue et action : sa règle et les tables lues ou écrites.
 pub fn access(p: &Program) -> Vec<AccessEntry> {
+    let all_routes = routes(p);
+    let forms = p.form_routes();
     let mut out = Vec::new();
     for (vi, v) in p.views.iter().enumerate() {
         let mut reads = BTreeSet::new();
@@ -261,9 +690,16 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             auth: Vec::new(),
             unscoped: Vec::new(),
             or_routes: or_routes(p, vi),
+            scope: Some(view_scope(p, v)),
+            routes: entry_routes(&all_routes, "view", &v.name),
+            form: false,
+            api: p
+                .apis
+                .iter()
+                .any(|a| a.is_view && (a.target == vi || a.alts.contains(&vi))),
         });
     }
-    for a in &p.actions {
+    for (ai, a) in p.actions.iter().enumerate() {
         let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
         let mut scans = BTreeSet::new();
         if let Policy::Expr(e) = &a.policy {
@@ -346,6 +782,10 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
             unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
             or_routes: Vec::new(),
+            scope: None,
+            routes: entry_routes(&all_routes, "action", &a.name),
+            form: forms[ai],
+            api: p.apis.iter().any(|x| !x.is_view && x.target == ai),
         });
     }
     out
@@ -355,8 +795,11 @@ fn json_list(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|s| json_str(s)).collect::<Vec<_>>().join(","))
 }
 
+/// Le rapport en JSON : un tableau. D'abord une entrée par vue et par action
+/// (`kind` : `view`, `action`), puis les prédicats (`predicate`), les routes
+/// (`route`) et les réglages de sécurité changés (`setting`).
 pub fn access_json(p: &Program) -> String {
-    let entries: Vec<String> = access(p)
+    let mut entries: Vec<String> = access(p)
         .iter()
         .map(|e| {
             // `scans` n'apparaît que s'il y en a : une unité `operator`.
@@ -389,8 +832,25 @@ pub fn access_json(p: &Program) -> String {
             } else {
                 format!("{unscoped},\"or\":{}", json_list(&e.or_routes))
             };
+            // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
+            let reach = match &e.scope {
+                Some(s) => format!(
+                    ",\"scope\":{{\"kind\":{},\"by\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
+                    json_str(s.kind),
+                    json_list(&s.by),
+                    json_list(&s.conds),
+                    json_list(&e.routes),
+                    e.api
+                ),
+                None => format!(
+                    ",\"routes\":{},\"form\":{},\"api\":{}",
+                    json_list(&e.routes),
+                    e.form,
+                    e.api
+                ),
+            };
             format!(
-                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}{auth}{unscoped}}}",
+                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}{auth}{unscoped}{reach}}}",
                 json_str(&e.name),
                 json_str(e.kind),
                 json_str(&e.policy),
@@ -399,6 +859,50 @@ pub fn access_json(p: &Program) -> String {
             )
         })
         .collect();
+    for d in &p.predicates {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"predicate\",\"params\":{},\"body\":{}}}",
+            json_str(&d.name),
+            json_str(&d.params),
+            json_str(&d.body)
+        ));
+    }
+    for r in routes(p) {
+        let targets: Vec<String> = r
+            .targets
+            .iter()
+            .map(|t| {
+                format!(
+                    "{{\"kind\":{},\"name\":{},\"policy\":{}{}}}",
+                    json_str(t.kind),
+                    json_str(&t.name),
+                    json_str(&t.policy),
+                    if t.role.is_empty() {
+                        String::new()
+                    } else {
+                        format!(",\"role\":{}", json_str(&t.role))
+                    }
+                )
+            })
+            .collect();
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"route\",\"via\":{},\"method\":{},\"path\":{},\"policy\":{},\"targets\":[{}]}}",
+            json_str(&r.name()),
+            json_str(r.via),
+            json_str(r.method),
+            json_str(&r.path),
+            json_str(&r.policy),
+            targets.join(",")
+        ));
+    }
+    for s in settings(p) {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"setting\",\"value\":{},\"default\":{}}}",
+            json_str(s.name),
+            s.value,
+            s.default
+        ));
+    }
     format!("[{}]", entries.join(","))
 }
 
@@ -446,6 +950,75 @@ pub fn access_text(p: &Program) -> String {
             out.push_str(&format!(
                 "  or:     {r} (the first view whose policy admits the caller answers)\n"
             ));
+        }
+        if let Some(s) = &e.scope {
+            out.push_str(&match s.kind {
+                "user" | "exists" => format!("  scope:  {}\n", s.by.join(", ")),
+                "conditional" => format!(
+                    "  scope:  not scoped by user in every case: {}\n",
+                    if s.conds.is_empty() {
+                        "session.user_id is read, but bounds no row".to_string()
+                    } else {
+                        s.conds.join(" and ")
+                    }
+                ),
+                _ => "  scope:  not scoped by user (all rows the rule admits)\n".to_string(),
+            });
+        }
+        // Une vue chargée par beaucoup de pages : leur nombre suffit ici, la
+        // section `routes` les nomme.
+        let pages = e.routes.iter().filter(|r| r.starts_with("page ")).count();
+        let mut routes: Vec<String> = e
+            .routes
+            .iter()
+            .filter(|r| pages <= 3 || !r.starts_with("page "))
+            .cloned()
+            .collect();
+        if pages > 3 {
+            routes.insert(0, format!("{pages} pages"));
+        }
+        out.push_str(&match (routes.is_empty(), e.kind) {
+            (false, _) => format!("  routes: {}\n", routes.join(", ")),
+            (true, "view") => "  routes: none (no page, route or download reads it)\n".to_string(),
+            (true, _) => "  routes: none (no template posts it, no route exposes it)\n".to_string(),
+        });
+    }
+    if !p.predicates.is_empty() {
+        out.push_str("predicates\n");
+        for d in &p.predicates {
+            out.push_str(&format!("  {}({}): {}\n", d.name, d.params, d.body));
+        }
+    }
+    let routes = routes(p);
+    out.push_str("routes\n");
+    let width = routes
+        .iter()
+        .map(|r| r.path.len())
+        .filter(|n| *n <= 36)
+        .max()
+        .unwrap_or(0);
+    for r in &routes {
+        out.push_str(&format!(
+            "  {:<6} {:<width$}  {:<8}  {}\n",
+            r.method.to_uppercase(),
+            r.path,
+            r.via,
+            r.targets_text(p.statics.len())
+        ));
+    }
+    let settings = settings(p);
+    if settings.is_empty() {
+        out.push_str("settings: the security settings of lingot.toml are at their defaults\n");
+    } else {
+        out.push_str("settings (lingot.toml, security settings away from their default)\n");
+        for s in &settings {
+            out.push_str(&match (s.name, &p.config.operator) {
+                ("[operator]", Some(op)) => format!(
+                    "  [operator] header = {}, token_env = {} (default: no operator access)\n",
+                    op.header, op.token_env
+                ),
+                _ => format!("  {} = {} (default {})\n", s.name, s.value, s.default),
+            });
         }
     }
     out
