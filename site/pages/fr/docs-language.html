@@ -84,6 +84,20 @@ policy landing:        public;
 ```
 <p>Chaque vue et chaque action a exactement une règle : <code>public</code>, <code>authenticated</code> ou une condition qui dépend de <code>session.user_id</code>. Sans règle, rien ne compile. Un prédicat nomme une condition pour la réutiliser. Les règles sont courtes et regroupées : c'est la partie de la source qu'un humain relit.</p>
 
+<h3>Ce qu'une action peut écrire</h3>
+<p>Une règle dit qui peut lancer une action ; elle ne dit pas quelles lignes l'action touche. Lingot vérifie donc aussi chaque <code>update</code> et chaque <code>delete</code> : son <code>where</code> doit relier la ligne écrite à l'utilisateur, ou à un paramètre que la règle contrôle.</p>
+```lingot
+-- Refusé : n'importe quel utilisateur connecté supprimerait la note d'un autre.
+action delete_note(id id) as begin delete from notes where id = :id; end;
+policy delete_note: authenticated;
+
+-- Admis : la ligne appartient à l'utilisateur.
+action delete_note(id id) as
+begin delete from notes where id = :id and owner = session.user_id; end;
+policy delete_note: authenticated;
+```
+<p>Une écriture qui ne dépend pas de l'utilisateur (un stock, un compteur, une action d'administrateur) se déclare dans la règle : <code>policy restock: is_admin() unscoped (stock);</code>. La commande <code>lingot access</code> liste ces dérogations, pour qu'un humain les relise.</p>
+
 <h2 id="pages">Pages et API</h2>
 ```lingot
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
@@ -136,6 +150,33 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 <li>Un dossier à plat. Extensions servies : <code>css</code>, <code>png</code>, <code>jpg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Ni HTML ni JavaScript. 2 Mio au plus par fichier.</li>
 <li>Le nom s'écrit en entier, sans <code>{{...}}</code>, et le fichier doit exister : sinon rien ne compile.</li>
 <li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>.</li>
+</ul>
+
+<h2 id="fichiers">Fichiers téléversés</h2>
+```lingot
+table attachments (
+  id id primary key,
+  note_id id not null references notes(id) on delete cascade,
+  doc file not null
+);
+
+action attach(note_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  insert into attachments (note_id, doc) values (:note_id, :doc);
+end;
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+```
+<ul>
+<li>Les règles d'accès de l'action et de la vue, obligatoires, sont omises de cet extrait.</li>
+<li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom.</li>
+<li><code>file_name</code>, <code>file_size</code> et <code>file_type</code> sont les seules lectures possibles d'un fichier dans une requête.</li>
+<li><code>download</code> sert le fichier en pièce jointe, sous la règle d'accès de la vue. Il n'est jamais affiché comme une page.</li>
+<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite.</li>
 </ul>
 
 <h2 id="erreurs">Erreurs du compilateur</h2>

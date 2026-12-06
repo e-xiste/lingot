@@ -84,6 +84,20 @@ policy landing:        public;
 ```
 <p>Every view and every action has exactly one rule: <code>public</code>, <code>authenticated</code> or a condition that depends on <code>session.user_id</code>. Without a rule, nothing compiles. A predicate names a condition so it can be reused. Rules are short and grouped together: this is the part of the source a human reviews.</p>
 
+<h3>What an action may write</h3>
+<p>A rule says who may run an action; it does not say which rows the action touches. So Lingot also checks every <code>update</code> and every <code>delete</code>: its <code>where</code> must tie the written row to the user, or to a parameter the rule controls.</p>
+```lingot
+-- Rejected: any signed-in user could delete someone else's note.
+action delete_note(id id) as begin delete from notes where id = :id; end;
+policy delete_note: authenticated;
+
+-- Accepted: the row belongs to the user.
+action delete_note(id id) as
+begin delete from notes where id = :id and owner = session.user_id; end;
+policy delete_note: authenticated;
+```
+<p>A write that does not depend on the user (a stock, a counter, an administrator's action) is declared in the rule: <code>policy restock: is_admin() unscoped (stock);</code>. The <code>lingot access</code> command lists these exemptions, so that a human can review them.</p>
+
 <h2 id="pages">Pages and API</h2>
 ```lingot
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
@@ -136,6 +150,33 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 <li>A flat folder. Served extensions: <code>css</code>, <code>png</code>, <code>jpg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. No HTML and no JavaScript. 2 MiB at most per file.</li>
 <li>The name is written in full, without <code>{{...}}</code>, and the file must exist: otherwise nothing compiles.</li>
 <li>The <code>style</code> attribute and the <code>&lt;style&gt;</code> tag are neutralized by the content policy: styling goes through a stylesheet in <code>static/</code>.</li>
+</ul>
+
+<h2 id="files">Uploaded files</h2>
+```lingot
+table attachments (
+  id id primary key,
+  note_id id not null references notes(id) on delete cascade,
+  doc file not null
+);
+
+action attach(note_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  insert into attachments (note_id, doc) values (:note_id, :doc);
+end;
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+```
+<ul>
+<li>The access rules of the action and of the view, which are mandatory, are left out of this excerpt.</li>
+<li>A file comes in through a form, in an <code>&lt;input type="file"&gt;</code> field. Its type is recognized from its content, never from its name.</li>
+<li><code>file_name</code>, <code>file_size</code> and <code>file_type</code> are the only ways a query can read a file.</li>
+<li><code>download</code> serves the file as an attachment, under the view's access rule. It is never displayed as a page.</li>
+<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit.</li>
 </ul>
 
 <h2 id="errors">Compiler errors</h2>
