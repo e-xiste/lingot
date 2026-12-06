@@ -16,6 +16,7 @@ name = "notes"
 [server]
 port = 8080
 timezone = "Europe/Paris"   # facultatif, fuseau de today() ; UTC par défaut
+proxies = 1                 # facultatif : mandataires devant Lingot
 [auth]
 login_page = "/login"      # une page déclarée ; un anonyme y est renvoyé
 password_min_length = 8
@@ -95,7 +96,7 @@ end;
 
 Une action est une transaction : tout ou rien. Instructions : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. Une action ne lit pas de valeur autrement que par `check exists`, `insert ... select` ou `let`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`.
 
-Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois.
+Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`, `rate_limited`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois.
 
 ```sql
 policy notebook_notes: can_read(:notebook_id);
@@ -155,7 +156,7 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 
 ## Essayer par HTTP
 
-`lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` si la source est fautive ; `reloads` augmente à chaque rechargement appliqué, attends qu'il change après une modification (l'ancienne version répond alors). Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.
+`lingot dev` sert l'application ; `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` si la source est fautive ; attends que `reloads` change après une modification. Un formulaire est un `POST /_action/<action>` : charge d'abord la page, garde ses cookies, et renvoie ses champs cachés (`_csrf`, `_back`, `_then`) avec les tiens. Toute erreur porte l'en-tête `X-Lingot-Error` et dit quoi corriger ; l'API nomme le paramètre fautif : `{"error": {"code": "invalid_param", "param": "...", "expected": "..."}}`.
 
 ## Précisions
 

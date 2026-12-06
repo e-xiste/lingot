@@ -26,8 +26,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h3>2. Lever ce qui empêche d'écrire une vraie application</h3>
 <ul class="road">
 <li><span class="tag tag-done">Fait</span>Fichiers statiques : feuilles de style, images, polices.</li>
-<li><span class="tag tag-now">En cours</span>Adresse du client derrière un mandataire, limite de connexions réglable.</li>
-<li><span class="tag tag-todo">À faire</span>Calcul : arithmétique, montants, fonctions de dates, recherche de texte.</li>
+<li><span class="tag tag-done">Fait</span>Adresse du client derrière un mandataire, limite de connexion réglable.</li>
+<li><span class="tag tag-now">Ensuite</span>Calcul : arithmétique, montants, fonctions de dates, recherche de texte.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Effets externes : e-mail, appels HTTP sortants, tâches planifiées, fichiers téléversés.</li>
 <li><span class="tag tag-todo">À faire</span>Comptes complets : mot de passe oublié, vérification d'adresse, rôles.</li>
@@ -72,6 +72,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Mandataire et limite de connexion.</strong> <code>[server] proxies = 1</code> dit à Lingot qu'un mandataire le précède : il lit alors l'adresse réelle du client, sans croire ce que le client écrit lui-même. La limite de connexion ne compte plus que les échecs et se règle. Deux défauts relevés par le POC. Voir <a href="/docs/commands/">commandes et production</a>.</p></dd>
 <dt>6 décembre 2026</dt>
 <dd><p><strong>Fichiers statiques.</strong> Le dossier <code>static/</code> d'une application est servi sous <code>/static/</code>. Une feuille de style ou une image nommée par un gabarit doit exister, sinon rien ne compile. Ni HTML ni JavaScript n'y sont admis. Voir <a href="/docs/language/">le langage</a>.</p></dd>
 <dt>6 décembre 2026</dt>

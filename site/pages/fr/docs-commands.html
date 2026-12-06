@@ -34,7 +34,8 @@ lingot serve app
 <li>Le port et le chemin du fichier de données viennent de <code>lingot.toml</code>. Le chemin est relatif au dossier d'où le processus est lancé.</li>
 <li><code>serve</code> écrit une ligne par requête sur la sortie standard ; <code>LINGOT_LOG=off</code> les coupe.</li>
 <li><code>LINGOT_CACHE_MB</code> règle le cache du stockage, 512 Mo par défaut.</li>
-<li>Lingot sert du HTTP/1.1 sans TLS : placez un mandataire devant lui.</li>
+<li>Lingot sert du HTTP/1.1 sans TLS : placez un mandataire devant lui, et déclarez-le par <code>proxies = 1</code> dans <code>[server]</code>. Lingot lit alors l'adresse du client dans <code>X-Forwarded-For</code>, sans croire les entrées que le client a pu écrire.</li>
+<li><code>[auth] login_attempts_per_minute</code> règle le nombre d'échecs de connexion admis par minute, par adresse e-mail et par client (10 par défaut).</li>
 <li><code>serve</code> refuse de démarrer si le schéma de la source diffère de celui du fichier de données.</li>
 </ul>
 
@@ -57,6 +58,5 @@ timezone = "Europe/Paris"
 <ul>
 <li>Une seule transaction d'écriture à la fois.</li>
 <li>Pas de migration de schéma sur une base remplie.</li>
-<li>La limite de tentatives de connexion ne se règle pas.</li>
 </ul>
 <p>Le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> tient la liste des défauts ouverts, et les <a href="{{github}}/issues">tickets GitHub</a> sont ouverts aux retours.</p>

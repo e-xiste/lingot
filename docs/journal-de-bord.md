@@ -234,3 +234,7 @@ Défaut relevé : Lingot ne lit pas l'adresse du client transmise par un mandata
 `static/` servi sous `/static/<nom>` : erreurs E0108 et E0509, routage, `ETag` et 304, rechargement en `dev`, feuille de style dans `examples/notes`, spécification et fiches MCP à jour. 96 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée sur la référence.
 
 Questions ouvertes : pas d'adresse à empreinte (cache long) ; pas de sous-dossiers ; les livraisons du POC restent non stylées, par fidélité à l'essai.
+
+## Mandataire et limite de connexion (6 décembre 2026)
+
+`[server] proxies` et `[auth] login_attempts_per_minute` ; la limite ne compte que les échecs. 99 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Spécification MCP : 15 000 octets de budget tenus par deux coupes.

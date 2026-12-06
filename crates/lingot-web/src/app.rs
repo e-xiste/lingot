@@ -29,9 +29,6 @@ const ANON_COOKIE: &str = "lingot_anon";
 const FLASH_COOKIE: &str = "lingot_flash";
 /// Taille maximale d'un corps de requête.
 const MAX_BODY: usize = 64 * 1024;
-/// Tentatives de connexion par adresse et par minute.
-const LOGIN_LIMIT: u32 = 10;
-
 /// Le programme servi et ce qui en dérive. Remplacé d'un bloc en mode `dev`.
 pub struct Live {
     pub program: Arc<Program>,
@@ -161,6 +158,28 @@ fn mark(mut r: Resp, why: &str) -> Resp {
         r.headers_mut().insert(ERROR_HEADER, v);
     }
     r
+}
+
+/// Adresse du client. Avec `proxies = n`, c'est la n-ième entrée de
+/// `X-Forwarded-For` en partant de la fin : celle qu'a écrite le mandataire
+/// de confiance le plus éloigné. Les entrées plus à gauche viennent du client
+/// et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
+fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
+    if proxies == 0 {
+        return peer;
+    }
+    let entries: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .collect();
+    entries
+        .len()
+        .checked_sub(proxies)
+        .and_then(|i| entries[i].parse().ok())
+        .unwrap_or(peer)
 }
 
 fn is_api(path: &str) -> bool {
@@ -448,6 +467,7 @@ impl App {
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
         let live = self.live();
+        let peer = client_addr(live.program.config.proxies, req.headers(), peer);
         let path = req.uri().path().to_string();
         let api_path = is_api(&path);
         let method = match *req.method() {
@@ -719,8 +739,9 @@ impl App {
         }
     }
 
-    /// Vrai si la limite de tentatives de connexion est atteinte.
-    fn rate_limited(&self, email: &str, peer: IpAddr, now: i64) -> bool {
+    /// Limite de connexion : seuls les échecs comptent. `failed` : enregistre
+    /// un échec ; sinon, dit si la limite de la minute est atteinte.
+    fn login_limit(&self, email: &str, peer: IpAddr, now: i64, limit: u32, failed: bool) -> bool {
         let minute = now / 60_000_000;
         let mut map = match self.limiter.lock() {
             Ok(m) => m,
@@ -733,8 +754,10 @@ impl App {
         if e.0 != minute {
             *e = (minute, 0);
         }
-        e.1 += 1;
-        e.1 > LOGIN_LIMIT
+        if failed {
+            e.1 += 1;
+        }
+        e.1 >= limit
     }
 
     async fn hash<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ExecError> {
@@ -785,7 +808,8 @@ impl App {
             Some(Builtin::Login) => {
                 let email = text(0).trim().to_lowercase();
                 let password = text(1);
-                if self.rate_limited(&email, peer, now_micros()) {
+                let limit = program.config.login_attempts_per_minute;
+                if self.login_limit(&email, peer, now_micros(), limit, false) {
                     return Err(ExecError::Failed("rate_limited".into()));
                 }
                 let (found, stored) = {
@@ -807,7 +831,10 @@ impl App {
                     .await?;
                 match (found, ok) {
                     (Some(user), true) => self.writer.send(program.clone(), Write::OpenSession { user }).await,
-                    _ => Err(ExecError::Failed("invalid_credentials".into())),
+                    _ => {
+                        self.login_limit(&email, peer, now_micros(), limit, true);
+                        Err(ExecError::Failed("invalid_credentials".into()))
+                    }
                 }
             }
             Some(Builtin::Logout) => match session {
@@ -1124,5 +1151,43 @@ impl App {
                 Err(e) => json_error(exec_status(&e), exec_code(&e)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_address_behind_trusted_proxies() {
+        let peer: IpAddr = "10.0.0.1".parse().unwrap();
+        let with = |values: &[&str]| {
+            let mut h = HeaderMap::new();
+            for v in values {
+                h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+            }
+            h
+        };
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        // Sans mandataire déclaré, l'en-tête n'est jamais cru.
+        assert_eq!(client_addr(0, &with(&["203.0.113.9"]), peer), peer);
+        // Un mandataire : la dernière entrée, celle qu'il a écrite ; ce que le client a mis avant est ignoré.
+        assert_eq!(
+            client_addr(1, &with(&["1.2.3.4, 203.0.113.9"]), peer),
+            ip("203.0.113.9")
+        );
+        assert_eq!(
+            client_addr(1, &with(&["1.2.3.4", "2001:db8::7"]), peer),
+            ip("2001:db8::7")
+        );
+        // Deux mandataires : l'avant-dernière.
+        assert_eq!(
+            client_addr(2, &with(&["6.6.6.6, 203.0.113.9, 172.16.0.2"]), peer),
+            ip("203.0.113.9")
+        );
+        // En-tête absent, trop court ou illisible : l'adresse de la connexion.
+        assert_eq!(client_addr(1, &HeaderMap::new(), peer), peer);
+        assert_eq!(client_addr(2, &with(&["203.0.113.9"]), peer), peer);
+        assert_eq!(client_addr(1, &with(&["unknown"]), peer), peer);
     }
 }

@@ -15,6 +15,11 @@ pub struct Config {
     pub data_path: String,
     /// Fuseau de `today()`, nom IANA ; `UTC` par défaut.
     pub timezone: String,
+    /// Nombre de mandataires de confiance devant Lingot ; 0 : l'adresse du
+    /// client est celle de la connexion.
+    pub proxies: usize,
+    /// Échecs de connexion admis par minute, par adresse e-mail et par client.
+    pub login_attempts_per_minute: u32,
 }
 
 /// Type d'une valeur visible dans un gabarit ou une réponse.

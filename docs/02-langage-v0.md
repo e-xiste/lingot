@@ -31,6 +31,11 @@ password_min_length = 8
 path = "data/todo.redb"
 ```
 
+### Clés ajoutées après le POC (6 décembre 2026)
+
+- `[server] proxies = n` (0 à 4, 0 par défaut) : nombre de mandataires de confiance devant Lingot. L'adresse du client est alors la n-ième entrée de `X-Forwarded-For` en partant de la fin, celle qu'a écrite le mandataire le plus éloigné ; les entrées plus à gauche viennent du client et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
+- `[auth] login_attempts_per_minute = n` (1 à 1000, 10 par défaut) : échecs de connexion admis par minute, par adresse e-mail et par client. Seuls les échecs comptent ; la limite atteinte, `auth_login` rend `rate_limited` jusqu'à la minute suivante.
+
 ## 2. Lexique
 
 - Mots-clés insensibles à la casse ; la forme canonique est en minuscules.

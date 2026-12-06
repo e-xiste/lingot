@@ -226,3 +226,11 @@ Premier ajout après le POC : l'application Lingot du POC était du HTML nu, fau
 - **En mémoire** : 2 Mio par fichier, 200 fichiers ; les médias volumineux n'ont pas leur place dans le binaire.
 - **Aucune dépendance ajoutée** ; l'empreinte est un FNV-1a écrit à la main.
 - Spécification MCP : 14 977 octets après coupe de trois redites.
+
+## Client derrière un mandataire, limite de connexion (6 décembre 2026)
+
+Deux défauts relevés par le POC et par la démonstration en ligne.
+
+- **`[server] proxies = n`** plutôt qu'une liste d'adresses de confiance : la source ne décrit pas la topologie (principe 8), elle dit seulement combien de mandataires la précèdent. Lingot lit la n-ième entrée de `X-Forwarded-For` en partant de la fin ; un client ne peut pas la forger, puisque chaque mandataire ajoute la sienne à droite. Défaut 0 : l'en-tête n'est jamais cru.
+- **La limite de connexion ne compte plus que les échecs**, et se règle par `[auth] login_attempts_per_minute`. L'ancienne règle comptait aussi les réussites : un compte partagé ou un test de charge se bloquait lui-même (défaut relevé par l'agent A du POC).
+- Les livraisons du POC ne sont pas retouchées : la démonstration en ligne garde `proxies` à 0.

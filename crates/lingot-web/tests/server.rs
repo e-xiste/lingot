@@ -588,3 +588,48 @@ async fn static_files_are_served_and_revalidated() {
     let login = send(port, "GET", "/login", &[], "").await;
     assert!(login.body.contains("href=\"/static/app.css\""), "{}", login.body);
 }
+
+async fn login(port: u16, email: &str, password: &str) -> Resp {
+    let page = send(port, "GET", "/login", &[], "").await;
+    let anon = page.cookie("lingot_anon").expect("anonymous cookie for the CSRF token");
+    let body = format!(
+        "_csrf={}&_back=%2Flogin&_then=%2F&email={email}&password={password}",
+        page.hidden("_csrf")
+    );
+    let cookie = format!("lingot_anon={anon}");
+    send(port, "POST", "/_action/auth_login", &[FORM, ("cookie", &cookie)], &body).await
+}
+
+/// Seuls les échecs comptent dans la limite de connexion (dix par minute par
+/// défaut) : un utilisateur qui se connecte souvent n'est jamais bloqué.
+#[tokio::test(flavor = "multi_thread")]
+async fn login_limit_counts_failures_only() {
+    let port = start("limit").await;
+    signup(port, "often%40example.org").await;
+    signup(port, "target%40example.org").await;
+    for _ in 0..12 {
+        let ok = login(port, "often%40example.org", "motdepasse").await;
+        assert!(ok.cookie("lingot_session").is_some(), "{}", ok.head);
+    }
+    for _ in 0..10 {
+        let bad = login(port, "target%40example.org", "mauvais-mot").await;
+        assert_eq!(
+            bad.header("x-lingot-error"),
+            Some("invalid_credentials"),
+            "{}",
+            bad.head
+        );
+    }
+    // Limite atteinte : même le bon mot de passe est refusé jusqu'à la minute suivante.
+    let blocked = login(port, "target%40example.org", "motdepasse").await;
+    assert_eq!(
+        blocked.header("x-lingot-error"),
+        Some("rate_limited"),
+        "{}",
+        blocked.head
+    );
+    assert!(blocked.cookie("lingot_session").is_none());
+    // L'autre compte n'est pas touché.
+    let other = login(port, "often%40example.org", "motdepasse").await;
+    assert!(other.cookie("lingot_session").is_some());
+}

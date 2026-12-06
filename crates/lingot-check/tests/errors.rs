@@ -682,3 +682,25 @@ fn static_files_are_checked() {
     let page = check(&app("page \"/static/x\" () render \"home.html\";", HOME, TOML));
     assert!(page.errors.iter().any(|e| e.code == "E0508"), "{:#?}", page.errors);
 }
+
+#[test]
+fn proxy_and_login_limit_are_checked() {
+    let with = |server: &str, auth: &str| {
+        TOML.replace("port = 8080", &format!("port = 8080\n{server}"))
+            .replace("password_min_length = 8", &format!("password_min_length = 8\n{auth}"))
+    };
+    let res = check(&app("", HOME, &with("proxies = 2", "login_attempts_per_minute = 30")));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let config = res.program.unwrap().config;
+    assert_eq!((config.proxies, config.login_attempts_per_minute), (2, 30));
+    // Défauts : aucun mandataire, dix échecs par minute.
+    let config = check(&app("", HOME, TOML)).program.unwrap().config;
+    assert_eq!((config.proxies, config.login_attempts_per_minute), (0, 10));
+    for (server, auth) in [
+        ("proxies = 5", ""),
+        ("proxies = \"1\"", ""),
+        ("", "login_attempts_per_minute = 0"),
+    ] {
+        assert_eq!(codes("", HOME, &with(server, auth)), ["E0130"], "{server} {auth}");
+    }
+}

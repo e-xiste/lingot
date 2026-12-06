@@ -25,6 +25,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         password_min_length: 8,
         data_path: String::new(),
         timezone: "UTC".into(),
+        proxies: 0,
+        login_attempts_per_minute: 10,
     };
     let mut section = String::new();
     let mut ok = true;
@@ -118,6 +120,28 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "server.proxies" => match val.parse::<usize>() {
+                Ok(n) if n <= 4 => cfg.proxies = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`proxies` must be a number between 0 and 4".into(),
+                        "write `proxies = 1` when one reverse proxy sits in front of Lingot, or remove the key",
+                    );
+                    ok = false;
+                }
+            },
+            "auth.login_attempts_per_minute" => match val.parse::<u32>() {
+                Ok(n) if (1..=1000).contains(&n) => cfg.login_attempts_per_minute = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`login_attempts_per_minute` must be a number between 1 and 1000".into(),
+                        "write `login_attempts_per_minute = 10`",
+                    );
+                    ok = false;
+                }
+            },
             "auth.login_page" => match as_str(val) {
                 Some(s) if s.starts_with('/') => cfg.login_page = s,
                 _ => {
@@ -155,7 +179,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[auth] login_page`, `[auth] password_min_length`, `[data] path`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`",
                 );
                 ok = false;
             }
