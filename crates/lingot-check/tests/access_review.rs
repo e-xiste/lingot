@@ -118,13 +118,59 @@ fn a_view_is_scoped_only_when_no_table_it_renders_escapes_the_user() {
            where n.owner = session.user_id order by n.id limit 50;
          policy v: authenticated;",
     );
-    assert_eq!((s.kind, s.reached), ("user", vec!["projects".to_string()]));
+    // ... mais montée vers un parent : dit à part, jamais `user`.
+    assert_eq!((s.kind, s.references), ("references", vec!["projects".to_string()]));
+    // On ne repart pas d'un parent : ses autres enfants ne sont pas bornés.
+    let s = full(
+        "view v() as select n.id, n.title from projects p join members m on m.project_id = p.id
+           join notes n on n.project_id = p.id where m.user_id = session.user_id order by n.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(s.kind, "partial", "{s:?}");
+
+    // Rapport n° 15 : seize vues encore dites `user` à tort.
+    let lies = [
+        // Deux références au même parent ne relient rien.
+        "select k.id, k.title from notes n join notes k on k.project_id = n.project_id where n.owner = session.user_id order by k.id limit 50",
+        "select k.id, k.title from notes n join projects p on p.id = n.project_id join notes k on k.project_id = p.id where n.owner = session.user_id order by k.id limit 50",
+        "select k.id, k.title from notes n join members m on m.project_id = n.project_id join notes k on k.owner = m.user_id where n.owner = session.user_id order by k.id limit 50",
+        "select n.id, array(select k.title from notes k where k.project_id = n.project_id order by k.id limit 5) as same from notes n where n.owner = session.user_id order by n.id limit 50",
+        // Une colonne qui ne porte pas un compte ne borne pas.
+        "select n.id, n.title from notes n where n.project_id = session.user_id order by n.id limit 50",
+        "select n.id, n.title from notes n where n.id = session.user_id order by n.id limit 50",
+    ];
+    for select in lies {
+        let s = full(&format!("view v() as {select}; policy v: authenticated;"));
+        assert!(matches!(s.kind, "partial" | "conditional"), "{select}\n{s:?}");
+    }
+    // La présence d'une ligne d'autrui lue par un `exists` est citée.
+    let s = full(
+        "view v(q text) as select n.id from notes n where n.owner = session.user_id
+           and exists (select 1 from notes k where k.project_id = n.project_id and contains(k.title, :q))
+           order by n.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(s.filters, ["notes"]);
     // La ligne que choisit un paramètre est nommée, à rapprocher de la règle.
     let s = full(
         "view v(id id, other id) returns one as select n.title from notes n where n.id = :other;
          policy v: exists (select 1 from notes n where n.id = :id and n.owner = session.user_id);",
     );
     assert_eq!((s.kind, s.chosen), ("none", vec!["notes.id = :other".to_string()]));
+    assert_eq!(s.unruled, ["other"]);
+    // Les enfants directs d'une ligne bornée : `user`.
+    let s = full(
+        "view v() as select m.id, m.user_id from notes n join projects p on p.id = n.project_id
+           join members m on m.project_id = p.id where n.owner = session.user_id order by m.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(s.kind, "partial", "{s:?}");
+    let s = full(
+        "view v() as select p.role from auth_user u join profiles p on p.user_id = u.id
+           where u.id = session.user_id order by p.id limit 5;
+         policy v: authenticated;",
+    );
+    assert_eq!((s.kind, s.children), ("user", vec!["profiles".to_string()]));
 }
 
 #[test]
@@ -143,17 +189,17 @@ fn a_view_bounded_by_the_user_says_which_column() {
            where m.user_id = session.user_id order by n.id limit 50;
          policy v: authenticated;",
     );
-    assert_eq!(kind, "user");
+    assert_eq!(kind, "partial");
     assert_eq!(by, ["members.user_id = session.user_id"]);
-    // ... et la table rendue est dite atteinte par une clé (deux références
-    // au même projet), pas bornée directement.
+    // Rapport n° 15 : deux références au même projet ne font pas de la
+    // seconde table un enfant de la première. Dit `partial`, la table nommée.
     assert_eq!(
         full(
             "view v() as select n.id, n.title from members m join notes n on n.project_id = m.project_id
            where m.user_id = session.user_id order by n.id limit 50;
          policy v: authenticated;"
         )
-        .reached,
+        .free,
         ["notes"]
     );
 
@@ -218,7 +264,7 @@ fn a_branch_of_an_or_is_not_a_scope() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"reached\":[],\"free\":[\"notes\"],\"chosen\":[\"notes.project_id = :project_id\"],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
+            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"children\":[],\"references\":[],\"free\":[\"notes\"],\"filters\":[\"profiles\"],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[\"project_id\"],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
         ),
         "{}",
         access_json(&p)
@@ -257,7 +303,7 @@ fn a_view_without_the_user_says_so() {
         access_text(&p)
     );
     assert!(
-        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"reached\":[],\"free\":[\"notes\"],\"chosen\":[\"notes.project_id = :project_id\"],\"where\":[]},\"routes\":[],\"api\":false}"),
+        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"children\":[],\"references\":[],\"free\":[\"notes\"],\"filters\":[],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[],\"where\":[]},\"routes\":[],\"api\":false}"),
         "{}",
         access_json(&p)
     );
@@ -273,7 +319,7 @@ fn a_view_without_the_user_says_so() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"reached\":[],\"free\":[],\"chosen\":[],\"where\":[\"n.owner = session.user_id\"]}"
+            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"children\":[],\"references\":[],\"free\":[],\"filters\":[],\"chosen\":[],\"unruled\":[],\"where\":[\"n.owner = session.user_id\"]}"
         ),
         "{}",
         access_json(&p)

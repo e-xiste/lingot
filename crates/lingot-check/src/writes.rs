@@ -190,7 +190,7 @@ pub(crate) fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
 }
 
 /// `colonne = session.user_id` sur une colonne qui peut porter un compte.
-fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
+pub(crate) fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
     let c = &schema.tables[e.table].cols[e.col];
     // Un compte : clé étrangère vers `auth_user`, ou colonne `id` remplie
     // par défaut avec `session.user_id`.

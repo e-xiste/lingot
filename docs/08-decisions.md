@@ -544,3 +544,11 @@ Routes, réglages, prédicats et JSON exacts (79 routes annoncées répondent, 4
 Le constat est refait table par table. Une table dont la vue rend des données est bornée si une égalité la compare à `session.user_id`, ou si elle est atteinte depuis une table bornée par une clé et sa référence (ou deux références au même parent). La vue n'est dite `user` que si toutes le sont ; sinon `partial`, avec le nom des tables libres. Un `exists` n'est plus jamais un cloisonnement (`conditional`, conditions citées) ; le genre `exists` disparaît du JSON. Une ligne `chosen` nomme la ligne qu'un paramètre choisit. Le rapport commence par un résumé `review first`. Les pièges du testeur sont des tests (`access_review.rs`) ; cinq assertions du même fichier, écrites pour l'ancien constat, sont alignées.
 
 Non traités du rapport n° 14 : paramètres des actions, colonnes rendues, `where` et `check` des écritures `unscoped`, `[api.errors]` dans `settings`, forme du JSON quand l'application est en erreur, répétitions de la section des entrées.
+
+### Rapport n° 15 du testeur : le constat refait mentait encore (6 décembre 2026)
+
+Les dix mensonges du n° 14 étaient corrigés, mais 16 nouvelles vues sur 35 étaient dites `user` à tort. Trois causes, toutes de mon fait : « deux références au même parent » comptée comme un lien (toutes les lignes d'une même catégorie) ; toute colonne comparée à `session.user_id` comptée comme une borne (`category_id = session.user_id`) ; la montée vers un parent comptée comme bornée, puis la redescente vers ses autres enfants.
+
+Règle retenue, celle que propose le testeur : **une table n'est bornée que par sa colonne de compte, ou comme enfant direct d'une table bornée.** Le parent d'une ligne bornée est noté à part (`references`), n'est pas dit borné, et l'on n'en repart pas. Tout le reste est `partial`. Une ligne `filters` cite les tables qu'un `exists` lit ; `chosen` dit quand la règle ne lit pas le paramètre qui choisit la ligne, et le résumé le reprend.
+
+Leçon consignée : en deux versions, chaque règle qui élargissait `user` a produit un mensonge. Le constat décrit ; il ne classe que le cas sûr. Conséquence assumée : des vues réellement cloisonnées par appartenance (`members` joint par une référence commune) sont dites `partial`.

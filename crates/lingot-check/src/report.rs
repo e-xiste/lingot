@@ -3,7 +3,7 @@
 
 use crate::compile::{any_query, expr_tables, query_tables};
 use crate::ir::*;
-use crate::writes::top_eqs;
+use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
 use std::collections::{BTreeSet, HashMap};
@@ -311,27 +311,37 @@ pub fn user_conds(s: &Select, preds: &HashMap<String, &PredicateDecl>) -> Vec<St
 
 /// Ce qui, dans la requête d'une vue, lie ses lignes à l'appelant. Le
 /// constat porte sur chaque table dont la vue rend des données (requête
-/// principale, `array(select ...)`, sous-requête scalaire) : il ne dit
-/// `user` que si aucune n'échappe à l'appelant.
+/// principale, `array(select ...)`, sous-requête scalaire). Il ne classe
+/// `user` que le cas sûr et décrit le reste : deux versions plus généreuses
+/// ont chacune annoncé cloisonnées des vues qui ne l'étaient pas (rapports
+/// n° 14 et n° 15 du testeur).
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Scope {
-    /// `user` : chaque table lue est bornée par une égalité `colonne =
-    /// session.user_id`, ou atteinte par une clé depuis une table qui l'est ;
-    /// `partial` : certaines le sont, `free` nomme celles qui ne le sont pas ;
+    /// `user` : chaque table est bornée par sa colonne de compte (`= session
+    /// .user_id`), ou est l'enfant direct d'une table bornée ;
+    /// `references` : de plus, des lignes sont lues par la référence d'une
+    /// ligne bornée (son parent, que celui qui écrit la ligne choisit) ;
+    /// `partial` : une table rendue n'est ni l'un ni l'autre ;
     /// `conditional` : `session.user_id` figure dans les conditions sans
-    /// borner aucune table (branche d'un `or`, `exists`, rôle) ;
-    /// `none` : la requête n'en dépend pas.
+    /// borner aucune table ; `none` : la requête n'en dépend pas.
     pub kind: &'static str,
-    /// Les égalités directes : `bookings.client_id = session.user_id`.
+    /// Les égalités sur une colonne de compte : `bookings.client_id =
+    /// session.user_id`.
     pub by: Vec<String>,
-    /// Tables atteintes par une clé (`id`) depuis une table bornée.
-    pub reached: Vec<String>,
-    /// Tables dont les lignes rendues ne sont bornées ni directement ni par
-    /// une clé.
+    /// Tables enfants d'une table bornée (leur clé étrangère désigne une
+    /// ligne bornée).
+    pub children: Vec<String>,
+    /// Tables lues par la référence d'une ligne bornée : non bornées.
+    pub references: Vec<String>,
+    /// Tables dont les lignes rendues ne sont bornées par rien de cela.
     pub free: Vec<String>,
-    /// Égalités avec un paramètre : `bookings.id = :id`. Disent quelle ligne
-    /// l'appelant choisit, à rapprocher du paramètre que lit la règle.
+    /// Tables lues par un `exists` d'une condition : ce que la présence ou
+    /// l'absence d'une ligne peut révéler.
+    pub filters: Vec<String>,
+    /// Égalités d'une clé avec un paramètre : `bookings.id = :id`.
     pub chosen: Vec<String>,
+    /// Parmi ces paramètres, ceux que la règle de la vue ne lit pas.
+    pub unruled: Vec<String>,
     /// Texte source des conditions qui dépendent de `session.user_id`.
     pub conds: Vec<String>,
 }
@@ -380,114 +390,141 @@ fn view_scope(p: &Program, v: &View) -> Scope {
         conds: v.user_conds.clone(),
         ..Scope::default()
     };
-    // Emplacements bornés : par l'appelant, puis de proche en proche par une
-    // égalité de clés.
-    let mut bound: Vec<usize> = Vec::new();
-    // (emplacement, table, colonne, autre côté, la condition peut-elle borner l'autre côté ?)
-    let mut links: Vec<(usize, usize, usize, &CExpr, bool)> = Vec::new();
     let mut table_of: HashMap<usize, usize> = HashMap::new();
     for s in queries.iter().flat_map(|q| &q.steps) {
         table_of.insert(s.slot, s.table);
     }
-    // La table que désigne une colonne : la sienne pour `id`, celle de sa
-    // clé étrangère sinon.
-    let target = |table: usize, col: usize| {
-        if col == 0 {
-            Some(table)
-        } else {
-            p.schema.tables[table].cols[col].references.map(|r| r.0)
-        }
-    };
-    for q in &queries {
-        for eq in top_eqs(q) {
-            match eq.rhs {
-                CExpr::SessionUser => {
-                    push_once(&mut scope.by, format!("{} = session.user_id", name(eq.table, eq.col)));
-                    if !bound.contains(&eq.slot) {
-                        bound.push(eq.slot);
-                    }
+    let ruled = crate::compile::policy_params(&v.policy);
+    let mut bound: Vec<usize> = Vec::new();
+    // (emplacement, colonne, autre emplacement, autre colonne, la condition
+    // peut-elle qualifier l'autre côté ?)
+    let mut links: Vec<(usize, usize, usize, usize, bool)> = Vec::new();
+    let mut eq = |scope: &mut Scope, e: &TopEq, both: bool| match e.rhs {
+        // Seule une colonne de compte borne : `category_id = session.user_id`
+        // compare deux nombres sans rapport.
+        CExpr::SessionUser => {
+            if is_session_eq(&p.schema, e) {
+                push_once(&mut scope.by, format!("{} = session.user_id", name(e.table, e.col)));
+                if !bound.contains(&e.slot) {
+                    bound.push(e.slot);
                 }
-                CExpr::Param(i) => {
-                    if let Some(def) = v.params.get(*i) {
-                        push_once(&mut scope.chosen, format!("{} = :{}", name(eq.table, eq.col), def.name));
-                    }
-                }
-                _ => links.push((eq.slot, eq.table, eq.col, eq.rhs, true)),
             }
         }
+        CExpr::Param(i) => {
+            let key = e.col == 0 || p.schema.tables[e.table].cols[e.col].references.is_some();
+            if let Some(def) = v.params.get(*i).filter(|_| key) {
+                push_once(&mut scope.chosen, format!("{} = :{}", name(e.table, e.col), def.name));
+                if !ruled.contains(i) {
+                    push_once(&mut scope.unruled, def.name.clone());
+                }
+            }
+        }
+        CExpr::Col { slot, col } => links.push((e.slot, e.col, *slot, *col, both)),
+        _ => {}
+    };
+    for q in &queries {
+        for e in top_eqs(q) {
+            eq(&mut scope, &e, true);
+        }
         // Un `left join` ne retire aucune ligne des autres tables : son
-        // accès ne borne que lui.
+        // accès ne qualifie que lui.
         for s in q.steps.iter().filter(|s| s.left) {
+            let one = |col: usize, rhs| TopEq {
+                slot: s.slot,
+                table: s.table,
+                col,
+                rhs,
+            };
             match &s.access {
-                Access::Point { id } => links.push((s.slot, s.table, 0, id, false)),
-                Access::Range { eq, eq_cols, .. } => {
-                    for (rhs, col) in eq.iter().zip(eq_cols) {
-                        if *rhs == CExpr::SessionUser {
-                            push_once(&mut scope.by, format!("{} = session.user_id", name(s.table, *col)));
-                            if !bound.contains(&s.slot) {
-                                bound.push(s.slot);
-                            }
-                        } else {
-                            links.push((s.slot, s.table, *col, rhs, false));
-                        }
+                Access::Point { id } => eq(&mut scope, &one(0, id), false),
+                Access::Range { eq: eqs, eq_cols, .. } => {
+                    for (rhs, col) in eqs.iter().zip(eq_cols) {
+                        eq(&mut scope, &one(*col, rhs), false);
                     }
                 }
                 Access::Scan => {}
             }
         }
+        // Ce qu'un `exists` lit : la présence d'une ligne se devine.
+        for term in top_terms(q) {
+            if crate::compile::any_expr(term, &|x| matches!(x, CExpr::Exists { .. })) {
+                let mut tables = BTreeSet::new();
+                expr_tables(term, &mut tables);
+                for t in tables {
+                    push_once(&mut scope.filters, p.schema.tables[t].name.clone());
+                }
+            }
+        }
     }
+    // `fk` de l'emplacement `child` désigne-t-elle la clé de `parent` ?
+    let points = |child: usize, fk: usize, parent: usize, pcol: usize| {
+        pcol == 0
+            && fk != 0
+            && match (table_of.get(&child), table_of.get(&parent)) {
+                (Some(ct), Some(pt)) => p.schema.tables[*ct].cols[fk].references.map(|r| r.0) == Some(*pt),
+                _ => false,
+            }
+    };
+    // Descendre vers les enfants d'une ligne bornée, de proche en proche.
     loop {
         let before = bound.len();
-        for (slot, table, col, rhs, both) in &links {
-            let CExpr::Col { slot: other, col: ocol } = rhs else {
-                continue;
-            };
-            // Les deux côtés désignent la même ligne d'une même table : une
-            // clé et sa référence, ou deux références au même parent. Deux
-            // colonnes ordinaires égales (`k.day = b.day`) ne relient rien.
-            let same_row = match (
-                target(*table, *col),
-                table_of.get(other).and_then(|t| target(*t, *ocol)),
-            ) {
-                (Some(a), Some(b)) => a == b,
-                _ => false,
-            };
-            if !same_row {
-                continue;
-            }
-            if bound.contains(other) && !bound.contains(slot) {
-                bound.push(*slot);
-            } else if *both && bound.contains(slot) && !bound.contains(other) {
-                bound.push(*other);
+        for &(a, acol, b, bcol, both) in &links {
+            if points(a, acol, b, bcol) && bound.contains(&b) && !bound.contains(&a) {
+                bound.push(a);
+            } else if both && points(b, bcol, a, acol) && bound.contains(&a) && !bound.contains(&b) {
+                bound.push(b);
             }
         }
         if bound.len() == before {
             break;
         }
     }
-    let direct: Vec<&str> = scope.by.iter().filter_map(|b| b.split('.').next()).collect();
-    let mut reached = Vec::new();
-    let mut free = Vec::new();
+    // Monter vers le parent d'une ligne bornée : noté à part, et l'on n'en
+    // repart pas.
+    let mut referenced: Vec<usize> = Vec::new();
+    for &(a, acol, b, bcol, both) in &links {
+        if points(b, bcol, a, acol) && bound.contains(&b) && !bound.contains(&a) && !referenced.contains(&a) {
+            referenced.push(a);
+        } else if both
+            && points(a, acol, b, bcol)
+            && bound.contains(&a)
+            && !bound.contains(&b)
+            && !referenced.contains(&b)
+        {
+            referenced.push(b);
+        }
+    }
+    let direct: Vec<String> = scope
+        .by
+        .iter()
+        .filter_map(|b| b.split('.').next().map(String::from))
+        .collect();
     for s in queries.iter().flat_map(|q| &q.steps) {
         let table = p.schema.tables[s.table].name.clone();
-        if !bound.contains(&s.slot) {
-            push_once(&mut free, table);
-        } else if !direct.contains(&table.as_str()) {
-            push_once(&mut reached, table);
+        if bound.contains(&s.slot) {
+            if !direct.contains(&table) {
+                push_once(&mut scope.children, table);
+            }
+        } else if referenced.contains(&s.slot) {
+            push_once(&mut scope.references, table);
+        } else {
+            push_once(&mut scope.free, table);
         }
     }
     let is_user = |e: &CExpr| *e == CExpr::SessionUser;
-    scope.kind = if !scope.by.is_empty() && free.is_empty() {
-        "user"
-    } else if !scope.by.is_empty() {
+    scope.kind = if scope.by.is_empty() {
+        if !v.user_conds.is_empty() || any_query(&v.query, &is_user) {
+            "conditional"
+        } else {
+            "none"
+        }
+    } else if !scope.free.is_empty() {
         "partial"
-    } else if !v.user_conds.is_empty() || any_query(&v.query, &is_user) {
-        "conditional"
+    } else if !scope.references.is_empty() {
+        "references"
     } else {
-        "none"
+        "user"
     };
-    scope.reached = reached;
-    scope.free = free;
     scope
 }
 
@@ -941,12 +978,15 @@ pub fn access_json(p: &Program) -> String {
             // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
             let reach = match &e.scope {
                 Some(s) => format!(
-                    ",\"scope\":{{\"kind\":{},\"by\":{},\"reached\":{},\"free\":{},\"chosen\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
+                    ",\"scope\":{{\"kind\":{},\"by\":{},\"children\":{},\"references\":{},\"free\":{},\"filters\":{},\"chosen\":{},\"unruled\":{},\"where\":{}}},\"routes\":{},\"api\":{}",
                     json_str(s.kind),
                     json_list(&s.by),
-                    json_list(&s.reached),
+                    json_list(&s.children),
+                    json_list(&s.references),
                     json_list(&s.free),
+                    json_list(&s.filters),
                     json_list(&s.chosen),
+                    json_list(&s.unruled),
                     json_list(&s.conds),
                     json_list(&e.routes),
                     e.api
@@ -1039,13 +1079,18 @@ fn review_first(entries: &[AccessEntry], nsettings: usize) -> String {
                 entries
                     .iter()
                     .filter(reachable)
-                    .filter(|e| e.policy.starts_with("authenticated") && scope(e, &["none", "conditional", "partial"]))
+                    .filter(|e| e.policy.starts_with("authenticated") && scope(e, &["none", "conditional"]))
                     .collect(),
             ),
         ),
         (
-            "views partly bounded by user",
-            names(entries.iter().filter(|e| !open(e) && scope(e, &["partial"])).collect()),
+            "views bounded by user only in part, or reading rows by reference",
+            names(
+                entries
+                    .iter()
+                    .filter(|e| scope(e, &["partial", "references"]))
+                    .collect(),
+            ),
         ),
         (
             "views bounded by a condition, not in every case",
@@ -1053,6 +1098,20 @@ fn review_first(entries: &[AccessEntry], nsettings: usize) -> String {
                 entries
                     .iter()
                     .filter(|e| !open(e) && scope(e, &["conditional"]))
+                    .collect(),
+            ),
+        ),
+        (
+            "views where a parameter the rule does not read picks the row",
+            names(
+                entries
+                    .iter()
+                    .filter(|e| {
+                        !open(e)
+                            && e.scope
+                                .as_ref()
+                                .is_some_and(|s| s.kind != "user" && !s.unruled.is_empty())
+                    })
                     .collect(),
             ),
         ),
@@ -1137,25 +1196,53 @@ pub fn access_text(p: &Program) -> String {
                     s.conds.join(" and ")
                 }
             };
+            // Une table libre du même nom qu'une table bornée : une autre
+            // lecture de la même table.
+            let free: Vec<String> = s
+                .free
+                .iter()
+                .map(|f| {
+                    if s.by.iter().any(|b| b.split('.').next() == Some(f.as_str())) {
+                        format!("{f} (another read of the table)")
+                    } else {
+                        f.clone()
+                    }
+                })
+                .collect();
+            let children = if s.children.is_empty() {
+                String::new()
+            } else {
+                format!(" (and their rows in: {})", s.children.join(", "))
+            };
+            let refs = if s.references.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "; by reference from those rows, not bounded: {}",
+                    s.references.join(", ")
+                )
+            };
             out.push_str(&match s.kind {
-                "user" if s.reached.is_empty() => format!("  scope:  {}\n", s.by.join(", ")),
-                "user" => format!(
-                    "  scope:  {} (reached by key: {})\n",
-                    s.by.join(", "),
-                    s.reached.join(", ")
-                ),
+                "user" | "references" => format!("  scope:  {}{children}{refs}\n", s.by.join(", ")),
                 "partial" => format!(
-                    "  scope:  PARTIAL: {}; NOT bounded by user: {}\n",
+                    "  scope:  PARTIAL: {}{children}{refs}; NOT bounded by user: {}\n",
                     s.by.join(", "),
-                    s.free.join(", ")
+                    free.join(", ")
                 ),
                 "conditional" => format!("  scope:  not scoped by user in every case: {}\n", conds()),
                 _ => "  scope:  not scoped by user (all rows the rule admits)\n".to_string(),
             });
-            // Quelle ligne l'appelant choisit : à rapprocher du paramètre
-            // que lit la règle.
+            // Quelle ligne l'appelant choisit, et si la règle lit ce paramètre.
             if !s.chosen.is_empty() && s.kind != "user" {
-                out.push_str(&format!("  chosen: {}\n", s.chosen.join(", ")));
+                let unruled = if s.unruled.is_empty() {
+                    String::new()
+                } else {
+                    format!(" (the rule does not read :{})", s.unruled.join(", :"))
+                };
+                out.push_str(&format!("  chosen: {}{unruled}\n", s.chosen.join(", ")));
+            }
+            if !s.filters.is_empty() {
+                out.push_str(&format!("  filters: an `exists` reads {}\n", s.filters.join(", ")));
             }
         }
         // Une vue chargée par beaucoup de pages : leur nombre suffit ici, la
