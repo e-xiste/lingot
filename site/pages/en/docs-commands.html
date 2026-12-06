@@ -17,6 +17,7 @@ description: The seven commands of the lingot binary, CSV data import and what t
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it whenever a file changes.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database.</td></tr>
+<tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -24,7 +25,7 @@ description: The seven commands of the lingot binary, CSV data import and what t
 
 <h2 id="dev">Developing</h2>
 <p><code>lingot dev</code> watches the application folder. If the source becomes invalid, the previous version keeps answering and the error is printed in the terminal. <code>GET /_lingot/dev/status</code> returns the reload state as JSON, for an agent waiting for its change to be served.</p>
-<p>When the deduced indexes change, <code>dev</code> rebuilds them. When a table changes while the database holds rows, Lingot refuses to start: v0 does not migrate data. Delete the data file, or import again.</p>
+<p>When a table changes while the database holds rows, <code>dev</code> migrates the database on its own and prints what it did. <code>serve</code> never migrates: it refuses to start and prints the plan. <code>lingot migrate app --dry-run</code> shows that plan and checks it against the rows without writing anything, <code>lingot migrate app</code> applies it in one transaction. An added table or column goes through on its own; a removal or a rename is declared in the source (<code>migrate drop column notes.body;</code>, <code>migrate rename table lists to notebooks;</code>). A type change is refused.</p>
 
 <h2 id="serve">Serving</h2>
 ```sh
@@ -57,6 +58,6 @@ timezone = "Europe/Paris"
 <h2 id="limits">Known limits</h2>
 <ul>
 <li>One write transaction at a time.</li>
-<li>No schema migration on a populated database.</li>
+<li>A migration stops the service: it runs with the server down, and does not change the type of a column.</li>
 </ul>
 <p>The <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> (in French) keeps the list of open defects, and <a href="{{github}}/issues">GitHub issues</a> are open for feedback.</p>

@@ -37,7 +37,7 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Shape of API responses: nested objects, page size, error codes.</li>
 <li><span class="tag tag-done">Done</span>Read budget per request.</li>
 <li><span class="tag tag-done">Done</span>Bookings application written in Lingot: 312 tests out of 312.</li>
-<li><span class="tag tag-now">In progress</span>Schema migrations without importing the data again.</li>
+<li><span class="tag tag-done">Done</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>External effects: outgoing HTTP calls, real email delivery, object storage, with a durable job queue and its retries.</li>
 <li><span class="tag tag-todo">To do</span>Missing types: decimal, JSON, per-row history with its author.</li>
 <li><span class="tag tag-todo">To do</span>An extension point for business code a declaration cannot describe: feed connectors, calculation engines.</li>
@@ -86,6 +86,9 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>7 December 2026</dt>
+<dd><p><strong>Schema migrations.</strong> The source stays the truth, with no migration files: Lingot compares the database to the source and applies what is safe on its own. A removal or a rename is declared (<code>migrate drop column notes.body;</code>). <code>lingot migrate</code> applies the plan in one transaction, <code>--dry-run</code> shows it, and <code>lingot serve</code> never migrates. No type change and no zero-downtime migration yet.</p></dd>
+<dd><p><strong>A higher target.</strong> Three large applications now set the roadmap: a listings portal, an assessment workbench with a rich interface, a social network. None can be written in Lingot yet.</p></dd>
 <dt>6 December 2026</dt>
 <dd><p><strong>Pages updated live.</strong> One attribute, <code>lingot-live</code>, on the zone to keep current: it shows new data without a reload, under the page's ordinary access rules. A third fresh agent rewrote the booking application: 311 tests out of 312, in 11 minutes and 3 calls to the checker.</p></dd>
 <dd><p><strong>Four additions drawn from the second trial.</strong> The agent had said what cost it time: a named expression (<code>function</code>), a check on the characters of a text (<code>only</code>), the current user loaded once by the shared layout (<code>layout ... load</code>), and <code>now()</code> to the second. Both acceptance suites still pass in full.</p></dd>

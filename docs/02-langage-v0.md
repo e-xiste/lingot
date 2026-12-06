@@ -1300,3 +1300,22 @@ Un élément qui porte l'attribut nu `lingot-live` est une zone tenue à jour sa
 Précisions après le rapport n° 19 : le signal ne part que si une action a écrit une ligne (pas pour une connexion, un jeton, une action refusée ou sans effet) ; 64 flux par adresse de client ; `lingot-live` avec une valeur, dans un `{{#if}}`, un `{{#each}}` ou une autre zone est refusé (E0512) ; si la relecture est redirigée, refusée, ou rend un autre nombre de zones, le script recharge la page ; une zone en cours de saisie attend la sortie du champ ; un onglet caché attend d'être affiché.
 
 Limites connues : le signal est global (toute écriture réveille toutes les pages en direct, quelle que soit la table) ; le flux public laisse observer le rythme des écritures du site, à la seconde ; le nombre de zones ne doit pas dépendre des données ; pas de mise à jour hors d'une zone (titre de la page, autre onglet d'un formulaire).
+
+## Migrations de schéma (7 décembre 2026)
+
+La source est la vérité : il n'y a pas de fichier de migration. Lingot enregistre dans la base le modèle de ses tables (`schema:model`) et le compare à la source.
+
+```lingot
+migrate drop table drafts;
+migrate drop column notes.body;
+migrate rename table lists to notebooks;
+migrate rename column notes.title to name;
+```
+
+- Passe sans déclaration : table nouvelle ; colonne nouvelle, remplie par son défaut (littéral, `now()`, `today()`) ou `null` ; valeur ajoutée en fin d'énumération ; `not null` ou `references` retiré ; index changés.
+- Exige une déclaration `migrate` : table ou colonne supprimée ou renommée. `drop` nomme ce que la source n'a plus, `rename` va d'un nom qu'elle n'a plus vers un nom qu'elle déclare ; une déclaration mal formée ou contradictoire est E0701. Une déclaration déjà appliquée est ignorée et peut rester.
+- Vérifié sur les lignes, refusé avec un exemple d'identifiant : `not null` ajouté, `references` ajouté, `unique` ajouté.
+- Refusé : changement de type ; valeur d'énumération retirée, renommée ou déplacée ; colonne nouvelle `not null` sans défaut utilisable sur une table remplie ; toute déclaration sur `auth_user`.
+- `lingot migrate <app> [--dry-run]` applique le plan en une transaction, ou le déroule sans rien garder. `lingot serve` ne migre jamais et refuse en affichant le plan ; `lingot dev` l'applique seul.
+
+Limites : la migration se fait serveur arrêté ; pas d'expression de remplissage ; une base écrite avant cette version doit être servie une fois avec son ancienne source pour que le modèle soit enregistré.

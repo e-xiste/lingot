@@ -332,3 +332,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 351 tests cargo ; troisième jet indépendant 311/312, 3 appels à `check`, 11 min 22 s ; mise à jour vue dans Chrome en 50 ms ; spec sous 19 500 octets, 20 ressources MCP.
 - **Écarts** : D10 levée pour le seul script du direct.
 - **Questions ouvertes** : signal par table ; charge avec beaucoup de flux ; attaque du direct par le testeur ; le même échec F10 dans deux jets (le cahier ou la recette `listes` ne dit pas assez de refuser une recherche trop longue sur une page).
+
+## Cible d'envergure et migrations de schéma (7 décembre 2026)
+
+- **Fait** : corrections du rapport n° 19 sur le direct ; inventaire des deux applications cibles et feuille de route réordonnée ; migrations de schéma (`lingot migrate`, déclarations `migrate`, E0701, recette `migrations`).
+- **Mesures** : 375 tests cargo ; Réservations 312/312, y compris sur une base migrée ; Todo 95/95 ; spec 19 499 octets, 21 ressources MCP ; nouveau script du direct vu dans Chrome (mise à jour en 20 ms, aucune relecture après une action refusée).
+- **Écarts** : un commit poussé avec un test en échec (budget d'une recette), corrigé au commit suivant.
+- **Questions ouvertes** : attaque des migrations par le testeur ; forme du point d'extension pour le code métier ; façon de fournir une interface riche.

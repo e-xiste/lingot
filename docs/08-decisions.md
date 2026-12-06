@@ -655,3 +655,15 @@ Un inventaire des capacités techniques des deux premières a été fait en lect
 Constats : (1) l'écart principal est autour du langage, pas dedans : effets externes, travaux en arrière-plan, migrations ; (2) ces applications sont pour moitié du code métier impératif, que Lingot interdit : il faudra un point d'extension ; (3) l'une est d'abord une interface riche, ce qui met en cause la règle « l'application n'écrit pas de script ».
 
 Ordre retenu : migrations de schéma ; effets externes avec file de travaux ; écritures concurrentes ; vues maintenues à l'écriture ; temps réel ciblé et formulaires sans rechargement ; types manquants (décimal, JSON, historique) ; point d'extension ; recherche ; OIDC, traductions, exports ; réplication. Le polissage du sujet Réservations s'arrête là. Deux décisions de fond restent à prendre avec le porteur du projet : la forme du point d'extension, et la façon de fournir une interface riche.
+
+### Migrations de schéma (7 décembre 2026)
+
+Premier chantier de l'ordre fixé ce jour. Choix : **pas de fichiers de migration**. Un agent qui modifie une table n'a pas à écrire en plus la suite d'opérations qui y mène ; Lingot la déduit en comparant le modèle enregistré dans la base à la source. Ce qui détruit ou renomme ne se devine pas (une colonne disparue et une colonne apparue sont-elles un renommage ?) : la source le déclare par `migrate`. `serve` ne migre jamais, pour qu'un déploiement ne change pas une base par surprise ; `dev` migre seul, pour qu'un agent en développement ne s'arrête pas.
+
+Écrit par un sous-agent dans une copie isolée, sur une conception que j'ai fixée ; j'ai relu le plan et son application (`crates/lingot-store/src/migrate.rs`), pas chaque ligne des tests. Ses choix, que je garde : `--dry-run` déroule tout puis abandonne la transaction (il voit donc les refus dus aux données) ; le modèle garde la table référencée par chaque colonne ; un changement d'index seul est une ligne du plan ; un schéma identique n'écrit plus rien au démarrage.
+
+Test modifié : `crates/lingot-mcp/tests/mcp.rs` attend 21 ressources au lieu de 20 (recette `migrations` ajoutée). La spécification a perdu « essayer par HTTP » dans son renvoi final pour tenir sous 19 500 octets.
+
+Vérifié : 375 tests ; sur la base de Réservations, deux colonnes ajoutées à `services`, `serve` refuse avec le plan, `migrate` applique, la suite passe 312/312 sur la base migrée. Mesure du sous-agent, non refaite : un million de lignes (table renommée, colonne ajoutée) en 1,9 s, 281 Mo.
+
+Ouverts : en mode `dev`, une requête servie pendant la migration peut lire une ligne déjà réécrite avec l'ancien programme ; les arbres d'une table supprimée restent, vides, dans le fichier ; le rechargement à chaud de `dev` et la libération des fichiers par un vrai téléversement n'ont pas de test de bout en bout ; pas de changement de type ; pas de migration sans coupure.

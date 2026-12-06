@@ -159,7 +159,7 @@ claude mcp add lingot -- \
 <ul class="limits">
 <li>No JavaScript written by the application: the only script is the one Lingot serves to pages updated live.</li>
 <li>No external effects: no email, no outgoing HTTP call.</li>
-<li>No migrations: changing a table of a populated database means importing the data again.</li>
+<li>No concurrent writes: a single write transaction at a time.</li>
 <li>No floating-point numbers in the language.</li>
 <li>No built-in TLS: put a proxy in front of the binary.</li>
 </ul>

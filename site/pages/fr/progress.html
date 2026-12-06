@@ -37,7 +37,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Forme des réponses de l'API : objets imbriqués, taille de page, codes d'erreur.</li>
 <li><span class="tag tag-done">Fait</span>Budget de lecture par requête.</li>
 <li><span class="tag tag-done">Fait</span>Application Réservations écrite en Lingot : 312 tests sur 312.</li>
-<li><span class="tag tag-now">En cours</span>Migrations de schéma sans réimporter les données.</li>
+<li><span class="tag tag-done">Fait</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Effets externes : appels HTTP sortants, envoi réel des e-mails, stockage d'objets, avec une file de travaux durable et ses reprises.</li>
 <li><span class="tag tag-todo">À faire</span>Types manquants : décimal, JSON, historique par ligne avec son auteur.</li>
 <li><span class="tag tag-todo">À faire</span>Un point d'extension pour le code métier qu'une déclaration ne décrit pas : connecteurs de flux, moteurs de calcul.</li>
@@ -86,6 +86,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
+<dt>7 décembre 2026</dt>
+<dd><p><strong>Migrations de schéma.</strong> La source reste la vérité, sans fichier de migration : Lingot compare la base à la source et applique seul ce qui est sûr. Une suppression ou un renommage se déclare (<code>migrate drop column notes.body;</code>). <code>lingot migrate</code> applique le plan en une transaction, <code>--dry-run</code> le montre, et <code>lingot serve</code> ne migre jamais. Pas encore de changement de type ni de migration sans coupure.</p></dd>
+<dd><p><strong>Une cible plus haute.</strong> Trois applications d'envergure fixent désormais la feuille de route : un portail d'annonces, un atelier d'évaluation à interface riche, un réseau social. Aucune ne peut encore s'écrire en Lingot.</p></dd>
 <dt>6 décembre 2026</dt>
 <dd><p><strong>Pages mises à jour en direct.</strong> Un attribut, <code>lingot-live</code>, sur la zone à tenir à jour : elle affiche les nouvelles données sans rechargement, sous les règles d'accès ordinaires de la page. Un troisième agent neuf a réécrit l'application de réservation : 311 tests sur 312, en 11 minutes et 3 appels au vérificateur.</p></dd>
 <dd><p><strong>Quatre ajouts tirés du second essai.</strong> L'agent avait dit ce qui lui avait coûté : une expression nommée (<code>function</code>), le contrôle des caractères d'un texte (<code>only</code>), l'utilisateur courant chargé une fois par le gabarit commun (<code>layout ... load</code>), et <code>now()</code> à la seconde. Les deux suites d'acceptation passent toujours en entier.</p></dd>

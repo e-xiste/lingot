@@ -18,6 +18,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/exploitation.md"),
     ),
     (
+        "migrations",
+        "Changer le schéma d'une base remplie : lingot migrate, déclarations migrate",
+        include_str!("../resources/recettes/migrations.md"),
+    ),
+    (
         "pagination",
         "Vue paginée, lien « page suivante », filtres conservés",
         include_str!("../resources/recettes/pagination.md"),

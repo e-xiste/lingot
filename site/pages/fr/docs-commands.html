@@ -17,6 +17,7 @@ description: Les sept commandes du binaire lingot, l'import de données CSV et c
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
+<tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Lance le serveur MCP pour un <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -24,7 +25,7 @@ description: Les sept commandes du binaire lingot, l'import de données CSV et c
 
 <h2 id="dev">Développer</h2>
 <p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend l'état du rechargement en JSON, pour un agent qui attend que sa modification soit servie.</p>
-<p>Quand les index déduits changent, <code>dev</code> les reconstruit. Quand une table change alors que la base contient des lignes, Lingot refuse de démarrer : le v0 ne migre pas les données. Supprimez le fichier de données, ou réimportez.</p>
+<p>Quand une table change alors que la base contient des lignes, <code>dev</code> migre la base seul et affiche ce qu'il a fait. <code>serve</code> ne migre jamais : il refuse de démarrer et affiche le plan. <code>lingot migrate app --dry-run</code> montre ce plan et le contrôle sur les lignes sans rien écrire, <code>lingot migrate app</code> l'applique en une transaction. Une table ou une colonne ajoutée passe seule ; une suppression ou un renommage se déclare dans la source (<code>migrate drop column notes.body;</code>, <code>migrate rename table lists to notebooks;</code>). Un changement de type est refusé.</p>
 
 <h2 id="serve">Servir</h2>
 ```sh
@@ -57,6 +58,6 @@ timezone = "Europe/Paris"
 <h2 id="limites">Limites connues</h2>
 <ul>
 <li>Une seule transaction d'écriture à la fois.</li>
-<li>Pas de migration de schéma sur une base remplie.</li>
+<li>Une migration arrête le service : elle se fait serveur éteint, et ne change pas le type d'une colonne.</li>
 </ul>
 <p>Le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> tient la liste des défauts ouverts, et les <a href="{{github}}/issues">tickets GitHub</a> sont ouverts aux retours.</p>

@@ -178,7 +178,7 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` ce que chaque règle laisse lire et écrire, `lingot_dev` sert et recharge l'application. Servir, importer des CSV, essayer par HTTP : `lingot://recettes/exploitation`.
+`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` ce que chaque règle laisse lire et écrire, `lingot_dev` sert et recharge. Servir, importer : `lingot://recettes/exploitation`, schéma : `lingot://recettes/migrations`.
 
 ## Précisions
 
