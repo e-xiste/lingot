@@ -498,6 +498,9 @@ impl Ex<'_> {
                 _ => self.expr(a, params),
             },
             CExpr::Unary(UnOp::Lpad(n, c), a) => format!("lpad({}, {n}, '{c}')", self.expr(a, params)),
+            CExpr::Unary(UnOp::FileName, a) => format!("file_name({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::FileSize, a) => format!("file_size({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::FileType, a) => format!("file_type({})", self.expr(a, params)),
             CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {

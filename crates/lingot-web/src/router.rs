@@ -11,6 +11,8 @@ pub enum Target {
     Api(usize),
     /// Fichier de `static/` : `GET /static/<nom>`.
     Static(usize),
+    /// Fichier téléversé : route d'un `download`.
+    Download(usize),
     Health,
     /// Mode `dev` : état du dernier rechargement.
     DevStatus,
@@ -73,6 +75,17 @@ impl Router {
                 })
                 .collect();
             r.add(&segs, Method::Get, false, Target::Page(i));
+        }
+        for (i, d) in p.downloads.iter().enumerate() {
+            let segs: Vec<Option<&str>> = d
+                .segs
+                .iter()
+                .map(|s| match s {
+                    Seg::Lit(l) => Some(l.as_str()),
+                    Seg::Param(_) => None,
+                })
+                .collect();
+            r.add(&segs, Method::Get, false, Target::Download(i));
         }
         for (i, a) in p.actions.iter().enumerate() {
             // Une action `operator` n'a pas de formulaire : pas de route.

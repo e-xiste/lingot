@@ -8,7 +8,7 @@
 //! Clé d'index : colonnes encodées de façon comparable octet par octet, pour
 //! que l'ordre de redb soit l'ordre voulu.
 
-use crate::value::{ColType, Value};
+use crate::value::{ColType, FileKind, FileValue, Value};
 
 fn fixed_size(ty: ColType) -> Option<usize> {
     match ty {
@@ -17,9 +17,12 @@ fn fixed_size(ty: ColType) -> Option<usize> {
         ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => Some(8),
         ColType::Date => Some(4),
         ColType::Bool | ColType::Enum(_) => Some(1),
-        ColType::Text => None,
+        ColType::Text | ColType::File => None,
     }
 }
+
+/// Octets fixes d'un fichier dans une ligne : référence, taille, type.
+const FILE_HEAD: usize = 17;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
@@ -37,6 +40,8 @@ pub struct RowLayout {
     bitmap_len: usize,
     fixed_end: usize,
     nvar: usize,
+    /// Colonnes de type `file`.
+    files: Vec<usize>,
 }
 
 impl RowLayout {
@@ -63,6 +68,7 @@ impl RowLayout {
             bitmap_len,
             fixed_end: off,
             nvar,
+            files: (0..types.len()).filter(|i| types[*i] == ColType::File).collect(),
         }
     }
 
@@ -76,6 +82,11 @@ impl RowLayout {
 
     pub fn col_type(&self, col: usize) -> ColType {
         self.types[col]
+    }
+
+    /// Colonnes de type `file` ; vide pour presque toutes les tables.
+    pub fn file_cols(&self) -> &[usize] {
+        &self.files
     }
 
     /// Encode une ligne. `vals[0]` (l'identifiant) est ignoré.
@@ -98,8 +109,17 @@ impl RowLayout {
                     _ => {}
                 },
                 Slot::Var(k) => {
-                    if let Value::Text(s) = v {
-                        out.extend_from_slice(s.as_bytes());
+                    match v {
+                        Value::Text(s) => out.extend_from_slice(s.as_bytes()),
+                        // Référence, taille, type reconnu, puis le nom : jamais
+                        // le contenu.
+                        Value::File(f) => {
+                            out.extend_from_slice(&f.blob.to_le_bytes());
+                            out.extend_from_slice(&f.size.to_le_bytes());
+                            out.push(f.kind.code());
+                            out.extend_from_slice(f.name.as_bytes());
+                        }
+                        _ => {}
                     }
                     let end = (out.len() - var_start) as u32;
                     let p = self.fixed_end + 4 * k;
@@ -113,8 +133,8 @@ impl RowLayout {
         col > 0 && row[(col - 1) / 8] & (1 << ((col - 1) % 8)) != 0
     }
 
-    /// Texte d'une colonne `text`, sans copie. `None` si nul.
-    pub fn text<'a>(&self, row: &'a [u8], col: usize) -> Option<&'a str> {
+    /// Octets d'une colonne de taille variable. `None` si nulle.
+    fn var<'a>(&self, row: &'a [u8], col: usize) -> Option<&'a [u8]> {
         if self.is_null(row, col) {
             return None;
         }
@@ -127,7 +147,35 @@ impl RowLayout {
             u32::from_le_bytes([row[p], row[p + 1], row[p + 2], row[p + 3]]) as usize
         };
         let start = if k == 0 { 0 } else { end_at(k - 1) };
-        std::str::from_utf8(&row[var_start + start..var_start + end_at(k)]).ok()
+        Some(&row[var_start + start..var_start + end_at(k)])
+    }
+
+    /// Texte d'une colonne `text`, sans copie. `None` si nul.
+    pub fn text<'a>(&self, row: &'a [u8], col: usize) -> Option<&'a str> {
+        if self.types[col] != ColType::Text {
+            return None;
+        }
+        std::str::from_utf8(self.var(row, col)?).ok()
+    }
+
+    /// Fichier d'une colonne `file` : la référence, sans le contenu.
+    fn file(&self, row: &[u8], col: usize) -> Option<FileValue> {
+        let b = self.var(row, col)?;
+        if b.len() < FILE_HEAD {
+            return None;
+        }
+        let u = |o: usize| {
+            let mut a = [0u8; 8];
+            a.copy_from_slice(&b[o..o + 8]);
+            u64::from_le_bytes(a)
+        };
+        Some(FileValue {
+            blob: u(0),
+            size: u(8),
+            kind: FileKind::from_code(b[16]),
+            name: std::str::from_utf8(&b[FILE_HEAD..]).ok()?.into(),
+            content: None,
+        })
     }
 
     /// Lit une colonne. `id` est la clé de la ligne.
@@ -155,9 +203,13 @@ impl RowLayout {
                     }
                     ColType::Bool => Value::Bool(row[off] != 0),
                     ColType::Enum(_) => Value::Enum(row[off]),
-                    ColType::Text => Value::Null,
+                    ColType::Text | ColType::File => Value::Null,
                 }
             }
+            Slot::Var(_) if self.types[col] == ColType::File => match self.file(row, col) {
+                Some(f) => Value::File(Box::new(f)),
+                None => Value::Null,
+            },
             Slot::Var(_) => match self.text(row, col) {
                 Some(s) => Value::Text(s.into()),
                 None => Value::Null,
@@ -208,7 +260,8 @@ pub fn encode_key_part(out: &mut Vec<u8>, spec: &KeyCol, v: &Value) {
             }
             out.extend_from_slice(&[0, 0]);
         }
-        Value::Null | Value::List(_) => {}
+        // Un fichier n'est jamais une clé : le compilateur le refuse.
+        Value::Null | Value::List(_) | Value::File(_) => {}
     }
     if spec.desc {
         for b in &mut out[start..] {
@@ -219,7 +272,7 @@ pub fn encode_key_part(out: &mut Vec<u8>, spec: &KeyCol, v: &Value) {
 
 /// Vrai si les colonnes d'une clé se relisent par [`decode_key`].
 pub fn key_decodable(cols: &[KeyCol]) -> bool {
-    cols.iter().all(|c| c.ty != ColType::Text)
+    cols.iter().all(|c| !matches!(c.ty, ColType::Text | ColType::File))
 }
 
 /// Relit les colonnes d'une clé d'index dans `vals` (indexé par colonne de la
@@ -240,7 +293,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => 8,
             ColType::Date => 4,
             ColType::Bool | ColType::Enum(_) => 1,
-            ColType::Text => return false,
+            ColType::Text | ColType::File => return false,
         };
         let Some(part) = key.get(at..at + width) else {
             return false;
@@ -259,7 +312,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             ColType::Date => Value::Date(((n as u32) ^ (1 << 31)) as i32),
             ColType::Bool => Value::Bool(n != 0),
             ColType::Enum(_) => Value::Enum(n as u8),
-            ColType::Text => return false,
+            ColType::Text | ColType::File => return false,
         };
     }
     true
@@ -315,6 +368,13 @@ mod tests {
             ColType::Date => Value::Date((rng.next() as i32) >> (rng.next() % 20)),
             ColType::Bool => Value::Bool(rng.next().is_multiple_of(2)),
             ColType::Enum(_) => Value::Enum((rng.next() % 4) as u8),
+            ColType::File => Value::File(Box::new(FileValue {
+                blob: rng.next(),
+                name: ["", "a.pdf", "é.png", "x\0y"][(rng.next() % 4) as usize].into(),
+                size: rng.next(),
+                kind: FileKind::from_code((rng.next() % 6) as u8),
+                content: None,
+            })),
             ColType::Text => {
                 let len = rng.next() % 5;
                 let alphabet = ["", "a", "b", "\0", "\u{1}", "é", "ab", "\0\0", "z", "\u{ff}"];
@@ -434,6 +494,42 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Une colonne `file` porte la référence, le nom, la taille et le type,
+    /// jamais le contenu ; elle ne se lit pas comme un texte.
+    #[test]
+    fn file_columns_round_trip_without_content() {
+        let mut rng = Rng(99);
+        let types = [ColType::Id, ColType::Text, ColType::File, ColType::Int, ColType::File];
+        let layout = RowLayout::new(&types);
+        assert_eq!(layout.file_cols(), &[2, 4]);
+        let mut buf = Vec::new();
+        for _ in 0..2_000 {
+            let mut vals: Vec<Value> = types.iter().map(|t| random_value(&mut rng, *t, true)).collect();
+            vals[0] = Value::Id(7);
+            layout.encode(&vals, &mut buf);
+            assert_eq!(layout.decode(&buf, 7), vals);
+            assert_eq!(layout.text(&buf, 2), None);
+        }
+        // Le contenu d'un fichier reçu n'entre pas dans la ligne.
+        let mut content = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        content.resize(1000, 7);
+        let received = FileValue::received("a.png", &content);
+        let vals = vec![
+            Value::Id(1),
+            Value::Null,
+            Value::File(Box::new(received.clone())),
+            Value::Null,
+            Value::Null,
+        ];
+        layout.encode(&vals, &mut buf);
+        assert!(buf.len() < 60, "{}", buf.len());
+        let Value::File(back) = layout.get(&buf, 1, 2) else {
+            panic!()
+        };
+        assert_eq!((back.kind, back.size, &*back.name), (FileKind::Png, 1000, "a.png"));
+        assert_eq!(back.content, None);
     }
 
     #[test]

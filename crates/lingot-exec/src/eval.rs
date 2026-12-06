@@ -158,7 +158,8 @@ fn group_bytes(v: &Value, out: &mut Vec<u8>) {
             out.extend_from_slice(&d.to_le_bytes());
         }
         Value::Enum(r) => out.extend_from_slice(&[6, *r]),
-        Value::List(_) => out.push(7),
+        // Ni une liste ni un fichier ne sont une clé de groupe.
+        Value::List(_) | Value::File(_) => out.push(7),
     }
 }
 
@@ -413,6 +414,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                     }
                 }
                 (UnOp::Lpad(width, pad), Value::Text(t)) => lpad(t, *width, *pad)?,
+                // Lus dans la référence : le contenu n'est jamais chargé.
+                (UnOp::FileName, Value::File(f)) => Value::Text(f.name),
+                (UnOp::FileSize, Value::File(f)) => Value::Int(f.size as i64),
+                (UnOp::FileType, Value::File(f)) => f.kind.name().map_or(Value::Null, Value::text),
                 (UnOp::ToText(ty), v) => {
                     let mut out = String::new();
                     self.write_text(&v, *ty, &mut out);

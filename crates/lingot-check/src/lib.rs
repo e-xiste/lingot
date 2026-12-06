@@ -122,8 +122,11 @@ pub struct Checked {
     pub errors: Vec<Diagnostic>,
 }
 
-const BUILTIN_TYPES: [&str; 7] = ["id", "int", "bool", "text", "date", "timestamp", "interval"];
-const BUILTIN_FUNCS: [&str; 15] = [
+const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
+const BUILTIN_FUNCS: [&str; 18] = [
+    "file_name",
+    "file_size",
+    "file_type",
     "now",
     "today",
     "date",
@@ -151,6 +154,7 @@ struct Decls<'a> {
     pages: Vec<&'a ast::PageDecl>,
     exposes: Vec<&'a ast::ExposeDecl>,
     schedules: Vec<&'a ast::ScheduleDecl>,
+    downloads: Vec<&'a ast::DownloadDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -315,6 +319,7 @@ pub fn check(src: &SourceSet) -> Checked {
         pages: Vec::new(),
         exposes: Vec::new(),
         schedules: Vec::new(),
+        downloads: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -327,6 +332,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Page(x) => d.pages.push(x),
             Decl::Expose(x) => d.exposes.push(x),
             Decl::Schedule(x) => d.schedules.push(x),
+            Decl::Download(x) => d.downloads.push(x),
         }
     }
 
@@ -342,6 +348,8 @@ pub fn check(src: &SourceSet) -> Checked {
         // `[operator]`.
         operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
         link: false,
+        file_ok: false,
+        file_view: false,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -373,9 +381,10 @@ pub fn check(src: &SourceSet) -> Checked {
         compile::index_only(&c.schema, &mut v.query);
     }
 
-    let (pages, apis) = pages::compile_pages(
+    let (pages, apis, downloads) = pages::compile_pages(
         &mut c,
         &d.pages,
+        &d.downloads,
         &d.exposes,
         &views,
         &actions,
@@ -417,6 +426,7 @@ pub fn check(src: &SourceSet) -> Checked {
             apis,
             statics,
             schedules,
+            downloads,
         }),
         _ => None,
     };
@@ -567,6 +577,15 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
             };
             let default = match &cd.default {
                 None => DefaultKind::None,
+                Some(e) if ty == ColType::File => {
+                    c.err(
+                        "E0219",
+                        e.span,
+                        format!("column `{}` is a `file` and cannot have a default", cd.name.name),
+                        "remove `default ...`: a file only comes from an action parameter; leave the column nullable when a row may have no file",
+                    );
+                    DefaultKind::None
+                }
                 Some(e) => column_default(c, e, ty, cd.not_null),
             };
             let references = match &cd.references {
@@ -636,6 +655,15 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                             col.span,
                             format!("column `{}` is listed twice in `unique`", col.name),
                             "list each column once",
+                        );
+                        ok = false;
+                    }
+                    Some(ci) if c.schema.tables[ti].cols[ci].ty == ColType::File => {
+                        c.err(
+                            "E0219",
+                            col.span,
+                            format!("column `{}` is a `file` and cannot be part of `unique`", col.name),
+                            "remove it from `unique (...)`: a file is neither compared nor indexed; make its row unique by another column (an owner, a name stored as `text`)",
                         );
                         ok = false;
                     }
@@ -870,6 +898,7 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
                 );
             }
         }
+        no_file_params(c, &p.params, "predicate");
         c.predicates.insert(p.name.name.clone(), p);
     }
     // Chaque prédicat est vérifié seul, même s'il n'est jamais appelé. Les
@@ -948,6 +977,26 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
             seen.insert(&id.name, kind);
         }
     }
+}
+
+/// Un `file` n'est le paramètre que d'une action : il arrive par un
+/// formulaire, jamais par une URL. Rend faux si un paramètre de `list` en est
+/// un.
+pub(crate) fn no_file_params(c: &mut Compiler, list: &[ast::Param], what: &str) -> bool {
+    let mut ok = true;
+    for p in list.iter().filter(|p| p.ty.name == "file") {
+        c.err(
+            "E0219",
+            p.ty.span,
+            format!("parameter `{}` of a {what} cannot be a `file`", p.name.name),
+            format!(
+                "only an action takes a `file` parameter, sent by `<input type=\"file\" name=\"{}\">` in a `lingot-action` form; pass the `id` of the row that holds the file instead",
+                p.name.name
+            ),
+        );
+        ok = false;
+    }
+    ok
 }
 
 pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -> Option<Vec<ParamDef>> {
@@ -1184,6 +1233,7 @@ pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`,
 fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
     let reserved: &[&str] = if v.page.is_some() { &["cursor"] } else { &[] };
     let prm = params(c, &v.params, reserved);
+    let no_files = no_file_params(c, &v.params, "view");
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
@@ -1200,9 +1250,15 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     }
     let prm = prm?;
     let mut scopes = Vec::new();
+    // Seule une vue `returns one` peut rendre un fichier, pour `download`.
+    c.file_view = v.returns_one && v.page.is_none() && v.select.limit.is_none();
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
+    c.file_view = false;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
+    if !no_files {
+        return None;
+    }
     let name = &v.name.name;
     let mut ok = true;
     let one_row = p.single_row || (p.query.grouped && p.query.group_by.is_empty());
@@ -1354,6 +1410,24 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     let pol = compile_policy(c, &mut unit, &a.name, "action", decl);
     let prm = prm?;
     let nparams = prm.len();
+    let nfiles = prm.iter().filter(|p| p.ty == ColType::File).count();
+    let mut files_ok = true;
+    if nfiles > ACTION_MAX_FILES
+        && let Some(extra) = a.params.iter().filter(|p| p.ty.name == "file").nth(ACTION_MAX_FILES)
+    {
+        c.err(
+            "E0219",
+            extra.name.span,
+            format!(
+                "action `{}` takes {nfiles} `file` parameters, the limit is {ACTION_MAX_FILES}",
+                a.name.name
+            ),
+            format!(
+                "keep at most {ACTION_MAX_FILES} `file` parameters per action; send the other files with another form"
+            ),
+        );
+        files_ok = false;
+    }
     // Un paramètre nommé `password` est un mot de passe, appelé ou non.
     if prm.iter().any(|p| p.name == "password") {
         unit.secrets.push("password".to_string());
@@ -1362,10 +1436,15 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     let leaks = secret_leaks(c, a, decl, &unit.secrets);
     let (policy, mut policy_text) = pol?;
     let (stmts, returns, mut codes) = stmts?;
-    if leaks {
+    if leaks || !files_ok {
         return None;
     }
     codes.insert(0, "invalid_param".to_string());
+    // Codes que le serveur rend avant la transaction, pour un fichier reçu.
+    if nfiles > 0 {
+        codes.push("file_too_large".to_string());
+        codes.push("file_empty".to_string());
+    }
     if unit.arith {
         codes.push("overflow".to_string());
     }
@@ -1780,6 +1859,15 @@ fn compile_schedules(
                 format!("write `policy {name}: operator;`"),
             );
             ok = false;
+        }
+        if action.file_params() > 0 {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!("scheduled action `{name}` takes a `file`: a schedule has no file to send"),
+                "schedule an action without a `file` parameter; a file only comes from a `lingot-action` form",
+            );
+            continue;
         }
         if let Some(p) = action.params.iter().find(|p| p.required) {
             c.err(

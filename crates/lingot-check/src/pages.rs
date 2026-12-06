@@ -86,12 +86,13 @@ enum Resolved {
 pub fn compile_pages(
     c: &mut Compiler,
     pages: &[&ast::PageDecl],
+    downloads: &[&ast::DownloadDecl],
     exposes: &[&ast::ExposeDecl],
     views: &[Option<View>],
     actions: &[Option<Action>],
     templates: &HashMap<String, (Template, u32)>,
     config: Option<&Config>,
-) -> (Vec<Page>, Vec<Api>) {
+) -> (Vec<Page>, Vec<Api>, Vec<Download>) {
     let mut out = Vec::new();
     let mut shapes: HashMap<String, String> = HashMap::new();
     for p in pages {
@@ -123,7 +124,7 @@ pub fn compile_pages(
         let Some(params) = crate::params(c, &p.params, &[]) else {
             continue;
         };
-        let mut ok = true;
+        let mut ok = crate::no_file_params(c, &p.params, "page");
         let mut segs = Vec::new();
         for s in raw {
             match s {
@@ -217,179 +218,22 @@ pub fn compile_pages(
                 load_failed = true;
                 continue;
             }
-            let mut args = vec![ArgSrc::Default; view.params.len()];
-            let mut given = vec![false; view.params.len()];
-            let mut cursor = None;
-            for (an, ae) in &l.args {
-                if an.name == "cursor" && view.paged() {
-                    match &ae.kind {
-                        ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
-                            Some(pi) if params[pi].ty == ColType::Text => cursor = Some(pi),
-                            _ => {
-                                c.err(
-                                    "E0212",
-                                    ae.span,
-                                    "`cursor` must come from a page parameter of type `text`",
-                                    "declare `cursor text = null` on the page and pass `cursor => :cursor`",
-                                );
-                                ok = false;
-                            }
-                        },
-                        _ => {
-                            c.err(
-                                "E0212",
-                                ae.span,
-                                "`cursor` must be a page parameter",
-                                "declare `cursor text = null` on the page and pass `cursor => :cursor`",
-                            );
-                            ok = false;
-                        }
-                    }
-                    continue;
-                }
-                let Some(pi) = view.params.iter().position(|x| x.name == an.name) else {
-                    let list = view
-                        .params
-                        .iter()
-                        .map(|x| x.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    c.err(
-                        "E0212",
-                        an.span,
-                        format!("view `{}` has no parameter `{}`", view.name, an.name),
-                        format!(
-                            "parameters of `{}`: {}{}",
-                            view.name,
-                            if list.is_empty() { "none" } else { &list },
-                            if view.paged() { ", cursor" } else { "" }
-                        ),
-                    );
-                    ok = false;
-                    continue;
-                };
-                if given[pi] {
-                    c.err(
-                        "E0207",
-                        an.span,
-                        format!("argument `{}` is given twice", an.name),
-                        "pass each argument once",
-                    );
-                    ok = false;
-                    continue;
-                }
-                given[pi] = true;
-                let vp = &view.params[pi];
-                match &ae.kind {
-                    ExprKind::Param(pn) => {
-                        match params.iter().position(|x| x.name == *pn) {
-                            Some(ppi) => {
-                                let pp = &params[ppi];
-                                if pp.ty != vp.ty {
-                                    let (w, g) = (type_name(&c.schema, vp.ty), type_name(&c.schema, pp.ty));
-                                    c.err(
-                                        "E0205",
-                                        ae.span,
-                                        format!(
-                                            "argument `{}` expects `{w}`, but page parameter `{pn}` is `{g}`",
-                                            an.name
-                                        ),
-                                        format!("declare the page parameter as `{pn} {w}`"),
-                                    );
-                                    ok = false;
-                                } else if pp.nullable && !vp.nullable {
-                                    c.err(
-                                    "E0205",
-                                    ae.span,
-                                    format!("page parameter `{pn}` may be null, but `{}` of view `{}` is required", an.name, view.name),
-                                    format!("remove the default of `{pn}` on the page, or give `{}` a default in the view", an.name),
-                                );
-                                    ok = false;
-                                } else {
-                                    args[pi] = ArgSrc::Param(ppi);
-                                }
-                            }
-                            None => {
-                                let list = params
-                                    .iter()
-                                    .map(|x| format!("`:{}`", x.name))
-                                    .collect::<Vec<_>>()
-                                    .join(", ");
-                                c.err(
-                                    "E0203",
-                                    ae.span,
-                                    format!("unknown page parameter `:{pn}`"),
-                                    format!("declare `{pn} <type>` on the page; known: {list}"),
-                                );
-                                ok = false;
-                            }
-                        }
-                    }
-                    ExprKind::SessionUserId => {
-                        if vp.ty != ColType::Id {
-                            c.err(
-                                "E0205",
-                                ae.span,
-                                "`session.user_id` is an `id`",
-                                "pass it to an `id` parameter",
-                            );
-                            ok = false;
-                        } else {
-                            args[pi] = ArgSrc::SessionUser;
-                        }
-                    }
-                    ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => {
-                        match c.literal(ae, Some(vp.ty)) {
-                            Some(t) if t.ty == Some(vp.ty) => {
-                                if let CExpr::Const(v) = t.e {
-                                    if v.is_null() && !vp.nullable {
-                                        c.err(
-                                            "E0205",
-                                            ae.span,
-                                            format!("`null` for parameter `{}`, which cannot be null", an.name),
-                                            "pass a value or omit the argument",
-                                        );
-                                        ok = false;
-                                    } else {
-                                        args[pi] = ArgSrc::Const(v);
-                                    }
-                                }
-                            }
-                            Some(_) => {
-                                let w = type_name(&c.schema, vp.ty);
-                                c.err(
-                                    "E0205",
-                                    ae.span,
-                                    format!("argument `{}` expects `{w}`", an.name),
-                                    format!("pass a `{w}` value"),
-                                );
-                                ok = false;
-                            }
-                            None => ok = false,
-                        }
-                    }
-                    _ => {
-                        c.err(
-                            "E0212",
-                            ae.span,
-                            "a load argument is a page parameter, a literal or `session.user_id`",
-                            "write `param => :page_param`",
-                        );
-                        ok = false;
-                    }
-                }
+            if view.is_file() {
+                c.err(
+                    "E0219",
+                    l.view.span,
+                    format!("page \"{}\" loads view `{}`, which returns a `file`", p.path, view.name),
+                    format!(
+                        "a file is served by `download \"/files/{{id}}\" (id id) from {}(id => :id);` and linked from the page with `<a href=\"/files/{{{{x.id}}}}\">`; to show its name or size, load a view that selects `file_name(x.doc)` and `file_size(x.doc)`",
+                        view.name
+                    ),
+                );
+                ok = false;
+                load_failed = true;
+                continue;
             }
-            for (pi, vp) in view.params.iter().enumerate() {
-                if vp.required && !given[pi] {
-                    c.err(
-                        "E0212",
-                        l.view.span,
-                        format!("load of `{}` misses required argument `{}`", view.name, vp.name),
-                        format!("add `{} => :{}`", vp.name, vp.name),
-                    );
-                    ok = false;
-                }
-            }
+            let (args, cursor, args_ok) = view_args(c, view, &l.args, &params, l.view.span, "page");
+            ok &= args_ok;
             load_tys.push((
                 l.name.name.clone(),
                 if view.returns_one {
@@ -469,6 +313,124 @@ pub fn compile_pages(
                 cfg.login_page
             ),
         );
+    }
+
+    // Téléchargements : des routes `GET`, dans l'espace des pages.
+    let mut dls = Vec::new();
+    for d in downloads {
+        let Some(raw) = parse_path(c, &d.path, d.span, "E0605") else {
+            continue;
+        };
+        if let Some(RawSeg::Lit(first)) = raw.first()
+            && matches!(first.as_str(), "api" | "_action" | "_lingot" | "static")
+        {
+            c.err(
+                "E0605",
+                d.span,
+                format!("download path \"{}\" uses the reserved prefix `/{first}`", d.path),
+                "choose another path, for example \"/files/{id}\": `/api/` is for `expose`, `/static/` serves the files of `static/`, `/_action/` and `/_lingot/` belong to Lingot",
+            );
+            continue;
+        }
+        let sh = shape(&raw);
+        if let Some(prev) = shapes.get(&sh) {
+            c.err(
+                "E0602",
+                d.span,
+                format!("download \"{}\" conflicts with \"{prev}\"", d.path),
+                "give each page and each download a distinct path",
+            );
+            continue;
+        }
+        shapes.insert(sh, d.path.clone());
+        let Some(params) = crate::params(c, &d.params, &[]) else {
+            continue;
+        };
+        let mut ok = crate::no_file_params(c, &d.params, "download");
+        let mut segs = Vec::new();
+        for s in raw {
+            match s {
+                RawSeg::Lit(l) => segs.push(Seg::Lit(l)),
+                RawSeg::Param(name) => match params.iter().position(|x| x.name == name) {
+                    Some(i) if segs.contains(&Seg::Param(i)) || !params[i].required => {
+                        c.err(
+                            "E0605",
+                            d.span,
+                            format!("path parameter `{{{name}}}` appears twice or has a default"),
+                            format!("use `{{{name}}}` once in the path and declare `{name} <type>` without a default"),
+                        );
+                        ok = false;
+                    }
+                    Some(i) => segs.push(Seg::Param(i)),
+                    None => {
+                        c.err(
+                            "E0605",
+                            d.span,
+                            format!("path parameter `{{{name}}}` is not declared"),
+                            format!("add `{name} <type>` to the download's parameter list"),
+                        );
+                        ok = false;
+                    }
+                },
+            }
+        }
+        let Some(vi) = views
+            .iter()
+            .position(|v| v.as_ref().is_some_and(|v| v.name == d.view.name))
+        else {
+            if !views.iter().any(|v| v.is_none()) {
+                let mut names: Vec<&str> = views
+                    .iter()
+                    .flatten()
+                    .filter(|v| v.is_file())
+                    .map(|v| v.name.as_str())
+                    .collect();
+                names.sort();
+                c.err(
+                    "E0211",
+                    d.view.span,
+                    format!("unknown view `{}`", d.view.name),
+                    if names.is_empty() {
+                        "declare a view that returns the file: `view v(id id) returns one as select x.doc from t x where x.id = :id;`".to_string()
+                    } else {
+                        format!("views that return a file: {}", names.join(", "))
+                    },
+                );
+            }
+            continue;
+        };
+        let Some(view) = views[vi].as_ref() else { continue };
+        if !view.is_file() {
+            c.err(
+                "E0605",
+                d.view.span,
+                format!("download \"{}\" reads view `{}`, which does not return a `file`", d.path, view.name),
+                format!(
+                    "a download reads a `returns one` view that selects one `file` column alone: `view {}(id id) returns one as select x.doc from t x where x.id = :id;`",
+                    view.name
+                ),
+            );
+            continue;
+        }
+        if view.policy == Policy::Operator {
+            c.err(
+                "E0306",
+                d.view.span,
+                format!("download \"{}\" reads view `{}`, whose policy is `operator`", d.path, view.name),
+                "a download is reached by a browser, with the session of a user: give the view a policy that tests `session.user_id`",
+            );
+            continue;
+        }
+        let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+        if ok && args_ok {
+            dls.push(Download {
+                path: d.path.clone(),
+                segs,
+                params,
+                view: vi,
+                args,
+            });
+        }
     }
 
     // Exposition JSON.
@@ -647,6 +609,28 @@ pub fn compile_pages(
             );
             continue;
         }
+        // Un fichier ne passe pas par l'API JSON, ni dans un sens ni dans l'autre.
+        if e.is_view && views[target].as_ref().is_some_and(|v| v.is_file()) {
+            c.err(
+                "E0603",
+                e.name.span,
+                format!("view `{}` returns a `file` and cannot be exposed", e.name.name),
+                format!(
+                    "serve it with `download \"/files/{{id}}\" (id id) from {}(id => :id);`; the JSON API carries no file, expose a view that selects `file_name(x.doc)` and `file_size(x.doc)`",
+                    e.name.name
+                ),
+            );
+            continue;
+        }
+        if !e.is_view && actions[target].as_ref().is_some_and(|a| a.file_params() > 0) {
+            c.err(
+                "E0603",
+                e.name.span,
+                format!("action `{}` takes a `file` and cannot be exposed", e.name.name),
+                "call it from a form: `<form lingot-action=\"...\">` with `<input type=\"file\" name=\"...\">`; the JSON API carries no file",
+            );
+            continue;
+        }
         if e.is_view && e.status.is_some() {
             c.err(
                 "E0603",
@@ -726,7 +710,201 @@ pub fn compile_pages(
             });
         }
     }
-    (out, apis)
+    (out, apis, dls)
+}
+
+/// Arguments nommés d'une vue, donnés par une page (`load`) ou par un
+/// `download`. `owner` : `page` ou `download`, pour les messages. Rend un
+/// argument par paramètre de la vue, la source du curseur, et faux si une
+/// erreur a été signalée.
+fn view_args(
+    c: &mut Compiler,
+    view: &View,
+    call: &[(ast::Ident, ast::Expr)],
+    params: &[ParamDef],
+    view_span: Span,
+    owner: &str,
+) -> (Vec<ArgSrc>, Option<usize>, bool) {
+    let what = if owner == "page" { "load" } else { "download" };
+    let mut ok = true;
+    let mut args = vec![ArgSrc::Default; view.params.len()];
+    let mut given = vec![false; view.params.len()];
+    let mut cursor = None;
+    for (an, ae) in call {
+        if an.name == "cursor" && view.paged() {
+            match &ae.kind {
+                ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
+                    Some(pi) if params[pi].ty == ColType::Text => cursor = Some(pi),
+                    _ => {
+                        c.err(
+                            "E0212",
+                            ae.span,
+                            format!("`cursor` must come from a {owner} parameter of type `text`"),
+                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`"),
+                        );
+                        ok = false;
+                    }
+                },
+                _ => {
+                    c.err(
+                        "E0212",
+                        ae.span,
+                        format!("`cursor` must be a {owner} parameter"),
+                        format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`"),
+                    );
+                    ok = false;
+                }
+            }
+            continue;
+        }
+        let Some(pi) = view.params.iter().position(|x| x.name == an.name) else {
+            let list = view
+                .params
+                .iter()
+                .map(|x| x.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            c.err(
+                "E0212",
+                an.span,
+                format!("view `{}` has no parameter `{}`", view.name, an.name),
+                format!(
+                    "parameters of `{}`: {}{}",
+                    view.name,
+                    if list.is_empty() { "none" } else { &list },
+                    if view.paged() { ", cursor" } else { "" }
+                ),
+            );
+            ok = false;
+            continue;
+        };
+        if given[pi] {
+            c.err(
+                "E0207",
+                an.span,
+                format!("argument `{}` is given twice", an.name),
+                "pass each argument once",
+            );
+            ok = false;
+            continue;
+        }
+        given[pi] = true;
+        let vp = &view.params[pi];
+        match &ae.kind {
+            ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
+                Some(ppi) => {
+                    let pp = &params[ppi];
+                    if pp.ty != vp.ty {
+                        let (w, g) = (type_name(&c.schema, vp.ty), type_name(&c.schema, pp.ty));
+                        c.err(
+                            "E0205",
+                            ae.span,
+                            format!(
+                                "argument `{}` expects `{w}`, but {owner} parameter `{pn}` is `{g}`",
+                                an.name
+                            ),
+                            format!("declare the {owner} parameter as `{pn} {w}`"),
+                        );
+                        ok = false;
+                    } else if pp.nullable && !vp.nullable {
+                        c.err(
+                            "E0205",
+                            ae.span,
+                            format!(
+                                "{owner} parameter `{pn}` may be null, but `{}` of view `{}` is required",
+                                an.name, view.name
+                            ),
+                            format!(
+                                "remove the default of `{pn}` on the {owner}, or give `{}` a default in the view",
+                                an.name
+                            ),
+                        );
+                        ok = false;
+                    } else {
+                        args[pi] = ArgSrc::Param(ppi);
+                    }
+                }
+                None => {
+                    let list = params
+                        .iter()
+                        .map(|x| format!("`:{}`", x.name))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    c.err(
+                        "E0203",
+                        ae.span,
+                        format!("unknown {owner} parameter `:{pn}`"),
+                        format!("declare `{pn} <type>` on the {owner}; known: {list}"),
+                    );
+                    ok = false;
+                }
+            },
+            ExprKind::SessionUserId => {
+                if vp.ty != ColType::Id {
+                    c.err(
+                        "E0205",
+                        ae.span,
+                        "`session.user_id` is an `id`",
+                        "pass it to an `id` parameter",
+                    );
+                    ok = false;
+                } else {
+                    args[pi] = ArgSrc::SessionUser;
+                }
+            }
+            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => {
+                match c.literal(ae, Some(vp.ty)) {
+                    Some(t) if t.ty == Some(vp.ty) => {
+                        if let CExpr::Const(v) = t.e {
+                            if v.is_null() && !vp.nullable {
+                                c.err(
+                                    "E0205",
+                                    ae.span,
+                                    format!("`null` for parameter `{}`, which cannot be null", an.name),
+                                    "pass a value or omit the argument",
+                                );
+                                ok = false;
+                            } else {
+                                args[pi] = ArgSrc::Const(v);
+                            }
+                        }
+                    }
+                    Some(_) => {
+                        let w = type_name(&c.schema, vp.ty);
+                        c.err(
+                            "E0205",
+                            ae.span,
+                            format!("argument `{}` expects `{w}`", an.name),
+                            format!("pass a `{w}` value"),
+                        );
+                        ok = false;
+                    }
+                    None => ok = false,
+                }
+            }
+            _ => {
+                c.err(
+                    "E0212",
+                    ae.span,
+                    format!("a {what} argument is a {owner} parameter, a literal or `session.user_id`"),
+                    format!("write `param => :{owner}_param`"),
+                );
+                ok = false;
+            }
+        }
+    }
+    for (pi, vp) in view.params.iter().enumerate() {
+        if vp.required && !given[pi] {
+            c.err(
+                "E0212",
+                view_span,
+                format!("{what} of `{}` misses required argument `{}`", view.name, vp.name),
+                format!("add `{} => :{}`", vp.name, vp.name),
+            );
+            ok = false;
+        }
+    }
+    (args, cursor, ok)
 }
 
 fn find_template<'t>(
@@ -1209,7 +1387,30 @@ fn compile_nodes(
                     continue;
                 }
                 for f in &info.fields {
-                    if !action.params.iter().any(|p| p.name == f.name) {
+                    if let Some(p) = action.params.iter().find(|p| p.name == f.name) {
+                        // Un paramètre `file` a un champ fichier, et lui seul.
+                        let is_file = p.ty == ColType::File;
+                        let twice = is_file && info.fields.iter().filter(|x| x.name == f.name).count() > 1;
+                        if is_file != f.file || twice {
+                            c.err(
+                                "E0507",
+                                f.span,
+                                if twice {
+                                    format!("parameter `{}` of action `{}` has several fields: a `file` parameter receives one file", p.name, action.name)
+                                } else if is_file {
+                                    format!("parameter `{}` of action `{}` is a `file`, but its field is not a file input", p.name, action.name)
+                                } else {
+                                    format!("field `{}` is a file input, but parameter `{}` of action `{}` is not a `file`", f.name, p.name, action.name)
+                                },
+                                if is_file {
+                                    format!("write exactly one `<input type=\"file\" name=\"{}\">` in the form, with a literal `type`", p.name)
+                                } else {
+                                    format!("declare the parameter as `{} file`, or change the field's `type`", p.name)
+                                },
+                            );
+                            ok = false;
+                        }
+                    } else {
                         let list = action
                             .params
                             .iter()
@@ -1239,7 +1440,11 @@ fn compile_nodes(
                                 "form for action `{}` has no field for required parameter `{}`",
                                 action.name, p.name
                             ),
-                            format!("add `<input name=\"{}\">` (or a hidden input) inside the form", p.name),
+                            if p.ty == ColType::File {
+                                format!("add `<input type=\"file\" name=\"{}\">` inside the form", p.name)
+                            } else {
+                                format!("add `<input name=\"{}\">` (or a hidden input) inside the form", p.name)
+                            },
                         );
                         ok = false;
                     }
@@ -1254,6 +1459,14 @@ fn compile_nodes(
                     }
                     None => Some(None),
                 };
+                // Une action qui reçoit un fichier se poste en
+                // `multipart/form-data` : l'attribut est écrit ici, une fois.
+                let a = a.map(|mut attrs| {
+                    if action.file_params() > 0 {
+                        attrs.insert(0, Op::Text(" enctype=\"multipart/form-data\"".into()));
+                    }
+                    attrs
+                });
                 match (a, t) {
                     (Some(attrs), Some(then)) => out.push(Op::Form {
                         action: ai,

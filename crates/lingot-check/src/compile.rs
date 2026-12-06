@@ -113,6 +113,15 @@ pub struct Compiler<'a> {
     /// Valeur `redirect` d'une action en cours de compilation : `||` y
     /// accepte un `id`, pour écrire le chemin de la ligne créée.
     pub link: bool,
+    /// La prochaine expression compilée peut être un `file` nu : l'argument
+    /// de `file_name`, `file_size`, `file_type`, la valeur d'une colonne
+    /// `file` dans un `insert` ou un `update`, la colonne d'une vue de
+    /// téléchargement. Consommé à l'entrée de `expr` : jamais hérité par une
+    /// sous-expression.
+    pub file_ok: bool,
+    /// La vue en cours de compilation est `returns one` : seule, une colonne
+    /// `file` peut y être projetée. Consommé par la requête de la vue.
+    pub file_view: bool,
 }
 
 struct Conj {
@@ -148,8 +157,12 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
         ColType::Timestamp => "timestamp".into(),
         ColType::Enum(e) => schema.enums[e as usize].0.clone(),
         ColType::Interval => "interval".into(),
+        ColType::File => "file".into(),
     }
 }
+
+/// Ce qu'on fait d'un fichier, et rien d'autre.
+pub const FILE_FIX: &str = "a `file` is read only by `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
 
 /// Correction proposée quand une durée arrive là où une valeur se stocke, se
 /// rend ou se compare à un nombre.
@@ -335,6 +348,7 @@ impl<'a> Compiler<'a> {
             "text" => ColType::Text,
             "date" => ColType::Date,
             "timestamp" => ColType::Timestamp,
+            "file" => ColType::File,
             other => {
                 if let Some(i) = self.schema.enums.iter().position(|e| e.0 == other) {
                     ColType::Enum(i as u16)
@@ -353,7 +367,10 @@ impl<'a> Compiler<'a> {
                         "interval" => {
                             "an `interval` exists only inside an expression, never as a column or a parameter: store or pass an `int` (a number of minutes, say) and write `:n * interval '1 minute'`"
                         }
-                        _ => "types are `id`, `int`, `bool`, `text`, `date`, `timestamp` or a declared `enum`",
+                        "blob" | "bytea" | "binary" | "bytes" | "image" | "attachment" => {
+                            "use `file`: an uploaded file, with its name, size and content"
+                        }
+                        _ => "types are `id`, `int`, `bool`, `text`, `date`, `timestamp`, `file` or a declared `enum`",
                     };
                     self.err("E0208", id.span, format!("unknown type `{other}`"), hint);
                     return None;
@@ -465,6 +482,31 @@ impl<'a> Compiler<'a> {
     /// Compile une expression scalaire.
     #[allow(clippy::too_many_arguments)]
     pub fn expr(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        hint: Option<ColType>,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        let file_ok = std::mem::take(&mut self.file_ok);
+        let t = self.expr_inner(unit, scopes, penv, e, hint, aggs)?;
+        // Un fichier ne se lit nu que là où l'appelant l'a prévu.
+        if t.ty == Some(ColType::File) && !file_ok && matches!(e.kind, ExprKind::Param(_) | ExprKind::Column { .. }) {
+            self.err(
+                "E0219",
+                e.span,
+                "a `file` cannot be read, compared, computed or returned here",
+                FILE_FIX,
+            );
+            return None;
+        }
+        Some(t)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn expr_inner(
         &mut self,
         unit: &mut Unit,
         scopes: &mut Vec<Scope>,
@@ -885,6 +927,7 @@ impl<'a> Compiler<'a> {
                 "an `id` names a row and is not shown as text here: build links in the template (`href=\"/items/{{x.id}}\"`), in the `redirect` value of an action (`return '/items/' || :id as redirect;`), or put a `text` or `int` reference in a column".to_string()
             }
             ColType::Interval => format!("write whole seconds instead: `extract(epoch from <interval>)`; {INTERVAL_FIX}"),
+            ColType::File => FILE_FIX.to_string(),
         };
         let g = self.tname(ty);
         self.err(
@@ -1257,6 +1300,31 @@ impl<'a> Compiler<'a> {
                     nullable: t.nullable,
                 })
             }
+            "file_name" | "file_size" | "file_type" => {
+                if !arity(self, 1, &format!("{name}(file)")) {
+                    return None;
+                }
+                self.file_ok = true;
+                let t = self.expr(unit, scopes, penv, &args[0], Some(ColType::File), aggs);
+                self.file_ok = false;
+                let t = t?;
+                if t.ty != Some(ColType::File) || matches!(t.e, CExpr::Const(Value::Null)) {
+                    let g = t.ty.filter(|_| !matches!(t.e, CExpr::Const(_)));
+                    self.mismatch(args[0].span, &format!("argument of `{name}`"), ColType::File, g);
+                    return None;
+                }
+                let (op, ty, nullable) = match name {
+                    "file_name" => (UnOp::FileName, ColType::Text, t.nullable),
+                    "file_size" => (UnOp::FileSize, ColType::Int, t.nullable),
+                    // Un contenu non reconnu n'a pas de type.
+                    _ => (UnOp::FileType, ColType::Text, true),
+                };
+                Some(Typed {
+                    e: CExpr::Unary(op, Box::new(t.e)),
+                    ty: Some(ty),
+                    nullable,
+                })
+            }
             "lower" | "length" | "upper" | "trim" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
@@ -1388,7 +1456,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -1588,6 +1656,8 @@ impl<'a> Compiler<'a> {
         own: &[usize],
     ) -> Option<Planned> {
         let mut none: Option<&mut Vec<AggSpec>> = None;
+        // Vue de téléchargement : `returns one`, une colonne `file` seule.
+        let file_view = std::mem::take(&mut self.file_view) && mode == SelMode::View && sel.items.len() == 1;
         let mut conjs: Vec<Conj> = Vec::new();
         let mut ok = true;
         let mut add_conjs = |this: &mut Self,
@@ -1958,7 +2028,10 @@ impl<'a> Compiler<'a> {
                         None
                     };
                     let mut slot = Some(&mut aggs);
-                    let Some(t) = self.expr(unit, scopes, penv, &item.expr, hint, &mut slot) else {
+                    self.file_ok = file_view && matches!(item.expr.kind, ExprKind::Column { .. });
+                    let t = self.expr(unit, scopes, penv, &item.expr, hint, &mut slot);
+                    self.file_ok = false;
+                    let Some(t) = t else {
                         ok = false;
                         continue;
                     };
@@ -2574,6 +2647,13 @@ impl<'a> Compiler<'a> {
         None
     }
 
+    /// La valeur d'une colonne `file` : un paramètre déclaré de l'action,
+    /// passé tel quel. Jamais la colonne d'une autre ligne : un contenu
+    /// n'appartient qu'à une ligne.
+    fn file_source(unit: &Unit, nparams: usize, e: &Expr) -> bool {
+        matches!(&e.kind, ExprKind::Param(p) if unit.params[..nparams.min(unit.params.len())].iter().any(|x| x.name == *p))
+    }
+
     /// Ajoute des codes d'erreur à ceux de l'action.
     fn add_codes(codes: &mut Vec<String>, new: &[&str]) {
         for c in new {
@@ -2927,7 +3007,10 @@ impl<'a> Compiler<'a> {
                             for (&c, v) in targets.iter().zip(vals) {
                                 let hint = self.schema.tables[ti].cols[c].ty;
                                 let mut scopes = Vec::new();
-                                match self.expr(unit, &mut scopes, &PEnv::Unit, v, Some(hint), &mut none) {
+                                self.file_ok = hint == ColType::File && Self::file_source(unit, nparams, v);
+                                let t = self.expr(unit, &mut scopes, &PEnv::Unit, v, Some(hint), &mut none);
+                                self.file_ok = false;
+                                match t {
                                     Some(t) if self.assignable(ti, c, &t, v.span) => {
                                         values[c] = Some(InsertValue::Expr(t.e))
                                     }
@@ -3003,6 +3086,15 @@ impl<'a> Compiler<'a> {
                             stmt_ok = false;
                         }
                         match self.schema.tables[ti].col(&ret.name) {
+                            Some(rc) if self.schema.tables[ti].cols[rc].ty == ColType::File => {
+                                self.err(
+                                    "E0219",
+                                    ret.span,
+                                    format!("`returning {}` would read a `file` into a variable", ret.name),
+                                    format!("return `id` instead: `let x = insert ... returning id;`; {FILE_FIX}"),
+                                );
+                                stmt_ok = false;
+                            }
                             Some(rc) => {
                                 if unit.params.iter().any(|p| p.name == name.name) {
                                     self.err(
@@ -3113,7 +3205,10 @@ impl<'a> Compiler<'a> {
                             }],
                             bare: true,
                         }];
-                        match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none) {
+                        self.file_ok = hint == ColType::File && Self::file_source(unit, nparams, e);
+                        let t = self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none);
+                        self.file_ok = false;
+                        match t {
                             Some(t) if self.assignable(ti, c, &t, e.span) => csets.push((c, t.e)),
                             _ => ok = false,
                         }

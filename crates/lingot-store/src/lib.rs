@@ -13,4 +13,4 @@ pub use codec::{KeyCol, RowLayout, encode_key_part, prefix_end};
 pub use db::{ReadTx, Reader, Store, StoreError, WriteTx};
 pub use rows::{WriteError, delete_row, insert_row, update_row};
 pub use schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, Schema, TableDef};
-pub use value::{ColType, Value};
+pub use value::{ColType, FileKind, FileValue, Value};

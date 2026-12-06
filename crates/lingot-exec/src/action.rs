@@ -392,7 +392,11 @@ fn journal(
             line.push_str("\\N");
         } else {
             let mut t = String::new();
-            write_text(v, p.ty, &enums, &mut t);
+            match v {
+                // Le journal garde la taille et le nom, jamais le contenu.
+                Value::File(f) => t = format!("file:{}:{}", f.size, f.name),
+                _ => write_text(v, p.ty, &enums, &mut t),
+            }
             for c in t.chars() {
                 match c {
                     '\t' => line.push_str("\\t"),

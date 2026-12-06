@@ -20,6 +20,7 @@ pub enum Decl {
     Page(PageDecl),
     Expose(ExposeDecl),
     Schedule(ScheduleDecl),
+    Download(DownloadDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,6 +205,17 @@ pub struct ExposeDecl {
     pub path: String,
     pub path_span: Span,
     pub status: Option<u16>,
+}
+
+/// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);` : sert en
+/// téléchargement le fichier que rend une vue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DownloadDecl {
+    pub path: String,
+    pub span: Span,
+    pub params: Vec<Param>,
+    pub view: Ident,
+    pub args: Vec<(Ident, Expr)>,
 }
 
 /// Méthode HTTP d'une route `expose`.

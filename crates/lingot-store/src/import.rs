@@ -211,6 +211,25 @@ fn import_table(
             if !map.contains(&0) {
                 return Err(ImportError(format!("{file}: column `id` is missing")));
             }
+            // Un fichier ne s'importe pas : sa colonne reste hors du CSV, et
+            // doit alors pouvoir être nulle.
+            for (c, col) in t.cols.iter().enumerate() {
+                if col.ty != ColType::File {
+                    continue;
+                }
+                if map.contains(&c) {
+                    return Err(ImportError(format!(
+                        "{file}: column `{}` is a `file`, which `lingot import` cannot load; remove it from the CSV (files are uploaded through a form)",
+                        col.name
+                    )));
+                }
+                if col.not_null {
+                    return Err(ImportError(format!(
+                        "{file}: table `{}` has the column `{} file not null`, which `lingot import` cannot fill; import this table through its upload form, or declare the column without `not null`",
+                        t.name, col.name
+                    )));
+                }
+            }
             return Ok(());
         }
         if rec.len() != map.len() {

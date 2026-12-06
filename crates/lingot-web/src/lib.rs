@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod clock;
+pub mod multipart;
 pub mod render;
 pub mod router;
 mod schedule;

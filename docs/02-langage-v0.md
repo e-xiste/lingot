@@ -628,6 +628,8 @@ check :n < 100 else 'too_many' status 409;
 
 ## Contrôle des écritures (6 décembre 2026)
 
+**Resserrement du même jour (rapport n° 7 du testeur).** Trois points de la règle ci-dessous sont plus stricts que leur première rédaction, et prévalent sur elle : dans une règle à `or`, *chaque* branche doit contrôler le paramètre (une branche de rôle, `... or is_admin()`, ne couvre rien : l'action porte `unscoped`) ; un compte ne se désigne que par l'identité (`session.user_id`, ou `:p = session.user_id` dans la règle), jamais par une table qui relie deux utilisateurs ; une colonne `id` sans `references` ne relie rien et ne vaut pas colonne de compte, sauf si son défaut est `session.user_id`. La règle de référence est l'en-tête de `crates/lingot-check/src/writes.rs`.
+
 Promesse : une action ne modifie (`update`, `delete`, `auth_set_password`) que des lignes que sa règle d'accès contrôle ; sinon `lingot check` rend E0305. Cette section remplace toutes les formulations antérieures de E0305 (rapports n° 5 et n° 6 du testeur : l'ancienne règle cherchait une égalité avec une valeur contrôlée sans exiger qu'elle porte sur la ligne écrite ni que le paramètre désigne la même table). Le contrôle vit dans un seul module, `crates/lingot-check/src/writes.rs`.
 
 ### Vocabulaire
@@ -691,6 +693,136 @@ Le `fix` d'E0305 nomme la table et la colonne et propose, selon le cas : `and <c
 - De même, une corrélation par une clé étrangère commune (`o.item_id = orders.item_id and o.buyer = session.user_id`) a la forme d'une table de membres et reste admise.
 - Un paramètre contrôlé pour le domaine `D` couvre toute ligne dont une colonne de domaine `D` lui est égale : `can_edit(:list_id)` couvre `delete from tasks where list_id = :list_id`. C'est voulu (le droit sur le conteneur vaut pour le contenu).
 - La valeur écrite n'est pas contrôlée : donner sa ligne à un autre (`set owner = :other`) ou la déplacer dans un autre conteneur est admis.
+
+## Fichiers téléversés (6 décembre 2026)
+
+Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge. Rien d'autre : ni affichage dans la page, ni traitement du contenu, ni API JSON.
+
+```sql
+table attachments (
+  id id primary key,
+  booking_id id not null references bookings(id) on delete cascade,
+  doc file not null,
+  created_at timestamp not null default now()
+);
+
+action attach(booking_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  check length(file_name(:doc)) between 1 and 100 else 'file_name';
+  let n = select count(*) from attachments a where a.booking_id = :booking_id;
+  check :n < 3 else 'too_many';
+  insert into attachments (booking_id, doc) values (:booking_id, :doc);
+end;
+policy attach: owns_booking(:booking_id);
+
+view booking_attachments(booking_id id) as
+  select a.id, file_name(a.doc) as name, file_size(a.doc) as bytes, file_type(a.doc) as kind
+  from attachments a where a.booking_id = :booking_id order by a.id limit 10;
+policy booking_attachments: can_see_booking(:booking_id);
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+policy attachment_file: exists (select 1 from attachments a where a.id = :id and can_see_booking(a.booking_id));
+
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+```
+
+```html
+<form lingot-action="attach">
+  <input type="hidden" name="booking_id" value="{{booking.id}}">
+  <input type="file" name="doc">
+  <button>Joindre</button>
+</form>
+```
+
+### Le type `file`
+
+`file` est un type de colonne et de paramètre d'action. Une valeur porte un contenu, le nom d'origine et la taille.
+
+Un `file` n'est pas une valeur comme les autres. Sont refusés (E0219, sauf mention) : un défaut de colonne, `unique`, `primary key` (E0209), `references` (E0205), une comparaison, `is null`, un tri, `group by`, un agrégat, `||`, `coalesce`, `case`, un argument de prédicat ; un paramètre `file` sur une vue, une page, un prédicat ou un `download`. Aucun index ne porte sur une colonne `file`. Une action a au plus 4 paramètres `file`.
+
+### `file_name`, `file_size`, `file_type`
+
+| Fonction | Type | Valeur |
+|---|---|---|
+| `file_name(f)` | `text` | Le dernier segment du nom d'origine (après le dernier `/` ou `\`), sans caractère de contrôle ni marque de sens d'écriture, tronqué à 255 caractères. C'est un texte d'affichage, jamais un chemin ; il peut être vide. |
+| `file_size(f)` | `int` | La taille du contenu, en octets. |
+| `file_type(f)` | `text` | Le type reconnu au **début du contenu**, jamais au nom ni au type annoncé par le navigateur : `'pdf'` (`%PDF-`), `'png'` (`89 50 4E 47 0D 0A 1A 0A`), `'jpeg'` (`FF D8 FF`), `'gif'` (`GIF87a`, `GIF89a`), `'webp'` (`RIFF....WEBP`) ; sinon `null`. |
+
+L'argument est une colonne `file` ou un paramètre `file`, rien d'autre. Un fichier `null` donne `null` : `file_size(:doc) is null` dit qu'un paramètre facultatif n'a pas été envoyé. Ces trois fonctions sont la seule lecture d'un fichier dans un `check`, un `let`, un `return`, un `where` ou une projection. Elles ne lisent pas le contenu : le nom, la taille et le type reconnu sont rangés dans la ligne.
+
+### Écrire un fichier
+
+Une colonne `file` ne reçoit qu'un paramètre `file` de l'action, écrit tel quel : `insert into t (..., doc) values (..., :doc)` ou `update t set doc = :doc where ...`, et `set doc = null` sur une colonne facultative. Sont refusés (E0219) : `insert ... select` vers une colonne `file`, `set doc = doc`, toute expression. Un contenu appartient à une seule ligne.
+
+Une action ne rend jamais un fichier : ni `return :doc`, ni `let d = :doc`, ni `let d = select a.doc ...`, ni `returning doc` (E0219).
+
+### Lire un fichier : la vue de téléchargement
+
+Une colonne `file` ne se projette que **seule**, dans une vue `returns one` : `select a.doc from ... where ...`. Toute autre projection est refusée (E0219) : avec une autre colonne, sous une expression, dans un `array`, dans une vue `limit` ou `page`. Une telle vue ne sert qu'à `download` : une page ne la charge pas (E0219), `expose` ne l'expose pas (E0603).
+
+### `download`
+
+```sql
+download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>);
+```
+
+Une route `GET` (et `HEAD`). Le chemin et les paramètres suivent les règles d'une page : `{nom}` déclaré une fois, sans défaut ; les autres paramètres viennent de la chaîne de requête ; le chemin est hors de `/api/`, `/static/`, `/_action/`, `/_lingot/` et ne recouvre ni une page ni un autre `download` (E0602). Les arguments suivent les règles d'un `load`. La vue rend un fichier, et sa règle n'est pas `operator` (E0306). Toute autre faute : E0605.
+
+L'accès est celui de la règle de la vue, avec les réponses d'une page : anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400.
+
+Réponse 200 : les octets exacts, et ces en-têtes.
+
+| En-tête | Valeur |
+|---|---|
+| `Content-Type` | D'après `file_type` : `application/pdf`, `image/png`, `image/jpeg`, `image/gif`, `image/webp` ; sinon `application/octet-stream`. Jamais `text/html`, jamais le type annoncé à l'envoi. |
+| `Content-Disposition` | `attachment; filename="<nom ASCII>"; filename*=UTF-8''<nom encodé en pourcent>`. Le nom ASCII ne garde que lettres, chiffres, `.`, `-`, `_` (le reste devient `_`, 100 caractères au plus, préfixé de `file` s'il est vide ou commence par un point). |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` |
+| `Cache-Control` | `private, no-store` |
+| `Content-Length` | La taille. |
+
+Un fichier n'est jamais servi dans la page (`inline`) ni comme du HTML.
+
+### Le formulaire
+
+Une action qui a un paramètre `file` ne s'appelle que par un formulaire `lingot-action` : ni `expose` (E0603), ni `schedule` (E0604). Lingot écrit `enctype="multipart/form-data"` sur le formulaire ; l'écrire à la main, ou `formenctype` sur un bouton, est refusé (E0507).
+
+Le champ d'un paramètre `file` est un `<input type="file" name="...">`, un seul, avec un `type` littéral et sans `multiple` ; un champ `type="file"` ne nomme qu'un paramètre `file` (E0507). Un paramètre `file` obligatoire sans champ : E0504.
+
+Le corps est analysé strictement (RFC 7578). La frontière est obligatoire, de 1 à 70 caractères. Chaque partie est `Content-Disposition: form-data` avec `name`, plus `filename` pour le fichier et lui seul ; elle peut porter un `Content-Type`, qui n'est pas lu. Réponse 400 (`bad_body`) : frontière absente ou invalide, corps tronqué ou mal formé, en-têtes de partie de plus de 1024 octets ou inconnus, deux parties du même nom, partie qui n'est pas un champ du formulaire, fichier là où un texte est attendu ou l'inverse. Un formulaire à fichier posté dans un autre encodage, ou l'inverse : 415. Le jeton CSRF et les champs cachés (`_csrf`, `_back`, `_then`) se lisent dans le même corps ; le jeton reste exigé (403).
+
+Un champ fichier laissé vide (ni nom, ni octet) vaut `null` : le paramètre prend son défaut, ou l'action échoue avec `invalid_param` s'il est obligatoire.
+
+### Limites
+
+```toml
+[uploads]
+max_file_bytes = 2097152   # facultatif ; 2 Mio par défaut, de 1 à 33 554 432
+```
+
+- Le corps d'un formulaire à fichier est borné à `nombre de champs fichier × max_file_bytes + 65 536` octets. Au-delà : 413, sur la longueur annoncée sans lire le corps, sinon dès que la lecture dépasse la borne. Lingot ne lit jamais un corps sans borne. Les autres formulaires gardent leur borne de 64 Kio.
+- Un fichier de plus de `max_file_bytes` dans un corps admis : retour au formulaire, `request.error` vaut `file_too_large`.
+- Un fichier nommé de zéro octet : `file_empty`.
+
+Ces deux codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file`.
+
+### Stockage
+
+Le contenu est rangé dans le fichier de données redb, dans un arbre à part (`files`), hors des lignes. La ligne porte une référence, le nom, la taille et le type reconnu : une liste ne charge aucun contenu, et `file_type` répond sans le lire.
+
+Le contenu s'écrit dans la transaction de l'action : une action qui échoue ne laisse rien. Il disparaît avec sa ligne, dans la même transaction : `delete`, `on delete cascade`, `update` qui remplace la colonne ou la met à `null`. Il n'y a ni contenu orphelin, ni contenu partagé entre deux lignes.
+
+Ajouter, retirer ou changer de type une colonne `file` change la forme des tables : comme tout changement de forme, il est refusé au démarrage sur un fichier de données qui a des lignes.
+
+Le journal des actions garde la taille et le nom d'un fichier reçu (`file:<taille>:<nom>`), jamais son contenu.
+
+### Hors périmètre
+
+- `lingot import` ne charge pas de fichier : une colonne `file` dans un CSV est refusée ; absente, la colonne vaut `null`, et une colonne `file not null` rend la table non importable (message explicite).
+- Aucun fichier dans l'API JSON, ni en entrée ni en sortie.
+- Le contrôle des écritures (E0305) ne change pas : un `file` ne désigne aucune ligne.
 
 ## 6. Commandes
 
@@ -761,6 +893,7 @@ Liste complète des codes :
 | E0216 | Instruction d'écriture invalide |
 | E0217 | Appel `auth_*` ou `random_token()` mal placé ou mal formé |
 | E0218 | Mot de passe lu hors d'un appel `auth_*` |
+| E0219 | Usage invalide d'un `file` |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -784,6 +917,7 @@ Liste complète des codes :
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
 | E0604 | Planification (`schedule`) invalide |
+| E0605 | `download` invalide |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
@@ -792,4 +926,4 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées autres que `schedule` (section « L'opérateur »), effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

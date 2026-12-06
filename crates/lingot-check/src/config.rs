@@ -28,6 +28,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         proxies: 0,
         login_attempts_per_minute: 10,
         operator: None,
+        max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
     };
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)
     let mut token_env: Option<String> = None;
@@ -54,11 +55,11 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "operator" {
                 op_line.get_or_insert(ln);
             }
-            if !matches!(section.as_str(), "server" | "auth" | "data" | "operator") {
+            if !matches!(section.as_str(), "server" | "auth" | "data" | "operator" | "uploads") {
                 fail(
                     ln,
                     format!("unknown section `[{section}]`"),
-                    "sections are `[server]`, `[auth]`, `[data]` and `[operator]`",
+                    "sections are `[server]`, `[auth]`, `[data]`, `[operator]` and `[uploads]`",
                 );
                 ok = false;
             }
@@ -183,6 +184,20 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "uploads.max_file_bytes" => match val.parse::<usize>() {
+                Ok(n) if (1..=crate::ir::UPLOAD_LIMIT_BYTES).contains(&n) => cfg.max_file_bytes = n,
+                _ => {
+                    fail(
+                        ln,
+                        format!(
+                            "`max_file_bytes` must be a number of bytes between 1 and {}",
+                            crate::ir::UPLOAD_LIMIT_BYTES
+                        ),
+                        "write `max_file_bytes = 2097152` (2 MiB, the default), without quotes or unit",
+                    );
+                    ok = false;
+                }
+            },
             "operator.token_env" => match as_str(val) {
                 Some(s)
                     if s.starts_with(|c: char| c.is_ascii_uppercase())
@@ -223,7 +238,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`",
                 );
                 ok = false;
             }

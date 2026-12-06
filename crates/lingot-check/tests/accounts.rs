@@ -669,10 +669,17 @@ fn only_the_created_account_designates_a_row() {
          end;
          policy a: authenticated;");
     assert_eq!(code, "E0305");
-    program(
+    // Un compte ne se contrôle que par l'identité (rapport n° 7 du testeur) :
+    // une table qui relie deux utilisateurs ne donne pas le compte de l'autre.
+    let (code, _) = one(
         "predicate is_me(u id) as exists (select 1 from profiles p where p.user_id = :u and p.user_id = session.user_id);
          action a(uid id, password text) as begin auth_set_password(:uid, :password); end;
          policy a: is_me(:uid);",
+    );
+    assert_eq!(code, "E0305");
+    program(
+        "action a(uid id, password text) as begin auth_set_password(:uid, :password); end;
+         policy a: :uid = session.user_id;",
     );
     // Seule une action `operator` répond d'elle-même, comme pour un `update`.
     program("action a(uid id, password text) as begin auth_set_password(:uid, :password); end; policy a: operator;");

@@ -39,13 +39,13 @@ fn every_resource_answers_and_fits_its_budget() {
     let Some(Json::Arr(items)) = listed.get("result").and_then(|r| r.get("resources")) else {
         panic!()
     };
-    assert_eq!(items.len(), 12, "spec, example, ten recipes");
+    assert_eq!(items.len(), 13, "spec, example, eleven recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");
         // Budget : une borne prudente de trois octets par token.
         let budget = match uri.as_str() {
-            "lingot://spec" => 5000 * 3,
+            "lingot://spec" => 6500 * 3,
             "lingot://exemples/notes" => 15_000,
             u if u.starts_with("lingot://recettes/") => 2000,
             _ => 1000,

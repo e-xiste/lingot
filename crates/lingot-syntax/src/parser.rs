@@ -23,6 +23,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "page",
     "expose",
     "schedule",
+    "download",
     "create",
 ];
 
@@ -300,6 +301,7 @@ impl<'a> Parser<'a> {
             "page" => self.page_decl().map(Decl::Page),
             "expose" => self.expose_decl().map(Decl::Expose),
             "schedule" => self.schedule_decl().map(Decl::Schedule),
+            "download" => self.download_decl().map(Decl::Download),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -321,7 +323,7 @@ impl<'a> Parser<'a> {
                     ),
                     _ => (
                         "`create` is not part of Lingot".to_string(),
-                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose` or `schedule`".to_string(),
+                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose`, `schedule` or `download`".to_string(),
                     ),
                 };
                 self.fail("E0102", span, msg, fix)
@@ -340,7 +342,7 @@ impl<'a> Parser<'a> {
             ),
             _ => self.unexpected(
                 "a declaration",
-                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose` or `schedule`",
+                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose`, `schedule` or `download`",
             ),
         }
     }
@@ -892,6 +894,49 @@ impl<'a> Parser<'a> {
         Ok(PolicyDecl { target, rule, unscoped })
     }
 
+    /// `(param => valeur, ...)` : les arguments nommés d'une vue.
+    fn named_args(&mut self, fix: &str) -> PResult<Vec<(Ident, Expr)>> {
+        self.expect(Tok::LParen, fix)?;
+        let mut args = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                if !matches!(self.peek_at(1), Tok::Arrow) {
+                    return self.unexpected(
+                        "a named argument",
+                        "arguments are always named: `view(param => :value)`",
+                    );
+                }
+                let arg = self.ident("an argument name")?;
+                self.bump();
+                args.push((arg, self.primary()?));
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "close the argument list with `)`")?;
+        }
+        Ok(args)
+    }
+
+    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);`
+    fn download_decl(&mut self) -> PResult<DownloadDecl> {
+        self.bump();
+        let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
+        let (path, span) = self.dstring("a download path")?;
+        let params = self.params()?;
+        self.expect_kw("from", fix)?;
+        let view = self.ident("a view name")?;
+        let args = self.named_args(fix)?;
+        self.end_decl("download")?;
+        Ok(DownloadDecl {
+            path,
+            span,
+            params,
+            view,
+            args,
+        })
+    }
+
     fn page_decl(&mut self) -> PResult<PageDecl> {
         self.bump();
         let (path, span) = self.dstring("a page path")?;
@@ -902,25 +947,7 @@ impl<'a> Parser<'a> {
             let name = self.ident("a name for the loaded data")?;
             self.expect(Tok::Eq, "write `load name = view(param => value, ...)`")?;
             let view = self.ident("a view name")?;
-            self.expect(Tok::LParen, "write `load name = view(param => value, ...)`")?;
-            let mut args = Vec::new();
-            if !self.eat(&Tok::RParen) {
-                loop {
-                    if !matches!(self.peek_at(1), Tok::Arrow) {
-                        return self.unexpected(
-                            "a named argument",
-                            "arguments are always named: `view(param => :value)`",
-                        );
-                    }
-                    let arg = self.ident("an argument name")?;
-                    self.bump();
-                    args.push((arg, self.primary()?));
-                    if !self.eat(&Tok::Comma) {
-                        break;
-                    }
-                }
-                self.expect(Tok::RParen, "close the argument list with `)`")?;
-            }
+            let args = self.named_args("write `load name = view(param => value, ...)`")?;
             loads.push(Load { name, view, args });
         }
         if self.is_kw("authenticated") {

@@ -12,12 +12,15 @@
 //!   `and` : jamais `or`, `not`, `case`, `coalesce` ni un calcul. Une table
 //!   jointe par `left join` ne donne que les égalités du `where` : sa condition
 //!   `on` ne retire aucune ligne.
-//! - Une égalité avec `session.user_id` ne compte que sur une colonne sans
-//!   domaine ou de domaine `auth_user` (`item_id = session.user_id` compare
-//!   deux numéros sans rapport).
+//! - Une égalité avec `session.user_id` ne compte que sur une colonne de
+//!   domaine `auth_user` (`item_id = session.user_id` compare deux numéros
+//!   sans rapport ; une colonne `id` sans `references` ne dit pas ce qu'elle
+//!   désigne, sauf si son défaut est `session.user_id`).
 //! - Deux étapes d'une sous-requête sont *reliées* si une chaîne d'égalités
-//!   de premier niveau entre colonnes identifiantes (type `id`, domaines non
-//!   contradictoires) mène de l'une à l'autre.
+//!   de premier niveau entre colonnes de même domaine, autre que `auth_user`,
+//!   mène de l'une à l'autre. Un compte n'est pas un lien : toutes les
+//!   colonnes d'utilisateur ont `auth_user` pour cible, et « b a commandé un
+//!   article de c » ne donne à c aucun droit sur les autres lignes de b.
 //!
 //! **Une écriture** sur la table `T` (la ligne écrite est la première étape
 //! de sa requête) est couverte si une égalité de premier niveau de son
@@ -42,23 +45,24 @@
 //! **La règle contrôle `:p` pour le domaine `D`** selon sa forme :
 //!
 //! - `a and b` : un terme au moins le contrôle ;
-//! - `a or b` : une branche au moins le contrôle, et chaque autre branche le
-//!   contrôle aussi ou est un *contrôle de rôle* : un `exists` non nié (ou une
-//!   conjonction qui en contient un) dont la requête porte une égalité
-//!   `colonne = session.user_id` autre que `auth_user.id = session.user_id`,
-//!   toujours vraie ;
+//! - `a or b` : chaque branche le contrôle. Une branche de rôle
+//!   (`... or is_admin()`) ne contrôle rien : rien ne distingue, à la
+//!   compilation, un administrateur de « quiconque a une commande ». Une
+//!   action d'administrateur porte la dérogation `unscoped` ;
 //! - `exists (...)` non nié : sa requête porte à son premier niveau une
-//!   égalité `colonne = :p` de domaine `D`, sur une étape reliée à une étape
-//!   liée à l'utilisateur ;
-//! - `:p = session.user_id` : contrôle `:p` pour `auth_user` ;
+//!   égalité `colonne = :p` de domaine `D` autre que `auth_user`, sur une
+//!   étape reliée à une étape liée à l'utilisateur ;
+//! - `:p = session.user_id` : contrôle `:p` pour `auth_user`. C'est la seule
+//!   forme pour un compte : seule l'identité désigne un utilisateur ;
 //! - toute autre forme : non.
 //!
 //! Les prédicats sont développés à la compilation : la règle n'en contient
 //! plus, seulement leur corps.
 //!
 //! **`auth_set_password(compte, ...)`** est couvert si `compte` est
-//! `session.user_id`, un `:p` que la règle contrôle pour `auth_user`, ou le
-//! compte créé par `auth_signup` dans l'action.
+//! `session.user_id`, un `:p` que la règle compare à `session.user_id`, ou
+//! le compte créé par `auth_signup` dans l'action. Changer le mot de passe
+//! d'un autre compte demande `unscoped (auth_user)`.
 //!
 //! `public` suit la même règle (sans utilisateur ni règle, seule la ligne
 //! créée par l'action reste) ; seul `operator` en est dispensé. La seule
@@ -112,16 +116,14 @@ fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
     }
 }
 
-/// Deux colonnes qui peuvent désigner la même ligne : des `id`, de domaines
-/// non contradictoires. `o.qty = orders.qty` ne relie rien.
+/// Deux colonnes qui désignent la même ligne : même domaine, connu, et qui
+/// n'est pas `auth_user`. `o.qty = orders.qty` ne relie rien, `o.buyer =
+/// orders.buyer` non plus.
 fn same_row(schema: &Schema, a: (usize, usize), b: (usize, usize)) -> bool {
-    let is_id = |(t, c): (usize, usize)| schema.tables[t].cols[c].ty == ColType::Id;
-    is_id(a)
-        && is_id(b)
-        && match (domain(schema, a.0, a.1), domain(schema, b.0, b.1)) {
-            (Some(x), Some(y)) => x == y,
-            _ => true,
-        }
+    match (domain(schema, a.0, a.1), domain(schema, b.0, b.1)) {
+        (Some(x), Some(y)) => x == y && x != TABLE_AUTH_USER,
+        _ => false,
+    }
 }
 
 fn conj<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
@@ -189,7 +191,12 @@ fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
 
 /// `colonne = session.user_id` sur une colonne qui peut porter un compte.
 fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
-    matches!(e.rhs, CExpr::SessionUser) && matches!(domain(schema, e.table, e.col), None | Some(TABLE_AUTH_USER))
+    let c = &schema.tables[e.table].cols[e.col];
+    // Un compte : clé étrangère vers `auth_user`, ou colonne `id` remplie
+    // par défaut avec `session.user_id`.
+    matches!(e.rhs, CExpr::SessionUser)
+        && (domain(schema, e.table, e.col) == Some(TABLE_AUTH_USER)
+            || (e.col != 0 && c.references.is_none() && c.ty == ColType::Id && c.default == DefaultKind::SessionUser))
 }
 
 /// Vrai si une étape de `from` est une étape de `to`, ou lui est reliée par
@@ -252,19 +259,6 @@ fn user_steps(schema: &Schema, q: &Query, eqs: &[TopEq]) -> Vec<usize> {
     out
 }
 
-/// Contrôle de rôle : `exists` non nié (ou conjonction qui en contient un)
-/// dont la requête compare une colonne à `session.user_id`. `auth_user.id =
-/// session.user_id` n'en est pas un : vrai pour tout utilisateur connecté.
-fn is_role(schema: &Schema, e: &CExpr) -> bool {
-    match e {
-        CExpr::And(v) => v.iter().any(|x| is_role(schema, x)),
-        CExpr::Exists { query, negated: false } => top_eqs(query)
-            .iter()
-            .any(|e| is_session_eq(schema, e) && (e.table, e.col) != (TABLE_AUTH_USER, 0)),
-        _ => false,
-    }
-}
-
 /// Colonnes par lesquelles la règle `e` contrôle le paramètre `p` : vide si
 /// elle ne le contrôle pas.
 fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
@@ -276,9 +270,6 @@ fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
             for branch in v {
                 let c = controls(schema, branch, p);
                 if c.is_empty() {
-                    if is_role(schema, branch) {
-                        continue;
-                    }
                     return Vec::new();
                 }
                 all = Some(match all {
@@ -297,11 +288,14 @@ fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
             eqs.iter()
                 .filter(|e| is_p(e.rhs) && linked(schema, query, &eqs, &[e.slot], &user))
                 .filter_map(|e| {
-                    domain(schema, e.table, e.col).map(|domain| Control {
-                        domain,
-                        table: e.table,
-                        col: e.col,
-                    })
+                    // Un compte ne se contrôle que par l'identité.
+                    domain(schema, e.table, e.col)
+                        .filter(|d| *d != TABLE_AUTH_USER)
+                        .map(|domain| Control {
+                            domain,
+                            table: e.table,
+                            col: e.col,
+                        })
                 })
                 .collect()
         }
@@ -496,7 +490,7 @@ pub fn fix(
         ),
     });
     ways.push(format!(
-        "if rows of `{tn}` belong to no user (stock, counter, token), say so: `policy {action}: {};` (the exemption is listed by `lingot access`)",
+        "if this write is not tied to the user (shared rows such as a stock or a counter, a token, or an administrator's action), say so: `policy {action}: {};` (the exemption is listed by `lingot access`; a role such as `... or is_admin()` never covers a write by itself)",
         unscoped_with(schema, rule, unscoped, table)
     ));
     format!(

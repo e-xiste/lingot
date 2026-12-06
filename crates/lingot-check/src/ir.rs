@@ -2,7 +2,7 @@
 //! connaissable avant l'exécution est résolu ici (noms en indices, types,
 //! index, ordre des jointures, contextes d'échappement).
 
-pub use lingot_store::{ColType, Schema, Value};
+pub use lingot_store::{ColType, FileKind, FileValue, Schema, Value};
 pub use lingot_syntax::ast::{ArithOp, CmpOp, Method};
 pub use lingot_syntax::template::EscCtx;
 
@@ -22,7 +22,19 @@ pub struct Config {
     pub login_attempts_per_minute: u32,
     /// Section `[operator]` : `None` si l'application n'en a pas.
     pub operator: Option<Operator>,
+    /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
+    pub max_file_bytes: usize,
 }
+
+/// Taille maximale d'un fichier téléversé : défaut et plafond de
+/// `[uploads] max_file_bytes`.
+pub const UPLOAD_DEFAULT_BYTES: usize = 2 << 20;
+pub const UPLOAD_LIMIT_BYTES: usize = 32 << 20;
+/// Nombre maximal de paramètres `file` d'une action.
+pub const ACTION_MAX_FILES: usize = 4;
+/// Part du corps d'un formulaire `multipart/form-data` laissée aux champs
+/// qui ne sont pas des fichiers et aux en-têtes des parties.
+pub const MULTIPART_SLACK_BYTES: usize = 65_536;
 
 /// Accès de l'opérateur : qui présente, dans l'en-tête `header`, la valeur de
 /// la variable d'environnement `token_env` atteint les unités `operator`.
@@ -172,6 +184,12 @@ pub enum UnOp {
     /// `lpad(text, n, 'c')` : complète à gauche jusqu'à `n` caractères, sans
     /// jamais tronquer.
     Lpad(u8, char),
+    /// `file_name(file)` : le nom d'affichage, jamais un chemin.
+    FileName,
+    /// `file_size(file)` : la taille en octets.
+    FileSize,
+    /// `file_type(file)` : le type reconnu au contenu, `null` sinon.
+    FileType,
 }
 
 /// Taille maximale, en octets, d'un texte calculé (`||`, `upper`, `trim`,
@@ -287,6 +305,12 @@ pub struct View {
 impl View {
     pub fn paged(&self) -> bool {
         self.query.page.is_some()
+    }
+
+    /// La vue rend un fichier : une seule colonne `file`, `returns one`. Elle
+    /// ne se lit que par `download`.
+    pub fn is_file(&self) -> bool {
+        self.out.iter().any(|f| f.ty == Ty::Scalar(ColType::File))
     }
 }
 
@@ -463,6 +487,12 @@ impl Action {
         self.statuses.iter().find(|s| s.0 == code).map_or(400, |s| s.1)
     }
 
+    /// Nombre de paramètres `file` : non nul, l'action ne se joint que par un
+    /// formulaire `multipart/form-data`.
+    pub fn file_params(&self) -> usize {
+        self.params.iter().filter(|p| p.ty == ColType::File).count()
+    }
+
     /// Position de la valeur `redirect` dans `returns`, si l'action en rend une.
     pub fn redirect(&self) -> Option<usize> {
         self.returns.iter().position(|r| r.0 == "redirect")
@@ -505,6 +535,18 @@ pub struct Page {
     pub template: Vec<Op>,
     /// Nombre de variables de boucle.
     pub nvars: usize,
+}
+
+/// `download "<chemin>" (...) from <vue>(...)` : route `GET` qui rend en
+/// téléchargement le fichier d'une vue, sous la règle de cette vue.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Download {
+    pub path: String,
+    pub segs: Vec<Seg>,
+    pub params: Vec<ParamDef>,
+    pub view: usize,
+    /// Un argument par paramètre de la vue.
+    pub args: Vec<ArgSrc>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -605,6 +647,8 @@ pub struct Program {
     pub statics: Vec<StaticFile>,
     /// Travaux planifiés par `schedule`.
     pub schedules: Vec<Schedule>,
+    /// Routes de téléchargement déclarées par `download`.
+    pub downloads: Vec<Download>,
 }
 
 /// `schedule <action> every interval '...'` : une action `operator` lancée

@@ -2,6 +2,7 @@
 //! formulaires d'action, API JSON).
 
 use crate::clock::Clock;
+use crate::multipart;
 use crate::render::{LoadData, Render};
 use crate::router::{Found, Router, Target, allow};
 use crate::text::{cookie, esc_attr, esc_text, parse_pairs, pct_decode, pct_encode, safe_local};
@@ -14,6 +15,7 @@ use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
 use lingot_exec::{AuthInput, ExecError, auth, run_view, run_view_operator};
+use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
 use lingot_syntax::diag::json_str;
@@ -38,7 +40,11 @@ pub struct Live {
     pub enums: Vec<Vec<String>>,
     /// Positions des segments paramètres de chaque page : indice du paramètre.
     page_path_params: Vec<Vec<usize>>,
+    download_path_params: Vec<Vec<usize>>,
     api_path_params: Vec<Vec<usize>>,
+    /// Nombre de paramètres `file` de chaque action : non nul, son formulaire
+    /// est du `multipart/form-data`.
+    action_files: Vec<usize>,
     page_has_form: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
@@ -80,19 +86,17 @@ impl Live {
         });
         let router = Router::new(&program);
         let enums = program.schema.enum_values();
-        let page_path_params = program
-            .pages
-            .iter()
-            .map(|p| {
-                p.segs
-                    .iter()
-                    .filter_map(|s| match s {
-                        Seg::Param(i) => Some(*i),
-                        Seg::Lit(_) => None,
-                    })
-                    .collect()
-            })
-            .collect();
+        let path_params = |segs: &[Seg]| -> Vec<usize> {
+            segs.iter()
+                .filter_map(|s| match s {
+                    Seg::Param(i) => Some(*i),
+                    Seg::Lit(_) => None,
+                })
+                .collect()
+        };
+        let page_path_params = program.pages.iter().map(|p| path_params(&p.segs)).collect();
+        let download_path_params = program.downloads.iter().map(|d| path_params(&d.segs)).collect();
+        let action_files = program.actions.iter().map(|a| a.file_params()).collect();
         let api_path_params = program
             .apis
             .iter()
@@ -117,7 +121,9 @@ impl Live {
             router,
             enums,
             page_path_params,
+            download_path_params,
             api_path_params,
+            action_files,
             page_has_form,
             statics,
             gate,
@@ -269,6 +275,82 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
     );
     r
+}
+
+/// Nom de fichier pour `Content-Disposition` : la forme ASCII (lettres,
+/// chiffres, `.`, `-`, `_` ; tout le reste devient `_`), puis le nom complet
+/// encodé en pourcent (RFC 6266). Rien d'autre que ces deux formes n'entre
+/// dans l'en-tête.
+fn disposition(name: &str) -> String {
+    let mut ascii: String = name
+        .chars()
+        .take(100)
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if ascii.is_empty() || ascii.starts_with('.') {
+        ascii.insert_str(0, "file");
+    }
+    let mut out = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''");
+    pct_encode(name, &mut out);
+    out
+}
+
+/// Un fichier téléversé, toujours en téléchargement : jamais affiché dans la
+/// page, jamais du HTML, jamais deviné par le navigateur.
+fn file_response(file: &FileValue, content: Vec<u8>) -> Resp {
+    let mut r = base(StatusCode::OK, file.kind.content_type(), content);
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    let disp = HeaderValue::from_str(&disposition(&file.name))
+        .unwrap_or(HeaderValue::from_static("attachment; filename=\"file\""));
+    h.insert(header::CONTENT_DISPOSITION, disp);
+    r
+}
+
+/// Paramètres d'une route `GET` : segments du chemin, puis chaîne de requête.
+fn url_params(
+    defs: &[ParamDef],
+    path_params: &[usize],
+    segs: &[&str],
+    pairs: &[(String, String)],
+    enums: &[Vec<String>],
+) -> Result<Vec<Value>, Resp> {
+    let mut params = Vec::with_capacity(defs.len());
+    for (pi, def) in defs.iter().enumerate() {
+        let from_path = path_params.iter().position(|p| *p == pi);
+        let decoded;
+        let raw = match from_path {
+            Some(si) => match pct_decode(segs[si], false) {
+                Some(d) => {
+                    decoded = d;
+                    Some(decoded.as_str())
+                }
+                None => {
+                    return Err(error_why(
+                        StatusCode::BAD_REQUEST,
+                        "bad_path",
+                        "the path is not valid percent-encoded UTF-8",
+                    ));
+                }
+            },
+            None => last(pairs, &def.name),
+        };
+        match param_from_text(def, raw, enums, false) {
+            Ok(v) => params.push(v),
+            Err(b) => return Err(bad_param_page(&b)),
+        }
+    }
+    Ok(params)
 }
 
 fn error_page(status: StatusCode) -> Resp {
@@ -620,6 +702,10 @@ impl App {
                     self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
                 }
             }
+            Found::Hit(Target::Download(i), segs) => {
+                let query = req.uri().query().unwrap_or("");
+                self.download(&live, i, &segs, query, req.headers(), &mut exec_us)
+            }
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut exec_us).await,
             Found::Hit(Target::Api(i), segs) => {
                 let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
@@ -696,31 +782,10 @@ impl App {
                 "the query string is not valid percent-encoded UTF-8",
             );
         };
-        let mut params = Vec::with_capacity(page.params.len());
-        for (pi, def) in page.params.iter().enumerate() {
-            let from_path = live.page_path_params[idx].iter().position(|p| *p == pi);
-            let decoded;
-            let raw = match from_path {
-                Some(si) => match pct_decode(segs[si], false) {
-                    Some(d) => {
-                        decoded = d;
-                        Some(decoded.as_str())
-                    }
-                    None => {
-                        return error_why(
-                            StatusCode::BAD_REQUEST,
-                            "bad_path",
-                            "the path is not valid percent-encoded UTF-8",
-                        );
-                    }
-                },
-                None => last(&pairs, &def.name),
-            };
-            match param_from_text(def, raw, &live.enums, false) {
-                Ok(v) => params.push(v),
-                Err(b) => return bad_param_page(&b),
-            }
-        }
+        let params = match url_params(&page.params, &live.page_path_params[idx], segs, &pairs, &live.enums) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
         if page.authenticated && client.user.is_none() {
             return self.login_redirect(live);
         }
@@ -821,8 +886,86 @@ impl App {
         resp
     }
 
+    /// `GET` d'une route `download` : le fichier que rend la vue, sous sa
+    /// règle, avec les réponses d'une page (connexion, 403, 404).
+    fn download(
+        &self,
+        live: &Live,
+        idx: usize,
+        segs: &[&str],
+        query: &str,
+        headers: &HeaderMap,
+        exec_us: &mut u64,
+    ) -> Resp {
+        let program = &live.program;
+        let dl = &program.downloads[idx];
+        let view = &program.views[dl.view];
+        let real = now_micros();
+        let now = self.clock.at(real);
+        let Ok(r) = self.store.read() else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let Ok(client) = self.client(&r, headers, real) else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let Some(pairs) = parse_pairs(query) else {
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_query",
+                "the query string is not valid percent-encoded UTF-8",
+            );
+        };
+        let params = match url_params(&dl.params, &live.download_path_params[idx], segs, &pairs, &live.enums) {
+            Ok(p) => p,
+            Err(resp) => return resp,
+        };
+        let args: Vec<Value> = dl
+            .args
+            .iter()
+            .zip(&view.params)
+            .map(|(a, def)| match a {
+                ArgSrc::Param(i) => params[*i].clone(),
+                ArgSrc::Const(v) => v.clone(),
+                ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
+                ArgSrc::Default => def.default.clone(),
+            })
+            .collect();
+        let started = Instant::now();
+        let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
+        *exec_us = started.elapsed().as_micros() as u64;
+        let file = match found {
+            Ok(res) => match res.rows.into_iter().next().and_then(|row| row.into_iter().next()) {
+                Some(Value::File(f)) => f,
+                // Pas de ligne, ou une ligne sans fichier.
+                _ => return exec_page(&ExecError::NotFound, &view.name),
+            },
+            Err(ExecError::Unauthenticated) => return self.login_redirect(live),
+            Err(e) => return exec_page(&e, &view.name),
+        };
+        // Le contenu se lit dans la transaction qui a lu la ligne.
+        let mut content = Vec::new();
+        match r.get(TREE_FILES, &file.blob.to_be_bytes(), &mut content) {
+            Ok(true) => file_response(&file, content),
+            _ => error_page(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+
     async fn body(req: Request<Incoming>) -> Result<Bytes, StatusCode> {
-        match Limited::new(req.into_body(), MAX_BODY).collect().await {
+        Self::body_within(req, MAX_BODY).await
+    }
+
+    /// Lit un corps de `limit` octets au plus : au-delà, la lecture s'arrête.
+    /// Une longueur annoncée trop grande est refusée sans rien lire.
+    async fn body_within(req: Request<Incoming>, limit: usize) -> Result<Bytes, StatusCode> {
+        let announced = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if announced.is_some_and(|n| n > limit as u64) {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        match Limited::new(req.into_body(), limit).collect().await {
             Ok(c) => Ok(c.to_bytes()),
             Err(_) => Err(StatusCode::PAYLOAD_TOO_LARGE),
         }
@@ -1009,13 +1152,30 @@ impl App {
         let program = &live.program;
         let action = &program.actions[idx];
         let headers = req.headers().clone();
-        if !header_str(&headers, header::CONTENT_TYPE).starts_with("application/x-www-form-urlencoded") {
+        let nfiles = live.action_files[idx];
+        // Une action qui reçoit un fichier se poste en `multipart/form-data`,
+        // et elle seule.
+        let boundary = if nfiles > 0 {
+            match multipart::boundary(header_str(&headers, header::CONTENT_TYPE)) {
+                Ok(Some(b)) => Some(b.to_string()),
+                Ok(None) => {
+                    return error_why(
+                        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                        "unsupported_media_type",
+                        "this action takes a file: post `multipart/form-data`, as the form of the page does",
+                    );
+                }
+                Err(why) => return error_why(StatusCode::BAD_REQUEST, "bad_body", why),
+            }
+        } else if !header_str(&headers, header::CONTENT_TYPE).starts_with("application/x-www-form-urlencoded") {
             return error_why(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "unsupported_media_type",
                 "a form posts `application/x-www-form-urlencoded`; JSON goes to the routes declared by `expose`",
             );
-        }
+        } else {
+            None
+        };
         // Une requête d'une autre origine est refusée avant même le jeton.
         let origin = header_str(&headers, header::ORIGIN);
         if !origin.is_empty() {
@@ -1029,16 +1189,84 @@ impl App {
                 );
             }
         }
-        let body = match Self::body(req).await {
-            Ok(b) => b,
-            Err(s) => return error_why(s, "body_too_large", "a request body is limited to 64 KiB"),
+        let max_file = program.config.max_file_bytes;
+        let body = if nfiles > 0 {
+            // Borne du corps : chaque fichier à sa taille maximale, plus les
+            // autres champs.
+            match Self::body_within(req, nfiles * max_file + MULTIPART_SLACK_BYTES).await {
+                Ok(b) => b,
+                Err(s) => {
+                    return error_why(
+                        s,
+                        "body_too_large",
+                        &format!("this form accepts {nfiles} file(s) of {max_file} bytes at most"),
+                    );
+                }
+            }
+        } else {
+            match Self::body(req).await {
+                Ok(b) => b,
+                Err(s) => return error_why(s, "body_too_large", "a request body is limited to 64 KiB"),
+            }
         };
-        let Some(pairs) = std::str::from_utf8(&body).ok().and_then(parse_pairs) else {
-            return error_why(
-                StatusCode::BAD_REQUEST,
-                "bad_body",
-                "the body is not valid percent-encoded UTF-8",
-            );
+        // Champs texte, et parties fichier d'un corps `multipart`.
+        let mut files: Vec<multipart::Part> = Vec::new();
+        let pairs = match &boundary {
+            None => match std::str::from_utf8(&body).ok().and_then(parse_pairs) {
+                Some(pairs) => pairs,
+                None => {
+                    return error_why(
+                        StatusCode::BAD_REQUEST,
+                        "bad_body",
+                        "the body is not valid percent-encoded UTF-8",
+                    );
+                }
+            },
+            Some(b) => {
+                // Au plus une partie par paramètre et par champ caché.
+                let parts = match multipart::parse(&body, b, action.params.len() + 3) {
+                    Ok(p) => p,
+                    Err(why) => return error_why(StatusCode::BAD_REQUEST, "bad_body", why),
+                };
+                let mut pairs = Vec::with_capacity(parts.len());
+                for part in parts {
+                    let file_param = action
+                        .params
+                        .iter()
+                        .any(|p| p.ty == ColType::File && p.name == part.name);
+                    let known = file_param
+                        || matches!(part.name.as_str(), "_csrf" | "_back" | "_then")
+                        || action.params.iter().any(|p| p.name == part.name);
+                    if !known {
+                        return error_why(
+                            StatusCode::BAD_REQUEST,
+                            "bad_body",
+                            "a part is not a field of this form",
+                        );
+                    }
+                    match (file_param, part.filename.is_some()) {
+                        (true, true) => files.push(part),
+                        (false, false) => match std::str::from_utf8(part.data) {
+                            Ok(text) => pairs.push((part.name, text.to_string())),
+                            Err(_) => {
+                                return error_why(
+                                    StatusCode::BAD_REQUEST,
+                                    "bad_body",
+                                    "the value of a field is not valid UTF-8",
+                                );
+                            }
+                        },
+                        _ => {
+                            return error_why(
+                                StatusCode::BAD_REQUEST,
+                                "bad_body",
+                                "a file part needs `filename`, and only the part of a `file` parameter has one",
+                            );
+                        }
+                    }
+                }
+                pairs
+            }
         };
         let now = now_micros();
         let client = {
@@ -1085,6 +1313,34 @@ impl App {
         }
         let mut params = Vec::with_capacity(action.params.len());
         for def in &action.params {
+            if nfiles > 0 && def.ty == ColType::File {
+                let part = files.iter().find(|p| p.name == def.name);
+                // Champ laissé vide par le navigateur : ni nom ni octet.
+                let part = part.filter(|p| !(p.data.is_empty() && p.filename.as_deref() == Some("")));
+                match part {
+                    None if def.required => {
+                        return fail(
+                            "invalid_param",
+                            &format!("field `{}`: expected a file, required", def.name),
+                        );
+                    }
+                    None => params.push(def.default.clone()),
+                    Some(p) if p.data.is_empty() => {
+                        return fail("file_empty", &format!("field `{}`: the file has no content", def.name));
+                    }
+                    Some(p) if p.data.len() > max_file => {
+                        return fail(
+                            "file_too_large",
+                            &format!("field `{}`: {} bytes, the limit is {max_file}", def.name, p.data.len()),
+                        );
+                    }
+                    Some(p) => params.push(Value::File(Box::new(FileValue::received(
+                        p.filename.as_deref().unwrap_or(""),
+                        p.data,
+                    )))),
+                }
+                continue;
+            }
             match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
                 Err(b) => {

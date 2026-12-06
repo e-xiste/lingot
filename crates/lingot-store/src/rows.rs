@@ -3,7 +3,7 @@
 
 use crate::codec::{encode_key_part, prefix_end};
 use crate::db::{Reader, StoreError, WriteTx};
-use crate::schema::{IndexDef, Schema, TREE_META, TableDef};
+use crate::schema::{IndexDef, Schema, TREE_FILES, TREE_META, TableDef};
 use crate::value::Value;
 use std::ops::Bound;
 
@@ -100,6 +100,48 @@ fn check_fk(w: &WriteTx, s: &Schema, ti: usize, c: usize, v: &Value) -> Result<(
     Ok(())
 }
 
+/// Clé du compteur des références de fichiers dans `meta`. Sans `:` après
+/// `seq` : aucun nom de table ne peut la prendre.
+const FILE_COUNTER: &[u8] = b"seq.files";
+
+/// Range le contenu de chaque fichier reçu de `vals` dans l'arbre des
+/// fichiers, et le remplace par sa référence. Un fichier qui porte déjà une
+/// référence appartient à une autre ligne : jamais deux lignes pour un contenu.
+fn store_files(w: &WriteTx, t: &TableDef, vals: &mut [Value], only: Option<&[bool]>) -> Result<(), StoreError> {
+    for &c in t.layout.file_cols() {
+        if only.is_some_and(|o| !o[c]) {
+            continue;
+        }
+        let Value::File(f) = &mut vals[c] else { continue };
+        let Some(content) = f.content.take() else {
+            return Err(StoreError("a stored file cannot be copied to another row".into()));
+        };
+        let mut buf = Vec::new();
+        let next = if w.get(TREE_META, FILE_COUNTER, &mut buf)? && buf.len() == 8 {
+            let mut a = [0u8; 8];
+            a.copy_from_slice(&buf);
+            u64::from_le_bytes(a)
+        } else {
+            1
+        };
+        w.put(TREE_META, FILE_COUNTER, &(next + 1).to_le_bytes())?;
+        w.put(TREE_FILES, &id_key(next), &content)?;
+        f.blob = next;
+        f.size = content.len() as u64;
+    }
+    Ok(())
+}
+
+/// Supprime le contenu d'un fichier avec la ligne qui le portait.
+fn drop_file(w: &WriteTx, v: &Value) -> Result<(), StoreError> {
+    if let Value::File(f) = v
+        && f.content.is_none()
+    {
+        w.del(TREE_FILES, &id_key(f.blob))?;
+    }
+    Ok(())
+}
+
 /// Insère une ligne. `vals[0]` est l'identifiant, ou `Null` pour en attribuer
 /// un. Rend l'identifiant, ou `None` si un conflit `unique` a été ignoré
 /// (`on conflict do nothing`).
@@ -138,6 +180,10 @@ pub fn insert_row(
         _ => next_id(w, t)?,
     };
     vals[0] = Value::Id(id);
+    // Contraintes passées : la ligne existera, son contenu aussi.
+    if !t.layout.file_cols().is_empty() {
+        store_files(w, t, vals, None)?;
+    }
     let mut row = Vec::new();
     t.layout.encode(vals, &mut row);
     w.put(t.tree, &id_key(id), &row)?;
@@ -192,7 +238,21 @@ pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], ne
         }
     }
     let mut row = Vec::new();
-    t.layout.encode(new, &mut row);
+    if t.layout.file_cols().iter().any(|&c| old[c] != new[c]) {
+        // Colonne `file` remplacée : le nouveau contenu est rangé, l'ancien
+        // disparaît dans la même transaction.
+        let changed: Vec<bool> = old.iter().zip(new).map(|(o, n)| o != n).collect();
+        let mut stored = new.to_vec();
+        store_files(w, t, &mut stored, Some(&changed))?;
+        for &c in t.layout.file_cols() {
+            if changed[c] {
+                drop_file(w, &old[c])?;
+            }
+        }
+        t.layout.encode(&stored, &mut row);
+    } else {
+        t.layout.encode(new, &mut row);
+    }
     w.put(t.tree, &id_key(id), &row)?;
     Ok(())
 }
@@ -244,6 +304,9 @@ pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, W
         if index_key(idx, &vals, id, &mut key) {
             w.del(idx.tree, &key)?;
         }
+    }
+    for &c in t.layout.file_cols() {
+        drop_file(w, &vals[c])?;
     }
     w.del(t.tree, &id_key(id))?;
     Ok(true)

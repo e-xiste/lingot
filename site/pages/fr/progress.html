@@ -32,8 +32,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Règle <code>operator</code>, horloge de test, travail planifié.</li>
 <li><span class="tag tag-done">Fait</span>Contrôle des écritures refondu après les rapports de notre agent testeur.</li>
 <li><span class="tag tag-done">Fait</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
-<li><span class="tag tag-now">Ensuite</span>Fichiers téléversés.</li>
-<li><span class="tag tag-todo">À faire</span>Recherche de texte ; tri et regroupement par une valeur calculée.</li>
+<li><span class="tag tag-done">Fait</span>Fichiers téléversés.</li>
+<li><span class="tag tag-now">Ensuite</span>Recherche de texte ; tri et regroupement par une valeur calculée.</li>
 <li><span class="tag tag-todo">À faire</span>Forme des réponses de l'API : objets imbriqués.</li>
 <li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
@@ -79,6 +79,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>6 décembre 2026</dt>
+<dd><p><strong>Fichiers téléversés.</strong> Un type <code>file</code> pour les colonnes et les paramètres d'action. Le type d'un fichier se reconnaît à son contenu, jamais à son nom. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> le sert en pièce jointe, sous la règle d'accès de la vue, jamais comme une page.</p></dd>
+<dd><p><strong>Contrôle des écritures, troisième passe.</strong> Deux trous de plus trouvés par notre agent testeur, et fermés : une branche de rôle dans un <code>or</code> ne couvre plus une écriture, et un compte ne se désigne plus que par l'identité de l'utilisateur.</p></dd>
+<dd><p><strong>Spécification servie aux agents : budget relevé.</strong> De 15 000 à 19 500 octets. Le langage a presque doublé de surface en une journée ; tenir l'ancien budget avait fait retirer des passages dont l'absence coûtait des essais aux agents.</p></dd>
 <dd><p><strong>Contrôle des écritures refondu.</strong> Notre agent testeur a montré que la correction du matin laissait encore quinze façons d'écrire la ligne d'un autre. Le contrôle est réécrit : l'égalité exigée doit porter sur la ligne écrite, et un paramètre ne compte que si la règle le compare à une colonne qui désigne la même table. Une action <code>public</code> n'est plus dispensée. Pour une ligne sans propriétaire (un stock, un jeton), la règle nomme l'exception : <code>policy buy: authenticated unscoped (stock);</code>, visible dans <code>lingot access</code>.</p></dd>
 <dd><p><strong>Comptes.</strong> Une action peut inscrire un compte et créer son profil dans la même transaction, connecter puis rediriger selon le rôle, ou changer un mot de passe oublié : <code>let uid = auth_signup(:email, :password);</code>. S'y ajoutent <code>case when</code>, la redirection décidée par l'action (<code>return '/orders/' || :id as redirect;</code>) et le statut d'un code d'erreur (<code>else 'slot_taken' status 409</code>).</p></dd>
 <dd><p><strong>Faille corrigée dans le contrôle des écritures.</strong> Lingot refuse à la compilation une action qui modifierait une ligne que sa règle d'accès ne contrôle pas. Notre agent testeur a montré trois façons de tromper ce contrôle, dont deux dataient de la première version : citer la session sans rien restreindre (<code>and session.user_id is not null</code>) suffisait. Désormais seule une égalité réelle entre une colonne et une valeur contrôlée compte. L'application de référence et la livraison du POC compilent sans changement.</p></dd>

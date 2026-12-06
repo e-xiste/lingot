@@ -4,7 +4,7 @@ Le serveur MCP est la seule source de connaissance de l'agent A du POC : un mod�
 
 ## Principes
 
-- **Court.** La spécification tient en moins de 5 000 tokens. Mesure-la.
+- **Court.** La spécification tient en moins de 6 500 tokens (5 000 jusqu'au 6 décembre 2026, voir `docs/08-decisions.md`). Mesure-la.
 - **Par l'exemple.** Une application complète vaut mieux qu'une grammaire.
 - **Jamais la solution.** Aucune ressource ne contient de Todo, de tâche, de liste de tâches ni d'extrait de `reference/todo/`.
 - **Les erreurs enseignent.** Le compilateur corrige l'agent plus sûrement que la documentation. Chaque erreur renvoie à sa fiche.
@@ -18,7 +18,7 @@ Serveur local sur l'entrée et la sortie standard, lancé par `lingot mcp`. Vér
 
 | URI | Contenu | Taille cible |
 |---|---|---|
-| `lingot://spec` | Le langage complet : projet, types, huit déclarations, gabarits, formulaires, commandes | moins de 5 000 tokens |
+| `lingot://spec` | Le langage complet : projet, types, huit déclarations, gabarits, formulaires, commandes | moins de 6 500 tokens |
 | `lingot://exemples/notes` | L'application d'exemple, tous fichiers concaténés avec leur chemin | moins de 4 000 tokens |
 | `lingot://recettes/pagination` | Vue paginée, lien « page suivante », filtres conservés | moins de 500 tokens chacune |
 | `lingot://recettes/partage` | Table de membres, prédicats de lecture et d'écriture, règles | |
@@ -67,7 +67,7 @@ Ce journal sert après chaque exécution du POC à repérer les erreurs fréquen
 ## Critères de sortie
 
 1. Toutes les ressources et tous les outils répondent.
-2. `lingot://spec` fait moins de 5 000 tokens et couvre chaque construction utilisée par `reference/todo/`.
+2. `lingot://spec` fait moins de 6 500 tokens et couvre chaque construction utilisée par `reference/todo/`.
 3. Chaque code d'erreur du compilateur a sa fiche.
 4. Aucune ressource ne contient les mots `todo`, `task` ou `tâche`. Un test le vérifie.
 5. Épreuve à blanc : un agent neuf, avec le seul serveur MCP et un cahier des charges d'une troisième application simple (par exemple un carnet d'adresses partagé), produit une application qui passe `lingot check`. Consigne le nombre d'itérations et les erreurs rencontrées.

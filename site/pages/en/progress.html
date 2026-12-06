@@ -32,8 +32,8 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span><code>operator</code> rule, test clock, scheduled job.</li>
 <li><span class="tag tag-done">Done</span>Write check redesigned after the reports of our tester agent.</li>
 <li><span class="tag tag-done">Done</span>Accounts: signup with a profile, forgotten password, redirect by role.</li>
-<li><span class="tag tag-now">Next</span>Uploaded files.</li>
-<li><span class="tag tag-todo">To do</span>Text search; sorting and grouping by a computed value.</li>
+<li><span class="tag tag-done">Done</span>Uploaded files.</li>
+<li><span class="tag tag-now">Next</span>Text search; sorting and grouping by a computed value.</li>
 <li><span class="tag tag-todo">To do</span>Shape of API responses: nested objects.</li>
 <li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
@@ -79,6 +79,9 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
+<dd><p><strong>Uploaded files.</strong> A <code>file</code> type for columns and action parameters. A file's type is recognized from its content, never from its name. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> serves it as an attachment, under the view's access rule, never as a page.</p></dd>
+<dd><p><strong>Write check, third pass.</strong> Two more holes found by our tester agent, and closed: a role branch in an <code>or</code> no longer covers a write, and an account can only be designated by the user's own identity.</p></dd>
+<dd><p><strong>Specification served to agents: budget raised.</strong> From 15,000 to 19,500 bytes. The language nearly doubled in surface in one day; keeping the old budget had removed passages whose absence cost agents extra attempts.</p></dd>
 <dd><p><strong>Write check redesigned.</strong> Our tester agent showed that the morning's fix still left fifteen ways to write someone else's row. The check has been rewritten: the required equality must bear on the row being written, and a parameter only counts if the rule compares it to a column that points to the same table. A <code>public</code> action is no longer exempt. For a row without an owner (a stock, a token), the rule names the exception: <code>policy buy: authenticated unscoped (stock);</code>, visible in <code>lingot access</code>.</p></dd>
 <dd><p><strong>Accounts.</strong> An action can sign up an account and create its profile in the same transaction, log in then redirect by role, or change a forgotten password: <code>let uid = auth_signup(:email, :password);</code>. Also added: <code>case when</code>, a redirect decided by the action (<code>return '/orders/' || :id as redirect;</code>) and the status of an error code (<code>else 'slot_taken' status 409</code>).</p></dd>
 <dd><p><strong>A flaw fixed in the write check.</strong> Lingot rejects at compile time an action that would modify a row its access rule does not control. Our tester agent showed three ways to fool that check, two of which dated from the first version: mentioning the session without restricting anything (<code>and session.user_id is not null</code>) was enough. From now on only a real equality between a column and a controlled value counts. The reference application and the POC delivery compile unchanged.</p></dd>

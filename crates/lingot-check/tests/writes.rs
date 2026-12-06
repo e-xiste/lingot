@@ -255,8 +255,16 @@ fn report_6_f_public_follows_the_same_rule() {
 /// liée à personne, pas l'application qui laisse chacun s'inscrire où il veut.
 #[test]
 fn report_6_g_self_filled_table_is_undecidable_and_admitted() {
-    admitted(&p(
+    // `tags.order_id` n'a pas de `references` : il ne dit pas ce qu'il
+    // désigne, et ne relie donc rien (rapport n° 7).
+    refused(&p(
         &format!("{PAY} and exists (select 1 from tags t where t.order_id = orders.id and t.owner = session.user_id);"),
+        "authenticated",
+    ));
+    // Avec des clés étrangères, c'est la forme exacte d'une table de membres :
+    // indécidable, admis.
+    admitted(&p(
+        "update jobs set title = 'x' where id = :id and exists (select 1 from members m where m.list_id = jobs.list_id and m.user_id = session.user_id);",
         "authenticated",
     ));
 }
@@ -337,9 +345,29 @@ fn legitimate_writes_need_no_exemption() {
            update orders set qty = 2 where id = :x;
          end; policy a: authenticated;",
     );
-    // « Propriétaire ou administrateur » dans la règle.
-    admitted(&p(&format!("{PAY};"), "owns_order(:id) or is_admin()"));
-    admitted(&p(&format!("{PAY};"), "is_admin() or owns_order(:id)"));
+    // « Propriétaire ou administrateur » dans la règle : la branche de rôle
+    // ne contrôle rien (rapport n° 7 : rien ne distingue un administrateur de
+    // « quiconque a une commande »). L'action porte une dérogation.
+    refused(&p(&format!("{PAY};"), "owns_order(:id) or is_admin()"));
+    refused(&p(&format!("{PAY};"), "is_admin() or owns_order(:id)"));
+    admitted(&p(
+        &format!("{PAY};"),
+        "owns_order(:id) or is_admin() unscoped (orders)",
+    ));
+    // Rapport n° 7, 1.1 : une branche qui contrôle un AUTRE paramètre, ou un
+    // faux rôle, ne couvre pas l'écriture.
+    refused(
+        "action a(id id, t id) as begin update orders set status = 'paid' where id = :id; end; policy a: owns_order(:id) or owns_order(:t);",
+    );
+    refused(&p(
+        &format!("{PAY};"),
+        "owns_order(:id) or exists (select 1 from orders o where o.buyer = session.user_id)",
+    ));
+    // Chaque branche contrôle le paramètre : admis.
+    admitted(&p(
+        &format!("{PAY};"),
+        "owns_order(:id) or exists (select 1 from orders o join items i on i.id = o.item_id where o.id = :id and i.owner = session.user_id)",
+    ));
     // Ligne désignée par la règle, droit porté par une table liée : `exists`
     // imbriqué et corrélé (un prédicat appelé sur une colonne), ou jointure.
     admitted(
@@ -369,11 +397,25 @@ fn set_password_follows_the_same_rule() {
     };
     admitted(&set("session.user_id", "authenticated"));
     admitted(&set(":uid", ":uid = session.user_id"));
-    admitted(&set(":uid", "session.user_id = :uid or is_admin()"));
+    refused(&set(":uid", "session.user_id = :uid or is_admin()"));
     admitted(&set(
+        ":uid",
+        "session.user_id = :uid or is_admin() unscoped (auth_user)",
+    ));
+    // Rapport n° 7, 1.2 : un compte ne se contrôle que par l'identité. Une
+    // table qui relie deux utilisateurs ne donne pas le compte de l'autre.
+    refused(&set(
         ":uid",
         "exists (select 1 from admins a where a.user_id = :uid and a.user_id = session.user_id)",
     ));
+    refused(&set(
+        ":uid",
+        "exists (select 1 from orders o where o.buyer = :uid and exists (select 1 from items i where i.id = o.item_id and i.owner = session.user_id))",
+    ));
+    refused(
+        "action a(p id) as begin update orders set status = 'x' where buyer = :p; end;
+         policy a: exists (select 1 from orders o where o.buyer = :p and exists (select 1 from items i where i.id = o.item_id and i.owner = session.user_id));",
+    );
     refused(&set(":uid", "authenticated"));
     refused(&set(":uid", "public"));
     refused(&set(":uid", "is_admin()"));
@@ -576,7 +618,7 @@ fn the_fix_guides_to_the_right_form() {
     let fix =
         fix_of("action a(k text) as begin update counters set n = n + 1 where k = :k; end; policy a: authenticated;");
     assert!(
-        fix.contains("belong to no user (stock, counter, token)") && fix.contains("unscoped (counters)"),
+        fix.contains("not tied to the user") && fix.contains("unscoped (counters)"),
         "{fix}"
     );
     // La dérogation proposée garde celles déjà écrites.

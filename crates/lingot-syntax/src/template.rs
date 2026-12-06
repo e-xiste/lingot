@@ -72,6 +72,8 @@ pub struct FormField {
     pub name: String,
     pub span: Span,
     pub checkbox: bool,
+    /// `<input type="file">` : le champ d'un paramètre `file`.
+    pub file: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -460,6 +462,10 @@ impl<'a> P<'a> {
         let mut lingot_then: Option<Vec<TNode>> = None;
         let mut field_name: Option<(String, Span)> = None;
         let mut is_checkbox = false;
+        let mut is_file = false;
+        let mut has_multiple: Option<Span> = None;
+        // Attribut que Lingot fixe lui-même dans un formulaire d'action.
+        let mut fixed_by_lingot: Option<(String, Span)> = None;
         let mut has_method_or_action: Option<Span> = None;
         loop {
             let ws_start = self.i;
@@ -677,7 +683,11 @@ impl<'a> P<'a> {
                     is_checkbox = literal_value
                         .as_deref()
                         .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
+                    is_file =
+                        name == "input" && literal_value.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("file"));
                 }
+                "multiple" => has_multiple = Some(attr_span),
+                "enctype" | "formenctype" => fixed_by_lingot = Some((attr.clone(), attr_span)),
                 _ => {}
             }
             // Réémission de l'attribut tel qu'écrit.
@@ -698,11 +708,31 @@ impl<'a> P<'a> {
             && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
             && let Some(fi) = self.open_form
         {
+            if is_file && let Some(sp) = has_multiple {
+                return self.fail(
+                    "E0507",
+                    sp,
+                    "`multiple` on a file field: a `file` parameter receives one file",
+                    "remove `multiple`; declare one `file` parameter and one `<input type=\"file\">` per file (four at most)",
+                );
+            }
             self.forms[fi].fields.push(FormField {
                 name: fname,
                 span: fspan,
                 checkbox: is_checkbox,
+                file: is_file,
             });
+        }
+        if let Some((attr, sp)) = fixed_by_lingot
+            && (name != "form" || lingot_action.is_some())
+            && (name == "form" || self.open_form.is_some())
+        {
+            return self.fail(
+                "E0507",
+                sp,
+                format!("`{attr}` in a `lingot-action` form"),
+                format!("remove `{attr}`: the compiler sets the encoding of a `lingot-action` form (`multipart/form-data` when the action takes a `file`)"),
+            );
         }
         if name == "form" {
             if let Some((action, aspan)) = lingot_action {

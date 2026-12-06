@@ -62,6 +62,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Règle operator, en-tête secret, parcours complets, horloge figée, planification",
         include_str!("../resources/recettes/operateur.md"),
     ),
+    (
+        "fichiers",
+        "Fichier téléversé : type file, formulaire, liste, download",
+        include_str!("../resources/recettes/fichiers.md"),
+    ),
 ];
 
 macro_rules! example_files {

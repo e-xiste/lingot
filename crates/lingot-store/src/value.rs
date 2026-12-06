@@ -1,6 +1,7 @@
 //! Valeurs et types du langage, avec leur forme texte (URL, formulaire, JSON).
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 /// Type d'une colonne ou d'un paramètre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -17,6 +18,129 @@ pub enum ColType {
     /// jamais à une colonne ni à un paramètre. À l'exécution, c'est un
     /// `Value::Int` en microsecondes, l'unité des `timestamp`.
     Interval,
+    /// Fichier téléversé : colonne ou paramètre d'action. Ni clé, ni tri, ni
+    /// comparaison : le compilateur ne le laisse lire que par `file_name`,
+    /// `file_size` et `file_type`.
+    File,
+}
+
+/// Type reconnu au début du contenu d'un fichier, jamais à son nom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileKind {
+    Unknown,
+    Pdf,
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+}
+
+impl FileKind {
+    /// Reconnaît le type aux premiers octets du contenu.
+    pub fn sniff(content: &[u8]) -> FileKind {
+        if content.starts_with(b"%PDF-") {
+            FileKind::Pdf
+        } else if content.starts_with(&[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
+            FileKind::Png
+        } else if content.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            FileKind::Jpeg
+        } else if content.starts_with(b"GIF87a") || content.starts_with(b"GIF89a") {
+            FileKind::Gif
+        } else if content.len() >= 12 && &content[..4] == b"RIFF" && &content[8..12] == b"WEBP" {
+            FileKind::Webp
+        } else {
+            FileKind::Unknown
+        }
+    }
+
+    /// Valeur de `file_type(f)` ; `None` pour un type non reconnu.
+    pub fn name(self) -> Option<&'static str> {
+        Some(match self {
+            FileKind::Unknown => return None,
+            FileKind::Pdf => "pdf",
+            FileKind::Png => "png",
+            FileKind::Jpeg => "jpeg",
+            FileKind::Gif => "gif",
+            FileKind::Webp => "webp",
+        })
+    }
+
+    /// `Content-Type` d'un téléchargement : jamais un type exécutable.
+    pub fn content_type(self) -> &'static str {
+        match self {
+            FileKind::Unknown => "application/octet-stream",
+            FileKind::Pdf => "application/pdf",
+            FileKind::Png => "image/png",
+            FileKind::Jpeg => "image/jpeg",
+            FileKind::Gif => "image/gif",
+            FileKind::Webp => "image/webp",
+        }
+    }
+
+    pub fn code(self) -> u8 {
+        match self {
+            FileKind::Unknown => 0,
+            FileKind::Pdf => 1,
+            FileKind::Png => 2,
+            FileKind::Jpeg => 3,
+            FileKind::Gif => 4,
+            FileKind::Webp => 5,
+        }
+    }
+
+    pub fn from_code(c: u8) -> FileKind {
+        match c {
+            1 => FileKind::Pdf,
+            2 => FileKind::Png,
+            3 => FileKind::Jpeg,
+            4 => FileKind::Gif,
+            5 => FileKind::Webp,
+            _ => FileKind::Unknown,
+        }
+    }
+}
+
+/// Nombre maximal de caractères du nom d'un fichier.
+pub const FILE_NAME_MAX_CHARS: usize = 255;
+
+/// Nom d'affichage d'un fichier : le dernier segment du nom d'origine (tout ce
+/// qui précède le dernier `/` ou `\` est retiré), sans caractère de contrôle
+/// ni marque de sens d'écriture (un nom ne s'affiche pas à l'envers), tronqué
+/// à `FILE_NAME_MAX_CHARS` caractères. Jamais un chemin.
+pub fn clean_file_name(raw: &str) -> String {
+    let last = raw.rsplit(['/', '\\']).next().unwrap_or("");
+    last.chars()
+        .filter(|c| !c.is_control() && !matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'))
+        .take(FILE_NAME_MAX_CHARS)
+        .collect()
+}
+
+/// Un fichier. Dans une ligne : une référence (`blob`), le nom, la taille et
+/// le type reconnu, sans le contenu. Dans un paramètre d'action : le contenu,
+/// que l'écriture de la ligne range dans l'arbre des fichiers.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileValue {
+    /// Clé du contenu dans l'arbre des fichiers ; 0 tant qu'il n'est pas rangé.
+    pub blob: u64,
+    pub name: Box<str>,
+    /// Taille du contenu, en octets.
+    pub size: u64,
+    pub kind: FileKind,
+    /// Le contenu, pour un fichier reçu et pas encore rangé.
+    pub content: Option<Arc<[u8]>>,
+}
+
+impl FileValue {
+    /// Un fichier reçu : nom nettoyé, type reconnu au contenu.
+    pub fn received(raw_name: &str, content: &[u8]) -> FileValue {
+        FileValue {
+            blob: 0,
+            name: clean_file_name(raw_name).into(),
+            size: content.len() as u64,
+            kind: FileKind::sniff(content),
+            content: Some(content.into()),
+        }
+    }
 }
 
 /// Une valeur à l'exécution.
@@ -35,6 +159,8 @@ pub enum Value {
     Enum(u8),
     /// Lignes imbriquées (`array(select ...)`, lignes d'une vue).
     List(Vec<Vec<Value>>),
+    /// Fichier téléversé.
+    File(Box<FileValue>),
 }
 
 impl Value {
@@ -274,7 +400,8 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
         ColType::Date => Value::Date(parse_date(s)?),
         ColType::Timestamp => Value::Ts(parse_timestamp(s)?),
         // Une durée n'a pas de forme texte : elle n'entre ni ne sort.
-        ColType::Interval => return None,
+        // Un fichier n'a pas de forme texte : il arrive par un formulaire.
+        ColType::Interval | ColType::File => return None,
         ColType::Enum(e) => {
             let rank = enums.get(e as usize)?.iter().position(|v| v == s)?;
             Value::Enum(rank as u8)
@@ -285,7 +412,7 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
 /// Écrit la forme texte d'une valeur scalaire. Rien pour `null` et les listes.
 pub fn write_text(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) {
     match v {
-        Value::Null | Value::List(_) => {}
+        Value::Null | Value::List(_) | Value::File(_) => {}
         Value::Id(n) => push_num(out, *n, 1),
         Value::Int(n) => {
             if *n < 0 {
@@ -310,6 +437,65 @@ pub fn write_text(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_type_is_sniffed_from_the_first_bytes() {
+        let cases: [(&[u8], Option<&str>); 14] = [
+            (b"%PDF-1.7\n", Some("pdf")),
+            (b"%PDF-", Some("pdf")),
+            (b"%PDF", None),
+            (b" %PDF-1.7", None),
+            (b"\x89PNG\r\n\x1a\n\0\0", Some("png")),
+            (b"\x89PNG\r\n\x1a", None),
+            (b"\xff\xd8\xff\xe0", Some("jpeg")),
+            (b"\xff\xd8", None),
+            (b"GIF87a", Some("gif")),
+            (b"GIF89a..", Some("gif")),
+            (b"GIF88a", None),
+            (b"RIFF\x01\x02\x03\x04WEBPVP8 ", Some("webp")),
+            (b"RIFF\x01\x02\x03\x04WAVE", None),
+            (b"<!doctype html><script>", None),
+        ];
+        for (content, kind) in cases {
+            assert_eq!(FileKind::sniff(content).name(), kind, "{content:?}");
+        }
+        assert_eq!(FileKind::sniff(b"").name(), None);
+        // Un type non reconnu n'est jamais servi sous un type affichable.
+        assert_eq!(FileKind::Unknown.content_type(), "application/octet-stream");
+        for k in [
+            FileKind::Unknown,
+            FileKind::Pdf,
+            FileKind::Png,
+            FileKind::Jpeg,
+            FileKind::Gif,
+            FileKind::Webp,
+        ] {
+            assert_eq!(FileKind::from_code(k.code()), k);
+            assert!(!k.content_type().contains("html") && !k.content_type().contains("svg"));
+        }
+        assert_eq!(FileKind::from_code(200), FileKind::Unknown);
+    }
+
+    #[test]
+    fn file_names_are_display_text() {
+        for (raw, clean) in [
+            ("a.pdf", "a.pdf"),
+            ("../../etc/passwd", "passwd"),
+            ("C:\\x\\y.pdf", "y.pdf"),
+            ("/a/b\\c/d.png", "d.png"),
+            ("dir/", ""),
+            ("..", ".."),
+            ("a\r\nb\tc\0d\u{7f}e\u{85}.pdf", "abcde.pdf"),
+            ("a\"b'<>&.pdf", "a\"b'<>&.pdf"),
+            ("fdp.\u{202e}exe", "fdp.exe"),
+            ("été 文.pdf", "été 文.pdf"),
+        ] {
+            assert_eq!(clean_file_name(raw), clean, "{raw:?}");
+        }
+        assert_eq!(clean_file_name(&"é".repeat(300)).chars().count(), 255);
+        let f = FileValue::received("x/../y.pdf", b"\x89PNG\r\n\x1a\n");
+        assert_eq!((&*f.name, f.size, f.kind, f.blob), ("y.pdf", 8, FileKind::Png, 0));
+    }
 
     #[test]
     fn dates_round_trip() {

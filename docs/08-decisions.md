@@ -344,3 +344,32 @@ Rapport n° 6 du testeur : le resserrement du matin laissait quinze formes où u
 Limites connues, assumées : une table de membres que l'utilisateur remplit lui-même (indécidable) ; une corrélation de même cible mais sur une autre ligne (`o.item_id = orders.item_id and o.buyer = session.user_id`) ; `on delete cascade` efface ce que le schéma dit. Deux assertions d'un test du matin passent d'« admis » à E0305 (`qty = :n`, `code = :code` : exactement le cas c du rapport) ; neuf actions `public` de tests reçoivent `unscoped`.
 
 Autres constats du rapport n° 6, ouverts : un travail planifié ne tourne qu'un intervalle après le démarrage et ne garde aucun état (un travail quotidien sur un service redéployé chaque jour ne tourne jamais) ; secret de l'opérateur absent ou vide sans avertissement, sans longueur minimale ; `header = "X-Forwarded-For"` accepté ; horloge figeable en l'an 10000.
+
+## Fichiers téléversés (6 décembre 2026)
+
+Manque n° 6 du sujet Réservations. Règles dans `docs/02-langage-v0.md`, recette `fichiers`.
+
+- **Type `file`** (colonne et paramètre d'action) ; `file_name`, `file_size`, `file_type` ; le type se reconnaît au contenu (`pdf`, `png`, `jpeg`, `gif`, `webp`), jamais au nom ni au type déclaré.
+- **`download "<chemin>" (...) from <vue>(...);`** : la vue `returns one` projette la seule colonne `file` ; l'accès est sa règle. Toujours `Content-Disposition: attachment`, `nosniff`, CSP `sandbox`, `no-store`. Jamais `inline`, jamais comme HTML.
+- **Formulaire seulement** : `multipart/form-data` analysé à la main, strict ; `enctype` ajouté par Lingot ; champ `type="file"` vérifié à la compilation. Pas de fichier par l'API JSON.
+- **Limites** : `[uploads] max_file_bytes` (2 Mio par défaut, 32 Mio au plus), 4 fichiers par action, corps borné avant lecture (413), codes `file_too_large` et `file_empty`.
+- **Stockage** dans le fichier de données, hors des lignes ; écrit et supprimé dans la transaction (suppression, cascade, remplacement). Un fichier n'est jamais partagé entre deux lignes.
+- Un `file` ne se lit que par ses trois fonctions (ni `is null`, ni `coalesce`, ni `case`) et ne s'écrit que depuis un paramètre.
+- Codes nouveaux : E0219, E0605.
+- Dettes : contenu lu en entier en mémoire à l'envoi et au téléchargement ; `lingot access` ne liste pas les routes `download` ; pas d'essai avec un vrai navigateur.
+
+## Contrôle des écritures, troisième passe ; budget de la spécification (6 décembre 2026)
+
+Rapport n° 7 du testeur : la refonte tient sur environ 190 formes, deux trous restaient.
+
+- **Faux contrôle de rôle** : `policy a: owns(:id) or owns(:t);` laissait écrire la ligne `:id` d'autrui à qui possède `:t`. Rien ne distingue à la compilation un administrateur de « quiconque a une commande ». Désormais **chaque branche d'un `or` contrôle le paramètre** ; une action d'administrateur porte `unscoped`, donc se voit à la relecture.
+- **Le compte comme lien** : toutes les colonnes d'utilisateur ont `auth_user` pour cible ; « b a commandé un article de c » donnait à c le mot de passe de b. Désormais **un compte ne se désigne que par l'identité**, et une égalité entre deux colonnes de compte ne relie rien.
+- **Une colonne `id` sans `references` ne relie rien** et ne vaut pas colonne de compte, sauf défaut `session.user_id`.
+- Trois assertions des tests de la veille passent d'« admis » à E0305 (propriétaire ou administrateur, compte contrôlé par une table) : c'est l'objet du changement.
+- Ouverts : `unscoped (t)` couvre toutes les écritures de l'action sur `t`, sans détail dans `lingot access` ; le `fix` oriente mal pour une règle de groupe ; mot de passe oublié sans limite de demandes et avec 0,5 ms d'écart entre adresse connue et inconnue ; supprimer son propre compte n'a aucune forme.
+
+**Budget de `lingot://spec` relevé de 5 000 à 6 500 tokens** (15 000 à 19 500 octets). Le langage a presque doublé de surface dans la journée, et tenir l'ancien budget avait fait retirer le rappel des outils, la liste des constructions SQL refusées et réduire la règle d'écriture à une phrase de quatre-vingt-dix mots : le testeur a montré que cela coûte des appels à `lingot_check`, et qu'une règle de sécurité illisible pousse aux contournements. Ces trois passages sont rétablis. La spécification fait 16 068 octets. Le budget reste une contrainte : toute hausse future se justifiera par une mesure du même genre.
+
+## Mesure de non-régression (6 décembre 2026)
+
+Campagne courte sur le binaire du commit a6d68eb : un million de tâches, 64 connexions, 10 s d'échauffement, 20 s de mesure, une répétition, machine occupée par une compilation. Débits (req/s), entre parenthèses la campagne complète du 5 décembre : P1 5 193 (4 970), P2 14 438 (15 196), P3 13 474 (13 027), P4 4 951 (4 552), P5 47 714 (47 306), A1 39 865 (40 544), A2 17 844 (16 959), A3 4 654 (2 628), M1 5 213 (2 325). Aucune erreur. Lecture : pas de régression ; l'écart d'A3 et M1 n'est pas expliqué et n'est pas retenu comme un gain. Non versé dans `mesures/`.

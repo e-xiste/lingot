@@ -9,7 +9,11 @@ pub const TREE_JOURNAL: usize = 1;
 pub const TREE_AUTH_PW: usize = 2;
 pub const TREE_AUTH_SESSIONS: usize = 3;
 pub const TREE_AUTH_TOKENS: usize = 4;
-pub const SYS_TREES: [&str; 5] = ["meta", "journal", "auth/pw", "auth/sessions", "auth/tokens"];
+/// Contenu des fichiers téléversés : clé = référence (8 octets, gros-boutiste),
+/// valeur = les octets. Hors des lignes : lire une ligne ne charge aucun
+/// contenu.
+pub const TREE_FILES: usize = 5;
+pub const SYS_TREES: [&str; 6] = ["meta", "journal", "auth/pw", "auth/sessions", "auth/tokens", "files"];
 
 /// Indice de la table intégrée `auth_user`.
 pub const TABLE_AUTH_USER: usize = 0;

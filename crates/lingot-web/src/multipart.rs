@@ -1,0 +1,377 @@
+//! Corps `multipart/form-data` d'un formulaire qui envoie un fichier
+//! (RFC 7578). Analyse stricte, écrite à la main : tout ce qui n'est pas la
+//! forme qu'envoient les navigateurs et `curl` est refusé, sans rien deviner.
+//!
+//! ```text
+//! --frontière CRLF
+//! Content-Disposition: form-data; name="doc"; filename="a.pdf" CRLF
+//! Content-Type: application/pdf CRLF          (facultatif, jamais cru)
+//! CRLF
+//! <octets> CRLF
+//! --frontière-- [CRLF]
+//! ```
+//!
+//! Le type déclaré par une partie est ignoré : le type d'un fichier se
+//! reconnaît à son contenu.
+
+/// Longueur maximale d'une frontière (RFC 2046).
+pub const MAX_BOUNDARY: usize = 70;
+/// Taille maximale des en-têtes d'une partie.
+pub const MAX_PART_HEAD: usize = 1024;
+
+/// Une partie du corps.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Part<'a> {
+    pub name: String,
+    /// Nom d'origine, tel qu'envoyé : présent pour un champ fichier.
+    pub filename: Option<String>,
+    pub data: &'a [u8],
+}
+
+/// La frontière annoncée par `Content-Type`. `Ok(None)` : ce n'est pas du
+/// `multipart/form-data`. `Err` : c'en est, mais la frontière manque ou n'est
+/// pas admise.
+pub fn boundary(content_type: &str) -> Result<Option<&str>, &'static str> {
+    let mut parts = content_type.split(';');
+    let media = parts.next().unwrap_or("").trim();
+    if !media.eq_ignore_ascii_case("multipart/form-data") {
+        return Ok(None);
+    }
+    let mut found = None;
+    for p in parts {
+        let Some((key, value)) = p.split_once('=') else {
+            return Err("malformed `Content-Type` parameter");
+        };
+        if !key.trim().eq_ignore_ascii_case("boundary") {
+            return Err("unexpected `Content-Type` parameter: only `boundary` is accepted");
+        }
+        if found.is_some() {
+            return Err("`boundary` is given twice");
+        }
+        let value = value.trim();
+        let value = match value.strip_prefix('"') {
+            Some(q) => q.strip_suffix('"').ok_or("unterminated quoted `boundary`")?,
+            None => value,
+        };
+        found = Some(value);
+    }
+    let b = found.ok_or("`Content-Type: multipart/form-data` has no `boundary`")?;
+    // Les caractères de la RFC 2046, sans l'espace.
+    let allowed = |c: u8| c.is_ascii_alphanumeric() || b"'()+_,-./:=?".contains(&c);
+    if b.is_empty() || b.len() > MAX_BOUNDARY || !b.bytes().all(allowed) {
+        return Err("`boundary` must be 1 to 70 characters among letters, digits and '()+_,-./:=?");
+    }
+    Ok(Some(b))
+}
+
+/// Position de `needle` dans `hay` à partir de `from`.
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let first = *needle.first()?;
+    let mut i = from;
+    while i + needle.len() <= hay.len() {
+        // Saut au prochain premier octet, puis comparaison entière.
+        i += hay[i..=hay.len() - needle.len()].iter().position(|&b| b == first)?;
+        if hay[i..].starts_with(needle) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+const BAD_DISPOSITION: &str = "malformed `Content-Disposition`: write `form-data; name=\"field\"` or `form-data; name=\"field\"; filename=\"name\"`";
+
+/// Lit `form-data; name="..."[; filename="..."]`. Dans une valeur, `\"` vaut
+/// un guillemet (forme de `curl`) ; toute autre barre oblique inverse est
+/// gardée telle quelle (`C:\dossier\a.pdf`). Rend le nom du champ et le nom
+/// du fichier.
+fn disposition(value: &str) -> Result<(String, Option<String>), &'static str> {
+    let value = value.trim();
+    let (kind, mut rest) = value.split_at(value.find(';').unwrap_or(value.len()));
+    if !kind.trim().eq_ignore_ascii_case("form-data") {
+        return Err("a part must be `Content-Disposition: form-data`");
+    }
+    let (mut name, mut filename) = (None, None);
+    while let Some(after) = rest.strip_prefix(';') {
+        let (key, tail) = after.split_once('=').ok_or(BAD_DISPOSITION)?;
+        let tail = tail.strip_prefix('"').ok_or(BAD_DISPOSITION)?;
+        let mut val = String::new();
+        let mut end = None;
+        let mut chars = tail.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '"' => {
+                    end = Some(i + 1);
+                    break;
+                }
+                '\\' if chars.peek().is_some_and(|n| n.1 == '"') => {
+                    chars.next();
+                    val.push('"');
+                }
+                c => val.push(c),
+            }
+        }
+        let slot = match key.trim() {
+            "name" => &mut name,
+            "filename" => &mut filename,
+            _ => return Err("unexpected `Content-Disposition` parameter: only `name` and `filename` are accepted"),
+        };
+        if slot.is_some() {
+            return Err("a `Content-Disposition` parameter is given twice");
+        }
+        *slot = Some(val);
+        rest = tail[end.ok_or(BAD_DISPOSITION)?..].trim_start();
+    }
+    if !rest.is_empty() {
+        return Err(BAD_DISPOSITION);
+    }
+    Ok((name.ok_or("a part has no `name`")?, filename))
+}
+
+/// En-têtes d'une partie : `Content-Disposition`, une fois, et au plus un
+/// `Content-Type`, qui n'est pas lu.
+fn part_head(head: &[u8]) -> Result<(String, Option<String>), &'static str> {
+    let head = std::str::from_utf8(head).map_err(|_| "a part header is not valid UTF-8")?;
+    let mut found = None;
+    let mut typed = false;
+    for line in head.split("\r\n") {
+        let (key, value) = line.split_once(':').ok_or("malformed part header")?;
+        if key.eq_ignore_ascii_case("content-disposition") {
+            if found.is_some() {
+                return Err("a part has two `Content-Disposition` headers");
+            }
+            found = Some(disposition(value)?);
+        } else if key.eq_ignore_ascii_case("content-type") && !typed {
+            typed = true;
+        } else {
+            return Err("unexpected part header: only `Content-Disposition` and one `Content-Type` are accepted");
+        }
+    }
+    found.ok_or("a part has no `Content-Disposition` header")
+}
+
+/// Découpe un corps en parties. `max_parts` : au-delà, le corps est refusé.
+/// Deux parties ne portent jamais le même nom.
+pub fn parse<'a>(body: &'a [u8], boundary: &str, max_parts: usize) -> Result<Vec<Part<'a>>, &'static str> {
+    let truncated = "the body ends before the closing boundary `--<boundary>--`";
+    let mut delim = Vec::with_capacity(boundary.len() + 4);
+    delim.extend_from_slice(b"\r\n--");
+    delim.extend_from_slice(boundary.as_bytes());
+    // Le premier délimiteur n'est pas précédé d'un saut de ligne.
+    if !body.starts_with(&delim[2..]) {
+        return Err("the body must start with `--<boundary>`");
+    }
+    let mut at = delim.len() - 2;
+    let mut parts: Vec<Part<'a>> = Vec::new();
+    loop {
+        match body.get(at..at + 2) {
+            Some(b"--") => {
+                // Fin : rien après, sinon un saut de ligne.
+                return match &body[at + 2..] {
+                    b"" | b"\r\n" => Ok(parts),
+                    _ => Err("unexpected bytes after the closing boundary"),
+                };
+            }
+            Some(b"\r\n") => at += 2,
+            Some(_) => return Err("a boundary line must end with CRLF, or with `--` for the last one"),
+            None => return Err(truncated),
+        }
+        if parts.len() == max_parts {
+            return Err("the body has more parts than the form has fields");
+        }
+        let window = &body[at..body.len().min(at + MAX_PART_HEAD + 4)];
+        let head_len = find(window, b"\r\n\r\n", 0).ok_or(if window.len() < MAX_PART_HEAD + 4 {
+            truncated
+        } else {
+            "the headers of a part are longer than 1024 bytes"
+        })?;
+        let (name, filename) = part_head(&body[at..at + head_len])?;
+        if parts.iter().any(|p| p.name == name) {
+            return Err("two parts have the same `name`");
+        }
+        let start = at + head_len + 4;
+        let end = find(body, &delim, start).ok_or(truncated)?;
+        parts.push(Part {
+            name,
+            filename,
+            data: &body[start..end],
+        });
+        at = end + delim.len();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn part<'a>(name: &str, filename: Option<&str>, data: &'a [u8]) -> Part<'a> {
+        Part {
+            name: name.into(),
+            filename: filename.map(String::from),
+            data,
+        }
+    }
+
+    #[test]
+    fn boundary_of_the_content_type() {
+        assert_eq!(boundary("application/x-www-form-urlencoded"), Ok(None));
+        assert_eq!(boundary("multipart/mixed; boundary=x"), Ok(None));
+        assert_eq!(
+            boundary("multipart/form-data; boundary=----WebKitFormBoundary7MA4YWxkTrZu0gW"),
+            Ok(Some("----WebKitFormBoundary7MA4YWxkTrZu0gW"))
+        );
+        assert_eq!(
+            boundary("Multipart/Form-Data;boundary=\"----geckoformboundary1f2e\""),
+            Ok(Some("----geckoformboundary1f2e"))
+        );
+        assert_eq!(
+            boundary("multipart/form-data; boundary=------------------------d74496d66958873e"),
+            Ok(Some("------------------------d74496d66958873e"))
+        );
+        let seventy = "b".repeat(70);
+        assert_eq!(
+            boundary(&format!("multipart/form-data; boundary={seventy}")),
+            Ok(Some(seventy.as_str()))
+        );
+        for bad in [
+            "multipart/form-data",
+            "multipart/form-data; boundary=",
+            "multipart/form-data; boundary=\"\"",
+            "multipart/form-data; boundary=\"abc",
+            "multipart/form-data; boundary=a b",
+            "multipart/form-data; boundary=a\"b",
+            "multipart/form-data; boundary=a; boundary=b",
+            "multipart/form-data; charset=utf-8; boundary=a",
+            "multipart/form-data; boundary",
+            &format!("multipart/form-data; boundary={seventy}b"),
+        ] {
+            assert!(boundary(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// Ce qu'envoient Chrome, Firefox et curl.
+    #[test]
+    fn bodies_of_the_usual_clients() {
+        let chrome = b"------WebKitFormBoundaryAbC\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\ntok\r\n------WebKitFormBoundaryAbC\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"r\xC3\xA9sum\xC3\xA9.pdf\"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\r\n------WebKitFormBoundaryAbC--\r\n";
+        assert_eq!(
+            parse(chrome, "----WebKitFormBoundaryAbC", 8).unwrap(),
+            vec![
+                part("_csrf", None, b"tok"),
+                part("doc", Some("résumé.pdf"), b"%PDF-1.7")
+            ]
+        );
+        let firefox = b"-----------------------------1234567890\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n-----------------------------1234567890--\r\n";
+        assert_eq!(
+            parse(firefox, "---------------------------1234567890", 8).unwrap(),
+            vec![part("doc", Some(""), b"")]
+        );
+        // curl échappe le guillemet par une barre oblique inverse, et ne finit
+        // pas toujours par un saut de ligne.
+        let curl = b"--------------------------d74496d6\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a\\\"b.png\"\r\nContent-Type: image/png\r\n\r\n\x89PNG\r\n--------------------------d74496d6--";
+        assert_eq!(
+            parse(curl, "------------------------d74496d6", 8).unwrap(),
+            vec![part("doc", Some("a\"b.png"), b"\x89PNG")]
+        );
+        assert_eq!(parse(b"--b--\r\n", "b", 8).unwrap(), vec![]);
+    }
+
+    #[test]
+    fn content_is_kept_byte_for_byte() {
+        // Sauts de ligne, frontière partielle, faux délimiteur sans le saut
+        // de ligne qui le précède, zéros.
+        let content: &[u8] = b"a\r\nb\r\n\r\n--X\r\n--XY\0\r\n-\r\n--XYZ0\r--XYZ\n--XYZ";
+        let mut body = b"--XYZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"x\"\r\n\r\n".to_vec();
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n--XYZ--\r\n");
+        // Le contenu contient `\r\n--XYZ0` : un délimiteur suivi d'autre chose
+        // que CRLF ou `--` est un corps mal formé, pas un contenu deviné.
+        assert!(parse(&body, "XYZ", 8).is_err());
+        let content: &[u8] = b"a\r\nb\r\n\r\n--X\r\n--XY\0\r\n-\r\n-\r--XYZ\n--XYZ";
+        let mut body = b"--XYZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"x\"\r\n\r\n".to_vec();
+        body.extend_from_slice(content);
+        body.extend_from_slice(b"\r\n--XYZ--\r\n");
+        assert_eq!(parse(&body, "XYZ", 8).unwrap(), vec![part("doc", Some("x"), content)]);
+        // Tous les octets.
+        let all: Vec<u8> = (0..=255u8).cycle().take(70_000).collect();
+        let mut body = b"--q\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"x\"\r\n\r\n".to_vec();
+        body.extend_from_slice(&all);
+        body.extend_from_slice(b"\r\n--q--");
+        assert_eq!(parse(&body, "q", 8).unwrap()[0].data, all.as_slice());
+    }
+
+    #[test]
+    fn hostile_names_are_read_as_sent() {
+        let body = |disp: &str| format!("--b\r\nContent-Disposition: {disp}\r\n\r\nx\r\n--b--\r\n").into_bytes();
+        let name_of = |disp: &str| parse(&body(disp), "b", 8).map(|p| p[0].filename.clone());
+        assert_eq!(
+            name_of("form-data; name=\"doc\"; filename=\"C:\\x\\y.pdf\""),
+            Ok(Some("C:\\x\\y.pdf".into()))
+        );
+        assert_eq!(
+            name_of("form-data; name=\"doc\"; filename=\"../../etc/passwd\""),
+            Ok(Some("../../etc/passwd".into()))
+        );
+        assert_eq!(
+            name_of("form-data; name=\"doc\"; filename=\"a%22b;c=d\""),
+            Ok(Some("a%22b;c=d".into()))
+        );
+        assert_eq!(name_of("FORM-DATA;name=\"doc\";filename=\"a\""), Ok(Some("a".into())));
+        for bad in [
+            "attachment; name=\"doc\"",
+            "form-data",
+            "form-data; filename=\"a\"",
+            "form-data; name=doc",
+            "form-data; name=\"doc",
+            "form-data; name=\"doc\" junk",
+            "form-data; name=\"doc\"; name=\"x\"",
+            "form-data; name=\"doc\"; filename*=UTF-8''a",
+            "form-data; name=\"doc\"; size=\"3\"",
+        ] {
+            assert!(name_of(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn malformed_bodies_are_refused() {
+        let ok = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--\r\n";
+        assert!(parse(ok, "b", 8).is_ok());
+        // Tronqué à chaque longueur : jamais accepté, jamais de panique.
+        for n in 0..ok.len() - 2 {
+            assert!(parse(&ok[..n], "b", 8).is_err(), "{n}");
+        }
+        let long = format!(
+            "--b\r\nContent-Disposition: form-data; name=\"a\"; filename=\"{}\"\r\n\r\n1\r\n--b--\r\n",
+            "n".repeat(1100)
+        );
+        let cases: Vec<Vec<u8>> = vec![
+            b"".to_vec(),
+            b"preamble\r\n--b--\r\n".to_vec(),
+            b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--\r\njunk".to_vec(),
+            // Deux parties du même nom.
+            b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n2\r\n--b--\r\n".to_vec(),
+            // En-têtes inconnus, en double, absents.
+            b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\nX-Other: 1\r\n\r\n1\r\n--b--\r\n".to_vec(),
+            b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Type: a/b\r\nContent-Type: c/d\r\n\r\n1\r\n--b--\r\n".to_vec(),
+            b"--b\r\nContent-Type: text/plain\r\n\r\n1\r\n--b--\r\n".to_vec(),
+            b"--b\r\n\r\n1\r\n--b--\r\n".to_vec(),
+            // Sauts de ligne nus.
+            b"--b\nContent-Disposition: form-data; name=\"a\"\n\n1\n--b--\n".to_vec(),
+            // Mauvaise frontière.
+            b"--c\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--c--\r\n".to_vec(),
+            // Nom qui n'est pas de l'UTF-8.
+            b"--b\r\nContent-Disposition: form-data; name=\"\xff\"\r\n\r\n1\r\n--b--\r\n".to_vec(),
+            long.into_bytes(),
+        ];
+        for c in &cases {
+            assert!(
+                parse(c, "b", 8).is_err(),
+                "{}",
+                String::from_utf8_lossy(&c[..c.len().min(80)])
+            );
+        }
+        // Plus de parties que de champs.
+        let three = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"c\"\r\n\r\n2\r\n--b\r\nContent-Disposition: form-data; name=\"d\"\r\n\r\n3\r\n--b--\r\n";
+        assert_eq!(parse(three, "b", 3).map(|p| p.len()), Ok(3));
+        assert!(parse(three, "b", 2).is_err());
+    }
+}

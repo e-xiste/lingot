@@ -432,6 +432,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         ("E0604", "schedule add_note every interval '1 minute';", HOME, TOML),
+        (
+            "E0219",
+            "view v(doc file) as select n.id from notes n where n.owner = session.user_id limit 1; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        ("E0605", "download \"/notes/{id}/file\" (id id) from my_notes();", HOME, TOML),
     ]
 }
 
@@ -2190,11 +2197,11 @@ fn a_write_is_covered_only_by_a_real_equality() {
     );
     let owner = "exists (select 1 from coupons c where c.id = :coupon_id and c.owner = session.user_id)";
     assert!(with_policy(owner).is_empty());
-    // Une branche d'un `or` suffit dans une règle : le propriétaire, ou un compte désigné.
-    assert!(
+    // Une branche de rôle ne contrôle pas le paramètre (rapport n° 7) : refusé sans dérogation.
+    assert_eq!(
         with_policy(&format!(
             "{owner} or exists (select 1 from coupons k where k.owner = session.user_id and k.code = 'admin')"
-        ))
-        .is_empty()
+        )),
+        ["E0305"]
     );
 }

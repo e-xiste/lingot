@@ -260,3 +260,9 @@ Règle `operator`, horloge de test, `schedule`, `let n = update|delete`, `put` e
 ## Comptes, et refonte du contrôle des écritures (6 décembre 2026)
 
 `case`, `let` calculé, `random_token()`, appels `auth_*` dans une action, `redirect`, `status` ; contrôle E0305 réécrit après le rapport n° 6 (`unscoped`, `public` soumis à la règle). 204 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, les trois applications du dépôt compilent sans changement. À faire : nouveau passage du testeur sur la règle refondue ; mesure de performance, aucune depuis le début de la journée.
+
+## Fichiers téléversés, troisième passe du contrôle des écritures (6 décembre 2026)
+
+Type `file`, `download`, formulaire multipart ; contrôle des écritures resserré après le rapport n° 7 ; budget de la spécification MCP porté à 6 500 tokens. 231 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, les trois applications du dépôt compilent sans changement. Campagne de charge courte : pas de régression (détail dans `docs/08-decisions.md`).
+
+Reste pour livrer le sujet Réservations : suite de valeurs (créneaux d'un jour), recherche de texte, tri et regroupement calculés, objets imbriqués et paramètre `limit` dans l'API, forme `{"slots": [...]}`. Puis écrire l'application de référence du sujet et passer `acceptance-reservations/`.
