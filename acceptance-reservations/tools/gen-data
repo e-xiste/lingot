@@ -1,0 +1,552 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Générateur déterministe des jeux de données de l'application Réservations
+ * (annexe D de docs/09-reservations-cahier-des-charges.md).
+ *
+ *   tools/gen-data --out data/petit --small     # petit jeu : 20 / 6 / 4 / 200
+ *   tools/gen-data --out data/grand             # grand jeu : 20 042 / 50 / 100 / 200 000
+ *
+ * Mêmes graine et taille : fichiers identiques octet pour octet. Aucune dépendance, aucun
+ * Math.random, aucune lecture de l'horloge : tout est daté autour de la date de référence
+ * fixe REF, que la suite pose par l'horloge de test avant d'agir.
+ *
+ * À côté du dossier, le fichier <dossier>.cas.json nomme les lignes dont les tests ont
+ * besoin (il n'est pas dans le dossier : l'import ne voit que les quatre fichiers CSV).
+ */
+const fs = require('fs');
+const path = require('path');
+
+/** Date de référence : lundi 1er mars 2027, 08:00 UTC, une heure avant l'ouverture. */
+const REF_ISO = '2027-03-01T08:00:00Z';
+const REF = Date.parse(REF_ISO);
+const REF_DAY = Date.parse('2027-03-01T00:00:00Z');
+const MIN = 60000;
+const HOUR = 3600000;
+const DAY = 86400000;
+
+function usage(code) {
+  process.stderr.write(
+    'Usage : gen-data --out <dossier> [--seed 42] [--small]\n' +
+      '  --out    dossier de sortie (créé au besoin)\n' +
+      '  --seed   graine entière (défaut 42)\n' +
+      '  --small  petit jeu de l\'annexe D (sinon : grand jeu)\n',
+  );
+  process.exit(code);
+}
+
+function parseArgs(argv) {
+  const a = { seed: 42, out: null, small: false };
+  for (let i = 0; i < argv.length; i++) {
+    const k = argv[i];
+    const val = () => {
+      if (i + 1 >= argv.length) usage(2);
+      return argv[++i];
+    };
+    if (k === '--seed') a.seed = Number(val());
+    else if (k === '--out') a.out = val();
+    else if (k === '--small') a.small = true;
+    else if (k === '-h' || k === '--help') usage(0);
+    else {
+      process.stderr.write(`Option inconnue : ${k}\n`);
+      usage(2);
+    }
+  }
+  if (!a.out) usage(2);
+  if (!Number.isInteger(a.seed)) {
+    process.stderr.write('--seed doit être un entier\n');
+    process.exit(2);
+  }
+  return a;
+}
+
+/* ---------- PRNG à graine : un flux indépendant par usage ---------- */
+
+function hashLabel(str) {
+  // xmur3
+  let h = 1779033703 ^ str.length;
+  for (let i = 0; i < str.length; i++) {
+    h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  h = Math.imul(h ^ (h >>> 16), 2246822507);
+  h = Math.imul(h ^ (h >>> 13), 3266489909);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function makeRng(seed, label) {
+  // mulberry32
+  let s = (hashLabel(`${seed}:${label}`) ^ (seed >>> 0)) >>> 0;
+  const next = () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const int = (n) => Math.floor(next() * n); // entier dans [0, n[
+  return { next, int, pick: (arr) => arr[int(arr.length)] };
+}
+
+function shuffle(arr, rng) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = rng.int(i + 1);
+    const t = arr[i];
+    arr[i] = arr[j];
+    arr[j] = t;
+  }
+  return arr;
+}
+
+/* ---------- Formats ---------- */
+
+const pad = (n, w) => String(n).padStart(w, '0');
+const iso = (ms) => new Date(ms).toISOString().slice(0, 19) + 'Z';
+const dateOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+/** Champ CSV : guillemets autour d'un champ qui contient une virgule ou un guillemet. */
+const csv = (v) => {
+  const s = v === null || v === undefined ? '' : String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+/** Instant d'un jour relatif à la date de référence, à l'heure « HH:MM ». */
+const at = (dayOffset, hhmm) => {
+  const [h, m] = hhmm.split(':').map(Number);
+  return REF_DAY + dayOffset * DAY + h * HOUR + m * MIN;
+};
+/** Section 3.3 : à l'entier le plus proche, le demi vers le haut. */
+const discountOf = (price, percent) => Math.floor((price * percent + 50) / 100);
+
+function writeCsv(file, header, rows) {
+  const fd = fs.openSync(file, 'w');
+  let parts = [header, '\n'];
+  for (let i = 0; i < rows.length; i++) {
+    parts.push(rows[i].map(csv).join(','), '\n');
+    if (parts.length >= 16384) {
+      fs.writeSync(fd, parts.join(''));
+      parts = [];
+    }
+  }
+  fs.writeSync(fd, parts.join(''));
+  fs.closeSync(fd);
+}
+
+/* ---------- Vocabulaire ---------- */
+
+const FIRST = [
+  'Ana', 'Luc', 'Zoé', 'Noé', 'Léa', 'Hugo', 'Inès', 'Paul', 'Jade', 'Tom', 'Lina', 'Marc', 'Emma', 'Yanis',
+  'Chloé', 'Théo', 'Nina', 'Samuel', 'Rose', 'Victor', 'Alice', 'Gabriel', 'Mila', 'Jules', 'Sarah', 'Adam',
+  'Louise', 'Malo', 'Agathe', 'Oscar',
+];
+const LAST = [
+  'Petit', 'Roy', 'Moreau', 'Girard', 'Lefèvre', 'Fontaine', 'Chevalier', 'Blanc', 'Garnier', 'Faure', 'Rousseau',
+  'Mercier', 'Dupuis', 'Lemoine', 'Carpentier', 'Meunier', 'Barbier', 'Perrin', 'Renard', 'Colin', 'Vidal',
+  'Caron', 'Picard', 'Aubert', 'Gaillard', 'Brunet', 'Schmitt', 'Leroux', 'Fabre', 'Marchand',
+];
+// Noms de prestations sans accent : leur tri par nom ne dépend d'aucune règle de collation.
+const SERVICE_WORDS = [
+  'Vidange', 'Diagnostic', 'Conseil', 'Montage', 'Entretien', 'Reglage', 'Controle', 'Nettoyage', 'Pose',
+  'Devis',
+];
+
+function password(rng) {
+  const A = 'abcdefghijkmnpqrstuvwxyz23456789';
+  let s = 'mdp-';
+  for (let i = 0; i < 12; i++) s += A[rng.int(A.length)];
+  return s;
+}
+
+/* ---------- Réservations ---------- */
+
+const BOOKING_HEADER =
+  'id,client_id,staff_id,service_id,start,duration_min,price_cents,code_id,discount_percent,discount_cents,total_cents,status,cancel_reason,created_at,reminded_at';
+
+/**
+ * Fabrique une réservation. `price` permet un prix différent du prix courant de la prestation
+ * (prestation modifiée depuis). Le rappel est daté de `start − 24 h` pour une réservation
+ * confirmée dont ce moment est passé, sauf `reminded: false`.
+ */
+function booking(o) {
+  const service = o.service;
+  const price = o.price !== undefined ? o.price : service.price;
+  const percent = o.code ? o.code.percent : 0;
+  const discount = o.code ? discountOf(price, percent) : 0;
+  let reminded = '';
+  if (o.status === 'confirmed' && o.reminded !== false && o.start - DAY <= REF) {
+    reminded = iso(Math.max(o.created, o.start - DAY));
+  }
+  return {
+    id: 0,
+    client: o.client,
+    staff: o.staff,
+    service: service.id,
+    start: o.start,
+    end: o.start + service.duration * MIN,
+    duration: service.duration,
+    price,
+    code: o.code ? o.code.id : '',
+    percent,
+    discount,
+    total: price - discount,
+    status: o.status,
+    reason: o.status === 'cancelled' ? o.reason : '',
+    created: o.created,
+    reminded,
+  };
+}
+
+const bookingRow = (b) => [
+  b.id, b.client, b.staff, b.service, iso(b.start), b.duration, b.price, b.code, b.percent, b.discount, b.total,
+  b.status, b.reason, iso(b.created), b.reminded,
+];
+
+/* ---------- Petit jeu ---------- */
+
+function small(seed) {
+  const rp = makeRng(seed, 'passwords');
+  const users = [[1, 'Dominique Lambert', 'admin01@example.test', password(rp), 'admin']];
+  const staffNames = ['Camille Roy', 'Sacha Morel', 'Élise Durand'];
+  for (let i = 0; i < 3; i++) users.push([2 + i, staffNames[i], `staff${pad(i + 1, 2)}@example.test`, password(rp), 'staff']);
+  // Clients 5 et 6 : seuls noms du jeu qui contiennent « martin » (recherche paginée).
+  // Client 20 : virgule et guillemets, pour la lecture du CSV.
+  const clientNames = [
+    'Ana Martin', 'Luc MARTIN', 'Zoé Petit', 'Noé Moreau', 'Léa Girard', 'Hugo Lefèvre', 'Inès Fontaine',
+    'Paul Chevalier', 'Jade Blanc', 'Tom Garnier', 'Lina Faure', 'Marc Rousseau', 'Emma Mercier', 'Yanis Dupuis',
+    'Chloé Lemoine', 'Dupont, Jean "JD"',
+  ];
+  for (let i = 0; i < 16; i++) {
+    users.push([5 + i, clientNames[i], `client${pad(i + 1, 3)}@example.test`, password(rp), 'client']);
+  }
+
+  const services = [
+    { id: 1, name: 'Vidange', duration: 45, price: 1990, active: true },
+    { id: 2, name: 'Diagnostic', duration: 15, price: 1999, active: true },
+    { id: 3, name: 'Conseil', duration: 30, price: 0, active: true },
+    { id: 4, name: 'Montage complet', duration: 240, price: 1000000, active: true },
+    { id: 5, name: 'Entretien', duration: 60, price: 4500, active: true },
+    { id: 6, name: 'Ancien forfait', duration: 30, price: 1500, active: false },
+  ];
+  const S = Object.fromEntries(services.map((s) => [s.id, s]));
+  const codes = [
+    { id: 1, code: 'HIVER25', percent: 25, validUntil: '', maxUses: '', active: true },
+    { id: 2, code: 'EXPIRE10', percent: 10, validUntil: dateOf(REF_DAY - DAY), maxUses: '', active: true },
+    { id: 3, code: 'EPUISE50', percent: 50, validUntil: '', maxUses: 3, active: true },
+    { id: 4, code: 'INACTIF20', percent: 20, validUntil: '2027-12-31', maxUses: '', active: false },
+  ];
+  const C = Object.fromEntries(codes.map((c) => [c.code, c]));
+
+  const bookings = [];
+  const cases = {};
+  // Occupation par membre du personnel : `live` pour pending et confirmed, `all` pour tout.
+  const live = { 2: [], 3: [], 4: [] };
+  const all = { 2: [], 3: [], 4: [] };
+  const overlaps = (list, s, e) => list.some(([a, b]) => s < b && a < e);
+  const add = (o, name) => {
+    const b = booking(o);
+    if (b.status !== 'cancelled') {
+      if (overlaps(live[b.staff], b.start, b.end)) throw new Error(`chevauchement : ${name || 'aléatoire'}`);
+      live[b.staff].push([b.start, b.end]);
+    }
+    all[b.staff].push([b.start, b.end]);
+    b.id = bookings.length + 1;
+    bookings.push(b);
+    if (name) cases[name] = b.id;
+    return b;
+  };
+
+  // --- Les cas nommés (identifiants 1 à 26) ---
+  add({ client: 7, staff: 2, service: S[1], start: at(3, '10:00'), created: REF - 30 * MIN, status: 'pending' }, 'pending_fresh');
+  add({ client: 7, staff: 3, service: S[2], start: at(5, '11:00'), created: REF - 3 * HOUR, status: 'pending' }, 'pending_old');
+  add({ client: 8, staff: 4, service: S[3], start: at(-1, '16:00'), created: REF - 3 * DAY, status: 'pending' }, 'pending_started');
+  add({ client: 7, staff: 2, service: S[5], start: at(10, '09:00'), created: REF - 2 * DAY, status: 'confirmed' }, 'confirmed_far');
+  add({ client: 7, staff: 2, service: S[1], start: at(0, '14:00'), created: REF - 5 * DAY, status: 'confirmed', reminded: false }, 'confirmed_soon');
+  add({ client: 8, staff: 3, service: S[2], start: at(0, '16:00'), created: REF - 5 * DAY, status: 'confirmed' }, 'confirmed_reminded');
+  add({ client: 7, staff: 4, service: S[1], start: at(-7, '10:00'), created: REF - 12 * DAY, status: 'confirmed' }, 'confirmed_past');
+  add({ client: 7, staff: 2, service: S[2], start: at(6, '15:00'), created: REF - DAY, status: 'cancelled', reason: 'client' }, 'cancelled_client');
+  add({ client: 8, staff: 3, service: S[5], start: at(7, '09:00'), created: REF - 2 * DAY, status: 'cancelled', reason: 'staff' }, 'cancelled_staff');
+  add({ client: 8, staff: 4, service: S[1], start: at(4, '13:00'), created: REF - 2 * DAY, status: 'cancelled', reason: 'expired' }, 'cancelled_expired');
+  add({ client: 9, staff: 2, service: S[1], start: at(12, '09:00'), created: REF - DAY, status: 'confirmed', code: C.HIVER25 }, 'with_code');
+  add({ client: 9, staff: 3, service: S[1], price: 1800, start: at(-20, '09:00'), created: REF - 30 * DAY, status: 'confirmed' }, 'old_price');
+  add({ client: 20, staff: 4, service: S[2], start: at(11, '10:00'), created: REF - DAY, status: 'confirmed' }, 'quoted_client');
+  add({ client: 9, staff: 2, service: S[6], start: at(9, '10:00'), created: REF - 20 * DAY, status: 'confirmed' }, 'inactive_service');
+  // Les trois utilisations de EPUISE50 (dont une annulée : elle compte quand même).
+  add({ client: 9, staff: 3, service: S[5], start: at(-15, '09:00'), created: REF - 18 * DAY, status: 'confirmed', code: C.EPUISE50 }, 'exhausted_use_1');
+  add({ client: 9, staff: 3, service: S[2], start: at(-15, '11:00'), created: REF - 18 * DAY, status: 'confirmed', code: C.EPUISE50 }, 'exhausted_use_2');
+  add({ client: 9, staff: 3, service: S[3], start: at(-15, '14:00'), created: REF - 18 * DAY, status: 'cancelled', reason: 'client', code: C.EPUISE50 }, 'exhausted_use_3');
+  add({ client: 9, staff: 4, service: S[1], start: at(-30, '09:00'), created: REF - 35 * DAY, status: 'confirmed', code: C.EXPIRE10 }, 'expired_code_use_1');
+  add({ client: 9, staff: 4, service: S[5], start: at(-25, '09:00'), created: REF - 35 * DAY, status: 'confirmed', code: C.EXPIRE10 }, 'expired_code_use_2');
+  add({ client: 9, staff: 4, service: S[2], start: at(-40, '09:00'), created: REF - 45 * DAY, status: 'confirmed', code: C.INACTIF20 }, 'inactive_code_use');
+  // Un créneau annulé puis repris : deux lignes sur le même intervalle.
+  add({ client: 8, staff: 3, service: S[5], start: at(8, '14:00'), created: REF - 3 * DAY, status: 'cancelled', reason: 'client' }, 'cancelled_then_rebooked');
+  add({ client: 9, staff: 3, service: S[5], start: at(8, '14:00'), created: REF - 2 * DAY, status: 'confirmed' }, 'rebooked');
+  // Un jour de planning passé : 45 + 15 + 240 = 300 minutes, soit 56 %, plus une annulée.
+  add({ client: 10, staff: 2, service: S[1], start: at(-10, '09:00'), created: REF - 15 * DAY, status: 'confirmed' }, 'planning_1');
+  add({ client: 10, staff: 2, service: S[2], start: at(-10, '10:00'), created: REF - 15 * DAY, status: 'confirmed' }, 'planning_2');
+  add({ client: 10, staff: 2, service: S[5], start: at(-10, '11:00'), created: REF - 15 * DAY, status: 'cancelled', reason: 'staff' }, 'planning_cancelled');
+  add({ client: 10, staff: 2, service: S[4], start: at(-10, '13:00'), created: REF - 15 * DAY, status: 'confirmed' }, 'planning_3');
+  cases.planning = { staff_id: 2, date: dateOf(at(-10, '09:00')), minutes: 300, percent: 56 };
+
+  // --- Le reste, au hasard : jours −60 à −1 et +2 à +14 ---
+  // Jours fermés au hasard : aujourd'hui et demain (seuls les cas nommés y figurent), le jour de
+  // planning, et tout ce qui suit le jour +14 (zone laissée libre aux tests).
+  const rb = makeRng(seed, 'bookings');
+  const pool = [S[1], S[1], S[2], S[2], S[3], S[5], S[5], S[4]];
+  const closed = (staff, d) => d === 0 || d === 1 || (staff === 2 && d === -10);
+  let previous = null;
+  const random = (client, tie) => {
+    for (let tries = 0; tries < 10000; tries++) {
+      const service = rb.pick(pool);
+      let staff = 2 + rb.int(3);
+      let start;
+      if (tie && previous) {
+        // Même début qu'une autre réservation, auprès d'un autre membre du personnel :
+        // le tri par début puis identifiant se voit.
+        start = previous.start;
+        if (staff === previous.staff) staff = 2 + ((staff - 2 + 1) % 3);
+      } else {
+        const d = rb.int(100) < 70 ? -60 + rb.int(60) : 2 + rb.int(13);
+        if (closed(staff, d)) continue;
+        start = at(d, '09:00') + rb.int((540 - service.duration) / 15 + 1) * 15 * MIN;
+      }
+      const end = start + service.duration * MIN;
+      if (end > at(Math.floor((start - REF_DAY) / DAY), '18:00') || overlaps(all[staff], start, end)) {
+        tie = false;
+        continue;
+      }
+      const future = start > REF;
+      const u = rb.int(100);
+      let status;
+      let reason = '';
+      let created;
+      if (future) {
+        if (u < 30) {
+          status = 'pending';
+          created = REF - (1 + rb.int(110)) * MIN;
+        } else {
+          status = u < 85 ? 'confirmed' : 'cancelled';
+          created = REF - 3 * HOUR - rb.int(10 * 86400) * 1000;
+        }
+      } else {
+        status = u < 75 ? 'confirmed' : 'cancelled';
+        created = start - HOUR - rb.int(20 * 86400) * 1000;
+      }
+      if (status === 'cancelled') reason = rb.pick(['client', 'client', 'staff', 'expired']);
+      const code = rb.int(100) < 15 ? C.HIVER25 : null;
+      previous = add({ client, staff, service, start, created, status, reason, code });
+      return;
+    }
+    throw new Error('aucun créneau libre pour une réservation aléatoire');
+  };
+  // Client 5 : 60 réservations exactement (deux pages). Client 6 : 50 exactement (une page pleine).
+  for (let i = 0; i < 60; i++) random(5, i % 6 === 5);
+  for (let i = 0; i < 50; i++) random(6, false);
+  // Clients 10 à 18 : le reste. Le client 19 n'a aucune réservation.
+  while (bookings.length < 200) random(10 + rb.int(9), false);
+
+  cases.clients = { two_pages: 5, full_page: 6, none: 19, quoted: 20 };
+  cases.free_from_day = 15;
+  return {
+    users,
+    services: services.map((s) => [s.id, s.name, s.duration, s.price, s.active]),
+    codes: codes.map((c) => [c.id, c.code, c.percent, c.validUntil, c.maxUses, c.active]),
+    bookings,
+    cases,
+  };
+}
+
+/* ---------- Grand jeu ---------- */
+
+function large(seed) {
+  const N_ADMIN = 2;
+  const N_STAFF = 40;
+  const N_CLIENT = 20000;
+  const N_SERVICES = 50;
+  const N_CODES = 100;
+  const N_BOOKINGS = 200000;
+  const FIRST_DAY = -700; // environ deux ans
+  const LAST_DAY = 49; // les jours +50 à +60 restent libres pour les tests
+  const HEAVY_CLIENT_BOOKINGS = 300;
+
+  const rp = makeRng(seed, 'passwords');
+  const rn = makeRng(seed, 'names');
+  const name = () => `${rn.pick(FIRST)} ${rn.pick(LAST)}`;
+  const users = [];
+  let uid = 0;
+  for (let i = 1; i <= N_ADMIN; i++) users.push([++uid, name(), `admin${pad(i, 2)}@example.test`, password(rp), 'admin']);
+  const staffIds = [];
+  for (let i = 1; i <= N_STAFF; i++) {
+    users.push([++uid, name(), `staff${pad(i, 2)}@example.test`, password(rp), 'staff']);
+    staffIds.push(uid);
+  }
+  const firstClient = uid + 1;
+  for (let i = 1; i <= N_CLIENT; i++) users.push([++uid, name(), `client${pad(i, 5)}@example.test`, password(rp), 'client']);
+
+  const rs = makeRng(seed, 'services');
+  const services = [];
+  for (let i = 1; i <= N_SERVICES; i++) {
+    const price = i === 1 ? 0 : i === 2 ? 1000000 : 500 + rs.int(49501);
+    services.push({
+      id: i,
+      name: `${SERVICE_WORDS[(i - 1) % SERVICE_WORDS.length]} ${pad(i, 2)}`,
+      duration: 15 * (1 + rs.int(16)),
+      price,
+      active: rs.int(10) !== 0,
+    });
+  }
+  const short = services.filter((s) => s.duration <= 60);
+
+  const rc = makeRng(seed, 'codes');
+  const codes = [];
+  for (let i = 1; i <= N_CODES; i++) {
+    const kind = rc.int(3);
+    codes.push({
+      id: i,
+      code: `PROMO${pad(i, 3)}`,
+      percent: i === 1 ? 100 : 1 + rc.int(100),
+      // Un tiers sans date limite, un tiers déjà passé, un tiers à venir.
+      validUntil: kind === 0 ? '' : dateOf(REF_DAY + (kind === 1 ? -(1 + rc.int(600)) : rc.int(300)) * DAY),
+      maxUses: '',
+      active: rc.int(5) !== 0,
+      uses: 0,
+    });
+  }
+
+  // 6 ou 7 réservations par membre du personnel et par jour, total exact.
+  const nDays = LAST_DAY - FIRST_DAY + 1;
+  const nCells = nDays * N_STAFF;
+  const base = Math.floor(N_BOOKINGS / nCells);
+  const extra = new Uint8Array(nCells);
+  extra.fill(1, 0, N_BOOKINGS - base * nCells);
+  shuffle(extra, makeRng(seed, 'per-day'));
+
+  const rb = makeRng(seed, 'bookings');
+  const bookings = [];
+  for (let d = 0, cell = 0; d < nDays; d++) {
+    const dayOffset = FIRST_DAY + d;
+    for (let s = 0; s < N_STAFF; s++, cell++) {
+      const k = base + extra[cell];
+      const chosen = [];
+      let sum = 0;
+      for (let i = 0; i < k; i++) {
+        const svc = rb.pick(services);
+        chosen.push(svc);
+        sum += svc.duration;
+      }
+      // Trop long pour la journée : la prestation la plus longue cède la place à une courte.
+      while (sum > 540) {
+        let longest = 0;
+        for (let i = 1; i < k; i++) if (chosen[i].duration > chosen[longest].duration) longest = i;
+        sum -= chosen[longest].duration;
+        chosen[longest] = rb.pick(short);
+        sum += chosen[longest].duration;
+      }
+      // Le temps restant est réparti en pauses d'un quart d'heure, au hasard.
+      const gaps = new Array(k + 1).fill(0);
+      for (let q = (540 - sum) / 15; q > 0; q--) gaps[rb.int(k + 1)]++;
+      let cursor = at(dayOffset, '09:00');
+      for (let i = 0; i < k; i++) {
+        cursor += gaps[i] * 15 * MIN;
+        const service = chosen[i];
+        const start = cursor;
+        cursor += service.duration * MIN;
+        const future = start > REF;
+        const u = rb.int(100);
+        let status;
+        let reason = '';
+        let created;
+        if (future) {
+          if (u < 25) {
+            status = 'pending';
+            created = REF - (1 + rb.int(110)) * MIN;
+          } else {
+            status = u < 85 ? 'confirmed' : 'cancelled';
+            created = REF - 3 * HOUR - rb.int(9 * 86400) * 1000;
+          }
+        } else {
+          status = u < 80 ? 'confirmed' : 'cancelled';
+          created = start - HOUR - rb.int(30 * 86400) * 1000;
+        }
+        if (status === 'cancelled') reason = rb.pick(['client', 'client', 'staff', 'expired']);
+        // Un code sur 15 % des réservations, encore valable le jour de la création.
+        let code = null;
+        if (rb.int(100) < 15) {
+          for (let tries = 0; tries < 5 && !code; tries++) {
+            const c = rb.pick(codes);
+            if (c.validUntil === '' || dateOf(created) <= c.validUntil) code = c;
+          }
+        }
+        if (code) code.uses++;
+        bookings.push(
+          booking({ client: firstClient + 1 + rb.int(N_CLIENT - 1), staff: staffIds[s], service, start, created, status, reason, code }),
+        );
+      }
+    }
+  }
+  // Identifiants sans rapport avec les dates : trier par identifiant n'est pas trier par début.
+  shuffle(bookings, makeRng(seed, 'ids'));
+  // Le premier client porte beaucoup de réservations (pagination d'un client).
+  for (let i = 0; i < HEAVY_CLIENT_BOOKINGS; i++) bookings[i].client = firstClient;
+  shuffle(bookings, makeRng(seed, 'ids-2'));
+  for (let i = 0; i < bookings.length; i++) bookings[i].id = i + 1;
+
+  // Plafonds d'utilisation : une moitié sans plafond, quelques codes exactement épuisés.
+  const rm = makeRng(seed, 'max-uses');
+  for (const c of codes) {
+    const u = rm.int(10);
+    if (u < 5) c.maxUses = '';
+    else if (u < 6) c.maxUses = Math.max(1, c.uses);
+    else c.maxUses = c.uses + 1 + rm.int(40);
+  }
+
+  const cases = {
+    clients: { heavy: firstClient, heavy_bookings: HEAVY_CLIENT_BOOKINGS },
+    free_from_day: LAST_DAY + 1,
+    first_day: dateOf(at(FIRST_DAY, '09:00')),
+  };
+  return {
+    users,
+    services: services.map((s) => [s.id, s.name, s.duration, s.price, s.active]),
+    codes: codes.map((c) => [c.id, c.code, c.percent, c.validUntil, c.maxUses, c.active]),
+    bookings,
+    cases,
+  };
+}
+
+/* ---------- Écriture ---------- */
+
+function main() {
+  const args = parseArgs(process.argv.slice(2));
+  const t0 = process.hrtime.bigint();
+  const data = args.small ? small(args.seed) : large(args.seed);
+
+  fs.mkdirSync(args.out, { recursive: true });
+  const file = (name) => path.join(args.out, name);
+  writeCsv(file('users.csv'), 'id,name,email,password,role', data.users);
+  writeCsv(file('services.csv'), 'id,name,duration_min,price_cents,active', data.services);
+  writeCsv(file('codes.csv'), 'id,code,percent,valid_until,max_uses,active', data.codes);
+  writeCsv(file('bookings.csv'), BOOKING_HEADER, data.bookings.map(bookingRow));
+  const casesFile = `${args.out.replace(/[\\/]+$/, '')}.cas.json`;
+  fs.writeFileSync(
+    casesFile,
+    JSON.stringify({ ref: REF_ISO, seed: args.seed, small: args.small, ...data.cases }, null, 2) + '\n',
+  );
+
+  const seconds = Number(process.hrtime.bigint() - t0) / 1e9;
+  process.stdout.write(
+    JSON.stringify({
+      out: path.resolve(args.out),
+      cases: path.resolve(casesFile),
+      seed: args.seed,
+      ref: REF_ISO,
+      small: args.small,
+      rows: {
+        'users.csv': data.users.length,
+        'services.csv': data.services.length,
+        'codes.csv': data.codes.length,
+        'bookings.csv': data.bookings.length,
+      },
+      seconds: Math.round(seconds * 1000) / 1000,
+    }) + '\n',
+  );
+}
+
+main();

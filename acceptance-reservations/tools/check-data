@@ -1,0 +1,317 @@
+#!/usr/bin/env node
+'use strict';
+/*
+ * Contrôle de cohérence d'un jeu de données (annexe D), indépendant du générateur : il relit
+ * les fichiers CSV avec son propre analyseur et refait tous les calculs.
+ *
+ *   tools/check-data data/petit
+ *   tools/check-data data/grand
+ *
+ * Sortie : un résumé JSON. Code de sortie non nul à la première incohérence.
+ */
+const fs = require('fs');
+const path = require('path');
+
+const dir = process.argv[2];
+if (!dir) {
+  process.stderr.write('Usage : check-data <dossier>\n');
+  process.exit(2);
+}
+
+const errors = [];
+const fail = (msg) => {
+  if (errors.length < 50) errors.push(msg);
+};
+const check = (cond, msg) => {
+  if (!cond) fail(msg);
+};
+
+/** Analyseur CSV de l'annexe D : virgule, guillemets doubles, guillemet doublé. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) {
+      if (c === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
+      } else field += c;
+    } else if (c === '"') quoted = true;
+    else if (c === ',') {
+      row.push(field);
+      field = '';
+    } else if (c === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (c !== '\r') field += c;
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function load(name, header) {
+  const rows = parseCsv(fs.readFileSync(path.join(dir, name), 'utf8'));
+  check(rows[0].join(',') === header, `${name} : en-tête « ${rows[0].join(',')} »`);
+  const cols = header.split(',');
+  return rows.slice(1).map((r, i) => {
+    check(r.length === cols.length, `${name} ligne ${i + 2} : ${r.length} champs`);
+    return Object.fromEntries(cols.map((c, j) => [c, r[j]]));
+  });
+}
+
+const users = load('users.csv', 'id,name,email,password,role');
+const services = load('services.csv', 'id,name,duration_min,price_cents,active');
+const codes = load('codes.csv', 'id,code,percent,valid_until,max_uses,active');
+const bookings = load(
+  'bookings.csv',
+  'id,client_id,staff_id,service_id,start,duration_min,price_cents,code_id,discount_percent,discount_cents,total_cents,status,cancel_reason,created_at,reminded_at',
+);
+const cases = JSON.parse(fs.readFileSync(`${dir.replace(/[\\/]+$/, '')}.cas.json`, 'utf8'));
+
+const INT = /^(0|[1-9]\d*)$/;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const int = (s, what) => {
+  check(INT.test(s), `${what} : entier attendu, « ${s} »`);
+  return Number(s);
+};
+const instant = (s, what) => {
+  const ms = Date.parse(s);
+  check(INSTANT.test(s) && !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 19) + 'Z' === s, `${what} : instant « ${s} »`);
+  return ms;
+};
+const validDate = (s) => DATE.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+const unique = (rows, key, what, fold = (x) => x) => {
+  const seen = new Set(rows.map((r) => fold(r[key])));
+  check(seen.size === rows.length, `${what} : valeurs de ${key} en double`);
+};
+const chars = (s) => Array.from(s).length;
+
+const REF = Date.parse(cases.ref);
+const REF_DAY = Date.parse(cases.ref.slice(0, 10) + 'T00:00:00Z');
+const DAY = 86400000;
+const small = users.length === 20;
+
+/* ---------- Volumes ---------- */
+
+const count = (role) => users.filter((u) => u.role === role).length;
+const expected = small
+  ? { users: 20, admin: 1, staff: 3, client: 16, services: 6, codes: 4, bookings: 200 }
+  : { users: 20042, admin: 2, staff: 40, client: 20000, services: 50, codes: 100, bookings: 200000 };
+const actual = {
+  users: users.length, admin: count('admin'), staff: count('staff'), client: count('client'),
+  services: services.length, codes: codes.length, bookings: bookings.length,
+};
+check(JSON.stringify(actual) === JSON.stringify(expected), `volumes : ${JSON.stringify(actual)}, attendu ${JSON.stringify(expected)}`);
+
+/* ---------- Utilisateurs, prestations, codes ---------- */
+
+unique(users, 'id', 'users.csv');
+unique(users, 'email', 'users.csv', (e) => e.toLowerCase());
+const userById = new Map();
+for (const u of users) {
+  int(u.id, `utilisateur ${u.id}`);
+  check(chars(u.name) >= 1 && chars(u.name) <= 100, `utilisateur ${u.id} : nom`);
+  check(chars(u.password) >= 8, `utilisateur ${u.id} : mot de passe`);
+  check(['client', 'staff', 'admin'].includes(u.role), `utilisateur ${u.id} : rôle`);
+  userById.set(u.id, u);
+}
+
+unique(services, 'id', 'services.csv');
+const serviceById = new Map();
+for (const s of services) {
+  const d = int(s.duration_min, `prestation ${s.id}`);
+  const p = int(s.price_cents, `prestation ${s.id}`);
+  check(chars(s.name) >= 1 && chars(s.name) <= 100, `prestation ${s.id} : nom`);
+  check(d % 15 === 0 && d >= 15 && d <= 240, `prestation ${s.id} : durée ${d}`);
+  check(p >= 0 && p <= 1000000, `prestation ${s.id} : prix ${p}`);
+  check(s.active === 'true' || s.active === 'false', `prestation ${s.id} : actif`);
+  serviceById.set(s.id, s);
+}
+
+unique(codes, 'id', 'codes.csv');
+unique(codes, 'code', 'codes.csv');
+const codeById = new Map();
+for (const c of codes) {
+  const p = int(c.percent, `code ${c.code}`);
+  check(/^[A-Z0-9]{3,20}$/.test(c.code), `code ${c.code} : forme`);
+  check(p >= 1 && p <= 100, `code ${c.code} : pourcentage`);
+  check(c.valid_until === '' || validDate(c.valid_until), `code ${c.code} : date limite`);
+  if (c.max_uses !== '') int(c.max_uses, `code ${c.code}`);
+  check(c.active === 'true' || c.active === 'false', `code ${c.code} : actif`);
+  codeById.set(c.id, { ...c, uses: 0 });
+}
+
+/* ---------- Réservations ---------- */
+
+unique(bookings, 'id', 'bookings.csv');
+const byStaff = new Map();
+const statusCount = { pending: 0, confirmed: 0, cancelled: 0 };
+let minStart = Infinity;
+let maxStart = -Infinity;
+let withCode = 0;
+for (const b of bookings) {
+  const w = `réservation ${b.id}`;
+  int(b.id, w);
+  const client = userById.get(b.client_id);
+  const staff = userById.get(b.staff_id);
+  const service = serviceById.get(b.service_id);
+  check(client && client.role === 'client', `${w} : client_id ${b.client_id} n'est pas un client`);
+  check(staff && staff.role === 'staff', `${w} : staff_id ${b.staff_id} n'est pas un staff`);
+  check(service, `${w} : service_id ${b.service_id} inconnu`);
+
+  const start = instant(b.start, w);
+  const created = instant(b.created_at, w);
+  const duration = int(b.duration_min, w);
+  const end = start + duration * 60000;
+  const dayStart = Math.floor(start / DAY) * DAY;
+  check(duration % 15 === 0 && duration >= 15 && duration <= 240, `${w} : durée ${duration}`);
+  check((start - dayStart) % 900000 === 0, `${w} : début hors quart d'heure`);
+  check(start >= dayStart + 9 * 3600000 && end <= dayStart + 18 * 3600000, `${w} : hors horaires d'ouverture`);
+  check(created <= start, `${w} : créée après son début`);
+  check(created <= REF, `${w} : créée après la date de référence`);
+  check(dayStart <= Math.floor(created / DAY) * DAY + 60 * DAY, `${w} : début à plus de 60 jours de la création`);
+  minStart = Math.min(minStart, start);
+  maxStart = Math.max(maxStart, start);
+
+  // Montants : section 3.3.
+  const price = int(b.price_cents, w);
+  const percent = int(b.discount_percent, w);
+  const discount = int(b.discount_cents, w);
+  const total = int(b.total_cents, w);
+  check(price >= 0 && price <= 1000000, `${w} : prix`);
+  if (b.code_id === '') {
+    check(percent === 0 && discount === 0, `${w} : remise sans code`);
+  } else {
+    const code = codeById.get(b.code_id);
+    check(code, `${w} : code_id ${b.code_id} inconnu`);
+    if (code) {
+      code.uses++;
+      withCode++;
+      check(percent === Number(code.percent), `${w} : pourcentage ${percent} ≠ ${code.percent}`);
+      check(code.valid_until === '' || b.created_at.slice(0, 10) <= code.valid_until, `${w} : code expiré à la création`);
+    }
+  }
+  // arrondi(x) = partie entière de x + 1/2, en arithmétique entière.
+  check(discount === Math.floor((price * percent + 50) / 100), `${w} : remise ${discount} pour ${price} à ${percent} %`);
+  check(total === price - discount, `${w} : total ${total}`);
+
+  check(b.status in statusCount, `${w} : état « ${b.status} »`);
+  statusCount[b.status]++;
+  if (b.status === 'cancelled') check(['client', 'staff', 'expired'].includes(b.cancel_reason), `${w} : motif « ${b.cancel_reason} »`);
+  else check(b.cancel_reason === '', `${w} : motif sans annulation`);
+  if (b.reminded_at !== '') {
+    const reminded = instant(b.reminded_at, w);
+    check(b.status === 'confirmed', `${w} : rappel sans confirmation`);
+    check(reminded >= created && reminded <= REF && reminded < start && start <= reminded + DAY, `${w} : date du rappel`);
+  }
+
+  if (b.status !== 'cancelled') {
+    if (!byStaff.has(b.staff_id)) byStaff.set(b.staff_id, []);
+    byStaff.get(b.staff_id).push([start, end, b.id]);
+  }
+  // Zone libre : rien après le jour annoncé par le fichier des cas.
+  check(start < REF_DAY + cases.free_from_day * DAY, `${w} : dans la zone laissée libre aux tests`);
+}
+
+// Aucun chevauchement entre réservations pending ou confirmed d'un même membre du personnel.
+let overlaps = 0;
+for (const [staff, list] of byStaff) {
+  list.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  let maxEnd = -Infinity;
+  let holder = null;
+  for (const [s, e, id] of list) {
+    if (s < maxEnd) {
+      overlaps++;
+      fail(`chevauchement chez le staff ${staff} : réservations ${holder} et ${id}`);
+    }
+    if (e > maxEnd) {
+      maxEnd = e;
+      holder = id;
+    }
+  }
+}
+
+// Utilisations des codes.
+for (const c of codeById.values()) {
+  if (c.max_uses !== '') check(c.uses <= Number(c.max_uses), `code ${c.code} : ${c.uses} utilisations pour un maximum de ${c.max_uses}`);
+}
+
+/* ---------- Propres à chaque jeu ---------- */
+
+const spanDays = Math.round((maxStart - minStart) / DAY);
+if (small) {
+  const of = (client) => bookings.filter((b) => Number(b.client_id) === client).length;
+  check(of(cases.clients.two_pages) === 60, 'petit jeu : le client à deux pages a 60 réservations');
+  check(of(cases.clients.full_page) === 50, 'petit jeu : le client à une page pleine a 50 réservations');
+  check(of(cases.clients.none) === 0, 'petit jeu : un client sans réservation');
+  const get = (name) => bookings.find((b) => Number(b.id) === cases[name]);
+  const is = (name, cond, what) => check(get(name) && cond(get(name)), `petit jeu : cas ${name} (${what})`);
+  const ms = (s) => Date.parse(s);
+  is('pending_fresh', (b) => b.status === 'pending' && ms(b.created_at) > REF - 7200000 && ms(b.start) > REF, 'pending récente');
+  is('pending_old', (b) => b.status === 'pending' && ms(b.created_at) <= REF - 7200000 && ms(b.start) > REF, 'pending de plus de 2 h');
+  is('pending_started', (b) => b.status === 'pending' && ms(b.start) <= REF, 'pending au début atteint');
+  is('confirmed_far', (b) => b.status === 'confirmed' && ms(b.start) > REF + DAY, 'confirmée à plus de 24 h');
+  is('confirmed_soon', (b) => b.status === 'confirmed' && ms(b.start) > REF && ms(b.start) <= REF + DAY && b.reminded_at === '', 'confirmée à moins de 24 h, sans rappel');
+  is('confirmed_reminded', (b) => b.status === 'confirmed' && ms(b.start) > REF && ms(b.start) <= REF + DAY && b.reminded_at !== '', 'confirmée à moins de 24 h, déjà rappelée');
+  is('confirmed_past', (b) => b.status === 'confirmed' && ms(b.start) < REF, 'confirmée passée');
+  for (const reason of ['client', 'staff', 'expired']) {
+    is(`cancelled_${reason}`, (b) => b.status === 'cancelled' && b.cancel_reason === reason, `annulée, motif ${reason}`);
+  }
+  is('with_code', (b) => b.price_cents === '1990' && b.discount_percent === '25' && b.discount_cents === '498' && b.total_cents === '1492', '1990 à 25 %');
+  is('old_price', (b) => b.price_cents !== serviceById.get(b.service_id).price_cents, 'prix différent du prix courant');
+  is('quoted_client', (b) => /[",]/.test(userById.get(b.client_id).name), 'client au nom entre guillemets');
+  is('inactive_service', (b) => serviceById.get(b.service_id).active === 'false', 'prestation inactive');
+  is('rebooked', (b) => b.status === 'confirmed' && get('cancelled_then_rebooked').start === b.start && get('cancelled_then_rebooked').staff_id === b.staff_id, 'créneau repris');
+  const code = (name) => [...codeById.values()].find((c) => c.code === name);
+  check(code('HIVER25').active === 'true' && code('HIVER25').valid_until === '' && code('HIVER25').max_uses === '', 'petit jeu : HIVER25 valable');
+  check(code('EXPIRE10').active === 'true' && code('EXPIRE10').valid_until < cases.ref.slice(0, 10), 'petit jeu : EXPIRE10 expiré');
+  check(code('EPUISE50').active === 'true' && code('EPUISE50').uses === 3 && code('EPUISE50').max_uses === '3', 'petit jeu : EPUISE50 épuisé');
+  check(code('INACTIF20').active === 'false' && code('INACTIF20').valid_until > cases.ref.slice(0, 10), 'petit jeu : INACTIF20 inactif');
+  check(services.filter((s) => s.active === 'false').length === 1, 'petit jeu : une prestation inactive');
+  // Le jour de planning annoncé.
+  const p = cases.planning;
+  const minutes = bookings
+    .filter((b) => Number(b.staff_id) === p.staff_id && b.start.slice(0, 10) === p.date && b.status !== 'cancelled')
+    .reduce((n, b) => n + Number(b.duration_min), 0);
+  check(minutes === p.minutes && Math.floor((100 * minutes) / 540 + 0.5) === p.percent, 'petit jeu : jour de planning');
+  // Aujourd'hui et demain : seulement des cas nommés, tous confirmés (pages par défaut stables).
+  const named = new Set(Object.values(cases).filter((v) => typeof v === 'number'));
+  for (const b of bookings) {
+    const d = Math.floor((ms(b.start) - REF_DAY) / DAY);
+    if (d === 0 || d === 1) check(named.has(Number(b.id)) && b.status === 'confirmed', `petit jeu : réservation ${b.id} aujourd'hui ou demain`);
+    if (ms(b.start) <= REF && b.status === 'pending') check(Number(b.id) === cases.pending_started, `petit jeu : pending passée ${b.id}`);
+  }
+} else {
+  check(spanDays >= 700 && spanDays <= 760, `grand jeu : étendue de ${spanDays} jours, environ deux ans attendus`);
+  const heavy = bookings.filter((b) => Number(b.client_id) === cases.clients.heavy).length;
+  check(heavy === cases.clients.heavy_bookings, `grand jeu : ${heavy} réservations pour le client chargé`);
+  check(!bookings.some((b) => b.status === 'pending' && Date.parse(b.start) <= REF), 'grand jeu : aucune pending passée');
+}
+
+const summary = {
+  dir: path.resolve(dir),
+  set: small ? 'petit' : 'grand',
+  ref: cases.ref,
+  rows: actual,
+  statuses: statusCount,
+  with_code: withCode,
+  first_start: new Date(minStart).toISOString().slice(0, 10),
+  last_start: new Date(maxStart).toISOString().slice(0, 10),
+  span_days: spanDays,
+  overlaps,
+  ok: errors.length === 0,
+  errors,
+};
+process.stdout.write(JSON.stringify(summary, null, 2) + '\n');
+process.exit(errors.length === 0 ? 0 : 1);

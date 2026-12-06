@@ -291,3 +291,9 @@ Troisième tranche du calcul. Règles dans `docs/02-langage-v0.md`.
 - **Règles d'accès non affaiblies** : une valeur lue par `let ... = select` ne désigne jamais une ligne pour E0305, même filtrée par la session ; un paramètre pris dans `||` ou une fonction de texte non plus.
 - Défauts connus laissés ouverts : `lower(:p)` compte pour E0305 alors que `upper(:p)` non (incohérence antérieure, à unifier au plus strict) ; un `insert ... values` mal typé rend E0205 plus un E0216 parasite.
 - Un test qui affirmait le refus de `let x = select 1;` vérifie maintenant `let x = 1;`.
+
+## Suite d'acceptation du sujet Réservations (6 décembre 2026)
+
+`acceptance-reservations/` : 322 tests (boîte noire HTTP, Playwright), générateur déterministe des deux jeux et contrôle de cohérence, écrits par un agent qui n'a lu que le sujet et la forme de la première suite. **Jamais lancée contre une application** : elle n'est pas encore gelée, et ne le sera qu'après un premier passage sur deux livraisons, qui révélera ses propres défauts. Ses 19 choix d'interprétation sont dans son README.
+
+Le sujet a été corrigé sur dix points relevés en l'écrivant : exemple d'occupation impossible (195 minutes donnent 36), casse de l'adresse, code vide, nom courant d'une prestation, période de 365 jours d'écart, jetons d'API après réinitialisation, fenêtre de dates, `next_cursor` et curseur mal formé, motif littéral dans l'e-mail, ordre de tri. Laissés tels quels et assumés : une réservation `pending` au début passé se confirme tant que la tâche n'a pas tourné ; la suspension de la tâche sous horloge figée n'est pas testée.

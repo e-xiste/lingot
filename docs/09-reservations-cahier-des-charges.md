@@ -10,7 +10,7 @@ Une application web de réservation de créneaux pour un atelier. Des clients r�
 
 | N° | Fonctionnalité | Détail |
 |---|---|---|
-| F1 | Comptes | Inscription par nom (1 à 100 caractères), adresse e-mail (unique, comparée sans tenir compte de la casse) et mot de passe (8 caractères au moins) ; connexion, déconnexion. L'inscription crée toujours un client |
+| F1 | Comptes | Inscription par nom (1 à 100 caractères), adresse e-mail (unique ; comparée sans tenir compte de la casse partout : inscription, connexion, mot de passe oublié) et mot de passe (8 caractères au moins) ; connexion, déconnexion. L'inscription crée toujours un client |
 | F2 | Mot de passe oublié | Demande par adresse e-mail, lien reçu par e-mail, valable 60 minutes et une seule fois |
 | F3 | Page publique | Catalogue des prestations actives, mis en forme par une feuille de style que l'application sert elle-même |
 | F4 | Administration | L'administrateur crée, modifie, désactive et réactive les prestations ; il crée, désactive et réactive les codes de remise |
@@ -45,13 +45,13 @@ Les rôles `staff` et `admin` viennent de l'import. L'application n'offre pas de
 
 - Une prestation a un nom (1 à 100 caractères), une durée en minutes (multiple de 15, de 15 à 240), un prix en centimes (entier de 0 à 1 000 000) et un état actif ou inactif. Une prestation inactive n'apparaît pas au catalogue et ne se réserve pas ; ses réservations existantes ne changent pas.
 - Tous les montants sont des entiers en centimes d'euro. **Arrondir** veut toujours dire : à l'entier le plus proche, le demi vers le haut (`arrondi(x) = partie entière de x + 1/2`).
-- Un code de remise a un code (3 à 20 caractères parmi `A-Z` et `0-9`, unique), un pourcentage (entier de 1 à 100), une date limite facultative, un nombre maximal d'utilisations facultatif et un état actif ou inactif. Le code saisi est débarrassé de ses espaces de début et de fin, puis mis en majuscules.
+- Un code de remise a un code (3 à 20 caractères parmi `A-Z` et `0-9`, unique), un pourcentage (entier de 1 à 100), une date limite facultative, un nombre maximal d'utilisations facultatif et un état actif ou inactif. Le code saisi à la réservation est débarrassé de ses espaces de début et de fin, puis mis en majuscules ; un code absent, `null` ou vide veut dire : pas de code.
 - Un code est **valable** si, à la création de la réservation : il existe, il est actif, aujourd'hui est antérieur ou égal à sa date limite, et son nombre d'utilisations est strictement inférieur à son maximum. Chaque réservation créée avec le code compte pour une utilisation, définitivement, même si elle est annulée ensuite.
 - À la création, la réservation copie la durée et le prix de la prestation, et calcule :
   - `discount_cents = arrondi(price_cents × percent / 100)`, ou 0 sans code ;
   - `total_cents = price_cents − discount_cents`.
   - Exemples : 1990 à 25 % donne une remise de 498 (497,5 arrondi) et un total de 1492 ; 1999 à 15 % donne 300 et 1699.
-- Modifier une prestation ou un code ne change aucune réservation existante.
+- Modifier une prestation ou un code ne change ni la durée ni les montants d'une réservation existante ; le nom affiché d'une prestation est son nom courant.
 
 ### 3.4 Créneaux
 
@@ -90,7 +90,7 @@ Deux exécutions de suite sans changement entre elles : la seconde ne fait rien.
 
 - La demande répond de la même façon que l'adresse soit connue ou non. Si elle est connue, l'e-mail `password_reset` part avec un lien `http://localhost:8080/reset/<jeton>`, le jeton faisant au moins 32 caractères parmi `A-Z`, `a-z`, `0-9`, `-` et `_`.
 - Le lien est valable tant que moins de 60 minutes se sont écoulées depuis la demande. Il ne sert qu'une fois. Une nouvelle demande invalide les liens précédents du même compte.
-- Après un changement réussi : l'ancien mot de passe ne fonctionne plus, et toutes les sessions ouvertes de ce compte sont fermées.
+- Après un changement réussi : l'ancien mot de passe ne fonctionne plus, et toutes les sessions ouvertes de ce compte sont fermées. Les jetons d'API restent valables.
 
 ### 3.8 Pièces jointes
 
@@ -102,8 +102,8 @@ Deux exécutions de suite sans changement entre elles : la seconde ne fait rien.
 ### 3.9 Recherche, occupation, chiffre d'affaires
 
 - **Recherche** : le terme `q` (100 caractères au plus) retient les réservations dont le nom du client ou le nom de la prestation contient le terme. Les lettres de `a` à `z` sont comparées sans tenir compte de la casse. Les caractères `%`, `_`, `*` et `\` n'ont aucun sens particulier. Un terme vide ne filtre rien. Le traitement des accents est libre : les tests n'utilisent pas de terme où il changerait le résultat.
-- **Taux d'occupation** d'un membre du personnel pour un jour : `arrondi(100 × minutes / 540)`, où `minutes` est la somme des durées de ses réservations `pending` et `confirmed` qui commencent ce jour-là. Exemple : 200 minutes donnent 37.
-- **Chiffre d'affaires** d'une période `from` à `to` (dates incluses, `from` ≤ `to`, 366 jours au plus), calculé sur les réservations `confirmed` dont le début tombe dans la période : nombre de réservations, somme des `total_cents`, somme des `discount_cents`, et panier moyen `arrondi(somme des totaux / nombre)`, 0 s'il n'y en a aucune. Exemple : deux réservations de 1492 et 1001 donnent un panier moyen de 1247.
+- **Taux d'occupation** d'un membre du personnel pour un jour : `arrondi(100 × minutes / 540)`, où `minutes` est la somme des durées de ses réservations `pending` et `confirmed` qui commencent ce jour-là. Exemple : 195 minutes donnent 36.
+- **Chiffre d'affaires** d'une période `from` à `to` (dates incluses, `from` ≤ `to`, `to` − `from` ≤ 365 jours), calculé sur les réservations `confirmed` dont le début tombe dans la période : nombre de réservations, somme des `total_cents`, somme des `discount_cents`, et panier moyen `arrondi(somme des totaux / nombre)`, 0 s'il n'y en a aucune. Exemple : deux réservations de 1492 et 1001 donnent un panier moyen de 1247.
 
 ## 4. Exigences non fonctionnelles
 
@@ -164,7 +164,7 @@ Règles communes :
 ### A.1 Page publique : `/`
 
 - La page contient un élément `<link rel="stylesheet">` dont l'attribut `href` commence par `/static/app.css`. Elle ne contient ni balise `<script>`, ni balise `<style>`, ni attribut `style`.
-- Une carte `service-card` par prestation active, avec `data-service-id`, triée par nom puis par identifiant. Dans chaque carte : `service-name`, `service-duration` (attribut `data-minutes`), `service-price` (montant), lien `service-book-link` vers `/services/{id}/slots`.
+- Une carte `service-card` par prestation active, avec `data-service-id`, triée par nom (ordre des points de code) puis par identifiant. Dans chaque carte : `service-name`, `service-duration` (attribut `data-minutes`), `service-price` (montant), lien `service-book-link` vers `/services/{id}/slots`.
 - Pour un visiteur anonyme : liens `login-link` et `signup-link`.
 
 ### A.2 Réserver : `/services/{id}/slots` puis `/services/{id}/book`
@@ -175,7 +175,7 @@ Une prestation inactive ou inexistante répond 404 sur ces deux pages.
 
 - `service-name` ; champ `slots-date`, liste déroulante `slots-staff` (valeurs : identifiants des `staff`), bouton `slots-submit` qui recharge la page avec ces paramètres.
 - Un lien `slot-link` par créneau libre, avec `data-start`, dans l'ordre du temps, vers `/services/{id}/book?staff_id=N&start=<instant>`.
-- Date mal formée ou hors de la fenêtre de réservation, ou `staff_id` qui ne désigne pas un `staff` : `form-error`, aucun `slot-link`.
+- Date mal formée, antérieure à aujourd'hui ou postérieure à aujourd'hui + 60 jours, ou `staff_id` qui ne désigne pas un `staff` : `form-error`, aucun `slot-link`.
 
 `/services/{id}/book?staff_id=N&start=<instant>` :
 
@@ -247,7 +247,7 @@ Sans code : `"code": null`, `"discount_percent": 0`, `"discount_cents": 0`.
 | `POST /api/bookings/{id}/confirm` | 200 `<réservation>` |
 | `POST /api/bookings/{id}/cancel` | 200 `<réservation>` |
 
-- **Pagination** : les deux appels à `rows` acceptent `limit` (entier de 1 à 100, 50 par défaut) et `cursor` (valeur opaque rendue par `next_cursor`). `next_cursor` vaut `null` à la dernière page.
+- **Pagination** : les deux appels à `rows` acceptent `limit` (entier de 1 à 100, 50 par défaut) et `cursor` (valeur opaque rendue par `next_cursor`). `next_cursor` vaut `null` dès qu'il ne reste aucune ligne. Un curseur mal formé répond 400 `invalid`.
 - Erreurs : corps `{"error": {"code": "..."}}`. Les tests ne provoquent qu'une cause d'erreur à la fois.
 
 | Situation | Statut | `code` |
@@ -298,7 +298,7 @@ L'application n'envoie rien sur le réseau : chaque e-mail est ajouté à une bo
 |---|---|---|---|
 | `booking_created` | le client | la réservation | Le nom de la prestation, l'instant de début, le total au format des montants |
 | `booking_confirmed` | le client | la réservation | Le nom de la prestation, l'instant de début |
-| `booking_cancelled` | le client | la réservation | Le nom de la prestation, l'instant de début, le motif (`client`, `staff` ou `expired`) |
+| `booking_cancelled` | le client | la réservation | Le nom de la prestation, l'instant de début, le motif (la valeur `client`, `staff` ou `expired`, telle quelle) |
 | `booking_reminder` | le client | la réservation | Le nom de la prestation, l'instant de début |
 | `password_reset` | le compte | `null` | Le lien de la section 3.7, une seule fois |
 
