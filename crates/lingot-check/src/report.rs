@@ -204,6 +204,10 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
     for v in &p.views {
         let mut reads = BTreeSet::new();
         query_tables(&v.query, &mut reads);
+        // Un `check` de vue lit aussi : ses tables comptent (rapport n° 10).
+        for k in &v.checks {
+            expr_tables(&k.cond, &mut reads);
+        }
         if let Policy::Expr(e) = &v.policy {
             expr_tables(e, &mut reads);
         }

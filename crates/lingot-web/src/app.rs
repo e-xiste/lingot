@@ -14,7 +14,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
-use lingot_exec::{AuthInput, Caller, ExecError, auth, run_view, run_view_sized};
+use lingot_exec::{AuthInput, Caller, ExecError, auth, run_view, run_view_sharing, run_view_sized};
 use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
@@ -937,6 +937,8 @@ impl App {
             return self.login_redirect(live);
         }
         let started = Instant::now();
+        // Les vues d'une page partagent un seul budget de lecture.
+        let spent = std::cell::Cell::new(0u64);
         let mut loads = Vec::with_capacity(page.loads.len());
         for load in &page.loads {
             let view = &program.views[load.view];
@@ -965,7 +967,7 @@ impl App {
                 },
                 _ => None,
             };
-            match run_view_sized(
+            match run_view_sharing(
                 &program.schema,
                 &r,
                 view,
@@ -974,6 +976,7 @@ impl App {
                 cursor,
                 limit,
                 now,
+                &spent,
             ) {
                 Ok(mut res) => loads.push(if view.returns_one {
                     LoadData::One(res.rows.swap_remove(0))
@@ -1877,7 +1880,16 @@ impl App {
                             json_object(&res.rows[0], &view.out, &live.enums, &mut out);
                             json(StatusCode::from_u16(api.status).unwrap_or(StatusCode::OK), out)
                         }
-                        Err(e) => api_view_error(live, view, &e),
+                        Err(e) => {
+                            // L'action est validée : la réponse le dit, pour
+                            // que l'appelant ne la rejoue pas.
+                            let mut resp = api_view_error(live, view, &e);
+                            resp.headers_mut().insert(
+                                header::HeaderName::from_static("x-lingot-action"),
+                                HeaderValue::from_static("committed"),
+                            );
+                            resp
+                        }
                     }
                 }
                 (Ok(written), None) => {

@@ -112,6 +112,10 @@ pub struct Exec<'a, R: Reader> {
     /// Lignes que l'exécution peut lire : au-delà, elle échoue avec le code
     /// `too_costly`. L'opérateur n'a pas de budget.
     budget: u64,
+    /// Compteur partagé avec les autres exécutions de la même requête HTTP
+    /// (instructions d'une action, vues d'une page) : le budget vaut pour
+    /// leur somme.
+    shared: Option<&'a Cell<u64>>,
 }
 
 /// Budget de lecture d'une exécution quand la configuration n'en dit rien.
@@ -364,7 +368,14 @@ impl<'a, R: Reader> Exec<'a, R> {
             tz,
             rows_read: Cell::new(0),
             budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
+            shared: None,
         }
+    }
+
+    /// Compte les lectures dans `spent`, commun à plusieurs exécutions.
+    pub fn sharing(mut self, spent: &'a Cell<u64>) -> Self {
+        self.shared = Some(spent);
+        self
     }
 
     /// Fixe le budget de lecture de cette exécution.
@@ -387,8 +398,12 @@ impl<'a, R: Reader> Exec<'a, R> {
     /// filtré, un agrégat sur une grande plage s'arrêtent ici au lieu de
     /// tenir un cœur.
     fn read_one(&self) -> Result<(), ExecError> {
-        let n = self.rows_read.get() + 1;
+        let mut n = self.rows_read.get() + 1;
         self.rows_read.set(n);
+        if let Some(spent) = self.shared {
+            n = spent.get() + 1;
+            spent.set(n);
+        }
         if n > self.budget {
             return Err(ExecError::Failed("too_costly".into()));
         }
@@ -1129,7 +1144,7 @@ pub fn run_view<R: Reader>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
-    view_as(schema, r, view, params, user, false, cursor, None, now)
+    view_as(schema, r, view, params, user, false, cursor, None, now, None)
 }
 
 /// Appelant d'une vue : un utilisateur (ou personne), ou l'opérateur, dont
@@ -1160,7 +1175,28 @@ pub fn run_view_sized<R: Reader>(
         Caller::User(u) => (u, false),
         Caller::Operator => (None, true),
     };
-    view_as(schema, r, view, params, user, operator, cursor, limit, now)
+    view_as(schema, r, view, params, user, operator, cursor, limit, now, None)
+}
+
+/// Comme `run_view_sized`, les lectures étant comptées dans `spent` : les
+/// vues d'une même page partagent un seul budget de lecture.
+#[allow(clippy::too_many_arguments)]
+pub fn run_view_sharing<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    caller: Caller,
+    cursor: Option<&str>,
+    limit: Option<u64>,
+    now: i64,
+    spent: &Cell<u64>,
+) -> Result<ViewResult, ExecError> {
+    let (user, operator) = match caller {
+        Caller::User(u) => (u, false),
+        Caller::Operator => (None, true),
+    };
+    view_as(schema, r, view, params, user, operator, cursor, limit, now, Some(spent))
 }
 
 /// Exécute une vue pour l'opérateur : l'appelant a vérifié le secret. Sans
@@ -1174,7 +1210,7 @@ pub fn run_view_operator<R: Reader>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
-    view_as(schema, r, view, params, None, true, cursor, None, now)
+    view_as(schema, r, view, params, None, true, cursor, None, now, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1188,8 +1224,12 @@ fn view_as<R: Reader>(
     cursor: Option<&str>,
     limit: Option<u64>,
     now: i64,
+    spent: Option<&Cell<u64>>,
 ) -> Result<ViewResult, ExecError> {
-    let ex = Exec::new(schema, r, params, user, now).as_operator(operator);
+    let mut ex = Exec::new(schema, r, params, user, now).as_operator(operator);
+    if let Some(spent) = spent {
+        ex = ex.sharing(spent);
+    }
     let mut s = Slots::new(view.nslots);
     // La règle d'abord : un refus ne révèle rien des conditions d'entrée.
     check_policy(&ex, &view.policy, &mut s)?;

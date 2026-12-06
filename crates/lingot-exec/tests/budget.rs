@@ -31,6 +31,13 @@ begin
   return :n as n;
 end;
 policy count_kind: public;
+action count_twice(kind int) as
+begin
+  let n = select count(*) from items i where i.kind = :kind;
+  let m = select count(*) from items i where i.kind = :kind;
+  return :n + :m as n;
+end;
+policy count_twice: public;
 page \"/login\" () render \"login.html\";
 ";
 
@@ -86,4 +93,15 @@ fn an_execution_stops_at_its_row_budget() {
     // Le budget se compte par exécution : la suivante repart de zéro.
     lingot_exec::set_row_budget(200);
     assert!(app.act("count_kind", &[Value::Int(1)], None).is_ok());
+    // Mais il vaut pour toute l'action, pas pour chacune de ses instructions
+    // (rapport n° 10 du testeur) : deux lectures de 150 lignes en dépassent 200.
+    assert_eq!(
+        app.act("count_twice", &[Value::Int(1)], None).err(),
+        Some(failed("too_costly"))
+    );
+    lingot_exec::set_row_budget(300);
+    assert_eq!(
+        app.act("count_twice", &[Value::Int(1)], None).unwrap(),
+        [Value::Int(300)]
+    );
 }

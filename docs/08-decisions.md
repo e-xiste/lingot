@@ -431,3 +431,14 @@ Trois attentes de `crates/lingot-exec/tests/durations.rs`, qui affirmaient l'anc
 ## Erreur de suivi : commits partiels pendant le travail d'un agent (6 décembre 2026)
 
 Les commits b31cdb7 et b0a5be7 ont cassé l'intégration continue : chacun embarquait un morceau du travail inachevé d'un agent qui éditait le même arbre. Les commits suivants (c01ddcf, 445d3c0) sont verts. Règle retenue : un agent qui modifie le code travaille dans un arbre séparé, ou l'on attend son retour avant de committer un fichier qu'il peut toucher.
+
+## Budget par requête ; suites du rapport n° 10 (6 décembre 2026)
+
+Le testeur confirme que le budget arrête ses quatre attaques du n° 9 et que la forme de l'API tient (JSON toujours valide, `limit` strict, ordre règle puis `check`, vingt codes renommés, aucun 500). Corrigé :
+
+- **Le budget valait par instruction** : une action à quarante `let` lisait huit millions de lignes sous le verrou d'écriture, une page à six `load` 1,2 million. Il vaut maintenant pour toute l'action (règle comprise) et pour toutes les vues d'une page. La vue d'un `expose ... returns` garde son propre budget.
+- **Les actions `operator` n'étaient pas dispensées** du budget, contrairement aux vues.
+- **`lingot access` omettait les tables lues par un `check` de vue.**
+- **`expose ... returns`** : quand la vue refuse après une action validée, la réponse porte `X-Lingot-Action: committed`.
+
+Ouverts : coût résiduel d'une requête anonyme au budget (0,12 à 0,17 s de CPU), sans limite de débit ; une recherche rare au-delà du budget rend `too_costly` au lieu de chercher plus loin ; plafond d'envois par cookie et non par compte ; un `check` de vue avec `exists` et `contains` est un oracle que l'auteur écrit lui-même (visible dans `explain` et maintenant dans `access`) ; `returns` vers une vue que l'appelant de l'action ne peut pas lire n'est pas refusé à la compilation ; collisions dans `[api.errors]` acceptées ; curseur d'une autre vue rendu vide au lieu d'`invalid_cursor` ; paramètre inconnu sur une route `get` accepté ; `as error.code` en `returns one` ; taille d'un corps JSON non documentée. La spec est jugée trop longue sur E0305, `lpad`/`extract`/`interval`, « Essayer par HTTP » et « Production ».

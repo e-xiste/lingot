@@ -189,15 +189,21 @@ fn run_body(
     auth: &AuthInput,
 ) -> Result<Done, ExecError> {
     let mut s = Slots::new(action.nslots);
+    // Un seul budget de lecture pour la règle et toutes les instructions.
+    let spent = std::cell::Cell::new(0u64);
     check_policy(
-        &Exec::new(schema, w, params, user, now).as_operator(operator),
+        &Exec::new(schema, w, params, user, now)
+            .as_operator(operator)
+            .sharing(&spent),
         &action.policy,
         &mut s,
     )?;
     let mut out = Vec::new();
     let mut session_for = None;
     for stmt in &action.stmts {
-        let ex = Exec::new(schema, w, params, user, now);
+        let ex = Exec::new(schema, w, params, user, now)
+            .as_operator(operator)
+            .sharing(&spent);
         let dynamic =
             |v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[Value]| -> Result<Value, ExecError> {
                 Ok(match v {
