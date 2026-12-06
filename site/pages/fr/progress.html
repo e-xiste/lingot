@@ -1,0 +1,88 @@
+path: /progress/
+section: progress
+title: Avancement de Lingot : feuille de route et journal
+description: Ce qui est fait, ce qui est en cours et ce qui reste avant un framework complet, mis à jour à chaque livraison.
+---
+<section class="band band-green page-head">
+<div class="wrap">
+<h1>Avancement</h1>
+<p class="lede">Le premier POC est concluant. Lingot passe maintenant du premier jet à un framework complet. Cette page est mise à jour à chaque livraison. Dernière mise à jour : 6 décembre 2026.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Feuille de route</h2>
+<p>Six chantiers, dans l'ordre où ils sont menés. L'ordre peut changer : c'est une application réelle qui dira ce qui manque le plus.</p>
+
+<h3>1. Consolider la preuve</h3>
+<ul class="road">
+<li><span class="tag tag-done">Fait</span>Premier POC : Lingot contre Symfony, un essai par pile.</li>
+<li><span class="tag tag-todo">À faire</span>Répéter le POC, trois à cinq essais par pile, pour connaître la variance.</li>
+<li><span class="tag tag-todo">À faire</span>Un second cahier des charges que Lingot n'a pas inspiré : e-mails, fichiers, montants, calculs.</li>
+<li><span class="tag tag-todo">À faire</span>Un jury et des agents indépendants de l'auteur.</li>
+</ul>
+
+<h3>2. Lever ce qui empêche d'écrire une vraie application</h3>
+<ul class="road">
+<li><span class="tag tag-done">Fait</span>Fichiers statiques : feuilles de style, images, polices.</li>
+<li><span class="tag tag-now">En cours</span>Adresse du client derrière un mandataire, limite de connexions réglable.</li>
+<li><span class="tag tag-todo">À faire</span>Calcul : arithmétique, montants, fonctions de dates, recherche de texte.</li>
+<li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
+<li><span class="tag tag-todo">À faire</span>Effets externes : e-mail, appels HTTP sortants, tâches planifiées, fichiers téléversés.</li>
+<li><span class="tag tag-todo">À faire</span>Comptes complets : mot de passe oublié, vérification d'adresse, rôles.</li>
+<li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : limites de capacité, champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
+</ul>
+
+<h3>3. Rendre l'exploitation possible</h3>
+<ul class="road">
+<li><span class="tag tag-todo">À faire</span>Sauvegarde et restauration à chaud, export des données.</li>
+<li><span class="tag tag-todo">À faire</span>Écritures concurrentes : une seule transaction à la fois aujourd'hui.</li>
+<li><span class="tag tag-todo">À faire</span>Configuration de production : secrets, TLS, arrêt propre, mise à jour sans coupure.</li>
+<li><span class="tag tag-todo">À faire</span>Observabilité : métriques, journaux structurés, requêtes lentes.</li>
+<li><span class="tag tag-todo">À faire</span>Haute disponibilité : réplication, reprise après panne.</li>
+</ul>
+
+<h3>4. Tenir les promesses reportées de la vision</h3>
+<ul class="road">
+<li><span class="tag tag-todo">À faire</span>Vues maintenues à l'écriture, pour ne rien recalculer à la lecture.</li>
+<li><span class="tag tag-todo">À faire</span>Flux temps réel vers le navigateur.</li>
+<li><span class="tag tag-todo">À faire</span>Génération de Rust spécialisé par application.</li>
+</ul>
+
+<h3>5. Outiller les agents dans la durée</h3>
+<ul class="road">
+<li><span class="tag tag-todo">À faire</span>Tests déclarés dans la source.</li>
+<li><span class="tag tag-todo">À faire</span>Banc d'essai permanent : à chaque version, des agents neufs écrivent plusieurs applications.</li>
+<li><span class="tag tag-todo">À faire</span>Versions du langage et outil de passage d'une version à la suivante.</li>
+<li><span class="tag tag-todo">À faire</span>Documentation servie aux agents en anglais.</li>
+</ul>
+
+<h3>6. Faire exister le projet</h3>
+<ul class="road">
+<li><span class="tag tag-done">Fait</span>Ce site, en français et en anglais.</li>
+<li><span class="tag tag-done">Fait</span>Les deux applications du POC en ligne.</li>
+<li><span class="tag tag-todo">À faire</span>Binaires publiés et installation en une commande.</li>
+<li><span class="tag tag-todo">À faire</span>Intégration continue publique, audit de sécurité, règles de contribution.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-purple">Journal des livraisons</h2>
+<dl class="log">
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Fichiers statiques.</strong> Le dossier <code>static/</code> d'une application est servi sous <code>/static/</code>. Une feuille de style ou une image nommée par un gabarit doit exister, sinon rien ne compile. Ni HTML ni JavaScript n'y sont admis. Voir <a href="/docs/language/">le langage</a>.</p></dd>
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Les deux applications du POC en ligne.</strong> Les livraisons Lingot et Symfony sont <a href="/poc/">utilisables depuis la page du POC</a>, et leur code est dans le dépôt.</p></dd>
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Ouverture de lingot.run</strong>, en français et en anglais.</p></dd>
+<dt>5 décembre 2026</dt>
+<dd><p><strong>Premier POC.</strong> Deux agents, le même cahier des charges : l'application Lingot passe les 95 tests au premier tour, en 8 minutes 27. <a href="/poc/">Résultats et limites</a>.</p></dd>
+<dt>4 décembre 2026</dt>
+<dd><p><strong>Lingot v0 terminé.</strong> Vérificateur, stockage, serveur, serveur MCP ; première campagne de charge sur un million de tâches.</p></dd>
+</dl>
+<p>Le détail technique de chaque étape est dans le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> et le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> du dépôt.</p>
+</div>
+</section>

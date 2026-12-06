@@ -93,6 +93,8 @@ expose view notebook_notes
 <dd>Les routes HTML et JSON, branchées sur les vues et les actions.</dd>
 <dt>templates/*.html</dt>
 <dd>Des gabarits HTML toujours échappés, avec des formulaires protégés contre le CSRF.</dd>
+<dt>static/*</dt>
+<dd>Feuilles de style, images et polices. Un fichier nommé par un gabarit doit exister.</dd>
 </dl>
 <div>
 ```lingot
@@ -153,9 +155,8 @@ claude mcp add lingot -- \
 <section class="band band-mist">
 <div class="wrap">
 <h2 class="bar-red">Ce que Lingot ne fait pas encore</h2>
-<p class="lede">Lingot est un premier jet destiné à prouver une thèse. Ne le mettez pas en production.</p>
+<p class="lede">Lingot est un premier jet destiné à prouver une thèse. Ne le mettez pas en production. La page <a href="/progress/">Avancement</a> dit ce qui est fait et ce qui vient.</p>
 <ul class="limits">
-<li>Aucun fichier statique : ni feuille de style, ni image. Les pages sont du HTML nu.</li>
 <li>Aucun JavaScript envoyé au navigateur.</li>
 <li>Aucun effet externe : pas d'e-mail, pas d'appel HTTP sortant, pas de fichier téléversé.</li>
 <li>Pas de migration : changer une table d'une base remplie demande de réimporter les données.</li>

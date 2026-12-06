@@ -19,7 +19,7 @@ description: Two AI agents, the same requirements, a hidden suite of 95 tests an
 <li><strong>Demo account</strong>: <code>user0001@example.test</code>, password <code>motdepasse-1</code>. Accounts <code>user0002</code> to <code>user0010</code> follow the same pattern, to try sharing between two users. You can also create your own.</li>
 <li><strong>Reset every night</strong>: everything visitors create is erased. Do not put anything personal there, the demo accounts are public.</li>
 <li><strong>This is not a benchmark.</strong> Both applications share a small server with other sites; the numbers below come from the load campaign, run on another machine.</li>
-<li><strong>The Lingot application is bare HTML</strong>, with no stylesheet: Lingot v0 serves no static files.</li>
+<li><strong>The Lingot application is bare HTML</strong>, with no stylesheet: on the day of the trial, Lingot served no static files. It has <a href="/progress/">since 6 December</a>, but the delivery stays as the agent handed it in.</li>
 </ul>
 <p>The code of both deliveries is in the repository: <a href="{{github}}/tree/main/poc/a">delivery A, Lingot</a> and <a href="{{github}}/tree/main/poc/b">delivery B, Symfony</a>.</p>
 </div>
@@ -122,7 +122,7 @@ description: Two AI agents, the same requirements, a hidden suite of 95 tests an
 <ul>
 <li><strong>A single trial per stack.</strong> No idea of the variance: another Symfony agent might not have stumbled on the accented address, which cost it a round.</li>
 <li><strong>The jury is the author of Lingot</strong>, and the requirements are the ones Lingot was built for. An application with emails, files or computations cannot be written in Lingot today.</li>
-<li><strong>The deliveries are not equivalent.</strong> B serves styled pages; A serves bare HTML, because Lingot serves no static files.</li>
+<li><strong>The deliveries are not equivalent.</strong> B serves styled pages; A serves bare HTML, because Lingot served no static files at the time.</li>
 <li><strong>B slowed itself down</strong> in the second round, by going back to PHP's locked sessions.</li>
 <li><strong>A desktop machine</strong>, not dedicated, shared by both agents during development. From one day to the next, its measurements vary by about 8%.</li>
 </ul>

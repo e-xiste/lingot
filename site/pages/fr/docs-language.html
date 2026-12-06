@@ -124,5 +124,17 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 <li>Après un échec, <code>{{request.error}}</code> porte le code de l'action.</li>
 </ul>
 
+<h2 id="statiques">Fichiers statiques</h2>
+<p>Le dossier <code>static/</code>, à côté de <code>templates/</code>, est servi sous <code>/static/&lt;nom&gt;</code>.</p>
+```html
+<link rel="stylesheet" href="/static/app.css">
+<img src="/static/logo.svg" alt="Logo">
+```
+<ul>
+<li>Un dossier à plat. Extensions servies : <code>css</code>, <code>png</code>, <code>jpg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Ni HTML ni JavaScript. 2 Mio au plus par fichier.</li>
+<li>Le nom s'écrit en entier, sans <code>{{...}}</code>, et le fichier doit exister : sinon rien ne compile.</li>
+<li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>.</li>
+</ul>
+
 <h2 id="erreurs">Erreurs du compilateur</h2>
 <p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent.</p>

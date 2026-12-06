@@ -93,6 +93,8 @@ expose view notebook_notes
 <dd>The HTML and JSON routes, wired to views and actions.</dd>
 <dt>templates/*.html</dt>
 <dd>HTML templates that always escape, with forms protected against CSRF.</dd>
+<dt>static/*</dt>
+<dd>Stylesheets, images and fonts. A file named by a template must exist.</dd>
 </dl>
 <div>
 ```lingot
@@ -153,9 +155,8 @@ claude mcp add lingot -- \
 <section class="band band-mist">
 <div class="wrap">
 <h2 class="bar-red">What Lingot does not do yet</h2>
-<p class="lede">Lingot is a first draft meant to prove a thesis. Do not run it in production.</p>
+<p class="lede">Lingot is a first draft meant to prove a thesis. Do not run it in production. The <a href="/progress/">Progress</a> page says what is done and what comes next.</p>
 <ul class="limits">
-<li>No static files: no stylesheet, no image. Pages are bare HTML.</li>
 <li>No JavaScript sent to the browser.</li>
 <li>No external effects: no email, no outgoing HTTP call, no file upload.</li>
 <li>No migrations: changing a table of a populated database means importing the data again.</li>

@@ -19,7 +19,7 @@ description: Deux agents IA, le même cahier des charges, une suite cachée de 9
 <li><strong>Compte de démonstration</strong> : <code>user0001@example.test</code>, mot de passe <code>motdepasse-1</code>. Les comptes <code>user0002</code> à <code>user0010</code> suivent le même modèle, pour essayer le partage entre deux utilisateurs. Vous pouvez aussi créer le vôtre.</li>
 <li><strong>Remise à zéro chaque nuit</strong> : tout ce que les visiteurs créent est effacé. N'y mettez rien de personnel, les comptes de démonstration sont publics.</li>
 <li><strong>Ce n'est pas un banc de mesure.</strong> Les deux applications partagent un petit serveur avec d'autres sites ; les chiffres plus bas viennent de la campagne de charge, faite sur une autre machine.</li>
-<li><strong>L'application Lingot est en HTML nu</strong>, sans feuille de style : Lingot v0 ne sert aucun fichier statique.</li>
+<li><strong>L'application Lingot est en HTML nu</strong>, sans feuille de style : le jour de l'essai, Lingot ne servait aucun fichier statique. Il le fait <a href="/progress/">depuis le 6 décembre</a>, mais la livraison reste telle que l'agent l'a rendue.</li>
 </ul>
 <p>Le code des deux livraisons est dans le dépôt : <a href="{{github}}/tree/main/poc/a">livraison A, Lingot</a> et <a href="{{github}}/tree/main/poc/b">livraison B, Symfony</a>.</p>
 </div>
@@ -122,7 +122,7 @@ description: Deux agents IA, le même cahier des charges, une suite cachée de 9
 <ul>
 <li><strong>Un seul essai par pile.</strong> Aucune idée de la variance : un autre agent Symfony aurait pu ne pas buter sur l'adresse accentuée, qui lui a coûté un tour.</li>
 <li><strong>Le jury est l'auteur de Lingot</strong>, et le cahier des charges est celui pour lequel Lingot a été construit. Une application avec des e-mails, des fichiers ou des calculs ne s'écrit pas en Lingot aujourd'hui.</li>
-<li><strong>Les livraisons ne sont pas équivalentes.</strong> B sert des pages stylées ; A sert du HTML nu, car Lingot ne sert aucun fichier statique.</li>
+<li><strong>Les livraisons ne sont pas équivalentes.</strong> B sert des pages stylées ; A sert du HTML nu, car Lingot ne servait alors aucun fichier statique.</li>
 <li><strong>B s'est ralenti lui-même</strong> au second tour, en revenant aux sessions verrouillées de PHP.</li>
 <li><strong>Une machine de bureau</strong>, non dédiée, que les deux agents se partageaient pendant le développement. D'un jour à l'autre, ses mesures varient d'environ 8 %.</li>
 </ul>

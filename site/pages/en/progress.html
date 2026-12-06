@@ -1,0 +1,88 @@
+path: /progress/
+section: progress
+title: Lingot progress: roadmap and changelog
+description: What is done, what is in progress and what remains before a complete framework, updated with every delivery.
+---
+<section class="band band-green page-head">
+<div class="wrap">
+<h1>Progress</h1>
+<p class="lede">The first POC is conclusive. Lingot now moves from a first draft to a complete framework. This page is updated with every delivery. Last updated: 6 December 2026.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Roadmap</h2>
+<p>Six workstreams, in the order they are tackled. The order may change: a real application will tell what is missing most.</p>
+
+<h3>1. Strengthen the evidence</h3>
+<ul class="road">
+<li><span class="tag tag-done">Done</span>First POC: Lingot versus Symfony, one trial per stack.</li>
+<li><span class="tag tag-todo">To do</span>Repeat the POC, three to five trials per stack, to learn the variance.</li>
+<li><span class="tag tag-todo">To do</span>A second set of requirements that Lingot did not inspire: emails, files, amounts, computations.</li>
+<li><span class="tag tag-todo">To do</span>A jury and agents independent from the author.</li>
+</ul>
+
+<h3>2. Remove what prevents writing a real application</h3>
+<ul class="road">
+<li><span class="tag tag-done">Done</span>Static files: stylesheets, images, fonts.</li>
+<li><span class="tag tag-now">In progress</span>Client address behind a proxy, configurable login limit.</li>
+<li><span class="tag tag-todo">To do</span>Computation: arithmetic, amounts, date functions, text search.</li>
+<li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
+<li><span class="tag tag-todo">To do</span>External effects: email, outgoing HTTP calls, scheduled jobs, file uploads.</li>
+<li><span class="tag tag-todo">To do</span>Complete accounts: forgotten password, address verification, roles.</li>
+<li><span class="tag tag-todo">To do</span>Defects found by the POC: capacity limits, faulty field readable in a template, 403 page inside the layout.</li>
+</ul>
+
+<h3>3. Make operations possible</h3>
+<ul class="road">
+<li><span class="tag tag-todo">To do</span>Hot backup and restore, data export.</li>
+<li><span class="tag tag-todo">To do</span>Concurrent writes: one transaction at a time today.</li>
+<li><span class="tag tag-todo">To do</span>Production configuration: secrets, TLS, graceful shutdown, zero-downtime upgrade.</li>
+<li><span class="tag tag-todo">To do</span>Observability: metrics, structured logs, slow requests.</li>
+<li><span class="tag tag-todo">To do</span>High availability: replication, failover.</li>
+</ul>
+
+<h3>4. Keep the deferred promises of the vision</h3>
+<ul class="road">
+<li><span class="tag tag-todo">To do</span>Views maintained on write, so nothing is recomputed on read.</li>
+<li><span class="tag tag-todo">To do</span>Real-time streams to the browser.</li>
+<li><span class="tag tag-todo">To do</span>Generation of specialized Rust per application.</li>
+</ul>
+
+<h3>5. Equip agents for the long run</h3>
+<ul class="road">
+<li><span class="tag tag-todo">To do</span>Tests declared in the source.</li>
+<li><span class="tag tag-todo">To do</span>A permanent test bench: at every version, fresh agents write several applications.</li>
+<li><span class="tag tag-todo">To do</span>Language versions and a tool to move from one version to the next.</li>
+<li><span class="tag tag-todo">To do</span>Agent-facing documentation in English.</li>
+</ul>
+
+<h3>6. Make the project exist</h3>
+<ul class="road">
+<li><span class="tag tag-done">Done</span>This site, in French and English.</li>
+<li><span class="tag tag-done">Done</span>Both POC applications online.</li>
+<li><span class="tag tag-todo">To do</span>Published binaries and a one-command install.</li>
+<li><span class="tag tag-todo">To do</span>Public continuous integration, security audit, contribution rules.</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-purple">Changelog</h2>
+<dl class="log">
+<dt>6 December 2026</dt>
+<dd><p><strong>Static files.</strong> An application's <code>static/</code> folder is served under <code>/static/</code>. A stylesheet or an image named by a template must exist, otherwise nothing compiles. Neither HTML nor JavaScript is allowed there. See <a href="/docs/language/">the language</a>.</p></dd>
+<dt>6 December 2026</dt>
+<dd><p><strong>Both POC applications online.</strong> The Lingot and Symfony deliveries can be <a href="/poc/">used from the POC page</a>, and their code is in the repository.</p></dd>
+<dt>6 December 2026</dt>
+<dd><p><strong>lingot.run opens</strong>, in French and English.</p></dd>
+<dt>5 December 2026</dt>
+<dd><p><strong>First POC.</strong> Two agents, the same requirements: the Lingot application passes the 95 tests in the first round, in 8 minutes 27. <a href="/poc/">Results and limitations</a>.</p></dd>
+<dt>4 December 2026</dt>
+<dd><p><strong>Lingot v0 complete.</strong> Checker, storage, server, MCP server; first load campaign on one million tasks.</p></dd>
+</dl>
+<p>The technical detail of each step is in the repository's <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> and <a href="{{github}}/blob/main/docs/08-decisions.md">decision record</a> (both in French).</p>
+</div>
+</section>

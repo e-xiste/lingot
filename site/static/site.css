@@ -19,7 +19,7 @@
   --mist: #eef1f2;
   --rule: #d5dbde;
   --muted: #56646b;
-  --rail: 5.5rem;
+  --rail: 6.25rem;
   --slab: "Alfa Slab One", Rockwell, "Roboto Slab", serif;
   --sans: "Fira Sans", "Helvetica Neue", Arial, sans-serif;
   --mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
@@ -140,6 +140,18 @@ tbody th { font-weight: 600; }
 .text h3 { font-size: 1.3rem; margin: 2.25rem 0 0.75rem; }
 .text li { margin-bottom: 0.4rem; }
 
+/* Avancement */
+.tag { display: inline-block; font-size: 0.82rem; font-weight: 600; line-height: 1.5; padding: 0 0.5rem; border-radius: 3px; margin-right: 0.55rem; vertical-align: 0.08em; white-space: nowrap; }
+.tag-done { background: var(--green); color: #fff; }
+.tag-now { background: var(--gold); color: var(--ink); }
+.tag-todo { background: transparent; color: var(--muted); box-shadow: inset 0 0 0 1.5px var(--rule); }
+.road { list-style: none; padding: 0; }
+.road li { padding: 0.55rem 0; border-bottom: 1px solid var(--rule); }
+.log { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1.25rem 1.5rem; margin: 0 0 2rem; }
+.log dt { font-weight: 600; font-variant-numeric: tabular-nums; }
+.log dd { margin: 0; }
+.log dd p:last-child { margin-bottom: 0; }
+
 /* Documentation */
 .doc { display: grid; grid-template-columns: 15rem minmax(0, 46rem) 13rem; gap: 3rem; padding: 3rem 2rem 5rem; max-width: 86rem; }
 .docnav, .toc { position: sticky; top: 2rem; align-self: start; font-size: 0.98rem; }
@@ -196,6 +208,9 @@ tbody th { font-weight: 600; }
   .doc { grid-template-columns: minmax(0, 1fr); gap: 2rem; padding: 1.5rem 1.25rem 4rem; }
   .docnav { position: static; }
   .bars-row { grid-template-columns: minmax(0, 1fr); }
+  .log { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
+  .log dd { margin-bottom: 1.25rem; }
+  .rail nav a { padding: 0.55rem 0.4rem; }
   .bars-row > span { grid-row: auto; }
   .hero .code { box-shadow: 0.5rem 0.5rem 0 var(--gold); }
 }
