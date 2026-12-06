@@ -1262,7 +1262,7 @@ fn compile_policy(
                 );
                 return None;
             }
-            if !compile::any_expr(&t.e, &|x| matches!(x, CExpr::SessionUser)) {
+            if !on_user(&t.e) {
                 c.err(
                     "E0304",
                     e.span,
@@ -2139,4 +2139,19 @@ fn compile_schedules(
         }
     }
     out
+}
+
+/// Vrai si une règle dépend de `session.user_id`. Un `case` en dépend quand
+/// chacune de ses branches en dépend ; un `else` absent ou `false` refuse
+/// tout le monde et ne retire rien.
+fn on_user(e: &CExpr) -> bool {
+    compile::any_expr(e, &|n| match n {
+        CExpr::SessionUser => true,
+        CExpr::Case(whens, els) => {
+            !whens.is_empty()
+                && whens.iter().all(|(_, v)| on_user(v))
+                && (on_user(els) || matches!(**els, CExpr::Const(Value::Null | Value::Bool(false))))
+        }
+        _ => false,
+    })
 }

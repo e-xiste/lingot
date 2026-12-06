@@ -520,4 +520,6 @@ Rien de grave sur la tranche : le `or` de vues ne rend jamais les lignes de la v
 - **Erreur de la règle pendant le jugement anticipé** (`division_by_zero`, `too_costly`) : rendue telle quelle, comme pour la requête valide.
 - **Ordre pour le compte admis** : un paramètre absent ou mal formé est de nouveau nommé avant un champ inconnu.
 
-Non corrigés : `case` dans une règle refusé à tort par E0304 ; un refus sur requête valide passe encore par la transaction d'écriture (3,9 ms contre 0,25 ms) ; `_x` accepté ailleurs que dans les paramètres de vue, d'action et de page.
+Corrigé ensuite : un `case` dans une règle dépend de l'utilisateur quand chacune de ses branches en dépend (un `else` absent ou `false` refuse tout le monde et ne retire rien) ; E0304 ne le refuse plus à tort.
+
+Non corrigés : un refus sur requête valide passe encore par la transaction d'écriture (3,9 ms contre 0,25 ms) ; `_x` accepté ailleurs que dans les paramètres de vue, d'action et de page.

@@ -888,3 +888,26 @@ fn a_parameter_name_never_starts_with_an_underscore() {
         }
     }
 }
+
+// Rapport n° 13 du testeur : un `case` dont chaque branche juge l'utilisateur
+// dépend de l'utilisateur.
+#[test]
+fn a_case_policy_depends_on_the_user_when_every_branch_does() {
+    let action = "action a(flag bool) as begin return 1 as n; end;";
+    prog(&format!(
+        "{action} policy a: case when :flag then is_staff() else is_client() end;"
+    ));
+    prog(&format!("{action} policy a: case when :flag then is_staff() end;"));
+    for rule in [
+        "case when :flag then is_staff() else true end",
+        "case when :flag then true else is_client() end",
+        "case when is_staff() then true else true end",
+    ] {
+        refused(
+            &format!("{action} policy a: {rule};"),
+            "E0304",
+            "does not depend",
+            "session.user_id",
+        );
+    }
+}
