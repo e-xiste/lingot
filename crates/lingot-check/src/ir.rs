@@ -860,6 +860,9 @@ pub struct Program {
     pub statics: Vec<StaticFile>,
     /// Travaux planifiés par `schedule`.
     pub schedules: Vec<Schedule>,
+    /// Déclarations `migrate` : ce que la migration du schéma a le droit de
+    /// supprimer ou de renommer.
+    pub migrations: Vec<lingot_store::migrate::Directive>,
     /// Routes de téléchargement déclarées par `download`.
     pub downloads: Vec<Download>,
     /// Prédicats déclarés, dans l'ordre de la source, pour `lingot access`.

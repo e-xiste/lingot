@@ -22,6 +22,7 @@ pub enum Decl {
     Schedule(ScheduleDecl),
     Download(DownloadDecl),
     Layout(LayoutDecl),
+    Migrate(MigrateDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -306,6 +307,28 @@ pub struct ScheduleDecl {
     pub text: String,
     /// Position du littéral `interval`.
     pub span: Span,
+}
+
+/// `migrate drop table t;`, `migrate drop column t.c;`,
+/// `migrate rename table a to b;`, `migrate rename column t.a to b;` : ce que
+/// la migration du schéma ne fait pas seule, parce que cela détruit ou
+/// renomme des données.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MigrateDecl {
+    pub op: MigrateOp,
+    /// Position du mot `migrate`.
+    pub span: Span,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum MigrateOp {
+    DropTable(Ident),
+    /// Table, colonne.
+    DropColumn(Ident, Ident),
+    /// Ancien nom, nouveau nom.
+    RenameTable(Ident, Ident),
+    /// Table (son nom dans la source courante), ancien nom, nouveau nom.
+    RenameColumn(Ident, Ident, Ident),
 }
 
 #[derive(Clone, Debug, PartialEq)]

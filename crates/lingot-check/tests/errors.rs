@@ -541,6 +541,7 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        ("E0701", "migrate drop table notes;", HOME, TOML),
     ]
 }
 
@@ -2306,4 +2307,58 @@ fn a_write_is_covered_only_by_a_real_equality() {
         )),
         ["E0305"]
     );
+}
+
+/// `migrate` : chaque forme se vérifie contre les tables de la source, sans
+/// la base.
+#[test]
+fn migrate_declarations_are_checked_against_the_source() {
+    for ok in [
+        "migrate drop table drafts;",
+        "migrate drop column notes.body;",
+        "migrate rename table memos to notes;",
+        "migrate rename column notes.name to title;",
+        "migrate drop table drafts; migrate drop column notes.body; migrate rename column notes.name to title;",
+    ] {
+        assert_eq!(codes(ok, HOME, TOML), Vec::<&str>::new(), "{ok}");
+    }
+    let res = check(&app(
+        "migrate rename table memos to notes; migrate drop column notes.body;",
+        HOME,
+        TOML,
+    ));
+    let program = res.program.unwrap();
+    assert_eq!(
+        program.migrations.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+        [
+            "migrate rename table memos to notes;",
+            "migrate drop column notes.body;"
+        ]
+    );
+    for bad in [
+        // Supprimer ce qui est encore déclaré.
+        "migrate drop table notes;",
+        "migrate drop column notes.title;",
+        "migrate drop column drafts.title;",
+        // Renommer vers un nom absent, ou depuis un nom encore présent.
+        "migrate rename table notes to memos;",
+        "table memos (id id primary key); migrate rename table memos to notes;",
+        "migrate rename column notes.title to name;",
+        "migrate rename column notes.pinned to title;",
+        "migrate rename column drafts.a to b;",
+        // La table intégrée.
+        "migrate drop table auth_user;",
+        "migrate drop column auth_user.phone;",
+        "migrate rename table auth_user to notes;",
+        "migrate rename table members to auth_user;",
+        "migrate rename column auth_user.mail to email;",
+        // Doublons et contradictions.
+        "migrate drop table drafts; migrate drop table drafts;",
+        "migrate drop table memos; migrate rename table memos to notes;",
+        "migrate rename table memos to notes; migrate rename table drafts to notes;",
+        "migrate drop column notes.body; migrate rename column notes.body to title;",
+        "migrate rename column notes.a to title; migrate rename column notes.b to title;",
+    ] {
+        assert_eq!(codes(bad, HOME, TOML), ["E0701"], "{bad}");
+    }
 }

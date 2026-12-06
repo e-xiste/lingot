@@ -16,6 +16,7 @@ mod writes;
 
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
 use ir::*;
+use lingot_store::migrate::Directive;
 use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TABLE_AUTH_USER, TableDef};
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
@@ -158,6 +159,7 @@ struct Decls<'a> {
     schedules: Vec<&'a ast::ScheduleDecl>,
     downloads: Vec<&'a ast::DownloadDecl>,
     layouts: Vec<&'a ast::LayoutDecl>,
+    migrations: Vec<&'a ast::MigrateDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -324,6 +326,7 @@ pub fn check(src: &SourceSet) -> Checked {
         schedules: Vec::new(),
         downloads: Vec::new(),
         layouts: Vec::new(),
+        migrations: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -338,6 +341,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Schedule(x) => d.schedules.push(x),
             Decl::Download(x) => d.downloads.push(x),
             Decl::Layout(x) => d.layouts.push(x),
+            Decl::Migrate(x) => d.migrations.push(x),
         }
     }
 
@@ -401,12 +405,13 @@ pub fn check(src: &SourceSet) -> Checked {
     );
 
     let schedules = compile_schedules(&mut c, &d.schedules, &views, &actions);
+    let migrations = compile_migrations(&mut c, &d.migrations);
 
     let mut errors = c.errs;
     // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
     // est rendue.
     let consequences: &[(&str, &[&str])] = &[
-        ("table", &["E0201"]),
+        ("table", &["E0201", "E0701"]),
         ("enum", &["E0208"]),
         ("predicate", &["E0204"]),
         ("view", &["E0303", "E0211"]),
@@ -435,6 +440,7 @@ pub fn check(src: &SourceSet) -> Checked {
             apis,
             statics,
             schedules,
+            migrations,
             downloads,
             predicates: d
                 .predicates
@@ -2025,6 +2031,149 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
             shape(),
             &[],
         ));
+    }
+    out
+}
+
+/// Vérifie les déclarations `migrate` contre les tables de la source : une
+/// suppression nomme ce que la source n'a plus, un renommage va d'un nom
+/// qu'elle n'a plus vers un nom qu'elle a. La base n'est pas consultée : une
+/// déclaration déjà appliquée reste valide, et sera ignorée.
+fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Directive> {
+    use ast::MigrateOp as Op;
+    let mut out: Vec<Directive> = Vec::new();
+    // Ce que chaque déclaration retire et ce qu'elle nomme à neuf.
+    let mut sources: Vec<String> = Vec::new();
+    let mut targets: Vec<String> = Vec::new();
+    for m in decls {
+        let has_table = |c: &Compiler, t: &str| c.schema.table(t).is_some();
+        let has_col = |c: &Compiler, t: &str, col: &str| {
+            c.schema
+                .table(t)
+                .is_some_and(|ti| c.schema.tables[ti].col(col).is_some())
+        };
+        let (directive, source, target) = match &m.op {
+            Op::DropTable(t) => (Directive::DropTable(t.name.clone()), t.name.clone(), None),
+            Op::DropColumn(t, col) => (
+                Directive::DropColumn(t.name.clone(), col.name.clone()),
+                format!("{}.{}", t.name, col.name),
+                None,
+            ),
+            Op::RenameTable(a, b) => (
+                Directive::RenameTable(a.name.clone(), b.name.clone()),
+                a.name.clone(),
+                Some(b.name.clone()),
+            ),
+            Op::RenameColumn(t, a, b) => (
+                Directive::RenameColumn(t.name.clone(), a.name.clone(), b.name.clone()),
+                format!("{}.{}", t.name, a.name),
+                Some(format!("{}.{}", t.name, b.name)),
+            ),
+        };
+        let problem: Option<(Span, String, String)> = match &m.op {
+            Op::DropTable(t) | Op::DropColumn(t, _) | Op::RenameTable(t, _) | Op::RenameColumn(t, _, _)
+                if t.name == "auth_user" =>
+            {
+                Some((
+                    t.span,
+                    "the built-in table `auth_user` is neither dropped nor renamed, and keeps its columns".into(),
+                    "remove this `migrate` declaration".into(),
+                ))
+            }
+            Op::RenameTable(_, b) if b.name == "auth_user" => Some((
+                b.span,
+                "no table is renamed to the built-in table `auth_user`".into(),
+                "remove this `migrate` declaration".into(),
+            )),
+            Op::DropTable(t) if has_table(c, &t.name) => Some((
+                t.span,
+                format!("`migrate drop table {0}` but the table `{0}` is still declared", t.name),
+                format!(
+                    "remove the declaration `table {} (...)` and what reads or writes it, or remove this `migrate` declaration",
+                    t.name
+                ),
+            )),
+            Op::DropColumn(t, _) | Op::RenameColumn(t, _, _) if !has_table(c, &t.name) => Some((
+                t.span,
+                format!("`migrate` names the table `{}`, which is not declared", t.name),
+                format!(
+                    "name the table as the source declares it now (after a rename: its new name); to delete a whole table, write `migrate drop table {};`",
+                    t.name
+                ),
+            )),
+            Op::DropColumn(t, col) if has_col(c, &t.name, &col.name) => Some((
+                col.span,
+                format!(
+                    "`migrate drop column {0}.{1}` but the table `{0}` still declares the column `{1}`",
+                    t.name, col.name
+                ),
+                format!(
+                    "remove the column `{}` from `table {}`, or remove this `migrate` declaration",
+                    col.name, t.name
+                ),
+            )),
+            Op::RenameTable(a, b) if !has_table(c, &b.name) => Some((
+                b.span,
+                format!(
+                    "`migrate rename table {} to {1}` but the table `{1}` is not declared",
+                    a.name, b.name
+                ),
+                format!(
+                    "declare the table under its new name, `table {} (...)`, or remove this `migrate` declaration",
+                    b.name
+                ),
+            )),
+            Op::RenameTable(a, b) if has_table(c, &a.name) => Some((
+                a.span,
+                format!(
+                    "`migrate rename table {0} to {1}` but the table `{0}` is still declared",
+                    a.name, b.name
+                ),
+                format!(
+                    "a renamed table is declared once, under its new name: remove `table {} (...)`, or remove this `migrate` declaration",
+                    a.name
+                ),
+            )),
+            Op::RenameColumn(t, a, b) if !has_col(c, &t.name, &b.name) => Some((
+                b.span,
+                format!(
+                    "`migrate rename column {0}.{1} to {2}` but the table `{0}` has no column `{2}`",
+                    t.name, a.name, b.name
+                ),
+                format!(
+                    "declare the column under its new name `{}` in `table {}`, or remove this `migrate` declaration",
+                    b.name, t.name
+                ),
+            )),
+            Op::RenameColumn(t, a, b) if has_col(c, &t.name, &a.name) => Some((
+                a.span,
+                format!(
+                    "`migrate rename column {0}.{1} to {2}` but the table `{0}` still declares the column `{1}`",
+                    t.name, a.name, b.name
+                ),
+                format!(
+                    "a renamed column is declared once, under its new name: remove `{}` from `table {}`, or remove this `migrate` declaration",
+                    a.name, t.name
+                ),
+            )),
+            _ => None,
+        };
+        if let Some((span, msg, fix)) = problem {
+            c.err("E0701", span, msg, fix);
+            continue;
+        }
+        if sources.contains(&source) || target.as_ref().is_some_and(|t| targets.contains(t)) {
+            c.err(
+                "E0701",
+                m.span,
+                format!("`{directive}` repeats or contradicts an earlier `migrate` declaration"),
+                "keep one `migrate` declaration per dropped or renamed table or column",
+            );
+            continue;
+        }
+        sources.push(source);
+        targets.extend(target);
+        out.push(directive);
     }
     out
 }

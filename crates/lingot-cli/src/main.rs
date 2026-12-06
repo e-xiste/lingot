@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot import <app> --dir <folder>\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -110,6 +110,7 @@ fn main() -> ExitCode {
         }
         ["serve", app] => serve(app, lingot_web::Mode::Serve),
         ["dev", app] => serve(app, lingot_web::Mode::Dev),
+        ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         _ => usage(),
     }
@@ -120,6 +121,55 @@ fn serve(app: &str, mode: lingot_web::Mode) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lingot: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `lingot migrate <app> [--dry-run]` : affiche le plan qui mène la base au
+/// schéma de la source, et l'applique. `--dry-run` déroule le plan sur les
+/// lignes sans rien écrire.
+fn migrate(app: &str, dry_run: bool) -> ExitCode {
+    let started = std::time::Instant::now();
+    let program = match lingot_web::load_program(Path::new(app)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::from(1);
+        }
+    };
+    let store = match lingot_web::open_store(&program) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            return ExitCode::from(1);
+        }
+    };
+    let mode = if dry_run {
+        lingot_web::SchemaMode::DryRun
+    } else {
+        lingot_web::SchemaMode::Apply
+    };
+    let seconds = |started: std::time::Instant| started.elapsed().as_secs_f64();
+    match lingot_web::migrate_schema(&store, &program, mode) {
+        Ok(done) => {
+            for line in &done.plan {
+                println!("{line}");
+            }
+            if done.plan.is_empty() {
+                println!("nothing to migrate: the data file has the schema of the source");
+            } else if dry_run {
+                println!("dry run: checked in {:.2} s, nothing written", seconds(started));
+            } else {
+                println!("migrated in {:.2} s", seconds(started));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            for line in &e.plan {
+                println!("{line}");
+            }
+            eprintln!("lingot: migration refused, nothing written: {e}");
             ExitCode::from(1)
         }
     }

@@ -4,7 +4,7 @@
 use crate::codec::encode_key_part;
 use crate::db::{Reader, Store, StoreError, WriteTx};
 use crate::rows::{bump_counter, id_key, index_key};
-use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_META};
+use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_META, TableDef};
 use crate::value::{ColType, Value, now_micros, parse_text};
 use std::ops::Bound;
 use std::path::Path;
@@ -353,33 +353,65 @@ fn import_table(
 /// changement de la liste des index).
 pub fn rebuild_indexes(w: &WriteTx, schema: &Schema) -> Result<(), StoreError> {
     for t in &schema.tables {
-        for idx in &t.indexes {
-            w.clear(idx.tree)?;
-        }
-        let mut rows: Vec<(u64, Vec<u8>)> = Vec::new();
-        w.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
-            let mut a = [0u8; 8];
-            a.copy_from_slice(&k[..8]);
-            rows.push((u64::from_be_bytes(a), v.to_vec()));
-            Ok(true)
+        rebuild_table_indexes(w, t).map_err(|e| match e {
+            IndexError::Store(e) => e,
+            IndexError::Duplicate { cols, id } => StoreError(format!(
+                "existing rows of `{}` violate unique ({cols}), for example id {id}.\n  fix: remove the duplicates or drop the constraint",
+                t.name
+            )),
         })?;
-        let mut key = Vec::new();
-        for (id, row) in &rows {
-            let vals = t.layout.decode(row, *id);
-            for idx in &t.indexes {
-                if index_key(idx, &vals, *id, &mut key) {
-                    if idx.unique {
-                        if w.put_raw(idx.tree, &key, &id_key(*id))? {
-                            let cols: Vec<&str> = idx.cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
-                            return Err(StoreError(format!(
-                                "existing rows of `{}` violate unique ({}), for example id {id}.\n  fix: remove the duplicates or drop the constraint",
-                                t.name,
-                                cols.join(", ")
-                            )));
-                        }
-                    } else {
-                        w.put_raw(idx.tree, &key, &[])?;
+    }
+    Ok(())
+}
+
+/// Échec de la reconstruction des index d'une table.
+#[derive(Debug)]
+pub enum IndexError {
+    Store(StoreError),
+    /// Deux lignes pour une même clé `unique` : les colonnes de la
+    /// contrainte et l'identifiant d'une des lignes.
+    Duplicate {
+        cols: String,
+        id: u64,
+    },
+}
+
+impl From<StoreError> for IndexError {
+    fn from(e: StoreError) -> Self {
+        IndexError::Store(e)
+    }
+}
+
+/// Reconstruit les index d'une table à partir de ses lignes.
+pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError> {
+    for idx in &t.indexes {
+        w.clear(idx.tree)?;
+    }
+    if t.indexes.is_empty() {
+        return Ok(());
+    }
+    let mut rows: Vec<(u64, Vec<u8>)> = Vec::new();
+    w.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+        let mut a = [0u8; 8];
+        a.copy_from_slice(&k[..8]);
+        rows.push((u64::from_be_bytes(a), v.to_vec()));
+        Ok(true)
+    })?;
+    let mut key = Vec::new();
+    for (id, row) in &rows {
+        let vals = t.layout.decode(row, *id);
+        for idx in &t.indexes {
+            if index_key(idx, &vals, *id, &mut key) {
+                if idx.unique {
+                    if w.put_raw(idx.tree, &key, &id_key(*id))? {
+                        let cols: Vec<&str> = idx.cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
+                        return Err(IndexError::Duplicate {
+                            cols: cols.join(", "),
+                            id: *id,
+                        });
                     }
+                } else {
+                    w.put_raw(idx.tree, &key, &[])?;
                 }
             }
         }

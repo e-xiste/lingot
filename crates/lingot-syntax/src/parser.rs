@@ -26,6 +26,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "expose",
     "schedule",
     "download",
+    "migrate",
     "create",
 ];
 
@@ -325,6 +326,7 @@ impl<'a> Parser<'a> {
             "expose" => self.expose_decl().map(Decl::Expose),
             "schedule" => self.schedule_decl().map(Decl::Schedule),
             "download" => self.download_decl().map(Decl::Download),
+            "migrate" => self.migrate_decl().map(Decl::Migrate),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -1272,6 +1274,48 @@ impl<'a> Parser<'a> {
             text,
             span,
         })
+    }
+
+    /// `migrate drop table t;`, `migrate drop column t.c;`,
+    /// `migrate rename table a to b;`, `migrate rename column t.a to b;`
+    fn migrate_decl(&mut self) -> PResult<MigrateDecl> {
+        let span = self.bump().span;
+        let fix = "write one of `migrate drop table <t>;`, `migrate drop column <t>.<c>;`, `migrate rename table <a> to <b>;`, `migrate rename column <t>.<a> to <b>;`";
+        let rename = if self.eat_kw("drop") {
+            false
+        } else if self.eat_kw("rename") {
+            true
+        } else {
+            return self.unexpected("`drop` or `rename`", fix);
+        };
+        let column = if self.eat_kw("table") {
+            false
+        } else if self.eat_kw("column") {
+            true
+        } else {
+            return self.unexpected("`table` or `column`", fix);
+        };
+        let table = self.ident("a table name")?;
+        let col = if column {
+            self.expect(Tok::Dot, fix)?;
+            Some(self.ident("a column name")?)
+        } else {
+            None
+        };
+        let to = if rename {
+            self.expect_kw("to", fix)?;
+            Some(self.ident("the new name")?)
+        } else {
+            None
+        };
+        self.expect(Tok::Semi, fix)?;
+        let op = match (col, to) {
+            (None, None) => MigrateOp::DropTable(table),
+            (Some(c), None) => MigrateOp::DropColumn(table, c),
+            (None, Some(b)) => MigrateOp::RenameTable(table, b),
+            (Some(a), Some(b)) => MigrateOp::RenameColumn(table, a, b),
+        };
+        Ok(MigrateDecl { op, span })
     }
 
     // ---- select ----

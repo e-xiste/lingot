@@ -17,20 +17,21 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use lingot_check::ir::Program;
 use lingot_check::{SourceSet, check};
-use lingot_store::schema::TREE_META;
-use lingot_store::{Reader, Store, StoreError};
+use lingot_store::Store;
+pub use lingot_store::migrate::{Mode as SchemaMode, Outcome as Migration, Refusal};
 use std::io::Write as _;
 use std::net::SocketAddr;
-use std::ops::Bound;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Production : refuse de démarrer si le schéma enregistré diffère.
+    /// Production : refuse de démarrer si le schéma enregistré diffère
+    /// (`lingot migrate` applique la migration).
     Serve,
-    /// Développement : recharge la source à chaque changement.
+    /// Développement : recharge la source à chaque changement, et migre la
+    /// base quand le schéma change.
     Dev,
 }
 
@@ -66,59 +67,27 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     }
 }
 
-fn has_rows(store: &Store, program: &Program) -> Result<bool, StoreError> {
-    let r = store.read()?;
-    for t in &program.schema.tables {
-        let mut any = false;
-        r.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |_, _| {
-            any = true;
-            Ok(false)
-        })?;
-        if any {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+/// Met la base au schéma du programme, selon `mode` : comparer, refuser
+/// (`lingot serve`), appliquer (`lingot migrate`, `lingot dev`) ou dérouler
+/// sans écrire (`--dry-run`). Les déclarations `migrate` de la source disent
+/// ce qui peut être supprimé ou renommé.
+pub fn migrate_schema(store: &Store, program: &Program, mode: SchemaMode) -> Result<Migration, Refusal> {
+    lingot_store::migrate::sync(store, &program.schema, &program.migrations, mode)
 }
 
 /// Compare le schéma du programme à celui enregistré dans la base, et
-/// l'enregistre. `rebuild` : reconstruire les index s'ils ont changé (mode
-/// `dev`) au lieu de refuser.
-pub fn sync_schema(store: &Store, program: &Program, rebuild: bool) -> Result<(), String> {
-    let (tables, indexes) = program.schema.fingerprint();
-    let get = |key: &[u8]| -> Result<Option<String>, StoreError> {
-        let r = store.read()?;
-        let mut buf = Vec::new();
-        Ok(if r.get(TREE_META, key, &mut buf)? {
-            String::from_utf8(buf).ok()
-        } else {
-            None
-        })
-    };
-    let old_tables = get(b"schema:tables").map_err(|e| e.to_string())?;
-    let old_indexes = get(b"schema:indexes").map_err(|e| e.to_string())?;
-    let populated = has_rows(store, program).map_err(|e| e.to_string())?;
-    if let Some(old) = &old_tables
-        && *old != tables
-        && populated
-    {
-        return Err("the tables declared by the source differ from the tables of the data file, and Lingot v0 does not migrate data.\n  fix: restore the previous table declarations, or delete the data file and import again".into());
+/// l'enregistre. `migrate` : appliquer la migration (mode `dev`) au lieu de
+/// refuser en la montrant.
+pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<(), String> {
+    let mode = if migrate { SchemaMode::Apply } else { SchemaMode::Refuse };
+    let done = migrate_schema(store, program, mode).map_err(|e| e.to_string())?;
+    if done.applied {
+        eprintln!("lingot: schema migrated");
+        for line in &done.plan {
+            eprintln!("  {line}");
+        }
     }
-    let index_change = old_indexes.as_ref().is_some_and(|old| *old != indexes) && populated;
-    if index_change && !rebuild {
-        return Err("the indexes deduced from the source differ from the indexes of the data file.\n  fix: run `lingot dev <app>` once to rebuild them, or import the data again".into());
-    }
-    store
-        .write(true, |w| -> Result<(), StoreError> {
-            if index_change {
-                lingot_store::import::rebuild_indexes(w, &program.schema)?;
-            }
-            w.put(TREE_META, b"schema:tables", tables.as_bytes())?;
-            w.put(TREE_META, b"schema:indexes", indexes.as_bytes())?;
-            w.forget_undo();
-            Ok(())
-        })
-        .map_err(|e| e.to_string())
+    Ok(())
 }
 
 /// Ouvre la base d'une application selon son `lingot.toml`. Le chemin des

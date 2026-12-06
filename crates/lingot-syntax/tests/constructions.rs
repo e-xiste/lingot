@@ -1173,3 +1173,37 @@ fn expose_returns() {
     assert_eq!(err("expose action a as post \"/api/a\" returns one(id);").code, "E0101");
     assert_eq!(err("expose action a as post \"/api/a\" returns one;").code, "E0101");
 }
+
+/// `migrate` : les quatre formes, et rien d'autre.
+#[test]
+fn migrate_declarations() {
+    let d = ok("migrate drop table old_notes;
+        migrate drop column notes.body;
+        migrate rename table memos to notes;
+        migrate rename column notes.title to name;");
+    let ops: Vec<&MigrateOp> = d
+        .iter()
+        .map(|d| match d {
+            Decl::Migrate(m) => &m.op,
+            _ => panic!(),
+        })
+        .collect();
+    assert!(matches!(ops[0], MigrateOp::DropTable(t) if t.name == "old_notes"));
+    assert!(matches!(ops[1], MigrateOp::DropColumn(t, c) if t.name == "notes" && c.name == "body"));
+    assert!(matches!(ops[2], MigrateOp::RenameTable(a, b) if a.name == "memos" && b.name == "notes"));
+    assert!(
+        matches!(ops[3], MigrateOp::RenameColumn(t, a, b) if t.name == "notes" && a.name == "title" && b.name == "name")
+    );
+    for src in [
+        "migrate notes;",
+        "migrate drop notes;",
+        "migrate drop column notes;",
+        "migrate rename table memos notes;",
+        "migrate rename column notes.title name;",
+        "migrate drop table notes cascade;",
+        "migrate set notes.title = 'x';",
+    ] {
+        let e = err(src);
+        assert!(e.code == "E0101" && e.fix.contains("migrate"), "{src} -> {e:?}");
+    }
+}

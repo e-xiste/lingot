@@ -470,3 +470,9 @@ expose view paged as get "/api/paged" rows only;
 view recent() as select n.id, n.title from notes n where n.owner = session.user_id order by n.id limit 20;
 policy recent: authenticated;
 expose view recent as get "/api/recent" rows only;
+# E0701 Déclaration `migrate` invalide
+`lingot migrate <app>` met la base au schéma de la source : une table ou une colonne ajoutée passe seule ; supprimée ou renommée, seulement si la source le déclare. `migrate drop table t;` et `migrate drop column t.c;` nomment ce que la source n'a plus ; `migrate rename table a to b;` et `migrate rename column t.a to b;` vont d'un nom qu'elle n'a plus vers un nom qu'elle déclare (`t` : le nom actuel de la table). Jamais `auth_user` ; une déclaration par table ou colonne. Une fois appliquée, la déclaration peut rester.
+--- bad lingot
+migrate drop table notes;
+--- good lingot
+migrate drop table drafts;

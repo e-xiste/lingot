@@ -4,6 +4,7 @@
 pub mod codec;
 pub mod db;
 pub mod import;
+pub mod migrate;
 pub mod rows;
 pub mod schema;
 pub mod tz;
