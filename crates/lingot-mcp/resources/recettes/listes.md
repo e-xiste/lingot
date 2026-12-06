@@ -27,6 +27,7 @@ view revenue(staff_id id) as
 policy revenue: is_staff();
 ```
 
-- `scan` nomme la première table, et seulement si aucune égalité ne la borne ; table jointe et sous-requête restent atteintes par une égalité. Refusé dans une action, un `let`, une règle, une unité `operator`, une vue `returns one` sans agrégat. `lingot_explain` et `lingot_access` l'affichent.
-- `contains(t, motif)` : sous-chaîne exacte, `%` et `_` sont littéraux, motif vide vrai. Un filtre : la page lit jusqu'à trouver ses lignes, toute la table si rien ne correspond. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>` ; le lien suivant reprend `q` et `cursor`.
-- Tri par expression ou alias (`order by total desc`) : en mémoire, donc `limit`, jamais `page`. `group by <expr>` : projette la même expression.
+- `scan` nomme la première table, et seulement si aucune égalité ne la borne ; table jointe et sous-requête restent atteintes par une égalité. Refusé hors d'une vue, dans une unité `operator`, une vue `returns one` sans agrégat. `lingot_explain` et `lingot_access` l'affichent.
+- Personnel (tout) et client (les siennes, par index) sur une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (E0607).
+- `contains(t, motif)` : sous-chaîne exacte. Un filtre : la page lit jusqu'à trouver ses lignes, toute la table si rien ne correspond. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>`.
+- Tri par expression ou alias (`order by total desc`) : en mémoire, donc `limit`, jamais `page`.

@@ -81,6 +81,10 @@ pub struct Operator {
 pub enum Ty {
     Scalar(ColType),
     List(Vec<Field>),
+    /// Liste de valeurs nues : `array(select <une expression sans alias>
+    /// ...)`. Les lignes restent des listes à un élément ; seuls le rendu
+    /// JSON (`["a", "b"]`) et les gabarits (`{{s}}`) suivent cette forme.
+    Values(ColType),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -657,6 +661,28 @@ pub struct Load {
     /// :limit`), pour une vue `page n max m` ; `null` vaut la taille par
     /// défaut.
     pub limit: Option<usize>,
+    /// `load x = a(...) or b(...)` : les vues suivantes, essayées dans
+    /// l'ordre quand la règle de la précédente refuse l'appelant. Vide pour
+    /// un chargement ordinaire.
+    pub alts: Vec<LoadAlt>,
+}
+
+/// Une vue de plus d'un `load ... or ...` : mêmes colonnes et même forme que
+/// la première, ses propres arguments.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadAlt {
+    pub view: usize,
+    pub args: Vec<ArgSrc>,
+    pub cursor: Option<usize>,
+    pub limit: Option<usize>,
+}
+
+impl Load {
+    /// Les vues du chargement, dans l'ordre où elles sont essayées.
+    pub fn calls(&self) -> impl Iterator<Item = (usize, &[ArgSrc], Option<usize>, Option<usize>)> {
+        std::iter::once((self.view, self.args.as_slice(), self.cursor, self.limit))
+            .chain(self.alts.iter().map(|a| (a.view, a.args.as_slice(), a.cursor, a.limit)))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -664,6 +690,10 @@ pub struct Page {
     pub path: String,
     pub segs: Vec<Seg>,
     pub params: Vec<ParamDef>,
+    /// `else 'code'` de chaque paramètre : le code que `request.error` porte
+    /// quand la valeur de la chaîne de requête est mal formée (le paramètre
+    /// prend alors son défaut). `None` : la page répond 400.
+    pub else_codes: Vec<Option<String>>,
     pub authenticated: bool,
     pub loads: Vec<Load>,
     pub template: Vec<Op>,
@@ -690,6 +720,10 @@ pub struct Api {
     /// La cible est une unité `operator` : la route exige le secret.
     pub operator: bool,
     pub target: usize,
+    /// `expose view a or b as get ...` : les vues suivantes, de mêmes
+    /// paramètres, colonnes et forme, essayées dans l'ordre quand la règle
+    /// de la précédente refuse l'appelant. Vide pour une route ordinaire.
+    pub alts: Vec<usize>,
     pub path: String,
     pub segs: Vec<ApiSeg>,
     pub status: u16,

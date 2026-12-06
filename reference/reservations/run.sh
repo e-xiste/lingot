@@ -4,7 +4,7 @@
 #   ./run.sh start              sert sur le port 8080, tâche planifiée comprise
 set -eu
 cd "$(dirname "$0")"
-LINGOT="${LINGOT:-../../essais/bin/lingot-2ccf7e4}"
+LINGOT="${LINGOT:-lingot}"
 
 case "${1:-}" in
   import)

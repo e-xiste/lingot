@@ -17,7 +17,7 @@ page "/settings" ()
   load me = me()
   render "settings.html" layout "base.html";
 
-page "/services/{id}/slots" (id id, date date = null, staff_id id = null)
+page "/services/{id}/slots" (id id, date date = null else 'bad_date', staff_id id = null else 'bad_staff')
   load me = me()
   load service = service_active(id => :id)
   load staff = staff_list()
@@ -51,7 +51,6 @@ page "/staff/planning" (date date = null, staff_id id = null)
   load me = me()
   load staff = staff_list()
   load planning = planning(staff_id => :staff_id, day => :date)
-  load occupancy = occupancy(staff_id => :staff_id, day => :date)
   render "planning.html" layout "base.html";
 
 page "/admin/services" ()
@@ -69,17 +68,16 @@ page "/admin/codes" ()
   load codes = admin_codes()
   render "admin_codes.html" layout "base.html";
 
--- `from` est un mot réservé : le paramètre du cahier (?from=) ne peut pas se déclarer.
-page "/admin/stats" (from_ date = null, to date = null)
+page "/admin/stats" (from date = null else 'bad_from', to date = null else 'bad_to')
   load me = me()
-  load stats = admin_stats(from_ => :from_, to => :to)
+  load stats = admin_stats(from => :from, to => :to)
   render "admin_stats.html" layout "base.html";
 
 -- API JSON -------------------------------------------------------------------
 
 expose view api_services as get "/api/services";
 expose view api_slots as get "/api/services/{id}/slots";
-expose view api_bookings as get "/api/bookings";
+expose view api_bookings_all or api_bookings_mine as get "/api/bookings";
 expose view booking as get "/api/bookings/{id}";
 expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
 expose action confirm_booking as post "/api/bookings/{id}/confirm" returns booking(id => id);

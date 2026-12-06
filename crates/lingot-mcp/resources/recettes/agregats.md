@@ -21,7 +21,7 @@ view home() as
 - Un agrégat porte toujours `as nom`. `sum`, `min`, `max` d'un groupe vide valent `null` : `coalesce(sum(x.qty * x.price), 0) as total` (l'argument peut être un calcul).
 - Une vue groupée se termine par `limit` (pas `page`).
 - Les conditions sur la table du `left join` vont dans `filter (...)` ou dans le `on`, pas dans le `where` (elles élimineraient les groupes vides).
-- Pas de `having` : filtre dans le gabarit, `{{#if b.note_count}}`.
+- Pas de `having` : filtre dans le gabarit.
 
 ## Total par ligne
 
@@ -37,7 +37,7 @@ view notebook_notes(notebook_id id) as
   page 20;
 ```
 
-- Un seul agrégat par sous-requête, liée à la ligne par une égalité ; sans `group by`, `order by` ni `limit`. Plusieurs totaux : plusieurs sous-requêtes.
-- `count` rend 0 sans ligne ; `sum`, `min`, `max` rendent `null` : `(select coalesce(sum(x.qty), 0) from ...)`.
+- Une seule valeur par sous-requête, faite d'agrégats (calcul, `coalesce`, `case`), liée à la ligne par une égalité ; ni `group by`, ni `order by`, ni `limit`.
+- Sans ligne, `sum`, `min`, `max` rendent `null` : `(select coalesce((100 * sum(x.min) + 270) / 540, 0) from ...)`.
 - Coût : une lecture d'index par ligne affichée. `lingot_explain` le montre (`Aggregate, one sub-plan per row`).
 - On ne trie ni ne filtre sur ce total.

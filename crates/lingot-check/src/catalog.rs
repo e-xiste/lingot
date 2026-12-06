@@ -57,12 +57,14 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0507", "invalid form declaration"),
     ("E0508", "invalid page path"),
     ("E0509", "unknown or interpolated static file"),
+    ("E0510", "invalid `else` of a parameter"),
     ("E0601", "exposed path outside `/api/`"),
     ("E0602", "conflicting routes"),
     ("E0603", "invalid exposition"),
     ("E0604", "invalid `schedule`"),
     ("E0605", "invalid `download`"),
     ("E0606", "invalid `returns` of an exposed action"),
+    ("E0607", "invalid `or` between views"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

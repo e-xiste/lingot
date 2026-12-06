@@ -14,7 +14,9 @@ use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
-use lingot_exec::{AuthInput, Caller, ExecError, auth, run_view, run_view_sharing, run_view_sized};
+use lingot_exec::{
+    AuthInput, Caller, ExecError, ViewCall, auth, run_view, run_view_first, run_view_sharing, run_view_sized,
+};
 use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
@@ -101,6 +103,10 @@ pub struct Live {
     /// est du `multipart/form-data`.
     action_files: Vec<usize>,
     page_has_form: Vec<bool>,
+    /// La page exige une session : elle est `authenticated`, ou l'un de ses
+    /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
+    /// connexion avant toute validation de ses paramètres.
+    page_session: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
@@ -166,6 +172,16 @@ impl Live {
             })
             .collect();
         let page_has_form = program.pages.iter().map(|p| has_form(&p.template)).collect();
+        let page_session = program
+            .pages
+            .iter()
+            .map(|p| {
+                p.authenticated
+                    || p.loads
+                        .iter()
+                        .any(|l| l.calls().all(|c| program.views[c.0].policy != Policy::Public))
+            })
+            .collect();
         let statics = program
             .statics
             .iter()
@@ -180,6 +196,7 @@ impl Live {
             api_path_params,
             action_files,
             page_has_form,
+            page_session,
             statics,
             gate,
         }
@@ -381,14 +398,19 @@ fn file_response(file: &FileValue, content: Vec<u8>) -> Resp {
 }
 
 /// Paramètres d'une route `GET` : segments du chemin, puis chaîne de requête.
-fn url_params(
+/// `else_codes` (une page ; vide ailleurs) : un paramètre de la chaîne de
+/// requête qui porte `else 'code'` et arrive mal formé prend son défaut, et
+/// le premier de ces codes est rendu avec les valeurs.
+fn url_params<'p>(
     defs: &[ParamDef],
     path_params: &[usize],
     segs: &[&str],
     pairs: &[(String, String)],
     enums: &[Vec<String>],
-) -> Result<Vec<Value>, Resp> {
+    else_codes: &'p [Option<String>],
+) -> Result<(Vec<Value>, Option<&'p str>), Resp> {
     let mut params = Vec::with_capacity(defs.len());
+    let mut soft = None;
     for (pi, def) in defs.iter().enumerate() {
         let from_path = path_params.iter().position(|p| *p == pi);
         let decoded;
@@ -410,10 +432,16 @@ fn url_params(
         };
         match param_from_text(def, raw, enums, false) {
             Ok(v) => params.push(v),
-            Err(b) => return Err(bad_param_page(&b)),
+            Err(b) => match (from_path, else_codes.get(pi).and_then(|c| c.as_deref())) {
+                (None, Some(code)) => {
+                    params.push(def.default.clone());
+                    soft = soft.or(Some(code));
+                }
+                _ => return Err(bad_param_page(&b)),
+            },
         }
     }
-    Ok(params)
+    Ok((params, soft))
 }
 
 fn error_page(status: StatusCode) -> Resp {
@@ -921,16 +949,30 @@ impl App {
         let Ok(client) = self.client(&r, headers, real) else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
+        // Un anonyme sur une page qui exige une session n'apprend rien de la
+        // forme attendue : la connexion avant tout 400.
+        let anon = client.user.is_none() && live.page_session[idx];
         // Paramètres : segments du chemin, puis chaîne de requête.
         let Some(pairs) = parse_pairs(query) else {
+            if anon {
+                return self.login_redirect(live);
+            }
             return error_why(
                 StatusCode::BAD_REQUEST,
                 "bad_query",
                 "the query string is not valid percent-encoded UTF-8",
             );
         };
-        let params = match url_params(&page.params, &live.page_path_params[idx], segs, &pairs, &live.enums) {
+        let (params, mut soft) = match url_params(
+            &page.params,
+            &live.page_path_params[idx],
+            segs,
+            &pairs,
+            &live.enums,
+            &page.else_codes,
+        ) {
             Ok(p) => p,
+            Err(_) if anon => return self.login_redirect(live),
             Err(resp) => return resp,
         };
         if page.authenticated && client.user.is_none() {
@@ -941,43 +983,76 @@ impl App {
         let spent = std::cell::Cell::new(0u64);
         let mut loads = Vec::with_capacity(page.loads.len());
         for load in &page.loads {
-            let view = &program.views[load.view];
-            let args: Vec<Value> = load
-                .args
-                .iter()
-                .zip(&view.params)
-                .map(|(a, def)| match a {
-                    ArgSrc::Param(i) => params[*i].clone(),
-                    ArgSrc::Const(v) => v.clone(),
-                    ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
-                    ArgSrc::Default => def.default.clone(),
-                })
-                .collect();
-            let cursor = load.cursor.and_then(|pi| match &params[pi] {
-                Value::Text(t) => Some(&**t),
-                _ => None,
-            });
-            // `limit => :limit` d'une vue `page n max m` ; `null` : la
-            // taille déclarée.
-            let limit = match (load.limit, view.page_max()) {
-                (Some(pi), Some(max)) => match &params[pi] {
-                    Value::Int(n) if (1..=max as i64).contains(n) => Some(*n as u64),
-                    Value::Null => None,
-                    _ => return bad_param_page(&bad_limit(max)),
-                },
-                _ => None,
+            // Arguments, curseur et taille de page d'une vue du chargement.
+            let mut prepare = |vi: usize, srcs: &[ArgSrc], cursor: Option<usize>, limit: Option<usize>| {
+                let view = &program.views[vi];
+                let args: Vec<Value> = srcs
+                    .iter()
+                    .zip(&view.params)
+                    .map(|(a, def)| match a {
+                        ArgSrc::Param(i) => params[*i].clone(),
+                        ArgSrc::Const(v) => v.clone(),
+                        ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
+                        ArgSrc::Default => def.default.clone(),
+                    })
+                    .collect();
+                let cursor = cursor.and_then(|pi| match &params[pi] {
+                    Value::Text(t) => Some(&**t),
+                    _ => None,
+                });
+                // `limit => :limit` d'une vue `page n max m` ; `null` : la
+                // taille déclarée.
+                let limit = match (limit, view.page_max()) {
+                    (Some(pi), Some(max)) => match &params[pi] {
+                        Value::Int(n) if (1..=max as i64).contains(n) => Some(*n as u64),
+                        Value::Null => None,
+                        // Hors bornes : la taille déclarée et le code du
+                        // paramètre s'il porte `else`, sinon 400.
+                        _ => match page.else_codes[pi].as_deref() {
+                            Some(code) => {
+                                soft = soft.or(Some(code));
+                                None
+                            }
+                            None => return Err(bad_param_page(&bad_limit(max))),
+                        },
+                    },
+                    _ => None,
+                };
+                Ok((view, args, cursor, limit))
             };
-            match run_view_sharing(
-                &program.schema,
-                &r,
-                view,
-                &args,
-                Caller::User(client.user),
-                cursor,
-                limit,
-                now,
-                &spent,
-            ) {
+            let caller = Caller::User(client.user);
+            let (view, res) = if load.alts.is_empty() {
+                match prepare(load.view, &load.args, load.cursor, load.limit) {
+                    Ok((view, args, cursor, limit)) => (
+                        view,
+                        run_view_sharing(&program.schema, &r, view, &args, caller, cursor, limit, now, &spent),
+                    ),
+                    Err(_) if anon => return self.login_redirect(live),
+                    Err(resp) => return resp,
+                }
+            } else {
+                // `or` : la première vue dont la règle admet l'appelant.
+                let mut prepared = Vec::with_capacity(1 + load.alts.len());
+                for (vi, srcs, cursor, limit) in load.calls() {
+                    match prepare(vi, srcs, cursor, limit) {
+                        Ok(p) => prepared.push(p),
+                        Err(_) if anon => return self.login_redirect(live),
+                        Err(resp) => return resp,
+                    }
+                }
+                let calls: Vec<ViewCall> = prepared
+                    .iter()
+                    .map(|(view, args, cursor, limit)| ViewCall {
+                        view,
+                        params: args,
+                        cursor: *cursor,
+                        limit: *limit,
+                    })
+                    .collect();
+                let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
+                (prepared[i].0, res)
+            };
+            match res {
                 Ok(mut res) => loads.push(if view.returns_one {
                     LoadData::One(res.rows.swap_remove(0))
                 } else {
@@ -1005,6 +1080,11 @@ impl App {
                     result.push((name.to_string(), v));
                 }
             }
+        }
+        // Paramètre mal formé qui porte `else 'code'` : son code, sauf si le
+        // message d'un formulaire est là.
+        if error.is_none() {
+            error = soft.map(String::from);
         }
         // Jeton CSRF : lié à la session, sinon à un cookie anonyme posé ici.
         let mut new_anon = None;
@@ -1077,15 +1157,28 @@ impl App {
         let Ok(client) = self.client(&r, headers, real) else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
+        // Comme une page : la connexion avant tout 400 pour un anonyme.
+        let anon = client.user.is_none() && view.policy != Policy::Public;
         let Some(pairs) = parse_pairs(query) else {
+            if anon {
+                return self.login_redirect(live);
+            }
             return error_why(
                 StatusCode::BAD_REQUEST,
                 "bad_query",
                 "the query string is not valid percent-encoded UTF-8",
             );
         };
-        let params = match url_params(&dl.params, &live.download_path_params[idx], segs, &pairs, &live.enums) {
-            Ok(p) => p,
+        let params = match url_params(
+            &dl.params,
+            &live.download_path_params[idx],
+            segs,
+            &pairs,
+            &live.enums,
+            &[],
+        ) {
+            Ok((p, _)) => p,
+            Err(_) if anon => return self.login_redirect(live),
             Err(resp) => return resp,
         };
         let args: Vec<Value> = dl
@@ -1671,6 +1764,22 @@ impl App {
                 Err(_) => return api_error(live, StatusCode::INTERNAL_SERVER_ERROR, "internal"),
             }
         };
+        // L'authentification avant la validation : sans jeton, une route dont
+        // la règle n'est pas `public` répond 401 quoi que porte la requête
+        // (chemin, chaîne de requête, `Content-Type`, corps). Un appelant non
+        // authentifié n'apprend rien de la forme attendue.
+        if user.is_none() && !api.operator {
+            let public = if api.is_view {
+                std::iter::once(api.target)
+                    .chain(api.alts.iter().copied())
+                    .any(|v| program.views[v].policy == Policy::Public)
+            } else {
+                program.actions[api.target].policy == Policy::Public
+            };
+            if !public {
+                return api_error(live, StatusCode::UNAUTHORIZED, "unauthenticated");
+            }
+        }
         let defs: &[ParamDef] = if api.is_view {
             &program.views[api.target].params
         } else {
@@ -1746,15 +1855,31 @@ impl App {
                 }
             }
         } else {
-            if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
-                return api_error(live, StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
+            // Un corps vide (zéro octet) vaut `{}`, avec ou sans
+            // `Content-Type`. Un corps non vide est du JSON, annoncé comme tel.
+            let unsupported = || api_error(live, StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
+            let is_json = header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json");
+            // Annoncé non vide et pas du JSON : refusé sans rien lire.
+            if !is_json
+                && header_str(req.headers(), header::CONTENT_LENGTH)
+                    .parse::<u64>()
+                    .is_ok_and(|n| n > 0)
+            {
+                return unsupported();
             }
             let body = match Self::body(req).await {
                 Ok(b) => b,
                 Err(s) => return api_error(live, s, body_code(s)),
             };
-            let Some(Json::Obj(items)) = json::parse(&body) else {
-                return bad("invalid_json");
+            let items = if body.is_empty() {
+                Vec::new()
+            } else if !is_json {
+                return unsupported();
+            } else {
+                match json::parse(&body) {
+                    Some(Json::Obj(items)) => items,
+                    _ => return bad("invalid_json"),
+                }
             };
             for (k, v) in &items {
                 match defs.iter().position(|d| d.name == *k) {
@@ -1775,15 +1900,35 @@ impl App {
             }
         }
         if api.is_view {
-            let view = &program.views[api.target];
-            let res = self.store.read().map_err(ExecError::from).and_then(|r| {
-                let caller = if api.operator {
-                    Caller::Operator
-                } else {
-                    Caller::User(user)
-                };
-                run_view_sized(&program.schema, &r, view, &args, caller, cursor, limit, now)
-            });
+            let mut view = &program.views[api.target];
+            let caller = if api.operator {
+                Caller::Operator
+            } else {
+                Caller::User(user)
+            };
+            let res = match self.store.read().map_err(ExecError::from) {
+                Err(e) => Err(e),
+                Ok(r) if api.alts.is_empty() => {
+                    run_view_sized(&program.schema, &r, view, &args, caller, cursor, limit, now)
+                }
+                // `or` : la première vue dont la règle admet l'appelant
+                // répond ; toutes reçoivent les mêmes paramètres.
+                Ok(r) => {
+                    let calls: Vec<ViewCall> = std::iter::once(api.target)
+                        .chain(api.alts.iter().copied())
+                        .map(|v| ViewCall {
+                            view: &program.views[v],
+                            params: &args,
+                            cursor,
+                            limit,
+                        })
+                        .collect();
+                    let spent = std::cell::Cell::new(0u64);
+                    let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
+                    view = calls[i].view;
+                    res
+                }
+            };
             *exec_us = started.elapsed().as_micros() as u64;
             match res {
                 Ok(res) => {
@@ -1819,7 +1964,8 @@ impl App {
                     let fixed = self.clock.fixed();
                     Ok(Written {
                         values: vec![
-                            Value::Ts(fixed.unwrap_or_else(now_micros)),
+                            // L'heure réelle est rendue à la seconde entière.
+                            Value::Ts(fixed.unwrap_or_else(|| now_micros().div_euclid(1_000_000) * 1_000_000)),
                             Value::Bool(fixed.is_some()),
                         ],
                         ..Default::default()

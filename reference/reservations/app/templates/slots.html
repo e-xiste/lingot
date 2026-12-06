@@ -15,16 +15,20 @@
   </label>
   <button data-testid="slots-submit">Voir les créneaux</button>
 </form>
+{{#if request.error}}
+<p class="error" data-testid="form-error">Jour ou membre du personnel mal écrit.</p>
+{{else}}
 {{#if r.day_ok}}
 <ul class="slots">
   {{#each r.slots as sl}}
-  <li><a data-testid="slot-link" data-start="{{sl.start}}" href="/services/{{service.id}}/book?staff_id={{r.staff_id}}&amp;start={{sl.start}}">{{sl.start}}</a></li>
+  <li><a data-testid="slot-link" data-start="{{sl}}" href="/services/{{service.id}}/book?staff_id={{r.staff_id}}&amp;start={{sl}}">{{sl}}</a></li>
   {{else}}
   <li>Aucun créneau libre ce jour-là.</li>
   {{/each}}
 </ul>
 {{else}}
 <p class="error" data-testid="form-error">Choisis un jour entre aujourd'hui et dans 60 jours.</p>
+{{/if}}
 {{/if}}
 {{else}}
 <form method="get" action="/services/{{service.id}}/slots">

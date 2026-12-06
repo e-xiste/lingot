@@ -28,9 +28,7 @@
     {{/each}}
   </tbody>
 </table>
+<p data-testid="occupancy" data-minutes="{{p.minutes}}" data-percent="{{p.percent}}">Occupation : {{p.minutes}} min, {{p.percent}} %</p>
 {{else}}
 <p class="error" data-testid="form-error">Ce membre du personnel n'existe pas.</p>
-{{/each}}
-{{#each occupancy.rows as o}}
-<p data-testid="occupancy" data-minutes="{{o.minutes}}" data-percent="{{o.percent}}">Occupation : {{o.minutes}} min, {{o.percent}} %</p>
 {{/each}}

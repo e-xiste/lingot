@@ -2,7 +2,8 @@
 
 ## Prérequis
 
-- Le binaire `lingot` (par défaut `../../essais/bin/lingot-2ccf7e4`, ou la variable `LINGOT`).
+- Le binaire `lingot` dans le `PATH` (ou son chemin dans la variable `LINGOT`), avec les suites du
+  premier jet (6 décembre 2026).
 - `sh`, `sed`, `cp` pour `run.sh import`. Rien d'autre à installer.
 
 ## Commandes
@@ -18,15 +19,20 @@
 - Le compte est `auth_user` ; `profiles` porte le nom et le rôle. Les réservations désignent
   leurs client et membre du personnel par l'identifiant du compte.
 - Le nombre d'utilisations d'un code est compté sur les réservations qui le citent.
-- `GET /api/bookings` lit la table dans l'ordre du tri et filtre par propriétaire ou rôle,
-  d'où `max_rows_read = 2000000`.
+- `GET /api/bookings` joint deux vues par `or` : le personnel lit tout (`api_bookings_all`, parcours
+  déclaré), un client lit les siennes par son index (`api_bookings_mine`).
+- `max_rows_read = 2000000` reste nécessaire à la recherche du personnel (`staff_bookings` et
+  `api_bookings_all` avec `q`) : un terme que rien ne contient lit les 200 000 réservations du grand
+  jeu et leurs lignes jointes, au-delà des 200 000 lignes du budget par défaut.
+- Créneaux : la prestation est jointe par le paramètre (`join services s on s.id = :service_id`).
+  Le taux d'occupation est un total par ligne du planning.
+- Un jour, un membre du personnel ou une date de période mal écrits rendent la page avec
+  `form-error` (`else '<code>'` sur les paramètres de `/services/{id}/slots` et `/admin/stats`).
 
 ## Écarts connus au cahier des charges (manques de Lingot v0)
 
-- `POST` sans corps refusé par le serveur (`confirm`, `cancel`, `/_test/jobs/run`) : envoyer `{}`
-  avec `Content-Type: application/json`.
-- `GET /api/services/{id}/slots` rend `{"slots": [{"start": "..."}]}` et non une liste de chaînes.
-- `/admin/stats` lit `from_` et `to` : `from` est un mot réservé.
-- Un paramètre de page mal formé répond 400 sans élément `form-error`.
+- `GET /_test/outbox` rend `{"rows": [...], "next_cursor": null}` : une vue à `limit` porte toujours
+  `next_cursor`, que l'annexe C ne prévoit pas.
+- `POST /api/bookings` par le personnel avec un champ inconnu répond 400 `invalid` et non 403 : la
+  règle est jugée après la validation des paramètres.
 - Le jeu de caractères d'un code de remise n'est vérifié qu'en partie.
-- L'horloge réelle est rendue avec des microsecondes.

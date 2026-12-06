@@ -6,9 +6,9 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-Une vue s'expose en `get`, une action en `post`, `put` ou `delete`. La règle (`policy`) de la vue ou de l'action s'applique telle quelle.
+Une vue s'expose en `get`, une action en `post`, `put` ou `delete`, sous sa règle (`policy`). `expose view a or b as get "..."` : la première vue dont la règle admet l'appelant répond (E0607).
 
-Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (voir `lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`.
+Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (`lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`.
 
 ```
 GET /api/notebooks/7/notes?pinned=true&cursor=...
@@ -20,17 +20,16 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 ```
 
 - Clés JSON : les noms des colonnes projetées, dans l'ordre du `select`. Types : nombre pour `id` et `int`, booléen, chaîne pour `text`, `date`, `timestamp` et énumération, `null`.
-- Vue `returns one` : l'objet seul. Action sans `return` : `{}`.
+- Vue `returns one` : l'objet seul. Action sans `return` : `{}`. Corps vide d'un `post`, `put` : `{}`.
 - Un paramètre de chemin ne se répète pas dans le corps. Un paramètre inconnu est refusé.
 
 | Statut | Corps | Cause |
 |---|---|---|
 | 400 | `{"error": {"code": "invalid_param", "param": "day", "expected": "date (YYYY-MM-DD)"}}` | paramètre absent, inconnu ou mal formé |
 | 405 | `method_not_allowed` | mauvaise méthode ; l'en-tête `Allow` donne la bonne |
-| 413 | `body_too_large` | corps trop gros |
-| 415 | `unsupported_media_type` | `post`, `put` sans `Content-Type: application/json` |
-| 400 | `{"error": {"code": "title_length"}}` | le code du `check` échoué |
-| 400 | `{"error": {"code": "invalid_cursor"}}` | curseur d'une autre requête |
-| 401 | `{"error": {"code": "unauthenticated"}}` | jeton absent ou invalide |
-| 403 | `{"error": {"code": "forbidden"}}` | règle refusée |
-| 404 | `{"error": {"code": "not_found"}}` | `returns one` sans ligne |
+| 415 | `unsupported_media_type` | corps non vide sans `Content-Type: application/json` |
+| 400 | `title_length` | le code du `check` échoué |
+| 400 | `invalid_cursor` | curseur d'une autre requête |
+| 401 | `unauthenticated` | jeton absent (jugé avant toute validation) ou invalide |
+| 403 | `forbidden` | règle refusée |
+| 404 | `not_found` | `returns one` sans ligne |

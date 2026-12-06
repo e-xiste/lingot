@@ -1141,8 +1141,11 @@ async fn server_error_codes_are_renamed_in_api_answers() {
     let r = send(port, "DELETE", "/api/bookings/1", &[], "").await;
     assert_eq!((r.status, r.body), code(405, "wrong_method"));
     assert!(r.head.contains("allow: GET"), "{}", r.head);
-    // Un code non renommé reste tel quel.
-    let r = send(port, "POST", "/api/bookings", &[], "{}").await;
+    // Un code non renommé reste tel quel (avec un jeton : sans lui, la
+    // route répond 401 avant de regarder le corps).
+    let (session, _) = signup(port, "codes@example.org").await;
+    let token = bearer(port, &session).await;
+    let r = send(port, "POST", "/api/bookings", &[("authorization", &token)], "{}").await;
     assert_eq!((r.status, r.body), code(415, "unsupported_media_type"));
 
     // Le code d'un `check` ne se renomme pas, même s'il porte le nom d'un

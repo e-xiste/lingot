@@ -140,6 +140,37 @@ pub struct AccessEntry {
     /// Tables d'une action dont les écritures sont dispensées du contrôle
     /// E0305 par `unscoped (...)`.
     pub unscoped: Vec<String>,
+    /// Routes et pages qui lient cette vue à d'autres par `or` : `get
+    /// /api/bookings: all_bookings or my_bookings`.
+    pub or_routes: Vec<String>,
+}
+
+/// Les `or` où figure la vue `vi` : une ligne par route `expose` et par
+/// `load`, avec les vues dans l'ordre où elles sont essayées.
+fn or_routes(p: &Program, vi: usize) -> Vec<String> {
+    let names = |views: &[usize]| {
+        views
+            .iter()
+            .map(|&v| p.views[v].name.as_str())
+            .collect::<Vec<_>>()
+            .join(" or ")
+    };
+    let mut out = Vec::new();
+    for a in p.apis.iter().filter(|a| a.is_view && !a.alts.is_empty()) {
+        let views: Vec<usize> = std::iter::once(a.target).chain(a.alts.iter().copied()).collect();
+        if views.contains(&vi) {
+            out.push(format!("{} {}: {}", a.method.word(), a.path, names(&views)));
+        }
+    }
+    for page in &p.pages {
+        for l in page.loads.iter().filter(|l| !l.alts.is_empty()) {
+            let views: Vec<usize> = l.calls().map(|c| c.0).collect();
+            if views.contains(&vi) {
+                out.push(format!("page {} load {}: {}", page.path, l.name, names(&views)));
+            }
+        }
+    }
+    out
 }
 
 /// Parcours non bornés d'une requête, sous-requêtes comprises.
@@ -201,7 +232,7 @@ fn cascade(p: &Program, table: usize, out: &mut BTreeSet<usize>) {
 /// Pour chaque vue et action : sa règle et les tables lues ou écrites.
 pub fn access(p: &Program) -> Vec<AccessEntry> {
     let mut out = Vec::new();
-    for v in &p.views {
+    for (vi, v) in p.views.iter().enumerate() {
         let mut reads = BTreeSet::new();
         query_tables(&v.query, &mut reads);
         // Un `check` de vue lit aussi : ses tables comptent (rapport n° 10).
@@ -229,6 +260,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: declared.into_iter().collect(),
             auth: Vec::new(),
             unscoped: Vec::new(),
+            or_routes: or_routes(p, vi),
         });
     }
     for a in &p.actions {
@@ -313,6 +345,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: Vec::new(),
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
             unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
+            or_routes: Vec::new(),
         });
     }
     out
@@ -349,6 +382,12 @@ pub fn access_json(p: &Program) -> String {
                 String::new()
             } else {
                 format!(",\"unscoped\":{}", json_list(&e.unscoped))
+            };
+            // `or` n'apparaît que pour une vue liée à d'autres sur une route.
+            let unscoped = if e.or_routes.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"or\":{}", json_list(&e.or_routes))
             };
             format!(
                 "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}{auth}{unscoped}}}",
@@ -401,6 +440,11 @@ pub fn access_text(p: &Program) -> String {
             out.push_str(&format!(
                 "  unscoped: {} (writes exempt from the per-user check)\n",
                 e.unscoped.join(", ")
+            ));
+        }
+        for r in &e.or_routes {
+            out.push_str(&format!(
+                "  or:     {r} (the first view whose policy admits the caller answers)\n"
             ));
         }
     }
@@ -774,7 +818,8 @@ fn bound(q: &Query) -> Option<u64> {
 
 /// Plan d'une vue.
 pub fn explain(p: &Program, view: &str) -> Option<Explain> {
-    let v = p.views.iter().find(|v| v.name == view)?;
+    let vi = p.view(view)?;
+    let v = &p.views[vi];
     let mut slots = Vec::new();
     collect_slots(&v.query, &mut slots);
     if let Policy::Expr(e) = &v.policy {
@@ -794,6 +839,14 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
             " (declared scan)"
         },
     };
+    // Une route ou une page essaie cette vue avec d'autres : le plan est
+    // celui de cette branche seule.
+    for r in or_routes(p, vi) {
+        ex.line(
+            0,
+            format!("Or {r} (the first view whose policy admits the caller answers)"),
+        );
+    }
     match &v.policy {
         Policy::Public => ex.line(0, "Policy public".into()),
         Policy::Authenticated => ex.line(0, "Policy authenticated".into()),

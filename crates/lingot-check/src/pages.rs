@@ -67,8 +67,10 @@ enum LoadTy {
 struct TEnv<'a> {
     loads: Vec<(String, LoadTy)>,
     params: &'a [ParamDef],
-    /// Variables de boucle visibles : (nom, champs, emplacement).
-    vars: Vec<(String, Vec<Field>, usize)>,
+    /// Variables de boucle visibles : (nom, champs, emplacement, liste de
+    /// valeurs). Pour une liste de valeurs (`array(select <expr> ...)`), la
+    /// variable est la valeur elle-même : un seul champ, sans nom.
+    vars: Vec<(String, Vec<Field>, usize, bool)>,
     nvars: usize,
     templates: &'a HashMap<String, (Template, u32)>,
     actions: &'a [Option<Action>],
@@ -80,6 +82,8 @@ struct TEnv<'a> {
 enum Resolved {
     Scalar(Src, ColType),
     List(Src, Vec<Field>),
+    /// Liste de valeurs nues : chaque élément s'écrit `{{x}}`.
+    Values(Src, ColType),
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -125,6 +129,10 @@ pub fn compile_pages(
             continue;
         };
         let mut ok = crate::no_file_params(c, &p.params, "page");
+        let in_path = |name: &str| raw.iter().any(|s| matches!(s, RawSeg::Param(n) if n == name));
+        let else_codes = page_else_codes(c, &p.params, &params, &in_path);
+        ok &= else_codes.is_some();
+        let else_codes = else_codes.unwrap_or_default();
         let mut segs = Vec::new();
         for s in raw {
             match s {
@@ -234,6 +242,25 @@ pub fn compile_pages(
             }
             let (args, (cursor, limit), args_ok) = view_args(c, view, &l.args, &params, l.view.span, "page");
             ok &= args_ok;
+            // `or` : les vues suivantes, de mêmes colonnes et de même forme.
+            let mut alts = Vec::new();
+            let mut names = vec![view.name.as_str()];
+            for (an, aargs) in &l.alts {
+                let Some(alt) = or_view(c, views, an, &names, view, false) else {
+                    ok = false;
+                    continue;
+                };
+                let Some(av) = views[alt].as_ref() else { continue };
+                names.push(av.name.as_str());
+                let (args, (cursor, limit), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
+                ok &= args_ok;
+                alts.push(LoadAlt {
+                    view: alt,
+                    args,
+                    cursor,
+                    limit,
+                });
+            }
             load_tys.push((
                 l.name.name.clone(),
                 if view.returns_one {
@@ -248,6 +275,7 @@ pub fn compile_pages(
                 args,
                 cursor,
                 limit,
+                alts,
             });
         }
         // Gabarit.
@@ -295,6 +323,7 @@ pub fn compile_pages(
             path: p.path.clone(),
             segs,
             params,
+            else_codes,
             authenticated: p.authenticated,
             loads,
             template: merge_text(ops),
@@ -347,7 +376,7 @@ pub fn compile_pages(
         let Some(params) = crate::params(c, &d.params, &[]) else {
             continue;
         };
-        let mut ok = crate::no_file_params(c, &d.params, "download");
+        let mut ok = crate::no_file_params(c, &d.params, "download") & crate::no_else_params(c, &d.params, "download");
         let mut segs = Vec::new();
         for s in raw {
             match s {
@@ -440,6 +469,17 @@ pub fn compile_pages(
     for e in exposes {
         // Une unité `operator` s'expose où elle veut, hors des préfixes de
         // Lingot ; toute autre route vit sous `/api/`.
+        if !e.is_view
+            && let Some(alt) = e.alts.first()
+        {
+            c.err(
+                "E0607",
+                alt.span,
+                format!("`or` after exposed action `{}`", e.name.name),
+                "only views are joined by `or`: `expose view a or b as get \"/api/...\";`; an action has one policy, write the cases in it",
+            );
+            continue;
+        }
         let operator = if e.is_view {
             views
                 .iter()
@@ -699,6 +739,23 @@ pub fn compile_pages(
                 },
             }
         }
+        // `or` : les vues suivantes, de mêmes paramètres, colonnes et forme.
+        let mut alts = Vec::new();
+        if e.is_view
+            && !e.alts.is_empty()
+            && let Some(first) = views[target].as_ref()
+        {
+            let mut names = vec![first.name.as_str()];
+            for an in &e.alts {
+                match or_view(c, views, an, &names, first, true) {
+                    Some(alt) => {
+                        names.push(views[alt].as_ref().map_or("", |v| v.name.as_str()));
+                        alts.push(alt);
+                    }
+                    None => ok = false,
+                }
+            }
+        }
         let returns = match &e.returns {
             None => None,
             Some(r) => {
@@ -715,6 +772,7 @@ pub fn compile_pages(
                 method: e.method,
                 operator: operator || clock,
                 target,
+                alts,
                 path: e.path.clone(),
                 segs,
                 status: e.status.unwrap_or(200),
@@ -723,6 +781,242 @@ pub fn compile_pages(
         }
     }
     (out, apis, dls)
+}
+
+/// Codes `else` des paramètres d'une page. Un paramètre qui en porte un a
+/// un défaut, vient de la chaîne de requête et peut être mal formé. Rend
+/// `None` après avoir signalé une erreur.
+fn page_else_codes(
+    c: &mut Compiler,
+    decls: &[ast::Param],
+    params: &[ParamDef],
+    in_path: &dyn Fn(&str) -> bool,
+) -> Option<Vec<Option<String>>> {
+    let mut ok = true;
+    let mut out = vec![None; params.len()];
+    for d in decls {
+        let Some((code, span)) = &d.else_code else { continue };
+        let name = &d.name.name;
+        let Some(pi) = params.iter().position(|p| p.name == *name) else {
+            continue;
+        };
+        let def = &params[pi];
+        if in_path(name) {
+            c.err(
+                "E0510",
+                *span,
+                format!("path parameter `{name}` cannot have `else '{code}'`"),
+                "remove `else '...'`: a malformed path segment names no page (400); `else` is for a parameter of the query string",
+            );
+            ok = false;
+        } else if def.required {
+            c.err(
+                "E0510",
+                *span,
+                format!("parameter `{name}` has `else '{code}'` but no default"),
+                format!(
+                    "give it the value it takes when the query string is malformed: `{name} {} = null else '{code}'`",
+                    d.ty.name
+                ),
+            );
+            ok = false;
+        } else if def.ty == ColType::Text {
+            c.err(
+                "E0510",
+                *span,
+                format!("parameter `{name}` is a `text`: no value is malformed, `else '{code}'` never applies"),
+                "remove `else '...'`; to refuse a text (too long, unknown), test it with a `check ... else 'code'` in the view, or select a boolean the template reads",
+            );
+            ok = false;
+        } else if !crate::compile::check_code_ok(code) {
+            c.err(
+                "E0510",
+                *span,
+                format!("error code '{code}' is not an identifier"),
+                format!("use lowercase letters, digits and `_`, for example 'bad_{name}'"),
+            );
+            ok = false;
+        } else {
+            out[pi] = Some(code.clone());
+        }
+    }
+    ok.then_some(out)
+}
+
+/// Une vue de plus dans un `or` (`load x = a(...) or b(...)`, `expose view a
+/// or b`). Contrôle qu'elle existe, qu'elle n'est pas déjà nommée, et
+/// qu'elle a les colonnes et la forme de la première ; pour `expose`
+/// (`same_params`), les mêmes paramètres aussi. Rend son rang, ou `None`
+/// après avoir signalé une erreur (ou si la vue n'a pas compilé).
+fn or_view(
+    c: &mut Compiler,
+    views: &[Option<View>],
+    name: &ast::Ident,
+    before: &[&str],
+    first: &View,
+    same_params: bool,
+) -> Option<usize> {
+    let form = if same_params {
+        "expose view a or b as get \"/api/...\";"
+    } else {
+        "load x = a(...) or b(...)"
+    };
+    let Some(vi) = views
+        .iter()
+        .position(|v| v.as_ref().is_some_and(|v| v.name == name.name))
+    else {
+        if !views.iter().any(|v| v.is_none()) {
+            let mut names: Vec<&str> = views.iter().flatten().map(|v| v.name.as_str()).collect();
+            names.sort();
+            c.err(
+                "E0211",
+                name.span,
+                format!("unknown view `{}`", name.name),
+                format!("declared views: {}", names.join(", ")),
+            );
+        }
+        return None;
+    };
+    let view = views[vi].as_ref()?;
+    let n = &view.name;
+    let f = &first.name;
+    if before.len() >= 4 {
+        c.err(
+            "E0607",
+            name.span,
+            format!("more than four views joined by `or` (`{f}` ... `{n}`)"),
+            "keep two to four views; beyond that, give each audience its own route or page",
+        );
+        return None;
+    }
+    if before.contains(&n.as_str()) {
+        c.err(
+            "E0607",
+            name.span,
+            format!("view `{n}` is named twice in this `or`"),
+            format!("name each view once: `{form}`"),
+        );
+        return None;
+    }
+    if view.policy == Policy::Operator || first.policy == Policy::Operator {
+        c.err(
+            "E0607",
+            name.span,
+            format!("an `operator` view cannot be joined by `or` (`{f}` or `{n}`)"),
+            "an `operator` view is reached with the secret header only: expose it alone, on its own path",
+        );
+        return None;
+    }
+    // Une vue `public` admet tout le monde : ce qui la suit n'est jamais
+    // essayé. Elle ne se place qu'en dernier.
+    if let Some(public) = before.iter().find(|b| {
+        views
+            .iter()
+            .flatten()
+            .any(|v| v.name == **b && v.policy == Policy::Public)
+    }) {
+        c.err(
+            "E0607",
+            name.span,
+            format!("view `{public}` is `public`: it admits every caller, so `{n}` after it is never tried"),
+            format!("put the most restricted view first and `{public}` last, or remove `or {n}`"),
+        );
+        return None;
+    }
+    // Colonnes : noms, types, objets imbriqués, dans l'ordre.
+    if view.out != first.out {
+        let show = |v: &View| {
+            v.out
+                .iter()
+                .map(|x| match &x.object {
+                    Some(o) => format!("{}.{}", o.name, x.name),
+                    None => x.name.clone(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let at = first
+            .out
+            .iter()
+            .zip(&view.out)
+            .position(|(a, b)| a != b)
+            .unwrap_or(first.out.len().min(view.out.len()));
+        let full = |x: &Field| match &x.object {
+            Some(o) => format!("{}.{}", o.name, x.name),
+            None => x.name.clone(),
+        };
+        let what = match (first.out.get(at), view.out.get(at)) {
+            (Some(a), Some(b)) if full(a) == full(b) && a.ty != b.ty => {
+                format!("column `{}` has not the same type in both", full(a))
+            }
+            (Some(a), Some(b)) if full(a) != full(b) => {
+                format!("column {} is `{}` in `{f}` and `{}` in `{n}`", at + 1, full(a), full(b))
+            }
+            (Some(a), Some(_)) => format!(
+                "the keys of object `{}` are not the same, or not in the same order",
+                a.object.as_ref().map_or(a.name.as_str(), |o| o.name.as_str())
+            ),
+            _ => "one selects more columns than the other".to_string(),
+        };
+        c.err(
+            "E0607",
+            name.span,
+            format!("views `{f}` and `{n}` joined by `or` do not select the same columns: {what}"),
+            format!(
+                "select the same columns in both, same names (`as`), same types, same order; `{f}` selects: {}; `{n}` selects: {}",
+                show(first),
+                show(view)
+            ),
+        );
+        return None;
+    }
+    // Forme : `returns one`, `page n [max m]`, `limit n`.
+    let shape = |v: &View| (v.returns_one, v.query.page, v.query.page_max, v.query.limit);
+    if shape(view) != shape(first) {
+        let show = |v: &View| match shape(v) {
+            (true, ..) => "`returns one`".to_string(),
+            (_, Some(p), Some(m), _) => format!("`page {p} max {m}`"),
+            (_, Some(p), None, _) => format!("`page {p}`"),
+            (_, _, _, Some(l)) => format!("`limit {l}`"),
+            _ => "no bound".to_string(),
+        };
+        c.err(
+            "E0607",
+            name.span,
+            format!(
+                "views `{f}` and `{n}` joined by `or` do not have the same form: {} and {}",
+                show(first),
+                show(view)
+            ),
+            format!(
+                "end both views the same way ({}): the caller reads one answer, whichever view gives it",
+                show(first)
+            ),
+        );
+        return None;
+    }
+    if same_params && view.params != first.params {
+        let show = |v: &View| {
+            let list = v
+                .params
+                .iter()
+                .map(|p| format!("{} {}", p.name, type_name(&c.schema, p.ty)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if list.is_empty() { "none".to_string() } else { list }
+        };
+        let (a, b) = (show(first), show(view));
+        c.err(
+            "E0607",
+            name.span,
+            format!("views `{f}` and `{n}` exposed on one route do not declare the same parameters"),
+            format!(
+                "declare the same parameters in both, same names, types, defaults and order, even one a view does not use; `{f}`: {a}; `{n}`: {b}"
+            ),
+        );
+        return None;
+    }
+    Some(vi)
 }
 
 /// `returns <vue>(<param> => <nom>, ...)` d'un `expose action` : la vue
@@ -995,8 +1289,9 @@ fn view_args(
     let mut cursor = None;
     let mut limit = None;
     for (an, ae) in call {
-        // `limit` : mot réservé, jamais le nom d'un paramètre déclaré.
-        if an.name == "limit" {
+        // `limit` : la taille de page, sauf si la vue (qui n'est alors pas
+        // `page n max m`) déclare elle-même un paramètre de ce nom.
+        if an.name == "limit" && !view.params.iter().any(|p| p.name == "limit") {
             let Some(max) = view.page_max() else {
                 c.err(
                     "E0212",
@@ -1301,6 +1596,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
     let from_field = |f: &Field, src: Src| match &f.ty {
         Ty::Scalar(t) => Resolved::Scalar(src, *t),
         Ty::List(fs) => Resolved::List(src, fs.clone()),
+        Ty::Values(t) => Resolved::Values(src, *t),
     };
     let head = path[0].as_str();
     let names = |fields: &[Field]| {
@@ -1313,7 +1609,22 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
             .collect::<Vec<_>>()
             .join(", ")
     };
-    if let Some((vname, fields, slot)) = env.vars.iter().rev().find(|v| v.0 == head) {
+    if let Some((vname, fields, slot, values)) = env.vars.iter().rev().find(|v| v.0 == head) {
+        // Élément d'une liste de valeurs : `{{s}}`, jamais `{{s.x}}`.
+        if *values {
+            return match (path, fields.first().map(|f| &f.ty)) {
+                ([_], Some(Ty::Scalar(t))) => Some(Resolved::Scalar(Src::VarField { var: *slot, field: 0 }, *t)),
+                _ => {
+                    c.err(
+                        "E0505",
+                        span,
+                        format!("`{}` is not a value: `{vname}` is one value of a list of values, it has no field", path.join(".")),
+                        format!("write `{{{{{vname}}}}}`; for fields, give the column an alias in the view: `array(select <expr> as name ...)` makes a list of objects read as `{{{{{vname}.name}}}}`"),
+                    );
+                    None
+                }
+            };
+        }
         return match path {
             [_, rest @ ..] if matches!(rest.len(), 1 | 2) => match field(fields, rest) {
                 Some(i) => Some(from_field(&fields[i], Src::VarField { var: *slot, field: i })),
@@ -1483,7 +1794,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
 fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
     Some(match e {
         TExpr::Path(p, sp) => match resolve(c, env, p, *sp)? {
-            Resolved::Scalar(src, _) | Resolved::List(src, _) => Cond::Truthy(src),
+            Resolved::Scalar(src, _) | Resolved::List(src, _) | Resolved::Values(src, _) => Cond::Truthy(src),
         },
         TExpr::Bool(b) => Cond::Const(*b),
         TExpr::Null => Cond::Const(false),
@@ -1608,7 +1919,7 @@ fn compile_nodes(
             TNode::Text(t) => out.push(Op::Text(t.clone())),
             TNode::Out { path, ctx, span } => match resolve(c, env, path, *span) {
                 Some(Resolved::Scalar(src, ty)) => out.push(Op::Out { src, ty, ctx: *ctx }),
-                Some(Resolved::List(..)) => {
+                Some(Resolved::List(..) | Resolved::Values(..)) => {
                     c.err(
                         "E0505",
                         *span,
@@ -1649,11 +1960,23 @@ fn compile_nodes(
                     ok = false;
                     continue;
                 }
-                match resolve(c, env, list, *span) {
+                let (resolved, values) = match resolve(c, env, list, *span) {
+                    // Une liste de valeurs : la variable est la valeur.
+                    Some(Resolved::Values(src, t)) => {
+                        let one = Field {
+                            name: String::new(),
+                            ty: Ty::Scalar(t),
+                            object: None,
+                        };
+                        (Some(Resolved::List(src, vec![one])), true)
+                    }
+                    other => (other, false),
+                };
+                match resolved {
                     Some(Resolved::List(src, fields)) => {
                         let slot = env.nvars;
                         env.nvars += 1;
-                        env.vars.push((var.clone(), fields, slot));
+                        env.vars.push((var.clone(), fields, slot, values));
                         let b = compile_nodes(c, env, tpl, body, content);
                         env.vars.pop();
                         let e = compile_nodes(c, env, tpl, els, content);
@@ -1667,7 +1990,7 @@ fn compile_nodes(
                             _ => ok = false,
                         }
                     }
-                    Some(Resolved::Scalar(..)) => {
+                    Some(Resolved::Scalar(..) | Resolved::Values(..)) => {
                         let p = list.join(".");
                         let hint = if env.loads.iter().any(|l| l.0 == p) {
                             format!("write `{{{{#each {p}.rows as {var}}}}}`")

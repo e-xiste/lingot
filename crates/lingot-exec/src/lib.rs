@@ -8,6 +8,6 @@ pub mod eval;
 
 pub use action::{AuthInput, Done, run_action, run_action_at, run_action_operator, run_action_with, valid_redirect};
 pub use eval::{
-    Caller, Exec, ExecError, ROW_BUDGET_DEFAULT, Rows, Slots, ViewResult, check_policy, run_view, run_view_operator,
-    run_view_sharing, run_view_sized, set_row_budget,
+    Caller, Exec, ExecError, ROW_BUDGET_DEFAULT, Rows, Slots, ViewCall, ViewResult, check_policy, run_view,
+    run_view_first, run_view_operator, run_view_sharing, run_view_sized, set_row_budget,
 };
