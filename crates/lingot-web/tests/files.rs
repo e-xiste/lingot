@@ -581,11 +581,7 @@ async fn hostile_names_are_only_text() {
             "été 文.pdf".into(),
             "filename=\"_t___.pdf\"; filename*=UTF-8''%C3%A9t%C3%A9%20%E6%96%87.pdf".into(),
         ),
-        (
-            ".htaccess",
-            ".htaccess".into(),
-            "filename=\"file.htaccess\"; filename*=UTF-8''.htaccess".into(),
-        ),
+        (".htaccess", ".htaccess".into(), "filename=\"file.htaccess\"".into()),
         (
             "a; filename=b",
             "a; filename=b".into(),
@@ -1286,4 +1282,62 @@ async fn import_refuses_file_columns() {
     let e = import("req", "attachments.csv", "id,booking_id\n1,1\n").unwrap_err();
     assert!(e.contains("`doc file not null`"), "{e}");
     assert!(blobs(&s.store).is_empty());
+}
+
+/// Envoie les en-têtes d'un formulaire à fichier et le début du corps, puis
+/// se tait : rend la réponse, ou `None` si rien n'arrive dans le délai.
+async fn stalled(port: u16, cookie: Option<&str>, wait_secs: u64) -> Option<Resp> {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!(
+        "POST /_action/attach HTTP/1.1\r\nhost: localhost:{port}\r\ncontent-length: 900\r\n{}: {}\r\n",
+        MULTIPART.0, MULTIPART.1
+    );
+    if let Some(c) = cookie {
+        req.push_str(&format!("cookie: {c}\r\n"));
+    }
+    req.push_str("\r\n--partial");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    let read = async {
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            raw.extend_from_slice(&buf[..n]);
+            if n == 0 || raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(wait_secs), read)
+        .await
+        .ok()?;
+    Some(parse(&raw))
+}
+
+/// Rapport n° 8 du testeur : le corps n'est lu ni pour un client sans cookie,
+/// ni pour un anonyme quand l'action demande une session ; un envoi qui
+/// s'arrête est abandonné au lieu de retenir la connexion et la mémoire.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_body_is_read_only_for_a_known_client_and_never_forever() {
+    let served = start("stalled").await;
+    let port = served.port;
+    // Sans cookie : pas de jeton CSRF possible, réponse sans attendre le corps.
+    let resp = stalled(port, None, 3).await.expect("answer before the body");
+    assert_eq!(resp.status, 403);
+    // Anonyme avec son cookie, action réservée : renvoyé à la connexion.
+    let anon = send(port, "GET", "/login", &[], b"")
+        .await
+        .cookie("lingot_anon")
+        .unwrap();
+    let resp = stalled(port, Some(&format!("lingot_anon={anon}")), 3)
+        .await
+        .expect("answer before the body");
+    assert_eq!((resp.status, resp.header("location")), (303, Some("/login")));
+    // Utilisateur connecté dont l'envoi s'arrête : rien avant le délai, puis 408.
+    let cookie = owner(port).await;
+    assert!(stalled(port, Some(&cookie), 3).await.is_none());
+    let resp = stalled(port, Some(&cookie), 30)
+        .await
+        .expect("the stalled body is dropped");
+    assert_eq!(resp.status, 408);
 }

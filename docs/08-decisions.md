@@ -373,3 +373,14 @@ Rapport n° 7 du testeur : la refonte tient sur environ 190 formes, deux trous r
 ## Mesure de non-régression (6 décembre 2026)
 
 Campagne courte sur le binaire du commit a6d68eb : un million de tâches, 64 connexions, 10 s d'échauffement, 20 s de mesure, une répétition, machine occupée par une compilation. Débits (req/s), entre parenthèses la campagne complète du 5 décembre : P1 5 193 (4 970), P2 14 438 (15 196), P3 13 474 (13 027), P4 4 951 (4 552), P5 47 714 (47 306), A1 39 865 (40 544), A2 17 844 (16 959), A3 4 654 (2 628), M1 5 213 (2 325). Aucune erreur. Lecture : pas de régression ; l'écart d'A3 et M1 n'est pas expliqué et n'est pas retenu comme un gain. Non versé dans `mesures/`.
+
+## Envois de fichiers : disponibilité (6 décembre 2026)
+
+Rapport n° 8 du testeur : cloisonnement des fichiers sans défaut (lecture d'autrui, interprétation dans le navigateur, noms hostiles, 63 corps forgés), aucun nouveau contournement d'E0305 sur environ 240 formes. Deux défauts de disponibilité, corrigés :
+
+- **Le corps était lu avant de savoir qui parle.** Vingt envois anonymes de 32 Mio montaient le processus à 361 Mio avant d'être refusés. Désormais, avant toute lecture : sans cookie, 403 ; anonyme sur une action à fichier dont la règle n'est pas `public`, renvoi à la page de connexion.
+- **Budget de mémoire des envois** : les corps de formulaires à fichier en cours de lecture se partagent 256 Mio (chacun réserve sa taille maximale) ; au-delà, 503 `busy` avec `Retry-After: 5`. La mémoire ne dépend plus du nombre de clients.
+- **Un corps suspendu n'était jamais fermé.** Délais sur tout corps de requête : 20 s sans octet reçu, ou une durée totale de 30 s plus le temps de l'envoyer à 64 Kio/s, donnent 408.
+- `Content-Disposition` : un nom vide ou commençant par un point n'est plus proposé sous sa forme complète (`filename*`), que le navigateur aurait préférée. Le test écrit le matin affirmait l'ancienne forme pour `.htaccess` : aligné.
+
+Ouverts : un contenu supprimé reste lisible dans le fichier de données jusqu'à réécriture de ses pages (redb n'efface pas) ; fichier de données 3,4 fois plus gros que les fichiers rangés ; mémoire non rendue au système après un pic ; `Content-Type` multipart avec `charset` refusé (400) ; pas de téléchargement par jeton d'API ; un `download` sur une vue `public` ne prévient pas ; aucune limite au nombre de connexions ouvertes ; un utilisateur connecté peut encore occuper le budget d'envoi par des envois lents (borné par les délais).

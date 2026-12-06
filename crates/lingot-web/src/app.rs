@@ -24,7 +24,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub type Resp = Response<Full<Bytes>>;
 
@@ -33,6 +33,17 @@ const ANON_COOKIE: &str = "lingot_anon";
 const FLASH_COOKIE: &str = "lingot_flash";
 /// Taille maximale d'un corps de requête.
 const MAX_BODY: usize = 64 * 1024;
+/// Mémoire que les corps de formulaires à fichier en cours de lecture peuvent
+/// occuper ensemble, en Kio. Au-delà, un envoi de plus reçoit 503 : la mémoire
+/// du processus ne dépend pas du nombre de clients.
+const UPLOAD_BUDGET_KIB: usize = 256 * 1024;
+/// Un corps qui n'avance plus pendant ce délai est abandonné (408).
+const BODY_IDLE: Duration = Duration::from_secs(20);
+/// Durée totale admise pour un corps : ce délai, plus le temps de l'envoyer à
+/// `BODY_MIN_RATE` octets par seconde. Un envoi au compte-gouttes ne tient
+/// pas une connexion indéfiniment.
+const BODY_GRACE: Duration = Duration::from_secs(30);
+const BODY_MIN_RATE: u64 = 64 * 1024;
 /// Le programme servi et ce qui en dérive. Remplacé d'un bloc en mode `dev`.
 pub struct Live {
     pub program: Arc<Program>,
@@ -153,6 +164,8 @@ pub struct App {
     pub writer: Writer,
     secret: [u8; 32],
     limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
+    /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
+    uploads: tokio::sync::Semaphore,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -293,8 +306,12 @@ fn disposition(name: &str) -> String {
             }
         })
         .collect();
+    // Un nom vide ou qui commence par un point (`.`, `..`, fichier caché)
+    // n'est proposé que sous sa forme préfixée : le navigateur préférerait
+    // la forme complète si elle était donnée.
     if ascii.is_empty() || ascii.starts_with('.') {
         ascii.insert_str(0, "file");
+        return format!("attachment; filename=\"{ascii}\"");
     }
     let mut out = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''");
     pct_encode(name, &mut out);
@@ -523,6 +540,7 @@ impl App {
             writer,
             secret,
             limiter: Mutex::new(HashMap::new()),
+            uploads: tokio::sync::Semaphore::new(UPLOAD_BUDGET_KIB),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -965,9 +983,24 @@ impl App {
         if announced.is_some_and(|n| n > limit as u64) {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        match Limited::new(req.into_body(), limit).collect().await {
-            Ok(c) => Ok(c.to_bytes()),
-            Err(_) => Err(StatusCode::PAYLOAD_TOO_LARGE),
+        // Délais : un corps qui s'arrête, ou qui arrive au compte-gouttes, ne
+        // retient ni la connexion ni la mémoire déjà reçue.
+        let total = BODY_GRACE + Duration::from_secs(limit as u64 / BODY_MIN_RATE);
+        let deadline = tokio::time::Instant::now() + total;
+        let mut body = Limited::new(req.into_body(), limit);
+        let mut out = Vec::with_capacity(announced.unwrap_or(0) as usize);
+        loop {
+            let wait = BODY_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            match tokio::time::timeout(wait, body.frame()).await {
+                Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
+                Ok(None) => return Ok(Bytes::from(out)),
+                Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(Ok(frame))) => {
+                    if let Ok(data) = frame.into_data() {
+                        out.extend_from_slice(&data);
+                    }
+                }
+            }
         }
     }
 
@@ -1189,7 +1222,45 @@ impl App {
                 );
             }
         }
+        // Qui parle, avant de lire le corps : sans cookie il n'y a pas de
+        // jeton CSRF valable, et un anonyme n'envoie pas de fichier à une
+        // action qui demande une session. Rien n'est lu pour eux.
+        let now = now_micros();
+        let client = {
+            let Ok(r) = self.store.read() else {
+                return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+            };
+            match self.client(&r, &headers, now) {
+                Ok(c) => c,
+                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            }
+        };
+        let Some(binding) = client.binding else {
+            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
+        };
+        if nfiles > 0 && client.user.is_none() && !matches!(action.policy, Policy::Public) {
+            return self.login_redirect(live);
+        }
         let max_file = program.config.max_file_bytes;
+        // Budget de mémoire des envois en cours : tenu jusqu'à la réponse.
+        let _upload = if nfiles > 0 {
+            let kib = ((nfiles * max_file + MULTIPART_SLACK_BYTES) / 1024 + 1).min(UPLOAD_BUDGET_KIB) as u32;
+            match self.uploads.try_acquire_many(kib) {
+                Ok(permit) => Some(permit),
+                Err(_) => {
+                    let mut resp = error_why(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "busy",
+                        "too many files are being uploaded at once: retry in a few seconds",
+                    );
+                    resp.headers_mut()
+                        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+                    return resp;
+                }
+            }
+        } else {
+            None
+        };
         let body = if nfiles > 0 {
             // Borne du corps : chaque fichier à sa taille maximale, plus les
             // autres champs.
@@ -1268,20 +1339,7 @@ impl App {
                 pairs
             }
         };
-        let now = now_micros();
-        let client = {
-            let Ok(r) = self.store.read() else {
-                return error_page(StatusCode::INTERNAL_SERVER_ERROR);
-            };
-            match self.client(&r, &headers, now) {
-                Ok(c) => c,
-                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
-            }
-        };
         // Jeton CSRF, comparé en temps constant.
-        let Some(binding) = client.binding else {
-            return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
-        };
         let given = last(&pairs, "_csrf").unwrap_or("");
         if !auth::ct_eq(self.csrf(binding).as_bytes(), given.as_bytes()) {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
