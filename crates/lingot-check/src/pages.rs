@@ -766,8 +766,26 @@ pub fn compile_pages(
                 }
             }
         };
+        // `rows only` : une liste sans curseur. Refusé là où le curseur dit
+        // quelque chose (`page`) et là où il n'y a pas de liste.
+        if let Some(span) = e.rows_only {
+            let listed = e.is_view
+                && std::iter::once(target)
+                    .chain(alts.iter().copied())
+                    .all(|v| views[v].as_ref().is_some_and(|v| !v.returns_one && !v.paged()));
+            if !listed {
+                c.err(
+                    "E0608",
+                    span,
+                    format!("`rows only` does not apply to {kind} `{}`", e.name.name),
+                    "remove `rows only`: it drops `next_cursor` from the answer of a view with `limit`; a `page` view needs its cursor, a `returns one` view and an action answer with an object",
+                );
+                continue;
+            }
+        }
         if ok {
             apis.push(Api {
+                rows_only: e.rows_only.is_some(),
                 is_view: e.is_view,
                 method: e.method,
                 operator: operator || clock,

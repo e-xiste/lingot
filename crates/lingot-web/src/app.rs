@@ -1960,10 +1960,12 @@ impl App {
                     } else {
                         out.push_str("{\"rows\":");
                         json_rows(&res.rows, &view.out, &live.enums, &mut out);
-                        out.push_str(",\"next_cursor\":");
-                        match &res.next_cursor {
-                            Some(c) => out.push_str(&json_str(c)),
-                            None => out.push_str("null"),
+                        if !api.rows_only {
+                            out.push_str(",\"next_cursor\":");
+                            match &res.next_cursor {
+                                Some(c) => out.push_str(&json_str(c)),
+                                None => out.push_str("null"),
+                            }
                         }
                         out.push('}');
                     }

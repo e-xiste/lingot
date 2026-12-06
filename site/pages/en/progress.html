@@ -36,7 +36,7 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Text search; sorting and grouping by a computed value; series of values; declared scans.</li>
 <li><span class="tag tag-done">Done</span>Shape of API responses: nested objects, page size, error codes.</li>
 <li><span class="tag tag-done">Done</span>Read budget per request.</li>
-<li><span class="tag tag-now">In progress</span>Bookings application written in Lingot: 311 tests out of 312; one gap remains.</li>
+<li><span class="tag tag-done">Done</span>Bookings application written in Lingot: 312 tests out of 312.</li>
 <li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
@@ -81,7 +81,7 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
-<dd><p><strong>Second subject: 311 tests out of 312.</strong> The gaps revealed by the first draft are closed: request without a body, list of plain values, malformed page parameter, reserved words as parameter names. One route can be served by two views depending on the role (<code>expose view all_rows or my_rows</code>), without scanning the whole table. Our tester agent then attacked the application: isolation between clients and the business rules hold; it found a signup door left open next to the application's own, now closed.</p></dd>
+<dd><p><strong>Second subject: 312 tests out of 312.</strong> The gaps revealed by the first draft are closed: request without a body, list of plain values, malformed page parameter, reserved words as parameter names. One route can be served by two views depending on the role (<code>expose view all_rows or my_rows</code>), without scanning the whole table. Our tester agent then attacked the application: isolation between clients and the business rules hold; it found a signup door left open next to the application's own, now closed.</p></dd>
 <dd><p><strong>Second subject, first draft: 250 tests out of 312.</strong> An agent wrote the booking application in Lingot with only the documentation served to agents: 1,171 lines, 12 calls to the checker. No failure comes from a business rule; the 62 point to six gaps in the language or the server, one of which explains 41. They are being fixed.</p></dd>
 <dd><p><strong>Local time.</strong> <code>:day + interval '9 hours'</code> gives 9 a.m. on that day, including the two daylight-saving days, where the computation was off by one hour.</p></dd>
 <dd><p><strong>Read budget.</strong> Our tester agent stopped the server with nine requests: a public view, accepted by the compiler, whose join read without end. Every view and every action now stops beyond 200,000 rows read (<code>max_rows_read</code>), with the code <code>too_costly</code>. Compile-time rules say how a query reads; only this budget says how much.</p></dd>

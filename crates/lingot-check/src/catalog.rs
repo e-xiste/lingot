@@ -65,6 +65,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0605", "invalid `download`"),
     ("E0606", "invalid `returns` of an exposed action"),
     ("E0607", "invalid `or` between views"),
+    ("E0608", "`rows only` on a route without a plain list"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

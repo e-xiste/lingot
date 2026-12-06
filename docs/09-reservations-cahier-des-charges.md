@@ -86,6 +86,8 @@ Une exécution fait, dans cet ordre :
 
 Deux exécutions de suite sans changement entre elles : la seconde ne fait rien.
 
+L'expiration ne vaut que pour une réservation encore `pending` au moment de l'exécution. Une réservation confirmée avant le passage de la tâche, même après son début, reste `confirmed` : la section 3.5 ne demande que l'état `pending` pour confirmer.
+
 ### 3.7 Mot de passe oublié
 
 - La demande répond de la même façon que l'adresse soit connue ou non. Si elle est connue, l'e-mail `password_reset` part avec un lien `http://localhost:8080/reset/<jeton>`, le jeton faisant au moins 32 caractères parmi `A-Z`, `a-z`, `0-9`, `-` et `_`.
@@ -248,6 +250,7 @@ Sans code : `"code": null`, `"discount_percent": 0`, `"discount_cents": 0`.
 | `POST /api/bookings/{id}/cancel` | 200 `<réservation>` |
 
 - **Pagination** : les deux appels à `rows` acceptent `limit` (entier de 1 à 100, 50 par défaut) et `cursor` (valeur opaque rendue par `next_cursor`). `next_cursor` vaut `null` dès qu'il ne reste aucune ligne. Un curseur mal formé répond 400 `invalid`.
+- `POST /api/bookings/{id}/confirm`, `POST /api/bookings/{id}/cancel` et `POST /_test/jobs/run` n'ont pas de corps : ils sont appelés sans corps et sans `Content-Type`.
 - Erreurs : corps `{"error": {"code": "..."}}`. Les tests ne provoquent qu'une cause d'erreur à la fois.
 
 | Situation | Statut | `code` |

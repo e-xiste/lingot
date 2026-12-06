@@ -730,6 +730,8 @@ pub struct Api {
     /// `returns <vue>(...)` : la réponse d'une action est celle de cette vue.
     /// `None` pour une vue et pour une action qui répond par son `return`.
     pub returns: Option<ApiReturns>,
+    /// `rows only` : la réponse ne porte pas `next_cursor`.
+    pub rows_only: bool,
 }
 
 /// Vue `returns one` qui forme la réponse d'une action exposée : lue après

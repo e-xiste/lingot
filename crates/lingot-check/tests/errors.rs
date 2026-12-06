@@ -511,6 +511,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0608",
+            "view paged() as select n.id from notes n where n.owner = session.user_id order by n.id page 10; policy paged: authenticated; expose view paged as get \"/api/paged\" rows only;",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

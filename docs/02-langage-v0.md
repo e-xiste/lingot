@@ -1214,3 +1214,7 @@ Les lectures des règles essayées et de la vue retenue partagent un seul budget
 - Le `on` d'un `left join` porte, après son égalité, des inégalités et d'autres conditions sur la table jointe (`on b.staff_id = p.user_id and b.start >= :day + interval '0 seconds'`) : elles gardent les lignes sans correspondance, ce qu'un `where` ne ferait pas.
 - Les agrégats se combinent par le calcul dans une projection : `(2 * sum(b.total) + count(*)) / (2 * count(*))`.
 - Un `timestamp` est rendu `2027-03-02T09:00:00Z` (UTC, `Z`), avec six décimales seulement s'il porte une fraction de seconde ; dans une URL de gabarit, il est encodé (`%3A`).
+
+## Liste sans curseur (6 décembre 2026)
+
+`expose view v as get "/chemin" rows only;` : la réponse est `{"rows": [...]}`, sans `next_cursor`. Seulement pour une vue à `limit` (chacune des vues d'un `or`). Sur une vue `page`, une vue `returns one` ou une action : E0608. Sans `rows only`, rien ne change : une vue à `limit` rend toujours `"next_cursor": null`.

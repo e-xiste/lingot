@@ -1148,6 +1148,17 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let rows_only = if self.is_kw("rows") {
+            let span = self.span();
+            self.bump();
+            self.expect_kw(
+                "only",
+                "write `rows only` after the path: the answer is `{\"rows\": [...]}` without `next_cursor`",
+            )?;
+            Some(span)
+        } else {
+            None
+        };
         self.end_decl("expose")?;
         Ok(ExposeDecl {
             is_view,
@@ -1159,6 +1170,7 @@ impl<'a> Parser<'a> {
             path_span,
             status,
             returns,
+            rows_only,
         })
     }
 

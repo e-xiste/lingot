@@ -237,6 +237,9 @@ pub struct ExposeDecl {
     /// `returns <vue>(<param> => <nom>, ...)` : la réponse d'une action est
     /// celle de cette vue, lue après la validation.
     pub returns: Option<ExposeReturns>,
+    /// `rows only` : la réponse d'une vue à `limit` est `{"rows": [...]}`,
+    /// sans `next_cursor`.
+    pub rows_only: Option<Span>,
 }
 
 /// La vue qui forme la réponse d'une action exposée. Chaque argument nomme

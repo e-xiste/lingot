@@ -87,6 +87,6 @@ expose action cancel_booking as post "/api/bookings/{id}/cancel" returns booking
 
 expose action clock_set as put "/_test/clock";
 expose action clock_read as get "/_test/clock";
-expose view outbox_all as get "/_test/outbox";
+expose view outbox_all as get "/_test/outbox" rows only;
 expose action clear_outbox as delete "/_test/outbox";
 expose action run_jobs as post "/_test/jobs/run";

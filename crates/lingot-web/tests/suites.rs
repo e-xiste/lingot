@@ -222,6 +222,11 @@ begin
 end;
 policy refuse: public;
 
+view services_list() as select s.id, s.name from services s order by s.id limit 50 scan (services);
+policy services_list: public;
+expose view services_list as get \"/api/services-bare\" rows only;
+expose view services_list as get \"/api/services-full\";
+
 action staff_only(n int) as begin return :n as n; end;
 policy staff_only: is_staff();
 expose action staff_only as post \"/api/staff-only\";
@@ -712,4 +717,25 @@ async fn the_policy_is_judged_before_a_stray_field_is_refused() {
     // Sans jeton : 401 d'abord.
     let r = send(port, "POST", "/api/staff-only", &[JSON], stray).await;
     assert_eq!(r.status, 401, "{}", r.body);
+}
+
+// ---- 8. Liste sans curseur ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn rows_only_drops_the_cursor_of_a_limit_view() {
+    let s = start("rows-only").await;
+    let port = s.port;
+    assert_eq!(
+        get(port, "/api/services-bare").await,
+        (200, "{\"rows\":[]}".to_string())
+    );
+    assert_eq!(
+        get(port, "/api/services-full").await,
+        (200, "{\"rows\":[],\"next_cursor\":null}".to_string())
+    );
+    let id = service(port).await;
+    assert_eq!(
+        get(port, "/api/services-bare").await,
+        (200, format!("{{\"rows\":[{{\"id\":{id},\"name\":\"Coupe\"}}]}}"))
+    );
 }

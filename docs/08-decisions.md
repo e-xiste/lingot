@@ -496,3 +496,9 @@ Non relu ligne à ligne : le code de cette tranche (environ 1 100 lignes hors te
 Sur une action exposée, un champ inconnu du corps JSON n'est plus refusé avant la règle : si les paramètres déclarés sont valides, la règle est jugée d'abord, et le compte qu'elle écarte reçoit 403 `forbidden`. Le compte admis reçoit toujours 400 `invalid_param` avec le nom du champ. Un paramètre déclaré mal formé reste un 400 avant la règle, qui ne peut pas être jugée sans lui. Suite Réservations : **311 sur 312**.
 
 Reste F8. L'annexe C veut `{"rows": [...]}` sans `next_cursor` et « tous les e-mails ». Essayé avec le langage actuel : `returns one` et `array(select ...)` donne la bonne forme, mais un `array` est borné à 100 lignes, donc la réponse serait tronquée sans le dire. Non livré. Le manque est une réponse de liste sans curseur ; ne pas l'ajouter pour un seul point de test tant que l'utilisateur n'a pas tranché.
+
+### Liste sans curseur, cahier précisé : Réservations 312 sur 312 (6 décembre 2026)
+
+- **`rows only`** sur `expose view` : `{"rows": [...]}` sans `next_cursor`, pour une vue à `limit` seulement (E0608 ailleurs). C'est une extension du langage, la plus petite trouvée : le cahier de Réservations, écrit sans connaître Lingot, demande cette forme, et l'essai par `array` tronquait à 100 lignes. Le défaut ne change pas, la Todo du premier POC en dépend. Spec servie aux agents : 19 358 octets ; 330 tests cargo.
+- **Cahier de Réservations**, deux précisions qui ne changent ni les tests ni l'application : `confirm`, `cancel` et `jobs/run` sont appelés sans corps ; l'expiration ne vaut que pour une réservation encore `pending` au passage de la tâche (la lettre de la section 3.5 l'emporte, relevé par le rapport n° 11). L'option plus stricte, interdire de confirmer après le début, aurait ajouté une règle et un code d'erreur après coup.
+- Suite Réservations : **312 sur 312** ; suite gelée de la Todo 95/95.

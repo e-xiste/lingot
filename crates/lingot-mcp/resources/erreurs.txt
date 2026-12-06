@@ -444,3 +444,13 @@ expose view all_notes or my_notes as get "/api/notes";
 view all_notes() as select n.id, n.title, n.color from notes n order by n.title, n.id limit 100 scan (notes);
 policy all_notes: exists (select 1 from notes n where n.owner = session.user_id and n.pinned = true);
 expose view all_notes or my_notes as get "/api/notes";
+# E0608 `rows only` sans liste simple
+`expose view v as get "..." rows only;` répond `{"rows": [...]}` sans `next_cursor`. Seulement pour une vue à `limit` : une vue `page` a besoin de son curseur, une vue `returns one` et une action répondent par un objet.
+--- bad lingot
+view paged() as select n.id from notes n where n.owner = session.user_id order by n.id page 10;
+policy paged: authenticated;
+expose view paged as get "/api/paged" rows only;
+--- good lingot
+view recent() as select n.id, n.title from notes n where n.owner = session.user_id order by n.id limit 20;
+policy recent: authenticated;
+expose view recent as get "/api/recent" rows only;
