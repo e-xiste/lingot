@@ -16,7 +16,7 @@ page "/login" () render "login.html" layout "base.html";
 
 ```html
 <nav>
-  {{#if me.name}}
+  {{#if session.user_id}}
     <span>{{me.name}}</span>
     {{#if me.admin}}<a href="/admin">Administration</a>{{/if}}
     <form lingot-action="auth_logout" lingot-then="/"><button>Quitter</button></form>
@@ -27,9 +27,9 @@ page "/login" () render "login.html" layout "base.html";
 {{> content}}
 ```
 
-- La vue est `public` et se filtre par `session.user_id` : elle ne rend que la ligne de l'appelant, rien pour un anonyme. Sinon E0511.
-- `returns one` sans ligne : les champs valent `null` (`{{#if me.name}}`), la page n'est pas refusée. Dans un `load` de page, la même vue répondrait 404.
+- La vue est `public`, sans `scan` (E0511). Filtre-la toi-même par `session.user_id` : rien ne t'y oblige, et une vue non filtrée montrerait ses lignes à tout visiteur.
+- `returns one` sans ligne (anonyme, compte sans profil) : les champs valent `null`, la page n'est pas refusée. « Connecté ? » se teste par `session.user_id`. Dans un `load` de page, la même vue répondrait 404.
 - Arguments : littéraux ou `session.user_id`, jamais un paramètre de page. Plusieurs `load` à la suite, une déclaration par gabarit.
 - Le nom (`me`) est lu par le gabarit commun, la page et leurs inclusions ; une page ne déclare pas un `load` du même nom.
 - Un gabarit ne compare pas par `<` ni `>` : projette le drapeau dans la vue (`p.role = 'admin' as admin`).
-- Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`.
+- Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`. Les pages d'erreur (403, 404) ne passent pas par le gabarit.

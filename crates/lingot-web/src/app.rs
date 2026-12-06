@@ -1082,6 +1082,11 @@ impl App {
                 }),
                 // Chargement d'un `layout` sans ligne : champs à `null`.
                 Err(ExecError::NotFound) if load.optional => loads.push(LoadData::Rows(Vec::new(), None)),
+                // Budget de lecture épuisé : le gabarit commun reste vide,
+                // la page n'est pas refusée à tous pour autant.
+                Err(ExecError::Failed(code)) if load.optional && code == "too_costly" => {
+                    loads.push(LoadData::Rows(Vec::new(), None))
+                }
                 Err(ExecError::Unauthenticated) => return self.login_redirect(live),
                 Err(e) => return view_page(&e, view),
             }

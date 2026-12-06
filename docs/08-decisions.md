@@ -601,3 +601,13 @@ Quatre des six premiers points de coût relevés par l'agent du second jet sont 
 Tests alignés parce qu'ils affirmaient un comportement délibérément changé : le nombre de ressources MCP (18 → 19). Budget : spec 19 490 octets, après retrait de la phrase d'introduction longue et de la ligne `data.path` (reprise dans la recette `exploitation`).
 
 Non traités, toujours ouverts : défaut de paramètre tiré des données ; erreur d'un `check` de vue montrée dans la page (la recette `verifications` dit désormais de projeter un drapeau) ; plafond de 1 000 lignes d'une vue ; `coalesce` sur une énumération ; `examples/notes` ne montre pas `layout ... load` (l'exemple n'est pas retouché).
+
+### Rapport n° 18 du testeur sur les quatre ajouts (6 décembre 2026)
+
+Aucun contrôle de sécurité ne cède : une égalité de session ou une clé cachée dans une fonction est vue par E0305, E0401 et `lingot access`, parce que les contrôles lisent l'expression développée. Trois défauts hors sécurité, corrigés :
+
+- **Recopie sans plafond** : une chaîne de fonctions qui s'appellent deux fois doublait la taille à chaque niveau (24 niveaux : plus de 30 s de `lingot check`). Plafond de 500 appels recopiés par vue, action ou règle (E0213).
+- **Budget de lecture du gabarit commun** : une vue de gabarit trop coûteuse faisait répondre 400 à toutes les pages, connexion comprise. Une vue de gabarit ne déclare plus de `scan` (E0511) ; si le budget est tout de même épuisé, le chargement reste vide et la page est servie.
+- **`auth_user.created_at`** gardait les microsecondes : tronqué à la seconde, comme `now()`.
+
+La recette `gabarit-commun` teste désormais `session.user_id` pour « connecté ? » et ne prétend plus que le filtre par utilisateur est contrôlé : seule `public` l'est. Ouverts, consignés : `euros(-150)` rend « -1,-50 € » (l'exemple ne vaut que pour un montant positif) ; une fonction ne rend ni énumération ni `null` ; plusieurs messages d'erreur disent encore « predicate » pour une fonction ; `only` compare par point de code.

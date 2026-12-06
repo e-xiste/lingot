@@ -119,6 +119,14 @@ pub fn compile_pages(
         // Un gabarit commun sert tout visiteur : ses vues sont `public`.
         for load in &l.loads {
             let view = views.iter().flatten().find(|v| v.name == load.view.name);
+            if let Some(view) = view.filter(|v| v.declared_scan()) {
+                c.err(
+                    "E0511",
+                    load.view.span,
+                    format!("layout loads view `{}`, which declares a `scan`", view.name),
+                    "a layout view runs on every page: bound it by `session.user_id` or by a literal argument, and load a scanned list in the pages that show it",
+                );
+            }
             if let Some(view) = view.filter(|v| v.policy != Policy::Public) {
                 c.err(
                     "E0511",
@@ -283,7 +291,7 @@ pub fn compile_pages(
                 load_failed = true;
                 continue;
             }
-            if optional && view.policy != Policy::Public {
+            if optional && (view.policy != Policy::Public || view.declared_scan()) {
                 // Déjà signalé à la déclaration du `layout`.
                 ok = false;
                 load_failed = true;

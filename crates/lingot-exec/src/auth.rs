@@ -207,7 +207,12 @@ pub fn password_hash(r: &impl Reader, user: u64) -> Result<Option<String>, ExecE
 /// `hash_password`.
 pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i64) -> Result<u64, ExecError> {
     let mark = w.mark();
-    let mut vals = [Value::Null, Value::text(email), Value::Ts(now)];
+    // À la seconde, comme `now()`.
+    let mut vals = [
+        Value::Null,
+        Value::text(email),
+        Value::Ts(now.div_euclid(1_000_000) * 1_000_000),
+    ];
     match insert_row(w, schema, TABLE_AUTH_USER, &mut vals, false) {
         Ok(Some(id)) => {
             w.put(TREE_AUTH_PW, &id_key(id), hash.as_bytes())?;

@@ -957,6 +957,23 @@ fn a_function_names_an_expression_of_any_type() {
         "calls itself",
         "not recursive",
     );
+    // Chaque appel recopie son corps : la taille est plafonnée.
+    let mut chain = String::from("function f0(a int) as :a;");
+    for i in 1..24 {
+        chain += &format!(" function f{i}(a int) as f{}(:a) + f{}(:a);", i - 1, i - 1);
+    }
+    let started = std::time::Instant::now();
+    let got = errs_with(
+        &format!(
+            "{chain} view v(service_id id) returns one as select f23(s.duration_min) as n from services s where s.id = :service_id; policy v: public;"
+        ),
+        &[],
+    );
+    assert!(started.elapsed().as_secs() < 5);
+    assert!(
+        got.iter().any(|e| e.0 == "E0213" && e.1.contains("more than 500")),
+        "{got:#?}"
+    );
     refused(
         "function euros(c int) as :c / 100; predicate euros(c int) as :c > 0;",
         "E0207",
@@ -1038,6 +1055,15 @@ fn a_layout_declares_what_it_loads() {
         "E0506",
         "nope.html",
         "",
+    );
+    refused_with(
+        &format!(
+            "{ME} policy me: public; layout \"base.html\" load c = catalogue(); page \"/\" () render \"home.html\" layout \"base.html\";"
+        ),
+        &[("base.html", "{{> content}}"), ("home.html", "<p>x</p>")],
+        "E0511",
+        "declares a `scan`",
+        "bound it by `session.user_id`",
     );
     // Un gabarit commun ne lit pas les paramètres d'une page.
     let got = errs_with(

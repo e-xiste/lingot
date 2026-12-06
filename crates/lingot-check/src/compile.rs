@@ -35,6 +35,10 @@ pub struct Scope {
     pub bare: bool,
 }
 
+/// Plafond des appels recopiés dans une vue, une action ou une règle : une
+/// fonction qui en appelle deux double la taille à chaque niveau.
+pub const EXPANSIONS_MAX: usize = 500;
+
 /// État d'une unité de compilation (vue, action ou règle).
 #[derive(Clone, Debug, Default)]
 pub struct Unit {
@@ -43,6 +47,8 @@ pub struct Unit {
     /// `session.user_id` ne peut pas être nul.
     pub authenticated: bool,
     pub pred_stack: Vec<String>,
+    /// Appels de prédicats et de fonctions recopiés dans l'unité.
+    pub expansions: usize,
     /// Variables `let` dont l'instruction est en erreur : leurs usages ne
     /// sont pas signalés une seconde fois.
     pub failed_lets: Vec<String>,
@@ -1609,12 +1615,24 @@ impl<'a> Compiler<'a> {
                     );
                     return None;
                 };
+                unit.expansions += 1;
+                if unit.expansions == EXPANSIONS_MAX + 1 {
+                    self.err(
+                        "E0213",
+                        e.span,
+                        format!("more than {EXPANSIONS_MAX} predicate and function calls are expanded here"),
+                        "each call copies its body: call a function once and pass its result, or write the expression once in the view",
+                    );
+                }
+                if unit.expansions > EXPANSIONS_MAX {
+                    return None;
+                }
                 if unit.pred_stack.iter().any(|p| p == name) {
                     self.err(
                         "E0213",
                         e.span,
-                        format!("predicate `{name}` calls itself"),
-                        "predicates are not recursive; write the condition with `exists (...)`",
+                        format!("`{name}` calls itself"),
+                        "predicates and functions are not recursive; write the condition with `exists (...)`",
                     );
                     return None;
                 }
@@ -1628,11 +1646,7 @@ impl<'a> Compiler<'a> {
                     self.err(
                         "E0204",
                         e.span,
-                        format!(
-                            "predicate `{name}` takes {} argument(s), found {}",
-                            pred.params.len(),
-                            args.len()
-                        ),
+                        format!("`{name}` takes {} argument(s), found {}", pred.params.len(), args.len()),
                         format!("call it as `{name}({sig})`"),
                     );
                     return None;

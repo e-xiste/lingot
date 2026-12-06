@@ -1270,7 +1270,7 @@ Comme un prédicat, mais de n'importe quel type : le corps ne lit que ses param�
 
 ### `only(t, caractères)`
 
-Vrai si chaque caractère de `t` figure dans la liste ; `null` si l'un des deux est `null` ; un texte vide donne vrai. « 3 à 20 caractères parmi `A-Z` et `0-9` » : `length(:code) between 3 and 20 and only(:code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')`. Pas d'expression régulière.
+Vrai si chaque caractère de `t` figure dans la liste ; `null` si l'un des deux est `null` (un paramètre envoyé vide vaut `null`) ; un texte vide donne vrai ; la comparaison se fait par point de code Unicode. « 3 à 20 caractères parmi `A-Z` et `0-9` » : `length(:code) between 3 and 20 and only(:code, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789')`. Pas d'expression régulière.
 
 ### `layout ... load`
 
