@@ -44,12 +44,12 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0110 Construction SQL hors du sous-ensemble
-`distinct`, `union`, `with`, `having`, `like`, l'arithmétique et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Pour une date relative, passe-la en paramètre. Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
+`distinct`, `union`, `with`, `having`, `like`, la division (`/`, `%`) et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Calculs : `+`, `-`, `*` seulement (`int`, jours d'une `date`). Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
 --- bad lingot
-view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - 7 limit 10;
+view v(q text) as select n.id from notes n where n.owner = session.user_id and n.title like :q limit 10;
 policy v: authenticated;
 --- good lingot
-view v(since date) as select n.id from notes n where n.owner = session.user_id and n.due > :since limit 10;
+view v(q text) as select n.id from notes n where n.owner = session.user_id and lower(n.title) = lower(:q) limit 10;
 policy v: authenticated;
 # E0120 Syntaxe de gabarit
 Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`.
@@ -104,7 +104,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id and lower(n.title) = 'x' limit 10;
 policy v: authenticated;
 # E0205 Types incompatibles
-Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` se teste par `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Un paramètre de page optionnel (`= null`) ne se passe pas à un paramètre de vue obligatoire : rends celui de la vue optionnel aussi.
+Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` se teste par `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Un paramètre de page optionnel (`= null`) ne se passe pas à un paramètre de vue obligatoire : rends celui de la vue optionnel aussi. Calcul : `int` avec `int`, `date ± int`, `date - date` ; rien d'autre.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and n.color = 'green' limit 10;
 policy v: authenticated;

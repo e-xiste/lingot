@@ -1267,6 +1267,9 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     let (policy, policy_text) = pol?;
     let (stmts, returns, mut codes) = stmts?;
     codes.insert(0, "invalid_param".to_string());
+    if unit.arith {
+        codes.push("overflow".to_string());
+    }
     // Une écriture doit être bornée par ce que la règle contrôle : la
     // session, un paramètre que la règle lit, ou une ligne créée par l'action.
     if policy != Policy::Public {

@@ -132,11 +132,11 @@ Sous-ensemble de `select` accepté :
 
 | Élément | Formes acceptées |
 |---|---|
-| Projection | colonnes, expressions avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
+| Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
 | `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
-| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
+| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
-| Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif |
+| Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
 | `group by` | colonnes |
 | `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
 | Fonctions | `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
@@ -153,6 +153,27 @@ Règles de performance, vérifiées à la compilation :
 - Chaque accès à une table est borné par au moins une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure. Un parcours complet de table est une erreur.
 - Une inégalité est admise sur la colonne qui suit les égalités.
 - Le tri d'une vue paginée est servi par un index. Un tri en mémoire n'est admis que pour une vue à `limit`.
+
+#### Arithmétique (ajout du 6 décembre 2026, après le POC)
+
+Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
+
+- Opérateurs binaires `+`, `-`, `*`. `*` lie plus fort que `+` et `-` ; à priorité égale, l'évaluation va de gauche à droite ; les parenthèses regroupent. Le moins unaire s'applique à un `int` (`-t.qty`, `-(a + b)`). La division `/` et le modulo `%` n'existent pas encore : E0110.
+- Types admis, tout autre mélange étant une E0205 :
+
+| Opération | Résultat |
+|---|---|
+| `int + int`, `int - int`, `int * int` | `int` |
+| `date + int`, `date - int`, `int + date` | `date`, décalée d'autant de jours |
+| `date - date` | `int`, un nombre de jours |
+
+  Aucune arithmétique sur `timestamp`, `text`, `bool`, `id` ni sur une énumération. Les types ne se convertissent pas. Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
+- `null` se propage : un opérande `null` donne `null`. Le résultat d'un calcul peut donc être `null` dès qu'un opérande peut l'être, et ne va alors pas dans une colonne `not null` sans `coalesce`.
+- Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
+- Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)`, un argument de `load`, `group by` et `order by` n'acceptent toujours pas de calcul.
+- Index : un calcul qui ne lit aucune colonne de la table filtrée (paramètres, littéraux, `today()`, colonnes d'une table déjà jointe) est une valeur fixe pour la requête et borne l'index comme le ferait un paramètre : `where t.user_id = session.user_id and t.due >= today() - 7` parcourt l'index `(user_id, due)` à partir de la borne. Un calcul qui lit une colonne de la table (`t.due + 7 >= today()`) est un filtre appliqué après la lecture de l'index, jamais une borne. Une égalité avec un calcul sans paramètre ni colonne (`t.day = today() - 1`) ne suffit pas plus qu'un littéral à borner une table (E0401).
+- Règles d'accès : un paramètre pris dans un calcul ne compte pas comme « paramètre que la règle lit » pour E0305 (`where id = :id` est couvert, `where qty = :n + 1` ne l'est pas).
+- Plafond : mille opérateurs (logiques et arithmétiques confondus) par déclaration, au-delà E0106.
 
 ### 4.5 `action`
 
@@ -180,7 +201,7 @@ Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions
 
 Les règles de performance des vues s'appliquent aux `where` et aux `select` des actions.
 
-Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`.
+Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`, `overflow` (débordement d'un calcul, ajout du 6 décembre 2026).
 
 Actions intégrées :
 
@@ -405,4 +426,4 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : division et modulo (`/`, `%`), arithmétique sur `timestamp`, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

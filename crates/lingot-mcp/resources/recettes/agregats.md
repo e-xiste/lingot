@@ -18,7 +18,7 @@ view home() as
 ```
 
 - Toute colonne projetée hors agrégat figure dans `group by`.
-- Un agrégat porte toujours `as nom`. `sum`, `min`, `max` d'un groupe vide valent `null` : `coalesce(sum(x.qty), 0) as total`.
+- Un agrégat porte toujours `as nom`. `sum`, `min`, `max` d'un groupe vide valent `null` : `coalesce(sum(x.qty * x.price), 0) as total` (l'argument peut être un calcul).
 - Une vue groupée se termine par `limit` (pas `page`).
 - Les conditions sur la table du `left join` vont dans `filter (...)` ou dans le `on`, pas dans le `where` (elles élimineraient les groupes vides).
 - Pas de `having` : filtre dans le gabarit, `{{#if b.note_count}}`.

@@ -27,7 +27,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <ul class="road">
 <li><span class="tag tag-done">Fait</span>Fichiers statiques : feuilles de style, images, polices.</li>
 <li><span class="tag tag-done">Fait</span>Adresse du client derrière un mandataire, limite de connexion réglable.</li>
-<li><span class="tag tag-now">Ensuite</span>Calcul : arithmétique, montants, fonctions de dates, recherche de texte.</li>
+<li><span class="tag tag-done">Fait</span>Arithmétique : <code>+</code>, <code>-</code>, <code>*</code>, dates relatives, total d'un produit.</li>
+<li><span class="tag tag-now">Ensuite</span>Calcul, suite : division et montants, fonctions de dates, recherche de texte.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Effets externes : e-mail, appels HTTP sortants, tâches planifiées, fichiers téléversés.</li>
 <li><span class="tag tag-todo">À faire</span>Comptes complets : mot de passe oublié, vérification d'adresse, rôles.</li>
@@ -72,6 +73,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Arithmétique.</strong> <code>+</code>, <code>-</code> et <code>*</code> sur les entiers et sur les dates : <code>due &gt;= today() - 7</code>, <code>set qty = qty + 1</code>, <code>sum(qty * price)</code>. Une valeur calculée borne un index comme un paramètre, donc toujours aucun parcours complet. Un débordement fait échouer la requête avec le code <code>overflow</code>, sans jamais enrouler. Voir <a href="/docs/language/#views">le langage</a>.</p></dd>
+<dd><p><strong>Intégration continue.</strong> Format, clippy, tests et assemblage du site tournent à chaque envoi sur GitHub.</p></dd>
 <dt>6 décembre 2026</dt>
 <dd><p><strong>Mandataire et limite de connexion.</strong> <code>[server] proxies = 1</code> dit à Lingot qu'un mandataire le précède : il lit alors l'adresse réelle du client, sans croire ce que le client écrit lui-même. La limite de connexion ne compte plus que les échecs et se règle. Deux défauts relevés par le POC. Voir <a href="/docs/commands/">commandes et production</a>.</p></dd>
 <dt>6 décembre 2026</dt>

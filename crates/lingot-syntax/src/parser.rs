@@ -1159,24 +1159,85 @@ impl<'a> Parser<'a> {
         self.cmp_expr()
     }
 
-    fn cmp_expr(&mut self) -> PResult<Expr> {
-        let e = self.cmp_inner()?;
-        let arithmetic = match self.peek() {
-            Tok::Minus | Tok::Star => true,
-            Tok::Other(o) => matches!(o.as_str(), "+" | "/" | "%"),
-            _ => false,
-        };
-        if arithmetic || self.is_kw("interval") {
-            return self.unsupported(
-                "arithmetic",
-                "Lingot expressions have no arithmetic: compare a column with `now()`, `today()` or a parameter, and let the caller compute other values",
+    /// Compte un opérateur arithmétique : même plafond que les opérateurs
+    /// logiques, pour la même raison (la vérification et l'évaluation sont
+    /// récursives).
+    fn arith_term(&mut self) -> PResult<()> {
+        self.terms += 1;
+        if self.terms > MAX_TERMS {
+            let span = self.span();
+            return self.fail(
+                "E0106",
+                span,
+                format!("more than {MAX_TERMS} operators in one declaration"),
+                "store the intermediate value in a column, or pass it as a parameter".into(),
             );
         }
-        Ok(e)
+        Ok(())
     }
 
-    fn cmp_inner(&mut self) -> PResult<Expr> {
-        let left = self.primary()?;
+    /// `a + b`, `a - b` : associatif à gauche.
+    fn arith(&mut self) -> PResult<Expr> {
+        let mut left = self.product()?;
+        loop {
+            let op = match self.peek() {
+                Tok::Minus => ArithOp::Sub,
+                Tok::Other(o) if o == "+" => ArithOp::Add,
+                _ => return Ok(left),
+            };
+            self.arith_term()?;
+            let span = self.bump().span;
+            let right = self.product()?;
+            left = Expr {
+                kind: ExprKind::Arith(op, Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+    }
+
+    /// `a * b` : lie plus fort que `+` et `-`.
+    fn product(&mut self) -> PResult<Expr> {
+        let mut left = self.unary()?;
+        loop {
+            match self.peek() {
+                Tok::Star => {}
+                Tok::Other(o) if o == "/" || o == "%" => {
+                    let what = format!("the operator `{o}`");
+                    return self.unsupported(
+                        &what,
+                        "division and modulo do not exist yet: the arithmetic operators are `+`, `-` and `*`; store the computed value in a column or pass it as a parameter",
+                    );
+                }
+                _ => return Ok(left),
+            }
+            self.arith_term()?;
+            let span = self.bump().span;
+            let right = self.unary()?;
+            left = Expr {
+                kind: ExprKind::Arith(ArithOp::Mul, Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+    }
+
+    /// Moins unaire. Devant un littéral, `primary` lit un nombre négatif.
+    fn unary(&mut self) -> PResult<Expr> {
+        if matches!(self.peek(), Tok::Minus) && !matches!(self.peek_at(1), Tok::Int(_)) {
+            self.arith_term()?;
+            self.enter()?;
+            let span = self.bump().span;
+            let inner = self.unary();
+            self.depth -= 1;
+            return Ok(Expr {
+                kind: ExprKind::Neg(Box::new(inner?)),
+                span,
+            });
+        }
+        self.primary()
+    }
+
+    fn cmp_expr(&mut self) -> PResult<Expr> {
+        let left = self.arith()?;
         let span = self.span();
         let op = match self.peek().clone() {
             Tok::Eq => Some(CmpOp::Eq),
@@ -1196,21 +1257,15 @@ impl<'a> Parser<'a> {
                     ),
                     _ => self.unsupported(
                         &format!("the operator `{o}`"),
-                        "Lingot expressions have no arithmetic; compute the value in the caller or store it",
+                        "the operators are `+`, `-`, `*` and the comparisons `=`, `<>`, `<`, `<=`, `>`, `>=`; compute anything else in the caller or store it",
                     ),
                 };
-            }
-            Tok::Star | Tok::Minus => {
-                return self.unsupported(
-                    "arithmetic",
-                    "Lingot expressions have no arithmetic; compute the value in the caller or store it",
-                );
             }
             _ => None,
         };
         if let Some(op) = op {
             self.bump();
-            let right = self.primary()?;
+            let right = self.arith()?;
             return Ok(Expr {
                 kind: ExprKind::Cmp(op, Box::new(left), Box::new(right)),
                 span,
@@ -1261,9 +1316,9 @@ impl<'a> Parser<'a> {
         }
         if self.is_kw("between") {
             self.bump();
-            let lo = self.primary()?;
+            let lo = self.arith()?;
             self.expect_kw("and", "write `between <low> and <high>`")?;
-            let hi = self.primary()?;
+            let hi = self.arith()?;
             return Ok(Expr {
                 kind: ExprKind::Between(Box::new(left), Box::new(lo), Box::new(hi)),
                 span,
@@ -1321,9 +1376,9 @@ impl<'a> Parser<'a> {
                         }
                     }
                     _ => {
-                        return self.unsupported(
-                            "arithmetic negation",
-                            "`-` is only allowed in front of a number literal",
+                        return self.unexpected(
+                            "a number",
+                            "only a literal value is allowed here: write the number right after `-`",
                         );
                     }
                 }
@@ -1401,6 +1456,12 @@ impl<'a> Parser<'a> {
                         return self.unexpected("`user_id`", "the only session value is `session.user_id`");
                     }
                     ExprKind::SessionUserId
+                }
+                "interval" if matches!(self.peek_at(1), Tok::Str(_)) => {
+                    return self.unsupported(
+                        "`interval`",
+                        "add or subtract a number of days: `today() - 7`; a `timestamp` has no arithmetic, pass its bound as a parameter",
+                    );
                 }
                 "case" => {
                     return self.unsupported(

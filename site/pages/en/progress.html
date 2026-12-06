@@ -27,7 +27,8 @@ description: What is done, what is in progress and what remains before a complet
 <ul class="road">
 <li><span class="tag tag-done">Done</span>Static files: stylesheets, images, fonts.</li>
 <li><span class="tag tag-done">Done</span>Client address behind a proxy, configurable login limit.</li>
-<li><span class="tag tag-now">Next</span>Computation: arithmetic, amounts, date functions, text search.</li>
+<li><span class="tag tag-done">Done</span>Arithmetic: <code>+</code>, <code>-</code>, <code>*</code>, relative dates, totals of a product.</li>
+<li><span class="tag tag-now">Next</span>Computation, continued: division and amounts, date functions, text search.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>External effects: email, outgoing HTTP calls, scheduled jobs, file uploads.</li>
 <li><span class="tag tag-todo">To do</span>Complete accounts: forgotten password, address verification, roles.</li>
@@ -72,6 +73,9 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>6 December 2026</dt>
+<dd><p><strong>Arithmetic.</strong> <code>+</code>, <code>-</code> and <code>*</code> on integers and dates: <code>due &gt;= today() - 7</code>, <code>set qty = qty + 1</code>, <code>sum(qty * price)</code>. A computed value bounds an index like a parameter does, so there is still never a full scan. An overflow makes the request fail with the code <code>overflow</code>, and never wraps. See <a href="/docs/language/#views">the language</a>.</p></dd>
+<dd><p><strong>Continuous integration.</strong> Formatting, clippy, tests and the site build run on every push to GitHub.</p></dd>
 <dt>6 December 2026</dt>
 <dd><p><strong>Proxy and login limit.</strong> <code>[server] proxies = 1</code> tells Lingot that one proxy sits in front of it: it then reads the real client address, without trusting what the client writes itself. The login limit now counts failures only and can be configured. Two defects found by the POC. See <a href="/docs/commands/">commands and production</a>.</p></dd>
 <dt>6 December 2026</dt>

@@ -238,3 +238,9 @@ Questions ouvertes : pas d'adresse à empreinte (cache long) ; pas de sous-dossi
 ## Mandataire et limite de connexion (6 décembre 2026)
 
 `[server] proxies` et `[auth] login_attempts_per_minute` ; la limite ne compte que les échecs. 99 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Spécification MCP : 15 000 octets de budget tenus par deux coupes.
+
+## Arithmétique et intégration continue (6 décembre 2026)
+
+Arithmétique `+ - *` de bout en bout (analyse, typage, plans, exécution, `explain`), écrite par un sous-agent sur spécification stricte puis relue ; `sum` passe en addition vérifiée. 112 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Intégration continue GitHub en place. Non fait : campagne de charge après ce changement (l'évaluation gagne une branche, aucune allocation par ligne) ; test dédié du débordement par formulaire HTML.
+
+Questions ouvertes : division et arrondi (à trancher avec les montants) ; second cahier des charges rédigé (`docs/09-reservations-cahier-des-charges.md`), à relire avant d'écrire sa suite de tests.

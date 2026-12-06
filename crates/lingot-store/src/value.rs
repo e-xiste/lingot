@@ -107,6 +107,11 @@ fn digits(b: &[u8]) -> Option<u32> {
     Some(n)
 }
 
+/// Bornes d'une date, en jours depuis l'époque : `0000-01-01` et
+/// `9999-12-31`, ce que la forme `AAAA-MM-JJ` sait écrire.
+pub const DATE_MIN: i32 = -719_528;
+pub const DATE_MAX: i32 = 2_932_896;
+
 /// Lit `AAAA-MM-JJ`.
 pub fn parse_date(s: &str) -> Option<i32> {
     let b = s.as_bytes();

@@ -234,3 +234,17 @@ Deux défauts relevés par le POC et par la démonstration en ligne.
 - **`[server] proxies = n`** plutôt qu'une liste d'adresses de confiance : la source ne décrit pas la topologie (principe 8), elle dit seulement combien de mandataires la précèdent. Lingot lit la n-ième entrée de `X-Forwarded-For` en partant de la fin ; un client ne peut pas la forger, puisque chaque mandataire ajoute la sienne à droite. Défaut 0 : l'en-tête n'est jamais cru.
 - **La limite de connexion ne compte plus que les échecs**, et se règle par `[auth] login_attempts_per_minute`. L'ancienne règle comptait aussi les réussites : un compte partagé ou un test de charge se bloquait lui-même (défaut relevé par l'agent A du POC).
 - Les livraisons du POC ne sont pas retouchées : la démonstration en ligne garde `proxies` à 0.
+
+## Arithmétique, première tranche (6 décembre 2026)
+
+`+`, `-`, `*` ; règles dans `docs/02-langage-v0.md`. Choix au plus strict :
+
+- **Types** : `int op int`, `date ± int`, `int + date`, `date - date`. Rien sur `timestamp`, `text`, `bool`, `id`. Pas de `/` ni `%` (E0110) : la division demande de fixer l'arrondi, ce qui se décidera avec les montants.
+- **Débordement** : opérations vérifiées, code `overflow` (400), jamais d'enroulement. `sum` ne sature plus : une somme qui dépasse un `int` échoue de même. Dates bornées à `0000-01-01`..`9999-12-31`.
+- **`null`** : se propage à l'exécution ; un littéral `null` en opérande est une E0205.
+- **Plans** : un calcul sans colonne de la table borne un index comme un paramètre ; un calcul qui lit une colonne reste un filtre. `t.day = today() - 1` seul ne borne pas une table (E0401), comme un littéral.
+- **Règles d'accès** : un paramètre pris dans un calcul ne compte pas comme paramètre lu par la règle (E0305) : `:n + 1` ne désigne pas la ligne contrôlée.
+- **Moins unaire** : sur un `int`, compilé en `0 - x`.
+- **Refusé** : calcul dans un défaut de colonne ou de paramètre, dans `in (...)`, `group by`, `order by`, argument de `load`.
+- Trois tests qui affirmaient « l'arithmétique est refusée » ont changé d'opérateur (`+` ou `-` devenu `/`) : ils vérifient toujours E0110.
+- Le budget de 15 000 octets de la spécification MCP est tenu (14 977) par des coupes de redites.

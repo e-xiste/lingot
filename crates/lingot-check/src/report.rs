@@ -38,6 +38,21 @@ pub fn fmt_expr(e: &Expr) -> String {
         ExprKind::And(a, b) => format!("{} and {}", fmt_operand(a), fmt_operand(b)),
         ExprKind::Or(a, b) => format!("({} or {})", fmt_expr(a), fmt_expr(b)),
         ExprKind::Cmp(op, a, b) => format!("{} {} {}", fmt_expr(a), op.symbol(), fmt_expr(b)),
+        ExprKind::Arith(op, a, b) => {
+            // Parenthèses là où la source en avait besoin.
+            let side = |x: &Expr, right: bool| match &x.kind {
+                ExprKind::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
+                    format!("({})", fmt_expr(x))
+                }
+                ExprKind::Neg(_) if right => format!("({})", fmt_expr(x)),
+                _ => fmt_expr(x),
+            };
+            format!("{} {} {}", side(a, false), op.symbol(), side(b, true))
+        }
+        ExprKind::Neg(a) => match &a.kind {
+            ExprKind::Arith(..) | ExprKind::Neg(_) => format!("-({})", fmt_expr(a)),
+            _ => format!("-{}", fmt_expr(a)),
+        },
         ExprKind::Between(x, lo, hi) => format!("{} between {} and {}", fmt_expr(x), fmt_expr(lo), fmt_expr(hi)),
         ExprKind::IsNull { expr, negated } => {
             format!("{} is {}null", fmt_expr(expr), if *negated { "not " } else { "" })
@@ -256,7 +271,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
             collect_expr_slots(a, slots)
         }
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
@@ -291,6 +306,15 @@ impl Ex<'_> {
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Arith(op, a, b) => {
+                let side = |x: &CExpr, right: bool| match x {
+                    CExpr::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
+                        format!("({})", self.expr(x, params))
+                    }
+                    _ => self.expr(x, params),
+                };
+                format!("{} {} {}", side(a, false), op.symbol(), side(b, true))
+            }
             CExpr::Not(a) => format!("not ({})", self.expr(a, params)),
             CExpr::And(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" and "),
             CExpr::Or(v) => format!(

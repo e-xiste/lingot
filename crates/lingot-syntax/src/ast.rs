@@ -239,6 +239,32 @@ impl CmpOp {
     }
 }
 
+/// Opérateur arithmétique. Ni division ni modulo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArithOp {
+    Add,
+    Sub,
+    Mul,
+}
+
+impl ArithOp {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            ArithOp::Add => "+",
+            ArithOp::Sub => "-",
+            ArithOp::Mul => "*",
+        }
+    }
+
+    /// Priorité : `*` lie plus fort que `+` et `-`.
+    pub fn prec(self) -> u8 {
+        match self {
+            ArithOp::Mul => 2,
+            ArithOp::Add | ArithOp::Sub => 1,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExprKind {
     Null,
@@ -263,6 +289,10 @@ pub enum ExprKind {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Cmp(CmpOp, Box<Expr>, Box<Expr>),
+    /// `a + b`, `a - b`, `a * b`.
+    Arith(ArithOp, Box<Expr>, Box<Expr>),
+    /// Moins unaire devant autre chose qu'un littéral.
+    Neg(Box<Expr>),
     Between(Box<Expr>, Box<Expr>, Box<Expr>),
     IsNull {
         expr: Box<Expr>,

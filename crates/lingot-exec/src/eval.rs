@@ -3,7 +3,7 @@
 
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
-use lingot_store::value::day_of;
+use lingot_store::value::{DATE_MAX, DATE_MIN, day_of};
 use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -154,6 +154,41 @@ fn group_bytes(v: &Value, out: &mut Vec<u8>) {
     }
 }
 
+/// Débordement d'un calcul : l'exécution s'arrête avec ce code, comme un
+/// `check` raté. Jamais de panique ni d'enroulement.
+fn overflow() -> ExecError {
+    ExecError::Failed("overflow".into())
+}
+
+/// Date décalée de `days` jours (déjà signés), dans les bornes d'une date.
+fn shift_date(day: i32, days: Option<i64>) -> Result<Value, ExecError> {
+    days.and_then(|n| i64::from(day).checked_add(n))
+        .filter(|d| (i64::from(DATE_MIN)..=i64::from(DATE_MAX)).contains(d))
+        .map(|d| Value::Date(d as i32))
+        .ok_or_else(overflow)
+}
+
+/// Arithmétique : entiers vérifiés, dates en jours. Un opérande nul donne
+/// nul. Les types sont garantis par la compilation.
+fn arith(op: ArithOp, x: Value, y: Value) -> Result<Value, ExecError> {
+    Ok(match (op, x, y) {
+        (_, Value::Int(a), Value::Int(b)) => Value::Int(
+            match op {
+                ArithOp::Add => a.checked_add(b),
+                ArithOp::Sub => a.checked_sub(b),
+                ArithOp::Mul => a.checked_mul(b),
+            }
+            .ok_or_else(overflow)?,
+        ),
+        (ArithOp::Add, Value::Date(d), Value::Int(n)) | (ArithOp::Add, Value::Int(n), Value::Date(d)) => {
+            shift_date(d, Some(n))?
+        }
+        (ArithOp::Sub, Value::Date(d), Value::Int(n)) => shift_date(d, n.checked_neg())?,
+        (ArithOp::Sub, Value::Date(a), Value::Date(b)) => Value::Int(i64::from(a) - i64::from(b)),
+        _ => Value::Null,
+    })
+}
+
 enum Acc {
     Count(u64),
     Sum(Option<i64>),
@@ -237,6 +272,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                 Value::Null => self.eval(b, s)?,
                 v => v,
             },
+            CExpr::Arith(op, a, b) => {
+                let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
+                arith(*op, x, y)?
+            }
             CExpr::Not(a) => match self.eval(a, s)? {
                 Value::Bool(b) => Value::Bool(!b),
                 _ => Value::Null,
@@ -634,7 +673,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                             (Acc::Count(n), _) => *n += 1,
                             (Acc::Sum(t), _) => {
                                 if let Value::Int(n) = v {
-                                    *t = Some(t.unwrap_or(0).saturating_add(n));
+                                    *t = Some(t.unwrap_or(0).checked_add(n).ok_or_else(overflow)?);
                                 }
                             }
                             (Acc::Best(b), f) => {

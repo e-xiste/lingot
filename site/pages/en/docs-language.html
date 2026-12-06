@@ -49,7 +49,8 @@ view note_detail(note_id id) returns one as
 <li>Every view is bounded: <code>returns one</code> (one object, 404 without a row), <code>page n</code> (cursor pagination) or <code>limit n</code>.</li>
 <li><code>join</code> and <code>left join</code> on column equalities; <code>exists</code>; aggregates <code>count</code>, <code>sum</code>, <code>min</code>, <code>max</code> with <code>filter (where ...)</code> and <code>group by</code>.</li>
 <li>Nested rows with <code>array(select ...) as name</code>; a per-row total with <code>(select count(*) from ... where x.parent_id = p.id) as name</code>.</li>
-<li>Rejected: <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, window functions, arithmetic.</li>
+<li>Rejected: <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, window functions, division.</li>
+<li>Arithmetic: <code>+</code>, <code>-</code> and <code>*</code> on <code>int</code> values; <code>date + int</code> and <code>date - int</code> move a date by days, <code>date - date</code> gives a number of days. An overflow never wraps: the request fails with the code <code>overflow</code>. A computed value such as <code>today() - 7</code> can bound an index.</li>
 </ul>
 <div class="callout"><p><strong>Never a full scan.</strong> Every table must be reached through an equality on a parameter, on <code>session.user_id</code> or on a join column. A view that would read a whole table does not compile. <code>lingot explain</code> shows the chosen plan.</p></div>
 

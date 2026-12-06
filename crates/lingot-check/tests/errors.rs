@@ -69,7 +69,7 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0106", Box::leak(format!("view v() as select n.id from notes n where n.owner = session.user_id{} limit 1; policy v: authenticated;", " and n.pinned = true".repeat(1200)).into_boxed_str()), HOME, TOML),
         ("E0106", "", Box::leak(format!("{}x{}", "{{#if notes.rows}}".repeat(40), "{{/if}}".repeat(40)).into_boxed_str()), TOML),
         ("E0105", "/* note */ enum e ('a');", HOME, TOML),
-        ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - 7 limit 1; policy v: authenticated;", HOME, TOML),
+        ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() / 7 limit 1; policy v: authenticated;", HOME, TOML),
         ("E0101", "view v(a id) as select n.id from notes n where n.id = $1 limit 1; policy v: public;", HOME, TOML),
         ("E0101", "policy my_notes2: public or authenticated;", HOME, TOML),
         ("E0120", "", "{{#if notes.rows}}a{{else if notes.rows}}b{{/if}}", TOML),
@@ -508,7 +508,7 @@ fn consequences_of_a_broken_declaration_are_not_reported() {
     let mut broken = src.clone();
     broken.files[0].1 = broken.files[0].1.replace(
         "insert into notes (owner, title) values (session.user_id, :title);",
-        "check length(:title) + 1 > 2 else 'x';",
+        "check length(:title) / 1 > 2 else 'x';",
     );
     let got: Vec<_> = check(&broken).errors.iter().map(|e| e.code).collect();
     assert_eq!(got, ["E0110"]);
@@ -703,4 +703,246 @@ fn proxy_and_login_limit_are_checked() {
     ] {
         assert_eq!(codes("", HOME, &with(server, auth)), ["E0130"], "{server} {auth}");
     }
+}
+
+// ---- Arithmétique (ajout du 6 décembre 2026) ----
+
+const STOCK: &str = "table stock (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  qty int not null,
+  price int not null,
+  bonus int,
+  label text not null,
+  bought date,
+  seen_at timestamp not null default now()
+);";
+
+fn stock_view(body: &str) -> String {
+    format!("{STOCK} view v(n int, d date) as {body}; policy v: authenticated;")
+}
+
+fn plan_of(body: &str) -> String {
+    let res = check(&app(&stock_view(body), HOME, TOML));
+    assert!(res.errors.is_empty(), "{body}\n{:#?}", res.errors);
+    lingot_check::report::explain(&res.program.unwrap(), "v")
+        .unwrap()
+        .plan
+        .join("\n")
+}
+
+#[test]
+fn arithmetic_types() {
+    // Admis : int op int, date ± int, int + date, date - date.
+    let got = codes(
+        &stock_view(
+            "select s.id, s.qty + 1 as a, s.qty - :n as b, s.qty * s.price as c, s.bought + 7 as later,
+                    s.bought - :n as sooner, 7 + s.bought as also_later, s.bought - today() as age,
+                    :d - '2026-01-01' as since, -s.qty as neg, -(s.qty + 1) * 2 as neg2,
+                    length(s.label) * 2 as len2, coalesce(s.bonus, 0) + s.qty as with_bonus
+             from stock s where s.owner = session.user_id and s.qty * 2 > :n + 1 limit 10",
+        ),
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Le type et la nullabilité du résultat.
+    let res = check(&app(
+        &stock_view(
+            "select s.id, s.bought - today() as age, s.bought + 1 as next, s.qty * 2 as twice from stock s where s.owner = session.user_id limit 10",
+        ),
+        HOME,
+        TOML,
+    ));
+    let p = res.program.unwrap();
+    let out = &p.views[p.view("v").unwrap()].out;
+    use lingot_check::ir::{ColType, Ty};
+    assert_eq!(out[1].ty, Ty::Scalar(ColType::Int));
+    assert_eq!(out[2].ty, Ty::Scalar(ColType::Date));
+    assert_eq!(out[3].ty, Ty::Scalar(ColType::Int));
+    // Refusés : tout autre mélange, avec le type nommé.
+    for (expr, needle) in [
+        ("s.label + 1", "`text` and `int`"),
+        ("s.qty + s.label", "`int` and `text`"),
+        ("s.id + 1", "`id` and `int`"),
+        ("s.owner * 2", "`id` and `int`"),
+        ("s.seen_at - 7", "`timestamp` and `int`"),
+        ("now() - s.seen_at", "`timestamp` and `timestamp`"),
+        ("s.bought + s.bought", "`date` and `date`"),
+        ("s.bought * 2", "`date` and `int`"),
+        ("7 - s.bought", "`int` and `date`"),
+        ("s.bought - now()", "`date` and `timestamp`"),
+        ("(s.qty > 1) + 1", "`bool` and `int`"),
+        ("s.qty + 'a'", "`int` and `text`"),
+        ("s.qty + null", "literal `null`"),
+        ("null * s.qty", "literal `null`"),
+        ("-s.bought", "cannot negate `date`"),
+        ("-s.label", "cannot negate `text`"),
+    ] {
+        let res = check(&app(
+            &stock_view(&format!(
+                "select s.id, {expr} as x from stock s where s.owner = session.user_id limit 10"
+            )),
+            HOME,
+            TOML,
+        ));
+        let got: Vec<_> = res.errors.iter().map(|e| e.code).collect();
+        assert_eq!(got, ["E0205"], "{expr}");
+        let e = &res.errors[0];
+        assert!(e.message.contains(needle), "{expr}: {}", e.message);
+        assert!(!e.fix.is_empty() && e.line > 0 && e.column > 0, "{e:?}");
+    }
+    // Une expression sélectionnée garde l'obligation d'un nom.
+    let got = codes(
+        &stock_view("select s.qty + 1 from stock s where s.owner = session.user_id limit 10"),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0206"]);
+    // Un opérande qui peut être nul rend le résultat nul : refusé pour une colonne `not null`.
+    let got = codes(
+        &format!(
+            "{STOCK} action a(n int = null) as begin update stock set qty = qty + :n where owner = session.user_id; end; policy a: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0205"]);
+}
+
+#[test]
+fn arithmetic_bounds_an_index_only_when_it_reads_no_column_of_the_table() {
+    // Constante de la requête : borne de l'index, pas de filtre.
+    let plan = plan_of(
+        "select s.id from stock s where s.owner = session.user_id and s.bought >= today() - 7 order by s.bought, s.id limit 10",
+    );
+    assert!(
+        plan.contains(
+            "IndexOnlyRange stock using i/stock/owner+bought where owner = session.user_id and bought >= today() - 7"
+        ),
+        "{plan}"
+    );
+    assert!(!plan.contains("Filter"), "{plan}");
+    // Deux bornes, paramètres et parenthèses ; l'arithmétique à gauche de la comparaison aussi.
+    let plan = plan_of(
+        "select s.id, s.qty from stock s where s.owner = session.user_id and :d - (:n + 1) * 2 < s.bought and s.bought <= :d + :n limit 10",
+    );
+    assert!(
+        plan.contains("IndexRange stock using i/stock/owner+bought where owner = session.user_id and bought > :d - (:n + 1) * 2 and bought <= :d + :n"),
+        "{plan}"
+    );
+    assert!(!plan.contains("Filter"), "{plan}");
+    // `between` et égalité.
+    let plan = plan_of(
+        "select s.id from stock s where s.owner = session.user_id and s.qty between :n - 1 and :n + 1 limit 10",
+    );
+    assert!(plan.contains("qty >= :n - 1 and qty <= :n + 1"), "{plan}");
+    assert!(!plan.contains("Filter"), "{plan}");
+    let plan = plan_of("select s.id from stock s where s.owner = session.user_id and s.qty = :n * 2 limit 10");
+    assert!(plan.contains("owner = session.user_id and qty = :n * 2"), "{plan}");
+    assert!(!plan.contains("Filter"), "{plan}");
+    // Lit une colonne de la table : filtre après la lecture, jamais une borne.
+    for (cond, filter) in [
+        ("s.bought + 7 >= today()", "Filter stock.bought + 7 >= today()"),
+        ("s.qty >= s.price - 1", "Filter stock.qty >= stock.price - 1"),
+        ("s.qty * 2 = :n", "Filter stock.qty * 2 = :n"),
+    ] {
+        let plan = plan_of(&format!(
+            "select s.id from stock s where s.owner = session.user_id and {cond} limit 10"
+        ));
+        assert!(plan.contains(filter), "{plan}");
+        assert!(
+            plan.contains("stock using i/stock/owner where owner = session.user_id\n"),
+            "{plan}"
+        );
+    }
+    // Une arithmétique seule ne borne pas une table : parcours complet.
+    assert_eq!(
+        codes(
+            &stock_view("select s.id from stock s where s.bought >= today() - 7 limit 10"),
+            HOME,
+            TOML
+        ),
+        ["E0401"]
+    );
+    assert_eq!(
+        codes(
+            &stock_view("select s.id from stock s where s.qty + 1 = :n limit 10"),
+            HOME,
+            TOML
+        ),
+        ["E0401"]
+    );
+}
+
+#[test]
+fn arithmetic_in_aggregates_actions_and_policies() {
+    // Total d'un produit, y compris groupé et par ligne.
+    let got = codes(
+        &format!(
+            "{STOCK}
+             view total() returns one as select coalesce(sum(s.qty * s.price), 0) as total, max(s.qty + 1) as top, count(*) * 2 as twice from stock s where s.owner = session.user_id;
+             policy total: authenticated;
+             view by_label() as select s.label, sum(s.qty * s.price) + 1 as total from stock s where s.owner = session.user_id group by s.label order by s.label limit 10;
+             policy by_label: authenticated;
+             view per_note() as select n.id, (select coalesce(sum(s.qty * s.price), 0) from stock s where s.owner = n.owner) as total from notes n where n.owner = session.user_id limit 10;
+             policy per_note: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Une colonne hors du groupe reste refusée dans un calcul.
+    let got = codes(
+        &format!(
+            "{STOCK} view g() as select s.label, s.qty + 1 as q from stock s where s.owner = session.user_id group by s.label limit 10; policy g: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0214"]);
+    // Actions : `check`, `values`, `set` (qui lit la ligne mise à jour), `return`.
+    let res = check(&app(
+        &format!(
+            "{STOCK}
+             action buy(qty int, price int) as begin
+               check :qty * :price <= 1000000 else 'too_expensive';
+               let id = insert into stock (owner, qty, price, label, bought) values (session.user_id, :qty + 1, :price * 2, 'x', today() - 1) returning id;
+               update stock set qty = qty + 1, price = price - :price, bought = bought + 7 where id = :id;
+               return :qty * :price as cost;
+             end;
+             policy buy: authenticated;
+             predicate recent(d date) as :d >= today() - 30;
+             view fresh(d date) as select s.id from stock s where s.owner = session.user_id and recent(s.bought) limit 10;
+             policy fresh: exists (select 1 from stock x where x.owner = session.user_id and x.bought >= :d - (2 + 1) * 7);"
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    // Le code `overflow` s'annonce là où un calcul existe, et là seulement.
+    let codes_of = |n: &str| p.actions[p.action(n).unwrap()].error_codes.clone();
+    assert!(codes_of("buy").contains(&"overflow".to_string()));
+    assert!(!codes_of("add_note").contains(&"overflow".to_string()));
+    // Le texte de la règle garde les parenthèses utiles.
+    let fresh = &p.views[p.view("fresh").unwrap()];
+    assert!(
+        fresh.policy_text.ends_with("x.bought >= :d - (2 + 1) * 7)"),
+        "{}",
+        fresh.policy_text
+    );
+    // Un paramètre pris dans un calcul ne désigne pas la ligne que la règle a contrôlée.
+    let guarded = |cond: &str| {
+        codes(
+            &format!(
+                "{STOCK} action del(n int) as begin delete from stock where {cond}; end;
+                 policy del: exists (select 1 from stock x where x.owner = session.user_id and x.qty = :n);"
+            ),
+            HOME,
+            TOML,
+        )
+    };
+    assert!(guarded("qty = :n").is_empty());
+    assert_eq!(guarded("qty = :n + 1"), ["E0305"]);
 }

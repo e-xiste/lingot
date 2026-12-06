@@ -280,7 +280,18 @@ fn e0110_out_of_subset() {
             "on a.col",
         ),
         ("view v() as select t.id from t t limit 10 offset 5;", "page n"),
-        ("view v() as select t.a + 1 as x from t t limit 1;", "no arithmetic"),
+        (
+            "view v() as select t.a / 2 as x from t t limit 1;",
+            "division and modulo",
+        ),
+        (
+            "view v() as select t.a % 2 as x from t t limit 1;",
+            "division and modulo",
+        ),
+        (
+            "view v() as select t.id from t t where t.at > now() - interval '7 days' limit 1;",
+            "today() - 7",
+        ),
         (
             "view v() as select t.id from t t where t.name like 'a%' limit 1;",
             "lower",
@@ -316,6 +327,95 @@ fn e0110_out_of_subset() {
         assert_eq!(e.code, "E0110", "{src} -> {e:?}");
         assert!(e.fix.contains(hint), "{src} -> fix {:?} lacks {hint:?}", e.fix);
     }
+}
+
+// ---- Arithmétique ----
+
+/// Réécrit une expression avec toutes ses parenthèses.
+fn shape(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Param(p) => format!(":{p}"),
+        ExprKind::Column { name, .. } => name.clone(),
+        ExprKind::Call { name, .. } => format!("{name}()"),
+        ExprKind::Arith(op, a, b) => format!("({} {} {})", shape(a), op.symbol(), shape(b)),
+        ExprKind::Neg(a) => format!("neg({})", shape(a)),
+        ExprKind::Cmp(op, a, b) => format!("{} {} {}", shape(a), op.symbol(), shape(b)),
+        ExprKind::Between(x, lo, hi) => format!("{} between {} and {}", shape(x), shape(lo), shape(hi)),
+        other => format!("{other:?}"),
+    }
+}
+
+fn selected(expr: &str) -> String {
+    let d = ok(&format!("view v(n int) as select {expr} as x from t t limit 1;"));
+    let Decl::View(v) = &d[0] else { panic!() };
+    shape(&v.select.items[0].expr)
+}
+
+#[test]
+fn arithmetic_precedence_and_associativity() {
+    for (src, want) in [
+        ("t.a + t.b * 2", "(a + (b * 2))"),
+        ("t.a * t.b + 2", "((a * b) + 2)"),
+        ("t.a - t.b - t.c", "((a - b) - c)"),
+        ("t.a - t.b + t.c", "((a - b) + c)"),
+        ("t.a * t.b * t.c", "((a * b) * c)"),
+        ("(t.a + t.b) * 2", "((a + b) * 2)"),
+        ("t.a - (t.b - t.c)", "(a - (b - c))"),
+        ("today() - 7", "(today() - 7)"),
+        // Le moins : binaire après une valeur, signe d'un littéral sinon.
+        ("t.a - 5", "(a - 5)"),
+        ("t.a -5", "(a - 5)"),
+        ("t.a - -5", "(a - -5)"),
+        ("-5 * t.a", "(-5 * a)"),
+        ("-t.a * 2", "(neg(a) * 2)"),
+        ("-(t.a + 1)", "neg((a + 1))"),
+        ("- -t.a", "neg(neg(a))"),
+        // L'arithmétique lie plus fort que les comparaisons.
+        ("t.a + 1 > :n * 2", "(a + 1) > (:n * 2)"),
+        ("t.a between :n - 1 and :n + 1", "a between (:n - 1) and (:n + 1)"),
+    ] {
+        assert_eq!(selected(src), want, "{src}");
+    }
+    // Partout où une expression est admise.
+    ok("action a(n int) as begin
+          check :n * 2 + 1 < 100 else 'too_big';
+          insert into t (a, d) values (:n + 1, today() + 7);
+          update t set a = a + :n, b = b * 2 where id = :n and d >= today() - 7;
+          return :n - 1 as rest;
+        end;");
+    ok("view v() as select sum(l.qty * l.price) as total from l l where l.o = session.user_id limit 1;");
+    ok("predicate late(d date) as :d < today() - 30;");
+    ok("policy v: exists (select 1 from t x where x.o = session.user_id and x.d > today() - 1);");
+}
+
+#[test]
+fn arithmetic_limits() {
+    // Ni division ni modulo, où qu'ils soient.
+    for src in [
+        "view v() as select t.a / 2 as x from t t limit 1;",
+        "view v() as select t.a * 2 % 3 as x from t t limit 1;",
+        "view v() as select t.id from t t where t.a = 4 / 2 limit 1;",
+        "action a() as begin update t set a = a / 2 where id = 1; end;",
+    ] {
+        let e = err(src);
+        assert_eq!(e.code, "E0110", "{src} -> {e:?}");
+        assert!(e.fix.contains("`+`, `-` and `*`"), "{e:?}");
+    }
+    // Une chaîne démesurée est refusée avant d'épuiser la pile.
+    let e = err(&format!(
+        "view v() as select t.a{} as x from t t limit 1;",
+        " + 1".repeat(1200)
+    ));
+    assert_eq!(e.code, "E0106", "{e:?}");
+    let e = err(&format!(
+        "view v() as select {}t.a as x from t t limit 1;",
+        "- ".repeat(40)
+    ));
+    assert_eq!(e.code, "E0106", "{e:?}");
+    // Un défaut reste un littéral.
+    let e = err("table t (id id primary key, d date default today() + 7);");
+    assert_eq!(e.code, "E0101", "{e:?}");
 }
 
 // ---- Gabarits ----

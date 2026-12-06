@@ -633,3 +633,112 @@ async fn login_limit_counts_failures_only() {
     let other = login(port, "often%40example.org", "motdepasse").await;
     assert!(other.cookie("lingot_session").is_some());
 }
+
+/// Écrit une petite application dans un dossier temporaire et la sert.
+async fn start_source(name: &str, source: &str, templates: &[(&str, &str)]) -> u16 {
+    let dir = std::env::temp_dir().join(format!("lingot-web-src-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(
+        dir.join("lingot.toml"),
+        "name = \"calc\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/calc.redb\"\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("app.lingot"), source).unwrap();
+    for (file, html) in templates {
+        std::fs::write(dir.join("templates").join(file), html).unwrap();
+    }
+    let program = lingot_web::load_program(&dir).unwrap();
+    let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = App::new(store, program, None, false).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(lingot_web::serve_on(app, listener));
+    port
+}
+
+/// Un débordement arithmétique est une erreur 400 de code `overflow`, dans
+/// une vue comme dans une action, par l'API comme par une page : jamais 500.
+#[tokio::test(flavor = "multi_thread")]
+async fn arithmetic_overflow_is_a_400() {
+    let port = start_source(
+        "overflow",
+        "table counters (id id primary key, qty int not null, day date not null default today());
+         action open(qty int) as begin
+           let id = insert into counters (qty) values (:qty) returning id;
+           return :id as id;
+         end;
+         policy open: public;
+         action bump(id id, n int) as begin
+           update counters set qty = qty + :n where id = :id;
+           return :n * 2 as twice;
+         end;
+         policy bump: public;
+         view calc(id id, a int) returns one as
+           select c.qty * :a + 1 as r, c.day + :a as later from counters c where c.id = :id;
+         policy calc: public;
+         expose action open as post \"/api/counters\";
+         expose action bump as post \"/api/counters/{id}/bump\";
+         expose view calc as get \"/api/counters/{id}/calc\";
+         page \"/login\" () render \"login.html\";
+         page \"/calc/{id}\" (id id, a int) load c = calc(id => :id, a => :a) render \"calc.html\";",
+        &[("login.html", "<p>login</p>"), ("calc.html", "<p>r={{c.r}}</p>")],
+    )
+    .await;
+    let json = ("content-type", "application/json");
+    let made = send(port, "POST", "/api/counters", &[json], "{\"qty\": 5}").await;
+    assert_eq!((made.status, made.body.as_str()), (200, "{\"id\":1}"), "{}", made.head);
+    // Le calcul rend sa valeur.
+    let ok = send(port, "GET", "/api/counters/1/calc?a=3", &[], "").await;
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    assert!(ok.body.starts_with("{\"r\":16,\"later\":\""), "{}", ok.body);
+    let page = send(port, "GET", "/calc/1?a=3", &[], "").await;
+    assert_eq!(page.status, 200);
+    assert!(page.body.contains("<p>r=16</p>"), "{}", page.body);
+    // Vue : entier, puis date hors bornes.
+    for a in ["9223372036854775807", "-9223372036854775808", "4000000"] {
+        let r = send(port, "GET", &format!("/api/counters/1/calc?a={a}"), &[], "").await;
+        assert_eq!(
+            (r.status, r.body.as_str()),
+            (400, "{\"error\":{\"code\":\"overflow\"}}"),
+            "a={a}"
+        );
+        let page = send(port, "GET", &format!("/calc/1?a={a}"), &[], "").await;
+        assert_eq!(
+            (page.status, page.header("x-lingot-error")),
+            (400, Some("overflow")),
+            "a={a}"
+        );
+    }
+    // Action : rien n'est écrit, la valeur d'avant reste lisible.
+    let r = send(
+        port,
+        "POST",
+        "/api/counters/1/bump",
+        &[json],
+        "{\"n\": 9223372036854775807}",
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"overflow\"}}")
+    );
+    // Le `set` passe, le `return` déborde : la mise à jour est défaite.
+    let r = send(
+        port,
+        "POST",
+        "/api/counters/1/bump",
+        &[json],
+        "{\"n\": 9223372036854775000}",
+    )
+    .await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"overflow\"}}")
+    );
+    let r = send(port, "POST", "/api/counters/1/bump", &[json], "{\"n\": 2}").await;
+    assert_eq!((r.status, r.body.as_str()), (200, "{\"twice\":4}"));
+    let ok = send(port, "GET", "/api/counters/1/calc?a=1", &[], "").await;
+    assert!(ok.body.starts_with("{\"r\":8,"), "{}", ok.body);
+}

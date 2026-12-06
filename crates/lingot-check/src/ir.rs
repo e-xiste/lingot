@@ -3,7 +3,7 @@
 //! index, ordre des jointures, contextes d'échappement).
 
 pub use lingot_store::{ColType, Schema, Value};
-pub use lingot_syntax::ast::CmpOp;
+pub use lingot_syntax::ast::{ArithOp, CmpOp};
 pub use lingot_syntax::template::EscCtx;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,6 +61,9 @@ pub enum CExpr {
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
     Coalesce(Box<CExpr>, Box<CExpr>),
+    /// `int op int`, `date ± int`, `int + date`, `date - date`. Un opérande
+    /// nul donne nul ; un débordement arrête l'exécution (`overflow`).
+    Arith(ArithOp, Box<CExpr>, Box<CExpr>),
     Not(Box<CExpr>),
     And(Vec<CExpr>),
     Or(Vec<CExpr>),

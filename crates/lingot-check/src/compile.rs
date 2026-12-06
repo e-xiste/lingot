@@ -4,7 +4,7 @@
 use crate::ir::*;
 use lingot_store::schema::{DefaultKind, IndexDef};
 use lingot_store::{KeyCol, value};
-use lingot_syntax::ast::{self, Expr, ExprKind, Ident, InsertSource, Select, Stmt};
+use lingot_syntax::ast::{self, ArithOp, Expr, ExprKind, Ident, InsertSource, Select, Stmt};
 use lingot_syntax::{Diagnostic, Span};
 use std::collections::{BTreeSet, HashMap};
 
@@ -43,6 +43,8 @@ pub struct Unit {
     /// Variables `let` dont l'instruction est en erreur : leurs usages ne
     /// sont pas signalés une seconde fois.
     pub failed_lets: Vec<String>,
+    /// L'unité calcule : elle peut échouer avec le code `overflow`.
+    pub arith: bool,
 }
 
 impl Unit {
@@ -131,6 +133,9 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 }
 
 /// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
+/// Les opérandes d'une arithmétique ne comptent pas : `:id + 1` ne désigne pas
+/// la ligne que la règle a contrôlée (E0305), et `session.user_id`, de type
+/// `id`, n'y figure jamais (E0304).
 pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     if pred(e) {
         return true;
@@ -170,7 +175,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
             slots_of(a, out)
         }
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             slots_of(a, out);
             slots_of(b, out);
         }
@@ -213,7 +218,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
             expr_tables(a, out)
         }
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             expr_tables(a, out);
             expr_tables(b, out);
         }
@@ -510,6 +515,26 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
+            ExprKind::Arith(op, l, r) => self.arith(unit, scopes, penv, e.span, *op, l, r, aggs),
+            ExprKind::Neg(inner) => {
+                let t = self.expr(unit, scopes, penv, inner, None, aggs)?;
+                if t.ty != Some(ColType::Int) || matches!(t.e, CExpr::Const(Value::Null)) {
+                    let g = t.ty.map(|x| self.tname(x)).unwrap_or_else(|| "null".into());
+                    self.err(
+                        "E0205",
+                        inner.span,
+                        format!("cannot negate `{g}`: unary `-` applies to an `int`"),
+                        "negate an `int` value; to go back in time subtract days from a date: `today() - 7`",
+                    );
+                    return None;
+                }
+                unit.arith = true;
+                Some(Typed {
+                    e: CExpr::Arith(ArithOp::Sub, Box::new(CExpr::Const(Value::Int(0))), Box::new(t.e)),
+                    ty: Some(ColType::Int),
+                    nullable: t.nullable,
+                })
+            }
             ExprKind::Between(x, lo, hi) => {
                 let (a, l) = self.pair(unit, scopes, penv, x, lo, aggs)?;
                 let (a2, h) = self.pair(unit, scopes, penv, x, hi, aggs)?;
@@ -597,6 +622,83 @@ impl<'a> Compiler<'a> {
                 None
             }
         }
+    }
+
+    /// Compile une opération arithmétique. Types admis : `int op int`,
+    /// `date + int`, `date - int`, `int + date` (des jours) et `date - date`
+    /// (un nombre de jours). Tout autre mélange est une E0205.
+    #[allow(clippy::too_many_arguments)]
+    fn arith(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        span: Span,
+        op: ArithOp,
+        l: &Expr,
+        r: &Expr,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        // Un littéral texte à côté d'une date se lit comme une date :
+        // `:d - '2026-01-01'`. Un nombre reste un `int`.
+        let date_hint = |t: &Typed| t.ty.filter(|x| *x == ColType::Date);
+        let (a, b) = if lit_kind(l) && !lit_kind(r) {
+            let b = self.expr(unit, scopes, penv, r, None, aggs);
+            let a = self.expr(unit, scopes, penv, l, b.as_ref().and_then(date_hint), aggs);
+            (a, b)
+        } else {
+            let a = self.expr(unit, scopes, penv, l, None, aggs);
+            let b = self.expr(unit, scopes, penv, r, a.as_ref().and_then(date_hint), aggs);
+            (a, b)
+        };
+        let (a, b) = (a?, b?);
+        for (t, x) in [(&a, l), (&b, r)] {
+            if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
+                self.err(
+                    "E0205",
+                    x.span,
+                    format!("`{}` with a literal `null` is always null", op.symbol()),
+                    "remove the operation, or use `coalesce(value, 0)` when a value may be null",
+                );
+                return None;
+            }
+        }
+        let ty = match (op, a.ty?, b.ty?) {
+            (_, ColType::Int, ColType::Int) => ColType::Int,
+            (ArithOp::Add | ArithOp::Sub, ColType::Date, ColType::Int) => ColType::Date,
+            (ArithOp::Add, ColType::Int, ColType::Date) => ColType::Date,
+            (ArithOp::Sub, ColType::Date, ColType::Date) => ColType::Int,
+            (_, ta, tb) => {
+                let (na, nb) = (self.tname(ta), self.tname(tb));
+                let fix = match (ta, tb) {
+                    (ColType::Timestamp, _) | (_, ColType::Timestamp) => {
+                        "a `timestamp` has no arithmetic: compare it with `now()` or a parameter, or keep a `date` column and write `today() - 7`"
+                    }
+                    (ColType::Date, _) | (_, ColType::Date) => {
+                        "with a date: `date + int` and `date - int` move it by days, `date - date` gives a number of days"
+                    }
+                    (ColType::Id, _) | (_, ColType::Id) => {
+                        "an `id` names a row and is not a number: compute with `int` columns and parameters"
+                    }
+                    _ => {
+                        "`+`, `-` and `*` apply to `int` values; `date + int`, `date - int` and `date - date` count days"
+                    }
+                };
+                self.err(
+                    "E0205",
+                    span,
+                    format!("cannot apply `{}` to `{na}` and `{nb}`", op.symbol()),
+                    fix,
+                );
+                return None;
+            }
+        };
+        unit.arith = true;
+        Some(Typed {
+            e: CExpr::Arith(op, Box::new(a.e), Box::new(b.e)),
+            ty: Some(ty),
+            nullable: a.nullable || b.nullable,
+        })
     }
 
     /// Compile les deux côtés d'une comparaison et vérifie leurs types.
@@ -2302,7 +2404,7 @@ fn varies(e: &CExpr) -> bool {
     match e {
         CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } => true,
         CExpr::Lower(a) | CExpr::Length(a) => varies(a),
-        CExpr::Coalesce(a, b) => varies(a) || varies(b),
+        CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
         _ => false,
     }
 }
@@ -2322,6 +2424,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::InList(a, v) => CExpr::InList(Box::new(regroup(a, group_by)?), v.clone()),
         CExpr::Coalesce(a, b) => CExpr::Coalesce(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Cmp(op, a, b) => CExpr::Cmp(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::Arith(op, a, b) => CExpr::Arith(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Exists { .. } | CExpr::Array(_) | CExpr::Scalar(_) => {
@@ -2362,7 +2465,7 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
             visit_expr(a, f)
         }
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             visit_expr(a, f);
             visit_expr(b, f);
         }

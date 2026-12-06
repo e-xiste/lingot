@@ -33,7 +33,8 @@ pub enum Tok {
     Arrow,
     Star,
     Minus,
-    /// Opérateur hors du langage (`+`, `/`, `||`, `!=`, `==`...).
+    /// Autre opérateur : `+`, et ceux qui sont hors du langage (`/`, `||`,
+    /// `!=`, `==`...).
     Other(String),
     Eof,
 }

@@ -21,7 +21,7 @@ proxies = 1                 # facultatif : mandataires devant Lingot
 login_page = "/login"      # une page déclarée ; un anonyme y est renvoyé
 password_min_length = 8
 [data]
-path = "data/notes.redb"   # relatif au répertoire courant
+path = "data/notes.redb"
 ```
 
 ## Lexique et types
@@ -77,7 +77,8 @@ view note_detail(note_id id) returns one as
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
 - `order by` : colonnes, `asc` / `desc` (y compris sur la dernière), `nulls first` / `nulls last`.
-- Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`. Pas d'arithmétique.
+- Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`.
+- Calcul : `+ - *` entre `int` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `date ± int` (jours), `date - date`. Ni `/` ni `%`. Un `null` donne `null` ; un débordement, l'erreur `overflow`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Un seul agrégat (`count`, `sum`, `min`, `max`, ou `coalesce` d'un agrégat), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
@@ -94,7 +95,7 @@ begin
 end;
 ```
 
-Une action est une transaction : tout ou rien. Instructions : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. Une action ne lit pas de valeur autrement que par `check exists`, `insert ... select` ou `let`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`.
+Une action est une transaction : tout ou rien. Instructions : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. Une action ne lit pas de valeur autrement que par `check exists`, `insert ... select` ou `let`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`.
 
 Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`, `rate_limited`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois.
 
@@ -144,7 +145,7 @@ HTML avec quatre constructions : `{{chemin}}` (toujours échappé), `{{#if cond}
 </form>
 ```
 
-Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défaut a un champ. Lingot ajoute la méthode, la cible et le jeton CSRF. Case à cocher absente : `false`. Succès : redirection vers `lingot-then` (défaut : la page courante). Échec : retour à la page, `request.error` porte le code.
+Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défaut a un champ. Lingot ajoute la méthode, la cible et le jeton CSRF. Succès : redirection vers `lingot-then` (défaut : la page courante). Échec : retour à la page, `request.error` porte le code.
 
 ## Outils
 
@@ -164,20 +165,20 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 - Les alias de table sont locaux à chaque requête et sous-requête.
 - L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
-- `now()` et les `timestamp` sont en UTC ; `today()` suit `timezone` de `lingot.toml` (nom IANA).
-- Écriture refusée par une règle : 403, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Par l'API : `{"error": {"code": "forbidden"}}`. Par un formulaire : une page 403 nue, sans retour à la page ni `request.error` ; ne propose le formulaire qu'à qui a le droit. Lecture d'une ligne absente ou d'autrui par `returns one` : 404.
+- `now()` et les `timestamp` sont en UTC ; `today()` suit `timezone` (nom IANA).
+- Écriture refusée par une règle : 403, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Par l'API : `{"error": {"code": "forbidden"}}`. Par un formulaire : une page 403 nue, sans retour à la page ni `request.error` ; ne propose le formulaire qu'à qui a le droit.
 - Agrégat sans `group by` : une seule ligne, toujours présente ; admis avec `returns one` (`select coalesce(sum(m.qty), 0) as stock from moves m where m.item_id = :item_id`).
-- Total par ligne (stock, nombre d'éléments) : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock` dans la projection. `filter` et d'autres conditions y sont admis : `(select count(*) filter (where l.returned_on is null) from loans l where l.item_id = i.id) as open_loans`. Voir `lingot://recettes/agregats`.
+- Total par ligne : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock`. `filter` et d'autres conditions y sont admis : `(select count(*) filter (where l.returned_on is null) from loans l where l.item_id = i.id) as open_loans`. Voir `lingot://recettes/agregats`.
 - `x is null` et `x is not null` sont des filtres appliqués après la lecture de l'index.
 - `request.error` ne porte que le code (`invalid_param`), pas le nom du champ fautif.
 - Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
-- `check` et `values` acceptent les mêmes expressions qu'un `where` : `and`, `or`, `not`, comparaisons, `exists`, fonctions.
+- `check` et `values` acceptent les mêmes expressions qu'un `where`.
 - Case à cocher : `<input type="checkbox" name="x">` envoie `on`, lu comme `true` ; absente, `false`.
 - JSON d'une vue à `limit` : `{"rows": [...], "next_cursor": null}`.
 - Un paramètre de vue, d'action, de page ou de chemin peut être une énumération ; une valeur hors liste rend 400. Un paramètre peut porter le nom de son type (`category category`).
 - Dans un `load`, les arguments optionnels s'omettent, `cursor` compris.
 - Un `update` ou un `delete` qui ne touche aucune ligne réussit en silence. Pour signaler l'absence : `check exists (select 1 from t x where x.id = :id and x.owner = session.user_id) else 'not_found';` avant l'écriture.
-- `exists` teste la présence d'une ligne, jamais un nombre : pas de `count` dans un `check`, pas d'arithmétique. Une limite de capacité s'exprime par une contrainte `unique`.
+- `exists` teste la présence d'une ligne, jamais un nombre : pas de `count` dans un `check`. Une limite de capacité s'exprime par une contrainte `unique`.
 - `on delete restrict` : supprimer une ligne encore référencée échoue avec le code `foreign_key_violation`.
 - Formulaire : un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible. Pour ouvrir la ligne créée, redirige vers une page fixe qui affiche `<a href="/items/{{request.result.id}}">`.
