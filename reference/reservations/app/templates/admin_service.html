@@ -1,0 +1,8 @@
+<h1>Modifier la prestation</h1>
+<form lingot-action="update_service" lingot-then="/admin/services">
+  <input type="hidden" name="id" value="{{service.id}}">
+  <label>Nom <input name="name" data-testid="edit-service-name" value="{{service.name}}"></label>
+  <label>Durée (minutes) <input name="duration_min" data-testid="edit-service-duration" value="{{service.duration_min}}"></label>
+  <label>Prix (centimes) <input name="price_cents" data-testid="edit-service-price-cents" value="{{service.price_cents}}"></label>
+  <button data-testid="edit-service-submit">Enregistrer</button>
+</form>

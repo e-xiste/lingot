@@ -1,0 +1,8 @@
+<h1>Mot de passe oublié</h1>
+{{#if params.sent}}
+<p data-testid="forgot-done">Si cette adresse est connue, un lien vient de lui être envoyé.</p>
+{{/if}}
+<form lingot-action="forgot_password" lingot-then="/forgot?sent=true">
+  <label>Adresse e-mail <input type="email" name="email" data-testid="forgot-email"></label>
+  <button data-testid="forgot-submit">Recevoir le lien</button>
+</form>

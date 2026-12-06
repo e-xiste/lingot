@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atelier : réservations</title>
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/">Atelier</a>
+    {{#each me.rows as m}}
+    <nav>
+      {{#if m.role == 'client'}}
+      <a href="/bookings">Mes réservations</a>
+      {{else}}
+      <a href="/staff/bookings">Réservations</a>
+      <a href="/staff/planning">Planning</a>
+      {{/if}}
+      {{#if m.role == 'admin'}}
+      <a href="/admin/services">Prestations</a>
+      <a href="/admin/codes">Codes</a>
+      <a href="/admin/stats">Chiffres</a>
+      {{/if}}
+      <a href="/settings">Réglages</a>
+    </nav>
+    <span data-testid="current-user" data-role="{{m.role}}">{{m.name}}</span>
+    <form lingot-action="auth_logout" lingot-then="/login"><button data-testid="logout">Déconnexion</button></form>
+    {{else}}
+    <nav>
+      <a data-testid="login-link" href="/login">Connexion</a>
+      <a data-testid="signup-link" href="/signup">Inscription</a>
+    </nav>
+    {{/each}}
+  </header>
+  {{#if request.error}}<p class="error" data-testid="form-error">{{request.error}}</p>{{/if}}
+  <main>{{> content}}</main>
+</body>
+</html>

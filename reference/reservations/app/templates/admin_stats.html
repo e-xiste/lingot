@@ -1,0 +1,16 @@
+<h1>Chiffre d'affaires</h1>
+<form method="get" action="/admin/stats">
+  <label>Du <input type="date" name="from_" value="{{stats.from_day}}"></label>
+  <label>Au <input type="date" name="to" value="{{stats.to_day}}"></label>
+  <button>Calculer</button>
+</form>
+{{#if stats.ok}}
+<dl>
+  <dt>Réservations confirmées</dt><dd data-testid="stats-bookings">{{stats.bookings}}</dd>
+  <dt>Chiffre d'affaires</dt><dd data-testid="stats-revenue" data-cents="{{stats.revenue}}">{{stats.revenue_eur}}</dd>
+  <dt>Remises</dt><dd data-testid="stats-discounts" data-cents="{{stats.discounts}}">{{stats.discounts_eur}}</dd>
+  <dt>Panier moyen</dt><dd data-testid="stats-average" data-cents="{{stats.average}}">{{stats.average_eur}}</dd>
+</dl>
+{{else}}
+<p class="error" data-testid="form-error">Période invalide : du plus ancien au plus récent, 365 jours au plus.</p>
+{{/if}}

@@ -1,0 +1,53 @@
+<h1>Réservation n° {{b.id}}</h1>
+{{#if b.status == 'cancelled'}}
+<p data-testid="booking-status" data-status="{{b.status}}" data-cancel-reason="{{b.cancel_reason}}">Annulée ({{b.cancel_reason}})</p>
+{{else}}
+<p data-testid="booking-status" data-status="{{b.status}}">{{b.status}}</p>
+{{/if}}
+<dl>
+  <dt>Prestation</dt><dd data-testid="booking-service">{{b.service_name}}</dd>
+  <dt>Avec</dt><dd data-testid="booking-staff">{{b.staff_name}}</dd>
+  <dt>Client</dt><dd data-testid="booking-client">{{b.client_name}}</dd>
+  <dt>Début</dt><dd data-testid="booking-start" data-start="{{b.start}}">{{b.start}}</dd>
+  <dt>Fin</dt><dd data-testid="booking-end" data-end="{{b.end}}">{{b.end}}</dd>
+  <dt>Prix</dt><dd data-testid="booking-price" data-cents="{{b.price_cents}}">{{b.price_eur}}</dd>
+  <dt>Remise</dt><dd data-testid="booking-discount" data-cents="{{b.discount_cents}}">{{b.discount_eur}}</dd>
+  <dt>Total</dt><dd data-testid="booking-total" data-cents="{{b.total_cents}}">{{b.total_eur}}</dd>
+  <dt>Code</dt><dd data-testid="booking-code">{{b.code}}</dd>
+</dl>
+{{#if b.can_confirm}}
+<form lingot-action="confirm_booking">
+  <input type="hidden" name="id" value="{{b.id}}">
+  <button data-testid="booking-confirm">Confirmer</button>
+</form>
+{{/if}}
+{{#if b.can_cancel}}
+<form lingot-action="cancel_booking">
+  <input type="hidden" name="id" value="{{b.id}}">
+  <button data-testid="booking-cancel">Annuler</button>
+</form>
+{{/if}}
+<h2>Pièces jointes</h2>
+<ul>
+  {{#each atts.rows as a}}
+  <li data-testid="attachment-row" data-attachment-id="{{a.id}}">
+    <a data-testid="attachment-name" href="/attachments/{{a.id}}">{{a.name}}</a>
+    <span data-testid="attachment-size" data-bytes="{{a.bytes}}">{{a.bytes}} octets</span>
+    {{#if b.can_attach}}
+    <form lingot-action="detach">
+      <input type="hidden" name="id" value="{{a.id}}">
+      <button data-testid="attachment-delete">Supprimer</button>
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li>Aucune pièce jointe.</li>
+  {{/each}}
+</ul>
+{{#if b.can_attach and b.attachment_count != 3}}
+<form lingot-action="attach">
+  <input type="hidden" name="booking_id" value="{{b.id}}">
+  <input type="file" name="doc" data-testid="attachment-file">
+  <button data-testid="attachment-submit">Joindre</button>
+</form>
+{{/if}}

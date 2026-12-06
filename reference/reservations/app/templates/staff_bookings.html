@@ -1,0 +1,19 @@
+<h1>Toutes les réservations</h1>
+<form method="get" action="/staff/bookings">
+  <input type="hidden" name="status" value="{{params.status}}">
+  <label>Recherche <input name="q" data-testid="search-q" value="{{params.q}}"></label>
+  <button data-testid="search-submit">Chercher</button>
+</form>
+<nav class="filters">
+  <a href="/staff/bookings?q={{params.q}}">Toutes</a>
+  <a href="/staff/bookings?status=pending&amp;q={{params.q}}">En attente</a>
+  <a href="/staff/bookings?status=confirmed&amp;q={{params.q}}">Confirmées</a>
+  <a href="/staff/bookings?status=cancelled&amp;q={{params.q}}">Annulées</a>
+</nav>
+{{#each checked.rows as c}}
+{{#if c.ok}}{{else}}<p class="error" data-testid="form-error">Le terme de recherche dépasse 100 caractères.</p>{{/if}}
+{{/each}}
+{{> rows}}
+{{#if bookings.next_cursor}}
+<a data-testid="next-page" href="/staff/bookings?status={{params.status}}&amp;q={{params.q}}&amp;cursor={{bookings.next_cursor}}">Page suivante</a>
+{{/if}}

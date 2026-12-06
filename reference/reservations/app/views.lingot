@@ -1,0 +1,297 @@
+-- Utilisateur courant : aucune ligne pour un anonyme. Chargée par chaque page (bandeau).
+view me() as
+  select p.user_id, p.name, p.role
+  from profiles p where p.user_id = session.user_id limit 1;
+policy me: public;
+
+-- Catalogue ------------------------------------------------------------------
+
+view catalogue() as
+  select s.id, s.name, s.duration_min, s.price_cents,
+         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+  from services s
+  where s.active = true
+  order by s.name, s.id limit 1000 scan (services);
+policy catalogue: public;
+
+view api_services() as
+  select s.id, s.name, s.duration_min, s.price_cents
+  from services s
+  where s.active = true
+  order by s.name, s.id page 50 max 100 scan (services);
+policy api_services: authenticated;
+
+view service_active(id id) returns one as
+  select s.id, s.name, s.duration_min, s.price_cents
+  from services s where s.id = :id and s.active = true;
+policy service_active: is_client();
+
+view book_service(id id, start timestamp) returns one as
+  select s.id, s.name, s.duration_min, s.price_cents, :start as start,
+         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+  from services s where s.id = :id and s.active = true;
+policy book_service: is_client();
+
+view staff_detail(staff_id id) returns one as
+  select p.user_id, p.name from profiles p where p.user_id = :staff_id and p.role = 'staff';
+policy staff_detail: is_client();
+
+view staff_list() as
+  select p.user_id, p.name from profiles p
+  where p.role = 'staff'
+  order by p.user_id limit 1000 scan (profiles);
+policy staff_list: authenticated;
+
+-- Créneaux libres ------------------------------------------------------------
+
+-- Page : le membre du personnel par défaut est celui de plus petit identifiant
+-- (première ligne du parcours trié). Aucune ligne si `staff_id` ne désigne pas un staff.
+view slots_page(service_id id, staff_id id = null, day date = null) as
+  select p.user_id as staff_id, p.name as staff_name,
+         coalesce(:day, today()) as day,
+         (coalesce(:day, today()) between today() and today() + 60) as day_ok,
+         array(select coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes' as start
+           from generate_series(0, 35) g
+           where coalesce(:day, today()) between today() and today() + 60
+             and coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes' > now()
+             and exists (select 1 from services s
+               where s.id = :service_id and s.active = true
+                 and coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes'
+                       + s.duration_min * interval '1 minute' <= coalesce(:day, today()) + interval '18 hours'
+                 and not exists (select 1 from bookings b
+                   where b.staff_id = p.user_id
+                     and b.start < coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes'
+                                   + s.duration_min * interval '1 minute'
+                     and b.start > coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes'
+                                   - interval '4 hours'
+                     and b.status in ('pending', 'confirmed')
+                     and b.start + b.duration_min * interval '1 minute'
+                           > coalesce(:day, today()) + interval '9 hours' + g.value * interval '15 minutes'))
+           order by g.value limit 36) as slots
+  from profiles p
+  where p.role = 'staff' and (:staff_id is null or p.user_id = :staff_id)
+  order by p.user_id limit 1 scan (profiles);
+policy slots_page: is_client();
+
+-- API : les deux paramètres sont obligatoires.
+view api_slots(id id, staff_id id, date date) returns one as
+  check :date between today() and today() + 60 else 'invalid'
+  check is_staff_member(:staff_id) else 'invalid'
+  select array(select :date + interval '9 hours' + g.value * interval '15 minutes' as start
+           from generate_series(0, 35) g
+           where :date + interval '9 hours' + g.value * interval '15 minutes' > now()
+             and :date + interval '9 hours' + g.value * interval '15 minutes'
+                   + s.duration_min * interval '1 minute' <= :date + interval '18 hours'
+             and not exists (select 1 from bookings b
+               where b.staff_id = :staff_id
+                 and b.start < :date + interval '9 hours' + g.value * interval '15 minutes'
+                               + s.duration_min * interval '1 minute'
+                 and b.start > :date + interval '9 hours' + g.value * interval '15 minutes'
+                               - interval '4 hours'
+                 and b.status in ('pending', 'confirmed')
+                 and b.start + b.duration_min * interval '1 minute'
+                       > :date + interval '9 hours' + g.value * interval '15 minutes')
+           order by g.value limit 36) as slots
+  from services s where s.id = :id and s.active = true;
+policy api_slots: authenticated;
+
+-- Réservations ---------------------------------------------------------------
+
+-- Forme JSON de l'annexe B.
+view booking(id id) returns one as
+  select b.id, b.status, b.cancel_reason,
+         s.id as service.id, s.name as service.name,
+         st.user_id as staff.id, st.name as staff.name,
+         cl.user_id as client.id, cl.name as client.name,
+         b.start, b.start + b.duration_min * interval '1 minute' as end,
+         b.duration_min, b.price_cents, c.code, b.discount_percent, b.discount_cents, b.total_cents,
+         (select count(*) from attachments a where a.booking_id = b.id) as attachment_count
+  from bookings b
+  join services s on s.id = b.service_id
+  join profiles st on st.user_id = b.staff_id
+  join profiles cl on cl.user_id = b.client_id
+  left join codes c on c.id = b.code_id
+  where b.id = :id;
+policy booking: can_see_booking(:id);
+
+view api_bookings(status booking_status = null, q text = null) as
+  check :q is null or length(:q) <= 100 else 'invalid'
+  select b.id, b.status, b.cancel_reason,
+         s.id as service.id, s.name as service.name,
+         st.user_id as staff.id, st.name as staff.name,
+         cl.user_id as client.id, cl.name as client.name,
+         b.start, b.start + b.duration_min * interval '1 minute' as end,
+         b.duration_min, b.price_cents, c.code, b.discount_percent, b.discount_cents, b.total_cents,
+         (select count(*) from attachments a where a.booking_id = b.id) as attachment_count
+  from bookings b
+  join services s on s.id = b.service_id
+  join profiles st on st.user_id = b.staff_id
+  join profiles cl on cl.user_id = b.client_id
+  left join codes c on c.id = b.code_id
+  where (b.client_id = session.user_id or is_staff())
+    and (:status is null or b.status = :status)
+    and (:q is null or contains(lower(cl.name), lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start, b.id page 50 max 100 scan (bookings);
+policy api_bookings: authenticated;
+
+-- Page d'une réservation : la forme de l'API, plus les montants affichés et les droits.
+view booking_page(id id) returns one as
+  select b.id, b.status, b.cancel_reason,
+         s.name as service_name, st.name as staff_name, cl.name as client_name,
+         b.start, b.start + b.duration_min * interval '1 minute' as end,
+         b.price_cents, b.discount_cents, b.total_cents, c.code,
+         (b.price_cents / 100) || ',' || lpad(b.price_cents % 100, 2, '0') || ' €' as price_eur,
+         (b.discount_cents / 100) || ',' || lpad(b.discount_cents % 100, 2, '0') || ' €' as discount_eur,
+         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur,
+         b.status = 'pending' as can_confirm,
+         b.status in ('pending', 'confirmed')
+           and ((b.client_id = session.user_id and now() <= b.start - interval '24 hours')
+                or (is_staff() and now() < b.start)) as can_cancel,
+         b.client_id = session.user_id and b.status in ('pending', 'confirmed') as can_attach,
+         (select count(*) from attachments a where a.booking_id = b.id) as attachment_count
+  from bookings b
+  join services s on s.id = b.service_id
+  join profiles st on st.user_id = b.staff_id
+  join profiles cl on cl.user_id = b.client_id
+  left join codes c on c.id = b.code_id
+  where b.id = :id;
+policy booking_page: can_see_booking(:id);
+
+view my_bookings(status booking_status = null) as
+  select b.id, b.status, b.start,
+         s.name as service_name, st.name as staff_name, cl.name as client_name, b.total_cents,
+         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur
+  from bookings b
+  join services s on s.id = b.service_id
+  join profiles st on st.user_id = b.staff_id
+  join profiles cl on cl.user_id = b.client_id
+  where b.client_id = session.user_id
+    and (:status is null or b.status = :status)
+  order by b.start, b.id page 50;
+policy my_bookings: is_client();
+
+view staff_bookings(status booking_status = null, q text = null) as
+  select b.id, b.status, b.start,
+         s.name as service_name, st.name as staff_name, cl.name as client_name, b.total_cents,
+         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur
+  from bookings b
+  join services s on s.id = b.service_id
+  join profiles st on st.user_id = b.staff_id
+  join profiles cl on cl.user_id = b.client_id
+  where (:status is null or b.status = :status)
+    and (:q is null or (length(:q) <= 100
+         and (contains(lower(cl.name), lower(:q)) or contains(lower(s.name), lower(:q)))))
+  order by b.start, b.id page 50 scan (bookings);
+policy staff_bookings: is_staff();
+
+-- Terme de recherche trop long : la page l'affiche au lieu d'une erreur nue.
+view search_check(q text = null) as
+  select (:q is null or length(:q) <= 100) as ok
+  from generate_series(1, 1) g order by g.value limit 1;
+policy search_check: is_staff();
+
+-- Pièces jointes -------------------------------------------------------------
+
+view booking_attachments(booking_id id) as
+  select a.id, file_name(a.doc) as name, file_size(a.doc) as bytes
+  from attachments a where a.booking_id = :booking_id
+  order by a.id limit 10;
+policy booking_attachments: can_see_booking(:booking_id);
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+policy attachment_file:
+  exists (select 1 from attachments a join bookings b on b.id = a.booking_id
+          where a.id = :id and b.client_id = session.user_id)
+  or is_staff();
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+
+-- Planning -------------------------------------------------------------------
+
+view planning(staff_id id = null, day date = null) as
+  select p.user_id as staff_id, p.name as staff_name, coalesce(:day, today()) as day,
+         array(select b.id, b.start, b.start + b.duration_min * interval '1 minute' as end, b.status
+           from bookings b
+           where b.staff_id = p.user_id
+             and b.start >= coalesce(:day, today()) + interval '0 seconds'
+             and b.start < coalesce(:day, today()) + interval '1 day'
+             and b.status in ('pending', 'confirmed')
+           order by b.start, b.id limit 100) as bookings
+  from profiles p
+  where p.role = 'staff'
+    and (:staff_id is null or p.user_id = :staff_id)
+    and (:staff_id is not null or p.user_id = session.user_id or is_admin())
+  order by p.user_id limit 1 scan (profiles);
+policy planning: is_staff();
+
+-- Taux d'occupation : un total par ligne ne se recalcule pas ((select ...) * 100 refusé),
+-- d'où cette vue groupée à part, qui redit le choix du membre du personnel.
+view occupancy(staff_id id = null, day date = null) as
+  select p.user_id as staff_id,
+         coalesce(sum(b.duration_min) filter (where b.status in ('pending', 'confirmed')), 0) as minutes,
+         (100 * coalesce(sum(b.duration_min) filter (where b.status in ('pending', 'confirmed')), 0) + 270) / 540 as percent
+  from profiles p
+  left join bookings b on b.staff_id = p.user_id
+    and b.start >= coalesce(:day, today()) + interval '0 seconds'
+    and b.start < coalesce(:day, today()) + interval '1 day'
+  where p.role = 'staff'
+    and (:staff_id is null or p.user_id = :staff_id)
+    and (:staff_id is not null or p.user_id = session.user_id or is_admin())
+  group by p.user_id
+  order by p.user_id limit 1 scan (profiles);
+policy occupancy: is_staff();
+
+-- Administration -------------------------------------------------------------
+
+view admin_services() as
+  select s.id, s.name, s.duration_min, s.price_cents, s.active,
+         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+  from services s
+  order by s.name, s.id limit 1000 scan (services);
+policy admin_services: is_admin();
+
+view admin_service(id id) returns one as
+  select s.id, s.name, s.duration_min, s.price_cents from services s where s.id = :id;
+policy admin_service: is_admin();
+
+view admin_codes() as
+  select c.id, c.code, c.percent, c.valid_until, c.max_uses, c.active,
+         (select count(*) from bookings b where b.code_id = c.id) as uses
+  from codes c
+  order by c.code, c.id limit 1000 scan (codes);
+policy admin_codes: is_admin();
+
+view admin_stats(from_ date = null, to date = null) returns one as
+  select coalesce(:from_, today()) as from_day, coalesce(:to, today()) as to_day,
+         (coalesce(:from_, today()) <= coalesce(:to, today())
+           and coalesce(:to, today()) - coalesce(:from_, today()) <= 365) as ok,
+         count(*) as bookings,
+         coalesce(sum(b.total_cents), 0) as revenue,
+         coalesce(sum(b.discount_cents), 0) as discounts,
+         case when count(*) = 0 then 0
+              else (2 * sum(b.total_cents) + count(*)) / (2 * count(*)) end as average,
+         (coalesce(sum(b.total_cents), 0) / 100) || ',' || lpad(coalesce(sum(b.total_cents), 0) % 100, 2, '0') || ' €' as revenue_eur,
+         (coalesce(sum(b.discount_cents), 0) / 100) || ',' || lpad(coalesce(sum(b.discount_cents), 0) % 100, 2, '0') || ' €' as discounts_eur,
+         case when count(*) = 0 then '0,00 €'
+              else ((2 * sum(b.total_cents) + count(*)) / (2 * count(*)) / 100) || ','
+                   || lpad((2 * sum(b.total_cents) + count(*)) / (2 * count(*)) % 100, 2, '0') || ' €' end as average_eur
+  from bookings b
+  where b.status = 'confirmed'
+    and b.start >= coalesce(:from_, today()) + interval '0 seconds'
+    and b.start < coalesce(:to, today()) + interval '1 day'
+    and coalesce(:to, today()) - coalesce(:from_, today()) <= 365
+  scan (bookings);
+policy admin_stats: is_admin();
+
+-- Mot de passe oublié : une ligne si le lien est valable.
+view reset_link(token text) as
+  select r.id from password_resets r
+  where r.token = :token and r.expires_at > now() limit 1;
+policy reset_link: public;
+
+-- Points d'accès de test (opérateur) ----------------------------------------
+
+view outbox_all() as
+  select o.id, o.kind, o.recipient as to, o.booking_id, o.subject, o.body, o.sent_at
+  from outbox o order by o.id limit 1000;
+policy outbox_all: operator;

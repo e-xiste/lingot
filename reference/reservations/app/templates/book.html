@@ -1,0 +1,14 @@
+<h1>Réserver</h1>
+<dl>
+  <dt>Prestation</dt><dd data-testid="book-service">{{service.name}}</dd>
+  <dt>Avec</dt><dd data-testid="book-staff">{{staff.name}}</dd>
+  <dt>Début</dt><dd data-testid="book-start" data-start="{{service.start}}">{{service.start}}</dd>
+  <dt>Prix</dt><dd data-testid="book-price" data-cents="{{service.price_cents}}">{{service.price_eur}}</dd>
+</dl>
+<form lingot-action="create_booking">
+  <input type="hidden" name="service_id" value="{{service.id}}">
+  <input type="hidden" name="staff_id" value="{{staff.user_id}}">
+  <input type="hidden" name="start" value="{{service.start}}">
+  <label>Code de remise <input name="code" data-testid="book-code"></label>
+  <button data-testid="book-submit">Réserver</button>
+</form>

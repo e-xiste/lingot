@@ -1,0 +1,26 @@
+<h1>Prestations</h1>
+<table>
+  <tbody>
+    {{#each services.rows as s}}
+    <tr data-testid="service-row" data-service-id="{{s.id}}" data-active="{{s.active}}">
+      <td data-testid="service-name">{{s.name}}</td>
+      <td data-testid="service-duration" data-minutes="{{s.duration_min}}">{{s.duration_min}} min</td>
+      <td data-testid="service-price" data-cents="{{s.price_cents}}">{{s.price_eur}}</td>
+      <td>
+        <form lingot-action="toggle_service">
+          <input type="hidden" name="id" value="{{s.id}}">
+          <button data-testid="service-toggle">{{#if s.active}}Désactiver{{else}}Réactiver{{/if}}</button>
+        </form>
+      </td>
+      <td><a data-testid="service-edit-link" href="/admin/services/{{s.id}}">Modifier</a></td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
+<h2>Nouvelle prestation</h2>
+<form lingot-action="create_service">
+  <label>Nom <input name="name" data-testid="new-service-name"></label>
+  <label>Durée (minutes) <input name="duration_min" data-testid="new-service-duration"></label>
+  <label>Prix (centimes) <input name="price_cents" data-testid="new-service-price-cents"></label>
+  <button data-testid="new-service-submit">Créer</button>
+</form>

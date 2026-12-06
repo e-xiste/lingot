@@ -1,0 +1,13 @@
+<h1>Nos prestations</h1>
+<section class="cards">
+  {{#each services.rows as s}}
+  <article class="card" data-testid="service-card" data-service-id="{{s.id}}">
+    <h2 data-testid="service-name">{{s.name}}</h2>
+    <p data-testid="service-duration" data-minutes="{{s.duration_min}}">{{s.duration_min}} min</p>
+    <p class="price" data-testid="service-price" data-cents="{{s.price_cents}}">{{s.price_eur}}</p>
+    <a data-testid="service-book-link" href="/services/{{s.id}}/slots">Réserver</a>
+  </article>
+  {{else}}
+  <p>Aucune prestation pour le moment.</p>
+  {{/each}}
+</section>

@@ -1,0 +1,42 @@
+<h1 data-testid="service-name">{{service.name}}</h1>
+{{#each slots.rows as r}}
+<form method="get" action="/services/{{service.id}}/slots">
+  <label>Jour <input type="date" name="date" data-testid="slots-date" value="{{r.day}}"></label>
+  <label>Avec
+    <select name="staff_id" data-testid="slots-staff">
+      {{#each staff.rows as st}}
+      {{#if st.user_id == r.staff_id}}
+      <option value="{{st.user_id}}" selected>{{st.name}}</option>
+      {{else}}
+      <option value="{{st.user_id}}">{{st.name}}</option>
+      {{/if}}
+      {{/each}}
+    </select>
+  </label>
+  <button data-testid="slots-submit">Voir les créneaux</button>
+</form>
+{{#if r.day_ok}}
+<ul class="slots">
+  {{#each r.slots as sl}}
+  <li><a data-testid="slot-link" data-start="{{sl.start}}" href="/services/{{service.id}}/book?staff_id={{r.staff_id}}&amp;start={{sl.start}}">{{sl.start}}</a></li>
+  {{else}}
+  <li>Aucun créneau libre ce jour-là.</li>
+  {{/each}}
+</ul>
+{{else}}
+<p class="error" data-testid="form-error">Choisis un jour entre aujourd'hui et dans 60 jours.</p>
+{{/if}}
+{{else}}
+<form method="get" action="/services/{{service.id}}/slots">
+  <label>Jour <input type="date" name="date" data-testid="slots-date" value="{{params.date}}"></label>
+  <label>Avec
+    <select name="staff_id" data-testid="slots-staff">
+      {{#each staff.rows as st}}
+      <option value="{{st.user_id}}">{{st.name}}</option>
+      {{/each}}
+    </select>
+  </label>
+  <button data-testid="slots-submit">Voir les créneaux</button>
+</form>
+<p class="error" data-testid="form-error">Ce membre du personnel n'existe pas.</p>
+{{/each}}

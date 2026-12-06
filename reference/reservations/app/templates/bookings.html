@@ -1,0 +1,11 @@
+<h1>Mes réservations</h1>
+<nav class="filters">
+  <a href="/bookings">Toutes</a>
+  <a href="/bookings?status=pending">En attente</a>
+  <a href="/bookings?status=confirmed">Confirmées</a>
+  <a href="/bookings?status=cancelled">Annulées</a>
+</nav>
+{{> rows}}
+{{#if bookings.next_cursor}}
+<a data-testid="next-page" href="/bookings?status={{params.status}}&amp;cursor={{bookings.next_cursor}}">Page suivante</a>
+{{/if}}

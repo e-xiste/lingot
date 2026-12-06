@@ -1,0 +1,86 @@
+enum role ('client', 'staff', 'admin');
+enum booking_status ('pending', 'confirmed', 'cancelled');
+enum cancel_reason ('client', 'staff', 'expired');
+enum mail_kind ('booking_created', 'booking_confirmed', 'booking_cancelled', 'booking_reminder', 'password_reset');
+
+table profiles (
+  id id primary key,
+  user_id id not null references auth_user(id) on delete cascade,
+  name text not null,
+  role role not null default 'client',
+  unique (user_id)
+);
+
+table services (
+  id id primary key,
+  name text not null,
+  duration_min int not null,
+  price_cents int not null,
+  active bool not null default true
+);
+
+table codes (
+  id id primary key,
+  code text not null,
+  percent int not null,
+  valid_until date,
+  max_uses int,
+  active bool not null default true,
+  unique (code)
+);
+
+table bookings (
+  id id primary key,
+  client_id id not null references auth_user(id) on delete restrict,
+  staff_id id not null references auth_user(id) on delete restrict,
+  service_id id not null references services(id) on delete restrict,
+  start timestamp not null,
+  duration_min int not null,
+  price_cents int not null,
+  code_id id references codes(id) on delete restrict,
+  discount_percent int not null default 0,
+  discount_cents int not null default 0,
+  total_cents int not null,
+  status booking_status not null default 'pending',
+  cancel_reason cancel_reason,
+  created_at timestamp not null default now(),
+  reminded_at timestamp
+);
+
+table attachments (
+  id id primary key,
+  booking_id id not null references bookings(id) on delete cascade,
+  doc file not null
+);
+
+table password_resets (
+  id id primary key,
+  user_id id not null references auth_user(id) on delete cascade,
+  token text not null,
+  expires_at timestamp not null,
+  unique (token)
+);
+
+table outbox (
+  id id primary key,
+  kind mail_kind not null,
+  recipient text not null,
+  booking_id id references bookings(id) on delete cascade,
+  subject text not null,
+  body text not null,
+  sent_at timestamp not null default now()
+);
+
+predicate is_client() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'client');
+predicate is_staff() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role in ('staff', 'admin'));
+predicate is_admin() as
+  exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'admin');
+predicate is_staff_member(staff_id id) as
+  exists (select 1 from profiles p where p.user_id = :staff_id and p.role = 'staff');
+predicate can_see_booking(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id)
+  or is_staff();
+predicate owns_booking(booking_id id) as
+  exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id);

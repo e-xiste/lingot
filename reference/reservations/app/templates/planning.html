@@ -1,0 +1,36 @@
+<h1>Planning</h1>
+{{#each planning.rows as p}}
+<form method="get" action="/staff/planning">
+  <label>Jour <input type="date" name="date" value="{{p.day}}"></label>
+  <label>Membre
+    <select name="staff_id">
+      {{#each staff.rows as st}}
+      {{#if st.user_id == p.staff_id}}
+      <option value="{{st.user_id}}" selected>{{st.name}}</option>
+      {{else}}
+      <option value="{{st.user_id}}">{{st.name}}</option>
+      {{/if}}
+      {{/each}}
+    </select>
+  </label>
+  <button>Voir</button>
+</form>
+<h2>{{p.staff_name}}, {{p.day}}</h2>
+<table>
+  <tbody>
+    {{#each p.bookings as b}}
+    <tr data-testid="planning-row" data-booking-id="{{b.id}}" data-start="{{b.start}}" data-end="{{b.end}}" data-status="{{b.status}}">
+      <td>{{b.start}}</td><td>{{b.end}}</td><td>{{b.status}}</td>
+      <td><a href="/bookings/{{b.id}}">Ouvrir</a></td>
+    </tr>
+    {{else}}
+    <tr><td>Aucune réservation ce jour-là.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+{{else}}
+<p class="error" data-testid="form-error">Ce membre du personnel n'existe pas.</p>
+{{/each}}
+{{#each occupancy.rows as o}}
+<p data-testid="occupancy" data-minutes="{{o.minutes}}" data-percent="{{o.percent}}">Occupation : {{o.minutes}} min, {{o.percent}} %</p>
+{{/each}}

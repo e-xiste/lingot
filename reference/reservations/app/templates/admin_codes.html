@@ -1,0 +1,28 @@
+<h1>Codes de remise</h1>
+<table>
+  <tbody>
+    {{#each codes.rows as c}}
+    <tr data-testid="code-row" data-code="{{c.code}}" data-active="{{c.active}}">
+      <td>{{c.code}}</td>
+      <td data-testid="code-percent">{{c.percent}}</td>
+      <td data-testid="code-valid-until">{{c.valid_until}}</td>
+      <td data-testid="code-max-uses">{{c.max_uses}}</td>
+      <td data-testid="code-uses">{{c.uses}}</td>
+      <td>
+        <form lingot-action="toggle_code">
+          <input type="hidden" name="id" value="{{c.id}}">
+          <button data-testid="code-toggle">{{#if c.active}}Désactiver{{else}}Réactiver{{/if}}</button>
+        </form>
+      </td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
+<h2>Nouveau code</h2>
+<form lingot-action="create_code">
+  <label>Code <input name="code" data-testid="new-code-code"></label>
+  <label>Pourcentage <input name="percent" data-testid="new-code-percent"></label>
+  <label>Date limite <input type="date" name="valid_until" data-testid="new-code-valid-until"></label>
+  <label>Utilisations maximales <input name="max_uses" data-testid="new-code-max-uses"></label>
+  <button data-testid="new-code-submit">Créer</button>
+</form>

@@ -1,0 +1,10 @@
+<h1>Nouveau mot de passe</h1>
+{{#each link.rows as l}}
+<form lingot-action="reset_password">
+  <input type="hidden" name="token" value="{{params.token}}">
+  <label>Mot de passe <input type="password" name="password" data-testid="reset-password"></label>
+  <button data-testid="reset-submit">Changer</button>
+</form>
+{{else}}
+<p class="error" data-testid="form-error">Ce lien est inconnu, expiré ou déjà utilisé.</p>
+{{/each}}
