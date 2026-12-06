@@ -84,3 +84,6 @@ predicate can_see_booking(booking_id id) as
   or is_staff();
 predicate owns_booking(booking_id id) as
   exists (select 1 from bookings b where b.id = :booking_id and b.client_id = session.user_id);
+
+-- Un montant en centimes, écrit « 14,92 € ».
+function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';

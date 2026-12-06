@@ -1,75 +1,65 @@
+-- Le gabarit commun affiche l'utilisateur courant sur chaque page.
+layout "base.html" load me = me();
+
 page "/" ()
-  load me = me()
   load services = catalogue()
   render "home.html" layout "base.html";
 
-page "/signup" () load me = me() render "signup.html" layout "base.html";
-page "/login" () load me = me() render "login.html" layout "base.html";
-page "/forgot" (sent bool = null) load me = me() render "forgot.html" layout "base.html";
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+page "/forgot" (sent bool = null) render "forgot.html" layout "base.html";
 
 page "/reset/{token}" (token text)
-  load me = me()
   load link = reset_link(token => :token)
   render "reset.html" layout "base.html";
 
 page "/settings" ()
   authenticated
-  load me = me()
   render "settings.html" layout "base.html";
 
 page "/services/{id}/slots" (id id, date date = null else 'bad_date', staff_id id = null else 'bad_staff')
-  load me = me()
   load service = service_active(id => :id)
   load staff = staff_list()
   load slots = slots_page(service_id => :id, staff_id => :staff_id, day => :date)
   render "slots.html" layout "base.html";
 
 page "/services/{id}/book" (id id, staff_id id, start timestamp)
-  load me = me()
   load service = book_service(id => :id, start => :start)
   load staff = staff_detail(staff_id => :staff_id)
   render "book.html" layout "base.html";
 
 page "/bookings" (status booking_status = null, cursor text = null)
-  load me = me()
   load bookings = my_bookings(status => :status, cursor => :cursor)
   render "bookings.html" layout "base.html";
 
 page "/bookings/{id}" (id id)
-  load me = me()
   load b = booking_page(id => :id)
   load atts = booking_attachments(booking_id => :id)
   render "booking.html" layout "base.html";
 
 page "/staff/bookings" (status booking_status = null, q text = null, cursor text = null)
-  load me = me()
   load checked = search_check(q => :q)
   load bookings = staff_bookings(status => :status, q => :q, cursor => :cursor)
   render "staff_bookings.html" layout "base.html";
 
 page "/staff/planning" (date date = null, staff_id id = null)
-  load me = me()
   load staff = staff_list()
   load planning = planning(staff_id => :staff_id, day => :date)
   render "planning.html" layout "base.html";
 
 page "/admin/services" ()
-  load me = me()
   load services = admin_services()
   render "admin_services.html" layout "base.html";
 
 page "/admin/services/{id}" (id id)
-  load me = me()
   load service = admin_service(id => :id)
   render "admin_service.html" layout "base.html";
 
 page "/admin/codes" ()
-  load me = me()
   load codes = admin_codes()
   render "admin_codes.html" layout "base.html";
 
 page "/admin/stats" (from date = null else 'bad_from', to date = null else 'bad_to')
-  load me = me()
   load stats = admin_stats(from => :from, to => :to)
   render "admin_stats.html" layout "base.html";
 

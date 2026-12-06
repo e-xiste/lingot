@@ -8,7 +8,7 @@ policy me: public;
 
 view catalogue() as
   select s.id, s.name, s.duration_min, s.price_cents,
-         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+         euros(s.price_cents) as price_eur
   from services s
   where s.active = true
   order by s.name, s.id limit 1000 scan (services);
@@ -28,7 +28,7 @@ policy service_active: is_client();
 
 view book_service(id id, start timestamp) returns one as
   select s.id, s.name, s.duration_min, s.price_cents, :start as start,
-         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+         euros(s.price_cents) as price_eur
   from services s where s.id = :id and s.active = true;
 policy book_service: is_client();
 
@@ -159,9 +159,9 @@ view booking_page(id id) returns one as
          s.name as service_name, st.name as staff_name, cl.name as client_name,
          b.start, b.start + b.duration_min * interval '1 minute' as end,
          b.price_cents, b.discount_cents, b.total_cents, c.code,
-         (b.price_cents / 100) || ',' || lpad(b.price_cents % 100, 2, '0') || ' €' as price_eur,
-         (b.discount_cents / 100) || ',' || lpad(b.discount_cents % 100, 2, '0') || ' €' as discount_eur,
-         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur,
+         euros(b.price_cents) as price_eur,
+         euros(b.discount_cents) as discount_eur,
+         euros(b.total_cents) as total_eur,
          b.status = 'pending' as can_confirm,
          b.status in ('pending', 'confirmed')
            and ((b.client_id = session.user_id and now() <= b.start - interval '24 hours')
@@ -179,7 +179,7 @@ policy booking_page: can_see_booking(:id);
 view my_bookings(status booking_status = null) as
   select b.id, b.status, b.start,
          s.name as service_name, st.name as staff_name, cl.name as client_name, b.total_cents,
-         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur
+         euros(b.total_cents) as total_eur
   from bookings b
   join services s on s.id = b.service_id
   join profiles st on st.user_id = b.staff_id
@@ -192,7 +192,7 @@ policy my_bookings: is_client();
 view staff_bookings(status booking_status = null, q text = null) as
   select b.id, b.status, b.start,
          s.name as service_name, st.name as staff_name, cl.name as client_name, b.total_cents,
-         (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €' as total_eur
+         euros(b.total_cents) as total_eur
   from bookings b
   join services s on s.id = b.service_id
   join profiles st on st.user_id = b.staff_id
@@ -257,7 +257,7 @@ policy planning: is_staff();
 
 view admin_services() as
   select s.id, s.name, s.duration_min, s.price_cents, s.active,
-         (s.price_cents / 100) || ',' || lpad(s.price_cents % 100, 2, '0') || ' €' as price_eur
+         euros(s.price_cents) as price_eur
   from services s
   order by s.name, s.id limit 1000 scan (services);
 policy admin_services: is_admin();
@@ -282,11 +282,10 @@ view admin_stats(from date = null, to date = null) returns one as
          coalesce(sum(b.discount_cents), 0) as discounts,
          case when count(*) = 0 then 0
               else (2 * sum(b.total_cents) + count(*)) / (2 * count(*)) end as average,
-         (coalesce(sum(b.total_cents), 0) / 100) || ',' || lpad(coalesce(sum(b.total_cents), 0) % 100, 2, '0') || ' €' as revenue_eur,
-         (coalesce(sum(b.discount_cents), 0) / 100) || ',' || lpad(coalesce(sum(b.discount_cents), 0) % 100, 2, '0') || ' €' as discounts_eur,
-         case when count(*) = 0 then '0,00 €'
-              else ((2 * sum(b.total_cents) + count(*)) / (2 * count(*)) / 100) || ','
-                   || lpad((2 * sum(b.total_cents) + count(*)) / (2 * count(*)) % 100, 2, '0') || ' €' end as average_eur
+         euros(coalesce(sum(b.total_cents), 0)) as revenue_eur,
+         euros(coalesce(sum(b.discount_cents), 0)) as discounts_eur,
+         euros(case when count(*) = 0 then 0
+                    else (2 * sum(b.total_cents) + count(*)) / (2 * count(*)) end) as average_eur
   from bookings b
   where b.status = 'confirmed'
     and b.start >= coalesce(:from, today()) + interval '0 seconds'

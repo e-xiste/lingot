@@ -134,7 +134,7 @@ begin
   insert into outbox (kind, recipient, booking_id, subject, body)
     select 'booking_created', u.email, b.id, 'Réservation enregistrée',
            s.name || ' le ' || b.start || ', total : '
-             || (b.total_cents / 100) || ',' || lpad(b.total_cents % 100, 2, '0') || ' €'
+             || euros(b.total_cents)
     from bookings b
     join auth_user u on u.id = b.client_id
     join services s on s.id = b.service_id
