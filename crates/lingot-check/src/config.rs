@@ -22,14 +22,14 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         name: String::new(),
         port: 8080,
         login_page: "/login".into(),
-        password_min_length: 8,
+        password_min_length: crate::ir::DEFAULT_PASSWORD_MIN_LENGTH,
         data_path: String::new(),
         timezone: "UTC".into(),
         proxies: 0,
-        login_attempts_per_minute: 10,
+        login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
-        max_rows_read: 200_000,
+        max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
         api_errors: Vec::new(),
     };
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)

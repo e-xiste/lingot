@@ -673,7 +673,7 @@ fn a_catalogue_declares_its_scan_and_reads_a_deduced_index() {
         access_text(&p)
     );
     assert!(
-        access_json(&p).contains("{\"name\":\"catalogue\",\"kind\":\"view\",\"policy\":\"public\",\"reads\":[\"services\"],\"writes\":[],\"declared_scans\":[\"services using i/services/active+name\"]}"),
+        access_json(&p).contains("{\"name\":\"catalogue\",\"kind\":\"view\",\"policy\":\"public\",\"reads\":[\"services\"],\"writes\":[],\"declared_scans\":[\"services using i/services/active+name\"],\"scope\":"),
         "{}",
         access_json(&p)
     );

@@ -169,9 +169,9 @@ fn access_reports_account_calls() {
         "{text}"
     );
     let json = access_json(&p);
-    assert!(json.contains("\"name\":\"reset_password\",\"kind\":\"action\",\"policy\":\"public unscoped (password_resets, auth_user)\",\"reads\":[\"password_resets\"],\"writes\":[\"auth_user\",\"password_resets\"],\"auth\":[\"auth_set_password\"],\"unscoped\":[\"password_resets\",\"auth_user\"]}"), "{json}");
+    assert!(json.contains("\"name\":\"reset_password\",\"kind\":\"action\",\"policy\":\"public unscoped (password_resets, auth_user)\",\"reads\":[\"password_resets\"],\"writes\":[\"auth_user\",\"password_resets\"],\"auth\":[\"auth_set_password\"],\"unscoped\":[\"password_resets\",\"auth_user\"],\"routes\":"), "{json}");
     // Sans appel, pas de champ.
-    assert!(json.contains("\"name\":\"forgot_password\",\"kind\":\"action\",\"policy\":\"public\",\"reads\":[\"auth_user\"],\"writes\":[\"outbox\",\"password_resets\"]}"), "{json}");
+    assert!(json.contains("\"name\":\"forgot_password\",\"kind\":\"action\",\"policy\":\"public\",\"reads\":[\"auth_user\"],\"writes\":[\"outbox\",\"password_resets\"],\"routes\":"), "{json}");
 }
 
 #[test]

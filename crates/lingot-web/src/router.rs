@@ -1,7 +1,7 @@
 //! Routeur : un arbre de segments construit au démarrage. Un segment
 //! littéral l'emporte sur un segment paramètre.
 
-use lingot_check::ir::{ApiSeg, Method, Op, Policy, Program, Seg};
+use lingot_check::ir::{ApiSeg, Method, Program, Seg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -88,17 +88,10 @@ impl Router {
             r.add(&segs, Method::Get, false, Target::Download(i));
         }
         // Une action se poste par formulaire si un gabarit porte ce
-        // formulaire, et seulement alors : une action intégrée que
-        // l'application enveloppe (`auth_signup` appelée par sa propre
-        // action d'inscription) ou une action réservée à l'API n'a pas de
-        // porte que l'auteur n'a pas écrite.
-        let mut posted = vec![false; p.actions.len()];
-        for page in &p.pages {
-            form_actions(&page.template, &mut posted);
-        }
+        // formulaire, et seulement alors (`Program::form_routes`).
+        let posted = p.form_routes();
         for (i, a) in p.actions.iter().enumerate() {
-            // Une action `operator` n'a pas de formulaire : pas de route.
-            if a.policy != Policy::Operator && posted[i] {
+            if posted[i] {
                 r.add(
                     &[Some("_action"), Some(a.name.as_str())],
                     Method::Post,
@@ -204,22 +197,4 @@ fn walk<'n, 'a>(node: &'n Node, segs: &[&'a str], params: &mut Vec<&'a str>) -> 
         params.pop();
     }
     None
-}
-
-/// Marque les actions qu'un formulaire du gabarit poste.
-fn form_actions(ops: &[Op], posted: &mut [bool]) {
-    for op in ops {
-        match op {
-            Op::Form { action, .. } => posted[*action] = true,
-            Op::If { then, els, .. } => {
-                form_actions(then, posted);
-                form_actions(els, posted);
-            }
-            Op::Each { body, els, .. } => {
-                form_actions(body, posted);
-                form_actions(els, posted);
-            }
-            _ => {}
-        }
-    }
 }
