@@ -22,5 +22,5 @@ Dès qu'une action écrit (formulaire, API, travail planifié, d'un autre visite
 - Ce qui déclenche : une action qui écrit au moins une ligne, une inscription. Pas une action refusée ou sans effet, ni une connexion.
 - Si la page n'est plus accessible (session fermée, accès retiré), elle se recharge : connexion ou page d'erreur.
 - Délai : une seconde au plus entre deux relectures. Un onglet caché attend d'être affiché.
-- Coût : chaque visiteur d'une page en direct la relit après une écriture, quelle que soit la table. Réserve `lingot-live` aux pages qui en ont besoin, vues bornées.
+- Coût : chaque visiteur d'une page en direct la relit après une écriture, quelle que soit la table. Réserve `lingot-live` aux pages qui en ont besoin.
 - Limites : 10 000 visiteurs en direct, 64 par adresse ; au-delà la page reste lisible, sans mise à jour, et réessaie.
