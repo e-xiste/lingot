@@ -196,7 +196,7 @@ Division, durées et lecture du calendrier. Tout ce que dit la première tranche
 | `timestamp - timestamp` | `interval` |
 | `date + interval`, `date - interval` | `timestamp` |
 
-- `date ± interval` est le passage d'une date à un instant : minuit de ce jour dans le fuseau de l'application, décalé de la durée. `:day + interval '0 seconds'` est le début du jour. Si minuit n'existe pas ce jour-là (avance d'heure à minuit), c'est l'instant du changement ; s'il existe deux fois, le premier. Attention aux jours de changement d'heure : `:day + interval '1 day'` est minuit plus 24 heures, pas le minuit suivant ; le début du lendemain s'écrit `:day + 1 + interval '0 seconds'`.
+- `date ± interval` est le passage d'une date à un instant, à l'horloge murale (règle du 6 décembre 2026, qui remplace « minuit plus la durée ») : l'heure locale obtenue en décalant minuit de la durée, puis l'instant qui porte cette heure dans le fuseau de l'application. `:day + interval '9 hours'` est 9 h ce jour-là, même un jour de 23 ou de 25 heures ; `:day + interval '1 day'` est le minuit suivant ; `:day + interval '0 seconds'` est le début du jour. Si l'heure n'existe pas (avance d'heure), elle est décalée d'autant (02:30 devient 03:30) ; si elle existe deux fois, c'est la première. `timestamp ± interval` reste un décalage exact : `interval '1 day'` y vaut 24 heures.
 - Deux durées se comparent (`=`, `<>`, `<`, `<=`, `>`, `>=`, `between`) : `now() - t.created_at >= interval '2 hours'`. Une durée ne se compare à rien d'autre.
 - Pas de moins unaire, pas de division d'une durée, pas d'`interval + date` (écrire `date + interval`).
 - Une durée se compte en microsecondes, comme un instant, sur 64 bits signés ; au-delà, `overflow`.

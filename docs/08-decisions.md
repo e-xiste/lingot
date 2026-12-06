@@ -421,3 +421,9 @@ Dernier manque de langage du sujet Réservations, hors e-mails. Règles dans `do
 - Codes nouveaux : E0220, E0221, E0606.
 - Non atteint : `{"slots": ["...", ...]}`. Un `array` rend une liste d'objets ; une liste de valeurs nues demande une construction de plus.
 - L'agent a délégué à trois sous-agents et n'a pas relu leur code ligne à ligne ; la relecture repose sur les 300 tests, la suite d'acceptation gelée (repassée) et le prochain rapport du testeur.
+
+## `date ± interval` suit l'horloge murale (6 décembre 2026)
+
+Rapport n° 9 du testeur : la recette des créneaux écrivait `:day + interval '9 hours'` pour « 9 h ce jour-là » et obtenait 10 h le 29 mars, 8 h le 25 octobre, parce que la règle était « minuit local plus la durée ». Tout agent écrira cette expression avec cette intention : la règle change plutôt que la recette. `date ± interval` est désormais l'instant dont l'heure locale est minuit décalé de la durée (heure inexistante : décalée d'autant ; heure double : la première). `timestamp ± interval` reste exact.
+
+Trois attentes de `crates/lingot-exec/tests/durations.rs`, qui affirmaient l'ancienne règle les deux jours de changement d'heure (`date + interval '1 day'` = minuit + 24 h), sont alignées. Aucune application du dépôt n'utilise `date ± interval`.

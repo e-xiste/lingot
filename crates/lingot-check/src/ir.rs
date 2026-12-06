@@ -219,9 +219,14 @@ impl Part {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnOp {
-    /// Date vers instant : minuit de ce jour dans le fuseau de l'application.
-    /// C'est l'opérande gauche de `date ± interval`.
-    DayStart,
+    /// Opérande gauche de `date ± interval` : minuit de ce jour, en heure
+    /// locale *naïve* (comptée comme si le fuseau était UTC). N'existe que
+    /// sous `FromLocal`.
+    DayLocal,
+    /// Résultat de `date ± interval` : l'instant dont l'heure locale, dans le
+    /// fuseau de l'application, est cette heure naïve. `:day + interval
+    /// '9 hours'` est 9 h locales ce jour-là, changement d'heure ou non.
+    FromLocal,
     /// `date(timestamp)` : le jour de l'instant dans le fuseau de l'application.
     DateOf,
     /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.

@@ -273,7 +273,15 @@ pub fn day_of(tz: Option<&Tz>, micros: i64) -> i32 {
 /// minuit local. Si minuit existe deux fois (recul d'heure), le premier ; s'il
 /// n'existe pas (avance d'heure à minuit), l'instant du changement.
 pub fn day_start(tz: Option<&Tz>, day: i32) -> i64 {
-    let local = i64::from(day) * 86_400;
+    from_local(tz, i64::from(day) * 86_400)
+}
+
+/// Instant, en secondes, dont l'heure locale dans le fuseau `tz` est `local`
+/// (secondes comptées comme si le fuseau était UTC). Si cette heure existe
+/// deux fois (recul d'heure), le premier instant ; si elle n'existe pas
+/// (avance d'heure), l'instant décalé d'autant après le changement (02:30
+/// devient 03:30).
+pub fn from_local(tz: Option<&Tz>, local: i64) -> i64 {
     let Some(tz) = tz else { return local };
     // Décalages en vigueur la veille et le lendemain : un changement d'heure
     // au plus les sépare.
@@ -347,6 +355,30 @@ mod tests {
         if let Ok(tz) = Tz::load("Asia/Tokyo") {
             assert_eq!(tz.offset_at(ts(2026, 7, 1, 12)), 32_400);
         }
+    }
+
+    #[test]
+    fn a_local_hour_becomes_its_instant() {
+        let day = |y, m, d| days_from_civil(y, m, d) * 86_400;
+        let paris = Tz::from_posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        let tz = Some(&paris);
+        let h = 3600;
+        // 9 h locales : 07:00 UTC en été, 08:00 en hiver, y compris les deux
+        // jours de changement d'heure (rapport n° 9 du testeur).
+        assert_eq!(from_local(tz, day(2026, 3, 29) + 9 * h), ts(2026, 3, 29, 7));
+        assert_eq!(from_local(tz, day(2026, 10, 25) + 9 * h), ts(2026, 10, 25, 8));
+        assert_eq!(from_local(tz, day(2026, 12, 7) + 9 * h), ts(2026, 12, 7, 8));
+        // 02:30 n'existe pas le 29 mars : 03:30, soit 01:30 UTC.
+        assert_eq!(
+            from_local(tz, day(2026, 3, 29) + 2 * h + 1800),
+            ts(2026, 3, 29, 1) + 1800
+        );
+        // 02:30 existe deux fois le 25 octobre : la première, 00:30 UTC.
+        assert_eq!(
+            from_local(tz, day(2026, 10, 25) + 2 * h + 1800),
+            ts(2026, 10, 25, 0) + 1800
+        );
+        assert_eq!(from_local(None, day(2026, 3, 29) + 9 * h), ts(2026, 3, 29, 9));
     }
 
     #[test]

@@ -423,7 +423,7 @@ fn durations_move_instants_and_dates_become_instants_at_local_midnight() {
             ts("2026-03-29T09:00:00Z"), // interval + timestamp
             ts("2026-03-28T08:00:00Z"), // 24 heures plus tôt, pas « la veille à la même heure »
             ts("2026-03-28T23:00:00Z"), // minuit à Paris, en hiver
-            ts("2026-03-29T23:00:00Z"), // minuit + 24 heures : 01:00 le 30
+            ts("2026-03-29T22:00:00Z"), // date + 1 jour : horloge murale, minuit le 30 (règle du 6 décembre)
             ts("2026-03-29T22:00:00Z"), // minuit du lendemain, en été
             ts("2026-03-28T21:30:00Z"), // minuit - 90 minutes
             int(90),                    // 90,5 secondes, tronquées
@@ -446,7 +446,7 @@ fn durations_move_instants_and_dates_become_instants_at_local_midnight() {
             ts("2026-10-25T01:30:00Z"),
             ts("2026-10-24T00:30:00Z"),
             ts("2026-10-24T22:00:00Z"), // minuit, en été
-            ts("2026-10-25T22:00:00Z"), // + 24 heures : 23:00 le même jour
+            ts("2026-10-25T23:00:00Z"), // date + 1 jour : horloge murale, minuit le 26 (règle du 6 décembre)
             ts("2026-10-25T23:00:00Z"), // minuit du lendemain, en hiver
             ts("2026-10-24T20:30:00Z"),
             int(7200),
@@ -519,12 +519,14 @@ fn computed_instants_bound_the_index() {
     let monday = at("2026-03-29T22:30:00Z");
     let later = at("2026-03-29T23:00:00Z");
     put(&app, other, slot("2026-03-29T10:00:00Z"));
-    // Minuit + 24 heures : la fenêtre déborde d'une heure sur le lundi, ce
-    // jour de 23 heures. Quatre lignes rendues, quatre lues.
+    // `date + interval '1 day'` suit l'horloge murale (règle du 6 décembre) :
+    // c'est minuit le lundi, même ce jour de 23 heures. Trois lignes rendues,
+    // trois lues ; la fenêtre ne déborde plus sur le lundi.
     assert_eq!(
         ids(&app, "of_day", &[date("2026-03-29")], user),
-        (vec![first, noon, last, monday], 4)
+        (vec![first, noon, last], 3)
     );
+    let _ = monday;
     // De minuit à minuit : le jour civil exact.
     assert_eq!(
         ids(&app, "of_day_exact", &[date("2026-03-29")], user),

@@ -519,7 +519,7 @@ impl Ex<'_> {
             }
             CExpr::Interval(micros) => fmt_interval(*micros),
             // Le passage d'une date à un instant ne s'écrit pas dans la source.
-            CExpr::Unary(UnOp::DayStart, a) => self.expr(a, params),
+            CExpr::Unary(UnOp::DayLocal | UnOp::FromLocal, a) => self.expr(a, params),
             CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Extract(part), a) => format!("extract({} from {})", part.name(), self.expr(a, params)),
             CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),

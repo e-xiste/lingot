@@ -255,7 +255,16 @@ fn day_part(part: Part, days: i64) -> i64 {
 /// allocation ni verrou : le fuseau est celui que l'exécution a pris.
 fn unary(op: UnOp, v: Value, tz: Option<&Tz>) -> Result<Value, ExecError> {
     Ok(match (op, v) {
-        (UnOp::DayStart, Value::Date(d)) => shift_ts(tz::day_start(tz, d).checked_mul(1_000_000))?,
+        // Heure locale naïve : minuit du jour, puis (après le décalage) retour
+        // à l'instant. Les microsecondes passent telles quelles.
+        (UnOp::DayLocal, Value::Date(d)) => Value::Ts(i64::from(d) * 86_400_000_000),
+        (UnOp::FromLocal, Value::Ts(local)) => {
+            let secs = tz::from_local(tz, local.div_euclid(1_000_000));
+            shift_ts(
+                secs.checked_mul(1_000_000)
+                    .and_then(|t| t.checked_add(local.rem_euclid(1_000_000))),
+            )?
+        }
         (UnOp::DateOf, Value::Ts(t)) => Value::Date(tz::day_of(tz, t)),
         (UnOp::Extract(Part::Epoch), Value::Ts(t)) => Value::Int(t.div_euclid(1_000_000)),
         // Une durée : secondes entières, tronquées vers zéro.

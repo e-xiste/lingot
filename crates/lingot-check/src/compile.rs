@@ -1018,6 +1018,7 @@ impl<'a> Compiler<'a> {
         }
         use ArithOp::{Add, Mul, Sub};
         use ColType::{Date, Int, Interval, Timestamp};
+        let mut wall = false;
         let ty = match (op, a.ty?, b.ty?) {
             (_, Int, Int) => Int,
             (Add | Sub, Date, Int) | (Add, Int, Date) => Date,
@@ -1027,8 +1028,11 @@ impl<'a> Compiler<'a> {
             (Add | Sub, Timestamp, Interval) | (Add, Interval, Timestamp) => Timestamp,
             (Sub, Timestamp, Timestamp) => Interval,
             (Add | Sub, Date, Interval) => {
-                // Passage d'une date à un instant : minuit local de ce jour.
-                a.e = CExpr::Unary(UnOp::DayStart, Box::new(a.e));
+                // Passage d'une date à un instant : l'heure locale de ce
+                // jour, décalée de la durée (horloge murale), puis l'instant
+                // qui lui correspond dans le fuseau de l'application.
+                a.e = CExpr::Unary(UnOp::DayLocal, Box::new(a.e));
+                wall = true;
                 Timestamp
             }
             (_, ta, tb) => {
@@ -1061,8 +1065,13 @@ impl<'a> Compiler<'a> {
         };
         unit.arith = true;
         unit.div |= matches!(op, ArithOp::Div | ArithOp::Mod);
+        let e = CExpr::Arith(op, Box::new(a.e), Box::new(b.e));
         Some(Typed {
-            e: CExpr::Arith(op, Box::new(a.e), Box::new(b.e)),
+            e: if wall {
+                CExpr::Unary(UnOp::FromLocal, Box::new(e))
+            } else {
+                e
+            },
             ty: Some(ty),
             nullable: a.nullable || b.nullable,
         })
