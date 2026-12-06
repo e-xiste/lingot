@@ -872,3 +872,19 @@ policy book: authenticated;",
     assert!(e[0].0 == "E0216" && e[0].1.contains("staff_id"), "{e:#?}");
     let _ = (InsertValue::Now, Policy::Public);
 }
+
+// Rapport n° 12 du testeur : `action a(_csrf text = null)` recevait le jeton
+// CSRF du formulaire.
+#[test]
+fn a_parameter_name_never_starts_with_an_underscore() {
+    for name in ["_csrf", "_back", "_then", "_x"] {
+        for decl in [
+            format!("action a({name} text = null) as begin return 1 as n; end; policy a: authenticated;"),
+            format!(
+                "view v({name} text = null) as select s.id from services s limit 1 scan (services); policy v: authenticated;"
+            ),
+        ] {
+            refused(&decl, "E0207", "is reserved", "without the leading `_`");
+        }
+    }
+}

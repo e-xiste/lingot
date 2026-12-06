@@ -271,7 +271,7 @@ const TEMPLATES: [(&str, &str); 6] = [
     ),
     (
         "tokens.html",
-        "{{#if request.result.token}}<code id=\"t\">{{request.result.token}}</code>{{/if}}<form lingot-action=\"auth_create_token\" lingot-then=\"/tokens\"><input name=\"label\"><button>ok</button></form>",
+        "{{#if request.result.token}}<code id=\"t\">{{request.result.token}}</code>{{/if}}<form lingot-action=\"auth_create_token\" lingot-then=\"/tokens\"><input name=\"label\"><button>ok</button></form><form lingot-action=\"staff_only\"><input name=\"n\"><button>ok</button></form>",
     ),
     ("private.html", "<p>n={{params.n}}</p>"),
     (
@@ -717,6 +717,53 @@ async fn the_policy_is_judged_before_a_stray_field_is_refused() {
     // Sans jeton : 401 d'abord.
     let r = send(port, "POST", "/api/staff-only", &[JSON], stray).await;
     assert_eq!(r.status, 401, "{}", r.body);
+
+    // Rapport n° 12 : le compte écarté n'apprend ni les noms ni les types.
+    for body in ["", "{}", "{\"n\":\"x\"}", "{\"n\":null}", "{\"zzz\":1}"] {
+        let got = call(port, "POST", "/api/staff-only", &client, body).await;
+        assert_eq!(got, code(403, "forbidden"), "{body}");
+        let (status, _) = call(port, "POST", "/api/staff-only", &staff, body).await;
+        assert_eq!(status, 400, "{body}");
+    }
+    // Formulaire : la page 403 pour le compte écarté, le détail pour l'autre.
+    let (client_session, _) = member(port, "cy@example.org", "client").await;
+    let (staff_session, _) = member(port, "di@example.org", "staff").await;
+    for fields in ["n=x", "n=1&zzz=1", ""] {
+        for (session, refused) in [(&client_session, true), (&staff_session, false)] {
+            let page = send(port, "GET", "/tokens", &[("cookie", session)], "").await;
+            let body = format!("_csrf={}&_back=%2Ftokens&{fields}", page.hidden("_csrf"));
+            let r = send(port, "POST", "/_action/staff_only", &[FORM, ("cookie", session)], &body).await;
+            if refused {
+                assert_eq!(r.status, 403, "{fields} {}", r.head);
+                assert!(!r.head.contains("invalid_param"), "{}", r.head);
+            } else {
+                assert_eq!(r.status, 303, "{fields} {}", r.head);
+                assert!(r.head.contains("invalid_param"), "{}", r.head);
+            }
+        }
+    }
+    // Une vue : chaîne de requête, `limit` hors bornes, champ inconnu.
+    let (_, nobody) = account(port, "sans-profil@example.org").await;
+    for query in ["?zzz=1", "?limit=0", "?status=nope"] {
+        let r = send(
+            port,
+            "GET",
+            &format!("/api/bookings{query}"),
+            &[("authorization", nobody.as_str())],
+            "",
+        )
+        .await;
+        assert_eq!((r.status, r.body), code(403, "forbidden"), "{query}");
+        let r = send(
+            port,
+            "GET",
+            &format!("/api/bookings{query}"),
+            &[("authorization", client.as_str())],
+            "",
+        )
+        .await;
+        assert_eq!(r.status, 400, "{query}");
+    }
 }
 
 // ---- 8. Liste sans curseur ----

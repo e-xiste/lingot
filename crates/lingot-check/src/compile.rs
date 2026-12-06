@@ -4061,6 +4061,23 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
     })
 }
 
+/// Les paramètres que lit une règle d'accès, sous-requêtes comprises. Le
+/// serveur s'en sert pour juger la règle avant de signaler un paramètre
+/// fautif qu'elle ne lit pas.
+pub fn policy_params(policy: &Policy) -> Vec<usize> {
+    let mut out = Vec::new();
+    if let Policy::Expr(e) = policy {
+        visit_expr(e, &mut |x| {
+            if let CExpr::Param(i) = x
+                && !out.contains(i)
+            {
+                out.push(*i);
+            }
+        });
+    }
+    out
+}
+
 /// Visite toutes les expressions d'une requête, sous-requêtes comprises.
 fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     let mut each = |e: &CExpr| visit_expr(e, f);

@@ -11,6 +11,7 @@ use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use lingot_check::compile::policy_params;
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
@@ -525,6 +526,38 @@ fn api_error(live: &Live, status: StatusCode, code: &str) -> Resp {
             format!("{{\"error\":{{\"code\":{}}}}}", json_str(api_code(live, code))),
         ),
         code,
+    )
+}
+
+/// Vrai si la règle se juge avec les seuls paramètres valides (`Some`) et
+/// refuse l'appelant. Une règle qui lit un paramètre absent ou mal formé ne
+/// se juge pas : faux.
+#[allow(clippy::too_many_arguments)]
+fn refuses<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    policy: &Policy,
+    nvals: usize,
+    nslots: usize,
+    params: &[Option<Value>],
+    user: Option<u64>,
+    now: i64,
+) -> bool {
+    if user.is_none() || !matches!(policy, Policy::Expr(_)) {
+        return false;
+    }
+    if policy_params(policy)
+        .iter()
+        .any(|i| !params.get(*i).is_some_and(Option::is_some))
+    {
+        return false;
+    }
+    let mut vals: Vec<Value> = params.iter().map(|v| v.clone().unwrap_or(Value::Null)).collect();
+    vals.resize(nvals.max(vals.len()), Value::Null);
+    let ex = Exec::new(schema, r, &vals, user, now);
+    matches!(
+        check_policy(&ex, policy, &mut Slots::new(nslots)),
+        Err(ExecError::Forbidden)
     )
 }
 
@@ -1623,9 +1656,38 @@ impl App {
                 mark(resp, &format!("{code}; {detail}"))
             }
         };
+        // Avant de dire ce qui n'allait pas dans un champ : la règle, quand
+        // elle se juge avec les seuls champs valides. Un compte qu'elle
+        // écarte reçoit la page 403, comme si ses champs étaient justes.
+        let denied = || {
+            let vals: Vec<Option<Value>> = action
+                .params
+                .iter()
+                .map(|def| match def.ty {
+                    ColType::File => None,
+                    _ => param_from_text(def, last(&pairs, &def.name), &live.enums, true).ok(),
+                })
+                .collect();
+            action.builtin.is_none()
+                && self.store.read().is_ok_and(|r| {
+                    refuses(
+                        &program.schema,
+                        &r,
+                        &action.policy,
+                        action.params.len() + action.nlets,
+                        action.nslots,
+                        &vals,
+                        client.user,
+                        self.clock.now(),
+                    )
+                })
+        };
         // Paramètres. Un champ inconnu est une requête forgée.
         let known = |k: &str| matches!(k, "_csrf" | "_back" | "_then") || action.params.iter().any(|p| p.name == k);
         if let Some((k, _)) = pairs.iter().find(|(k, _)| !known(k)) {
+            if denied() {
+                return exec_page(&ExecError::Forbidden, &action.name);
+            }
             let name: String = k
                 .chars()
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -1665,6 +1727,7 @@ impl App {
             }
             match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
+                Err(_) if denied() => return exec_page(&ExecError::Forbidden, &action.name),
                 Err(b) => {
                     return fail(
                         "invalid_param",
@@ -1788,13 +1851,19 @@ impl App {
         };
         let path_params = &live.api_path_params[idx];
         let mut params: Vec<Option<Value>> = vec![None; defs.len()];
+        // Le premier paramètre fautif. Il n'est rendu qu'après la règle,
+        // quand elle se juge sans lui : un compte qu'elle écarte reçoit 403
+        // et n'apprend ni les noms ni les types attendus.
+        let mut fault: Option<BadParam> = None;
+        let mut taken = vec![false; defs.len()];
         for (si, pi) in path_params.iter().enumerate() {
+            taken[*pi] = true;
             let Some(raw) = pct_decode(&segs[si], false) else {
                 return bad("bad_path");
             };
             match param_from_text(&defs[*pi], Some(&raw), &live.enums, false) {
                 Ok(v) => params[*pi] = Some(v),
-                Err(b) => return json_bad_param(live, &b),
+                Err(b) => fault = fault.or(Some(b)),
             }
         }
         let started = Instant::now();
@@ -1811,7 +1880,6 @@ impl App {
         let pairs;
         let mut cursor = None;
         let mut limit = None;
-        let mut args = Vec::with_capacity(defs.len());
         if in_query {
             pairs = match parse_pairs(req.uri().query().unwrap_or("")) {
                 Some(p) => p,
@@ -1832,27 +1900,27 @@ impl App {
                     limit_seen = true;
                     match limit_from_text(v, max) {
                         Ok(l) => limit = l,
-                        Err(b) => return json_bad_param(live, &b),
+                        Err(b) => fault = fault.or(Some(b)),
                     }
                     continue;
                 }
                 match defs.iter().position(|d| d.name == *k) {
-                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
+                    Some(pi) if !taken[pi] => {
+                        taken[pi] = true;
                         match param_from_text(&defs[pi], Some(v), &live.enums, false) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(b) => return json_bad_param(live, &b),
+                            Err(b) => fault = fault.or(Some(b)),
                         }
                     }
-                    _ => return json_bad_param(live, &unknown_param(k)),
+                    _ => fault = fault.or_else(|| Some(unknown_param(k))),
                 }
             }
-            for (def, p) in defs.iter().zip(params) {
-                match p
-                    .map(Ok)
-                    .unwrap_or_else(|| param_from_text(def, None, &live.enums, false))
-                {
-                    Ok(v) => args.push(v),
-                    Err(b) => return json_bad_param(live, &b),
+            for (pi, def) in defs.iter().enumerate() {
+                if !taken[pi] {
+                    match param_from_text(def, None, &live.enums, false) {
+                        Ok(v) => params[pi] = Some(v),
+                        Err(b) => fault = fault.or(Some(b)),
+                    }
                 }
             }
         } else {
@@ -1882,45 +1950,49 @@ impl App {
                     _ => return bad("invalid_json"),
                 }
             };
-            // Un champ en trop est refusé, mais après la règle quand elle
-            // peut être jugée : un compte que la règle écarte reçoit 403,
-            // pas la description de ce qu'il aurait dû envoyer.
-            let mut stray: Option<&str> = None;
             for (k, v) in &items {
                 match defs.iter().position(|d| d.name == *k) {
-                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
+                    Some(pi) if !taken[pi] => {
+                        taken[pi] = true;
                         match param_from_json(&defs[pi], Some(v), &live.enums) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(b) => return json_bad_param(live, &b),
+                            Err(b) => fault = fault.or(Some(b)),
                         }
                     }
-                    _ => stray = stray.or(Some(k.as_str())),
+                    _ => fault = fault.or_else(|| Some(unknown_param(k))),
                 }
             }
-            for (def, p) in defs.iter().zip(params) {
-                match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
-                    Ok(v) => args.push(v),
-                    Err(b) => return json_bad_param(live, &b),
-                }
-            }
-            if let Some(k) = stray {
-                let action = (!api.is_view && !api.operator)
-                    .then(|| &program.actions[api.target])
-                    .filter(|a| a.builtin.is_none());
-                if let Some(action) = action {
-                    let mut vals = args.clone();
-                    vals.resize(action.params.len() + action.nlets, Value::Null);
-                    if let Ok(r) = self.store.read() {
-                        let ex = Exec::new(&program.schema, &r, &vals, user, now);
-                        let refused = check_policy(&ex, &action.policy, &mut Slots::new(action.nslots));
-                        if matches!(refused, Err(ExecError::Forbidden)) {
-                            return api_error(live, StatusCode::FORBIDDEN, "forbidden");
-                        }
+            for (pi, def) in defs.iter().enumerate() {
+                if !taken[pi] {
+                    match param_from_json(def, None, &live.enums) {
+                        Ok(v) => params[pi] = Some(v),
+                        Err(b) => fault = fault.or(Some(b)),
                     }
                 }
-                return json_bad_param(live, &unknown_param(k));
             }
         }
+        if let Some(b) = fault {
+            let refused = !api.operator
+                && self.store.read().is_ok_and(|r| {
+                    let judge = |policy: &Policy, nvals: usize, nslots: usize| {
+                        refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now)
+                    };
+                    if api.is_view {
+                        std::iter::once(api.target)
+                            .chain(api.alts.iter().copied())
+                            .map(|v| &program.views[v])
+                            .all(|v| judge(&v.policy, v.params.len(), v.nslots))
+                    } else {
+                        let a = &program.actions[api.target];
+                        a.builtin.is_none() && judge(&a.policy, a.params.len() + a.nlets, a.nslots)
+                    }
+                });
+            if refused {
+                return api_error(live, StatusCode::FORBIDDEN, "forbidden");
+            }
+            return json_bad_param(live, &b);
+        }
+        let args: Vec<Value> = params.into_iter().flatten().collect();
         if api.is_view {
             let mut view = &program.views[api.target];
             let caller = if api.operator {
