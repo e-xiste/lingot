@@ -374,7 +374,37 @@ pub struct Program {
     pub actions: Vec<Action>,
     pub pages: Vec<Page>,
     pub apis: Vec<Api>,
+    /// Fichiers de `static/`, servis sous `/static/<nom>`.
+    pub statics: Vec<StaticFile>,
 }
+
+/// Un fichier statique, chargé en mémoire à la vérification.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StaticFile {
+    pub name: String,
+    pub content_type: &'static str,
+    pub body: Vec<u8>,
+    /// Empreinte du contenu, entre guillemets : la valeur de l'en-tête `ETag`.
+    pub etag: String,
+}
+
+/// Extensions admises dans `static/` et leur type de contenu. Ni HTML ni
+/// JavaScript : Lingot n'envoie aucun script au navigateur.
+pub const STATIC_TYPES: &[(&str, &str)] = &[
+    ("css", "text/css; charset=utf-8"),
+    ("png", "image/png"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("svg", "image/svg+xml"),
+    ("ico", "image/x-icon"),
+    ("woff2", "font/woff2"),
+    ("txt", "text/plain; charset=utf-8"),
+];
+pub const STATIC_MAX_BYTES: usize = 2 << 20;
+pub const STATIC_MAX_FILES: usize = 200;
 
 impl Program {
     pub fn view(&self, name: &str) -> Option<usize> {

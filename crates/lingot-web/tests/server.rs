@@ -36,8 +36,12 @@ impl Resp {
 }
 
 async fn start(name: &str) -> u16 {
+    start_app(name, "reference/todo/app").await
+}
+
+async fn start_app(name: &str, app: &str) -> u16 {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let program = lingot_web::load_program(&root.join("reference/todo/app")).unwrap();
+    let program = lingot_web::load_program(&root.join(app)).unwrap();
     let dir = std::env::temp_dir().join(format!("lingot-web-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
@@ -554,4 +558,33 @@ async fn concurrent_writes_are_grouped_and_all_applied() {
         }
     }
     assert_eq!(seen, 120);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn static_files_are_served_and_revalidated() {
+    let port = start_app("static", "examples/notes/app").await;
+    // Servi sans session, avec son type, sans exécution possible.
+    let css = send(port, "GET", "/static/app.css", &[], "").await;
+    assert_eq!(css.status, 200);
+    assert!(css.body.starts_with("body {"), "{}", css.body);
+    assert_eq!(css.header("content-type"), Some("text/css; charset=utf-8"));
+    assert_eq!(css.header("x-content-type-options"), Some("nosniff"));
+    assert_eq!(css.header("cache-control"), Some("no-cache"));
+    assert_eq!(
+        css.header("content-security-policy"),
+        Some("default-src 'none'; style-src 'unsafe-inline'; sandbox")
+    );
+    // Revalidation : même empreinte, pas de corps.
+    let etag = css.header("etag").unwrap().to_string();
+    let again = send(port, "GET", "/static/app.css", &[("if-none-match", &etag)], "").await;
+    assert_eq!((again.status, again.body.as_str()), (304, ""));
+    let stale = send(port, "GET", "/static/app.css", &[("if-none-match", "\"0\"")], "").await;
+    assert_eq!(stale.status, 200);
+    // Rien d'autre sous `/static/`, et pas d'écriture.
+    assert_eq!(send(port, "GET", "/static/nope.css", &[], "").await.status, 404);
+    assert_eq!(send(port, "GET", "/static/../lingot.toml", &[], "").await.status, 404);
+    assert_eq!(send(port, "POST", "/static/app.css", &[], "").await.status, 405);
+    // La page de connexion charge la feuille de style.
+    let login = send(port, "GET", "/login", &[], "").await;
+    assert!(login.body.contains("href=\"/static/app.css\""), "{}", login.body);
 }

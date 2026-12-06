@@ -8,6 +8,7 @@ Lingot compile une source déclarative en une application web complète (base, s
 app/lingot.toml        configuration
 app/*.lingot           déclarations, ordre et découpage libres
 app/templates/*.html   gabarits
+app/static/*           styles, images, polices
 ```
 
 ```toml
@@ -115,7 +116,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400.
 - `load nom = vue(param => valeur, ...)` : arguments nommés ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404. Une page sans `load` est publique, sauf `authenticated`.
-- Le gabarit `layout` place le contenu par `{{> content}}`. Chemins réservés : `/_action/`, `/_lingot/`, `/api/`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Chemins réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 
 ```sql
 expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
@@ -159,14 +160,14 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 ## Précisions
 
 - Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
-- Les alias de table sont locaux à chaque requête et sous-requête : le même alias se réutilise ailleurs.
+- Les alias de table sont locaux à chaque requête et sous-requête.
 - L'inégalité bornée par l'index porte sur la table filtrée ; une inégalité sur une table jointe est admise comme filtre dans une vue à `limit`.
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
-- `now()` et les `timestamp` sont en UTC. `today()` suit `[server] timezone = "Europe/Paris"` de `lingot.toml` (nom IANA ; UTC si la clé est absente).
+- `now()` et les `timestamp` sont en UTC ; `today()` suit `timezone` de `lingot.toml` (nom IANA).
 - Écriture refusée par une règle : 403, que la ligne visée existe ou non (la réponse ne révèle pas son existence). Par l'API : `{"error": {"code": "forbidden"}}`. Par un formulaire : une page 403 nue, sans retour à la page ni `request.error` ; ne propose le formulaire qu'à qui a le droit. Lecture d'une ligne absente ou d'autrui par `returns one` : 404.
 - Agrégat sans `group by` : une seule ligne, toujours présente ; admis avec `returns one` (`select coalesce(sum(m.qty), 0) as stock from moves m where m.item_id = :item_id`).
 - Total par ligne (stock, nombre d'éléments) : `(select coalesce(sum(m.qty), 0) from moves m where m.item_id = i.id) as stock` dans la projection. `filter` et d'autres conditions y sont admis : `(select count(*) filter (where l.returned_on is null) from loans l where l.item_id = i.id) as open_loans`. Voir `lingot://recettes/agregats`.
-- `x is null` et `x is not null` sont des filtres appliqués après la lecture de l'index, pas des égalités d'index.
+- `x is null` et `x is not null` sont des filtres appliqués après la lecture de l'index.
 - `request.error` ne porte que le code (`invalid_param`), pas le nom du champ fautif.
 - Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
 - `check` et `values` acceptent les mêmes expressions qu'un `where` : `and`, `or`, `not`, comparaisons, `exists`, fonctions.
@@ -181,5 +182,5 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 - `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible. Pour ouvrir la ligne créée, redirige vers une page fixe qui affiche `<a href="/items/{{request.result.id}}">`.
 - Gabarit : `{{#if a == b}}` compare deux chemins ou un chemin et un littéral ; pas de `<`, `>`.
 - Garde de page : une vue `returns one` filtrée par `session.user_id` rend 404 à qui n'a pas la ligne.
-- Style : le v0 ne sert aucun fichier statique (ni CSS, ni image) et l'en-tête `Content-Security-Policy: default-src 'self'` neutralise l'attribut `style`. Les pages sont du HTML sans style.
+- Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. Nom écrit en entier, fichier existant. `style=` et `<style>` sont neutralisés.
 - `data.path` de `lingot.toml` est relatif au répertoire du processus ; `lingot_dev` rend le chemin absolu dans `data`.

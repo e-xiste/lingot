@@ -85,6 +85,8 @@ pub struct FormInfo {
 pub struct Template {
     pub nodes: Vec<TNode>,
     pub forms: Vec<FormInfo>,
+    /// Fichiers statiques nommés par une URL `/static/<nom>` : (nom, position).
+    pub statics: Vec<(String, Span)>,
 }
 
 const URL_ATTRS: &[&str] = &[
@@ -120,6 +122,7 @@ struct P<'a> {
     file_name: &'a str,
     errs: Vec<Diagnostic>,
     forms: Vec<FormInfo>,
+    statics: Vec<(String, Span)>,
     open_form: Option<usize>,
     depth: usize,
 }
@@ -148,6 +151,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         file_name,
         errs: Vec::new(),
         forms: Vec::new(),
+        statics: Vec::new(),
         open_form: None,
         depth: 0,
     };
@@ -171,7 +175,14 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         }
         Err(Abort) => Vec::new(),
     };
-    (Template { nodes, forms: p.forms }, p.errs)
+    (
+        Template {
+            nodes,
+            forms: p.forms,
+            statics: p.statics,
+        },
+        p.errs,
+    )
 }
 
 impl<'a> P<'a> {
@@ -773,6 +784,21 @@ impl<'a> P<'a> {
             || first.starts_with('?')
             || first.starts_with('#');
         if ok_local {
+            // Un fichier statique est nommé en entier : `lingot check` vérifie qu'il existe.
+            if let Some(rest) = first.strip_prefix("/static/")
+                && !matches!(attr, "srcset" | "imagesrcset")
+            {
+                if dynamic {
+                    return self.fail(
+                        "E0509",
+                        span,
+                        format!("static file URL in attribute `{attr}` contains an interpolation"),
+                        "name the file literally: `/static/<file>`; choose between files with `{{#if}}` around whole tags",
+                    );
+                }
+                let name = rest.split(['?', '#']).next().unwrap_or("");
+                self.statics.push((name.to_string(), span));
+            }
             return Ok(());
         }
         let lower = first.to_ascii_lowercase();

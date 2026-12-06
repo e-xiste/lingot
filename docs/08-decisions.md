@@ -206,3 +206,23 @@ Demandé par l'utilisateur : voir et manipuler les deux résultats du POC depuis
 - **Données** : le jeu réduit, en mémoire, rechargé à chaque démarrage et chaque nuit. Les comptes du jeu sont publics par construction (le modèle des mots de passe est dans `docs/05`) ; les fichiers CSV ne sont pas versionnés.
 - **Fidélité** : aucun code applicatif modifié ; seul l'empaquetage de B diffère de son `run.sh` (PostgreSQL en conteneur voisin, ressources réduites).
 - **Limite connue** : derrière le mandataire, Lingot voit une seule adresse cliente ; sa limite de dix connexions par minute s'applique donc par compte, tous visiteurs confondus.
+
+## Après le POC : vers un framework complet (6 décembre 2026)
+
+L'utilisateur juge le premier POC concluant et demande d'avancer en autonomie vers un framework complet, en tenant le site à jour de l'avancement. Conséquences :
+
+- **Le périmètre « v0 » est clos.** La liste « Hors v0 » de `docs/02` n'est plus une interdiction mais un reste à faire ; chaque ajout au langage est daté dans `docs/02` et consigné ici. Les autres règles de `CLAUDE.md` tiennent (refus par défaut, pas d'`unsafe`, peu de dépendances, erreurs avec correction, suite d'acceptation gelée).
+- **Ordre retenu** : d'abord ce qui bloque toute application réelle (fichiers statiques, client derrière un mandataire, calcul), puis les effets externes et les migrations. Répéter le POC et écrire un second cahier des charges restent à faire avant d'élargir beaucoup le langage ; ils coûtent des heures d'agents et de machine, et seront lancés à part.
+- **Budget de la spécification MCP** : il reste de 15 000 octets. Chaque ajout se paie par une coupe ailleurs.
+- **Site** : une page « Avancement » (`/progress/`) tient la feuille de route et le journal des livraisons ; elle est mise à jour à chaque étape.
+
+## Fichiers statiques (6 décembre 2026)
+
+Premier ajout après le POC : l'application Lingot du POC était du HTML nu, faute de pouvoir servir une feuille de style.
+
+- **Un dossier à plat, une liste fermée d'extensions**, ni HTML ni JavaScript : une seule façon de faire, et la règle « aucun script » tient.
+- **Vérifié à la compilation** : une URL `/static/<nom>` d'un gabarit désigne un fichier présent (E0509) ; une URL interpolée est refusée, sinon l'existence ne serait pas vérifiable.
+- **Pas d'adresse à empreinte** : `ETag` et `Cache-Control: no-cache`. Une revalidation par fichier et par page coûte un aller-retour ; une adresse à empreinte demanderait une construction de gabarit de plus. À revoir si une mesure le justifie.
+- **En mémoire** : 2 Mio par fichier, 200 fichiers ; les médias volumineux n'ont pas leur place dans le binaire.
+- **Aucune dépendance ajoutée** ; l'empreinte est un FNV-1a écrit à la main.
+- Spécification MCP : 14 977 octets après coupe de trois redites.

@@ -293,6 +293,17 @@ Ce que le serveur fait, utile pour tester une application sans navigateur :
 - `lingot serve` écrit une ligne par requête : horodatage, méthode, chemin, statut, durées, et `error="..."` le cas échéant.
 - `lingot dev` : si la source est fautive, la version précédente reste servie ; chaque réponse porte alors `X-Lingot-Dev: stale` et `GET /_lingot/dev/status` rend `{"stale": true, "reloads": 3, "errors": "..."}` (`reloads` compte les rechargements appliqués). Un changement de tables sur une base non vide, ou une contrainte `unique` que les lignes existantes violent, est refusé de la même façon.
 
+### Fichiers statiques (ajout du 6 décembre 2026, après le POC)
+
+Le dossier `static/`, à côté de `templates/`, est servi sous `/static/<nom>`, sans session.
+
+- Dossier à plat. Nom en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. Tout écart est l'erreur E0108.
+- Dans un gabarit, une URL `/static/<nom>` s'écrit en entier, sans interpolation, et le fichier doit exister : sinon E0509. Une chaîne de requête ou une ancre après le nom est admise.
+- Le préfixe `/static/` est réservé : une page ne peut pas s'y déclarer (E0508).
+- Réponse : type de contenu déduit de l'extension, `ETag` (empreinte du contenu), `Cache-Control: no-cache` (le navigateur revalide, 304 si inchangé), `X-Content-Type-Options: nosniff` et une politique de contenu fermée, pour qu'un SVG ouvert seul n'exécute rien.
+- Les fichiers sont chargés en mémoire à la vérification ; `lingot dev` les recharge comme le reste de la source.
+- L'attribut `style` et la balise `<style>` restent neutralisés par `Content-Security-Policy: default-src 'self'` : le style passe par une feuille de `static/`.
+
 ## 6. Commandes
 
 | Commande | Effet |

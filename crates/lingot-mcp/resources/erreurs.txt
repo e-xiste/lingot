@@ -39,6 +39,10 @@ Plus de 32 niveaux de parenthèses ou de blocs `{{#if}}`, ou une condition de pl
 Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. Réécris le fichier en UTF-8.
 --- bad none
 --- good none
+# E0108 Fichier statique refusé
+`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus.
+--- bad none
+--- good none
 # E0110 Construction SQL hors du sous-ensemble
 `distinct`, `union`, `with`, `having`, `like`, l'arithmétique et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Pour une date relative, passe-la en paramètre. Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
 --- bad lingot
@@ -299,11 +303,15 @@ page "/all" () load notes = my_notes() render "home.html";
 --- good home
 <form lingot-action="add_note"><input name="title"><button>x</button></form>
 # E0508 Page ou route de page invalide
-Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/` et `/api/` sont réservés ; `login_page` désigne une page déclarée.
+Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/`, `/api/` et `/static/` sont réservés ; `login_page` désigne une page déclarée.
 --- bad lingot
 page "/notes/{note_id}" () render "login.html";
 --- good lingot
 page "/notes/{note_id}" (note_id id) render "login.html";
+# E0509 Fichier statique inconnu ou interpolé
+Une URL `/static/<nom>` désigne un fichier présent dans `static/`, écrit en entier, sans `{{...}}` : `<link rel="stylesheet" href="/static/app.css">`. `href="/static/{{params.theme}}.css"` est refusé ; pour choisir entre deux fichiers, entoure des balises entières d'un `{{#if}}`.
+--- bad none
+--- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`.
 --- bad lingot

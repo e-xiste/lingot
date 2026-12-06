@@ -72,6 +72,7 @@ pub const EXAMPLE: &[(&str, &str)] = example_files![
     "templates/members.html",
     "templates/reminders.html",
     "templates/settings.html",
+    "static/app.css",
 ];
 
 /// L'application d'exemple, tous fichiers concaténés avec leur chemin.

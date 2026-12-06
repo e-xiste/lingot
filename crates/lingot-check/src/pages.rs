@@ -99,13 +99,13 @@ pub fn compile_pages(
             continue;
         };
         if let Some(RawSeg::Lit(first)) = raw.first()
-            && matches!(first.as_str(), "api" | "_action" | "_lingot")
+            && matches!(first.as_str(), "api" | "_action" | "_lingot" | "static")
         {
             c.err(
                 "E0508",
                 p.span,
                 format!("page path \"{}\" uses the reserved prefix `/{first}`", p.path),
-                "choose another path; `/api/` is for `expose`, `/_action/` and `/_lingot/` belong to Lingot",
+                "choose another path; `/api/` is for `expose`, `/static/` serves the files of `static/`, `/_action/` and `/_lingot/` belong to Lingot",
             );
             continue;
         }

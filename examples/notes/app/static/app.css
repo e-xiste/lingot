@@ -1,0 +1,4 @@
+body { font: 1rem/1.5 system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; }
+nav { display: flex; gap: 1rem; align-items: center; margin-bottom: 2rem; }
+.error { color: #a72145; font-weight: 600; }
+form { margin: 0.5rem 0; }

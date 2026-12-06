@@ -41,6 +41,8 @@ pub struct Live {
     page_path_params: Vec<Vec<usize>>,
     api_path_params: Vec<Vec<usize>>,
     page_has_form: Vec<bool>,
+    /// Corps des fichiers statiques, partagés sans copie entre les réponses.
+    statics: Vec<Bytes>,
 }
 
 fn has_form(ops: &[Op]) -> bool {
@@ -83,6 +85,11 @@ impl Live {
             })
             .collect();
         let page_has_form = program.pages.iter().map(|p| has_form(&p.template)).collect();
+        let statics = program
+            .statics
+            .iter()
+            .map(|f| Bytes::copy_from_slice(&f.body))
+            .collect();
         Live {
             program: Arc::new(program),
             router,
@@ -90,6 +97,7 @@ impl Live {
             page_path_params,
             api_path_params,
             page_has_form,
+            statics,
         }
     }
 }
@@ -177,6 +185,31 @@ fn html(status: StatusCode, body: String) -> Resp {
         HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'"),
     );
     h.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
+    r
+}
+
+/// Fichier de `static/` : revalidé par `ETag`, jamais exécutable (pas de
+/// script, et une politique de contenu fermée pour un SVG ouvert seul).
+fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
+    let file = &live.program.statics[i];
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == file.etag));
+    let mut r = if fresh {
+        base(StatusCode::NOT_MODIFIED, file.content_type, Bytes::new())
+    } else {
+        base(StatusCode::OK, file.content_type, live.statics[i].clone())
+    };
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if let Ok(v) = HeaderValue::from_str(&file.etag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
     r
 }
 
@@ -453,6 +486,7 @@ impl App {
             }
             Found::WrongMethod(allow) => wrong_method(allow),
             Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+            Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {
                     let err = self.dev_error();

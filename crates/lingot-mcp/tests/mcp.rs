@@ -149,7 +149,7 @@ fn every_error_code_has_a_true_sheet() {
 fn the_example_is_complete_and_valid() {
     let app = root().join("examples/notes/app");
     let mut on_disk = Vec::new();
-    for dir in ["", "templates"] {
+    for dir in ["", "templates", "static"] {
         for e in std::fs::read_dir(app.join(dir)).unwrap().flatten() {
             if e.metadata().unwrap().is_file() {
                 let name = e.file_name().to_string_lossy().to_string();

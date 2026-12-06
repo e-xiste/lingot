@@ -228,3 +228,9 @@ Questions ouvertes : les ressources MCP et les documents du dépôt restent en f
 Les deux livraisons tournent sur https://todo-lingot.lingot.run et https://todo-symfony.lingot.run (VM mutualisée, jeu réduit, remise à zéro nocturne), liées depuis la page du POC. Les deux images passent les 95 tests d'acceptation en local avant envoi. Sources dans `poc/`.
 
 Défaut relevé : Lingot ne lit pas l'adresse du client transmise par un mandataire (`X-Forwarded-For`), alors qu'il en exige un pour le TLS ; la limite de connexions ne distingue donc plus les visiteurs.
+
+## Fichiers statiques (6 décembre 2026)
+
+`static/` servi sous `/static/<nom>` : erreurs E0108 et E0509, routage, `ETag` et 304, rechargement en `dev`, feuille de style dans `examples/notes`, spécification et fiches MCP à jour. 96 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée sur la référence.
+
+Questions ouvertes : pas d'adresse à empreinte (cache long) ; pas de sous-dossiers ; les livraisons du POC restent non stylées, par fidélité à l'essai.

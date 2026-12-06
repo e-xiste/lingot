@@ -9,6 +9,8 @@ pub enum Target {
     /// Formulaire : `POST /_action/<nom>`.
     Form(usize),
     Api(usize),
+    /// Fichier de `static/` : `GET /static/<nom>`.
+    Static(usize),
     Health,
     /// Mode `dev` : état du dernier rechargement.
     DevStatus,
@@ -62,6 +64,9 @@ impl Router {
                 })
                 .collect();
             r.add(&segs, !api.is_view, Target::Api(i));
+        }
+        for (i, f) in p.statics.iter().enumerate() {
+            r.add(&[Some("static"), Some(f.name.as_str())], false, Target::Static(i));
         }
         r.add(&[Some("_lingot"), Some("health")], false, Target::Health);
         r.add(

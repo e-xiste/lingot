@@ -31,12 +31,14 @@ pub struct SourceSet {
     pub files: Vec<(String, String)>,
     /// (nom du fichier sans dossier, contenu).
     pub templates: Vec<(String, String)>,
+    /// Fichiers de `static/` : (nom sans dossier, contenu), triés par nom.
+    pub statics: Vec<(String, Vec<u8>)>,
     /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
     pub unreadable: Vec<(String, String)>,
 }
 
 impl SourceSet {
-    /// Lit `lingot.toml`, les `*.lingot` et `templates/*.html` d'un dossier.
+    /// Lit `lingot.toml`, les `*.lingot`, `templates/*.html` et `static/*` d'un dossier.
     pub fn load(dir: &Path) -> std::io::Result<SourceSet> {
         let mut set = SourceSet {
             toml: std::fs::read_to_string(dir.join("lingot.toml")).ok(),
@@ -72,6 +74,32 @@ impl SourceSet {
             }
         }
         set.templates.sort();
+        if let Ok(rd) = std::fs::read_dir(dir.join("static")) {
+            for entry in rd {
+                let path = entry?.path();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                // Un sous-dossier ou un fichier trop gros est gardé vide : `check` le refuse (E0108).
+                let too_big = path.metadata().is_ok_and(|m| m.len() > ir::STATIC_MAX_BYTES as u64);
+                if path.is_dir() || too_big {
+                    let marker = if too_big {
+                        vec![0; ir::STATIC_MAX_BYTES + 1]
+                    } else {
+                        Vec::new()
+                    };
+                    set.statics
+                        .push((if too_big { name } else { format!("{name}/") }, marker));
+                    continue;
+                }
+                match std::fs::read(&path) {
+                    Ok(body) => set.statics.push((name, body)),
+                    Err(e) => set.unreadable.push((format!("static/{name}"), e.to_string())),
+                }
+            }
+        }
+        set.statics.sort();
         Ok(set)
     }
 }
@@ -96,6 +124,92 @@ struct Decls<'a> {
     policies: Vec<&'a ast::PolicyDecl>,
     pages: Vec<&'a ast::PageDecl>,
     exposes: Vec<&'a ast::ExposeDecl>,
+}
+
+/// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Valide les fichiers de `static/` (E0108) et prépare ceux qui seront servis.
+fn static_files(src: &SourceSet, errs: &mut Vec<Diagnostic>) -> Vec<ir::StaticFile> {
+    let mut out = Vec::new();
+    let mut refuse = |name: &str, msg: String, fix: String| {
+        errs.push(Diagnostic::new(
+            "E0108",
+            &format!("static/{name}"),
+            Span::new(0, 1, 1),
+            msg,
+            fix,
+        ));
+    };
+    let allowed = || {
+        let exts: Vec<String> = ir::STATIC_TYPES.iter().map(|t| format!("`.{}`", t.0)).collect();
+        exts.join(", ")
+    };
+    if src.statics.len() > ir::STATIC_MAX_FILES {
+        refuse(
+            "",
+            format!(
+                "`static/` holds {} files, the limit is {}",
+                src.statics.len(),
+                ir::STATIC_MAX_FILES
+            ),
+            "remove files that no template uses".to_string(),
+        );
+    }
+    for (name, body) in &src.statics {
+        if name.ends_with('/') {
+            refuse(
+                name,
+                format!("`static/{name}` is a folder"),
+                "`static/` is flat: move the files up and name them `static/<file>`".to_string(),
+            );
+            continue;
+        }
+        let well_named = name.len() <= 100
+            && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+        if !well_named {
+            refuse(
+                name,
+                format!("static file name `{name}` is not allowed"),
+                "use lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit".to_string(),
+            );
+            continue;
+        }
+        let ext = name.rsplit_once('.').map_or("", |p| p.1);
+        let Some((_, content_type)) = ir::STATIC_TYPES.iter().find(|t| t.0 == ext) else {
+            refuse(
+                name,
+                format!("static file `{name}` has an extension that Lingot does not serve"),
+                format!(
+                    "allowed extensions: {}; Lingot sends no JavaScript and no HTML from `static/`",
+                    allowed()
+                ),
+            );
+            continue;
+        };
+        if body.len() > ir::STATIC_MAX_BYTES {
+            refuse(
+                name,
+                format!("static file `{name}` is larger than {} MiB", ir::STATIC_MAX_BYTES >> 20),
+                "compress or resize it, or host large media outside the application".to_string(),
+            );
+            continue;
+        }
+        out.push(ir::StaticFile {
+            name: name.clone(),
+            content_type,
+            body: body.clone(),
+            etag: format!("\"{:016x}\"", fnv1a(body)),
+        });
+    }
+    out
 }
 
 /// Vérifie toute la source d'une application.
@@ -126,11 +240,31 @@ pub fn check(src: &SourceSet) -> Checked {
         broken.extend(b);
     }
     let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
+    let statics = static_files(src, &mut errs);
     let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
     for (i, (name, text)) in src.templates.iter().enumerate() {
         let file = (tpl_base + i) as u32;
         let (t, e) = parse_template(file, &files[file as usize], text);
         errs.extend(e);
+        for (wanted, span) in &t.statics {
+            if !src.statics.iter().any(|s| s.0 == *wanted) {
+                let known: Vec<String> = src.statics.iter().map(|s| format!("`/static/{}`", s.0)).collect();
+                errs.push(Diagnostic::new(
+                    "E0509",
+                    &files[file as usize],
+                    *span,
+                    format!("static file `static/{wanted}` does not exist"),
+                    if known.is_empty() {
+                        format!("create the file `static/{wanted}` next to `templates/`")
+                    } else {
+                        format!(
+                            "create `static/{wanted}`, or use an existing file: {}",
+                            known.join(", ")
+                        )
+                    },
+                ));
+            }
+        }
         templates.insert(name.clone(), (t, file));
     }
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
@@ -237,6 +371,7 @@ pub fn check(src: &SourceSet) -> Checked {
             actions: actions.into_iter().flatten().collect(),
             pages,
             apis,
+            statics,
         }),
         _ => None,
     };

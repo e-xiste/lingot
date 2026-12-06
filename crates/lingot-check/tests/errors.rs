@@ -423,6 +423,8 @@ fn every_error_code_has_a_minimal_trigger() {
     }
     // E0107 (fichier illisible) a son propre test : il ne vient pas d'une source.
     seen.push("E0107");
+    // E0108 et E0509 (fichiers statiques) aussi : voir `static_files_are_checked`.
+    seen.extend(["E0108", "E0509"]);
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }
@@ -629,4 +631,54 @@ fn timezone_is_checked() {
     assert_eq!(codes("", HOME, &with("\"Nowhere/City\"")), ["E0130"]);
     assert_eq!(codes("", HOME, &with("\"../etc/passwd\"")), ["E0130"]);
     assert_eq!(codes("", HOME, &with("1")), ["E0130"]);
+}
+
+#[test]
+fn static_files_are_checked() {
+    let link = |href: &str| format!("<link rel=\"stylesheet\" href=\"{href}\">{HOME}");
+    let with = |statics: &[(&str, &[u8])], home: &str| {
+        let mut src = app("", home, TOML);
+        src.statics = statics.iter().map(|(n, b)| (n.to_string(), b.to_vec())).collect();
+        check(&src)
+    };
+    // Un fichier présent et nommé en entier : servi, avec son type et son empreinte.
+    let ok = with(&[("app.css", b"body{}")], &link("/static/app.css?v=2"));
+    assert!(ok.errors.is_empty(), "{:#?}", ok.errors);
+    let file = &ok.program.unwrap().statics[0];
+    assert_eq!(
+        (file.name.as_str(), file.content_type),
+        ("app.css", "text/css; charset=utf-8")
+    );
+    assert!(file.etag.starts_with('"') && file.etag.len() == 18, "{}", file.etag);
+
+    // Fichier absent : l'erreur nomme ceux qui existent.
+    let missing = with(&[("app.css", b"")], &link("/static/style.css"));
+    assert_eq!(missing.errors[0].code, "E0509");
+    assert!(
+        missing.errors[0].fix.contains("`/static/app.css`"),
+        "{}",
+        missing.errors[0].fix
+    );
+    assert!(missing.errors[0].file.ends_with("home.html") && missing.errors[0].line == 1);
+    // URL interpolée : refusée, même si un fichier existe.
+    let dynamic = with(&[("app.css", b"")], &link("/static/{{params.x}}.css"));
+    assert_eq!(dynamic.errors[0].code, "E0509");
+
+    // Ni script, ni HTML, ni nom libre, ni sous-dossier, ni fichier trop gros.
+    for (name, body) in [
+        ("app.js", vec![1]),
+        ("page.html", vec![1]),
+        ("Logo.png", vec![1]),
+        ("img/", vec![]),
+        ("big.png", vec![0; (2 << 20) + 1]),
+    ] {
+        let res = with(&[(name, &body)], HOME);
+        assert_eq!(res.errors.len(), 1, "{name}: {:#?}", res.errors);
+        let e = &res.errors[0];
+        assert_eq!(e.code, "E0108", "{name}");
+        assert!(!e.fix.is_empty() && e.file.starts_with("static/"), "{e:?}");
+    }
+    // Le préfixe `/static/` n'est pas une page.
+    let page = check(&app("page \"/static/x\" () render \"home.html\";", HOME, TOML));
+    assert!(page.errors.iter().any(|e| e.code == "E0508"), "{:#?}", page.errors);
 }
