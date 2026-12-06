@@ -9,6 +9,8 @@ et colorés ici. Bibliothèque standard seulement, aucun JavaScript produit.
 
 import html
 import re
+import sys
+from html.parser import HTMLParser
 import shutil
 from pathlib import Path
 
@@ -232,6 +234,51 @@ def page(lang: str, meta: dict, body: str) -> str:
 """
 
 
+VOID = {"meta", "link", "br", "img", "hr", "input", "path", "rect", "circle", "line", "polyline", "source"}
+
+
+class Balance(HTMLParser):
+    """Contrôle qu'une page rendue ouvre et ferme ses balises dans l'ordre."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.stack: list[str] = []
+        self.faults: list[str] = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag in VOID:
+            return
+        if not self.stack or self.stack[-1] != tag:
+            line, _ = self.getpos()
+            self.faults.append(f"line {line}: </{tag}> closes <{self.stack[-1] if self.stack else 'nothing'}>")
+            if tag in self.stack:
+                while self.stack and self.stack.pop() != tag:
+                    pass
+        else:
+            self.stack.pop()
+
+    def handle_data(self, data):
+        # Un chevron nu dans le texte trahit une balise coupée.
+        if "<" in data or data.strip() == ">":
+            line, _ = self.getpos()
+            self.faults.append(f"line {line}: stray `{data.strip()[:20]}`")
+
+
+def checked(rendered: str, src: Path) -> str:
+    """Refuse de publier une page mal formée : une insertion ratée s'est déjà vue en ligne."""
+    b = Balance()
+    b.feed(rendered)
+    b.close()
+    faults = b.faults + [f"<{t}> never closed" for t in b.stack]
+    if faults:
+        sys.exit(f"{src}: malformed HTML\n  " + "\n  ".join(faults[:8]))
+    return rendered
+
+
 def main() -> None:
     if DIST.exists():
         shutil.rmtree(DIST)
@@ -242,11 +289,11 @@ def main() -> None:
             head, body = src.read_text(encoding="utf-8").split("\n---\n", 1)
             meta = dict(line.split(": ", 1) for line in head.splitlines() if line.strip())
             if meta["path"] == "/404.html":
-                (DIST / "404.html").write_text(page(lang, meta, body), encoding="utf-8")
+                (DIST / "404.html").write_text(checked(page(lang, meta, body), src), encoding="utf-8")
                 continue
             out = DIST / (L["prefix"] + meta["path"]).strip("/") / "index.html"
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_text(page(lang, meta, body), encoding="utf-8")
+            out.write_text(checked(page(lang, meta, body), src), encoding="utf-8")
             urls.append(L["prefix"] + meta["path"])
     sitemap = "".join(f"<url><loc>{ORIGIN}{u}</loc></url>" for u in sorted(urls))
     (DIST / "sitemap.xml").write_text(

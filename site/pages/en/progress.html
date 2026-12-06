@@ -19,7 +19,7 @@ description: What is done, what is in progress and what remains before a complet
 <ul class="road">
 <li><span class="tag tag-done">Done</span>First POC: Lingot versus Symfony, one trial per stack.</li>
 <li><span class="tag tag-todo">To do</span>Repeat the POC, three to five trials per stack, to learn the variance.</li>
-<li><span class="tag tag-todo">To do</span>A second set of requirements that Lingot did not inspire: emails, files, amounts, computations.</li>
+<li><span class="tag tag-now">In progress</span>A second set of requirements that Lingot did not inspire: emails, files, amounts, computations.</li>
 <li><span class="tag tag-todo">To do</span>A jury and agents independent from the author.</li>
 </ul>
 
@@ -78,11 +78,11 @@ description: What is done, what is in progress and what remains before a complet
 
 <section class="band band-mist">
 <div class="wrap text">
-<h2 class="bar-purple">Changelog</h2<dd><p><strong>Second subject, first draft: 250 tests out of 312.</strong> An agent wrote the booking application in Lingot with only the documentation served to agents: 1,171 lines, 12 calls to the checker. No failure comes from a business rule; the 62 point to six gaps in the language or the server, one of which explains 41. They are being fixed.</p></dd>
-<dd><p><strong>Local time.</strong> <code>:day + interval '9 hours'</code> gives 9 a.m. on that day, including the two daylight-saving days, where the computation was off by one hour.</p></dd>
->
+<h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
+<dd><p><strong>Second subject, first draft: 250 tests out of 312.</strong> An agent wrote the booking application in Lingot with only the documentation served to agents: 1,171 lines, 12 calls to the checker. No failure comes from a business rule; the 62 point to six gaps in the language or the server, one of which explains 41. They are being fixed.</p></dd>
+<dd><p><strong>Local time.</strong> <code>:day + interval '9 hours'</code> gives 9 a.m. on that day, including the two daylight-saving days, where the computation was off by one hour.</p></dd>
 <dd><p><strong>Read budget.</strong> Our tester agent stopped the server with nine requests: a public view, accepted by the compiler, whose join read without end. Every view and every action now stops beyond 200,000 rows read (<code>max_rows_read</code>), with the code <code>too_costly</code>. Compile-time rules say how a query reads; only this budget says how much.</p></dd>
 <dd><p><strong>Shape of API responses.</strong> Nested objects (<code>s.name as service.name</code>), page size chosen by the caller (<code>page 50 max 100</code>), entry conditions on a view (<code>check ... else 'invalid'</code>), an action answered by a view, renamable error codes.</p></dd>
 <dd><p><strong>Queries.</strong> Sorting and grouping on a computed value (<code>group by date(b.start)</code>), series of values (<code>generate_series(0, 35)</code>), text search (<code>contains</code>). A view that must read a whole table, such as a catalog, declares it: <code>scan (services)</code>. Lingot still rejects a scan that is not written down.</p></dd>

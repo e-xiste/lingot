@@ -19,7 +19,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <ul class="road">
 <li><span class="tag tag-done">Fait</span>Premier POC : Lingot contre Symfony, un essai par pile.</li>
 <li><span class="tag tag-todo">À faire</span>Répéter le POC, trois à cinq essais par pile, pour connaître la variance.</li>
-<li><span class="tag tag-todo">À faire</span>Un second cahier des charges que Lingot n'a pas inspiré : e-mails, fichiers, montants, calculs.</li>
+<li><span class="tag tag-now">En cours</span>Un second cahier des charges que Lingot n'a pas inspiré : e-mails, fichiers, montants, calculs.</li>
 <li><span class="tag tag-todo">À faire</span>Un jury et des agents indépendants de l'auteur.</li>
 </ul>
 
@@ -79,10 +79,10 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <section class="band band-mist">
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
-<dl class=<dd><p><strong>Second sujet, premier jet : 250 tests sur 312.</strong> Un agent a écrit l'application de réservation en Lingot avec la seule documentation servie aux agents : 1 171 lignes, 12 appels au vérificateur. Aucun échec ne tient à une règle métier ; les 62 désignent six manques du langage ou du serveur, dont un seul en explique 41. Ils sont en cours de correction.</p></dd>
-<dd><p><strong>Heure locale.</strong> <code>:day + interval '9 hours'</code> donne 9 h ce jour-là, y compris les deux jours de changement d'heure, où le calcul était décalé d'une heure.</p></dd>
-"log">
+<dl class="log">
 <dt>6 décembre 2026</dt>
+<dd><p><strong>Second sujet, premier jet : 250 tests sur 312.</strong> Un agent a écrit l'application de réservation en Lingot avec la seule documentation servie aux agents : 1 171 lignes, 12 appels au vérificateur. Aucun échec ne tient à une règle métier ; les 62 désignent six manques du langage ou du serveur, dont un seul en explique 41. Ils sont en cours de correction.</p></dd>
+<dd><p><strong>Heure locale.</strong> <code>:day + interval '9 hours'</code> donne 9 h ce jour-là, y compris les deux jours de changement d'heure, où le calcul était décalé d'une heure.</p></dd>
 <dd><p><strong>Budget de lecture.</strong> Notre agent testeur a arrêté le serveur avec neuf requêtes : une vue publique, acceptée par le compilateur, dont la jointure lisait sans fin. Chaque vue et chaque action s'arrête maintenant au-delà de 200 000 lignes lues (<code>max_rows_read</code>), avec le code <code>too_costly</code>. Les règles de compilation disent comment une requête lit ; seul ce budget dit combien.</p></dd>
 <dd><p><strong>Forme des réponses de l'API.</strong> Objets imbriqués (<code>s.name as service.name</code>), taille de page choisie par l'appelant (<code>page 50 max 100</code>), conditions d'entrée d'une vue (<code>check ... else 'invalid'</code>), réponse d'une action par une vue, codes d'erreur renommables.</p></dd>
 <dd><p><strong>Requêtes.</strong> Tri et regroupement sur un calcul (<code>group by date(b.start)</code>), suite de valeurs (<code>generate_series(0, 35)</code>), recherche de texte (<code>contains</code>). Une vue qui doit lire toute une table, comme un catalogue, le déclare : <code>scan (services)</code>. Lingot refuse toujours le parcours qui n'est pas écrit.</p></dd>
