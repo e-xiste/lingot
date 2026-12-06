@@ -193,6 +193,6 @@ Demandé par l'utilisateur : un site simple qui présente le projet, le POC et l
 - **Statique, hors du framework** : le dossier `site/` ne dépend d'aucune crate. Lingot v0 ne sert ni feuille de style ni image, il ne peut donc pas servir son propre site.
 - **Aucune dépendance, aucun JavaScript** : `site/build.py` (Python, bibliothèque standard) assemble les pages de `site/pages/` dans `site/dist/`, échappe et colore les blocs de code.
 - **Habillage** : ergonomie d'angular.dev (rail de navigation, menu de documentation, sommaire de page), habillage de rust-lang.org (bandes de couleur pleines, Alfa Slab One, Fira Sans). Polices sous licence OFL, hébergées avec le site.
-- **Langue** : français, comme la documentation du dépôt.
+- **Langues** : anglais à la racine, français sous `/fr/`, à la demande de l'utilisateur (6 décembre). Mêmes adresses dans les deux langues, liens `hreflang`, bascule dans le rail. Pas de détection de la langue du navigateur : elle demanderait du code côté serveur ou du JavaScript.
 - **Hébergement** : Cloudflare Workers en fichiers seuls (`site/wrangler.jsonc`), domaine `lingot.run`.
 - **Contenu vérifié** : l'application du tutoriel (`memo`) passe `lingot check` et a été essayée par HTTP (inscription, ajout, renvoi d'un anonyme vers `/login`). Les chiffres viennent du journal de bord et de `mesures/`.

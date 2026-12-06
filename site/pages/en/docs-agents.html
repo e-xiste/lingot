@@ -1,0 +1,67 @@
+path: /docs/agents/
+section: docs
+title: Connect an AI agent to Lingot
+h1: Connect an agent
+description: Lingot's MCP server gives an AI agent the language specification, a complete example, recipes and the checking tools.
+---
+<p class="lede">Lingot is not meant to be written by hand. The binary ships an MCP server that gives an agent everything it needs: the language, an example, recipes and the tools to correct itself.</p>
+
+<div class="callout"><p>The resources served to the agent are written in French. Current models read them without trouble; compiler messages are in English.</p></div>
+
+<h2 id="connect">Connect the server</h2>
+<p>The server speaks MCP over standard input and output: <code>lingot mcp</code>. With Claude Code:</p>
+```sh
+claude mcp add lingot -- /path/to/lingot mcp
+```
+<p>With another client, declare a local server with the command <code>lingot</code> and the argument <code>mcp</code>:</p>
+```text
+{
+  "mcpServers": {
+    "lingot": { "command": "/path/to/lingot", "args": ["mcp"] }
+  }
+}
+```
+
+<h2 id="resources">What the agent can read</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Resource</th><th>Content</th></tr></thead>
+<tbody>
+<tr><th><code>lingot://spec</code></th><td>The language specification, in under 15,000 bytes. To be read first.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>A whole application: shared notebooks, roles, keywords, reminders, API.</td></tr>
+<tr><th><code>lingot://recettes/&lt;topic&gt;</code></th><td>Seven recipes: aggregates, API, authentication, collections, forms, pagination, sharing.</td></tr>
+<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>The details of a compiler error and its fix.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="tools">What the agent can run</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Tool</th><th>Role</th></tr></thead>
+<tbody>
+<tr><th><code>lingot_check</code></th><td>Checks the source. Every error has a code, a position and a <code>fix</code> field.</td></tr>
+<tr><th><code>lingot_explain</code></th><td>Shows the plan of a view: indexes used, maximum rows read.</td></tr>
+<tr><th><code>lingot_access</code></th><td>Lists, for every view and action, its access rule and the tables it touches.</td></tr>
+<tr><th><code>lingot_dev</code></th><td>Serves the application and reloads it on every change, to try it over HTTP.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="prompt">A starting prompt</h2>
+<p>Give the agent your requirements and instructions along these lines:</p>
+```text
+Write this application in Lingot in the app/ folder.
+First read lingot://spec, then lingot://exemples/notes.
+Run lingot_check after every change and fix what the fix field says.
+When lingot_check returns no error, serve the application with lingot_dev
+and try every requirement over HTTP.
+```
+<p>In the <a href="/poc/">POC</a>, a Claude Opus 5.5 agent starting from this documentation alone delivered a shared task application that passed the 95 acceptance tests in the first round, in 8 minutes 27.</p>
+
+<h2 id="review">What is left for you to review</h2>
+<p>The source stays short and readable. Two readings are enough to audit it:</p>
+<ul>
+<li><strong>The access rules.</strong> <code>lingot access app</code> lists them all, with the tables each view and each action touches.</li>
+<li><strong>The plans.</strong> <code>lingot explain app &lt;view&gt;</code> shows what each screen really reads.</li>
+</ul>

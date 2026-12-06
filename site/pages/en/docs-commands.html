@@ -1,0 +1,63 @@
+path: /docs/commands/
+section: docs
+title: Lingot commands and going to production
+h1: Commands and production
+description: The seven commands of the lingot binary, CSV data import and what to know before serving an application.
+---
+<p class="lede">A single binary does everything: check the source, explain a view, serve the application and load data.</p>
+
+<h2 id="commands">The commands</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Command</th><th>Role</th></tr></thead>
+<tbody>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix.</td></tr>
+<tr><th><code>lingot explain &lt;app&gt; &lt;view&gt; [--json]</code></th><td>Shows the plan of a view and the deduced indexes.</td></tr>
+<tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Lists the access rules and the tables touched.</td></tr>
+<tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it whenever a file changes.</td></tr>
+<tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database.</td></tr>
+<tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="dev">Developing</h2>
+<p><code>lingot dev</code> watches the application folder. If the source becomes invalid, the previous version keeps answering and the error is printed in the terminal. <code>GET /_lingot/dev/status</code> returns the reload state as JSON, for an agent waiting for its change to be served.</p>
+<p>When the deduced indexes change, <code>dev</code> rebuilds them. When a table changes while the database holds rows, Lingot refuses to start: v0 does not migrate data. Delete the data file, or import again.</p>
+
+<h2 id="serve">Serving</h2>
+```sh
+lingot serve app
+```
+<ul>
+<li>The port and the data file path come from <code>lingot.toml</code>. The path is relative to the folder the process is started from.</li>
+<li><code>serve</code> writes one line per request to standard output; <code>LINGOT_LOG=off</code> turns them off.</li>
+<li><code>LINGOT_CACHE_MB</code> sets the storage cache, 512 MB by default.</li>
+<li>Lingot serves HTTP/1.1 without TLS: put a proxy in front of it.</li>
+<li><code>serve</code> refuses to start if the schema of the source differs from the one in the data file.</li>
+</ul>
+
+<h2 id="import">Importing data</h2>
+```sh
+lingot import app --dir data-files/
+```
+<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept. Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import.</p>
+<p>To start from scratch, delete the data file.</p>
+
+<h2 id="timezone">Time zone</h2>
+<p><code>now()</code> and <code>timestamp</code> values are in UTC. <code>today()</code> follows the application's time zone:</p>
+```toml
+[server]
+port = 8080
+timezone = "Europe/Paris"
+```
+
+<h2 id="limits">Known limits</h2>
+<ul>
+<li>No static files, so no stylesheet and no image.</li>
+<li>One write transaction at a time.</li>
+<li>No schema migration on a populated database.</li>
+<li>The login attempt limit cannot be configured.</li>
+</ul>
+<p>The <a href="{{github}}/blob/main/docs/journal-de-bord.md">project log</a> (in French) keeps the list of open defects, and <a href="{{github}}/issues">GitHub issues</a> are open for feedback.</p>

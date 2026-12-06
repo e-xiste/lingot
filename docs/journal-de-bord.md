@@ -219,6 +219,6 @@ Défauts de Lingot relevés par l'agent A : la limite de vingt étiquettes ne s'
 
 ## Site lingot.run (5 décembre 2026)
 
-Site statique dans `site/` : accueil, page du POC et des tests, quatre pages de documentation (démarrer, langage, brancher un agent, commandes et production), page 404. Six pages, 17 fichiers, aucun JavaScript. Décisions dans `docs/08-decisions.md`.
+Site statique dans `site/` : accueil, page du POC et des tests, quatre pages de documentation (démarrer, langage, brancher un agent, commandes et production), page 404. Six pages par langue (anglais et français), aucun JavaScript. En ligne sur https://lingot.run depuis le 6 décembre. Décisions dans `docs/08-decisions.md`.
 
-Questions ouvertes : le site est en français seulement ; les chiffres des pages sont recopiés à la main depuis `mesures/`.
+Questions ouvertes : les ressources MCP et les documents du dépôt restent en français seulement ; les chiffres des pages sont recopiés à la main depuis `mesures/`.

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assemble le site lingot.run : `python3 site/build.py` écrit `site/dist/`.
 
-Une page est un fichier de `pages/` : un en-tête `clé: valeur`, une ligne
+Une page est un fichier de `pages/<langue>/` (anglais à la racine, français sous
+`/fr/`) : un en-tête `clé: valeur`, une ligne
 `---`, puis du HTML. Les blocs de code s'écrivent entre ``` et sont échappés
 et colorés ici. Bibliothèque standard seulement, aucun JavaScript produit.
 """
@@ -73,88 +74,144 @@ LOGO = (
     '<path d="M11 4h26l9 24H2z" fill="#ffc832"/><path d="M11 4h26l2.600 7H8.400z" fill="#ffe08a"/></svg>'
 )
 
-RAIL = [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("poc", "/poc/", "POC", "poc")]
+LANGS = {
+    "en": {
+        "prefix": "",
+        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("poc", "/poc/", "POC", "poc")],
+        "docs": [
+            ("/docs/", "Get started"),
+            ("/docs/language/", "The language"),
+            ("/docs/agents/", "Connect an agent"),
+            ("/docs/commands/", "Commands and production"),
+        ],
+        "main_nav": "Main",
+        "logo": "Lingot, home",
+        "doc_nav": "Documentation",
+        "toc": "On this page",
+        "next": "Next page: ",
+        "skip": "Skip to content",
+        "switch": ("fr", "Français", "FR"),
+        "foot": ["Documentation", "POC and measurements", "Source code", "MIT license"],
+        "foot_note": "Lingot is a first draft, version 0.0.1. This site is HTML and CSS, with no JavaScript.",
+    },
+    "fr": {
+        "prefix": "/fr",
+        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("poc", "/poc/", "POC", "poc")],
+        "docs": [
+            ("/docs/", "Démarrer"),
+            ("/docs/language/", "Le langage"),
+            ("/docs/agents/", "Brancher un agent"),
+            ("/docs/commands/", "Commandes et production"),
+        ],
+        "main_nav": "Principale",
+        "logo": "Lingot, accueil",
+        "doc_nav": "Documentation",
+        "toc": "Sur cette page",
+        "next": "Page suivante : ",
+        "skip": "Aller au contenu",
+        "switch": ("en", "English", "EN"),
+        "foot": ["Documentation", "POC et mesures", "Code source", "Licence MIT"],
+        "foot_note": "Lingot est un premier jet, version 0.0.1. Ce site est du HTML et du CSS, sans JavaScript.",
+    },
+}
 
-DOCS = [
-    ("/docs/", "Démarrer"),
-    ("/docs/langage/", "Le langage"),
-    ("/docs/agents/", "Brancher un agent"),
-    ("/docs/commandes/", "Commandes et production"),
-]
 
-
-def rail(section: str) -> str:
+def rail(lang: str, section: str, path: str) -> str:
+    L = LANGS[lang]
     items = []
-    for key, href, label, ico in RAIL:
+    for key, href, label, ico in L["rail"]:
         current = ' aria-current="page"' if key == section else ""
-        items.append(f'<a href="{href}"{current}>{icon(ico)}<span>{label}</span></a>')
-    items.append(f'<a class="rail-out" href="{GITHUB}">{icon("github")}<span>GitHub</span></a>')
+        items.append(f'<a href="{L["prefix"]}{href}"{current}>{icon(ico)}<span>{label}</span></a>')
+    other, name, short = L["switch"]
+    target = LANGS[other]["prefix"] + ("/" if path == "/404.html" else path)
+    items.append(
+        f'<a class="rail-out rail-lang" href="{target}" hreflang="{other}" lang="{other}" '
+        f'aria-label="{name}"><b aria-hidden="true">{short}</b><span>{name}</span></a>'
+    )
+    items.append(f'<a href="{GITHUB}">{icon("github")}<span>GitHub</span></a>')
     return (
-        '<header class="rail"><a class="rail-logo" href="/" aria-label="Lingot, accueil">'
-        f'{LOGO}</a><nav aria-label="Principale">{"".join(items)}</nav></header>'
+        f'<header class="rail"><a class="rail-logo" href="{L["prefix"]}/" aria-label="{L["logo"]}">'
+        f'{LOGO}</a><nav aria-label="{L["main_nav"]}">{"".join(items)}</nav></header>'
     )
 
 
-def docs_nav(path: str) -> str:
+def docs_nav(lang: str, path: str) -> str:
+    L = LANGS[lang]
     links = "".join(
-        f'<li><a href="{href}"{" aria-current=\"page\"" if href == path else ""}>{label}</a></li>'
-        for href, label in DOCS
+        f'<li><a href="{L["prefix"]}{href}"{" aria-current=\"page\"" if href == path else ""}>{label}</a></li>'
+        for href, label in L["docs"]
     )
-    return f'<nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul>{links}</ul></nav>'
+    return f'<nav class="docnav" aria-label="{L["doc_nav"]}"><p>{L["doc_nav"]}</p><ul>{links}</ul></nav>'
 
 
-def toc(body: str) -> str:
+def toc(lang: str, body: str) -> str:
     heads = re.findall(r'<h2 id="([^"]+)">(.*?)</h2>', body)
     if not heads:
         return ""
+    title = LANGS[lang]["toc"]
     links = "".join(f'<li><a href="#{i}">{re.sub("<[^>]+>", "", t)}</a></li>' for i, t in heads)
-    return f'<nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul>{links}</ul></nav>'
+    return f'<nav class="toc" aria-label="{title}"><p>{title}</p><ul>{links}</ul></nav>'
 
 
-def next_doc(path: str) -> str:
-    hrefs = [h for h, _ in DOCS]
+def next_doc(lang: str, path: str) -> str:
+    L = LANGS[lang]
+    hrefs = [h for h, _ in L["docs"]]
     i = hrefs.index(path)
-    if i + 1 == len(DOCS):
+    if i + 1 == len(hrefs):
         return ""
-    href, label = DOCS[i + 1]
-    return f'<p class="next"><a href="{href}">Page suivante : {label}</a></p>'
+    href, label = L["docs"][i + 1]
+    return f'<p class="next"><a href="{L["prefix"]}{href}">{L["next"]}{label}</a></p>'
 
 
-FOOTER = f"""<footer class="foot"><div class="wrap">
+def footer(lang: str) -> str:
+    L = LANGS[lang]
+    a, b, c, d = L["foot"]
+    return f"""<footer class="foot"><div class="wrap">
 <p class="foot-name">Lingot</p>
 <ul>
-<li><a href="/docs/">Documentation</a></li>
-<li><a href="/poc/">POC et mesures</a></li>
-<li><a href="{GITHUB}">Code source</a></li>
-<li><a href="{GITHUB}/blob/main/LICENSE">Licence MIT</a></li>
+<li><a href="{L["prefix"]}/docs/">{a}</a></li>
+<li><a href="{L["prefix"]}/poc/">{b}</a></li>
+<li><a href="{GITHUB}">{c}</a></li>
+<li><a href="{GITHUB}/blob/main/LICENSE">{d}</a></li>
 </ul>
-<p>Lingot est un premier jet, version 0.0.1. Ce site est du HTML et du CSS, sans JavaScript.</p>
+<p>{L["foot_note"]}</p>
 </div></footer>"""
 
 
-def page(meta: dict, body: str) -> str:
+def page(lang: str, meta: dict, body: str) -> str:
+    L = LANGS[lang]
     path = meta["path"]
     section = meta["section"]
     body = render_code(body).replace("{{github}}", GITHUB)
+    # Les liens internes d'une page suivent sa langue (le code est déjà échappé).
+    body = body.replace('href="/', f'href="{L["prefix"]}/')
     if section == "docs":
         main = (
-            f'<div class="doc">{docs_nav(path)}<article class="prose"><h1>{meta["h1"]}</h1>'
-            f"{body}{next_doc(path)}</article>{toc(body)}</div>"
+            f'<div class="doc">{docs_nav(lang, path)}<article class="prose"><h1>{meta["h1"]}</h1>'
+            f"{body}{next_doc(lang, path)}</article>{toc(lang, body)}</div>"
         )
     else:
         main = body
     title = meta["title"]
+    desc = html.escape(meta["description"])
+    if path == "/404.html":
+        links = '<meta name="robots" content="noindex">'
+    else:
+        links = f'<link rel="canonical" href="{ORIGIN}{L["prefix"]}{path}">' + "".join(
+            f'\n<link rel="alternate" hreflang="{code}" href="{ORIGIN}{other["prefix"]}{path}">'
+            for code, other in LANGS.items()
+        ) + f'\n<link rel="alternate" hreflang="x-default" href="{ORIGIN}{path}">'
     return f"""<!doctype html>
-<html lang="fr">
+<html lang="{lang}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<meta name="description" content="{html.escape(meta["description"])}">
-<link rel="canonical" href="{ORIGIN}{path}">
+<meta name="description" content="{desc}">
+{links}
 <meta property="og:title" content="{title}">
-<meta property="og:description" content="{html.escape(meta["description"])}">
-<meta property="og:url" content="{ORIGIN}{path}">
+<meta property="og:description" content="{desc}">
+<meta property="og:url" content="{ORIGIN}{L["prefix"]}{path}">
 <meta property="og:type" content="website">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/alfa-slab-one-400-normal.woff2" as="font" type="font/woff2" crossorigin>
@@ -162,12 +219,12 @@ def page(meta: dict, body: str) -> str:
 <link rel="stylesheet" href="/site.css">
 </head>
 <body class="s-{section}">
-<a class="skip" href="#contenu">Aller au contenu</a>
-{rail(section)}
-<main id="contenu">
+<a class="skip" href="#content">{L["skip"]}</a>
+{rail(lang, section, path)}
+<main id="content">
 {main}
 </main>
-{FOOTER}
+{footer(lang)}
 </body>
 </html>
 """
@@ -178,16 +235,17 @@ def main() -> None:
         shutil.rmtree(DIST)
     shutil.copytree(ROOT / "static", DIST)
     urls = []
-    for src in sorted((ROOT / "pages").glob("*.html")):
-        head, body = src.read_text(encoding="utf-8").split("\n---\n", 1)
-        meta = dict(line.split(": ", 1) for line in head.splitlines() if line.strip())
-        if meta["path"] == "/404.html":
-            (DIST / "404.html").write_text(page(meta, body), encoding="utf-8")
-            continue
-        out = DIST / meta["path"].strip("/") / "index.html"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(page(meta, body), encoding="utf-8")
-        urls.append(meta["path"])
+    for lang, L in LANGS.items():
+        for src in sorted((ROOT / "pages" / lang).glob("*.html")):
+            head, body = src.read_text(encoding="utf-8").split("\n---\n", 1)
+            meta = dict(line.split(": ", 1) for line in head.splitlines() if line.strip())
+            if meta["path"] == "/404.html":
+                (DIST / "404.html").write_text(page(lang, meta, body), encoding="utf-8")
+                continue
+            out = DIST / (L["prefix"] + meta["path"]).strip("/") / "index.html"
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(page(lang, meta, body), encoding="utf-8")
+            urls.append(L["prefix"] + meta["path"])
     sitemap = "".join(f"<url><loc>{ORIGIN}{u}</loc></url>" for u in sorted(urls))
     (DIST / "sitemap.xml").write_text(
         f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sitemap}</urlset>',
