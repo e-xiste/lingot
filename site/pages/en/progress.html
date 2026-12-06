@@ -13,13 +13,13 @@ description: What is done, what is in progress and what remains before a complet
 <section class="band">
 <div class="wrap text">
 <h2 class="bar-green">Roadmap</h2>
-<p>Six workstreams, in the order they are tackled. The order may change: a real application will tell what is missing most.</p>
+<p>Six workstreams, in the order they are tackled. The order may change: a real application will tell what is missing most. Since 7 December, the target is set by three large applications: a listings portal fed by partner feeds, an assessment workbench with a rich interface, and a social network. None can be written in Lingot yet; the “To do” lines below come from their inventory.</p>
 
 <h3>1. Strengthen the evidence</h3>
 <ul class="road">
 <li><span class="tag tag-done">Done</span>First POC: Lingot versus Symfony, one trial per stack.</li>
 <li><span class="tag tag-todo">To do</span>Repeat the POC, three to five trials per stack, to learn the variance.</li>
-<li><span class="tag tag-now">In progress</span>A second set of requirements that Lingot did not inspire: emails, files, amounts, computations.</li>
+<li><span class="tag tag-done">Done</span>A second set of requirements that Lingot did not inspire: emails, files, amounts, computations.</li>
 <li><span class="tag tag-todo">To do</span>A jury and agents independent from the author.</li>
 </ul>
 
@@ -37,8 +37,13 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Shape of API responses: nested objects, page size, error codes.</li>
 <li><span class="tag tag-done">Done</span>Read budget per request.</li>
 <li><span class="tag tag-done">Done</span>Bookings application written in Lingot: 312 tests out of 312.</li>
-<li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
-<li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
+<li><span class="tag tag-now">In progress</span>Schema migrations without importing the data again.</li>
+<li><span class="tag tag-todo">To do</span>External effects: outgoing HTTP calls, real email delivery, object storage, with a durable job queue and its retries.</li>
+<li><span class="tag tag-todo">To do</span>Missing types: decimal, JSON, per-row history with its author.</li>
+<li><span class="tag tag-todo">To do</span>An extension point for business code a declaration cannot describe: feed connectors, calculation engines.</li>
+<li><span class="tag tag-todo">To do</span>Full-text and geographic search.</li>
+<li><span class="tag tag-todo">To do</span>Sign-in through an identity provider (OIDC), translations, document exports.</li>
+<li><span class="tag tag-todo">To do</span>Rich interface: forms without a reload, autosave, components shipped by Lingot (editable tables, text editor, pickers).</li>
 <li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
 </ul>
 

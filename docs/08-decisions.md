@@ -645,3 +645,13 @@ Aucune donnée d'un autre compte ne passe par `lingot-live`. Quatre défauts moy
 - **Contenu figé** quand la page n'est plus accessible ou que le nombre de zones change : le script recharge la page. Une zone en cours de saisie n'est plus relue chaque seconde, elle attend la sortie du champ ; un onglet caché attend d'être affiché.
 
 Vérifié à la main sur le binaire : action refusée, aucun événement ; écriture, un événement ; 70 flux d'une même adresse, 64 admis et 6 refusés ; places rendues à la fermeture. Non vérifié : le nouveau script dans un navigateur (seule la première version y a été essayée). Ouverts : signal par table ; une écriture entre le rendu de la page et l'ouverture du flux n'est pas signalée ; 64 flux par adresse est bas pour un grand site derrière une adresse partagée (à rendre réglable) ; mémoire gardée après fermeture de nombreux flux.
+
+### La cible d'envergure, et l'ordre de travail qui en découle (7 décembre 2026)
+
+Le porteur du projet a reprécisé l'objectif : un framework écrit par des agents, sans les facilités faites pour les humains, pour le meilleur temps, coût et performance ; et, à terme, capable de produire des applications aussi complexes que deux de ses applications en production (un portail d'annonces alimenté par des flux partenaires, un atelier d'évaluation à interface riche) ou qu'un réseau social.
+
+Un inventaire des capacités techniques des deux premières a été fait en lecture seule ; il reste hors du dépôt (document Cockpit du projet), l'une étant le projet d'un client. Ordres de grandeur : 74 et environ 100 tables, 150 à 400 points d'entrée, 45 000 à 100 000 lignes de serveur, contre 7 tables et 726 lignes pour la plus grosse application écrite en Lingot.
+
+Constats : (1) l'écart principal est autour du langage, pas dedans : effets externes, travaux en arrière-plan, migrations ; (2) ces applications sont pour moitié du code métier impératif, que Lingot interdit : il faudra un point d'extension ; (3) l'une est d'abord une interface riche, ce qui met en cause la règle « l'application n'écrit pas de script ».
+
+Ordre retenu : migrations de schéma ; effets externes avec file de travaux ; écritures concurrentes ; vues maintenues à l'écriture ; temps réel ciblé et formulaires sans rechargement ; types manquants (décimal, JSON, historique) ; point d'extension ; recherche ; OIDC, traductions, exports ; réplication. Le polissage du sujet Réservations s'arrête là. Deux décisions de fond restent à prendre avec le porteur du projet : la forme du point d'extension, et la façon de fournir une interface riche.

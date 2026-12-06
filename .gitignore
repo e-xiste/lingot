@@ -11,3 +11,6 @@ essais/
 /site/dist/
 .wrangler/
 /poc/demo/seed/
+
+# Données Cockpit (documents du projet)
+.cockpit/
