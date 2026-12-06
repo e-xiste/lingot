@@ -1,0 +1,46 @@
+-- Tous les accès passent par `members`, propriétaire compris.
+-- Les noms de tables et de colonnes suivent les fichiers CSV de l'import.
+
+enum role ('owner', 'write', 'read');
+enum priority ('low', 'normal', 'high');
+
+table lists (
+  id         id primary key,
+  name       text not null,
+  created_at timestamp not null default now()
+);
+
+table members (
+  id      id primary key,
+  list_id id not null references lists(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role    role not null,
+  unique (list_id, user_id)
+);
+
+table tasks (
+  id         id primary key,
+  list_id    id not null references lists(id) on delete cascade,
+  title      text not null,
+  done       bool not null default false,
+  due        date,
+  priority   priority not null default 'normal',
+  created_at timestamp not null default now()
+);
+
+table tags (
+  id      id primary key,
+  list_id id not null references lists(id) on delete cascade,
+  name    text not null,
+  unique (list_id, name)
+);
+
+-- `slot` (1 à 20) borne le nombre d'étiquettes d'une tâche par une contrainte unique.
+table task_tags (
+  id      id primary key,
+  task_id id not null references tasks(id) on delete cascade,
+  tag_id  id not null references tags(id) on delete cascade,
+  slot    int,
+  unique (task_id, tag_id),
+  unique (task_id, slot)
+);

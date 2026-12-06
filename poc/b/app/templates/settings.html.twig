@@ -1,0 +1,16 @@
+{% extends 'base.html.twig' %}
+{% block title %}Réglages{% endblock %}
+{% block body %}
+<h1>Réglages</h1>
+<section class="card">
+    <h2>Jeton d’API</h2>
+    <p>Le jeton donne accès à l’API JSON (<code>Authorization: Bearer &lt;jeton&gt;</code>). Il n’est affiché qu’une fois.</p>
+    {% if token %}
+        <p>Nouveau jeton : <code data-testid="token-value">{{ token }}</code></p>
+    {% endif %}
+    <form method="post" novalidate action="{{ path('token_create') }}">
+        <input type="hidden" name="_token" value="{{ csrf_token('app') }}">
+        <button type="submit" data-testid="create-token">Créer un jeton</button>
+    </form>
+</section>
+{% endblock %}

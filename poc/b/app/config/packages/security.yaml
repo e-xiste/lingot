@@ -1,0 +1,43 @@
+security:
+    password_hashers:
+        # bcrypt, cost 10: the OWASP minimum, chosen to keep login under ~60 ms of CPU.
+        App\Entity\User:
+            algorithm: bcrypt
+            cost: 10
+
+    providers:
+        app_users:
+            entity:
+                class: App\Entity\User
+
+    firewalls:
+        api:
+            pattern: ^/api/
+            stateless: true
+            provider: app_users
+            custom_authenticators:
+                - App\Security\ApiTokenAuthenticator
+        main:
+            lazy: true
+            provider: app_users
+            form_login:
+                login_path: app_login
+                check_path: app_login
+                username_parameter: email
+                password_parameter: password
+                enable_csrf: true
+                csrf_parameter: _token
+                csrf_token_id: app
+                default_target_path: /
+                always_use_default_target_path: true
+            logout:
+                path: app_logout
+                target: app_login
+                enable_csrf: true
+                csrf_parameter: _token
+                csrf_token_id: app
+
+    access_control:
+        - { path: ^/(login|signup)$, roles: PUBLIC_ACCESS }
+        - { path: ^/api/, roles: IS_AUTHENTICATED }
+        - { path: ^/, roles: ROLE_USER }

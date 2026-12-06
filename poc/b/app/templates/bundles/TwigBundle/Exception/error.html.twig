@@ -1,0 +1,9 @@
+{% extends 'base.html.twig' %}
+{% block title %}Erreur {{ status_code }}{% endblock %}
+{% block body %}
+<section class="card narrow">
+    <h1>Erreur {{ status_code }}</h1>
+    <p>{{ status_code == 404 ? 'Cette page n’existe pas ou ne vous est pas accessible.' : (status_code == 403 ? 'Vous n’avez pas le droit de faire cela.' : status_text) }}</p>
+    <p><a href="{{ path('dashboard') }}">Retour aux listes</a></p>
+</section>
+{% endblock %}

@@ -196,3 +196,13 @@ Demandé par l'utilisateur : un site simple qui présente le projet, le POC et l
 - **Langues** : anglais à la racine, français sous `/fr/`, à la demande de l'utilisateur (6 décembre). Mêmes adresses dans les deux langues, liens `hreflang`, bascule dans le rail. Pas de détection de la langue du navigateur : elle demanderait du code côté serveur ou du JavaScript.
 - **Hébergement** : Cloudflare Workers en fichiers seuls (`site/wrangler.jsonc`), domaine `lingot.run`.
 - **Contenu vérifié** : l'application du tutoriel (`memo`) passe `lingot check` et a été essayée par HTTP (inscription, ajout, renvoi d'un anonyme vers `/login`). Les chiffres viennent du journal de bord et de `mesures/`.
+
+## Démonstration en ligne des deux livraisons du POC (6 décembre 2026)
+
+Demandé par l'utilisateur : voir et manipuler les deux résultats du POC depuis le site.
+
+- **Livraisons versionnées** dans `poc/a` et `poc/b`, telles quelles (secret de B vidé).
+- **Hébergement** : la VM mutualisée `mutu-1` de l'utilisateur, selon ses conventions (un dossier sous `/var/www`, Caddy devant, conteneurs sur des ports locaux). Adresses `todo-lingot.lingot.run` et `todo-symfony.lingot.run`, DNS direct, certificats par Caddy.
+- **Données** : le jeu réduit, en mémoire, rechargé à chaque démarrage et chaque nuit. Les comptes du jeu sont publics par construction (le modèle des mots de passe est dans `docs/05`) ; les fichiers CSV ne sont pas versionnés.
+- **Fidélité** : aucun code applicatif modifié ; seul l'empaquetage de B diffère de son `run.sh` (PostgreSQL en conteneur voisin, ressources réduites).
+- **Limite connue** : derrière le mandataire, Lingot voit une seule adresse cliente ; sa limite de dix connexions par minute s'applique donc par compte, tous visiteurs confondus.

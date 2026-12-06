@@ -1,0 +1,50 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ task.title }}{% endblock %}
+{% block body %}
+{% set csrf = csrf_token('app') %}
+<p class="crumbs"><a href="{{ path('list_show', {id: task.list_id}) }}">← {{ task.list_name }}</a></p>
+<h1 data-testid="task-title">{{ task.title }}</h1>
+<p class="muted">{{ task.done ? 'Terminée' : 'Ouverte' }}{% if task.due %} · échéance {{ task.due }}{% endif %} · priorité {{ task.priority }}</p>
+
+{% if can_write %}
+<section class="card">
+    <h2>Modifier</h2>
+    {% include '_error.html.twig' with {error: edit_error ?? null} %}
+    {% set f = edit_form ?? {title: task.title, due: task.due ?? '', priority: task.priority} %}
+    <form method="post" novalidate action="{{ path('task_update', {id: task.id}) }}" class="stack">
+        <input type="hidden" name="_token" value="{{ csrf }}">
+        <label>Titre <input type="text" name="title" value="{{ f.title }}" required data-testid="edit-title"></label>
+        <label>Échéance <input type="date" name="due" value="{{ f.due }}" data-testid="edit-due"></label>
+        <label>Priorité
+            <select name="priority" data-testid="edit-priority">
+                {% for p in ['low', 'normal', 'high'] %}<option value="{{ p }}"{% if p == f.priority %} selected{% endif %}>{{ p }}</option>{% endfor %}
+            </select>
+        </label>
+        <button type="submit" data-testid="edit-submit">Enregistrer</button>
+    </form>
+</section>
+{% endif %}
+
+<section class="card">
+    <h2>Étiquettes</h2>
+    <div class="tags">
+    {% for tag in tags %}
+        <span data-testid="task-tag" data-tag-id="{{ tag.id }}" class="tag">{{ tag.name }}
+            {%- if can_write -%}
+            <form method="post" novalidate action="{{ path('task_tag_remove', {id: task.id, tagId: tag.id}) }}" class="inline"><input type="hidden" name="_token" value="{{ csrf }}"><button type="submit" data-testid="remove-tag" class="x" aria-label="Retirer {{ tag.name }}" title="Retirer"></button></form>
+            {%- endif -%}
+        </span>
+    {% else %}
+        <span class="muted">Aucune étiquette.</span>
+    {% endfor %}
+    </div>
+    {% if can_write %}
+        {% include '_error.html.twig' with {error: tag_error ?? null} %}
+        <form method="post" novalidate action="{{ path('task_tag_add', {id: task.id}) }}" class="row">
+            <input type="hidden" name="_token" value="{{ csrf }}">
+            <input type="text" name="name" value="{{ tag_value ?? '' }}" required placeholder="Étiquette" data-testid="add-tag-name">
+            <button type="submit" data-testid="add-tag-submit">Ajouter</button>
+        </form>
+    {% endif %}
+</section>
+{% endblock %}

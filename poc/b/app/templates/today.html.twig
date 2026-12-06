@@ -1,0 +1,19 @@
+{% extends 'base.html.twig' %}
+{% block title %}Aujourd’hui{% endblock %}
+{% block body %}
+<h1>Aujourd’hui <span class="muted">{{ today }}</span></h1>
+<table class="grid">
+    <thead><tr><th>Tâche</th><th>Échéance</th><th>Liste</th></tr></thead>
+    <tbody>
+    {% for t in tasks %}
+        <tr data-testid="task-row" data-task-id="{{ t.id }}">
+            <td><a href="{{ path('task_show', {id: t.id}) }}" data-testid="task-title">{{ t.title }}</a></td>
+            <td data-testid="task-due"{% if t.due < today %} class="late"{% endif %}>{{ t.due }}</td>
+            <td><a href="{{ path('list_show', {id: t.list_id}) }}" data-testid="task-list-name">{{ t.list_name }}</a></td>
+        </tr>
+    {% else %}
+        <tr><td colspan="3" class="muted">Rien d’urgent.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

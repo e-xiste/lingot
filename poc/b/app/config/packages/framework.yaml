@@ -1,0 +1,17 @@
+framework:
+    secret: '%env(APP_SECRET)%'
+    session:
+        name: TODOSESSID
+        cookie_httponly: true
+        cookie_samesite: lax
+        cookie_secure: auto
+        handler_id: null
+        save_path: '%kernel.project_dir%/var/sessions/%kernel.environment%'
+        gc_probability: 1
+        gc_divisor: 1000
+        gc_maxlifetime: 86400
+    http_method_override: false
+
+when@test:
+    framework:
+        test: true

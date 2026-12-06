@@ -1,0 +1,70 @@
+# /var/www/lingot-poc/compose.prod.yml — les deux livraisons du POC sur la VM mutualisée mutu-1.
+# Plage de ports du site : 88xx (Lingot 8800, Symfony 8801). Aucune donnée durable : les bases
+# sont en mémoire et chaque démarrage recharge le jeu de démonstration.
+# Secret dans /var/www/lingot-poc/shared/app.env (APP_SECRET).
+services:
+  lingot:
+    image: lingot-poc/lingot:${VERSION:?VERSION non définie — voir /var/www/lingot-poc/.env}
+    container_name: lingot-poc-lingot
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8800:8080"
+    read_only: true
+    tmpfs:
+      - /srv/data:uid=65534,gid=65534,size=256m
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+          cpus: "1.0"
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  symfony:
+    image: lingot-poc/symfony:${VERSION}
+    container_name: lingot-poc-symfony
+    restart: unless-stopped
+    depends_on:
+      - db
+    env_file:
+      - ${APP_ENV_FILE:-/var/www/lingot-poc/shared/app.env}
+    environment:
+      DATABASE_URL: "postgresql://app:app@db:5432/app?serverVersion=18&charset=utf8"
+      SYMFONY_TRUSTED_PROXIES: private_ranges
+      FRANKENPHP_THREADS: "8"
+      FRANKENPHP_WORKERS: "4"
+    ports:
+      - "127.0.0.1:8801:8080"
+    tmpfs:
+      - /app/var:uid=33,gid=33,size=256m
+      - /tmp
+    read_only: true
+    deploy:
+      resources:
+        limits:
+          memory: 768m
+          cpus: "1.0"
+    logging: *logging
+
+  db:
+    image: postgres:18
+    container_name: lingot-poc-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: app
+      POSTGRES_DB: app
+      POSTGRES_INITDB_ARGS: "--locale-provider=builtin --locale=C.UTF-8"
+    command: ["-c", "shared_buffers=128MB", "-c", "max_connections=50"]
+    tmpfs:
+      - /var/lib/postgresql:size=512m
+    shm_size: 128m
+    deploy:
+      resources:
+        limits:
+          memory: 512m
+          cpus: "1.0"
+    logging: *logging

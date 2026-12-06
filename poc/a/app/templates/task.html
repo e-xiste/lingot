@@ -1,0 +1,29 @@
+<a href="/lists/{{task.list_id}}">{{task.list_name}}</a>
+<h1 data-testid="task-title">{{task.title}}</h1>
+<p>Échéance : {{task.due}} · Priorité : {{task.priority}}</p>
+
+<ul>
+  {{#each task.tags as k}}
+  <li data-testid="task-tag" data-tag-id="{{k.id}}">{{k.name}}{{#if task.role != 'read'}}<form lingot-action="remove_tag"><input type="hidden" name="task_id" value="{{task.id}}"><input type="hidden" name="tag_id" value="{{k.id}}"><button data-testid="remove-tag" aria-label="Retirer {{k.name}}"></button></form>{{/if}}</li>
+  {{/each}}
+</ul>
+
+{{#if task.role != 'read'}}
+<form lingot-action="add_tag">
+  <input type="hidden" name="task_id" value="{{task.id}}">
+  <input name="name" data-testid="add-tag-name">
+  <button data-testid="add-tag-submit">Ajouter l'étiquette</button>
+</form>
+
+<form lingot-action="update_task" lingot-then="/lists/{{task.list_id}}">
+  <input type="hidden" name="task_id" value="{{task.id}}">
+  <input name="title" value="{{task.title}}" data-testid="edit-title">
+  <input type="date" name="due" value="{{task.due}}" data-testid="edit-due">
+  <select name="priority" data-testid="edit-priority">
+    {{#if task.priority == 'low'}}<option value="low" selected>low</option>{{else}}<option value="low">low</option>{{/if}}
+    {{#if task.priority == 'normal'}}<option value="normal" selected>normal</option>{{else}}<option value="normal">normal</option>{{/if}}
+    {{#if task.priority == 'high'}}<option value="high" selected>high</option>{{else}}<option value="high">high</option>{{/if}}
+  </select>
+  <button data-testid="edit-submit">Enregistrer</button>
+</form>
+{{/if}}

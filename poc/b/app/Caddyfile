@@ -1,0 +1,46 @@
+# FrankenPHP (Caddy) configuration: Symfony runs in worker mode, the kernel stays in memory.
+{
+	auto_https off
+	admin off
+	frankenphp {
+		num_threads {$FRANKENPHP_THREADS:40}
+		worker {
+			file ./public/index.php
+			num {$FRANKENPHP_WORKERS:32}
+		}
+		php_ini {
+			memory_limit 256M
+			opcache.enable 1
+			opcache.memory_consumption 256
+			opcache.interned_strings_buffer 32
+			opcache.max_accelerated_files 20000
+			opcache.validate_timestamps 0
+			opcache.enable_file_override 1
+			realpath_cache_size 4096K
+			realpath_cache_ttl 600
+			expose_php 0
+			session.use_strict_mode 1
+			date.timezone UTC
+		}
+	}
+}
+
+:{$PORT:8080} {
+	root * public
+	encode zstd gzip
+	header {
+		-Server
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		Content-Security-Policy "default-src 'self'; script-src 'none'; object-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+	}
+	@static path /app.css
+	header @static Cache-Control "public, max-age=3600"
+	php_server {
+		try_files {path} index.php
+	}
+	log {
+		output discard
+	}
+}

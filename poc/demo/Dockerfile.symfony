@@ -1,0 +1,23 @@
+# Livraison B du POC (Symfony 8.2, Doctrine, FrankenPHP), servie telle quelle.
+# Contexte de construction : la racine du dépôt. Même binaire FrankenPHP que pendant le POC.
+FROM composer:2 AS vendor
+WORKDIR /app
+COPY poc/b/app/composer.json poc/b/app/composer.lock poc/b/app/symfony.lock ./
+RUN composer install --no-dev --no-scripts --no-interaction --ignore-platform-reqs --optimize-autoloader
+
+FROM debian:trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+ADD --chmod=755 --checksum=sha256:c2b64f72df5b5a06af67feb420efac707c15c2542e02be076cbe489725096bb3 \
+    https://github.com/php/frankenphp/releases/download/v1.14.1/frankenphp-linux-x86_64 /usr/local/bin/frankenphp
+WORKDIR /app
+COPY poc/b/app .
+COPY --from=vendor /app/vendor vendor
+COPY poc/demo/seed /seed
+COPY poc/demo/start-symfony.sh /start.sh
+RUN mkdir -p var && chown -R 33:33 var
+USER 33:33
+ENV APP_ENV=prod APP_DEBUG=0 PORT=8080 \
+    XDG_CONFIG_HOME=/app/var/caddy/config XDG_DATA_HOME=/app/var/caddy/data
+EXPOSE 8080
+CMD ["/start.sh"]

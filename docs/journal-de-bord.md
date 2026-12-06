@@ -222,3 +222,9 @@ Défauts de Lingot relevés par l'agent A : la limite de vingt étiquettes ne s'
 Site statique dans `site/` : accueil, page du POC et des tests, quatre pages de documentation (démarrer, langage, brancher un agent, commandes et production), page 404. Six pages par langue (anglais et français), aucun JavaScript. En ligne sur https://lingot.run depuis le 6 décembre. Décisions dans `docs/08-decisions.md`.
 
 Questions ouvertes : les ressources MCP et les documents du dépôt restent en français seulement ; les chiffres des pages sont recopiés à la main depuis `mesures/`.
+
+## Démonstration en ligne du POC (6 décembre 2026)
+
+Les deux livraisons tournent sur https://todo-lingot.lingot.run et https://todo-symfony.lingot.run (VM mutualisée, jeu réduit, remise à zéro nocturne), liées depuis la page du POC. Les deux images passent les 95 tests d'acceptation en local avant envoi. Sources dans `poc/`.
+
+Défaut relevé : Lingot ne lit pas l'adresse du client transmise par un mandataire (`X-Forwarded-For`), alors qu'il en exige un pour le TLS ; la limite de connexions ne distingue donc plus les visiteurs.

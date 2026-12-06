@@ -1,0 +1,88 @@
+{% extends 'base.html.twig' %}
+{% block title %}{{ list.name }}{% endblock %}
+{% block body %}
+{% set csrf = csrf_token('app') %}
+<div class="head">
+    <h1 data-testid="list-name">{{ list.name }}</h1>
+    {% if is_owner %}<a href="{{ path('share_show', {id: list.id}) }}" data-testid="share-link" class="button secondary">Partager</a>{% endif %}
+</div>
+
+{% if is_owner %}
+<section class="card">
+    {% include '_error.html.twig' with {error: rename_error ?? null} %}
+    <form method="post" novalidate action="{{ path('list_rename', {id: list.id}) }}" class="row">
+        <input type="hidden" name="_token" value="{{ csrf }}">
+        <input type="text" name="name" value="{{ rename_value ?? list.name }}" required aria-label="Nouveau nom" data-testid="rename-list-name">
+        <button type="submit" data-testid="rename-list-submit">Renommer</button>
+    </form>
+    <form method="post" novalidate action="{{ path('list_delete', {id: list.id}) }}" class="row">
+        <input type="hidden" name="_token" value="{{ csrf }}">
+        <button type="submit" data-testid="delete-list" class="danger">Supprimer la liste</button>
+    </form>
+</section>
+{% endif %}
+
+{% if can_write %}
+<section class="card">
+    {% include '_error.html.twig' with {error: task_error ?? null} %}
+    {% set f = task_form ?? {title: '', due: '', priority: 'normal'} %}
+    <form method="post" novalidate action="{{ path('task_create', {id: list.id}) }}" class="row">
+        <input type="hidden" name="_token" value="{{ csrf }}">
+        {% for k, v in filter.params %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+        <input type="text" name="title" value="{{ f.title }}" placeholder="Nouvelle tâche" required data-testid="new-task-title">
+        <input type="date" name="due" value="{{ f.due }}" aria-label="Échéance" data-testid="new-task-due">
+        <select name="priority" aria-label="Priorité" data-testid="new-task-priority">
+            {% for p in ['low', 'normal', 'high'] %}<option value="{{ p }}"{% if p == f.priority %} selected{% endif %}>{{ p }}</option>{% endfor %}
+        </select>
+        <button type="submit" data-testid="new-task-submit">Ajouter</button>
+    </form>
+</section>
+{% endif %}
+
+<nav class="filters">
+    <a href="{{ path('list_show', {id: list.id}) }}"{% if filter.done is null and filter.tagId is null %} class="on"{% endif %}>Toutes</a>
+    <a href="{{ path('list_show', {id: list.id, done: 'false'}) }}"{% if filter.done is same as(false) %} class="on"{% endif %}>Ouvertes</a>
+    <a href="{{ path('list_show', {id: list.id, done: 'true'}) }}"{% if filter.done is same as(true) %} class="on"{% endif %}>Terminées</a>
+    {% for tag in tags %}
+        <a href="{{ path('list_show', {id: list.id, tag_id: tag.id}) }}" data-testid="tag-filter" data-tag-id="{{ tag.id }}" class="tag{% if filter.tagId == tag.id %} on{% endif %}">{{ tag.name }}</a>
+    {% endfor %}
+</nav>
+
+<table class="grid tasks">
+    <thead><tr><th></th><th>Tâche</th><th>Échéance</th><th>Priorité</th><th>Étiquettes</th><th></th></tr></thead>
+    <tbody>
+    {% for t in tasks %}
+        <tr data-testid="task-row" data-task-id="{{ t.id }}" data-done="{{ t.done ? 'true' : 'false' }}"{% if t.done %} class="done"{% endif %}>
+            <td>
+                {% if can_write %}
+                <form method="post" novalidate action="{{ path('task_toggle', {id: t.id}) }}" class="inline">
+                    <input type="hidden" name="_token" value="{{ csrf }}">
+                    {% for k, v in filter_params %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+                    <button type="submit" data-testid="task-toggle" class="small">{{ t.done ? 'Rouvrir' : 'Terminer' }}</button>
+                </form>
+                {% endif %}
+            </td>
+            <td data-testid="task-title">{{ t.title }}</td>
+            <td data-testid="task-due"{% if not t.done and t.due and t.due < today %} class="late"{% endif %}>{{ t.due }}</td>
+            <td data-testid="task-priority" class="prio-{{ t.priority }}">{{ t.priority }}</td>
+            <td>{% for tag in t.tags %}<span data-testid="task-tag" class="tag">{{ tag.name }}</span> {% endfor %}</td>
+            <td class="actions">
+                <a href="{{ path('task_show', {id: t.id}) }}" data-testid="task-edit-link">Modifier</a>
+                {% if can_write %}
+                <form method="post" novalidate action="{{ path('task_delete', {id: t.id}) }}" class="inline">
+                    <input type="hidden" name="_token" value="{{ csrf }}">
+                    {% for k, v in filter_params %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+                    <button type="submit" data-testid="task-delete" class="small danger">Supprimer</button>
+                </form>
+                {% endif %}
+            </td>
+        </tr>
+    {% else %}
+        <tr><td colspan="6" class="muted">Aucune tâche.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% if next_params is not null %}
+    <p class="pager"><a href="{{ path('list_show', {id: list.id}|merge(next_params)) }}" data-testid="next-page">Page suivante</a></p>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,19 @@
+{% extends 'base.html.twig' %}
+{% block title %}Connexion{% endblock %}
+{% block body %}
+<section class="card narrow">
+    <h1>Connexion</h1>
+    {% include '_error.html.twig' %}
+    <form method="post" novalidate action="{{ path('app_login') }}">
+        <input type="hidden" name="_token" value="{{ csrf_token('app') }}">
+        <label>Adresse e-mail
+            <input type="email" name="email" value="{{ email }}" required autofocus autocomplete="email" data-testid="login-email">
+        </label>
+        <label>Mot de passe
+            <input type="password" name="password" required autocomplete="current-password" data-testid="login-password">
+        </label>
+        <button type="submit" data-testid="login-submit">Se connecter</button>
+    </form>
+    <p>Pas encore de compte ? <a href="{{ path('app_signup') }}">Créer un compte</a></p>
+</section>
+{% endblock %}

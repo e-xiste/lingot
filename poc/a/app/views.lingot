@@ -1,0 +1,87 @@
+-- Tableau de bord : chaque liste accessible et ses compteurs, triés par nom.
+view dashboard() as
+  select l.id, l.name, m.role,
+         count(t.id) filter (where t.done = false) as open_count,
+         count(t.id) filter (where t.done = false and t.due < today()) as late_count,
+         count(t.id) filter (where t.done = true) as done_count
+  from members m
+  join lists l on l.id = m.list_id
+  left join tasks t on t.list_id = l.id
+  where m.user_id = session.user_id
+  group by l.id, l.name, m.role
+  order by l.name, l.id
+  limit 1000;
+
+-- API : listes accessibles, triées par nom.
+view my_lists() as
+  select l.id, l.name, m.role
+  from members m
+  join lists l on l.id = m.list_id
+  where m.user_id = session.user_id
+  order by l.name, l.id
+  limit 1000;
+
+-- Une liste et le rôle de l'utilisateur courant.
+view list_detail(list_id id) returns one as
+  select l.id, l.name, m.role
+  from lists l
+  join members m on m.list_id = l.id
+  where l.id = :list_id and m.user_id = session.user_id;
+
+-- Tâches d'une liste : échéance croissante, sans échéance en dernier, puis id.
+view list_tasks(list_id id, done bool = null, tag_id id = null) as
+  select t.id, t.title, t.done, t.due, t.priority,
+         array(select k.id, k.name
+               from task_tags x
+               join tags k on k.id = x.tag_id
+               where x.task_id = t.id
+               order by k.name, k.id
+               limit 20) as tags
+  from tasks t
+  where t.list_id = :list_id
+    and (:done is null or t.done = :done)
+    and (:tag_id is null or exists (select 1 from task_tags y
+                                    where y.task_id = t.id and y.tag_id = :tag_id))
+  order by t.due asc nulls last, t.id
+  page 50;
+
+view list_tags(list_id id) as
+  select k.id, k.name
+  from tags k
+  where k.list_id = :list_id
+  order by k.name, k.id
+  limit 1000;
+
+view list_members(list_id id) as
+  select m.id, u.email, m.role
+  from members m
+  join auth_user u on u.id = m.user_id
+  where m.list_id = :list_id
+  order by m.role, u.email, m.id
+  limit 1000;
+
+view task_detail(task_id id) returns one as
+  select t.id, t.list_id, t.title, t.done, t.due, t.priority,
+         l.name as list_name, m.role,
+         array(select k.id, k.name
+               from task_tags x
+               join tags k on k.id = x.tag_id
+               where x.task_id = t.id
+               order by k.name, k.id
+               limit 20) as tags
+  from tasks t
+  join lists l on l.id = t.list_id
+  join members m on m.list_id = t.list_id
+  where t.id = :task_id and m.user_id = session.user_id;
+
+-- Aujourd'hui : tâches ouvertes échues, toutes listes accessibles.
+view today_tasks() as
+  select t.id, t.title, t.due, l.id as list_id, l.name as list_name
+  from members m
+  join lists l on l.id = m.list_id
+  join tasks t on t.list_id = l.id
+  where m.user_id = session.user_id
+    and t.done = false
+    and t.due <= today()
+  order by t.due, t.id
+  limit 200;

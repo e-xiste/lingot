@@ -1,0 +1,48 @@
+predicate can_read(list_id id) as
+  exists (select 1 from members m
+          where m.list_id = :list_id and m.user_id = session.user_id);
+
+predicate can_write(list_id id) as
+  exists (select 1 from members m
+          where m.list_id = :list_id and m.user_id = session.user_id
+            and m.role in ('owner', 'write'));
+
+predicate owns(list_id id) as
+  exists (select 1 from members m
+          where m.list_id = :list_id and m.user_id = session.user_id
+            and m.role = 'owner');
+
+predicate can_read_task(task_id id) as
+  exists (select 1 from tasks t
+          join members m on m.list_id = t.list_id
+          where t.id = :task_id and m.user_id = session.user_id);
+
+predicate can_write_task(task_id id) as
+  exists (select 1 from tasks t
+          join members m on m.list_id = t.list_id
+          where t.id = :task_id and m.user_id = session.user_id
+            and m.role in ('owner', 'write'));
+
+-- Vues
+policy dashboard: authenticated;
+policy my_lists: authenticated;
+policy today_tasks: authenticated;
+policy list_detail: can_read(:list_id);
+policy list_tasks: can_read(:list_id);
+policy list_tags: can_read(:list_id);
+policy list_members: owns(:list_id);
+policy task_detail: can_read_task(:task_id);
+
+-- Actions
+policy create_list: authenticated;
+policy rename_list: owns(:list_id);
+policy delete_list: owns(:list_id);
+policy share_list: owns(:list_id);
+policy revoke_share: exists (select 1 from members x
+                             where x.id = :member_id and owns(x.list_id));
+policy create_task: can_write(:list_id);
+policy update_task: can_write_task(:task_id);
+policy set_done: can_write_task(:task_id);
+policy delete_task: can_write_task(:task_id);
+policy add_tag: can_write_task(:task_id);
+policy remove_tag: can_write_task(:task_id);

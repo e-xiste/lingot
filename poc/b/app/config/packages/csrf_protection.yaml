@@ -1,0 +1,4 @@
+# Session-based (stateful) CSRF tokens: the pages work without JavaScript,
+# so the stateless double-submit variant is not used.
+framework:
+    csrf_protection: true

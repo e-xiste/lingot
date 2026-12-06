@@ -1,0 +1,36 @@
+# Caddyfile du site lingot-poc, installé par apply-caddyfile dans /etc/caddy/sites/lingot-poc.caddy
+# sur la VM mutualisée mutu-1. Certificats Let's Encrypt obtenus par Caddy (HTTP-01), DNS direct.
+todo-lingot.lingot.run {
+	encode zstd gzip
+	header X-Robots-Tag "noindex, nofollow"
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8800 {
+		header_up X-Forwarded-Proto https
+	}
+	log {
+		output file /var/log/caddy/lingot-poc-access.log {
+			roll_size 20mb
+			roll_keep 7
+		}
+		format json
+	}
+}
+
+todo-symfony.lingot.run {
+	header X-Robots-Tag "noindex, nofollow"
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8801 {
+		header_up X-Forwarded-Proto https
+	}
+	log {
+		output file /var/log/caddy/lingot-poc-access.log {
+			roll_size 20mb
+			roll_keep 7
+		}
+		format json
+	}
+}

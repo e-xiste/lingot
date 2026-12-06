@@ -1,0 +1,39 @@
+{% extends 'base.html.twig' %}
+{% block title %}Partage · {{ list.name }}{% endblock %}
+{% block body %}
+{% set csrf = csrf_token('app') %}
+<p class="crumbs"><a href="{{ path('list_show', {id: list.id}) }}">← {{ list.name }}</a></p>
+<h1>Partager « {{ list.name }} »</h1>
+<table class="grid">
+    <thead><tr><th>Membre</th><th>Rôle</th><th></th></tr></thead>
+    <tbody>
+    {% for m in members %}
+        <tr data-testid="share-row" data-user-email="{{ m.email }}">
+            <td>{{ m.email }}</td>
+            <td data-testid="share-role">{{ m.role }}</td>
+            <td>
+                {% if m.role != 'owner' %}
+                <form method="post" novalidate action="{{ path('share_revoke', {id: list.id, userId: m.user_id}) }}" class="inline">
+                    <input type="hidden" name="_token" value="{{ csrf }}">
+                    <button type="submit" data-testid="share-revoke" class="small danger">Retirer</button>
+                </form>
+                {% endif %}
+            </td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+<section class="card">
+    <h2>Inviter</h2>
+    {% include '_error.html.twig' %}
+    <form method="post" novalidate action="{{ path('share_add', {id: list.id}) }}" class="row">
+        <input type="hidden" name="_token" value="{{ csrf }}">
+        <input type="email" name="email" value="{{ email }}" placeholder="adresse e-mail" required data-testid="share-email">
+        <select name="role" data-testid="share-role-select">
+            <option value="read"{% if role == 'read' %} selected{% endif %}>read</option>
+            <option value="write"{% if role == 'write' %} selected{% endif %}>write</option>
+        </select>
+        <button type="submit" data-testid="share-submit">Partager</button>
+    </form>
+</section>
+{% endblock %}

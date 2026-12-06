@@ -1,0 +1,29 @@
+{% extends 'base.html.twig' %}
+{% block title %}Mes listes{% endblock %}
+{% block body %}
+<h1>Mes listes</h1>
+<section class="card">
+    {% include '_error.html.twig' %}
+    <form method="post" novalidate action="{{ path('list_create') }}" class="row">
+        <input type="hidden" name="_token" value="{{ csrf_token('app') }}">
+        <input type="text" name="name" value="{{ new_name }}" placeholder="Nouvelle liste" required data-testid="new-list-name">
+        <button type="submit" data-testid="new-list-submit">Créer la liste</button>
+    </form>
+</section>
+<table class="grid">
+    <thead><tr><th>Liste</th><th>Ouvertes</th><th>En retard</th><th>Terminées</th><th>Rôle</th></tr></thead>
+    <tbody>
+    {% for l in lists %}
+        <tr data-testid="dashboard-row" data-list-id="{{ l.id }}">
+            <td><a href="{{ path('list_show', {id: l.id}) }}" data-testid="list-link">{{ l.name }}</a></td>
+            <td data-testid="count-open">{{ l.open }}</td>
+            <td data-testid="count-late"{% if l.late > 0 %} class="late"{% endif %}>{{ l.late }}</td>
+            <td data-testid="count-done">{{ l.done }}</td>
+            <td class="muted">{{ l.role }}</td>
+        </tr>
+    {% else %}
+        <tr><td colspan="5" class="muted">Aucune liste pour l’instant.</td></tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
