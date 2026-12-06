@@ -529,9 +529,9 @@ fn api_error(live: &Live, status: StatusCode, code: &str) -> Resp {
     )
 }
 
-/// Vrai si la règle se juge avec les seuls paramètres valides (`Some`) et
-/// refuse l'appelant. Une règle qui lit un paramètre absent ou mal formé ne
-/// se juge pas : faux.
+/// Le refus d'une règle jugée avec les seuls paramètres valides (`Some`) :
+/// `Forbidden`, ou l'erreur de son calcul. `None` si elle admet l'appelant,
+/// ou si elle lit un paramètre absent ou mal formé et ne se juge donc pas.
 #[allow(clippy::too_many_arguments)]
 fn refuses<R: Reader>(
     schema: &Schema,
@@ -542,23 +542,20 @@ fn refuses<R: Reader>(
     params: &[Option<Value>],
     user: Option<u64>,
     now: i64,
-) -> bool {
+) -> Option<ExecError> {
     if user.is_none() || !matches!(policy, Policy::Expr(_)) {
-        return false;
+        return None;
     }
     if policy_params(policy)
         .iter()
         .any(|i| !params.get(*i).is_some_and(Option::is_some))
     {
-        return false;
+        return None;
     }
     let mut vals: Vec<Value> = params.iter().map(|v| v.clone().unwrap_or(Value::Null)).collect();
     vals.resize(nvals.max(vals.len()), Value::Null);
     let ex = Exec::new(schema, r, &vals, user, now);
-    matches!(
-        check_policy(&ex, policy, &mut Slots::new(nslots)),
-        Err(ExecError::Forbidden)
-    )
+    check_policy(&ex, policy, &mut Slots::new(nslots)).err()
 }
 
 fn json_bad_param(live: &Live, b: &BadParam) -> Resp {
@@ -1579,6 +1576,7 @@ impl App {
         };
         // Champs texte, et parties fichier d'un corps `multipart`.
         let mut files: Vec<multipart::Part> = Vec::new();
+        let mut stray_part = false;
         let pairs = match &boundary {
             None => match std::str::from_utf8(&body).ok().and_then(parse_pairs) {
                 Some(pairs) => pairs,
@@ -1598,6 +1596,9 @@ impl App {
                 };
                 let mut pairs = Vec::with_capacity(parts.len());
                 for part in parts {
+                    if stray_part {
+                        break;
+                    }
                     let file_param = action
                         .params
                         .iter()
@@ -1606,11 +1607,9 @@ impl App {
                         || matches!(part.name.as_str(), "_csrf" | "_back" | "_then")
                         || action.params.iter().any(|p| p.name == part.name);
                     if !known {
-                        return error_why(
-                            StatusCode::BAD_REQUEST,
-                            "bad_body",
-                            "a part is not a field of this form",
-                        );
+                        // Signalée après le jeton et la règle.
+                        stray_part = true;
+                        continue;
                     }
                     match (file_param, part.filename.is_some()) {
                         (true, true) => files.push(part),
@@ -1641,6 +1640,11 @@ impl App {
         if !auth::ct_eq(self.csrf(binding).as_bytes(), given.as_bytes()) {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         }
+        // Sans session, une action qui en exige une renvoie à la connexion
+        // avant de dire quoi que ce soit des champs.
+        if client.user.is_none() && action.builtin.is_none() && action.policy != Policy::Public {
+            return self.login_redirect(live);
+        }
         let back = last(&pairs, "_back").filter(|p| safe_local(p)).unwrap_or("/");
         let then = last(&pairs, "_then").filter(|p| safe_local(p)).unwrap_or(back);
 
@@ -1659,7 +1663,7 @@ impl App {
         // Avant de dire ce qui n'allait pas dans un champ : la règle, quand
         // elle se juge avec les seuls champs valides. Un compte qu'elle
         // écarte reçoit la page 403, comme si ses champs étaient justes.
-        let denied = || {
+        let verdict = || {
             let vals: Vec<Option<Value>> = action
                 .params
                 .iter()
@@ -1668,25 +1672,39 @@ impl App {
                     _ => param_from_text(def, last(&pairs, &def.name), &live.enums, true).ok(),
                 })
                 .collect();
-            action.builtin.is_none()
-                && self.store.read().is_ok_and(|r| {
-                    refuses(
-                        &program.schema,
-                        &r,
-                        &action.policy,
-                        action.params.len() + action.nlets,
-                        action.nslots,
-                        &vals,
-                        client.user,
-                        self.clock.now(),
-                    )
-                })
+            if action.builtin.is_some() {
+                return None;
+            }
+            let r = self.store.read().ok()?;
+            let e = refuses(
+                &program.schema,
+                &r,
+                &action.policy,
+                action.params.len() + action.nlets,
+                action.nslots,
+                &vals,
+                client.user,
+                self.clock.now(),
+            )?;
+            Some(match e {
+                ExecError::Failed(code) => fail(&code, ""),
+                e => exec_page(&e, &action.name),
+            })
         };
+        if stray_part {
+            return verdict().unwrap_or_else(|| {
+                error_why(
+                    StatusCode::BAD_REQUEST,
+                    "bad_body",
+                    "a part is not a field of this form",
+                )
+            });
+        }
         // Paramètres. Un champ inconnu est une requête forgée.
         let known = |k: &str| matches!(k, "_csrf" | "_back" | "_then") || action.params.iter().any(|p| p.name == k);
         if let Some((k, _)) = pairs.iter().find(|(k, _)| !known(k)) {
-            if denied() {
-                return exec_page(&ExecError::Forbidden, &action.name);
+            if let Some(resp) = verdict() {
+                return resp;
             }
             let name: String = k
                 .chars()
@@ -1701,6 +1719,13 @@ impl App {
                 let part = files.iter().find(|p| p.name == def.name);
                 // Champ laissé vide par le navigateur : ni nom ni octet.
                 let part = part.filter(|p| !(p.data.is_empty() && p.filename.as_deref() == Some("")));
+                let faulty = match part {
+                    None => def.required,
+                    Some(p) => p.data.is_empty() || p.data.len() > max_file,
+                };
+                if faulty && let Some(resp) = verdict() {
+                    return resp;
+                }
                 match part {
                     None if def.required => {
                         return fail(
@@ -1727,8 +1752,10 @@ impl App {
             }
             match param_from_text(def, last(&pairs, &def.name), &live.enums, true) {
                 Ok(v) => params.push(v),
-                Err(_) if denied() => return exec_page(&ExecError::Forbidden, &action.name),
                 Err(b) => {
+                    if let Some(resp) = verdict() {
+                        return resp;
+                    }
                     return fail(
                         "invalid_param",
                         &format!("field `{}`: expected {}", b.param, b.expected),
@@ -1855,6 +1882,7 @@ impl App {
         // quand elle se juge sans lui : un compte qu'elle écarte reçoit 403
         // et n'apprend ni les noms ni les types attendus.
         let mut fault: Option<BadParam> = None;
+        let mut stray: Option<BadParam> = None;
         let mut taken = vec![false; defs.len()];
         for (si, pi) in path_params.iter().enumerate() {
             taken[*pi] = true;
@@ -1912,7 +1940,7 @@ impl App {
                             Err(b) => fault = fault.or(Some(b)),
                         }
                     }
-                    _ => fault = fault.or_else(|| Some(unknown_param(k))),
+                    _ => stray = stray.or_else(|| Some(unknown_param(k))),
                 }
             }
             for (pi, def) in defs.iter().enumerate() {
@@ -1959,7 +1987,7 @@ impl App {
                             Err(b) => fault = fault.or(Some(b)),
                         }
                     }
-                    _ => fault = fault.or_else(|| Some(unknown_param(k))),
+                    _ => stray = stray.or_else(|| Some(unknown_param(k))),
                 }
             }
             for (pi, def) in defs.iter().enumerate() {
@@ -1971,24 +1999,33 @@ impl App {
                 }
             }
         }
-        if let Some(b) = fault {
-            let refused = !api.operator
-                && self.store.read().is_ok_and(|r| {
-                    let judge = |policy: &Policy, nvals: usize, nslots: usize| {
-                        refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now)
-                    };
-                    if api.is_view {
-                        std::iter::once(api.target)
-                            .chain(api.alts.iter().copied())
-                            .map(|v| &program.views[v])
-                            .all(|v| judge(&v.policy, v.params.len(), v.nslots))
+        // Un champ inconnu ne passe pas devant un paramètre absent ou mal formé.
+        if let Some(b) = fault.or(stray) {
+            if !api.operator
+                && let Ok(r) = self.store.read()
+            {
+                let judge = |policy: &Policy, nvals: usize, nslots: usize| {
+                    refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now)
+                };
+                let refusal = if api.is_view {
+                    // `or` : refusé si toutes les vues refusent.
+                    let mut views = std::iter::once(api.target)
+                        .chain(api.alts.iter().copied())
+                        .map(|v| &program.views[v]);
+                    views
+                        .all(|v| matches!(judge(&v.policy, v.params.len(), v.nslots), Some(ExecError::Forbidden)))
+                        .then_some(ExecError::Forbidden)
+                } else {
+                    let a = &program.actions[api.target];
+                    if a.builtin.is_none() {
+                        judge(&a.policy, a.params.len() + a.nlets, a.nslots)
                     } else {
-                        let a = &program.actions[api.target];
-                        a.builtin.is_none() && judge(&a.policy, a.params.len() + a.nlets, a.nslots)
+                        None
                     }
-                });
-            if refused {
-                return api_error(live, StatusCode::FORBIDDEN, "forbidden");
+                };
+                if let Some(e) = refusal {
+                    return api_error(live, exec_status(&e), exec_code(&e));
+                }
             }
             return json_bad_param(live, &b);
         }

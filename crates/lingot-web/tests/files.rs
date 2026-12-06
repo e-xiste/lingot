@@ -1341,3 +1341,41 @@ async fn a_body_is_read_only_for_a_known_client_and_never_forever() {
         .expect("the stalled body is dropped");
     assert_eq!(resp.status, 408);
 }
+
+// Rapport n° 13 du testeur : sur une action à fichier, le compte que la
+// règle écarte reçoit 403 quoi que porte son envoi.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_account_learns_nothing_from_a_faulty_upload() {
+    let s = start("refused-upload").await;
+    let port = s.port;
+    let ana = owner(port).await;
+    let bob = signup(port, "bob@example.org").await;
+    let cases: [&[Part]; 4] = [
+        &[("booking_id", None, b"1")],
+        &[("booking_id", None, b"1"), ("doc", Some("a.png"), b"")],
+        &[
+            ("booking_id", None, b"1"),
+            ("doc", Some("a.png"), PNG),
+            ("zzz", None, b"1"),
+        ],
+        &[("booking_id", None, b"1"), ("doc", Some("a.png"), PNG)],
+    ];
+    for (i, parts) in cases.iter().enumerate() {
+        let refused = post(port, &bob, "attach", parts).await;
+        assert_eq!(refused.status, 403, "cas {i} {}", refused.head);
+    }
+    // La propriétaire garde le détail de ce qui n'allait pas.
+    let done = post(port, &ana, "attach", cases[0]).await;
+    assert_eq!(
+        (done.status, done.error()),
+        (303, Some("invalid_param")),
+        "{}",
+        done.head
+    );
+    let done = post(port, &ana, "attach", cases[1]).await;
+    assert_eq!((done.status, done.error()), (303, Some("file_empty")), "{}", done.head);
+    let done = post(port, &ana, "attach", cases[2]).await;
+    assert_eq!(done.status, 400, "{}", done.head);
+    let done = post(port, &ana, "attach", cases[3]).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+}

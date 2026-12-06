@@ -742,6 +742,25 @@ async fn the_policy_is_judged_before_a_stray_field_is_refused() {
             }
         }
     }
+    // Rapport n° 13 : sans session, la connexion avant tout détail de champ.
+    let page = send(port, "GET", "/signup", &[], "").await;
+    let anon = format!("lingot_anon={}", page.cookie("lingot_anon").unwrap());
+    for fields in ["n=x", "n=1&zzz=1", "n=1"] {
+        let body = format!("_csrf={}&{fields}", page.hidden("_csrf"));
+        let r = send(port, "POST", "/_action/staff_only", &[FORM, ("cookie", &anon)], &body).await;
+        assert_eq!(r.status, 303, "{fields} {}", r.head);
+        assert!(
+            r.head.contains("ocation: /login") && !r.head.contains("invalid_param"),
+            "{}",
+            r.head
+        );
+    }
+    // Le compte admis : le paramètre fautif est nommé avant le champ en trop.
+    let (status, body) = call(port, "POST", "/api/staff-only", &staff, "{\"zzz\":1}").await;
+    assert!(
+        status == 400 && body.contains("\"n\"") && !body.contains("zzz"),
+        "{body}"
+    );
     // Une vue : chaîne de requête, `limit` hors bornes, champ inconnu.
     let (_, nobody) = account(port, "sans-profil@example.org").await;
     for query in ["?zzz=1", "?limit=0", "?status=nope"] {

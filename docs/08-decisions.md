@@ -510,3 +510,14 @@ Rien de grave sur la tranche : le `or` de vues ne rend jamais les lignes de la v
 - **403 avant tout paramètre fautif (moyenne, corrigé).** Le correctif précédent ne valait que pour un champ en trop d'un corps JSON. Désormais, sur toute route `expose` (chemin, chaîne de requête, corps) et sur tout formulaire, un paramètre absent, mal formé ou inconnu n'est signalé qu'après la règle, quand celle-ci ne lit que des paramètres valides : le compte qu'elle écarte reçoit 403 et n'apprend ni noms ni types. Une règle qui lit le paramètre fautif ne se juge pas : 400, comme avant. Pour un `or` de vues, 403 si toutes les vues refusent. `compile::policy_params` donne les paramètres lus par une règle.
 - **Nom de paramètre commençant par `_` (basse, corrigé).** `action a(_csrf text = null)` recevait le jeton CSRF du formulaire. E0207 pour tout nom en `_`.
 - **Non corrigés, consignés** : page HTML (un `limit` hors bornes ou un paramètre fautif répond 400 avant la règle des vues chargées) ; curseur non lié à sa vue (aucune fuite : la règle et le filtre de la vue qui répond s'appliquent) ; la règle de la vue large compte dans le budget de l'appelant étroit ; une erreur d'exécution dans la règle de la première vue arrête le `or` ; `DELETE` avec corps ignoré ; `{{params.limit}}` affiche la valeur fautive ; `lingot access` ne dit pas quelles actions ont une route de formulaire.
+
+### Rapport n° 13 du testeur (6 décembre 2026)
+
+495 requêtes rejouées contre le binaire d'avant et d'après : 124 réponses ont changé, toutes de 400 vers 403 pour un compte que la règle écarte ; aucun 403 à tort, aucun 500. Corrigés :
+
+- **Anonyme sur un formulaire** : une action dont la règle n'est pas `public` renvoie à la connexion avant tout détail de champ (défaut ancien, non vu au n° 12).
+- **Action à fichier** : fichier absent, vide, trop gros ou partie inconnue du corps `multipart` ne sont signalés qu'après la règle.
+- **Erreur de la règle pendant le jugement anticipé** (`division_by_zero`, `too_costly`) : rendue telle quelle, comme pour la requête valide.
+- **Ordre pour le compte admis** : un paramètre absent ou mal formé est de nouveau nommé avant un champ inconnu.
+
+Non corrigés : `case` dans une règle refusé à tort par E0304 ; un refus sur requête valide passe encore par la transaction d'écriture (3,9 ms contre 0,25 ms) ; `_x` accepté ailleurs que dans les paramètres de vue, d'action et de page.
