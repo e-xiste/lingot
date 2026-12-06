@@ -15,7 +15,8 @@ use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
 use lingot_exec::{
-    AuthInput, Caller, ExecError, ViewCall, auth, run_view, run_view_first, run_view_sharing, run_view_sized,
+    AuthInput, Caller, Exec, ExecError, Slots, ViewCall, auth, check_policy, run_view, run_view_first,
+    run_view_sharing, run_view_sized,
 };
 use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
@@ -1881,6 +1882,10 @@ impl App {
                     _ => return bad("invalid_json"),
                 }
             };
+            // Un champ en trop est refusé, mais après la règle quand elle
+            // peut être jugée : un compte que la règle écarte reçoit 403,
+            // pas la description de ce qu'il aurait dû envoyer.
+            let mut stray: Option<&str> = None;
             for (k, v) in &items {
                 match defs.iter().position(|d| d.name == *k) {
                     Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
@@ -1889,7 +1894,7 @@ impl App {
                             Err(b) => return json_bad_param(live, &b),
                         }
                     }
-                    _ => return json_bad_param(live, &unknown_param(k)),
+                    _ => stray = stray.or(Some(k.as_str())),
                 }
             }
             for (def, p) in defs.iter().zip(params) {
@@ -1897,6 +1902,23 @@ impl App {
                     Ok(v) => args.push(v),
                     Err(b) => return json_bad_param(live, &b),
                 }
+            }
+            if let Some(k) = stray {
+                let action = (!api.is_view && !api.operator)
+                    .then(|| &program.actions[api.target])
+                    .filter(|a| a.builtin.is_none());
+                if let Some(action) = action {
+                    let mut vals = args.clone();
+                    vals.resize(action.params.len() + action.nlets, Value::Null);
+                    if let Ok(r) = self.store.read() {
+                        let ex = Exec::new(&program.schema, &r, &vals, user, now);
+                        let refused = check_policy(&ex, &action.policy, &mut Slots::new(action.nslots));
+                        if matches!(refused, Err(ExecError::Forbidden)) {
+                            return api_error(live, StatusCode::FORBIDDEN, "forbidden");
+                        }
+                    }
+                }
+                return json_bad_param(live, &unknown_param(k));
             }
         }
         if api.is_view {

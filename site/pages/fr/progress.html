@@ -36,7 +36,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Recherche de texte ; tri et regroupement par une valeur calculée ; suites de valeurs ; parcours déclaré.</li>
 <li><span class="tag tag-done">Fait</span>Forme des réponses de l'API : objets imbriqués, taille de page, codes d'erreur.</li>
 <li><span class="tag tag-done">Fait</span>Budget de lecture par requête.</li>
-<li><span class="tag tag-now">En cours</span>Application Réservations écrite en Lingot : 310 tests sur 312 ; deux écarts restent.</li>
+<li><span class="tag tag-now">En cours</span>Application Réservations écrite en Lingot : 311 tests sur 312 ; un écart reste.</li>
 <li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
@@ -81,7 +81,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>6 décembre 2026</dt>
-<dd><p><strong>Second sujet : 310 tests sur 312.</strong> Les manques relevés par le premier jet sont comblés : requête sans corps, liste de valeurs simples, paramètre de page mal formé, mots réservés comme noms de paramètres. Une même route peut être servie par deux vues selon le rôle (<code>expose view toutes or les_miennes</code>), sans parcourir toute la table. Notre agent testeur a ensuite attaqué l'application : le cloisonnement entre clients et les règles métier tiennent ; il a trouvé une inscription restée ouverte à côté de celle de l'application, fermée depuis.</p></dd>
+<dd><p><strong>Second sujet : 311 tests sur 312.</strong> Les manques relevés par le premier jet sont comblés : requête sans corps, liste de valeurs simples, paramètre de page mal formé, mots réservés comme noms de paramètres. Une même route peut être servie par deux vues selon le rôle (<code>expose view toutes or les_miennes</code>), sans parcourir toute la table. Notre agent testeur a ensuite attaqué l'application : le cloisonnement entre clients et les règles métier tiennent ; il a trouvé une inscription restée ouverte à côté de celle de l'application, fermée depuis.</p></dd>
 <dd><p><strong>Second sujet, premier jet : 250 tests sur 312.</strong> Un agent a écrit l'application de réservation en Lingot avec la seule documentation servie aux agents : 1 171 lignes, 12 appels au vérificateur. Aucun échec ne tient à une règle métier ; les 62 désignent six manques du langage ou du serveur, dont un seul en explique 41. Ils sont en cours de correction.</p></dd>
 <dd><p><strong>Heure locale.</strong> <code>:day + interval '9 hours'</code> donne 9 h ce jour-là, y compris les deux jours de changement d'heure, où le calcul était décalé d'une heure.</p></dd>
 <dd><p><strong>Budget de lecture.</strong> Notre agent testeur a arrêté le serveur avec neuf requêtes : une vue publique, acceptée par le compilateur, dont la jointure lisait sans fin. Chaque vue et chaque action s'arrête maintenant au-delà de 200 000 lignes lues (<code>max_rows_read</code>), avec le code <code>too_costly</code>. Les règles de compilation disent comment une requête lit ; seul ce budget dit combien.</p></dd>

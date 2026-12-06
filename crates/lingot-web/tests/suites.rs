@@ -222,6 +222,10 @@ begin
 end;
 policy refuse: public;
 
+action staff_only(n int) as begin return :n as n; end;
+policy staff_only: is_staff();
+expose action staff_only as post \"/api/staff-only\";
+
 view all_bookings(status status = null) as
   select b.id, b.status from bookings b
   where (:status is null or b.status = :status)
@@ -677,4 +681,35 @@ async fn the_real_clock_is_read_to_the_second() {
     let r = send(port, "PUT", "/_test/clock", &[OP, JSON], "{}").await;
     assert_eq!(r.body.len(), whole.len(), "{}", r.body);
     assert!(!r.body.contains('.'), "{}", r.body);
+}
+
+// ---- 7. La règle passe avant le refus d'un champ en trop ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_policy_is_judged_before_a_stray_field_is_refused() {
+    let s = start("stray-field").await;
+    let port = s.port;
+    let (_, client) = member(port, "ana@example.org", "client").await;
+    let (_, staff) = member(port, "bob@example.org", "staff").await;
+    let stray = "{\"n\":1,\"extra\":2}";
+    // Le compte que la règle écarte reçoit 403, avec ou sans champ en trop.
+    assert_eq!(
+        call(port, "POST", "/api/staff-only", &client, "{\"n\":1}").await,
+        code(403, "forbidden")
+    );
+    assert_eq!(
+        call(port, "POST", "/api/staff-only", &client, stray).await,
+        code(403, "forbidden")
+    );
+    // Le compte admis : le champ en trop reste refusé, et nommé.
+    let (status, body) = call(port, "POST", "/api/staff-only", &staff, stray).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body.contains("invalid_param") && body.contains("extra"), "{body}");
+    assert_eq!(
+        call(port, "POST", "/api/staff-only", &staff, "{\"n\":1}").await,
+        (200, "{\"n\":1}".to_string())
+    );
+    // Sans jeton : 401 d'abord.
+    let r = send(port, "POST", "/api/staff-only", &[JSON], stray).await;
+    assert_eq!(r.status, 401, "{}", r.body);
 }

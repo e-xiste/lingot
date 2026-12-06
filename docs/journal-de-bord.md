@@ -288,6 +288,6 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 ## Réservations, second jet et revue du testeur (6 décembre 2026)
 
 - **Fait** : les manques du premier jet comblés (corps vide, 401 avant 400, liste de valeurs, mots réservés en paramètres, `else` sur un paramètre de page, jointure par paramètre, `or` de vues, calcul entre agrégats). Rapport n° 11 du testeur sur l'application : cloisonnement et règles métier tiennent ; une action n'a plus de route de formulaire qu'aucun gabarit ne poste. Le site refuse de se construire si une page est mal formée.
-- **Mesures** : suite Réservations 310/312 (250 au premier jet) ; 328 tests cargo ; suite gelée 95/95 ; spec servie aux agents 19 255 octets, 18 ressources MCP.
+- **Mesures** : suite Réservations 311/312 (250 au premier jet) ; 329 tests cargo ; suite gelée 95/95 ; spec servie aux agents 19 255 octets, 18 ressources MCP.
 - **Écarts** : aucun nouveau hors ceux de `docs/08-decisions.md`.
-- **Questions ouvertes** : réponse `{"rows"}` sans curseur (F8) ; règle jugée avant le refus d'un champ en trop (S10) ; `lingot access` insuffisant pour un relecteur (filtres, routes, réglages) ; microsecondes d'un `timestamp` ; cahier à trancher (sections 3.5 et 3.6, POST sans corps) ; relecture du code de la tranche ; campagne de charge non refaite après cette tranche.
+- **Questions ouvertes** : réponse `{"rows"}` sans curseur (F8, seul test en échec) ; `lingot access` insuffisant pour un relecteur (filtres, routes, réglages) ; microsecondes d'un `timestamp` ; cahier à trancher (sections 3.5 et 3.6, POST sans corps) ; relecture du code de la tranche ; campagne de charge non refaite après cette tranche.

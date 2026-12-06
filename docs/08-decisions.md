@@ -490,3 +490,9 @@ Deux tests restent en échec, les tests ne sont pas en cause :
 - **S10** : un compte au mauvais rôle qui envoie un champ inconnu reçoit 400 au lieu de 403. La règle est jugée dans la transaction, après la validation. À faire : juger la règle avant de refuser un champ en trop.
 
 Non relu ligne à ligne : le code de cette tranche (environ 1 100 lignes hors tests). `max_rows_read = 2000000` reste dans l'application : une recherche du personnel sur un terme absent dépasse le budget par défaut sur le grand jeu.
+
+### Règle jugée avant le refus d'un champ en trop (6 décembre 2026)
+
+Sur une action exposée, un champ inconnu du corps JSON n'est plus refusé avant la règle : si les paramètres déclarés sont valides, la règle est jugée d'abord, et le compte qu'elle écarte reçoit 403 `forbidden`. Le compte admis reçoit toujours 400 `invalid_param` avec le nom du champ. Un paramètre déclaré mal formé reste un 400 avant la règle, qui ne peut pas être jugée sans lui. Suite Réservations : **311 sur 312**.
+
+Reste F8. L'annexe C veut `{"rows": [...]}` sans `next_cursor` et « tous les e-mails ». Essayé avec le langage actuel : `returns one` et `array(select ...)` donne la bonne forme, mais un `array` est borné à 100 lignes, donc la réponse serait tronquée sans le dire. Non livré. Le manque est une réponse de liste sans curseur ; ne pas l'ajouter pour un seul point de test tant que l'utilisateur n'a pas tranché.
