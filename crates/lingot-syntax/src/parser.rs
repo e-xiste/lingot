@@ -1714,7 +1714,7 @@ impl<'a> Parser<'a> {
         if self.is_kw("like") || self.is_kw("ilike") || self.is_kw("similar") {
             return self.unsupported(
                 "pattern matching (`like`)",
-                "compare with `=`; for a case-insensitive match use `lower(col) = lower(:p)`",
+                "search a substring with `contains(col, :p)` (exact bytes, no wildcard; ignore case with `contains(lower(col), lower(:p))`), or compare with `=`",
             );
         }
         Ok(left)
