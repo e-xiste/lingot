@@ -278,3 +278,9 @@ Reste pour le sujet Réservations : objets imbriqués, paramètre `limit` et for
 Budget de lecture par exécution (`too_costly`), envois bornés par client, objets imbriqués, `page n max m`, `check` de vue, `expose ... returns`, `[api.errors]`. 300 tests, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, campagne de charge courte sans régression.
 
 Reste avant d'écrire l'application Réservations : liste de valeurs nues en JSON, heure locale d'un jour (`date + interval`), envoi d'e-mails (boîte d'envoi : une table suffit pour le sujet).
+
+## Réservations, premier jet (6 décembre 2026)
+
+Le second sujet est écrit en Lingot par un agent qui n'avait que la documentation servie aux agents : `reference/reservations/`, 1 171 lignes, 12 appels à `lingot check`. Première exécution de `acceptance-reservations/` : 250 tests sur 312 (fonctionnel 190/241, sécurité 60/71), aucune erreur 500, aucun échec dû à une règle métier. Les 62 échecs désignent six manques du langage ou du serveur, dont un seul (`POST` sans corps) en explique 41 ; le détail est dans `docs/08-decisions.md`.
+
+Le même jour : budget de lecture par requête après deux rapports du testeur, `date ± interval` à l'horloge murale. Questions ouvertes : limite de débit ; cahier à préciser sur les `POST` sans corps ; relecture du code de la tranche API, écrite par des sous-agents.
