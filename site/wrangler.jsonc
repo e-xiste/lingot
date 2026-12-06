@@ -3,6 +3,10 @@
 {
   "name": "lingot-site",
   "compatibility_date": "2026-12-01",
+  "routes": [
+    { "pattern": "lingot.run", "custom_domain": true },
+    { "pattern": "www.lingot.run", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
