@@ -74,6 +74,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
+<dd><p><strong>Second set of requirements.</strong> A slot booking application, with amounts, emails, uploaded files, a scheduled job and roles: <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">the subject</a> (in French) of the next benchmark. It was written by an agent that does not know Lingot. Lingot cannot deliver it yet: the <a href="{{github}}/blob/main/docs/08-decisions.md">decision log</a> lists the nine gaps, which set the order of what comes next.</p></dd>
+<dt>6 December 2026</dt>
 <dd><p><strong>Arithmetic.</strong> <code>+</code>, <code>-</code> and <code>*</code> on integers and dates: <code>due &gt;= today() - 7</code>, <code>set qty = qty + 1</code>, <code>sum(qty * price)</code>. A computed value bounds an index like a parameter does, so there is still never a full scan. An overflow makes the request fail with the code <code>overflow</code>, and never wraps. See <a href="/docs/language/#views">the language</a>.</p></dd>
 <dd><p><strong>Continuous integration.</strong> Formatting, clippy, tests and the site build run on every push to GitHub.</p></dd>
 <dt>6 December 2026</dt>

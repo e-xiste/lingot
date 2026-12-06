@@ -248,3 +248,23 @@ Deux défauts relevés par le POC et par la démonstration en ligne.
 - **Refusé** : calcul dans un défaut de colonne ou de paramètre, dans `in (...)`, `group by`, `order by`, argument de `load`.
 - Trois tests qui affirmaient « l'arithmétique est refusée » ont changé d'opérateur (`+` ou `-` devenu `/`) : ils vérifient toujours E0110.
 - Le budget de 15 000 octets de la spécification MCP est tenu (14 977) par des coupes de redites.
+
+## Second cahier des charges : Réservations (6 décembre 2026)
+
+`docs/09-reservations-cahier-des-charges.md` : sujet du prochain banc d'essai, écrit par un agent qui n'a lu que le premier cahier des charges, pour ne pas être taillé sur ce que Lingot sait faire. Il sert d'abord de mesure : voici ce que Lingot ne sait pas encore faire pour le livrer, dans l'ordre où je compte le lever.
+
+| N° | Manque | Exigé par |
+|---|---|---|
+| 1 | Division et modulo entiers ; durées (`interval`), `timestamp ± interval`, `extract`, passage date ↔ instant | arrondi des remises, fin d'un créneau, quart d'heure, fenêtres de 2 h et 24 h |
+| 2 | Effets externes : boîte d'envoi d'e-mails écrite dans la transaction | F8 |
+| 3 | Tâche planifiée déclarée dans la source | F9 |
+| 4 | Horloge de test et points d'accès réservés aux tests (jeton d'environnement) | annexe C |
+| 5 | Comptes : attributs à l'inscription, changement de mot de passe, fermeture des sessions, jeton aléatoire à durée limitée | F1, F2 |
+| 6 | Fichiers téléversés : `multipart/form-data`, stockage, téléchargement | F7 |
+| 7 | Recherche de texte par sous-chaîne sans parcours complet | F10 |
+| 8 | Suite de valeurs (les 36 créneaux d'un jour) | F5 |
+| 9 | Mise en forme : montant `14,92 €`, instant ISO ; objets imbriqués et statut par code d'erreur dans l'API ; paramètre `limit` | annexes A et B |
+
+Déjà couverts : rôles par table de profils et prédicats, cloisonnement, concurrence (un seul écrivain), pagination par curseur, fichiers statiques, import CSV.
+
+Points du sujet à reprendre avant d'écrire sa suite de tests : statuts laissés au choix (403 ou 404, `form-error` ou 413), test de l'exécution automatique en horloge réelle (fragile), lien de réinitialisation en `http://localhost:8080`.
