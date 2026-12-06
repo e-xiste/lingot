@@ -284,3 +284,10 @@ Reste avant d'écrire l'application Réservations : liste de valeurs nues en JSO
 Le second sujet est écrit en Lingot par un agent qui n'avait que la documentation servie aux agents : `reference/reservations/`, 1 171 lignes, 12 appels à `lingot check`. Première exécution de `acceptance-reservations/` : 250 tests sur 312 (fonctionnel 190/241, sécurité 60/71), aucune erreur 500, aucun échec dû à une règle métier. Les 62 échecs désignent six manques du langage ou du serveur, dont un seul (`POST` sans corps) en explique 41 ; le détail est dans `docs/08-decisions.md`.
 
 Le même jour : budget de lecture par requête après deux rapports du testeur, `date ± interval` à l'horloge murale. Questions ouvertes : limite de débit ; cahier à préciser sur les `POST` sans corps ; relecture du code de la tranche API, écrite par des sous-agents.
+
+## Réservations, second jet et revue du testeur (6 décembre 2026)
+
+- **Fait** : les manques du premier jet comblés (corps vide, 401 avant 400, liste de valeurs, mots réservés en paramètres, `else` sur un paramètre de page, jointure par paramètre, `or` de vues, calcul entre agrégats). Rapport n° 11 du testeur sur l'application : cloisonnement et règles métier tiennent ; une action n'a plus de route de formulaire qu'aucun gabarit ne poste. Le site refuse de se construire si une page est mal formée.
+- **Mesures** : suite Réservations 310/312 (250 au premier jet) ; 328 tests cargo ; suite gelée 95/95 ; spec servie aux agents 19 255 octets, 18 ressources MCP.
+- **Écarts** : aucun nouveau hors ceux de `docs/08-decisions.md`.
+- **Questions ouvertes** : réponse `{"rows"}` sans curseur (F8) ; règle jugée avant le refus d'un champ en trop (S10) ; `lingot access` insuffisant pour un relecteur (filtres, routes, réglages) ; microsecondes d'un `timestamp` ; cahier à trancher (sections 3.5 et 3.6, POST sans corps) ; relecture du code de la tranche ; campagne de charge non refaite après cette tranche.

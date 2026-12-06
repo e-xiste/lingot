@@ -124,7 +124,7 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si la règle contrôle `:p` : un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (`policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id`). Dans une règle à `or`, chaque branche doit contrôler `:p` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une écriture qui ne dépend pas de l'utilisateur (stock, jeton, administration) se déclare : `policy a: is_admin() unscoped (stock);`. Ce qui ne compte pas : `lingot://erreurs/E0305`.
+Une écriture qui ne dépend pas de l'utilisateur (stock, jeton, administration) se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 ```sql
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)

@@ -463,3 +463,30 @@ Rapport n° 11 : le cloisonnement et les règles métier de l'application écrit
 - Cahier : les sections 3.5 et 3.6 se contredisent sur une réservation `pending` dont le début est atteint.
 
 Relecture : chaque `unscoped`, `scan`, `public` et `check` de vue de l'application est justifié, sauf ce `scan`. Mais `lingot access` ne suffit pas à un relecteur : il ne montre ni le filtre par `session.user_id` des vues, ni le corps des prédicats, ni les routes (pages, `expose`, `download`, `schedule`), ni les réglages de `lingot.toml` qui s'écartent du défaut. À faire.
+
+## Suites du premier jet de Réservations (6 décembre 2026)
+
+Les manques relevés par le premier jet sont comblés ; la suite passe de 250 à **310 tests sur 312** (fonctionnel 240/241, sécurité 70/71), revérifiée après fusion. 328 tests cargo, suite gelée de la Todo 95/95. Travail fait par un sous-agent dans un arbre séparé, fusionné puis recontrôlé.
+
+Ajouts au langage et au serveur :
+
+- **Corps vide** : un `POST` sans corps vaut `{}`, avec ou sans `Content-Type`.
+- **Authentification avant validation** : sans jeton, une route non `public` répond 401 avant tout 400 ou 415 ; une page ou un `download` renvoie à la connexion.
+- **Liste de valeurs** : `array(select x ...)` à une colonne sans alias rend `["...", ...]` ; `{{s}}` dans un gabarit (E0505 pour un accès de champ sur une valeur).
+- **Mots réservés comme paramètres** (`from`, `to`...) ; `cursor` et `limit` implicites restent refusés (E0207).
+- **`else 'code'` sur un paramètre de page** : la page est rendue en 200 avec le défaut et le code dans `request.error` (E0510 ; refusé sur un `text`).
+- **Jointure par un paramètre** : lecture ponctuelle, E0401 nomme la table non bornée.
+- **`or` de vues** sur un `expose` ou un `load` : la première vue dont la règle admet l'appelant répond (E0607). Choix stricts : vue `operator` refusée, vue `public` en dernier, mêmes paramètres dans le même ordre, budget de lecture partagé. Cela supprime le parcours complet imposé à chaque client (rapport n° 11, point 1.3).
+- **Calcul entre agrégats** dans une sous-requête scalaire ; une sous-requête sans agrégat est une E0110.
+- Rétrécissement après `check :x is not null`, `let` de littéraux d'énumération, plus de E0216 en cascade, horloge réelle rendue à la seconde.
+
+Tests alignés parce qu'ils affirmaient le comportement changé : `the_bounds_of_a_page_size_are_checked`, `a_view_reads_its_checks_and_its_maximum_page_size`, `server_error_codes_are_renamed_in_api_answers` (jeton ajouté à l'assertion 415), compte des ressources MCP (17 → 18).
+
+Spec servie aux agents : 19 255 octets. Les sections « Production » et « Essayer par HTTP » passent dans la recette `exploitation`.
+
+Deux tests restent en échec, les tests ne sont pas en cause :
+
+- **F8** : l'annexe C veut `{"rows": [...]}` seul pour `GET /_test/outbox` ; une vue à `limit` rend toujours `next_cursor`. Il manque une forme de réponse sans curseur.
+- **S10** : un compte au mauvais rôle qui envoie un champ inconnu reçoit 400 au lieu de 403. La règle est jugée dans la transaction, après la validation. À faire : juger la règle avant de refuser un champ en trop.
+
+Non relu ligne à ligne : le code de cette tranche (environ 1 100 lignes hors tests). `max_rows_read = 2000000` reste dans l'application : une recherche du personnel sur un terme absent dépasse le budget par défaut sur le grand jeu.
