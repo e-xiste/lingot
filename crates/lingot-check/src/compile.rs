@@ -582,8 +582,8 @@ impl<'a> Compiler<'a> {
                         self.err(
                             "E0203",
                             e.span,
-                            format!("unknown parameter `:{name}` in predicate"),
-                            format!("a predicate reads only its own parameters ({known}); add `{name} <type>` to its parameter list"),
+                            format!("unknown parameter `:{name}` in a predicate or a function"),
+                            format!("a predicate or a function reads only its own parameters ({known}); add `{name} <type>` to its parameter list"),
                         );
                         None
                     }

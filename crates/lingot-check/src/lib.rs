@@ -898,13 +898,14 @@ fn link_children(schema: &mut Schema) {
 /// Vérifie l'unicité des noms et enregistre les prédicats.
 fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
     for p in &d.predicates {
-        reserved_prefix(c, &p.name, "predicate");
+        let kind = if p.value { "function" } else { "predicate" };
+        reserved_prefix(c, &p.name, kind);
         if BUILTIN_FUNCS.contains(&p.name.name.as_str()) || c.predicates.contains_key(&p.name.name) {
             c.err(
                 "E0207",
                 p.name.span,
                 format!("`{}` is already a function or a predicate", p.name.name),
-                "choose another predicate name",
+                format!("choose another {kind} name"),
             );
             continue;
         }
@@ -923,13 +924,13 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
                 c.err(
                     "E0215",
                     prm.name.span,
-                    "a predicate parameter has no default",
+                    format!("a {kind} parameter has no default"),
                     "remove the default",
                 );
             }
         }
-        no_file_params(c, &p.params, "predicate");
-        no_else_params(c, &p.params, "predicate");
+        no_file_params(c, &p.params, kind);
+        no_else_params(c, &p.params, kind);
         c.predicates.insert(p.name.name.clone(), p);
     }
     // Chaque prédicat est vérifié seul, même s'il n'est jamais appelé. Les
