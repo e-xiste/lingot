@@ -77,6 +77,17 @@ pub fn fmt_expr(e: &Expr) -> String {
             format!("{}exists ({})", if *negated { "not " } else { "" }, fmt_select(select))
         }
         ExprKind::Array(select) => format!("array({})", fmt_select(select)),
+        ExprKind::Case { whens, els } => {
+            let mut out = String::from("case");
+            for (c, v) in whens {
+                out.push_str(&format!(" when {} then {}", fmt_expr(c), fmt_expr(v)));
+            }
+            if let Some(e) = els {
+                out.push_str(&format!(" else {}", fmt_expr(e)));
+            }
+            out.push_str(" end");
+            out
+        }
         ExprKind::Scalar(select) => format!("({})", fmt_select(select)),
     }
 }
@@ -117,6 +128,12 @@ pub struct AccessEntry {
     /// Parcours qu'aucune égalité ne borne (unités `operator` seulement) :
     /// `<table> using <index>` ou `<table> in primary key order`.
     pub scans: Vec<String>,
+    /// Appels `auth_*` d'une action : elle crée un compte, ouvre une session
+    /// ou change un mot de passe.
+    pub auth: Vec<String>,
+    /// Tables d'une action dont les écritures sont dispensées du contrôle
+    /// E0305 par `unscoped (...)`.
+    pub unscoped: Vec<String>,
 }
 
 /// Parcours non bornés d'une requête, sous-requêtes comprises.
@@ -150,6 +167,13 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
             expr_scans(p, b, out);
         }
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_scans(p, x, out)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                expr_scans(p, c, out);
+                expr_scans(p, v, out);
+            }
+            expr_scans(p, els, out);
+        }
         _ => {}
     }
 }
@@ -186,6 +210,8 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             reads: names(p, &reads),
             writes: Vec::new(),
             scans: scans.into_iter().collect(),
+            auth: Vec::new(),
+            unscoped: Vec::new(),
         });
     }
     for a in &p.actions {
@@ -197,6 +223,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         for s in &a.stmts {
             match s {
                 CStmt::Check { cond, .. } => expr_scans(p, cond, &mut scans),
+                CStmt::Let { expr, .. } => expr_scans(p, expr, &mut scans),
                 CStmt::InsertSelect { query, .. }
                 | CStmt::LetSelect { query, .. }
                 | CStmt::Update { query, .. }
@@ -248,6 +275,15 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                     reads.extend(r);
                 }
                 CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
+                CStmt::Let { expr, .. } => expr_tables(expr, &mut reads),
+                CStmt::LetToken { .. } => {}
+                // Les comptes vivent dans `auth_user` (table 0).
+                CStmt::Signup { .. } | CStmt::SetPassword { .. } => {
+                    writes.insert(0);
+                }
+                CStmt::Login { .. } => {
+                    reads.insert(0);
+                }
             }
         }
         out.push(AccessEntry {
@@ -257,6 +293,8 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             reads: names(p, &reads),
             writes: names(p, &writes),
             scans: scans.into_iter().collect(),
+            auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
+            unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
         });
     }
     out
@@ -276,8 +314,20 @@ pub fn access_json(p: &Program) -> String {
             } else {
                 format!(",\"scans\":{}", json_list(&e.scans))
             };
+            // `auth` n'apparaît que pour une action qui appelle `auth_*`.
+            let auth = if e.auth.is_empty() {
+                String::new()
+            } else {
+                format!(",\"auth\":{}", json_list(&e.auth))
+            };
+            // `unscoped` n'apparaît que pour une action qui porte la dérogation.
+            let unscoped = if e.unscoped.is_empty() {
+                String::new()
+            } else {
+                format!(",\"unscoped\":{}", json_list(&e.unscoped))
+            };
             format!(
-                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}}}",
+                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}{auth}{unscoped}}}",
                 json_str(&e.name),
                 json_str(e.kind),
                 json_str(&e.policy),
@@ -303,6 +353,24 @@ pub fn access_text(p: &Program) -> String {
             out.push_str(&format!(
                 "  scans:  {} (full scan, operator only)\n",
                 e.scans.join(", ")
+            ));
+        }
+        if !e.auth.is_empty() {
+            let what: Vec<&str> = e
+                .auth
+                .iter()
+                .map(|a| match a.as_str() {
+                    "auth_signup" => "auth_signup (creates an account and opens its session)",
+                    "auth_login" => "auth_login (opens a session)",
+                    _ => "auth_set_password (changes a password and closes the account's sessions)",
+                })
+                .collect();
+            out.push_str(&format!("  auth:   {}\n", what.join(", ")));
+        }
+        if !e.unscoped.is_empty() {
+            out.push_str(&format!(
+                "  unscoped: {} (writes exempt from the per-user check)\n",
+                e.unscoped.join(", ")
             ));
         }
     }
@@ -368,6 +436,13 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(b, slots);
         }
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                collect_expr_slots(c, slots);
+                collect_expr_slots(v, slots);
+            }
+            collect_expr_slots(els, slots);
+        }
         _ => {}
     }
 }
@@ -398,6 +473,17 @@ impl Ex<'_> {
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Case(whens, els) => {
+                let mut out = String::from("case");
+                for (c, v) in whens {
+                    out.push_str(&format!(" when {} then {}", self.expr(c, params), self.expr(v, params)));
+                }
+                if !matches!(**els, CExpr::Const(Value::Null)) {
+                    out.push_str(&format!(" else {}", self.expr(els, params)));
+                }
+                out.push_str(" end");
+                out
+            }
             CExpr::Interval(micros) => fmt_interval(*micros),
             // Le passage d'une date à un instant ne s'écrit pas dans la source.
             CExpr::Unary(UnOp::DayStart, a) => self.expr(a, params),
@@ -469,6 +555,13 @@ impl Ex<'_> {
                 self.sub(b, params, depth);
             }
             CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            CExpr::Case(whens, els) => {
+                for (c, v) in whens {
+                    self.sub(c, params, depth);
+                    self.sub(v, params, depth);
+                }
+                self.sub(els, params, depth);
+            }
             _ => {}
         }
     }
@@ -501,6 +594,7 @@ impl Ex<'_> {
                     lo,
                     hi,
                     at_most_one,
+                    ..
                 } => {
                     let ix = &t.indexes[*index];
                     let tree = self.p.schema.trees[ix.tree].clone();

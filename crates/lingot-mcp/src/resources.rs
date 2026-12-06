@@ -48,6 +48,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/auth.md"),
     ),
     (
+        "comptes",
+        "Inscription avec profil, connexion avec redirection selon le rôle (auth_signup, auth_login dans une action)",
+        include_str!("../resources/recettes/comptes.md"),
+    ),
+    (
+        "mot-de-passe",
+        "Mot de passe oublié ou changé : random_token(), auth_set_password",
+        include_str!("../resources/recettes/mot-de-passe.md"),
+    ),
+    (
         "operateur",
         "Règle operator, en-tête secret, parcours complets, horloge figée, planification",
         include_str!("../resources/recettes/operateur.md"),

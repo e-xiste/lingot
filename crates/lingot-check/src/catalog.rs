@@ -30,6 +30,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0214", "invalid aggregate or grouping"),
     ("E0215", "invalid default value"),
     ("E0216", "invalid write statement"),
+    ("E0217", "invalid `auth_*` call or `random_token()`"),
+    ("E0218", "password read outside an `auth_*` call"),
     ("E0301", "view or action without policy"),
     ("E0302", "duplicate policy"),
     ("E0303", "policy for an unknown or built-in target"),

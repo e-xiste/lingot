@@ -72,6 +72,10 @@ pub enum CExpr {
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
     Coalesce(Box<CExpr>, Box<CExpr>),
+    /// `case when ... then ... else ... end` : les branches dans l'ordre,
+    /// puis la valeur du `else` (`null` sans lui). Évaluation paresseuse :
+    /// seule la branche retenue est calculée.
+    Case(Vec<(CExpr, CExpr)>, Box<CExpr>),
     /// Calcul. Entiers : `+ - * / %`. Dates : `date ± int`, `int + date`,
     /// `date - date`. Durées (des `Value::Int` en microsecondes) :
     /// `int * durée`, `durée ± durée`, `instant ± durée`, `instant - instant`.
@@ -202,6 +206,10 @@ pub enum Access {
     Range {
         index: usize,
         eq: Vec<CExpr>,
+        /// Colonne de la table que chaque égalité de `eq` borne, dans le même
+        /// ordre. Connue même quand l'index n'existe pas encore (première
+        /// passe) : le contrôle des écritures (E0305) s'y fie.
+        eq_cols: Vec<usize>,
         lo: Option<(CExpr, bool)>,
         hi: Option<(CExpr, bool)>,
         /// Les égalités couvrent un index `unique` : une ligne au plus.
@@ -348,7 +356,71 @@ pub enum CStmt {
     Return {
         items: Vec<(String, CExpr, ColType)>,
     },
+    /// `let nom = <expr>;` : une valeur calculée sans requête.
+    Let {
+        param: usize,
+        expr: CExpr,
+    },
+    /// `let nom = random_token();` : 32 octets d'aléa, en base64 d'URL.
+    LetToken {
+        param: usize,
+    },
+    /// `let uid = auth_signup(:email, :password);` : crée le compte dans la
+    /// transaction ; `param` reçoit son `id`. Le hachage arrive tout fait.
+    Signup {
+        param: usize,
+    },
+    /// `let uid = auth_login(:email, :password);` : le mot de passe a été
+    /// vérifié hors du fil d'écriture ; `param` reçoit l'`id` du compte.
+    Login {
+        param: usize,
+    },
+    /// `auth_set_password(<id>, :password);` : remplace le mot de passe du
+    /// compte et ferme toutes ses sessions.
+    SetPassword {
+        user: CExpr,
+    },
 }
+
+/// Appels d'authentification d'une action. Chacun figure une fois au plus :
+/// le serveur hache ou vérifie les mots de passe avant le fil d'écriture.
+/// Les entiers sont des indices de paramètres déclarés.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AuthCalls {
+    /// `auth_signup` : (adresse, mot de passe).
+    pub signup: Option<(usize, usize)>,
+    /// `auth_login` : (adresse, mot de passe).
+    pub login: Option<(usize, usize)>,
+    /// `auth_set_password` : le nouveau mot de passe.
+    pub set_password: Option<usize>,
+}
+
+impl AuthCalls {
+    pub fn is_empty(&self) -> bool {
+        self.signup.is_none() && self.login.is_none() && self.set_password.is_none()
+    }
+
+    /// Noms des appels présents, pour `lingot access`.
+    pub fn names(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        if self.signup.is_some() {
+            out.push("auth_signup");
+        }
+        if self.login.is_some() {
+            out.push("auth_login");
+        }
+        if self.set_password.is_some() {
+            out.push("auth_set_password");
+        }
+        out
+    }
+}
+
+/// Statuts qu'un `check ... status <n>` peut donner.
+pub const CHECK_STATUSES: [u16; 5] = [400, 403, 404, 409, 422];
+
+/// Taille maximale, en octets, de la valeur `redirect` d'une action.
+pub const REDIRECT_MAX_BYTES: usize = 2000;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InsertValue {
@@ -374,6 +446,27 @@ pub struct Action {
     pub nslots: usize,
     /// Codes d'erreur que l'action peut rendre.
     pub error_codes: Vec<String>,
+    /// Codes dont le statut par l'API n'est pas 400 (`check ... status n`).
+    pub statuses: Vec<(String, u16)>,
+    /// Appels `auth_*` du corps.
+    pub auth: AuthCalls,
+    /// Paramètres secrets (mots de passe) : jamais écrits au journal.
+    pub secrets: Vec<usize>,
+    /// Tables nommées par `unscoped (...)` dans la règle : leurs écritures
+    /// ne sont pas soumises au contrôle E0305. Affichées par `lingot access`.
+    pub unscoped: Vec<usize>,
+}
+
+impl Action {
+    /// Statut HTTP d'un code d'erreur de cette action, par l'API.
+    pub fn status_of(&self, code: &str) -> u16 {
+        self.statuses.iter().find(|s| s.0 == code).map_or(400, |s| s.1)
+    }
+
+    /// Position de la valeur `redirect` dans `returns`, si l'action en rend une.
+    pub fn redirect(&self) -> Option<usize> {
+        self.returns.iter().position(|r| r.0 == "redirect")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

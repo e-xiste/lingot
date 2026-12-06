@@ -630,6 +630,23 @@ pub fn compile_pages(
             );
             continue;
         }
+        // Une session s'ouvre par un formulaire, jamais par l'API (qui ne lit
+        // ni ne pose de cookie).
+        if !e.is_view
+            && let Some(a) = actions[target].as_ref()
+            && (a.auth.signup.is_some() || a.auth.login.is_some())
+        {
+            c.err(
+                "E0603",
+                e.name.span,
+                format!(
+                    "action `{}` opens a session (`auth_signup` or `auth_login`) and cannot be exposed",
+                    e.name.name
+                ),
+                "call it from a form (`<form lingot-action=\"...\">`): a session lives in a browser cookie; the API authenticates with tokens created by `auth_create_token`",
+            );
+            continue;
+        }
         if e.is_view && e.status.is_some() {
             c.err(
                 "E0603",

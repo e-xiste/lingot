@@ -16,6 +16,40 @@ fn write_error(e: WriteError) -> ExecError {
     }
 }
 
+/// Ce que le serveur a préparé hors du fil d'écriture pour les appels
+/// `auth_*` d'une action : un hachage coûte des dizaines de millisecondes et
+/// ne se calcule jamais dans la transaction.
+#[derive(Clone, Debug, Default)]
+pub struct AuthInput {
+    /// `auth_signup` : adresse contrôlée, en minuscules, et hachage du mot de
+    /// passe.
+    pub signup: Option<(String, String)>,
+    /// `auth_login` : le compte, et le hachage contre lequel le mot de passe
+    /// a été vérifié.
+    pub login: Option<(u64, String)>,
+    /// `auth_set_password` : hachage du nouveau mot de passe.
+    pub new_hash: Option<String>,
+}
+
+/// Résultat d'une action réussie.
+#[derive(Debug, Default, PartialEq)]
+pub struct Done {
+    /// Valeurs de `return`.
+    pub values: Vec<Value>,
+    /// Compte dont le serveur ouvre la session (`auth_signup`, `auth_login`).
+    pub session_for: Option<u64>,
+}
+
+/// Une valeur `redirect` admise : un chemin local (`/...`, ni `//` ni `/\`),
+/// en ASCII imprimable sans espace ni barre oblique inverse, de
+/// `REDIRECT_MAX_BYTES` octets au plus. Rien d'autre ne part dans `Location`.
+pub fn valid_redirect(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.starts_with("//")
+        && path.len() <= REDIRECT_MAX_BYTES
+        && path.bytes().all(|b| (0x21..0x7f).contains(&b) && b != b'\\')
+}
+
 /// Exécute une action dans la transaction `w`. En cas d'échec, tout ce
 /// qu'elle a écrit est défait ; les autres actions de la transaction restent.
 /// `params` a un élément par paramètre déclaré. Rend les valeurs de `return`.
@@ -27,7 +61,7 @@ pub fn run_action(
     user: Option<u64>,
     now: i64,
 ) -> Result<Vec<Value>, ExecError> {
-    action_as(schema, w, action, params, user, false, now, now)
+    action_as(schema, w, action, params, user, false, now, now, &AuthInput::default()).map(|d| d.values)
 }
 
 /// Exécute une action pour l'opérateur ou le planificateur : l'appelant a
@@ -42,7 +76,18 @@ pub fn run_action_operator(
     now: i64,
     real_now: i64,
 ) -> Result<Vec<Value>, ExecError> {
-    action_as(schema, w, action, params, None, true, now, real_now)
+    action_as(
+        schema,
+        w,
+        action,
+        params,
+        None,
+        true,
+        now,
+        real_now,
+        &AuthInput::default(),
+    )
+    .map(|d| d.values)
 }
 
 /// Comme `run_action`, avec deux instants : `now` pour la source, `real_now`
@@ -56,7 +101,46 @@ pub fn run_action_at(
     now: i64,
     real_now: i64,
 ) -> Result<Vec<Value>, ExecError> {
-    action_as(schema, w, action, params, user, false, now, real_now)
+    action_as(
+        schema,
+        w,
+        action,
+        params,
+        user,
+        false,
+        now,
+        real_now,
+        &AuthInput::default(),
+    )
+    .map(|d| d.values)
+}
+
+/// L'exécution complète, celle du serveur : `operator` si l'appelant a
+/// vérifié le secret, `auth` pour les appels `auth_*` de l'action. Rend aussi
+/// le compte dont la session est à ouvrir.
+#[allow(clippy::too_many_arguments)]
+pub fn run_action_with(
+    schema: &Schema,
+    w: &WriteTx,
+    action: &Action,
+    params: Vec<Value>,
+    user: Option<u64>,
+    operator: bool,
+    now: i64,
+    real_now: i64,
+    auth: &AuthInput,
+) -> Result<Done, ExecError> {
+    action_as(
+        schema,
+        w,
+        action,
+        params,
+        if operator { None } else { user },
+        operator,
+        now,
+        real_now,
+        auth,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -69,10 +153,11 @@ fn action_as(
     operator: bool,
     now: i64,
     real_now: i64,
-) -> Result<Vec<Value>, ExecError> {
+    auth: &AuthInput,
+) -> Result<Done, ExecError> {
     let mark = w.mark();
     params.resize(action.params.len() + action.nlets, Value::Null);
-    match run_body(schema, w, action, &mut params, user, operator, now) {
+    match run_body(schema, w, action, &mut params, user, operator, now, auth) {
         Ok(out) => {
             journal(schema, w, action, &params, user, real_now)?;
             Ok(out)
@@ -84,6 +169,15 @@ fn action_as(
     }
 }
 
+/// Un appel `auth_*` sans ce que le serveur devait préparer : l'action a été
+/// lancée par une voie qui ne hache pas (jamais dans le fil d'écriture).
+fn unprepared(call: &str) -> ExecError {
+    ExecError::Store(lingot_store::StoreError(format!(
+        "`{call}` needs a password prepared outside the write transaction"
+    )))
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run_body(
     schema: &Schema,
     w: &WriteTx,
@@ -92,7 +186,8 @@ fn run_body(
     user: Option<u64>,
     operator: bool,
     now: i64,
-) -> Result<Vec<Value>, ExecError> {
+    auth: &AuthInput,
+) -> Result<Done, ExecError> {
     let mut s = Slots::new(action.nslots);
     check_policy(
         &Exec::new(schema, w, params, user, now).as_operator(operator),
@@ -100,6 +195,7 @@ fn run_body(
         &mut s,
     )?;
     let mut out = Vec::new();
+    let mut session_for = None;
     for stmt in &action.stmts {
         let ex = Exec::new(schema, w, params, user, now);
         let dynamic =
@@ -216,13 +312,53 @@ fn run_body(
                 }
             }
             CStmt::Return { items } => {
-                for (_, e, _) in items {
-                    out.push(ex.eval(e, &mut s)?);
+                for (name, e, _) in items {
+                    let v = ex.eval(e, &mut s)?;
+                    // Contrôlée avant la validation : une valeur refusée
+                    // défait toute l'action.
+                    if name == "redirect"
+                        && let Value::Text(t) = &v
+                        && !valid_redirect(t)
+                    {
+                        return Err(ExecError::Failed("invalid_redirect".into()));
+                    }
+                    out.push(v);
+                }
+            }
+            CStmt::Let { param, expr } => {
+                let v = ex.eval(expr, &mut s)?;
+                params[*param] = v;
+            }
+            CStmt::LetToken { param } => params[*param] = Value::text(&crate::auth::random_token()),
+            CStmt::Signup { param } => {
+                let (email, hash) = auth.signup.as_ref().ok_or_else(|| unprepared("auth_signup"))?;
+                // `created_at` se lit depuis la source : horloge de la source.
+                let id = crate::auth::create_user(w, schema, email, hash, now)?;
+                params[*param] = Value::Id(id);
+                session_for = Some(id);
+            }
+            CStmt::Login { param } => {
+                let (id, checked) = auth.login.as_ref().ok_or_else(|| unprepared("auth_login"))?;
+                // Le mot de passe a pu changer depuis la vérification.
+                if crate::auth::password_hash(w, *id)?.as_deref() != Some(checked.as_str()) {
+                    return Err(ExecError::Failed("invalid_credentials".into()));
+                }
+                params[*param] = Value::Id(*id);
+                session_for = Some(*id);
+            }
+            CStmt::SetPassword { user: target } => {
+                let hash = auth.new_hash.as_ref().ok_or_else(|| unprepared("auth_set_password"))?;
+                match ex.eval(target, &mut s)? {
+                    Value::Id(id) => crate::auth::set_password(w, schema, id, hash)?,
+                    _ => return Err(ExecError::Failed("not_found".into())),
                 }
             }
         }
     }
-    Ok(out)
+    Ok(Done {
+        values: out,
+        session_for,
+    })
 }
 
 /// Ajoute l'entrée de journal : instant, utilisateur, action, paramètres.
@@ -245,11 +381,14 @@ fn journal(
     w.put(TREE_META, b"seq:journal", &(seq + 1).to_le_bytes())?;
     let enums = schema.enum_values();
     let mut line = format!("{now}\t{}\t{}", user.unwrap_or(0), action.name);
-    for (p, v) in action.params.iter().zip(params) {
+    for (i, (p, v)) in action.params.iter().zip(params).enumerate() {
         line.push('\t');
         line.push_str(&p.name);
         line.push('=');
-        if v.is_null() {
+        if action.secrets.contains(&i) {
+            // Un mot de passe n'entre jamais au journal.
+            line.push_str("\\*");
+        } else if v.is_null() {
             line.push_str("\\N");
         } else {
             let mut t = String::new();

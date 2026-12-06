@@ -12,10 +12,11 @@ pub mod config;
 pub mod ir;
 pub mod pages;
 pub mod report;
+mod writes;
 
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
 use ir::*;
-use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TableDef};
+use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TABLE_AUTH_USER, TableDef};
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
 use lingot_syntax::template::Template;
@@ -122,9 +123,22 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 7] = ["id", "int", "bool", "text", "date", "timestamp", "interval"];
-const BUILTIN_FUNCS: [&str; 14] = [
-    "now", "today", "date", "extract", "lower", "upper", "trim", "lpad", "length", "coalesce", "count", "sum", "min",
+const BUILTIN_FUNCS: [&str; 15] = [
+    "now",
+    "today",
+    "date",
+    "extract",
+    "lower",
+    "upper",
+    "trim",
+    "lpad",
+    "length",
+    "coalesce",
+    "count",
+    "sum",
+    "min",
     "max",
+    "random_token",
 ];
 
 struct Decls<'a> {
@@ -327,6 +341,7 @@ pub fn check(src: &SourceSet) -> Checked {
         // Configuration fautive : on ne reproche pas en plus l'absence de
         // `[operator]`.
         operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
+        link: false,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -1173,7 +1188,16 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
     };
-    let pol = compile_policy(c, &mut unit, &v.name, "view", policy);
+    let mut pol = compile_policy(c, &mut unit, &v.name, "view", policy);
+    if let Some(id) = policy.and_then(|p| p.unscoped.first()) {
+        c.err(
+            "E0305",
+            id.span,
+            format!("view `{}` has `unscoped (...)`, but a view writes nothing", v.name.name),
+            "remove `unscoped (...)` from this policy: it only exempts the `update`, `delete` and `auth_set_password` of an action from the write check",
+        );
+        pol = None;
+    }
     let prm = prm?;
     let mut scopes = Vec::new();
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
@@ -1321,18 +1345,26 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
     true
 }
 
-fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::PolicyDecl>) -> Option<Action> {
+fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<Action> {
     let prm = params(c, &a.params, &[]);
     let mut unit = Unit {
         params: prm.clone().unwrap_or_default(),
         ..Default::default()
     };
-    let pol = compile_policy(c, &mut unit, &a.name, "action", policy);
+    let pol = compile_policy(c, &mut unit, &a.name, "action", decl);
     let prm = prm?;
     let nparams = prm.len();
+    // Un paramètre nommé `password` est un mot de passe, appelé ou non.
+    if prm.iter().any(|p| p.name == "password") {
+        unit.secrets.push("password".to_string());
+    }
     let stmts = c.statements(&mut unit, &a.body, nparams);
-    let (policy, policy_text) = pol?;
+    let leaks = secret_leaks(c, a, decl, &unit.secrets);
+    let (policy, mut policy_text) = pol?;
     let (stmts, returns, mut codes) = stmts?;
+    if leaks {
+        return None;
+    }
     codes.insert(0, "invalid_param".to_string());
     if unit.arith {
         codes.push("overflow".to_string());
@@ -1340,60 +1372,137 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     if unit.div {
         codes.push("division_by_zero".to_string());
     }
-    // Une écriture doit être bornée par ce que la règle contrôle : la
-    // session, un paramètre que la règle lit, ou une ligne créée par l'action
-    // (`let ... = insert ... returning`). Une valeur lue par `let ... = select`
-    // ne désigne rien : elle vient d'une ligne que la règle n'a pas contrôlée.
-    // Une unité `operator` n'a pas d'utilisateur : la règle ne s'y applique pas.
-    if policy != Policy::Public && policy != Policy::Operator {
-        // Seule la clé d'une ligne créée par l'action la désigne : ni une
-        // valeur lue, ni un nombre de lignes, ni une autre colonne rendue par
-        // `returning` (elle recopierait un paramètre non contrôlé).
-        let created: Vec<usize> = stmts
-            .iter()
-            .filter_map(|st| match st {
-                CStmt::InsertValues {
-                    let_param: Some((param, 0)),
-                    ..
-                } => Some(*param),
-                _ => None,
-            })
-            .collect();
-        // Un paramètre est contrôlé si la règle le compare vraiment à une
-        // colonne : `:id is not null` ne contrôle rien.
-        let checked = |x: &CExpr| match x {
-            CExpr::SessionUser => true,
-            CExpr::Param(i) => {
-                created.contains(i)
-                    || matches!(&policy, Policy::Expr(p) if compile::designates(p, &|y| matches!(y, CExpr::Param(j) if j == i), true))
-            }
-            _ => false,
+    // Contrôle des écritures (E0305) : la règle est énoncée dans `writes`.
+    // Une unité `operator` n'a pas d'utilisateur : elle en est dispensée.
+    let rule_text = policy_text.clone();
+    let mut exempt: Vec<(usize, Span)> = Vec::new();
+    let mut covered = true;
+    for id in decl.map_or(&[][..], |d| &d.unscoped) {
+        let Some(t) = c.table_idx(id) else {
+            covered = false;
+            continue;
         };
-        let mut covered = true;
+        if exempt.iter().any(|e| e.0 == t) {
+            c.err(
+                "E0305",
+                id.span,
+                format!("`unscoped` names table `{}` twice", id.name),
+                "remove it from `unscoped`: name each table once",
+            );
+            covered = false;
+            continue;
+        }
+        exempt.push((t, id.span));
+    }
+    // Dérogation fautive : la cause seule, sans juger les écritures.
+    if !covered {
+        return None;
+    }
+    let unscoped: Vec<usize> = exempt.iter().map(|e| e.0).collect();
+    if !exempt.is_empty() {
+        let names: Vec<&str> = unscoped.iter().map(|t| c.schema.tables[*t].name.as_str()).collect();
+        policy_text = format!("{policy_text} unscoped ({})", names.join(", "));
+    }
+    if policy == Policy::Operator {
+        if let Some(e) = exempt.first() {
+            c.err(
+                "E0305",
+                e.1,
+                format!(
+                    "action `{}` is `operator`: its writes are not checked, `unscoped` exempts nothing",
+                    a.name.name
+                ),
+                format!("write `policy {}: operator;` without `unscoped (...)`", a.name.name),
+            );
+            covered = false;
+        }
+    } else {
+        let created = writes::created(&stmts);
+        let mut used = vec![false; exempt.len()];
         for st in &stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
                 CStmt::Delete { table, query, .. } => ("deletes", *table, query),
                 _ => continue,
             };
-            if !compile::query_designates(query, &checked, false) {
-                let tn = c.schema.tables[table].name.clone();
+            let Err(why) = writes::write_covered(&c.schema, &policy, &created, nparams, query) else {
+                continue;
+            };
+            if let Some(i) = unscoped.iter().position(|t| *t == table) {
+                used[i] = true;
+                continue;
+            }
+            let tn = c.schema.tables[table].name.clone();
+            let msg = format!(
+                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}",
+                a.name.name,
+                writes::detail(&c.schema, table, &why, &unit.params)
+            );
+            let fix = writes::fix(
+                &c.schema,
+                &a.name.name,
+                &rule_text,
+                &unscoped,
+                table,
+                &why,
+                &unit.params,
+            );
+            c.err("E0305", a.name.span, msg, fix);
+            covered = false;
+        }
+        // Même règle pour le compte dont l'action change le mot de passe.
+        for st in &stmts {
+            let CStmt::SetPassword { user } = st else { continue };
+            if writes::account_covered(&c.schema, &policy, &created, user) {
+                continue;
+            }
+            if let Some(i) = unscoped.iter().position(|t| *t == TABLE_AUTH_USER) {
+                used[i] = true;
+                continue;
+            }
+            c.err(
+                "E0305",
+                a.name.span,
+                format!(
+                    "action `{}` sets the password of an account that its policy `{policy_text}` does not control",
+                    a.name.name
+                ),
+                format!(
+                    "write `auth_set_password(session.user_id, :password);`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`) or checks with `exists (select 1 from <table> x where x.<column referencing auth_user> = :user_id and x.<owner> = session.user_id)`; if the account is found by a secret the action read (a reset token), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
+                    a.name.name,
+                    writes::unscoped_with(&c.schema, &rule_text, &unscoped, TABLE_AUTH_USER)
+                ),
+            );
+            covered = false;
+        }
+        // Pas de dérogation de précaution : chacune répond à une écriture
+        // que la règle ne couvre pas.
+        for (e, used) in exempt.iter().zip(used) {
+            if !used {
+                let tn = c.schema.tables[e.0].name.clone();
                 c.err(
                     "E0305",
-                    a.name.span,
+                    e.1,
                     format!(
-                        "action `{}` {verb} rows of `{tn}` chosen by parameters that its policy `{policy_text}` does not check",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete` or `auth_set_password` on `{tn}` that its policy leaves uncontrolled",
                         a.name.name
                     ),
-                    format!("make the policy test the same parameter (for example a predicate over `{tn}` and `session.user_id`), or add an equality between a column of the row and `session.user_id` to the `where` (`and <owner_column> = session.user_id`); `is not null`, `<>`, `or` and computed values do not count"),
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` is never checked",
                 );
                 covered = false;
             }
         }
-        if !covered {
-            return None;
-        }
     }
+    if !covered {
+        return None;
+    }
+    let mut secrets: Vec<usize> = unit
+        .secrets
+        .iter()
+        .filter_map(|n| prm.iter().position(|p| p.name == *n))
+        .collect();
+    secrets.sort_unstable();
+    secrets.dedup();
     Some(Action {
         name: a.name.name.clone(),
         params: prm,
@@ -1405,7 +1514,84 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
         builtin: None,
         nslots: unit.nslots,
         error_codes: codes,
+        statuses: unit.statuses.into_iter().filter(|s| s.1 != 400).collect(),
+        auth: unit.auth,
+        secrets,
+        unscoped,
     })
+}
+
+/// E0218 : un mot de passe ne sort pas des appels `auth_*`. Il n'est lu
+/// ailleurs que par `check length(:password) ...`. Rend vrai s'il y a une fuite.
+fn secret_leaks(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::PolicyDecl>, secrets: &[String]) -> bool {
+    use ast::{InsertSource, Stmt};
+    if secrets.is_empty() {
+        return false;
+    }
+    // Usages relevés, et pour chacun : est-il dans un `check` ?
+    struct Uses {
+        list: Vec<(String, Span, bool)>,
+        in_check: Vec<bool>,
+    }
+    impl Uses {
+        fn expr(&mut self, e: &ast::Expr, check: bool) {
+            compile::param_uses(e, &mut self.list);
+            self.in_check.resize(self.list.len(), check);
+        }
+        fn select(&mut self, s: &ast::Select) {
+            compile::select_param_uses(s, &mut self.list);
+            self.in_check.resize(self.list.len(), false);
+        }
+    }
+    let mut u = Uses {
+        list: Vec::new(),
+        in_check: Vec::new(),
+    };
+    if let Some(ast::PolicyDecl {
+        rule: PolicyRule::Expr(e),
+        ..
+    }) = policy
+    {
+        u.expr(e, false);
+    }
+    for st in &a.body {
+        match st {
+            Stmt::Check { cond, .. } => u.expr(cond, true),
+            Stmt::Insert(ins) => match &ins.source {
+                InsertSource::Values(vals) => vals.iter().for_each(|v| u.expr(v, false)),
+                InsertSource::Select(sel) => u.select(sel),
+            },
+            Stmt::Let { select, .. } => u.select(select),
+            // Dans un appel `auth_*`, seul le dernier argument est un mot de
+            // passe : l'adresse et le compte sont lus comme toute valeur.
+            Stmt::LetExpr { expr, .. } => match &expr.kind {
+                ExprKind::Call { name, args, .. } if name == "auth_signup" || name == "auth_login" => {
+                    args.iter().take(1).for_each(|v| u.expr(v, false))
+                }
+                _ => u.expr(expr, false),
+            },
+            Stmt::Call { args, .. } => args.iter().take(1).for_each(|v| u.expr(v, false)),
+            Stmt::Update { sets, cond, .. } => {
+                sets.iter().for_each(|(_, v)| u.expr(v, false));
+                cond.iter().for_each(|v| u.expr(v, false));
+            }
+            Stmt::Delete { cond, .. } => cond.iter().for_each(|v| u.expr(v, false)),
+            Stmt::Return { items, .. } => items.iter().for_each(|i| u.expr(&i.expr, false)),
+        }
+    }
+    let mut leak = false;
+    for ((name, span, in_length), check) in u.list.into_iter().zip(u.in_check) {
+        if secrets.contains(&name) && !(check && in_length) {
+            c.err(
+                "E0218",
+                span,
+                format!("parameter `:{name}` is a password: it is only passed to an `auth_*` call"),
+                format!("pass `:{name}` as is, as the last argument of `auth_signup`, `auth_login` or `auth_set_password`, which hash it; its only other use is `check length(:{name}) >= 12 else 'code';`. A password is never stored, compared, returned or logged; a parameter that is not a password needs another name"),
+            );
+            leak = true;
+        }
+    }
+    leak
 }
 
 fn builtin_actions(operator: bool) -> Vec<Action> {
@@ -1436,6 +1622,10 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         builtin: Some(b),
         nslots: 0,
         error_codes: codes.iter().map(|s| s.to_string()).collect(),
+        statuses: Vec::new(),
+        auth: AuthCalls::default(),
+        secrets: Vec::new(),
+        unscoped: Vec::new(),
     };
     let mut out = vec![
         mk(
@@ -1566,6 +1756,18 @@ fn compile_schedules(
                 "schedule an action declared by the application",
             );
             continue;
+        }
+        if !action.auth.is_empty() {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!(
+                    "scheduled action `{name}` calls `{}`: a schedule has no password to give",
+                    action.auth.names().join("`, `")
+                ),
+                "schedule an action without `auth_*` calls; accounts and passwords change in actions that a form or a route calls",
+            );
+            ok = false;
         }
         if action.policy != Policy::Operator {
             c.err(

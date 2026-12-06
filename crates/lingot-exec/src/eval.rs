@@ -382,6 +382,16 @@ impl<'a, R: Reader> Exec<'a, R> {
                 Value::Null => self.eval(b, s)?,
                 v => v,
             },
+            // Paresseux : seule la branche retenue est évaluée, et aucune
+            // condition après elle.
+            CExpr::Case(whens, els) => {
+                for (cond, value) in whens {
+                    if truthy(&self.eval(cond, s)?) {
+                        return self.eval(value, s);
+                    }
+                }
+                self.eval(els, s)?
+            }
             CExpr::Arith(op, a, b) => {
                 let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
                 arith(*op, x, y)?

@@ -30,9 +30,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Calcul : arithmétique, division, durées, dates en heure locale.</li>
 <li><span class="tag tag-done">Fait</span>Texte calculé, lecture d'une valeur dans une action.</li>
 <li><span class="tag tag-done">Fait</span>Règle <code>operator</code>, horloge de test, travail planifié.</li>
-<li><span class="tag tag-now">Ensuite</span>Contrôle des écritures : refonte après les rapports de notre agent testeur.</li>
-<li><span class="tag tag-now">Ensuite</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
-<li><span class="tag tag-todo">À faire</span>Fichiers téléversés.</li>
+<li><span class="tag tag-done">Fait</span>Contrôle des écritures refondu après les rapports de notre agent testeur.</li>
+<li><span class="tag tag-done">Fait</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
+<li><span class="tag tag-now">Ensuite</span>Fichiers téléversés.</li>
 <li><span class="tag tag-todo">À faire</span>Recherche de texte ; tri et regroupement par une valeur calculée.</li>
 <li><span class="tag tag-todo">À faire</span>Forme des réponses de l'API : objets imbriqués.</li>
 <li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
@@ -79,6 +79,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>6 décembre 2026</dt>
+<dd><p><strong>Contrôle des écritures refondu.</strong> Notre agent testeur a montré que la correction du matin laissait encore quinze façons d'écrire la ligne d'un autre. Le contrôle est réécrit : l'égalité exigée doit porter sur la ligne écrite, et un paramètre ne compte que si la règle le compare à une colonne qui désigne la même table. Une action <code>public</code> n'est plus dispensée. Pour une ligne sans propriétaire (un stock, un jeton), la règle nomme l'exception : <code>policy buy: authenticated unscoped (stock);</code>, visible dans <code>lingot access</code>.</p></dd>
+<dd><p><strong>Comptes.</strong> Une action peut inscrire un compte et créer son profil dans la même transaction, connecter puis rediriger selon le rôle, ou changer un mot de passe oublié : <code>let uid = auth_signup(:email, :password);</code>. S'y ajoutent <code>case when</code>, la redirection décidée par l'action (<code>return '/orders/' || :id as redirect;</code>) et le statut d'un code d'erreur (<code>else 'slot_taken' status 409</code>).</p></dd>
 <dd><p><strong>Faille corrigée dans le contrôle des écritures.</strong> Lingot refuse à la compilation une action qui modifierait une ligne que sa règle d'accès ne contrôle pas. Notre agent testeur a montré trois façons de tromper ce contrôle, dont deux dataient de la première version : citer la session sans rien restreindre (<code>and session.user_id is not null</code>) suffisait. Désormais seule une égalité réelle entre une colonne et une valeur contrôlée compte. L'application de référence et la livraison du POC compilent sans changement.</p></dd>
 <dd><p><strong>L'opérateur.</strong> Une règle <code>operator</code> réserve des points d'accès à qui détient un secret d'environnement ; sans lui, ils répondent 404. Ils peuvent figer l'horloge de l'application, pour tester rappels et expirations. <code>schedule expire every interval '60 seconds';</code> déclare un travail planifié. Une boîte d'envoi d'e-mails s'écrit comme une table remplie dans la transaction ; l'envoi réel reste à faire.</p></dd>
 <dd><p><strong>Texte, et lecture dans une action.</strong> Concaténation <code>||</code>, <code>upper</code>, <code>trim</code>, <code>lpad</code> : de quoi écrire un montant <code>14,92 €</code> ou le corps d'un message. Une action peut lire une valeur avant d'écrire : <code>let n = select count(*) from ...</code>, puis <code>check :n &lt; 3</code>.</p></dd>

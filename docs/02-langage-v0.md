@@ -172,7 +172,7 @@ Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
 - Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`, un instant aussi. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
 - Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)`, un argument de `load`, `group by` et `order by` n'acceptent toujours pas de calcul.
 - Index : un calcul qui ne lit aucune colonne de la table filtrée (paramètres, littéraux, `today()`, colonnes d'une table déjà jointe) est une valeur fixe pour la requête et borne l'index comme le ferait un paramètre : `where t.user_id = session.user_id and t.due >= today() - 7` parcourt l'index `(user_id, due)` à partir de la borne. Un calcul qui lit une colonne de la table (`t.due + 7 >= today()`) est un filtre appliqué après la lecture de l'index, jamais une borne. Une égalité avec un calcul sans paramètre ni colonne (`t.day = today() - 1`) ne suffit pas plus qu'un littéral à borner une table (E0401).
-- Règles d'accès : un paramètre pris dans un calcul ne compte pas comme « paramètre que la règle lit » pour E0305 (`where id = :id` est couvert, `where qty = :n + 1` ne l'est pas).
+- Règles d'accès : un paramètre pris dans un calcul ne désigne jamais une ligne pour E0305 (`where qty = :n + 1` n'est pas couvert ; depuis le 6 décembre 2026, `where qty = :n` non plus, voir « Contrôle des écritures »).
 - Plafond : mille opérateurs (logiques et arithmétiques confondus) par déclaration, au-delà E0106.
 
 #### Arithmétique, seconde tranche (ajout du 6 décembre 2026)
@@ -254,7 +254,7 @@ select (o.cents / 100) || ',' || lpad(o.cents % 100, 2, '0') || ' €' as amount
 
 **Index.** Une expression de texte qui ne lit aucune colonne de la table filtrée est une constante de la requête et borne l'index comme un paramètre : `where c.code = upper(trim(:code))` lit une seule ligne par l'index `unique (code)`. Si elle lit une colonne de la table (`upper(c.code) = :code`), c'est un filtre après lecture, qui ne borne rien à lui seul (E0401).
 
-**Règles d'accès.** Un paramètre pris dans `||`, `upper`, `trim` ou `lpad` ne compte pas comme « paramètre que la règle lit » pour E0305 : `where code = :code` est couvert, `where code = upper(:code)` ne l'est pas, puisque la règle a contrôlé une autre valeur.
+**Règles d'accès.** Un paramètre pris dans `||`, `upper`, `trim` ou `lpad` ne désigne jamais une ligne pour E0305 : `where code = upper(:code)` n'est pas couvert. Depuis le 6 décembre 2026, `where code = :code` ne l'est pas non plus : un texte n'a pas de domaine (voir « Contrôle des écritures »).
 
 ### 4.5 `action`
 
@@ -273,9 +273,10 @@ Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions
 
 | Instruction | Forme |
 |---|---|
-| `check` | `check <expression booléenne> else '<code>';` Échec : l'action s'arrête avec ce code |
+| `check` | `check <expression booléenne> else '<code>' [status <n>];` Échec : l'action s'arrête avec ce code (`status` : section « Comptes et suites d'une action ») |
 | `insert` | `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif |
-| `let` | `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (ajout du 6 décembre 2026, ci-dessous). La valeur se lit ensuite par `:nom` |
+| `let` | `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (ajout du 6 décembre 2026, ci-dessous), ou `let nom = <expr>;`, `let nom = random_token();`, `let nom = auth_signup(...)`, `let nom = auth_login(...)` (section « Comptes et suites d'une action »). La valeur se lit ensuite par `:nom` |
+| `auth_set_password` | `auth_set_password(<compte>, :password);` (même section) |
 | `update` | `update t set col = expr, ... where <condition>;` Le `where` est obligatoire |
 | `delete` | `delete from t where <condition>;` Le `where` est obligatoire |
 | `return` | `return <expr> as nom, ...;` Dernière instruction, facultative |
@@ -302,7 +303,7 @@ Forme : `let nom = select <expr> from <table alias> [join ...] where <condition>
 - `:nom` a le type de l'expression. Il peut être `null`, sauf pour `count` et pour `coalesce(<agrégat>, <valeur non nulle>)` ; une valeur lue dans une ligne est toujours tenue pour possiblement nulle, puisque la ligne peut manquer. Une durée ne se lit pas (E0205).
 - La lecture se fait dans la transaction de l'action, comme celle d'un `check exists` : elle voit les écritures des instructions précédentes. Un compte lu après un `insert` de la même action le compte.
 - Le nom est neuf : ni paramètre, ni autre `let` (E0207). Il n'est lisible qu'après son instruction.
-- Règles d'accès : une valeur lue par `let ... = select` ne désigne **jamais** la ligne d'un `update` ou d'un `delete` pour E0305, même si le `select` qui l'a lue était filtré par `session.user_id`. Seul `let ... = insert ... returning` désigne une ligne, celle que l'action vient de créer. Pour écrire une ligne trouvée par une lecture, le `where` de l'écriture porte lui-même `session.user_id` ou un paramètre que la règle lit.
+- Règles d'accès : une valeur lue par `let ... = select` ne désigne **jamais** la ligne d'un `update` ou d'un `delete` pour E0305, même si le `select` qui l'a lue était filtré par `session.user_id`. Seul `let ... = insert ... returning` désigne une ligne, celle que l'action vient de créer. Pour écrire une ligne trouvée par une lecture, le `where` de l'écriture porte lui-même `session.user_id` ou un paramètre que la règle contrôle (voir « Contrôle des écritures »).
 
 Un agrégat reste refusé dans une condition (`check count(*) < 3`, E0214) et dans un `exists` : on le lit par `let`, puis le `check` porte sur `:nom`.
 
@@ -324,7 +325,7 @@ policy list_tasks: can_read_list(:list_id);
 policy my_lists: authenticated;
 ```
 
-Forme : `policy <vue ou action>: public | authenticated | <expression booléenne>;`
+Forme : `policy <vue ou action>: public | authenticated | <expression booléenne> [unscoped (t1, t2, ...)];` (`unscoped` : voir « Contrôle des écritures »).
 
 - L'expression lit les paramètres, `session.user_id`, les prédicats et `exists (...)`.
 - Une expression implique `authenticated`.
@@ -406,7 +407,7 @@ Règles de sécurité, vérifiées à la compilation :
 - Le compilateur vérifie que chaque champ `name` est un paramètre de l'action et que chaque paramètre obligatoire a un champ.
 - Il ajoute la méthode, la cible et le jeton CSRF.
 - Une case à cocher absente vaut `false`. Un champ vide vaut `null` pour un paramètre à défaut `null`.
-- Succès : redirection 303 vers `lingot-then` (par défaut, la page courante). `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible (E0507).
+- Succès : redirection 303 vers `lingot-then` (par défaut, la page courante). `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible (E0507). Une action qui rend une valeur nommée `redirect` décide elle-même de la suite, par exemple pour ouvrir la ligne qu'elle vient de créer (section « Comptes et suites d'une action »).
 - Échec : redirection 303 vers la page d'origine ; `request.error` porte le code.
 
 ### Protocole HTTP des formulaires et des erreurs
@@ -521,6 +522,176 @@ schedule run_jobs every interval '60 seconds';
 - **Tant que l'horloge est figée, aucune exécution automatique.** Elles reprennent quand elle redevient réelle. L'action exposée reste appelable à la main.
 - En `dev`, un rechargement remplace les planifications par celles de la nouvelle source. À l'arrêt du serveur, plus aucune exécution ne part.
 
+## Comptes et suites d'une action (6 décembre 2026)
+
+Cinquième tranche après le POC. Elle répond à trois besoins du second cahier des charges : créer un profil avec le compte, choisir la page qui suit une connexion, changer un mot de passe oublié. Rien de ce qui existait ne change : les quatre actions intégrées `auth_*` restent utilisables telles quelles.
+
+### `case`
+
+```sql
+case when <condition> then <expr> [when <condition> then <expr>]... [else <expr>] end
+```
+
+- Seule la forme « recherchée » existe. `case x when 1 then ...` est refusée (E0110), et la correction montre la forme admise.
+- Admise partout où une expression l'est : projection, `where`, `set`, `values`, `check`, `return`, `let`, argument d'un agrégat.
+- Chaque condition est un booléen. Toutes les branches ont le même type (E0205) ; un littéral prend le type des autres branches (`then 'staff'` face à une colonne d'énumération). Sans `else`, la valeur est `null` quand aucune condition n'est vraie : le résultat peut donc être nul, et il est refusé pour une colonne `not null`. Un `case` dont toutes les branches sont `null` n'a pas de type (E0205).
+- L'évaluation est paresseuse et dans l'ordre : les conditions sont évaluées une à une, seule la branche retenue l'est, et rien après elle. `case when :d <> 0 then :n / :d else 0 end` ne divise jamais par zéro. Une condition `null` est fausse.
+- Plans : un `case` est un calcul comme un autre. S'il ne lit aucune colonne de la table, c'est une constante de requête qui peut borner un index (`where id = case when :a = :b then :a else :b end`) ; sinon il filtre. Seul, sans paramètre, il ne borne rien (E0401).
+- Règles d'accès : un `case` ne désigne jamais la ligne d'une écriture (E0305), même s'il rend `session.user_id`, et une règle qui ne lit la session que dans un `case` est refusée (E0304).
+
+### `let nom = <expr>;`
+
+Dans une action, nomme une valeur calculée. L'expression ne lit aucune table (E0216) : paramètres, littéraux, `session.user_id`, fonctions, calculs, `case`, et les variables `let` déjà posées. Elle a un type (`let x = null;` est refusé) qui n'est pas une durée. Pour lire la base : `let nom = select ...`.
+
+Une valeur calculée ne désigne jamais une ligne pour E0305, même recopiée d'un paramètre que la règle contrôle (`let same = :id;`).
+
+### `random_token()`
+
+`let token = random_token();` rend un `text` de 43 caractères parmi `A-Z a-z 0-9 - _` : 32 octets tirés du générateur du système (celui des jetons de session et d'API), en base64 d'URL sans remplissage. C'est sa seule forme : dans une vue, une condition, un `values`, un défaut de colonne ou à l'intérieur d'une autre expression, l'appel est refusé (E0217). Un tirage par exécution de l'instruction ; deux `let` donnent deux jetons.
+
+Lingot n'a pas de fonction de hachage pour la source : un jeton rangé dans une table y est en clair. Donne-lui une expiration courte et supprime-le à l'usage.
+
+### Appels `auth_*` dans une action
+
+```sql
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/welcome' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'staff' then '/staff' else '/account' end as redirect;
+end;
+policy sign_in: public;
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token' status 404;
+  delete from password_resets where user_id = :uid;
+  auth_set_password(:uid, :password);
+  return '/login' as redirect;
+end;
+policy reset_password: public;
+```
+
+| Appel | Effet |
+|---|---|
+| `let uid = auth_signup(:email, :password);` | Crée le compte dans la transaction de l'action et rend son `id`. Mêmes contrôles et mêmes codes que l'action intégrée : `email_invalid`, `email_taken`, `password_too_short`. L'échec arrête toute l'action |
+| `let uid = auth_login(:email, :password);` | Vérifie le mot de passe et rend l'`id` du compte. Mêmes règles que l'action intégrée : limite de tentatives (commune aux deux voies), `invalid_credentials`, `rate_limited`, même coût de hachage pour une adresse inconnue |
+| `auth_set_password(<compte>, :password);` | Remplace le mot de passe du compte (`password_too_short`). Ferme **toutes** les sessions du compte, y compris celle qui fait la demande ; ses jetons d'API restent valables. Compte `null` ou inexistant : l'action échoue avec `not_found` |
+
+Règles communes :
+
+- **Formes fixes** (E0217). L'adresse et le mot de passe sont des paramètres `text` de l'action, passés tels quels : ni `trim(:email)`, ni littéral, ni variable `let`. Le serveur doit pouvoir contrôler et hacher avant d'entrer dans le fil d'écriture ; un hachage ne s'y calcule jamais. L'adresse est normalisée par Lingot (espaces, minuscules), comme pour l'action intégrée. Le compte d'`auth_set_password` est une expression de type `id` qui ne lit pas de table (`session.user_id`, un paramètre, une variable `let`).
+- **Un seul** `auth_signup` ou `auth_login` par action, et un seul `auth_set_password`. Ces appels ne sont pas des fonctions : ils ne s'écrivent ni dans une expression, ni dans une vue, ni dans une règle.
+- **Session.** Après un `auth_signup` ou un `auth_login`, la session s'ouvre dans la réponse si l'action entière réussit ; un `check` qui échoue ensuite n'écrit ni compte ni session. **Pendant l'action, `session.user_id` garde sa valeur d'avant l'appel** (`null` pour un visiteur) : les instructions suivantes utilisent `:uid`. `auth_set_password` n'ouvre pas de session.
+- **Échecs avant la transaction.** `rate_limited`, `invalid_credentials`, `email_invalid`, `password_too_short` et, le plus souvent, `email_taken` sont rendus avant que l'action ne commence : ses `check` ne sont alors pas évalués. Pour `auth_set_password`, la longueur est contrôlée avant, l'existence du compte dans la transaction.
+- **Le mot de passe ne sort pas** (E0218). Un paramètre nommé `password`, ou passé comme mot de passe à l'un de ces appels, ne se lit que là. Seule exception : `check length(:password) >= 12 else 'code';` (la longueur, seule, dans un `check`). Il n'est jamais journalisé (le journal des actions porte `password=\*`), ni rendu par `return`, ni écrit, ni comparé, ni recopié par `let`, ni lu par la règle.
+- **E0305.** Le `:uid` d'`auth_signup` est une ligne que l'action vient de créer : il désigne la ligne d'un `update` ou d'un `delete`, comme `let x = insert ... returning id`. Celui d'`auth_login` ne désigne rien : le compte existait avant l'action. Dans une action qui n'est pas `operator`, le compte d'`auth_set_password` est `session.user_id`, un paramètre que la règle contrôle pour `auth_user`, ou le compte créé ; sinon un utilisateur changerait le mot de passe d'un autre. Une action `public` qui trouve le compte par un jeton l'écrit sous `unscoped (auth_user)` (voir « Contrôle des écritures »).
+- **Ni `schedule`, ni `expose` pour une session.** Une action qui appelle `auth_*` ne se planifie pas (E0604). Une action qui appelle `auth_signup` ou `auth_login` ne s'expose pas (E0603) : une session vit dans un cookie, l'API s'authentifie par jeton. `auth_set_password` s'expose.
+- `auth_logout()` et `auth_create_token(...)` ne sont pas des instructions : ils restent des actions intégrées, appelées par un formulaire.
+- `lingot access` signale ces actions : une ligne `auth:` dans le texte, un champ `"auth": ["auth_signup"]` dans le JSON (absent sans appel).
+
+### Redirection décidée par l'action
+
+```sql
+action open_item(n int) as
+begin
+  let id = insert into items (owner, n) values (session.user_id, :n) returning id;
+  return :id as id, '/items/' || :id as redirect;
+end;
+```
+
+- Une valeur rendue sous le nom `redirect` est de type `text` (E0205). Quand elle n'est pas `null`, le formulaire qui réussit redirige (303) vers elle au lieu de `lingot-then`. `null` : comportement habituel.
+- Dans cette valeur, et là seulement, `||` accepte un `id` : ailleurs, joindre un identifiant à un texte reste refusé.
+- Contrôle à l'exécution, **avant la validation de la transaction** : la valeur commence par `/`, ne commence ni par `//` ni par `/\`, tient en 2000 octets, et ne contient que des caractères ASCII imprimables sans espace ni barre oblique inverse (donc ni retour chariot, ni saut de ligne, ni caractère de contrôle ; un caractère non ASCII s'écrit en `%XX`). Sinon l'action échoue avec le code `invalid_redirect` et rien n'est écrit.
+- Par l'API JSON, `redirect` est une clé ordinaire de la réponse : aucune redirection. Le contrôle s'applique quand même (400 `invalid_redirect`).
+- `request.result.redirect` se lit comme toute valeur rendue.
+
+### Statut d'un code d'erreur
+
+```sql
+check :n < 100 else 'too_many' status 409;
+```
+
+- `status` vaut 400 (le défaut), 403, 404, 409 ou 422 ; toute autre valeur est refusée (E0101).
+- Par l'API, la réponse d'erreur `{"error": {"code": "too_many"}}` porte ce statut. Par un formulaire, rien ne change : retour à la page, `request.error`.
+- Un code n'a qu'un statut dans une action : deux `check` du même code avec deux statuts (ou l'un avec, l'autre sans) sont refusés (E0216). Le statut appartient au code : si Lingot produit lui-même ce code dans cette action (`not_found` d'`auth_set_password`, par exemple), la réponse porte aussi ce statut.
+
+## Contrôle des écritures (6 décembre 2026)
+
+Promesse : une action ne modifie (`update`, `delete`, `auth_set_password`) que des lignes que sa règle d'accès contrôle ; sinon `lingot check` rend E0305. Cette section remplace toutes les formulations antérieures de E0305 (rapports n° 5 et n° 6 du testeur : l'ancienne règle cherchait une égalité avec une valeur contrôlée sans exiger qu'elle porte sur la ligne écrite ni que le paramètre désigne la même table). Le contrôle vit dans un seul module, `crates/lingot-check/src/writes.rs`.
+
+### Vocabulaire
+
+- **Domaine** d'une colonne : la table `T` pour la colonne `id` de `T` ; la table référencée pour une colonne `references T'(id)` ; aucun sinon. Un texte, un nombre, un `id` sans `references` n'ont pas de domaine.
+- **Égalités de premier niveau** d'une requête : l'accès par clé (`id = x`), les égalités du préfixe d'index, et chaque terme `colonne = x` (dans un sens ou l'autre) de la conjonction de ses conditions. On ne traverse que `and` : jamais `or`, `not`, `case`, `coalesce` ni un calcul. La condition `on` d'un `left join` n'en donne aucune : elle ne retire pas de ligne.
+- Une égalité `colonne = session.user_id` ne compte que si la colonne n'a pas de domaine ou a le domaine `auth_user` : `item_id = session.user_id` compare deux numéros sans rapport.
+- **Colonnes identifiantes compatibles** : deux colonnes de type `id` dont les domaines, s'ils sont connus tous les deux, sont les mêmes.
+- Deux tables d'une même sous-requête sont **reliées** si une chaîne d'égalités de premier niveau entre colonnes identifiantes compatibles mène de l'une à l'autre.
+- Une table d'une requête est **liée à l'utilisateur** si elle porte une égalité de premier niveau avec `session.user_id`, ou si un `exists` non nié de premier niveau porte, à son propre premier niveau, une égalité entre une de ses colonnes et une colonne identifiante compatible de cette table (corrélation), la table corrélée de l'`exists` étant reliée à une table elle-même liée à l'utilisateur. Un `exists` imbriqué et corrélé dit la même chose que la jointure qu'il remplace ; un `exists` imbriqué sans corrélation ne lie rien.
+
+### Écriture couverte
+
+Un `update` ou un `delete` sur la table `T` est couvert si l'une des conditions suivantes tient, sur une égalité de premier niveau de son `where` dont la colonne est celle de la ligne écrite :
+
+- **(A)** `colonne = session.user_id`.
+- **(C)** `colonne = :p`, la colonne ayant un domaine `D`, et la règle **contrôle `:p` pour `D`**.
+- **(D)** `colonne = :x`, où `:x` vient d'un `let x = insert into D ... returning id` de la même action (ou d'`auth_signup`, `D` est alors `auth_user`), et le domaine de la colonne est `D`.
+
+ou bien :
+
+- **(B)** un terme de premier niveau du `where` est un `exists` non nié qui lie la ligne écrite à l'utilisateur, au sens du vocabulaire : corrélation sur une colonne identifiante de la ligne écrite, et égalité avec `session.user_id` sur une table reliée.
+
+### La règle contrôle `:p` pour le domaine `D`
+
+Selon la forme de la règle (les prédicats sont développés à la compilation : la règle n'en contient plus, seulement leur corps) :
+
+- `a and b` : un terme au moins contrôle `:p` pour `D`.
+- `a or b` : une branche au moins contrôle `:p` pour `D`, et chaque autre branche le contrôle aussi ou est un **contrôle de rôle** : un `exists` non nié (ou une conjonction qui en contient un) dont la requête porte à son premier niveau une égalité `colonne = session.user_id`, autre que `auth_user.id = session.user_id`, vraie pour tout utilisateur connecté. `is_owner(:id) or is_admin()` contrôle `:id` ; `is_owner(:id) or session.user_id is not null` non.
+- `exists (...)` non nié : sa requête porte à son premier niveau une égalité `colonne = :p` dont la colonne a le domaine `D`, sur une table reliée à une table liée à l'utilisateur.
+- `:p = session.user_id` (dans un sens ou l'autre) : contrôle `:p` pour `auth_user`.
+- Toute autre forme : non.
+
+### `auth_set_password`, `public`, `operator`
+
+- `auth_set_password(compte, ...)` est couvert si `compte` est `session.user_id`, un `:p` que la règle contrôle pour `auth_user`, ou le compte créé par `auth_signup` dans l'action.
+- `public` n'est plus dispensé : une action `public` suit la même règle. Sans utilisateur ni condition, elle ne satisfait en pratique que (D).
+- Seul `operator` reste dispensé : il n'y a pas d'utilisateur.
+
+### Dérogation `unscoped`
+
+```sql
+policy buy: authenticated unscoped (items);
+policy reset_password: public unscoped (password_resets, auth_user);
+```
+
+`policy <action>: <règle> unscoped (t1, t2, ...);` : les `update` et `delete` de l'action sur les tables nommées ne sont pas soumis à E0305. C'est la voie pour une ligne qui n'appartient à personne : le stock d'un vendeur que l'acheteur décrémente, un compteur partagé, un jeton de réinitialisation consommé par une action `public`, l'administrateur dont le droit ne tient qu'à son rôle.
+
+- `unscoped` vient après la règle, que celle-ci soit `public`, `authenticated` ou une condition. Ce n'est pas un mot réservé : une expression complète n'est jamais suivie d'un mot.
+- Pour un `auth_set_password` non couvert, la dérogation se nomme `unscoped (auth_user)`.
+- Pas de dérogation de précaution. Sont refusés par E0305, avec le `fix` « remove it from `unscoped` » : une table que l'action n'écrit pas par `update` ou `delete`, une table dont toutes les écritures sont déjà couvertes, une table nommée deux fois. Sont refusés aussi `unscoped` sur une vue et sur une règle `operator`.
+- `lingot access` affiche la dérogation : ligne `unscoped: ...` en texte, champ `"unscoped"` en JSON (absent sans dérogation). Le texte de la règle rendu partout (`policy_text`) la contient.
+
+### Messages
+
+Le `fix` d'E0305 nomme la table et la colonne et propose, selon le cas : `and <colonne> = session.user_id` si la table écrite a une colonne qui porte un compte (`references auth_user(id)` ou `default session.user_id`) ; la règle `exists (select 1 from <table> x where x.<colonne> = :<param> and x.<propriétaire> = session.user_id)` quand le `where` compare `id` ou une clé étrangère à un paramètre, ou une table de membres s'il n'y a pas de colonne propriétaire ; et `unscoped (<table>)` pour une ligne sans propriétaire, en rappelant que `lingot access` l'affiche. Quand la règle contrôle le paramètre pour un autre domaine que celui de l'écriture (la règle teste `items.id = :id`, l'action écrit `orders.id = :id`), le message le dit en nommant les deux tables. De même quand `:x` est la clé d'une ligne créée dans une autre table.
+
+### Limites connues
+
+- Rien ne distingue une table de membres d'une table que l'utilisateur remplit lui-même : `insert` n'est pas contrôlé. `exists (select 1 from tags t where t.order_id = orders.id and t.owner = session.user_id)` est admis même si chacun peut insérer dans `tags`. E0305 attrape l'écriture dont la ligne n'est liée à personne, pas l'application qui laisse chacun s'inscrire où il veut.
+- De même, une corrélation par une clé étrangère commune (`o.item_id = orders.item_id and o.buyer = session.user_id`) a la forme d'une table de membres et reste admise.
+- Un paramètre contrôlé pour le domaine `D` couvre toute ligne dont une colonne de domaine `D` lui est égale : `can_edit(:list_id)` couvre `delete from tasks where list_id = :list_id`. C'est voulu (le droit sur le conteneur vaut pour le contenu).
+- La valeur écrite n'est pas contrôlée : donner sa ligne à un autre (`set owner = :other`) ou la déplacer dans un autre conteneur est admis.
+
 ## 6. Commandes
 
 | Commande | Effet |
@@ -588,6 +759,8 @@ Liste complète des codes :
 | E0214 | Agrégat ou groupement invalide |
 | E0215 | Valeur par défaut invalide |
 | E0216 | Instruction d'écriture invalide |
+| E0217 | Appel `auth_*` ou `random_token()` mal placé ou mal formé |
+| E0218 | Mot de passe lu hors d'un appel `auth_*` |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -615,7 +788,7 @@ Liste complète des codes :
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
 - E0304 : une règle écrite comme expression dépend de `session.user_id`, directement, par un prédicat ou par `exists (...)`. `policy v: :a = :a;` est refusée.
-- E0305 : dans une action qui n'est pas `public`, chaque `update` et chaque `delete` est borné par `session.user_id`, par un paramètre que la règle lit, ou par une ligne que l'action vient de créer (`let ... = insert ... returning`). Une valeur lue par `let ... = select` ne borne rien.
+- E0305 : dans une action qui n'est pas `operator`, chaque `update`, chaque `delete` et chaque `auth_set_password` vise une ligne que la règle contrôle, ou une table nommée par `unscoped (...)`. La règle complète est la section « Contrôle des écritures (6 décembre 2026) ». Une valeur lue par `let ... = select`, calculée par `let nom = <expr>` ou rendue par `auth_login` ne désigne rien. Une dérogation `unscoped` inutile, ou posée sur une vue ou une unité `operator`, est refusée par le même code.
 
 ## 8. Hors v0
 

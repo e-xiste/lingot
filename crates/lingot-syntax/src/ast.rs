@@ -90,12 +90,29 @@ pub struct ActionDecl {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stmt {
+    /// `status` : `check <cond> else '<code>' status <n>`, le statut HTTP de
+    /// ce code par l'API (400 sans lui).
     Check {
         cond: Expr,
         code: String,
+        status: Option<(u16, Span)>,
         span: Span,
     },
     Insert(Insert),
+    /// `let nom = <expr>;` : une valeur calculée sans requête, ou l'un des
+    /// appels `random_token()`, `auth_signup(...)`, `auth_login(...)`.
+    LetExpr {
+        name: Ident,
+        expr: Expr,
+        span: Span,
+    },
+    /// `auth_set_password(<id>, :password);` : un appel d'authentification
+    /// écrit comme instruction.
+    Call {
+        name: Ident,
+        args: Vec<Expr>,
+        span: Span,
+    },
     /// `let nom = select <expr> from ... where ...` : lit une valeur.
     Let {
         name: Ident,
@@ -145,6 +162,9 @@ pub enum InsertSource {
 pub struct PolicyDecl {
     pub target: Ident,
     pub rule: PolicyRule,
+    /// `unscoped (t1, t2)` : tables dont les écritures de l'action échappent
+    /// au contrôle E0305. Vide sans la dérogation.
+    pub unscoped: Vec<Ident>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -369,6 +389,12 @@ pub enum ExprKind {
         negated: bool,
     },
     Array(Box<Select>),
+    /// `case when <cond> then <expr> ... [else <expr>] end` : forme
+    /// « recherchée » seulement.
+    Case {
+        whens: Vec<(Expr, Expr)>,
+        els: Option<Box<Expr>>,
+    },
     /// `(select <agrégat> from ...)` : une valeur par ligne.
     Scalar(Box<Select>),
 }

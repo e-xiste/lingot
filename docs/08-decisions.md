@@ -317,3 +317,30 @@ Rapport n° 5 du testeur : la règle « une écriture porte sur une ligne que la
 Désormais une écriture n'est couverte que par une **égalité entre une colonne et une valeur contrôlée** (session, paramètre que la règle compare elle-même à une colonne, clé `id` d'une ligne créée par l'action), en conjonction, directement ou dans un `exists` non nié. Dans le `where` d'une écriture un `or` ne compte jamais ; dans une règle une branche suffit (`is_owner(:id) or is_admin()`). Les deux premiers défauts dataient du v0 ; `reference/todo`, `examples/notes` et la livraison A du POC compilent sans changement.
 
 Autres constats du rapport n° 5, ouverts : coût d'un `let` agrégat dans la transaction d'écriture, invisible faute d'`explain` pour les actions ; division par zéro venue d'une ligne qui fait échouer toute une liste ; formules d'arrondi et de montant fausses pour un négatif ; `interval '1 day'` vaut 24 h ; `order by` et `group by` ne prennent que des colonnes.
+
+## Comptes et suites d'une action (6 décembre 2026)
+
+Manque n° 5 du sujet Réservations, et une part du n° 9. Règles dans `docs/02-langage-v0.md`, recettes `comptes` et `mot-de-passe`.
+
+- **`case when ... end`** (forme recherchée seulement), paresseux : `case when d <> 0 then n / d else 0 end` ne divise jamais par zéro. C'est aussi la parade au constat 1.3 du rapport n° 5.
+- **`let nom = <expr>;`** et **`random_token()`** (43 caractères, dans un `let` d'action seulement).
+- **`auth_signup`, `auth_login`, `auth_set_password` comme instructions** d'une action : inscription avec profil dans la même transaction, connexion suivie d'une lecture du rôle, mot de passe oublié. Un seul appel par action, adresse et mot de passe passés tels quels, pour hacher hors du fil d'écriture. Un mot de passe ne se lit nulle part ailleurs que dans `check length(:password)` (E0218). Une action qui ouvre une session ne s'expose pas par l'API (E0603) et ne se planifie pas. `auth_logout()` en instruction : non fait.
+- **`return ... as redirect`** : le formulaire réussi redirige vers ce chemin local (ASCII imprimable, commence par `/`, ni `//` ni `\`), sinon `invalid_redirect` et rien n'est écrit. Remplace l'ancien contournement pour ouvrir la ligne créée.
+- **`check ... else 'code' status n`** (400, 403, 404, 409, 422), pour l'API ; un code n'a qu'un statut par action.
+- Codes nouveaux : E0217, E0218.
+- Dettes notées : `auth_set_password` parcourt toutes les sessions faute d'index par compte, et les sessions ne sont jamais purgées ; les jetons de réinitialisation sont en clair dans la table de l'application (pas de fonction de hachage dans le langage) ; aucun test ne compile les exemples des recettes.
+
+## Contrôle des écritures refondu (6 décembre 2026)
+
+Rapport n° 6 du testeur : le resserrement du matin laissait quinze formes où un utilisateur écrit la ligne d'un autre, parce que l'égalité exigée n'était liée ni à la ligne écrite ni à sa table. Le contrôle est réécrit dans un module à part (`crates/lingot-check/src/writes.rs`), dont l'en-tête énonce la règle :
+
+- une écriture est couverte par une égalité **de premier niveau sur une colonne de la ligne écrite** avec `session.user_id` ; ou avec un paramètre que la règle compare, dans un `exists` qui porte aussi l'égalité de session, à une colonne **de même cible** (`id` de la table, ou clé étrangère vers elle) ; ou avec l'`id` d'une ligne que l'action vient de créer dans cette table ; ou par un `exists` relié à la ligne par un identifiant et qui porte l'égalité de session ;
+- dans une règle, chaque branche d'un `or` contrôle le paramètre ou est un contrôle de rôle, et l'une au moins le contrôle ;
+- **`public` n'est plus dispensé** ; seul `operator` l'est ;
+- **dérogation explicite** `policy a: <règle> unscoped (t1, t2);` pour une ligne sans propriétaire (stock, compteur, jeton de réinitialisation). Refusée si elle est inutile. Visible dans `lingot access`. Mieux vaut une exception nommée, que la relecture voit, qu'une condition creuse.
+
+`reference/todo`, `examples/notes` et la livraison A du POC compilent sans modification ; il a fallu pour cela admettre un `exists` imbriqué relié par un identifiant à la table qui porte le paramètre (forme `exists (... x.id = :member_id and owns_list(x.list_id))`), équivalent à la jointure déjà admise.
+
+Limites connues, assumées : une table de membres que l'utilisateur remplit lui-même (indécidable) ; une corrélation de même cible mais sur une autre ligne (`o.item_id = orders.item_id and o.buyer = session.user_id`) ; `on delete cascade` efface ce que le schéma dit. Deux assertions d'un test du matin passent d'« admis » à E0305 (`qty = :n`, `code = :code` : exactement le cas c du rapport) ; neuf actions `public` de tests reçoivent `unscoped`.
+
+Autres constats du rapport n° 6, ouverts : un travail planifié ne tourne qu'un intervalle après le démarrage et ne garde aucun état (un travail quotidien sur un service redéployé chaque jour ne tourne jamais) ; secret de l'opérateur absent ou vide sans avertissement, sans longueur minimale ; `header = "X-Forwarded-For"` accepté ; horloge figeable en l'an 10000.

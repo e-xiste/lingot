@@ -13,7 +13,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
-use lingot_exec::{ExecError, auth, run_view, run_view_operator};
+use lingot_exec::{AuthInput, ExecError, auth, run_view, run_view_operator};
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
 use lingot_syntax::diag::json_str;
@@ -623,7 +623,7 @@ impl App {
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut exec_us).await,
             Found::Hit(Target::Api(i), segs) => {
                 let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
-                self.api(&live, i, &segs, req, &mut exec_us).await
+                self.api(&live, i, &segs, req, peer, &mut exec_us).await
             }
         };
         // Mode `dev` : la source courante est fautive, l'ancienne version répond.
@@ -855,6 +855,113 @@ impl App {
         tokio::task::spawn_blocking(f).await.map_err(|_| internal())
     }
 
+    /// Vérifie un mot de passe hors du fil d'écriture, limite de tentatives
+    /// comprise. Rend le compte et le hachage contrôlé. Une adresse inconnue
+    /// coûte le même hachage qu'une adresse connue.
+    async fn verify_login(
+        &self,
+        program: &Program,
+        email: &str,
+        password: String,
+        peer: IpAddr,
+    ) -> Result<(u64, String), ExecError> {
+        let email = email.trim().to_lowercase();
+        let limit = program.config.login_attempts_per_minute;
+        if self.login_limit(&email, peer, now_micros(), limit, false) {
+            return Err(ExecError::Failed("rate_limited".into()));
+        }
+        let (found, stored) = {
+            let r = self.store.read()?;
+            match auth::find_user(&r, &program.schema, &email)? {
+                Some(u) => (Some(u), auth::password_hash(&r, u)?),
+                None => (None, None),
+            }
+        };
+        let checked = stored.clone();
+        let ok = self
+            .hash(move || match stored {
+                Some(h) => auth::verify_password(&password, &h),
+                None => {
+                    auth::hash_password(&password);
+                    false
+                }
+            })
+            .await?;
+        match (found, checked, ok) {
+            (Some(user), Some(hash), true) => Ok((user, hash)),
+            _ => {
+                self.login_limit(&email, peer, now_micros(), limit, true);
+                Err(ExecError::Failed("invalid_credentials".into()))
+            }
+        }
+    }
+
+    /// Contrôle une inscription et hache son mot de passe hors du fil
+    /// d'écriture. Rend l'adresse en minuscules et le hachage.
+    async fn prepare_signup(
+        &self,
+        program: &Program,
+        email: &str,
+        password: String,
+    ) -> Result<(String, String), ExecError> {
+        let email = auth::check_signup(email, &password, program.config.password_min_length)?;
+        let known = auth::find_user(&self.store.read()?, &program.schema, &email)?;
+        if known.is_some() {
+            return Err(ExecError::Failed("email_taken".into()));
+        }
+        let hash = self.hash(move || auth::hash_password(&password)).await?;
+        Ok((email, hash))
+    }
+
+    /// Exécute une action déclarée. Si elle appelle `auth_*`, les mots de
+    /// passe sont vérifiés et hachés ici, avant le fil d'écriture ; un échec
+    /// (`rate_limited`, `invalid_credentials`, `email_taken`...) arrête tout
+    /// avant la transaction.
+    async fn run_declared(
+        &self,
+        live: &Live,
+        idx: usize,
+        params: Vec<Value>,
+        user: Option<u64>,
+        operator: bool,
+        peer: IpAddr,
+    ) -> Result<Written, ExecError> {
+        let program = &live.program;
+        let action = &program.actions[idx];
+        let mut input = AuthInput::default();
+        if !action.auth.is_empty() {
+            let text = |i: usize| match params.get(i) {
+                Some(Value::Text(t)) => t.to_string(),
+                _ => String::new(),
+            };
+            if let Some((email, password)) = action.auth.login {
+                input.login = Some(self.verify_login(program, &text(email), text(password), peer).await?);
+            }
+            if let Some((email, password)) = action.auth.signup {
+                input.signup = Some(self.prepare_signup(program, &text(email), text(password)).await?);
+            }
+            if let Some(password) = action.auth.set_password {
+                let password = text(password);
+                if password.chars().count() < program.config.password_min_length {
+                    return Err(ExecError::Failed("password_too_short".into()));
+                }
+                input.new_hash = Some(self.hash(move || auth::hash_password(&password)).await?);
+            }
+        }
+        self.writer
+            .send(
+                program.clone(),
+                Write::Action {
+                    action: idx,
+                    params,
+                    user,
+                    operator,
+                    auth: input,
+                },
+            )
+            .await
+    }
+
     /// Exécute une action intégrée ou déclarée.
     async fn run(
         &self,
@@ -872,63 +979,17 @@ impl App {
             _ => String::new(),
         };
         match action.builtin {
-            None => {
-                self.writer
-                    .send(
-                        program.clone(),
-                        Write::Action {
-                            action: idx,
-                            params,
-                            user,
-                            operator: false,
-                        },
-                    )
-                    .await
-            }
+            None => self.run_declared(live, idx, params, user, false, peer).await,
             // L'horloge n'a ni formulaire ni route `/_action/` : seule une
             // route `expose` y mène, après le contrôle du secret.
             Some(Builtin::ClockSet | Builtin::ClockRead) => Err(ExecError::NotFound),
             Some(Builtin::Signup) => {
-                let password = text(1);
-                let email = auth::check_signup(&text(0), &password, program.config.password_min_length)?;
-                let known = auth::find_user(&self.store.read()?, &program.schema, &email)?;
-                if known.is_some() {
-                    return Err(ExecError::Failed("email_taken".into()));
-                }
-                let hash = self.hash(move || auth::hash_password(&password)).await?;
+                let (email, hash) = self.prepare_signup(program, &text(0), text(1)).await?;
                 self.writer.send(program.clone(), Write::Signup { email, hash }).await
             }
             Some(Builtin::Login) => {
-                let email = text(0).trim().to_lowercase();
-                let password = text(1);
-                let limit = program.config.login_attempts_per_minute;
-                if self.login_limit(&email, peer, now_micros(), limit, false) {
-                    return Err(ExecError::Failed("rate_limited".into()));
-                }
-                let (found, stored) = {
-                    let r = self.store.read()?;
-                    match auth::find_user(&r, &program.schema, &email)? {
-                        Some(u) => (Some(u), auth::password_hash(&r, u)?),
-                        None => (None, None),
-                    }
-                };
-                // Une adresse inconnue coûte le même hachage qu'une adresse connue.
-                let ok = self
-                    .hash(move || match stored {
-                        Some(h) => auth::verify_password(&password, &h),
-                        None => {
-                            auth::hash_password(&password);
-                            false
-                        }
-                    })
-                    .await?;
-                match (found, ok) {
-                    (Some(user), true) => self.writer.send(program.clone(), Write::OpenSession { user }).await,
-                    _ => {
-                        self.login_limit(&email, peer, now_micros(), limit, true);
-                        Err(ExecError::Failed("invalid_credentials".into()))
-                    }
-                }
+                let (user, _) = self.verify_login(program, &text(0), text(1), peer).await?;
+                self.writer.send(program.clone(), Write::OpenSession { user }).await
             }
             Some(Builtin::Logout) => match session {
                 Some(token) => self.writer.send(program.clone(), Write::CloseSession { token }).await,
@@ -1041,7 +1102,13 @@ impl App {
         *exec_us = started.elapsed().as_micros() as u64;
         match outcome {
             Ok(written) => {
-                let mut resp = redirect(then);
+                // L'action décide de la suite si elle rend `redirect` (non
+                // nul) : la valeur a été contrôlée avant la validation.
+                let target = match action.redirect().and_then(|i| written.values.get(i)) {
+                    Some(Value::Text(to)) => to,
+                    _ => then,
+                };
+                let mut resp = redirect(target);
                 let mut payload = String::new();
                 let mut add = |name: &str, value: &str| {
                     if !payload.is_empty() {
@@ -1087,7 +1154,15 @@ impl App {
     /// Routes `expose`. Sous `/api/` : jeton en `Authorization: Bearer`,
     /// cookies ignorés. Route d'une unité `operator` : `handle` a déjà vérifié
     /// le secret ; ni jeton ni session, `session.user_id` vaut `null`.
-    async fn api(&self, live: &Live, idx: usize, segs: &[String], req: Request<Incoming>, exec_us: &mut u64) -> Resp {
+    async fn api(
+        &self,
+        live: &Live,
+        idx: usize,
+        segs: &[String],
+        req: Request<Incoming>,
+        peer: IpAddr,
+        exec_us: &mut u64,
+    ) -> Resp {
         let program = &live.program;
         let api = &program.apis[idx];
         let bad = |code: &str| json_error(StatusCode::BAD_REQUEST, code);
@@ -1246,16 +1321,7 @@ impl App {
                     self.writer.send(program.clone(), Write::ClockSet { at }).await
                 }
                 _ => {
-                    self.writer
-                        .send(
-                            program.clone(),
-                            Write::Action {
-                                action: api.target,
-                                params: args,
-                                user,
-                                operator: api.operator,
-                            },
-                        )
+                    self.run_declared(live, api.target, args, user, api.operator, peer)
                         .await
                 }
             };
@@ -1274,6 +1340,11 @@ impl App {
                     json_object(&written.values, &fields, &live.enums, &mut out);
                     json(StatusCode::from_u16(api.status).unwrap_or(StatusCode::OK), out)
                 }
+                // `check ... status <n>` : le statut du code, 400 sans lui.
+                Err(ExecError::Failed(code)) => json_error(
+                    StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
+                    &code,
+                ),
                 Err(e) => json_error(exec_status(&e), exec_code(&e)),
             }
         }

@@ -6,7 +6,7 @@
 
 use crate::clock::Clock;
 use lingot_check::ir::{Policy, Program, Value};
-use lingot_exec::{ExecError, auth, run_action_at, run_action_operator};
+use lingot_exec::{AuthInput, ExecError, auth, run_action_operator, run_action_with};
 use lingot_store::value::now_micros;
 use lingot_store::{Store, StoreError, WriteTx};
 use std::sync::Arc;
@@ -20,6 +20,9 @@ pub enum Write {
         user: Option<u64>,
         /// Le serveur a vérifié le secret de l'opérateur.
         operator: bool,
+        /// Mots de passe hachés ou vérifiés avant d'entrer ici, pour les
+        /// appels `auth_*` de l'action.
+        auth: AuthInput,
     },
     /// Exécution automatique d'un travail planifié : ignorée tant que
     /// l'horloge est figée.
@@ -87,14 +90,19 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             params,
             user,
             operator,
+            auth: prepared,
         } => {
             let a = &program.actions[action];
+            let done = run_action_with(schema, w, a, params, user, operator, now, real, &prepared)?;
+            // `auth_signup` ou `auth_login` réussi : la session s'ouvre dans
+            // la même transaction, et expire à l'heure réelle.
+            let session = match done.session_for {
+                Some(user) => Some(auth::create_session(w, user, real)?),
+                None => None,
+            };
             Written {
-                values: if operator {
-                    run_action_operator(schema, w, a, params, now, real)?
-                } else {
-                    run_action_at(schema, w, a, params, user, now, real)?
-                },
+                values: done.values,
+                session,
                 ..Default::default()
             }
         }

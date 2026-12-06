@@ -1,0 +1,506 @@
+//! Contrôle des écritures (E0305) : une action ne modifie (`update`,
+//! `delete`, `auth_set_password`) que des lignes que sa règle d'accès contrôle.
+//! C'est le seul contrôle ; toute la règle est énoncée ici.
+//!
+//! **Vocabulaire.**
+//!
+//! - Le *domaine* d'une colonne : la table `T` pour la colonne `id` de `T`, la
+//!   table référencée pour une colonne `references T'(id)`, aucun sinon.
+//! - Les *égalités de premier niveau* d'une requête : son accès par clé
+//!   (`id = x`), les égalités de son préfixe d'index, et chaque terme
+//!   `colonne = x` de la conjonction de ses conditions. On ne traverse que
+//!   `and` : jamais `or`, `not`, `case`, `coalesce` ni un calcul. Une table
+//!   jointe par `left join` ne donne que les égalités du `where` : sa condition
+//!   `on` ne retire aucune ligne.
+//! - Une égalité avec `session.user_id` ne compte que sur une colonne sans
+//!   domaine ou de domaine `auth_user` (`item_id = session.user_id` compare
+//!   deux numéros sans rapport).
+//! - Deux étapes d'une sous-requête sont *reliées* si une chaîne d'égalités
+//!   de premier niveau entre colonnes identifiantes (type `id`, domaines non
+//!   contradictoires) mène de l'une à l'autre.
+//!
+//! **Une écriture** sur la table `T` (la ligne écrite est la première étape
+//! de sa requête) est couverte si une égalité de premier niveau de son
+//! `where`, sur une colonne de la ligne écrite, est :
+//!
+//! - (A) `colonne = session.user_id` ;
+//! - (C) `colonne = :p`, la colonne ayant un domaine `D`, et la règle
+//!   contrôle `:p` pour `D` ;
+//! - (D) `colonne = :x`, `:x` venant d'un `let x = insert into D ...
+//!   returning id` de la même action (ou de `auth_signup`, `D` est alors
+//!   `auth_user`), et le domaine de la colonne est `D` ;
+//!
+//! ou bien (B) si un terme de premier niveau est un `exists` non nié dont la
+//! requête porte, à son premier niveau, une égalité entre une de ses colonnes
+//! et une colonne identifiante de la ligne écrite (corrélation), et dont
+//! l'étape corrélée est reliée à une étape *liée à l'utilisateur* : une étape
+//! qui porte une égalité `colonne = session.user_id` de premier niveau, ou
+//! qu'un `exists` non nié de premier niveau désigne à son tour par (B). Un
+//! `exists` imbriqué et corrélé dit la même chose que la jointure qu'il
+//! remplace ; un `exists` imbriqué sans corrélation ne lie rien.
+//!
+//! **La règle contrôle `:p` pour le domaine `D`** selon sa forme :
+//!
+//! - `a and b` : un terme au moins le contrôle ;
+//! - `a or b` : une branche au moins le contrôle, et chaque autre branche le
+//!   contrôle aussi ou est un *contrôle de rôle* : un `exists` non nié (ou une
+//!   conjonction qui en contient un) dont la requête porte une égalité
+//!   `colonne = session.user_id` autre que `auth_user.id = session.user_id`,
+//!   toujours vraie ;
+//! - `exists (...)` non nié : sa requête porte à son premier niveau une
+//!   égalité `colonne = :p` de domaine `D`, sur une étape reliée à une étape
+//!   liée à l'utilisateur ;
+//! - `:p = session.user_id` : contrôle `:p` pour `auth_user` ;
+//! - toute autre forme : non.
+//!
+//! Les prédicats sont développés à la compilation : la règle n'en contient
+//! plus, seulement leur corps.
+//!
+//! **`auth_set_password(compte, ...)`** est couvert si `compte` est
+//! `session.user_id`, un `:p` que la règle contrôle pour `auth_user`, ou le
+//! compte créé par `auth_signup` dans l'action.
+//!
+//! `public` suit la même règle (sans utilisateur ni règle, seule la ligne
+//! créée par l'action reste) ; seul `operator` en est dispensé. La seule
+//! autre issue est la dérogation écrite `unscoped (t1, t2)` de la règle,
+//! visible dans `lingot access`.
+//!
+//! Limite connue : rien ne distingue une table de membres d'une table que
+//! l'utilisateur remplit lui-même (`insert` n'est pas contrôlé). La règle
+//! attrape l'écriture dont la ligne n'est liée à personne, pas l'application
+//! qui laisse chacun s'inscrire où il veut.
+
+use crate::ir::*;
+use lingot_store::schema::{DefaultKind, TABLE_AUTH_USER};
+
+/// Égalité de premier niveau : `table.col = rhs`, la colonne étant celle de
+/// l'étape `slot` de la requête.
+struct TopEq<'a> {
+    slot: usize,
+    table: usize,
+    col: usize,
+    rhs: &'a CExpr,
+}
+
+/// Ce que la règle compare à un paramètre : la colonne et son domaine.
+#[derive(Clone, Copy)]
+struct Control {
+    domain: usize,
+    table: usize,
+    col: usize,
+}
+
+/// Pourquoi une écriture n'est pas couverte : de quoi écrire la correction.
+#[derive(Default)]
+pub struct Uncovered {
+    /// `colonne = :p` du `where`, la colonne ayant un domaine : (colonne,
+    /// paramètre déclaré).
+    pub by_param: Option<(usize, usize)>,
+    /// La règle contrôle bien ce paramètre, mais par une colonne d'un autre
+    /// domaine : (table, colonne) de la règle.
+    pub other: Option<(usize, usize)>,
+    /// `colonne = :x` où `:x` est la clé d'une ligne créée dans une autre
+    /// table : (paramètre, table de l'insertion).
+    pub created_other: Option<(usize, usize)>,
+}
+
+fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+    if col == 0 {
+        Some(table)
+    } else {
+        schema.tables[table].cols[col].references.map(|r| r.0)
+    }
+}
+
+/// Deux colonnes qui peuvent désigner la même ligne : des `id`, de domaines
+/// non contradictoires. `o.qty = orders.qty` ne relie rien.
+fn same_row(schema: &Schema, a: (usize, usize), b: (usize, usize)) -> bool {
+    let is_id = |(t, c): (usize, usize)| schema.tables[t].cols[c].ty == ColType::Id;
+    is_id(a)
+        && is_id(b)
+        && match (domain(schema, a.0, a.1), domain(schema, b.0, b.1)) {
+            (Some(x), Some(y)) => x == y,
+            _ => true,
+        }
+}
+
+fn conj<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
+    match e {
+        CExpr::And(v) => v.iter().for_each(|x| conj(x, out)),
+        other => out.push(other),
+    }
+}
+
+/// Termes de la conjonction des conditions d'une requête. La condition `on`
+/// d'un `left join` n'en fait pas partie : elle ne retire aucune ligne.
+fn top_terms(q: &Query) -> Vec<&CExpr> {
+    let mut out = Vec::new();
+    q.pre.iter().for_each(|e| conj(e, &mut out));
+    for s in &q.steps {
+        if !s.left {
+            s.on.iter().for_each(|e| conj(e, &mut out));
+        }
+        s.post.iter().for_each(|e| conj(e, &mut out));
+    }
+    out
+}
+
+fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
+    let mut out = Vec::new();
+    for s in q.steps.iter().filter(|s| !s.left) {
+        match &s.access {
+            Access::Point { id } => out.push(TopEq {
+                slot: s.slot,
+                table: s.table,
+                col: 0,
+                rhs: id,
+            }),
+            Access::Range { eq, eq_cols, .. } => {
+                for (rhs, col) in eq.iter().zip(eq_cols) {
+                    out.push(TopEq {
+                        slot: s.slot,
+                        table: s.table,
+                        col: *col,
+                        rhs,
+                    });
+                }
+            }
+            Access::Scan => {}
+        }
+    }
+    for t in top_terms(q) {
+        if let CExpr::Cmp(CmpOp::Eq, a, b) = t {
+            for (x, rhs) in [(a, b), (b, a)] {
+                if let CExpr::Col { slot, col } = **x
+                    && let Some(s) = q.steps.iter().find(|s| s.slot == slot)
+                {
+                    out.push(TopEq {
+                        slot,
+                        table: s.table,
+                        col,
+                        rhs,
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// `colonne = session.user_id` sur une colonne qui peut porter un compte.
+fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
+    matches!(e.rhs, CExpr::SessionUser) && matches!(domain(schema, e.table, e.col), None | Some(TABLE_AUTH_USER))
+}
+
+/// Vrai si une étape de `from` est une étape de `to`, ou lui est reliée par
+/// des égalités de premier niveau entre colonnes identifiantes de la requête.
+fn linked(schema: &Schema, q: &Query, eqs: &[TopEq], from: &[usize], to: &[usize]) -> bool {
+    let table_of = |slot: usize| q.steps.iter().find(|s| s.slot == slot).map(|s| s.table);
+    let mut reach = from.to_vec();
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for e in eqs {
+            let CExpr::Col { slot, col } = *e.rhs else { continue };
+            let Some(t) = table_of(slot) else { continue };
+            if !same_row(schema, (e.table, e.col), (t, col)) {
+                continue;
+            }
+            for (a, b) in [(e.slot, slot), (slot, e.slot)] {
+                if reach.contains(&a) && !reach.contains(&b) {
+                    reach.push(b);
+                    grown = true;
+                }
+            }
+        }
+    }
+    reach.iter().any(|s| to.contains(s))
+}
+
+/// Étapes de la requête *liées à l'utilisateur* : celles qui portent une
+/// égalité de premier niveau avec `session.user_id`, et celles qu'un `exists`
+/// non nié de premier niveau désigne par une corrélation sur une colonne
+/// identifiante, quand l'étape corrélée de cet `exists` est elle-même reliée
+/// à une étape liée à l'utilisateur. Un `exists` imbriqué et corrélé dit la
+/// même chose que la jointure correspondante.
+fn user_steps(schema: &Schema, q: &Query, eqs: &[TopEq]) -> Vec<usize> {
+    let mut out: Vec<usize> = eqs
+        .iter()
+        .filter(|e| is_session_eq(schema, e))
+        .map(|e| e.slot)
+        .collect();
+    for t in top_terms(q) {
+        let CExpr::Exists {
+            query: sub,
+            negated: false,
+        } = t
+        else {
+            continue;
+        };
+        let sub_eqs = top_eqs(sub);
+        let sub_user = user_steps(schema, sub, &sub_eqs);
+        for e in &sub_eqs {
+            if let CExpr::Col { slot, col } = *e.rhs
+                && let Some(outer) = q.steps.iter().find(|s| s.slot == slot)
+                && same_row(schema, (e.table, e.col), (outer.table, col))
+                && linked(schema, sub, &sub_eqs, &[e.slot], &sub_user)
+            {
+                out.push(slot);
+            }
+        }
+    }
+    out
+}
+
+/// Contrôle de rôle : `exists` non nié (ou conjonction qui en contient un)
+/// dont la requête compare une colonne à `session.user_id`. `auth_user.id =
+/// session.user_id` n'en est pas un : vrai pour tout utilisateur connecté.
+fn is_role(schema: &Schema, e: &CExpr) -> bool {
+    match e {
+        CExpr::And(v) => v.iter().any(|x| is_role(schema, x)),
+        CExpr::Exists { query, negated: false } => top_eqs(query)
+            .iter()
+            .any(|e| is_session_eq(schema, e) && (e.table, e.col) != (TABLE_AUTH_USER, 0)),
+        _ => false,
+    }
+}
+
+/// Colonnes par lesquelles la règle `e` contrôle le paramètre `p` : vide si
+/// elle ne le contrôle pas.
+fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
+    let is_p = |x: &CExpr| matches!(x, CExpr::Param(i) if *i == p);
+    match e {
+        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p)).collect(),
+        CExpr::Or(v) => {
+            let mut all: Option<Vec<Control>> = None;
+            for branch in v {
+                let c = controls(schema, branch, p);
+                if c.is_empty() {
+                    if is_role(schema, branch) {
+                        continue;
+                    }
+                    return Vec::new();
+                }
+                all = Some(match all {
+                    None => c,
+                    Some(prev) => prev
+                        .into_iter()
+                        .filter(|x| c.iter().any(|y| y.domain == x.domain))
+                        .collect(),
+                });
+            }
+            all.unwrap_or_default()
+        }
+        CExpr::Exists { query, negated: false } => {
+            let eqs = top_eqs(query);
+            let user = user_steps(schema, query, &eqs);
+            eqs.iter()
+                .filter(|e| is_p(e.rhs) && linked(schema, query, &eqs, &[e.slot], &user))
+                .filter_map(|e| {
+                    domain(schema, e.table, e.col).map(|domain| Control {
+                        domain,
+                        table: e.table,
+                        col: e.col,
+                    })
+                })
+                .collect()
+        }
+        CExpr::Cmp(CmpOp::Eq, a, b)
+            if (is_p(a) && matches!(**b, CExpr::SessionUser)) || (is_p(b) && matches!(**a, CExpr::SessionUser)) =>
+        {
+            vec![Control {
+                domain: TABLE_AUTH_USER,
+                table: TABLE_AUTH_USER,
+                col: 0,
+            }]
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn policy_controls(schema: &Schema, policy: &Policy, p: usize) -> Vec<Control> {
+    match policy {
+        Policy::Expr(e) => controls(schema, e, p),
+        _ => Vec::new(),
+    }
+}
+
+/// Lignes créées par l'action : (variable, table). Seule la clé d'une ligne
+/// créée la désigne : ni une valeur lue, ni un nombre de lignes, ni une autre
+/// colonne rendue par `returning`, ni le compte d'un `auth_login`, qui
+/// existait avant l'action.
+pub fn created(stmts: &[CStmt]) -> Vec<(usize, usize)> {
+    stmts
+        .iter()
+        .filter_map(|st| match st {
+            CStmt::InsertValues {
+                table,
+                let_param: Some((param, 0)),
+                ..
+            } => Some((*param, *table)),
+            CStmt::Signup { param } => Some((*param, TABLE_AUTH_USER)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Applique la règle à la requête d'un `update` ou d'un `delete`.
+/// `nparams` : nombre de paramètres déclarés (les variables `let` suivent).
+pub fn write_covered(
+    schema: &Schema,
+    policy: &Policy,
+    created: &[(usize, usize)],
+    nparams: usize,
+    q: &Query,
+) -> Result<(), Uncovered> {
+    let (slot, table) = (q.steps[0].slot, q.steps[0].table);
+    let eqs = top_eqs(q);
+    // (A) et (B) : la ligne écrite est liée à l'utilisateur.
+    if user_steps(schema, q, &eqs).contains(&slot) {
+        return Ok(());
+    }
+    let mut why = Uncovered::default();
+    for e in eqs.iter().filter(|e| e.slot == slot) {
+        let (CExpr::Param(p), Some(d)) = (e.rhs, domain(schema, table, e.col)) else {
+            continue;
+        };
+        // (D)
+        if let Some(c) = created.iter().find(|c| c.0 == *p) {
+            if c.1 == d {
+                return Ok(());
+            }
+            why.created_other.get_or_insert(*c);
+            continue;
+        }
+        // (C)
+        let ctl = policy_controls(schema, policy, *p);
+        if ctl.iter().any(|c| c.domain == d) {
+            return Ok(());
+        }
+        if *p < nparams {
+            if let (None, Some(c)) = (why.other, ctl.first()) {
+                why.other = Some((c.table, c.col));
+                why.by_param = Some((e.col, *p));
+            } else if why.by_param.is_none() {
+                why.by_param = Some((e.col, *p));
+            }
+        }
+    }
+    Err(why)
+}
+
+/// Applique la règle au compte visé par `auth_set_password`.
+pub fn account_covered(schema: &Schema, policy: &Policy, created: &[(usize, usize)], user: &CExpr) -> bool {
+    match user {
+        CExpr::SessionUser => true,
+        CExpr::Param(p) => {
+            created.contains(&(*p, TABLE_AUTH_USER))
+                || policy_controls(schema, policy, *p)
+                    .iter()
+                    .any(|c| c.domain == TABLE_AUTH_USER)
+        }
+        _ => false,
+    }
+}
+
+/// Colonne de `table` qui porte un compte : `references auth_user(id)` ou
+/// `default session.user_id`.
+fn owner_col(schema: &Schema, table: usize) -> Option<&str> {
+    schema.tables[table]
+        .cols
+        .iter()
+        .find(|c| {
+            matches!(c.references, Some((TABLE_AUTH_USER, _)))
+                || (c.default == DefaultKind::SessionUser && c.ty == ColType::Id)
+        })
+        .map(|c| c.name.as_str())
+}
+
+/// Texte de la dérogation `unscoped (...)` qui ajoute `table` à celles déjà
+/// nommées.
+pub fn unscoped_with(schema: &Schema, rule: &str, unscoped: &[usize], table: usize) -> String {
+    let mut names: Vec<&str> = unscoped.iter().map(|t| schema.tables[*t].name.as_str()).collect();
+    names.push(&schema.tables[table].name);
+    format!("{rule} unscoped ({})", names.join(", "))
+}
+
+/// Suite du message d'E0305 : la règle contrôle le paramètre pour une autre
+/// table, ou la variable désigne une ligne d'une autre table.
+pub fn detail(schema: &Schema, table: usize, why: &Uncovered, names: &[ParamDef]) -> String {
+    let tn = &schema.tables[table].name;
+    let col = |t: usize, c: usize| format!("`{}.{}`", schema.tables[t].name, schema.tables[t].cols[c].name);
+    let row_of = |t: usize, c: usize| domain(schema, t, c).map_or("?", |d| schema.tables[d].name.as_str());
+    if let (Some((wc, p)), Some((pt, pc))) = (why.by_param, why.other) {
+        let p = &names[p].name;
+        format!(
+            ": the policy checks `:{p}` against {}, a row of `{}`, but the action uses `:{p}` as {}, a row of `{}`",
+            col(pt, pc),
+            row_of(pt, pc),
+            col(table, wc),
+            row_of(table, wc),
+        )
+    } else if let Some((x, it)) = why.created_other {
+        format!(
+            ": `:{}` is the `id` of the row inserted into `{}`, not of a row of `{tn}`",
+            names[x].name, schema.tables[it].name
+        )
+    } else {
+        String::new()
+    }
+}
+
+/// Correction proposée pour une écriture non couverte, selon son cas.
+pub fn fix(
+    schema: &Schema,
+    action: &str,
+    rule: &str,
+    unscoped: &[usize],
+    table: usize,
+    why: &Uncovered,
+    names: &[ParamDef],
+) -> String {
+    let t = &schema.tables[table];
+    let tn = &t.name;
+    let owner = owner_col(schema, table);
+    let mut ways: Vec<String> = Vec::new();
+    if let Some(o) = owner {
+        ways.push(format!(
+            "if a row of `{tn}` belongs to the user in `{tn}.{o}`, add `and {o} = session.user_id` to the `where`"
+        ));
+    }
+    let (cn, pn) = match why.by_param {
+        Some((c, p)) => (t.cols[c].name.clone(), names[p].name.clone()),
+        None => ("id".to_string(), "<param>".to_string()),
+    };
+    let designated = if why.by_param.is_some() {
+        format!("if `:{pn}` names the row,")
+    } else {
+        format!("select the row by `where id = :{pn}` and")
+    };
+    let target = why
+        .by_param
+        .and_then(|(c, _)| domain(schema, table, c))
+        .unwrap_or(table);
+    let target_owner = owner_col(schema, target).filter(|_| target != table);
+    ways.push(match (owner, target_owner) {
+        (Some(o), _) => format!(
+            "{designated} make the policy check it on the same table: `policy {action}: exists (select 1 from {tn} x where x.{cn} = :{pn} and x.{o} = session.user_id);`"
+        ),
+        (None, Some(o)) => format!(
+            "{designated} make the policy check it on the table it references: `policy {action}: exists (select 1 from {} x where x.id = :{pn} and x.{o} = session.user_id);`",
+            schema.tables[target].name
+        ),
+        (None, None) => format!(
+            "{designated} make the policy check it through a table of members whose column references `{}(id)`: `policy {action}: exists (select 1 from <members> m where m.<{}_id> = :{pn} and m.<user_id> = session.user_id);`",
+            schema.tables[target].name, schema.tables[target].name
+        ),
+    });
+    ways.push(format!(
+        "if rows of `{tn}` belong to no user (stock, counter, token), say so: `policy {action}: {};` (the exemption is listed by `lingot access`)",
+        unscoped_with(schema, rule, unscoped, table)
+    ));
+    format!(
+        "{}. Only a first-level `column = value` equality counts: not `is not null`, `<>`, `or`, a computed value or a value read by `let ... = select`",
+        ways.join("; ")
+    )
+}

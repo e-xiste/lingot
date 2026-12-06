@@ -674,7 +674,7 @@ async fn arithmetic_overflow_is_a_400() {
            update counters set qty = qty + :n where id = :id;
            return :n * 2 as twice;
          end;
-         policy bump: public;
+         policy bump: public unscoped (counters);
          view calc(id id, a int) returns one as
            select c.qty * :a + 1 as r, c.day + :a as later from counters c where c.id = :id;
          policy calc: public;
@@ -761,7 +761,7 @@ async fn division_by_zero_is_a_400() {
            update prices set cents = cents / :parts where id = :id;
            return 100 % :parts as rest;
          end;
-         policy share: public;
+         policy share: public unscoped (prices);
          view calc(id id, pct int, per int) returns one as
            select (p.cents * :pct + 50) / :per as discount, p.cents % :per as rest,
                   p.at + :pct * interval '1 minute' as fin, extract(epoch from p.at + interval '1 hour' - p.at) as seconds,

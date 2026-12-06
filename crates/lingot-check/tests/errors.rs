@@ -265,6 +265,24 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0217",
+            "action a() as begin return random_token() as t; end; policy a: public;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0217",
+            "action a(email text, password text) as begin let u = auth_login(lower(:email), :password); end; policy a: public;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0218",
+            "action a(email text, password text) as begin let u = auth_signup(:email, :password); return :password as p; end; policy a: public;",
+            HOME,
+            TOML,
+        ),
+        (
             "E0301",
             "view v() as select n.id from notes n where n.owner = session.user_id limit 1;",
             HOME,
@@ -950,7 +968,10 @@ fn arithmetic_in_aggregates_actions_and_policies() {
             TOML,
         )
     };
-    assert!(guarded("qty = :n").is_empty());
+    // Depuis le contrôle des écritures du 6 décembre 2026, `qty = :n` n'est
+    // plus admis non plus : une quantité ne désigne pas une ligne (rapport
+    // n° 6, cas c).
+    assert_eq!(guarded("qty = :n"), ["E0305"]);
     assert_eq!(guarded("qty = :n + 1"), ["E0305"]);
 }
 
@@ -1821,7 +1842,10 @@ fn text_in_actions_policies_and_groups() {
             TOML,
         )
     };
-    assert!(guarded("code = :code").is_empty());
+    // Depuis le contrôle des écritures du 6 décembre 2026, `code = :code`
+    // n'est plus admis non plus : un texte n'a pas de domaine (rapport n° 6,
+    // cas c).
+    assert_eq!(guarded("code = :code"), ["E0305"]);
     assert_eq!(guarded("code = upper(:code)"), ["E0305"]);
     assert_eq!(guarded("code = trim(:code)"), ["E0305"]);
     assert_eq!(guarded("code = :code || ''"), ["E0305"]);
@@ -2104,13 +2128,14 @@ fn a_value_read_by_let_select_does_not_designate_a_row() {
         )
         .is_empty()
     );
-    // Une action publique n'a pas de règle à contourner : inchangé.
+    // Une action publique suit la même règle : la ligne trouvée par un code
+    // secret s'écrit sous la dérogation `unscoped`.
     let got = codes(
         &format!(
             "{SHOP} action a(code text) as begin
                let v = select c.id from coupons c where c.code = :code;
                update coupons set uses = uses + 1 where id = :v;
-             end; policy a: public;"
+             end; policy a: public unscoped (coupons);"
         ),
         HOME,
         TOML,

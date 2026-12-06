@@ -259,6 +259,48 @@ pub fn delete_session(w: &WriteTx, token: &str) -> Result<(), ExecError> {
     Ok(())
 }
 
+/// Ferme toutes les sessions d'un compte. Les sessions ne sont indexées que
+/// par l'empreinte de leur jeton : l'arbre est parcouru en entier. Rare (un
+/// changement de mot de passe), et sans coût pour les requêtes ordinaires.
+pub fn close_sessions(w: &WriteTx, user: u64) -> Result<u64, ExecError> {
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    let who = user.to_be_bytes();
+    w.scan(
+        TREE_AUTH_SESSIONS,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        &mut |k, v| {
+            if v.len() == 16 && v[..8] == who {
+                keys.push(k.to_vec());
+            }
+            Ok(true)
+        },
+    )?;
+    for k in &keys {
+        w.del(TREE_AUTH_SESSIONS, k)?;
+    }
+    Ok(keys.len() as u64)
+}
+
+/// Remplace le mot de passe d'un compte et ferme toutes ses sessions ; ses
+/// jetons d'API restent valables. `hash` vient de `hash_password`. Compte
+/// inexistant : code `not_found`, rien n'est écrit.
+pub fn set_password(w: &WriteTx, schema: &Schema, user: u64, hash: &str) -> Result<(), ExecError> {
+    if !w.contains(schema.tables[TABLE_AUTH_USER].tree, &id_key(user))? {
+        return Err(ExecError::Failed("not_found".into()));
+    }
+    w.put(TREE_AUTH_PW, &id_key(user), hash.as_bytes())?;
+    close_sessions(w, user)?;
+    Ok(())
+}
+
+/// Jeton imprévisible pour la source (`random_token()`) : 32 octets d'aléa
+/// du système, en base64 d'URL sans remplissage, soit 43 caractères. Même
+/// source que les jetons de session et d'API.
+pub fn random_token() -> String {
+    b64_encode(&random_bytes::<32>())
+}
+
 /// Crée un jeton d'API et le rend. Il n'est montré qu'ici : seule son
 /// empreinte SHA-256 est stockée.
 pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecError> {

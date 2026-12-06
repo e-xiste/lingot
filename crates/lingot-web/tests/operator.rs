@@ -113,14 +113,14 @@ action touch(id id, note text) as begin
   let n = update bookings set note = :note where id = :id;
   return :n as updated;
 end;
-policy touch: public;
+policy touch: public unscoped (bookings);
 expose action touch as put \"/api/bookings/{id}\";
 
 action drop(id id) as begin
   let n = delete from bookings where id = :id;
   return :n as deleted;
 end;
-policy drop: public;
+policy drop: public unscoped (bookings);
 expose action drop as delete \"/api/bookings/{id}\";
 
 view outbox_all() as select o.id, o.kind, o.booking_id, o.body, o.sent_at from outbox o order by o.id limit 1000;

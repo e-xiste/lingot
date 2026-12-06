@@ -153,6 +153,28 @@ fn policy_decl() {
     assert!(matches!(&d[2], Decl::Policy(p) if matches!(p.rule, PolicyRule::Expr(_))));
 }
 
+/// `unscoped (t1, t2)` suit la règle, quelle qu'elle soit.
+#[test]
+fn policy_unscoped() {
+    let d = ok(
+        "policy a: public unscoped (stock); policy b: authenticated unscoped (stock, counters);
+         policy c: can_read(:list_id) or is_admin() unscoped (stock); policy d: operator unscoped (stock);
+         policy e: public;",
+    );
+    let names = |i: usize| match &d[i] {
+        Decl::Policy(p) => p.unscoped.iter().map(|t| t.name.clone()).collect::<Vec<_>>(),
+        _ => panic!(),
+    };
+    assert!(matches!(&d[0], Decl::Policy(p) if p.rule == PolicyRule::Public));
+    assert_eq!(names(0), ["stock"]);
+    assert!(matches!(&d[1], Decl::Policy(p) if p.rule == PolicyRule::Authenticated));
+    assert_eq!(names(1), ["stock", "counters"]);
+    assert!(matches!(&d[2], Decl::Policy(p) if matches!(p.rule, PolicyRule::Expr(_))));
+    assert_eq!(names(2), ["stock"]);
+    assert!(matches!(&d[3], Decl::Policy(p) if p.rule == PolicyRule::Operator));
+    assert!(names(4).is_empty());
+}
+
 #[test]
 fn page_decl() {
     let d = ok("page \"/lists/{list_id}\" (list_id id, done bool = null)
@@ -292,8 +314,8 @@ fn e0110_out_of_subset() {
             "lower",
         ),
         (
-            "view v() as select case when t.a = 1 then 2 end as x from t t limit 1;",
-            "coalesce",
+            "view v() as select case t.a when 1 then 2 end as x from t t limit 1;",
+            "case when",
         ),
         ("view v() as select t.id from t t, u u limit 1;", "join"),
         ("view v() as select t.id from (select 1) t limit 1;", "exists"),
@@ -310,7 +332,7 @@ fn e0110_out_of_subset() {
             "action a() as begin insert into t (a) values (1) on conflict do update set a = 2; end;",
             "do nothing",
         ),
-        ("action a() as begin let x = 1; end;", "returning"),
+        ("action a() as begin let x = (select 1 from t t); end;", "returning"),
         (
             "view v() as select count(distinct t.id) as n from t t limit 1;",
             "group by",
@@ -828,9 +850,8 @@ fn let_reads_a_value_with_a_select() {
     assert!(matches!(&a.body[0], Stmt::Insert(i) if i.let_name.is_some()));
     // Formes fautives : la correction montre les deux formes de `let`.
     for src in [
-        "action a() as begin let x = 1; end;",
-        "action a() as begin let x = :y + 1; end;",
         "action a() as begin let x = (select count(*) from t x where x.id = 1); end;",
+        "action a() as begin let x = (select t.a from t t where t.id = :y); end;",
     ] {
         let e = err(src);
         assert_eq!(e.code, "E0110", "{src} -> {e:?}");
@@ -913,4 +934,103 @@ fn operator_constructions() {
             "{src} -> {e:?}"
         );
     }
+}
+
+/// `case when ... then ... [else ...] end` : la forme « recherchée », partout
+/// où une expression est admise ; la forme `case x when ...` est refusée.
+#[test]
+fn case_expression() {
+    let d = ok("view v(a int) as
+        select case when t.n > :a then 'big' when t.n = :a then 'same' else 'small' end as size,
+               case when t.n > 0 then t.n end as positive
+        from t t where t.id = case when :a > 0 then :a else 1 end limit 1;");
+    let Decl::View(v) = &d[0] else { panic!() };
+    let ExprKind::Case { whens, els } = &v.select.items[0].expr.kind else {
+        panic!("{:?}", v.select.items[0].expr)
+    };
+    assert_eq!(whens.len(), 2);
+    assert!(matches!(whens[0].0.kind, ExprKind::Cmp(CmpOp::Gt, ..)));
+    assert!(matches!(&whens[1].1.kind, ExprKind::Str(s) if s == "same"));
+    assert!(matches!(els.as_deref().map(|e| &e.kind), Some(ExprKind::Str(s)) if s == "small"));
+    assert!(matches!(&v.select.items[1].expr.kind, ExprKind::Case { whens, els: None } if whens.len() == 1));
+    let Some(Expr {
+        kind: ExprKind::Cmp(CmpOp::Eq, _, right),
+        ..
+    }) = &v.select.where_
+    else {
+        panic!()
+    };
+    assert!(matches!(right.kind, ExprKind::Case { .. }));
+    // Imbriqué, et dans un calcul.
+    ok(
+        "view v() as select 1 + case when t.a = 1 then case when t.b = 2 then 3 else 4 end else 0 end as x from t t limit 1;",
+    );
+    // Dans une action : `set`, `values`, `check`, `return`.
+    ok("action a(n int) as begin
+          check case when :n > 0 then true else false end else 'neg';
+          update t set label = case when :n > 9 then 'many' else 'few' end where id = 1;
+          return case when :n = 0 then null else 100 / :n end as share;
+        end;");
+    for (src, fix) in [
+        (
+            "view v() as select case t.a when 1 then 2 end as x from t t limit 1;",
+            "case when",
+        ),
+        (
+            "view v() as select case when t.a = 1 then 2 as x from t t limit 1;",
+            "end",
+        ),
+        (
+            "view v() as select case when t.a = 1 2 end as x from t t limit 1;",
+            "then",
+        ),
+        ("view v() as select case else 2 end as x from t t limit 1;", "case when"),
+    ] {
+        let e = err(src);
+        assert!(e.fix.contains(fix), "{src} -> {e:?}");
+    }
+}
+
+/// `let nom = <expr>;`, les appels `auth_*` et `check ... status n`.
+#[test]
+fn let_expression_account_calls_and_check_status() {
+    let d = ok("action a(email text, password text, n int) as begin
+          let total = :n * 2 + 1;
+          let token = random_token();
+          let uid = auth_signup(:email, :password);
+          auth_set_password(:uid, :password);
+          check :total < 10 else 'too_many' status 409;
+          check :n > 0 else 'negative';
+          return '/items/' || :uid as redirect;
+        end;");
+    let Decl::Action(a) = &d[0] else { panic!() };
+    let Stmt::LetExpr { name, expr, .. } = &a.body[0] else {
+        panic!("{:?}", a.body[0])
+    };
+    assert!(name.name == "total" && matches!(expr.kind, ExprKind::Arith(ArithOp::Add, ..)));
+    assert!(
+        matches!(&a.body[1], Stmt::LetExpr { expr, .. } if matches!(&expr.kind, ExprKind::Call { name, args, .. } if name == "random_token" && args.is_empty()))
+    );
+    assert!(
+        matches!(&a.body[2], Stmt::LetExpr { expr, .. } if matches!(&expr.kind, ExprKind::Call { name, args, .. } if name == "auth_signup" && args.len() == 2))
+    );
+    assert!(matches!(&a.body[3], Stmt::Call { name, args, .. } if name.name == "auth_set_password" && args.len() == 2));
+    assert!(matches!(&a.body[4], Stmt::Check { code, status: Some((409, _)), .. } if code == "too_many"));
+    assert!(matches!(&a.body[5], Stmt::Check { status: None, .. }));
+    // Statut hors liste : refusé, la correction donne la liste.
+    for bad in ["500", "200", "401", "410"] {
+        let e = err(&format!("action a() as begin check 1 = 1 else 'x' status {bad}; end;"));
+        assert!(
+            e.code == "E0101" && e.fix.contains("400") && e.fix.contains("409") && e.fix.contains("422"),
+            "{e:?}"
+        );
+    }
+    for good in ["400", "403", "404", "409", "422"] {
+        ok(&format!("action a() as begin check 1 = 1 else 'x' status {good}; end;"));
+    }
+    // Un appel qui n'est pas `auth_*` n'est pas une instruction.
+    let e = err("action a() as begin now(); end;");
+    assert!(e.fix.contains("auth_set_password"), "{e:?}");
+    // Le point-virgule reste obligatoire.
+    assert_eq!(err("action a() as begin let x = 1 end;").code, "E0101");
 }

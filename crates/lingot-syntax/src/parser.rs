@@ -581,7 +581,26 @@ impl<'a> Parser<'a> {
                 let cond = self.expr()?;
                 self.expect_kw("else", "write `check <condition> else 'error_code';`")?;
                 let (code, _) = self.sstring("an error code")?;
-                Stmt::Check { cond, code, span }
+                let status = if self.eat_kw("status") {
+                    let (n, sp) = self.uint("an HTTP status")?;
+                    if ![400, 403, 404, 409, 422].contains(&n) {
+                        return self.fail(
+                            "E0101",
+                            sp,
+                            format!("status {n} is not a status a `check` can give"),
+                            "use one of 400 (the default), 403, 404, 409 or 422, for example `check <condition> else 'slot_taken' status 409;`".into(),
+                        );
+                    }
+                    Some((n as u16, sp))
+                } else {
+                    None
+                };
+                Stmt::Check {
+                    cond,
+                    code,
+                    status,
+                    span,
+                }
             }
             "let" => {
                 self.bump();
@@ -608,10 +627,20 @@ impl<'a> Parser<'a> {
                     return self.delete_stmt(span, Some(name));
                 }
                 if !self.is_kw("insert") {
-                    return self.unsupported(
-                        "`let` with anything but an insert, a select, an update or a delete",
-                        "`let` captures a generated value, `let name = insert into t (...) values (...) returning id;`, reads one, `let name = select <expr> from t x where x.id = <value>;`, or counts the rows written, `let n = update t set ... where ...;` and `let n = delete from t where ...;`",
-                    );
+                    if matches!(self.peek(), Tok::LParen) && self.is_kw_at(1, "select") {
+                        return self.unsupported(
+                            "`let` with a subquery in parentheses",
+                            "write the query without parentheses: `let name = select <expr> from t x where x.id = <value>;`; `let` also captures a generated value, `let name = insert into t (...) values (...) returning id;`, counts the rows written, `let n = update t set ... where ...;`, or computes, `let name = <expression>;`",
+                        );
+                    }
+                    // Une valeur calculée, ou un appel `random_token()`,
+                    // `auth_signup(...)`, `auth_login(...)`.
+                    let expr = self.expr()?;
+                    self.expect(
+                        Tok::Semi,
+                        "end each statement with `;`: `let name = <expression>;`, `let name = insert into t (...) values (...) returning id;`, `let name = select <expr> from t x where x.id = <value>;`, `let n = update t set ... where ...;` or `let n = delete from t where ...;`",
+                    )?;
+                    return Ok(Stmt::LetExpr { name, expr, span });
                 }
                 let mut ins = self.insert()?;
                 if ins.returning.is_none() {
@@ -660,13 +689,32 @@ impl<'a> Parser<'a> {
             "if" | "case" | "while" | "for" => {
                 return self.unsupported(
                     "control flow in an action",
-                    "use `check <condition> else 'code';` to stop, and `where` conditions to restrict writes",
+                    "use `check <condition> else 'code';` to stop, `where` conditions to restrict writes, and the expression `case when <condition> then <value> else <value> end` to choose a value",
                 );
+            }
+            w if w.starts_with("auth_") && matches!(self.peek_at(1), Tok::LParen) => {
+                let name = Ident {
+                    name: word.clone(),
+                    span,
+                };
+                self.bump();
+                self.bump();
+                let mut args = Vec::new();
+                if !matches!(self.peek(), Tok::RParen) {
+                    loop {
+                        args.push(self.expr()?);
+                        if !self.eat(&Tok::Comma) {
+                            break;
+                        }
+                    }
+                }
+                self.expect(Tok::RParen, "close the argument list with `)`")?;
+                Stmt::Call { name, args, span }
             }
             _ => {
                 return self.unexpected(
                     "an action statement",
-                    "statements are `check`, `let`, `insert`, `update`, `delete`, `return`; close the body with `end;`",
+                    "statements are `check`, `let`, `insert`, `update`, `delete`, `auth_set_password(...)`, `return`; close the body with `end;`",
                 );
             }
         };
@@ -803,6 +851,7 @@ impl<'a> Parser<'a> {
         )?;
         if (self.is_kw("public") || self.is_kw("authenticated") || self.is_kw("operator"))
             && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
+            && !self.is_kw_at(1, "unscoped")
         {
             self.bump();
             return self.unexpected(
@@ -810,20 +859,37 @@ impl<'a> Parser<'a> {
                 "`public`, `authenticated` and `operator` stand alone: write `policy name: public;`, `policy name: authenticated;`, `policy name: operator;`, or a boolean expression (which already implies `authenticated`)",
             );
         }
-        let rule = if self.is_kw("public") && matches!(self.peek_at(1), Tok::Semi) {
+        // Le mot seul, suivi de `;` ou de la dérogation `unscoped (...)`.
+        let alone = matches!(self.peek_at(1), Tok::Semi) || self.is_kw_at(1, "unscoped");
+        let rule = if self.is_kw("public") && alone {
             self.bump();
             PolicyRule::Public
-        } else if self.is_kw("authenticated") && matches!(self.peek_at(1), Tok::Semi) {
+        } else if self.is_kw("authenticated") && alone {
             self.bump();
             PolicyRule::Authenticated
-        } else if self.is_kw("operator") && matches!(self.peek_at(1), Tok::Semi) {
+        } else if self.is_kw("operator") && alone {
             self.bump();
             PolicyRule::Operator
         } else {
             PolicyRule::Expr(self.expr()?)
         };
+        // `unscoped (t1, t2)` : après la règle, jamais dans l'expression (une
+        // expression complète n'est jamais suivie d'un mot).
+        let mut unscoped = Vec::new();
+        if self.is_kw("unscoped") {
+            const FIX: &str = "name the tables whose writes are exempt from the write check: `policy name: <rule> unscoped (table_a, table_b);`";
+            self.bump();
+            self.expect(Tok::LParen, FIX)?;
+            loop {
+                unscoped.push(self.ident("a table name")?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, FIX)?;
+        }
         self.end_decl("policy")?;
-        Ok(PolicyDecl { target, rule })
+        Ok(PolicyDecl { target, rule, unscoped })
     }
 
     fn page_decl(&mut self) -> PResult<PageDecl> {
@@ -1567,10 +1633,29 @@ impl<'a> Parser<'a> {
                     }
                 }
                 "case" => {
-                    return self.unsupported(
-                        "`case`",
-                        "use `coalesce(a, b)`, a `filter (where ...)` on an aggregate, or `{{#if}}` in the template",
-                    );
+                    self.bump();
+                    if !self.is_kw("when") {
+                        return self.unsupported(
+                            "`case <value> when ...`",
+                            "write the searched form, with a full condition in each branch: `case when x.status = 'open' then 1 when x.status = 'late' then 2 else 0 end`",
+                        );
+                    }
+                    let form = "write `case when <condition> then <value> [when ...] [else <value>] end`";
+                    let mut whens = Vec::new();
+                    while self.eat_kw("when") {
+                        self.term()?;
+                        let cond = self.expr()?;
+                        self.expect_kw("then", form)?;
+                        let value = self.expr()?;
+                        whens.push((cond, value));
+                    }
+                    let els = if self.eat_kw("else") {
+                        Some(Box::new(self.expr()?))
+                    } else {
+                        None
+                    };
+                    self.expect_kw("end", form)?;
+                    ExprKind::Case { whens, els }
                 }
                 "cast" => {
                     return self.unsupported(

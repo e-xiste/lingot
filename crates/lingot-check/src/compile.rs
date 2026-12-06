@@ -50,6 +50,13 @@ pub struct Unit {
     pub div: bool,
     /// Unité `operator` : un accès peut n'être borné par aucune égalité.
     pub operator: bool,
+    /// Appels `auth_*` de l'action.
+    pub auth: AuthCalls,
+    /// Noms des paramètres secrets de l'action : celui qui s'appelle
+    /// `password`, et ceux passés comme mot de passe à un appel `auth_*`.
+    pub secrets: Vec<String>,
+    /// Statut de chaque code de `check` de l'action (400 par défaut).
+    pub statuses: Vec<(String, u16)>,
 }
 
 impl Unit {
@@ -103,6 +110,9 @@ pub struct Compiler<'a> {
     /// La règle `operator` est admise : `lingot.toml` a une section
     /// `[operator]`.
     pub operator: bool,
+    /// Valeur `redirect` d'une action en cours de compilation : `||` y
+    /// accepte un `id`, pour écrire le chemin de la ligne créée.
+    pub link: bool,
 }
 
 struct Conj {
@@ -143,13 +153,16 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 
 /// Correction proposée quand une durée arrive là où une valeur se stocke, se
 /// rend ou se compare à un nombre.
+/// Les seules formes des appels d'authentification.
+const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);` and `auth_set_password(<account id>, :password);`; `auth_logout` and `auth_create_token` are built-in actions reached by a form (`<form lingot-action=\"auth_logout\">`)";
+
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
 /// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
 /// Les opérandes d'une arithmétique, de `extract`, de `date(...)`, de `||`, de
 /// `upper`, de `trim` et de `lpad` ne comptent pas : ni `:id + 1` ni
-/// `upper(:code)` ne désignent la ligne que la règle a contrôlée (E0305), et
-/// `session.user_id`, de type `id`, n'y figure jamais (E0304).
+/// `upper(:code)` ne comptent, et `session.user_id`, de type `id`, n'y figure
+/// jamais (E0304).
 pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     if pred(e) {
         return true;
@@ -163,41 +176,6 @@ pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => any_query(query, pred),
         _ => false,
     }
-}
-
-/// Vrai si la condition `e` restreint réellement les lignes par une égalité
-/// avec une valeur que `pred` reconnaît (E0305). Seuls comptent : une égalité
-/// `colonne = valeur`, une conjonction dont un terme compte, et un `exists`
-/// non nié dont la requête compte. `is null`, `<>`, `not`, `coalesce` et les
-/// calculs ne comptent jamais.
-///
-/// `through_or` : dans une règle d'accès, une branche d'un `or` suffit
-/// (`is_owner(:id) or is_admin()` contrôle `:id` pour qui n'est pas
-/// administrateur). Dans le `where` d'une écriture, un `or` ne compte
-/// jamais : `owner = session.user_id or 1 = 1` ne restreint rien.
-pub fn designates(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool, through_or: bool) -> bool {
-    match e {
-        CExpr::Cmp(CmpOp::Eq, a, b) => {
-            (matches!(**a, CExpr::Col { .. }) && pred(b)) || (matches!(**b, CExpr::Col { .. }) && pred(a))
-        }
-        CExpr::And(v) => v.iter().any(|x| designates(x, pred, through_or)),
-        CExpr::Or(v) => through_or && v.iter().any(|x| designates(x, pred, through_or)),
-        CExpr::Exists { query, negated: false } => query_designates(query, pred, through_or),
-        _ => false,
-    }
-}
-
-/// Comme [`designates`], pour une requête : ses accès par égalité (clé,
-/// préfixe d'index) et ses conditions.
-pub fn query_designates(q: &Query, pred: &dyn Fn(&CExpr) -> bool, through_or: bool) -> bool {
-    q.pre.iter().any(|x| designates(x, pred, through_or))
-        || q.steps.iter().any(|s| {
-            (match &s.access {
-                Access::Point { id } => pred(id),
-                Access::Scan => false,
-                Access::Range { eq, .. } => eq.iter().any(pred),
-            }) || s.on.iter().chain(&s.post).any(|x| designates(x, pred, through_or))
-        })
 }
 
 /// Vrai si `pred` tient pour un nœud des conditions et des accès de la requête.
@@ -233,6 +211,13 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
             slots_of(b, out);
         }
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| slots_of(x, out)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                slots_of(c, out);
+                slots_of(v, out);
+            }
+            slots_of(els, out);
+        }
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_slots(query, out),
         CExpr::Const(_)
         | CExpr::Interval(_)
@@ -281,6 +266,13 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(b, out);
         }
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_tables(x, out)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                expr_tables(c, out);
+                expr_tables(v, out);
+            }
+            expr_tables(els, out);
+        }
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_tables(query, out),
         _ => {}
     }
@@ -744,6 +736,7 @@ impl<'a> Compiler<'a> {
                     nullable: false,
                 })
             }
+            ExprKind::Case { whens, els } => self.case(unit, scopes, penv, e, whens, els.as_deref(), hint, aggs),
             ExprKind::Scalar(_) => {
                 self.err(
                     "E0404",
@@ -763,6 +756,91 @@ impl<'a> Compiler<'a> {
                 None
             }
         }
+    }
+
+    /// `case when <cond> then <valeur> ... [else <valeur>] end`. Chaque
+    /// condition est un booléen, toutes les branches ont le même type ; sans
+    /// `else`, la valeur peut être nulle. Les littéraux prennent le type des
+    /// autres branches (ou celui qu'attend le contexte).
+    #[allow(clippy::too_many_arguments)]
+    fn case(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        whens: &[(Expr, Expr)],
+        els: Option<&Expr>,
+        hint: Option<ColType>,
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        let mut ok = true;
+        let mut conds = Vec::with_capacity(whens.len());
+        for (c, _) in whens {
+            match self.expr(unit, scopes, penv, c, Some(ColType::Bool), aggs) {
+                Some(t) if self.want_bool(&t, c.span, "`when` condition") => conds.push(t.e),
+                _ => ok = false,
+            }
+        }
+        let branches: Vec<&Expr> = whens.iter().map(|w| &w.1).chain(els).collect();
+        let mut typed: Vec<Option<Typed>> = vec![None; branches.len()];
+        // D'abord les branches qui portent leur type, puis les littéraux.
+        let mut ty = None;
+        for literals in [false, true] {
+            for (i, b) in branches.iter().enumerate() {
+                if lit_kind(b) != literals {
+                    continue;
+                }
+                match self.expr(unit, scopes, penv, b, ty.or(hint), aggs) {
+                    Some(t) => {
+                        if !matches!(t.e, CExpr::Const(Value::Null)) {
+                            ty = ty.or(t.ty);
+                        }
+                        typed[i] = Some(t);
+                    }
+                    None => ok = false,
+                }
+            }
+        }
+        if !ok {
+            return None;
+        }
+        let Some(ty) = ty else {
+            self.err(
+                "E0205",
+                e.span,
+                "every branch of this `case` is `null`: it has no type",
+                "give at least one branch a value: `case when <condition> then 'a' else 'b' end`",
+            );
+            return None;
+        };
+        let mut nullable = els.is_none();
+        let mut values = Vec::with_capacity(branches.len());
+        for (t, b) in typed.into_iter().zip(&branches) {
+            let t = t?;
+            if t.ty.is_some_and(|x| x != ty) && !matches!(t.e, CExpr::Const(Value::Null)) {
+                let (w, g) = (self.tname(ty), t.ty.map(|x| self.tname(x)).unwrap_or_default());
+                self.err(
+                    "E0205",
+                    b.span,
+                    format!("branches of `case` have different types: `{w}` and `{g}`"),
+                    format!("give every `then` and the `else` a value of type `{w}`; types never convert implicitly (a text is built with `||`)"),
+                );
+                return None;
+            }
+            nullable |= t.nullable;
+            values.push(t.e);
+        }
+        let els = if els.is_some() {
+            values.pop()?
+        } else {
+            CExpr::Const(Value::Null)
+        };
+        Some(Typed {
+            e: CExpr::Case(conds.into_iter().zip(values).collect(), Box::new(els)),
+            ty: Some(ty),
+            nullable,
+        })
     }
 
     /// Opérande de `||` : un texte tel quel ; un `int`, une `date`, un
@@ -796,8 +874,15 @@ impl<'a> Compiler<'a> {
             ColType::Bool => {
                 "a `bool` has no text form: choose the words in the template with `{{#if}}`, or keep them in an enum or a `text` column".to_string()
             }
+            ColType::Id if self.link => {
+                return Some(Typed {
+                    e: CExpr::Unary(UnOp::ToText(ty), Box::new(t.e)),
+                    ty: Some(ColType::Text),
+                    nullable: t.nullable,
+                });
+            }
             ColType::Id => {
-                "an `id` names a row and is not shown as text here: build links in the template (`href=\"/items/{{x.id}}\"`), or put a `text` or `int` reference in a column".to_string()
+                "an `id` names a row and is not shown as text here: build links in the template (`href=\"/items/{{x.id}}\"`), in the `redirect` value of an action (`return '/items/' || :id as redirect;`), or put a `text` or `int` reference in a column".to_string()
             }
             ColType::Interval => format!("write whole seconds instead: `extract(epoch from <interval>)`; {INTERVAL_FIX}"),
         };
@@ -1280,6 +1365,19 @@ impl<'a> Compiler<'a> {
                     nullable,
                 })
             }
+            "random_token" => {
+                self.err(
+                    "E0217",
+                    e.span,
+                    "`random_token()` is only allowed as the whole value of a `let` in an action",
+                    "write `let token = random_token();` as a statement of an action, then use `:token`; it is refused in views, conditions, defaults and inside other expressions",
+                );
+                None
+            }
+            _ if name.starts_with("auth_") => {
+                self.err("E0217", e.span, format!("`{name}` is not a function"), AUTH_FORMS);
+                None
+            }
             _ => {
                 let Some(pred) = self.predicates.get(name).copied() else {
                     let preds = self.predicates.keys().map(|k| format!("`{k}`")).collect::<Vec<_>>();
@@ -1366,7 +1464,7 @@ impl<'a> Compiler<'a> {
 
     // ---- Requêtes ----
 
-    fn table_idx(&mut self, id: &Ident) -> Option<usize> {
+    pub(crate) fn table_idx(&mut self, id: &Ident) -> Option<usize> {
         match self.schema.table(&id.name) {
             Some(t) => Some(t),
             None => {
@@ -1714,10 +1812,12 @@ impl<'a> Compiler<'a> {
                 }
                 let (index, eq_order) = self.request_index(src.table, &eq_set, &tail);
                 let mut eq_exprs = Vec::new();
+                let mut eq_cols = Vec::new();
                 for col in &eq_order {
                     if let Some(e) = eqs.iter().find(|e| e.0 == *col) {
                         conjs[e.1].used = true;
                         eq_exprs.push(e.2.clone());
+                        eq_cols.push(*col);
                     }
                 }
                 let (mut lo, mut hi) = (None, None);
@@ -1743,6 +1843,7 @@ impl<'a> Compiler<'a> {
                 Access::Range {
                     index: index.unwrap_or(0),
                     eq: eq_exprs,
+                    eq_cols,
                     lo,
                     hi,
                     at_most_one,
@@ -2433,6 +2534,244 @@ impl<'a> Compiler<'a> {
         Some(Some(unit.params.len() - 1))
     }
 
+    /// Déclare une variable `let`. `None` si le nom est pris.
+    fn declare_let(&mut self, unit: &mut Unit, name: &Ident, ty: ColType, nullable: bool) -> Option<usize> {
+        if unit.params.iter().any(|x| x.name == name.name) {
+            self.err(
+                "E0207",
+                name.span,
+                format!("`{}` is already a parameter or a variable", name.name),
+                "choose another name",
+            );
+            return None;
+        }
+        unit.params.push(ParamDef {
+            name: name.name.clone(),
+            ty,
+            required: true,
+            nullable,
+            default: Value::Null,
+        });
+        Some(unit.params.len() - 1)
+    }
+
+    /// Argument d'un appel `auth_*` qui doit être un paramètre déclaré de
+    /// l'action, de type `text`, passé tel quel : le serveur le lit avant
+    /// d'entrer dans le fil d'écriture.
+    fn plain_param(&mut self, unit: &Unit, nparams: usize, call: &str, what: &str, arg: &Expr) -> Option<usize> {
+        if let ExprKind::Param(p) = &arg.kind
+            && let Some(i) = unit.params[..nparams].iter().position(|x| x.name == *p)
+            && unit.params[i].ty == ColType::Text
+        {
+            return Some(i);
+        }
+        self.err(
+            "E0217",
+            arg.span,
+            format!("the {what} of `{call}` must be a `text` parameter of the action, passed as is"),
+            format!("declare `{what} text` in the action's parameter list and pass `:{what}`: the server checks and hashes it before the transaction, so an expression, a literal or a `let` variable is not accepted"),
+        );
+        None
+    }
+
+    /// Ajoute des codes d'erreur à ceux de l'action.
+    fn add_codes(codes: &mut Vec<String>, new: &[&str]) {
+        for c in new {
+            if !codes.iter().any(|x| x == c) {
+                codes.push(c.to_string());
+            }
+        }
+    }
+
+    /// `let nom = <expr>;` : `random_token()`, `auth_signup(...)`,
+    /// `auth_login(...)`, ou une expression sans requête.
+    fn let_expr(
+        &mut self,
+        unit: &mut Unit,
+        name: &Ident,
+        expr: &Expr,
+        nparams: usize,
+        codes: &mut Vec<String>,
+    ) -> Option<CStmt> {
+        if let ExprKind::Call {
+            name: f,
+            args,
+            star,
+            filter,
+        } = &expr.kind
+        {
+            if f == "random_token" {
+                if !args.is_empty() || *star || filter.is_some() {
+                    self.err(
+                        "E0204",
+                        expr.span,
+                        "`random_token` takes no argument",
+                        "write `let token = random_token();`",
+                    );
+                    return None;
+                }
+                let param = self.declare_let(unit, name, ColType::Text, false)?;
+                return Some(CStmt::LetToken { param });
+            }
+            if f == "auth_signup" || f == "auth_login" {
+                if args.len() != 2 {
+                    self.err(
+                        "E0217",
+                        expr.span,
+                        format!("`{f}` takes 2 arguments, found {}", args.len()),
+                        format!("write `let uid = {f}(:email, :password);`"),
+                    );
+                    return None;
+                }
+                let email = self.plain_param(unit, nparams, f, "email", &args[0]);
+                let password = self.plain_param(unit, nparams, f, "password", &args[1]);
+                let (email, password) = (email?, password?);
+                if unit.auth.signup.is_some() || unit.auth.login.is_some() {
+                    self.err(
+                        "E0217",
+                        expr.span,
+                        "an action calls `auth_signup` or `auth_login` at most once",
+                        "keep one call: a password is checked or hashed once, before the transaction; split the work into two actions if both are needed",
+                    );
+                    return None;
+                }
+                let param = self.declare_let(unit, name, ColType::Id, false)?;
+                unit.secrets.push(unit.params[password].name.clone());
+                return Some(if f == "auth_signup" {
+                    unit.auth.signup = Some((email, password));
+                    Self::add_codes(codes, &["email_invalid", "email_taken", "password_too_short"]);
+                    CStmt::Signup { param }
+                } else {
+                    unit.auth.login = Some((email, password));
+                    Self::add_codes(codes, &["invalid_credentials", "rate_limited"]);
+                    CStmt::Login { param }
+                });
+            }
+            if f.starts_with("auth_") {
+                self.err(
+                    "E0217",
+                    expr.span,
+                    format!("`{f}` gives no value to a `let`"),
+                    AUTH_FORMS,
+                );
+                return None;
+            }
+        }
+        let mut scopes = Vec::new();
+        let t = self.expr(unit, &mut scopes, &PEnv::Unit, expr, None, &mut None)?;
+        let mut tables = BTreeSet::new();
+        expr_tables(&t.e, &mut tables);
+        if !tables.is_empty() {
+            self.err(
+                "E0216",
+                expr.span,
+                format!("`let {}` computes a value and cannot read a table", name.name),
+                "read with a query instead: `let n = select count(*) from t x where x.parent_id = :id;` or `let v = select x.col from t x where x.id = :id;`; keep `exists (...)` for a `check`",
+            );
+            return None;
+        }
+        let Some(ty) = t.ty else {
+            self.err(
+                "E0205",
+                expr.span,
+                format!("`let {}` has the value `null`, which has no type", name.name),
+                "give it a value: a parameter, a literal, a function call or a computation",
+            );
+            return None;
+        };
+        if ty == ColType::Interval {
+            self.err(
+                "E0205",
+                expr.span,
+                format!("`let {}` cannot hold an `interval`", name.name),
+                format!("keep whole seconds instead: `let s = extract(epoch from <interval>);`; {INTERVAL_FIX}"),
+            );
+            return None;
+        }
+        let param = self.declare_let(unit, name, ty, t.nullable)?;
+        Some(CStmt::Let { param, expr: t.e })
+    }
+
+    /// Appel `auth_*` écrit comme instruction : seul `auth_set_password`.
+    fn auth_stmt(
+        &mut self,
+        unit: &mut Unit,
+        name: &Ident,
+        args: &[Expr],
+        span: Span,
+        nparams: usize,
+        codes: &mut Vec<String>,
+    ) -> Option<CStmt> {
+        let f = name.name.as_str();
+        match f {
+            "auth_set_password" => {
+                if args.len() != 2 {
+                    self.err(
+                        "E0217",
+                        span,
+                        format!("`{f}` takes 2 arguments, found {}", args.len()),
+                        "write `auth_set_password(<account id>, :password);`, for example `auth_set_password(session.user_id, :password);`",
+                    );
+                    return None;
+                }
+                let password = self.plain_param(unit, nparams, f, "password", &args[1]);
+                let mut scopes = Vec::new();
+                let t = self.expr(unit, &mut scopes, &PEnv::Unit, &args[0], Some(ColType::Id), &mut None);
+                let (password, t) = (password?, t?);
+                if t.ty != Some(ColType::Id) {
+                    self.mismatch(args[0].span, "first argument of `auth_set_password`", ColType::Id, t.ty);
+                    return None;
+                }
+                let mut tables = BTreeSet::new();
+                expr_tables(&t.e, &mut tables);
+                if !tables.is_empty() {
+                    self.err(
+                        "E0217",
+                        args[0].span,
+                        "the account of `auth_set_password` cannot be a query",
+                        "read it first: `let uid = select r.user_id from resets r where r.token = :token;` then `auth_set_password(:uid, :password);`",
+                    );
+                    return None;
+                }
+                if unit.auth.set_password.is_some() {
+                    self.err(
+                        "E0217",
+                        span,
+                        "an action calls `auth_set_password` at most once",
+                        "keep one call: the new password is hashed once, before the transaction",
+                    );
+                    return None;
+                }
+                unit.auth.set_password = Some(password);
+                unit.secrets.push(unit.params[password].name.clone());
+                Self::add_codes(codes, &["password_too_short", "not_found"]);
+                Some(CStmt::SetPassword { user: t.e })
+            }
+            "auth_signup" | "auth_login" => {
+                self.err(
+                    "E0217",
+                    span,
+                    format!("`{f}` gives the account id, which must be captured"),
+                    format!("write `let uid = {f}(:email, :password);`"),
+                );
+                None
+            }
+            "auth_logout" | "auth_create_token" => {
+                self.err(
+                    "E0217",
+                    span,
+                    format!("`{f}` is a built-in action, not a statement"),
+                    format!("post a form to it instead: `<form lingot-action=\"{f}\">`; {AUTH_FORMS}"),
+                );
+                None
+            }
+            _ => {
+                self.err("E0217", span, format!("unknown account call `{f}`"), AUTH_FORMS);
+                None
+            }
+        }
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -2444,13 +2783,12 @@ impl<'a> Compiler<'a> {
         let mut returns = Vec::new();
         let mut codes: Vec<String> = Vec::new();
         let mut ok = true;
-        let _ = nparams;
         let mut none: Option<&mut Vec<AggSpec>> = None;
         for (si, stmt) in body.iter().enumerate() {
             if si > 0
                 && let Some(name) = match &body[si - 1] {
                     Stmt::Insert(prev) => prev.let_name.as_ref(),
-                    Stmt::Let { name, .. } => Some(name),
+                    Stmt::Let { name, .. } | Stmt::LetExpr { name, .. } => Some(name),
                     Stmt::Update { let_name, .. } | Stmt::Delete { let_name, .. } => let_name.as_ref(),
                     _ => None,
                 }
@@ -2463,7 +2801,34 @@ impl<'a> Compiler<'a> {
                     Some(st) => out.push(st),
                     None => ok = false,
                 },
-                Stmt::Check { cond, code, span } => {
+                Stmt::LetExpr { name, expr, .. } => match self.let_expr(unit, name, expr, nparams, &mut codes) {
+                    Some(st) => out.push(st),
+                    None => ok = false,
+                },
+                Stmt::Call { name, args, span } => match self.auth_stmt(unit, name, args, *span, nparams, &mut codes) {
+                    Some(st) => out.push(st),
+                    None => ok = false,
+                },
+                Stmt::Check {
+                    cond,
+                    code,
+                    status,
+                    span,
+                } => {
+                    let wanted = status.map_or(400, |s| s.0);
+                    match unit.statuses.iter().find(|x| x.0 == *code).map(|x| x.1) {
+                        Some(prev) if prev != wanted => {
+                            self.err(
+                                "E0216",
+                                status.map_or(*span, |s| s.1),
+                                format!("error code '{code}' has two statuses in this action: {prev} and {wanted}"),
+                                format!("a code has one status: write `status {}` on every `check` that gives '{code}', or use two codes", prev.max(wanted)),
+                            );
+                            ok = false;
+                        }
+                        Some(_) => {}
+                        None => unit.statuses.push((code.clone(), wanted)),
+                    }
                     if code.is_empty()
                         || !code
                             .bytes()
@@ -2797,10 +3162,29 @@ impl<'a> Compiler<'a> {
                     let mut citems = Vec::new();
                     for it in items {
                         let mut scopes = Vec::new();
-                        let Some(t) = self.expr(unit, &mut scopes, &PEnv::Unit, &it.expr, None, &mut none) else {
+                        let redirect = it.alias.as_ref().is_some_and(|a| a.name == "redirect");
+                        // Dans `redirect` seulement, `||` accepte un `id`.
+                        self.link = redirect;
+                        let t = self.expr(unit, &mut scopes, &PEnv::Unit, &it.expr, None, &mut none);
+                        self.link = false;
+                        let Some(t) = t else {
                             ok = false;
                             continue;
                         };
+                        if redirect && t.ty.is_some_and(|x| x != ColType::Text) {
+                            let g = t.ty.map(|x| self.tname(x)).unwrap_or_default();
+                            self.err(
+                                "E0205",
+                                it.expr.span,
+                                format!("returned value `redirect` must be a `text`, found `{g}`"),
+                                "`redirect` is the local path a successful form goes to: return a text that starts with `/`, for example `return '/items/' || :id as redirect;`, or give the value another name",
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        if redirect && !codes.iter().any(|c| c == "invalid_redirect") {
+                            codes.push("invalid_redirect".to_string());
+                        }
                         let Some(ty) = t.ty else {
                             self.err(
                                 "E0205",
@@ -2860,6 +3244,9 @@ fn has_aggregate(e: &Expr) -> bool {
         | ExprKind::Concat(a, b) => has_aggregate(a) || has_aggregate(b),
         ExprKind::Between(a, b, c) => has_aggregate(a) || has_aggregate(b) || has_aggregate(c),
         ExprKind::InList(a, _) => has_aggregate(a),
+        ExprKind::Case { whens, els } => {
+            whens.iter().any(|(c, v)| has_aggregate(c) || has_aggregate(v)) || els.as_deref().is_some_and(has_aggregate)
+        }
         _ => false,
     }
 }
@@ -2911,6 +3298,7 @@ fn varies(e: &CExpr) -> bool {
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
+        CExpr::Case(whens, els) => whens.iter().any(|(c, v)| varies(c) || varies(v)) || varies(els),
         _ => false,
     }
 }
@@ -2935,6 +3323,13 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Concat(v) => CExpr::Concat(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Case(whens, els) => CExpr::Case(
+            whens
+                .iter()
+                .map(|(c, v)| Some((regroup(c, group_by)?, regroup(v, group_by)?)))
+                .collect::<Option<Vec<_>>>()?,
+            Box::new(regroup(els, group_by)?),
+        ),
         CExpr::Exists { .. } | CExpr::Array(_) | CExpr::Scalar(_) => {
             let mut d = Vec::new();
             slots_of(e, &mut d);
@@ -2982,6 +3377,13 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
             visit_expr(b, f);
         }
         CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| visit_expr(x, f)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                visit_expr(c, f);
+                visit_expr(v, f);
+            }
+            visit_expr(els, f);
+        }
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => visit_query(query, f),
         _ => {}
     }
@@ -3139,5 +3541,79 @@ pub fn build_indexes(schema: &mut Schema, reqs: &BTreeSet<IndexReq>) {
             cols,
             unique: false,
         });
+    }
+}
+
+/// Usages des paramètres dans une expression source, sous-requêtes
+/// comprises : (nom, position, vrai si le paramètre est l'argument direct de
+/// `length(...)`). Sert à vérifier qu'un mot de passe ne sort pas des appels
+/// `auth_*` (E0218).
+pub fn param_uses(e: &Expr, out: &mut Vec<(String, Span, bool)>) {
+    let mut each = |x: &Expr| param_uses(x, out);
+    match &e.kind {
+        ExprKind::Param(p) => out.push((p.clone(), e.span, false)),
+        ExprKind::Call { name, args, filter, .. } => {
+            if name == "length"
+                && let [arg] = args.as_slice()
+                && let ExprKind::Param(p) = &arg.kind
+            {
+                out.push((p.clone(), arg.span, true));
+                return;
+            }
+            args.iter().for_each(&mut each);
+            filter.iter().for_each(|f| each(f));
+        }
+        ExprKind::Not(a) | ExprKind::Neg(a) | ExprKind::Extract { expr: a, .. } | ExprKind::IsNull { expr: a, .. } => {
+            each(a)
+        }
+        ExprKind::And(a, b)
+        | ExprKind::Or(a, b)
+        | ExprKind::Cmp(_, a, b)
+        | ExprKind::Arith(_, a, b)
+        | ExprKind::Concat(a, b) => {
+            each(a);
+            each(b);
+        }
+        ExprKind::Between(a, b, c) => {
+            each(a);
+            each(b);
+            each(c);
+        }
+        ExprKind::InList(a, items) => {
+            each(a);
+            items.iter().for_each(&mut each);
+        }
+        ExprKind::Case { whens, els } => {
+            for (c, v) in whens {
+                each(c);
+                each(v);
+            }
+            els.iter().for_each(|x| each(x));
+        }
+        ExprKind::Exists { select, .. } | ExprKind::Array(select) | ExprKind::Scalar(select) => {
+            select_param_uses(select, out)
+        }
+        ExprKind::Null
+        | ExprKind::Bool(_)
+        | ExprKind::Int(_)
+        | ExprKind::Str(_)
+        | ExprKind::SessionUserId
+        | ExprKind::Column { .. }
+        | ExprKind::Interval { .. } => {}
+    }
+}
+
+/// Comme [`param_uses`], pour toutes les expressions d'un `select`.
+pub fn select_param_uses(s: &Select, out: &mut Vec<(String, Span, bool)>) {
+    let exprs = s
+        .items
+        .iter()
+        .map(|i| &i.expr)
+        .chain(s.joins.iter().map(|j| &j.on))
+        .chain(&s.where_)
+        .chain(&s.group_by)
+        .chain(s.order_by.iter().map(|o| &o.expr));
+    for e in exprs {
+        param_uses(e, out);
     }
 }

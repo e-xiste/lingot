@@ -256,3 +256,7 @@ Division, modulo, durées, `extract`, `date(ts)` ; durcissement de `static/` apr
 ## Opérateur, et faille E0305 (6 décembre 2026)
 
 Règle `operator`, horloge de test, `schedule`, `let n = update|delete`, `put` et `delete` ; E0305 resserrée après le rapport n° 5 du testeur. 162 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Non vérifié : le saut d'une exécution planifiée plus longue que son intervalle (codé, sans test) ; le rechargement des planifications par le surveillant de fichiers de `dev` (testé par appel direct). Les rapports du testeur sont dans `essais/`, hors dépôt.
+
+## Comptes, et refonte du contrôle des écritures (6 décembre 2026)
+
+`case`, `let` calculé, `random_token()`, appels `auth_*` dans une action, `redirect`, `status` ; contrôle E0305 réécrit après le rapport n° 6 (`unscoped`, `public` soumis à la règle). 204 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, les trois applications du dépôt compilent sans changement. À faire : nouveau passage du testeur sur la règle refondue ; mesure de performance, aucune depuis le début de la journée.
