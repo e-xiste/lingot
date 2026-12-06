@@ -384,3 +384,16 @@ Rapport n° 8 du testeur : cloisonnement des fichiers sans défaut (lecture d'au
 - `Content-Disposition` : un nom vide ou commençant par un point n'est plus proposé sous sa forme complète (`filename*`), que le navigateur aurait préférée. Le test écrit le matin affirmait l'ancienne forme pour `.htaccess` : aligné.
 
 Ouverts : un contenu supprimé reste lisible dans le fichier de données jusqu'à réécriture de ses pages (redb n'efface pas) ; fichier de données 3,4 fois plus gros que les fichiers rangés ; mémoire non rendue au système après un pic ; `Content-Type` multipart avec `charset` refusé (400) ; pas de téléchargement par jeton d'API ; un `download` sur une vue `public` ne prévient pas ; aucune limite au nombre de connexions ouvertes ; un utilisateur connecté peut encore occuper le budget d'envoi par des envois lents (borné par les délais).
+
+## Requêtes : suites, parcours déclaré, recherche (6 décembre 2026)
+
+Manques du sujet Réservations : catalogue public, liste d'administration avec recherche, créneaux d'une journée, totaux par jour. Règles dans `docs/02-langage-v0.md`, recettes `listes` et `creneaux`.
+
+- **`order by` et `group by` sur des expressions**, et tri par alias. Un tri qu'aucun index ne sert se fait en mémoire et exige `limit` ; une vue `page` reste triée par un index.
+- **`generate_series(a, b[, pas]) g`** en première source : 1 000 valeurs au plus (`overflow`), jamais dans une sous-requête. Les bornes calculées depuis `g.value` bornent l'index d'un `exists` corrélé.
+- **`scan (t)` : parcours déclaré.** L'invariant « chaque table est atteinte par une égalité » (E0401) interdisait le catalogue et la liste d'administration. Plutôt que de l'affaiblir, la vue le dit : `... limit 200 scan (services);`. Seule la table filtrée ; refusé s'il est inutile, dans une action, une règle, une unité `operator`. `explain` et `access` l'affichent. C'est le pendant, pour les lectures, d'`unscoped` pour les écritures : l'exception s'écrit et se relit.
+- **`contains(texte, motif)`** : sous-chaîne exacte, aucun caractère spécial, toujours un filtre. `lower` et `upper` suivent Unicode sans retirer les accents.
+- Codes nouveaux : E0406, E0407. Plus strict qu'avant : le tri d'une vue `page` finit par l'`id` qualifié de la table.
+- Dettes : une liste paginée avec `scan` et un filtre `contains` rare lit toute la table pour remplir une page (coût déclaré, non borné) ; pas de campagne de charge après cette tranche (plans de la référence inchangés) ; `docs/06-mcp.md` ne liste pas les recettes récentes.
+- Le `fix` d'E0305 pour `auth_set_password` ne propose plus la forme `exists` que la troisième passe refuse (rapport n° 8).
+- Erreur de suivi : le commit b31cdb7 a embarqué par mégarde un fichier de test inachevé de cette tranche (`crates/lingot-web/tests/queries.rs`) ; `main` a donc porté un test en échec jusqu'au commit de cette tranche.

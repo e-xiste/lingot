@@ -1,0 +1,32 @@
+# Recette : listes sans égalité (catalogue, administration, totaux)
+
+Une vue atteint sa première table par une égalité (E0401). Si elle doit la lire entière, elle le déclare en dernier : `scan (<table>)`. L'index déduit sert les égalités à des littéraux, puis le tri.
+
+```sql
+-- Catalogue public : index (active, name, id).
+view catalogue() as
+  select s.id, s.name, s.price from services s
+  where s.active = true
+  order by s.name, s.id limit 200 scan (services);
+policy catalogue: public;
+
+-- Liste d'administration : curseur sur l'index (start desc, id).
+view all_bookings(q text = null) as
+  select b.id, b.client, s.name as service, b.start
+  from bookings b join services s on s.id = b.service_id
+  where (:q is null or contains(lower(b.client), lower(:q))
+                    or contains(lower(s.name), lower(:q)))
+  order by b.start desc, b.id page 20 scan (bookings);
+policy all_bookings: is_staff();
+
+-- Total par jour, le plus fort d'abord.
+view revenue(staff_id id) as
+  select date(b.start) as day, sum(b.price) as total, count(*) as n
+  from bookings b where b.staff_id = :staff_id
+  group by date(b.start) order by total desc, day limit 100;
+policy revenue: is_staff();
+```
+
+- `scan` nomme la première table, et seulement si aucune égalité ne la borne ; table jointe et sous-requête restent atteintes par une égalité. Refusé dans une action, un `let`, une règle, une unité `operator`, une vue `returns one` sans agrégat. `lingot_explain` et `lingot_access` l'affichent.
+- `contains(t, motif)` : sous-chaîne exacte, `%` et `_` sont littéraux, motif vide vrai. Un filtre : la page lit jusqu'à trouver ses lignes, toute la table si rien ne correspond. Champ : `<form method="get" action="/admin"><input name="q" value="{{params.q}}"></form>` ; le lien suivant reprend `q` et `cursor`.
+- Tri par expression ou alias (`order by total desc`) : en mémoire, donc `limit`, jamais `page`. `group by <expr>` : projette la même expression.

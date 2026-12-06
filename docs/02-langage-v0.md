@@ -133,13 +133,14 @@ Sous-ensemble de `select` accepté :
 | Élément | Formes acceptées |
 |---|---|
 | Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
-| `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
+| `from` | une table avec alias, ou une suite `generate_series(a, b[, pas]) g` (section « Requêtes », 6 décembre 2026), puis `join` et `left join` sur des égalités de colonnes |
 | `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `||`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
 | Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
-| `group by` | colonnes |
-| `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
-| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(x, n, 'c')`, `length(text)` (un nombre de caractères), `coalesce(a, b)` |
+| `group by` | colonnes ou expressions sans agrégat ni sous-requête (section « Requêtes ») |
+| `order by` | colonnes, expressions sans sous-requête ou alias d'une colonne projetée ; `asc` ou `desc`, `nulls first` ou `nulls last` (section « Requêtes ») |
+| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(x, n, 'c')`, `length(text)` (un nombre de caractères), `contains(text, motif)`, `coalesce(a, b)` |
+| Fin de vue | `page n` ou `limit n`, puis `scan (<table>)` facultatif (section « Requêtes ») |
 
 `today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
 
@@ -150,9 +151,9 @@ Sous-ensemble de `select` accepté :
 
 Règles de performance, vérifiées à la compilation :
 
-- Chaque accès à une table est borné par au moins une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure. Un parcours complet de table est une erreur.
+- Chaque accès à une table est borné par au moins une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure. Un parcours complet de table est une erreur (E0401), sauf dans une unité `operator` et pour la première table d'une vue qui le déclare par `scan (...)` (section « Requêtes »).
 - Une inégalité est admise sur la colonne qui suit les égalités.
-- Le tri d'une vue paginée est servi par un index. Un tri en mémoire n'est admis que pour une vue à `limit`.
+- Le tri d'une vue paginée est servi par un index. Un tri en mémoire (table jointe, expression) n'est admis que pour une vue à `limit` ; `limit` borne alors le résultat, pas la lecture.
 
 #### Arithmétique (ajout du 6 décembre 2026, après le POC)
 
@@ -170,7 +171,7 @@ Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
   Aucune arithmétique sur `text`, `bool`, `id` ni sur une énumération ; celle des `timestamp` passe par les durées de la seconde tranche. Les types ne se convertissent pas, sauf vers le texte à côté d'un `||` (troisième tranche, plus bas). Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
 - `null` se propage : un opérande `null` donne `null`. Le résultat d'un calcul peut donc être `null` dès qu'un opérande peut l'être, et ne va alors pas dans une colonne `not null` sans `coalesce`.
 - Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`, un instant aussi. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
-- Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)`, un argument de `load`, `group by` et `order by` n'acceptent toujours pas de calcul.
+- Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)` et un argument de `load` n'acceptent toujours pas de calcul ; `group by` et `order by` en acceptent depuis la section « Requêtes » (6 décembre 2026).
 - Index : un calcul qui ne lit aucune colonne de la table filtrée (paramètres, littéraux, `today()`, colonnes d'une table déjà jointe) est une valeur fixe pour la requête et borne l'index comme le ferait un paramètre : `where t.user_id = session.user_id and t.due >= today() - 7` parcourt l'index `(user_id, due)` à partir de la borne. Un calcul qui lit une colonne de la table (`t.due + 7 >= today()`) est un filtre appliqué après la lecture de l'index, jamais une borne. Une égalité avec un calcul sans paramètre ni colonne (`t.day = today() - 1`) ne suffit pas plus qu'un littéral à borner une table (E0401).
 - Règles d'accès : un paramètre pris dans un calcul ne désigne jamais une ligne pour E0305 (`where qty = :n + 1` n'est pas couvert ; depuis le 6 décembre 2026, `where qty = :n` non plus, voir « Contrôle des écritures »).
 - Plafond : mille opérateurs (logiques et arithmétiques confondus) par déclaration, au-delà E0106.
@@ -824,13 +825,83 @@ Le journal des actions garde la taille et le nom d'un fichier reçu (`file:<tail
 - Aucun fichier dans l'API JSON, ni en entrée ni en sortie.
 - Le contrôle des écritures (E0305) ne change pas : un `file` ne désigne aucune ligne.
 
+## Requêtes : suites, parcours déclaré, recherche (6 décembre 2026)
+
+Septième tranche après le POC. Elle sert cinq besoins d'une application de réservation : un catalogue public de toutes les prestations actives, la liste de toutes les réservations pour le personnel (paginée, avec recherche), les créneaux libres d'une journée, le chiffre d'affaires par jour, un tri par montant calculé. Le contrôle des écritures (E0305) ne change pas.
+
+### Tri et groupement par expression
+
+`group by` prend toute expression sans agrégat ni sous-requête (un prédicat qui lit une table en est une) : `group by date(b.start)`. Une clé qui ne lit aucune colonne (`group by 1`, `group by :p`) est refusée : il n'y a pas de position. Une expression projetée hors agrégat doit être, une fois compilée, identique à une expression du `group by`, ou calculée à partir d'elles (`lower(n.title)` avec `group by n.title` reste admis). `select b.start ... group by date(b.start)` est une E0214.
+
+`order by` prend toute expression sans sous-requête, ou l'alias d'une colonne projetée : `order by b.price * b.duration_min desc`, `order by total desc`. Un alias ne désigne que l'alias écrit par `as`, jamais le nom d'une colonne nue. Sont refusés (E0403) : une clé qui ne lit aucune colonne (`order by 1`, `order by :p`, `order by now()`), un agrégat écrit dans le tri (`order by count(*)` : projette-le et trie par son alias), une sous-requête, l'alias d'un `array(...)` ou d'un agrégat par ligne.
+
+- Vue non groupée : si toutes les clés sont des colonnes de la première table (directement ou par alias), l'index sert le tri comme avant. Sinon le tri se fait en mémoire, sur toutes les lignes que la vue lit ; la vue porte alors `limit` (ou `returns one`), jamais `page`. `limit` borne le résultat, pas la lecture : rien ne change à ce que la vue lit.
+- Vue `page` : le tri reste limité à ce qu'un index sert, des colonnes de la première table, et finit par son `id` écrit avec son alias de table (`x.id`). Une expression y est une E0403.
+- Vue groupée : chaque clé est une expression du `group by` (ou un calcul sur elles), ou l'alias d'un agrégat projeté. Autre chose est une E0214.
+- `insert ... select` : un tri en mémoire sur une expression exige `limit` (E0403). `let ... = select` refuse toujours `order by`.
+
+### `generate_series`
+
+```sql
+view free_slots(staff_id id, day date, minutes int) as
+  select :day + interval '9 hours' + g.value * interval '15 minutes' as start
+  from generate_series(0, 35) g
+  where :day + interval '9 hours' + g.value * interval '15 minutes' + :minutes * interval '1 minute' <= :day + interval '18 hours'
+    and not exists (select 1 from bookings b
+      where b.staff_id = :staff_id
+        and b.start < :day + interval '9 hours' + g.value * interval '15 minutes' + :minutes * interval '1 minute'
+        and b.start > :day + interval '9 hours' + g.value * interval '15 minutes' - interval '4 hours'
+        and b.start + b.duration_min * interval '1 minute' > :day + interval '9 hours' + g.value * interval '15 minutes')
+  order by g.value limit 36;
+```
+
+- Forme : `generate_series(a, b)` ou `generate_series(a, b, pas)`, première source d'un `from`, avec alias obligatoire (sans `as`). Une colonne, `g.value`, de type `int`, jamais nulle. Bornes incluses ; `a > b` : aucune ligne ; pas par défaut : 1. `generate_series` n'est pas un nom de table (E0209).
+- `a`, `b`, `pas` : des `int` constants pour la requête (littéraux, paramètres, calculs sur eux), jamais nuls (un paramètre à défaut `null` s'écrit `coalesce(:n, 0)`), sans colonne ni sous-requête. Un pas littéral nul ou négatif, ou des bornes littérales qui donnent plus de 1 000 valeurs, sont refusés à la compilation (E0407).
+- À l'exécution : plus de 1 000 valeurs, ou un pas nul ou négatif, font échouer la requête avec le code `overflow` (400), même quand la suite serait vide. Le calcul du nombre de valeurs ne déborde pas, quelles que soient les bornes.
+- Où : en tête d'une vue (`limit n`, ou `returns one` avec un agrégat ; jamais `page`), d'un `insert ... select`, d'un `let n = select <agrégat> ...`. Jamais dans une sous-requête (`exists`, `array`, agrégat par ligne), donc ni dans une règle, ni dans un prédicat, ni dans un `check` ; jamais cible d'une écriture.
+- Ensuite : les tables se joignent par `join` / `left join` et restent atteintes par une égalité, qui peut porter sur `g.value` (`join shifts s on s.weekday = g.value`). `exists (...)` et `array(...)` se lient à `g.value` comme à une colonne de la ligne externe : une égalité atteint la table de la sous-requête, et une valeur calculée à partir de `g.value` et de paramètres borne son index. Dans l'exemple, `b.staff_id = :staff_id` est le préfixe de l'index `(staff_id, start)`, et les deux inégalités sur `b.start` en sont les bornes ; la condition sur la fin, qui lit une colonne de la table, reste un filtre.
+- Tri : `order by g.value` (croissant, seul) suit l'ordre de la suite ; tout autre tri se fait en mémoire.
+- Une condition du `where` qui ne lit que la suite est évaluée pour chaque valeur, avant toute table.
+
+### Parcours déclaré : `scan (...)`
+
+L'invariant demeure : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401). Un catalogue ou une liste d'administration n'ont pas cette égalité sur leur première table. Ils le déclarent, à la fin de la vue, après `page n` ou `limit n` :
+
+```sql
+view catalogue() as
+  select s.id, s.name, s.price from services s where s.active = true
+  order by s.name, s.id limit 200 scan (services);
+policy catalogue: public;
+
+view all_bookings(q text = null) as
+  select b.id, b.client, s.name as service, b.start
+  from bookings b join services s on s.id = b.service_id
+  where (:q is null or contains(lower(b.client), lower(:q)) or contains(lower(s.name), lower(:q)))
+  order by b.start desc, b.id page 20 scan (bookings);
+policy all_bookings: is_staff();
+```
+
+- Effet : la table nommée, qui est la première du `from`, peut être lue sans égalité bornante. Le planificateur choisit comme pour une unité `operator` : un index déduit qui sert les égalités à des littéraux puis le tri (ici `(active, name, id)` et `(start desc, id)`), sinon un index qui sert le tri, sinon l'ordre de la clé primaire. Une vue `page` reste paginée par curseur sur cet index : elle lit au plus une page, plus ce que ses filtres écartent.
+- Seule la première table se nomme. Une table jointe et une sous-requête restent atteintes par une égalité (E0401 sinon). Une vue qui part d'une suite n'a rien à nommer.
+- Pas de `scan` de précaution (E0406) : une table déjà bornée par une égalité, absente de la vue, jointe, ou nommée deux fois ; une vue `returns one` sans agrégat ; une unité `operator`, déjà dispensée. Hors d'une vue, `scan (...)` est refusé par le même code : action (`update`, `delete`, `insert ... select`, `let`), règle, prédicat, sous-requête.
+- La même vue sans `scan` reste une E0401. Son `fix` propose d'abord l'égalité manquante, puis `scan (<table>)` « si la vue doit vraiment lire toute la table (catalogue, liste d'administration) » ; il ne le propose ni pour une sous-requête, ni pour une action, ni pour une vue `returns one` sans agrégat.
+- `lingot explain` écrit `(declared scan)` sur l'accès, là où une unité `operator` porte `(full scan, operator only)`, et `"declared_scan": true` en JSON (`"full_scan"` reste réservé à l'opérateur). `lingot access` liste ces parcours sous `scans: ... (declared by `scan (...)`)`, et sous la clé `declared_scans` en JSON (`scans` reste réservée à l'opérateur).
+
+### `contains`
+
+`contains(texte, motif)` rend un `bool` : vrai si `motif` est une sous-chaîne de `texte`. La comparaison est exacte, octet pour octet : aucun caractère n'est spécial (`%`, `_`, `*`, `\` sont littéraux), les accents et la casse comptent. Un motif vide est toujours présent ; un opérande `null` donne `null`. Les deux arguments sont des `text` ; un `null` littéral est refusé (E0205). Le nom est réservé : aucun prédicat ne s'appelle `contains`.
+
+Pour ignorer la casse : `contains(lower(c.name), lower(:q))`. `lower` et `upper` suivent Unicode (`'É'` devient `'é'`) et ne retirent pas les accents : `'e'` ne trouve pas `'é'`.
+
+`contains` est admis partout où une condition l'est (`where`, projection, `check`, `case`, `filter`, règle, prédicat). C'est toujours un filtre appliqué après la lecture, jamais une borne d'index : seul, il ne borne aucune table (E0401). `like` reste refusé (E0110).
+
 ## 6. Commandes
 
 | Commande | Effet |
 |---|---|
 | `lingot check <app> [--json]` | Vérifie toute la source |
 | `lingot explain <app> <vue> [--json]` | Plan, index utilisés, lignes lues au pire |
-| `lingot access <app> [--json]` | Pour chaque vue et action : sa règle et les tables qu'elle lit ou écrit |
+| `lingot access <app> [--json]` | Pour chaque vue et action : sa règle, les tables qu'elle lit ou écrit, ses parcours (`operator` ou déclarés par `scan`) et ses dérogations |
 | `lingot dev <app>` | Sert l'application et recharge à chaque changement |
 | `lingot serve <app>` | Sert l'application en mode production |
 | `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table |
@@ -855,7 +926,7 @@ Chaque erreur a cette forme en JSON :
 | E01xx | Syntaxe | E0101 jeton inattendu ; E0102 `create table` écrit au lieu de `table` ; E0110 construction SQL hors du sous-ensemble |
 | E02xx | Noms et types | table, colonne, paramètre ou prédicat inconnu ; types incompatibles ; alias manquant |
 | E03xx | Accès | E0301 vue ou action sans règle ; E0302 règle en double |
-| E04xx | Performance | E0401 parcours complet ; E0402 vue sans `page` ni `limit` ; E0403 tri paginé non servi par un index |
+| E04xx | Performance | E0401 parcours complet ; E0402 vue sans `page` ni `limit` ; E0403 tri invalide ou tri paginé non servi par un index ; E0406 `scan (...)` mal placé ou inutile ; E0407 `generate_series` invalide |
 | E05xx | Pages | E0501 interpolation interdite ; E0502 URL non littérale ; E0503 champ inconnu ; E0504 paramètre obligatoire sans champ ; chemin de gabarit inconnu |
 | E06xx | Exposition | chemin hors de `/api/` ; routes en conflit |
 
@@ -902,9 +973,11 @@ Liste complète des codes :
 | E0306 | Règle `operator` mal employée |
 | E0401 | Parcours complet |
 | E0402 | Vue sans `page` ni `limit`, ou borne invalide |
-| E0403 | Tri paginé non servi par un index |
+| E0403 | Tri invalide, ou tri paginé non servi par un index |
 | E0404 | `array(select ...)` ou `(select <agrégat> ...)` invalide |
 | E0405 | `returns one` sur une vue qui peut rendre plusieurs lignes |
+| E0406 | `scan (...)` mal placé ou inutile |
+| E0407 | `generate_series` invalide |
 | E0501 | Interpolation ou balise interdite |
 | E0502 | URL non admise |
 | E0503 | Champ de formulaire inconnu |

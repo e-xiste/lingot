@@ -211,9 +211,9 @@ async fn op(port: u16, path: &str, body: &str) -> String {
     let r = send(port, "POST", path, &[OP, JSON], body).await;
     assert_eq!(r.status, 200, "{path} {body}: {}", r.body);
     r.body
-        .split("\"id\":\"")
+        .split("\"id\":")
         .nth(1)
-        .and_then(|s| s.split('"').next())
+        .map(|s| s.trim_end_matches('}'))
         .unwrap_or("")
         .to_string()
 }
@@ -328,7 +328,7 @@ async fn staff_page_through_every_booking_and_search_it() {
     .enumerate()
     {
         let body = format!(
-            "{{\"staff_id\":\"{staff}\",\"service_id\":\"{service}\",\"client\":\"{client}\",\"start\":\"2026-12-07T{:02}:00:00Z\"}}",
+            "{{\"staff_id\":{staff},\"service_id\":{service},\"client\":\"{client}\",\"start\":\"2026-12-07T{:02}:00:00Z\"}}",
             9 + i
         );
         op(port, "/_test/bookings", &body).await;
@@ -388,8 +388,8 @@ async fn staff_page_through_every_booking_and_search_it() {
     // Recherche vide : comme sans recherche.
     let blank = send(port, "GET", "/admin?q=", &cookie, "").await;
     assert_eq!(items(&blank), ["ANABELLE / Coupe", "Carl / Coupe"]);
-    // Un curseur falsifié est une mauvaise requête, pas une autre page.
-    let bad = send(port, "GET", "/admin?cursor=zzzz", &cookie, "").await;
+    // Un curseur illisible est une mauvaise requête, pas une première page.
+    let bad = send(port, "GET", "/admin?cursor=%21%21", &cookie, "").await;
     assert_eq!(bad.status, 400, "{}", bad.body);
 
     // Les créneaux libres de ce membre, par l'API publique : la matinée est
@@ -406,7 +406,8 @@ async fn staff_page_through_every_booking_and_search_it() {
     assert_eq!(slots.status, 200, "{}", slots.body);
     let starts: Vec<&str> = slots.body.split("\"start\":\"").skip(1).map(|s| &s[11..16]).collect();
     assert_eq!(&starts[..6], ["09:30", "10:30", "11:30", "12:30", "13:30", "13:45"]);
-    assert_eq!(starts.len(), 35 - 3 * 5);
+    // 09:00 écarte deux créneaux, chacune des quatre autres en écarte trois.
+    assert_eq!(starts.len(), 35 - 2 - 3 * 4);
     assert_eq!(starts.last(), Some(&"17:30"));
     // Trop de valeurs : `overflow`, une erreur de la requête.
     let ok = send(port, "GET", "/api/numbers?n=1000", &[], "").await;

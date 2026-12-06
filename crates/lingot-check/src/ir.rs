@@ -81,8 +81,14 @@ pub enum CExpr {
     },
     Now,
     Today,
+    /// `g.value` : la valeur courante de la suite `generate_series` liée à
+    /// cet emplacement.
+    SeriesValue(usize),
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
+    /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
+    /// octet pour octet. Un opérande nul donne nul.
+    Contains(Box<CExpr>, Box<CExpr>),
     Coalesce(Box<CExpr>, Box<CExpr>),
     /// `case when ... then ... else ... end` : les branches dans l'ordre,
     /// puis la valeur du `else` (`null` sans lui). Évaluation paresseuse :
@@ -217,7 +223,8 @@ pub enum Access {
     /// Lecture d'une ligne par identifiant.
     Point { id: CExpr },
     /// Parcours de toute la table dans l'ordre de la clé primaire. N'existe
-    /// que dans une unité `operator`.
+    /// que dans une unité `operator`, ou pour la table qu'une vue déclare
+    /// par `scan (...)`.
     Scan,
     /// Parcours d'un index sur un préfixe d'égalités, avec bornes éventuelles
     /// sur la colonne suivante. `(expr, inclusif)`.
@@ -244,7 +251,8 @@ pub struct Step {
     /// L'index contient toutes les colonnes lues : la ligne n'est pas chargée.
     pub index_only: bool,
     /// Aucune égalité sur un paramètre, la session ou une jointure ne borne
-    /// cet accès : admis dans une unité `operator` seulement.
+    /// cet accès : admis dans une unité `operator`, et pour la table filtrée
+    /// d'une vue qui la déclare par `scan (...)`.
     pub unbounded: bool,
     pub left: bool,
     /// Conditions qui décident si une ligne lue correspond.
@@ -261,10 +269,33 @@ pub struct SortKey {
     pub nulls_first: bool,
 }
 
+/// `from generate_series(first, last[, step]) g` : la première source d'une
+/// requête. Les bornes ne lisent aucune colonne : elles sont évaluées une
+/// fois. Plus de `SERIES_MAX_VALUES` valeurs, ou un pas négatif ou nul,
+/// arrêtent l'exécution (`overflow`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    /// Emplacement qui porte la valeur courante.
+    pub slot: usize,
+    pub first: CExpr,
+    pub last: CExpr,
+    /// `None` : pas de 1.
+    pub step: Option<CExpr>,
+    /// Conditions qui ne lisent que la suite : évaluées pour chaque valeur,
+    /// avant toute table.
+    pub filter: Vec<CExpr>,
+}
+
+/// Nombre maximal de valeurs d'une suite `generate_series`.
+pub const SERIES_MAX_VALUES: i64 = 1000;
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Query {
     /// Conditions sans colonne de cette requête, évaluées une fois.
     pub pre: Vec<CExpr>,
+    /// Suite qui mène la requête : les tables de `steps` sont lues pour
+    /// chacune de ses valeurs.
+    pub series: Option<Box<Series>>,
     pub steps: Vec<Step>,
     pub grouped: bool,
     pub group_by: Vec<CExpr>,
@@ -302,9 +333,24 @@ pub struct View {
     pub nslots: usize,
 }
 
+impl Query {
+    /// Expressions de la suite : bornes, pas et filtres. Vide sans suite.
+    pub fn series_exprs(&self) -> impl Iterator<Item = &CExpr> {
+        self.series
+            .iter()
+            .flat_map(|g| [&g.first, &g.last].into_iter().chain(&g.step).chain(&g.filter))
+    }
+}
+
 impl View {
     pub fn paged(&self) -> bool {
         self.query.page.is_some()
+    }
+
+    /// La vue parcourt une table qu'elle déclare par `scan (...)` : un accès
+    /// sans égalité bornante, hors d'une unité `operator`.
+    pub fn declared_scan(&self) -> bool {
+        self.policy != Policy::Operator && self.query.steps.iter().any(|s| s.unbounded)
     }
 
     /// La vue rend un fichier : une seule colonne `file`, `returns one`. Elle

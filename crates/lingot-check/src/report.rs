@@ -97,8 +97,12 @@ fn fmt_operand(e: &Expr) -> String {
 }
 
 fn fmt_select(s: &Select) -> String {
+    let series = match &s.series {
+        Some(args) => format!("({})", args.iter().map(fmt_expr).collect::<Vec<_>>().join(", ")),
+        None => String::new(),
+    };
     let mut out = format!(
-        "select {} from {} {}",
+        "select {} from {}{series} {}",
         s.items.iter().map(|i| fmt_expr(&i.expr)).collect::<Vec<_>>().join(", "),
         s.from.table.name,
         s.from.alias.name
@@ -128,6 +132,8 @@ pub struct AccessEntry {
     /// Parcours qu'aucune égalité ne borne (unités `operator` seulement) :
     /// `<table> using <index>` ou `<table> in primary key order`.
     pub scans: Vec<String>,
+    /// Parcours qu'une vue déclare par `scan (...)`, sous la même forme.
+    pub declared_scans: Vec<String>,
     /// Appels `auth_*` d'une action : elle crée un compte, ouvre une session
     /// ou change un mot de passe.
     pub auth: Vec<String>,
@@ -139,7 +145,7 @@ pub struct AccessEntry {
 /// Parcours non bornés d'une requête, sous-requêtes comprises.
 fn query_scans(p: &Program, q: &Query, out: &mut BTreeSet<String>) {
     let mut each = |e: &CExpr| expr_scans(p, e, out);
-    q.pre.iter().for_each(&mut each);
+    q.pre.iter().chain(q.series_exprs()).for_each(&mut each);
     for s in &q.steps {
         s.on.iter().chain(&s.post).for_each(&mut each);
     }
@@ -162,7 +168,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => expr_scans(p, a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
         }
@@ -203,6 +209,12 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         }
         let mut scans = BTreeSet::new();
         query_scans(p, &v.query, &mut scans);
+        // Hors d'une unité `operator`, un parcours est celui que la vue déclare.
+        let (scans, declared) = if v.policy == Policy::Operator {
+            (scans, BTreeSet::new())
+        } else {
+            (BTreeSet::new(), scans)
+        };
         out.push(AccessEntry {
             name: v.name.clone(),
             kind: "view",
@@ -210,6 +222,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             reads: names(p, &reads),
             writes: Vec::new(),
             scans: scans.into_iter().collect(),
+            declared_scans: declared.into_iter().collect(),
             auth: Vec::new(),
             unscoped: Vec::new(),
         });
@@ -293,6 +306,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             reads: names(p, &reads),
             writes: names(p, &writes),
             scans: scans.into_iter().collect(),
+            declared_scans: Vec::new(),
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
             unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
         });
@@ -313,6 +327,12 @@ pub fn access_json(p: &Program) -> String {
                 String::new()
             } else {
                 format!(",\"scans\":{}", json_list(&e.scans))
+            };
+            // `declared_scans` : une vue qui porte `scan (...)`.
+            let scans = if e.declared_scans.is_empty() {
+                scans
+            } else {
+                format!("{scans},\"declared_scans\":{}", json_list(&e.declared_scans))
             };
             // `auth` n'apparaît que pour une action qui appelle `auth_*`.
             let auth = if e.auth.is_empty() {
@@ -355,6 +375,12 @@ pub fn access_text(p: &Program) -> String {
                 e.scans.join(", ")
             ));
         }
+        if !e.declared_scans.is_empty() {
+            out.push_str(&format!(
+                "  scans:  {} (declared by `scan (...)`)\n",
+                e.declared_scans.join(", ")
+            ));
+        }
         if !e.auth.is_empty() {
             let what: Vec<&str> = e
                 .auth
@@ -384,6 +410,9 @@ pub struct Explain {
     pub rows_read_bound: Option<u64>,
     /// Un accès n'est borné par aucune égalité : vue `operator`.
     pub full_scan: bool,
+    /// Un accès n'est borné par aucune égalité, et la vue le déclare par
+    /// `scan (...)`.
+    pub declared_scan: bool,
 }
 
 struct Ex<'a> {
@@ -392,6 +421,8 @@ struct Ex<'a> {
     slots: Vec<Option<usize>>,
     lines: Vec<String>,
     indexes: BTreeSet<String>,
+    /// Ce qu'on dit d'un accès sans égalité bornante.
+    scan_note: &'static str,
 }
 
 fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
@@ -402,7 +433,7 @@ fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
         slots[s.slot] = Some(s.table);
     }
     let mut visit = |e: &CExpr| collect_expr_slots(e, slots);
-    q.pre.iter().for_each(&mut visit);
+    q.pre.iter().chain(q.series_exprs()).for_each(&mut visit);
     for s in &q.steps {
         s.on.iter().chain(&s.post).for_each(&mut visit);
     }
@@ -431,7 +462,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => collect_expr_slots(a, slots),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
@@ -470,6 +501,8 @@ impl Ex<'_> {
             },
             CExpr::Now => "now()".into(),
             CExpr::Today => "today()".into(),
+            CExpr::SeriesValue(_) => "generate_series.value".into(),
+            CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
@@ -553,7 +586,7 @@ impl Ex<'_> {
             | CExpr::Not(a)
             | CExpr::IsNull(a, _)
             | CExpr::InList(a, _) => self.sub(a, params, depth),
-            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
+            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Contains(a, b) => {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
@@ -579,15 +612,33 @@ impl Ex<'_> {
             self.line(depth, format!("Filter (once) {s}"));
             self.sub(f, params, depth + 1);
         }
+        if let Some(g) = &q.series {
+            let step = match &g.step {
+                Some(e) => format!(", {}", self.expr(e, params)),
+                None => String::new(),
+            };
+            let line = format!(
+                "Series generate_series({}, {}{step}), at most {SERIES_MAX_VALUES} values",
+                self.expr(&g.first, params),
+                self.expr(&g.last, params)
+            );
+            self.line(depth, line);
+            for f in &g.filter {
+                let txt = self.expr(f, params);
+                self.line(depth + 1, format!("Filter {txt}"));
+                self.sub(f, params, depth + 2);
+            }
+        }
         for (i, s) in q.steps.iter().enumerate() {
             let t = &self.p.schema.tables[s.table];
-            let prefix = match (i, s.left) {
-                (0, _) => "",
+            // Sous une suite, toute table est lue pour chaque valeur.
+            let prefix = match (i > 0 || q.series.is_some(), s.left) {
+                (false, _) => "",
                 (_, true) => "Lookup (left) ",
                 (_, false) => "Lookup ",
             };
             // Dit en clair ce qu'une unité ordinaire n'aurait pas le droit de faire.
-            let note = if s.unbounded { " (full scan, operator only)" } else { "" };
+            let note = if s.unbounded { self.scan_note } else { "" };
             let line = match &s.access {
                 Access::Point { id } => format!("{prefix}PointGet {} where id = {}", t.name, self.expr(id, params)),
                 Access::Scan => format!("{prefix}FullScan {} in primary key order{note}", t.name),
@@ -685,6 +736,10 @@ fn bound(q: &Query) -> Option<u64> {
     if has_exists(&q.pre) || q.steps.iter().any(|s| has_exists(&s.on) || has_exists(&s.post)) {
         return None;
     }
+    // Sous une suite, chaque table est lue une fois par valeur.
+    if q.series.is_some() {
+        return None;
+    }
     let first = q.steps.first()?;
     let filtered = q.steps.iter().any(|s| !s.on.is_empty() || !s.post.is_empty());
     let driving = if single(first) {
@@ -719,6 +774,11 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         slots,
         lines: Vec::new(),
         indexes: BTreeSet::new(),
+        scan_note: if v.policy == Policy::Operator {
+            " (full scan, operator only)"
+        } else {
+            " (declared scan)"
+        },
     };
     match &v.policy {
         Policy::Public => ex.line(0, "Policy public".into()),
@@ -734,11 +794,12 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         plan: ex.lines,
         indexes: ex.indexes.into_iter().collect(),
         rows_read_bound: bound(&v.query),
-        full_scan: {
+        full_scan: v.policy == Policy::Operator && {
             let mut scans = BTreeSet::new();
             query_scans(p, &v.query, &mut scans);
             !scans.is_empty()
         },
+        declared_scan: v.declared_scan(),
     })
 }
 
@@ -750,7 +811,13 @@ pub fn explain_json(e: &Explain) -> String {
         e.rows_read_bound
             .map(|n| n.to_string())
             .unwrap_or_else(|| "null".into()),
-        if e.full_scan { ",\"full_scan\":true" } else { "" }
+        if e.full_scan {
+            ",\"full_scan\":true"
+        } else if e.declared_scan {
+            ",\"declared_scan\":true"
+        } else {
+            ""
+        }
     )
 }
 
@@ -767,6 +834,7 @@ pub fn explain_text(e: &Explain) -> String {
     out.push_str(&match e.rows_read_bound {
         Some(n) => format!("rows read at most: {n}\n"),
         None if e.full_scan => "rows read at most: the whole table (full scan, operator only)\n".to_string(),
+        None if e.declared_scan => "rows read at most: the whole table (declared scan)\n".to_string(),
         None => "rows read at most: bounded by the index prefix (data dependent)\n".to_string(),
     });
     out

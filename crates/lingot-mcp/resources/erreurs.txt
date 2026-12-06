@@ -166,7 +166,7 @@ predicate mine(note_id id) as mine(:note_id);
 --- good lingot
 predicate mine(note_id id) as exists (select 1 from notes n where n.id = :note_id and n.owner = session.user_id);
 # E0214 Agrégat ou groupement invalide
-Une colonne projetée à côté d'un agrégat figure dans `group by`. Un agrégat ne s'écrit pas dans un `where`, ni dans un `check`, ni dans un `exists (...)` où il serait sans effet : dans une action, lis-le seul par `let n = select count(*) from t x where ...;` puis calcule ou compare avec `:n`.
+Une colonne projetée à côté d'un agrégat figure dans `group by`, qui prend des colonnes ou des expressions sans agrégat ni sous-requête (`group by date(n.created_at)`, projetée à l'identique). Tri d'une vue groupée : une expression du `group by` ou l'alias d'un agrégat projeté. Un agrégat ne s'écrit ni dans un `where`, ni dans un `check`, ni dans un `exists (...)` : dans une action, `let n = select count(*) from t x where ...;` puis `:n`.
 --- bad lingot
 view v() as select n.color, count(*) as total from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
@@ -264,7 +264,7 @@ path = "data/notes.redb"
 token_env = "OPS_TOKEN"
 header = "X-Ops-Token"
 # E0401 Parcours complet
-Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité seule, un `or` entre deux colonnes ou une jointure sans égalité ne bornent rien. Seule une vue ou une action `operator` parcourt une table entière, ou écrit sans `where`.
+Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité, une égalité avec un littéral, un `or` ou une jointure sans égalité ne bornent rien. Ajoute l'égalité. Si la vue doit vraiment lire toute sa première table (catalogue, liste d'administration), elle le déclare en dernier : `... limit 200 scan (notes);` (`lingot://recettes/listes`). Table jointe, sous-requête et action restent bornées ; seule une unité `operator` en est dispensée.
 --- bad lingot
 view v() as select n.id from notes n where n.due > today() limit 10;
 policy v: authenticated;
@@ -279,8 +279,8 @@ policy v: authenticated;
 --- good lingot
 view v() as select n.id from notes n where n.owner = session.user_id limit 100;
 policy v: authenticated;
-# E0403 Tri paginé non servi par un index
-Une vue `page` a un `order by` qui finit par une colonne unique (`id`) et ne trie que sur la table filtrée par égalité. Pour trier sur une table jointe, utilise `limit`.
+# E0403 Tri invalide, ou tri paginé non servi par un index
+`order by` prend des colonnes, des expressions sans sous-requête ou l'alias d'une colonne projetée (un agrégat se trie par son alias) ; ni position (`order by 1`) ni constante. Une vue `page` ne trie que sur des colonnes de sa première table et finit par son `id`. Un tri sur une expression ou une table jointe se fait en mémoire : utilise `limit`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title page 10;
 policy v: authenticated;
@@ -303,6 +303,22 @@ policy v: authenticated;
 --- good lingot
 view v(note_id id) returns one as select n.id from notes n where n.id = :note_id and n.owner = session.user_id;
 policy v: authenticated;
+# E0406 `scan (...)` mal placé ou inutile
+`scan (<table>)` clôt une vue et nomme sa première table quand aucune égalité ne la borne : la vue déclare qu'elle la lit entière. Refusé si une égalité borne déjà la table, si la table est jointe ou absente de la vue, sur une vue `returns one` sans agrégat, sur une unité `operator` (déjà dispensée), et hors d'une vue : action, `let`, règle, prédicat, sous-requête.
+--- bad lingot
+view v() as select n.id from notes n where n.owner = session.user_id order by n.id limit 10 scan (notes);
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title from notes n where n.pinned = true order by n.title, n.id limit 10 scan (notes);
+policy v: authenticated;
+# E0407 `generate_series` invalide
+`from generate_series(a, b) g` ou `(a, b, pas)` : première source d'un `from`, avec alias ; `g.value` est un `int`. Bornes et pas : des `int` jamais nuls, sans colonne (littéraux, paramètres, calculs), pas positif, 1 000 valeurs au plus (à l'exécution : `overflow`). Pas de `page` (utilise `limit`), pas dans une sous-requête. Dans une action : `insert ... select` ou `let n = select <agrégat> ...`.
+--- bad lingot
+view v() as select g.value from generate_series(1, 5000) g order by g.value limit 10;
+policy v: public;
+--- good lingot
+view v(step int) as select g.value from generate_series(1, 10, :step) g order by g.value limit 10;
+policy v: public;
 # E0501 Interpolation ou balise interdite
 `<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>` ou `<base>` sont refusés. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
 --- bad home

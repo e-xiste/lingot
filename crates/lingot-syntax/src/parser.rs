@@ -39,6 +39,9 @@ struct Parser<'a> {
     depth: usize,
     /// Opérateurs logiques lus dans la déclaration courante.
     terms: usize,
+    /// Le prochain `select` est le corps d'une vue : seul lui peut être
+    /// suivi de `scan (...)`. Consommé à l'entrée de `select`.
+    view_body: bool,
 }
 
 /// Imbrication maximale des expressions, et nombre maximal d'opérateurs
@@ -65,6 +68,7 @@ pub fn parse_source_full(file: u32, file_name: &str, src: &str) -> (Vec<Decl>, V
         errs,
         depth: 0,
         terms: 0,
+        view_body: false,
     };
     let mut decls = Vec::new();
     let mut broken = Vec::new();
@@ -534,6 +538,7 @@ impl<'a> Parser<'a> {
         if !self.is_kw("select") {
             return self.unexpected("`select`", "a view body is a single `select`");
         }
+        self.view_body = true;
         let select = self.select()?;
         let page = if self.eat_kw("page") {
             Some(self.uint("a page size")?)
@@ -543,6 +548,25 @@ impl<'a> Parser<'a> {
         if self.is_kw("limit") {
             return self.unexpected("`;`", "a view has either `limit n` or `page n`, not both");
         }
+        let mut scan = Vec::new();
+        if self.is_kw("scan") && matches!(self.peek_at(1), Tok::LParen) {
+            self.bump();
+            self.bump();
+            let form = "write `scan (<table>)` with the name of the view's first table, last in the view: `... limit 200 scan (services);`";
+            loop {
+                scan.push(self.ident("a table name")?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, form)?;
+            if self.is_kw("page") || self.is_kw("limit") {
+                return self.unexpected(
+                    "`;`",
+                    "`scan (...)` comes last: `... order by s.name, s.id limit 200 scan (services);`",
+                );
+            }
+        }
         self.end_decl("view")?;
         Ok(ViewDecl {
             name,
@@ -550,6 +574,7 @@ impl<'a> Parser<'a> {
             returns_one,
             select,
             page,
+            scan,
         })
     }
 
@@ -767,7 +792,9 @@ impl<'a> Parser<'a> {
     /// Le `where` d'une écriture, ou rien juste avant le `;`.
     fn write_cond(&mut self, fix: &str) -> PResult<Option<Expr>> {
         if self.eat_kw("where") {
-            return Ok(Some(self.expr()?));
+            let cond = self.expr()?;
+            self.no_scan("a write")?;
+            return Ok(Some(cond));
         }
         if matches!(self.peek(), Tok::Semi) {
             return Ok(None);
@@ -1055,7 +1082,23 @@ impl<'a> Parser<'a> {
 
     // ---- select ----
 
+    /// `scan (...)` ne suit que le corps d'une vue : partout ailleurs, une
+    /// lecture reste bornée par une égalité.
+    fn no_scan(&mut self, what: &str) -> PResult<()> {
+        if self.is_kw("scan") && matches!(self.peek_at(1), Tok::LParen) {
+            let span = self.span();
+            return self.fail(
+                "E0406",
+                span,
+                format!("`scan (...)` is not allowed in {what}"),
+                "remove `scan (...)`: only a view declares a scan, last in the view (`view v() as select ... limit 200 scan (<table>);`); an action, a `let`, a policy, a predicate and a subquery reach each table by an equality on a parameter, on `session.user_id` or on a joined column".into(),
+            );
+        }
+        Ok(())
+    }
+
     fn select(&mut self) -> PResult<Select> {
+        let view_body = std::mem::take(&mut self.view_body);
         let span = self.bump().span;
         if self.is_kw("distinct") {
             return self.unsupported(
@@ -1084,7 +1127,35 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect_kw("from", "a select reads from a table: `select ... from table alias`")?;
-        let from = self.table_ref()?;
+        let mut series = None;
+        let from = if self.is_kw("generate_series") && matches!(self.peek_at(1), Tok::LParen) {
+            let form = "write `from generate_series(<first>, <last>) g` or `from generate_series(<first>, <last>, <step>) g`, then read `g.value`";
+            let table = self.ident("a table name")?;
+            self.bump();
+            let mut args = Vec::new();
+            if !matches!(self.peek(), Tok::RParen) {
+                loop {
+                    args.push(self.expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+            }
+            self.expect(Tok::RParen, form)?;
+            if self.is_kw("as") {
+                return self.unexpected("an alias", "write the alias without `as`: `generate_series(0, 35) g`");
+            }
+            let alias = match self.peek() {
+                Tok::Word { text, .. } if !RESERVED.contains(&text.as_str()) && text != "join" && text != "left" => {
+                    self.ident("an alias")?
+                }
+                _ => return self.unexpected("an alias", form),
+            };
+            series = Some(args);
+            TableRef { table, alias }
+        } else {
+            self.table_ref()?
+        };
         if matches!(self.peek(), Tok::Comma) {
             return self.unsupported(
                 "a comma-separated `from` list",
@@ -1126,7 +1197,7 @@ impl<'a> Parser<'a> {
         if self.eat_kw("group") {
             self.expect_kw("by", "write `group by`")?;
             loop {
-                group_by.push(self.primary()?);
+                group_by.push(self.expr()?);
                 if !self.eat(&Tok::Comma) {
                     break;
                 }
@@ -1142,7 +1213,7 @@ impl<'a> Parser<'a> {
         if self.eat_kw("order") {
             self.expect_kw("by", "write `order by`")?;
             loop {
-                let expr = self.primary()?;
+                let expr = self.expr()?;
                 let desc = if self.eat_kw("desc") {
                     true
                 } else {
@@ -1193,9 +1264,13 @@ impl<'a> Parser<'a> {
                 "clauses come in this order: `from`, `join`, `where`, `group by`, `order by`, `limit`",
             );
         }
+        if !view_body {
+            self.no_scan("a subquery, a `let` or an `insert ... select`")?;
+        }
         Ok(Select {
             items,
             from,
+            series,
             joins,
             where_,
             group_by,
@@ -1210,6 +1285,15 @@ impl<'a> Parser<'a> {
             return self.unsupported(
                 "a subquery in `from`",
                 "read from tables only; use `exists (...)` or `array(select ...)` for nested data",
+            );
+        }
+        if self.is_kw("generate_series") && matches!(self.peek_at(1), Tok::LParen) {
+            let span = self.span();
+            return self.fail(
+                "E0407",
+                span,
+                "`generate_series` is only the first source of a `from`".into(),
+                "start from the series and join the tables: `from generate_series(0, 6) g join slots s on s.day_no = g.value`".into(),
             );
         }
         let table = self.ident("a table name")?;

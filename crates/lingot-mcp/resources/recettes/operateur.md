@@ -26,7 +26,7 @@ expose action clock_read as get "/_ops/clock";
 
 - `operator` : la requête passe si l'en-tête vaut la variable (définie, non vide) ; sinon 404, comme une route inconnue. Ni session ni jeton ; `session.user_id` vaut `null`.
 - Une unité `operator` ne s'atteint que par `expose` (chemin libre hors `/_action/`, `/_lingot/`, `/static/`) ou `schedule` : ni `load`, ni formulaire.
-- Elle seule parcourt une table entière : `where` facultatif, aucune égalité exigée ; `lingot_explain` et `lingot_access` le signalent. Une vue garde `limit`, `page` ou `returns one`.
+- Elle parcourt une table entière sans `scan (...)` : `where` facultatif, aucune égalité exigée ; `lingot_explain` et `lingot_access` le signalent. Une vue garde `limit`, `page` ou `returns one`.
 - Dans toute action : `let n = update ...;` ou `let n = delete ...;` (lignes touchées, `int`) ; `expose ... as put` (corps JSON) ou `as delete` (sans corps, paramètres en chaîne de requête).
 - Horloge, actions intégrées sans `policy` : `PUT {"now": "2027-03-01T08:00:00Z"}` fige `now()`, `today()` et les défauts de colonne ; `{"now": null}` rend l'heure réelle. Réponse des deux : `{"now": "...", "fixed": true}`. Sessions et jetons restent à l'heure réelle.
 - `schedule` : action `operator` sans paramètre obligatoire, une seule fois, de 1 seconde à 1 jour. Première exécution un intervalle après le démarrage ; suspendue tant que l'horloge est figée ; un échec est écrit dans la sortie d'erreur.

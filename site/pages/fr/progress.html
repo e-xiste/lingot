@@ -33,8 +33,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Contrôle des écritures refondu après les rapports de notre agent testeur.</li>
 <li><span class="tag tag-done">Fait</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
 <li><span class="tag tag-done">Fait</span>Fichiers téléversés.</li>
-<li><span class="tag tag-now">Ensuite</span>Recherche de texte ; tri et regroupement par une valeur calculée.</li>
-<li><span class="tag tag-todo">À faire</span>Forme des réponses de l'API : objets imbriqués.</li>
+<li><span class="tag tag-done">Fait</span>Recherche de texte ; tri et regroupement par une valeur calculée ; suites de valeurs ; parcours déclaré.</li>
+<li><span class="tag tag-now">Ensuite</span>Forme des réponses de l'API : objets imbriqués.</li>
 <li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
@@ -79,6 +79,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>6 décembre 2026</dt>
+<dd><p><strong>Requêtes.</strong> Tri et regroupement sur un calcul (<code>group by date(b.start)</code>), suite de valeurs (<code>generate_series(0, 35)</code>), recherche de texte (<code>contains</code>). Une vue qui doit lire toute une table, comme un catalogue, le déclare : <code>scan (services)</code>. Lingot refuse toujours le parcours qui n'est pas écrit.</p></dd>
+<dd><p><strong>Envois de fichiers : disponibilité.</strong> Notre agent testeur n'a trouvé aucune fuite, mais deux façons de saturer le serveur. Le corps n'est plus lu avant de savoir qui l'envoie, les envois en cours se partagent 256 Mio de mémoire, et un envoi qui s'arrête est abandonné.</p></dd>
 <dd><p><strong>Fichiers téléversés.</strong> Un type <code>file</code> pour les colonnes et les paramètres d'action. Le type d'un fichier se reconnaît à son contenu, jamais à son nom. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> le sert en pièce jointe, sous la règle d'accès de la vue, jamais comme une page.</p></dd>
 <dd><p><strong>Contrôle des écritures, troisième passe.</strong> Deux trous de plus trouvés par notre agent testeur, et fermés : une branche de rôle dans un <code>or</code> ne couvre plus une écriture, et un compte ne se désigne plus que par l'identité de l'utilisateur.</p></dd>
 <dd><p><strong>Spécification servie aux agents : budget relevé.</strong> De 15 000 à 19 500 octets. Le langage a presque doublé de surface en une journée ; tenir l'ancien budget avait fait retirer des passages dont l'absence coûtait des essais aux agents.</p></dd>

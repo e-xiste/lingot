@@ -266,3 +266,9 @@ Règle `operator`, horloge de test, `schedule`, `let n = update|delete`, `put` e
 Type `file`, `download`, formulaire multipart ; contrôle des écritures resserré après le rapport n° 7 ; budget de la spécification MCP porté à 6 500 tokens. 231 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, les trois applications du dépôt compilent sans changement. Campagne de charge courte : pas de régression (détail dans `docs/08-decisions.md`).
 
 Reste pour livrer le sujet Réservations : suite de valeurs (créneaux d'un jour), recherche de texte, tri et regroupement calculés, objets imbriqués et paramètre `limit` dans l'API, forme `{"slots": [...]}`. Puis écrire l'application de référence du sujet et passer `acceptance-reservations/`.
+
+## Requêtes et disponibilité des envois (6 décembre 2026)
+
+Tri et regroupement calculés, `generate_series`, `scan (...)`, `contains` ; envois de fichiers bornés en mémoire et en durée après le rapport n° 8 du testeur. 261 tests, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, trois applications inchangées.
+
+Reste pour le sujet Réservations : objets imbriqués, paramètre `limit` et formes JSON de l'API ; envoi d'e-mails. Ensuite : écrire l'application de référence du sujet et lancer `acceptance-reservations/` pour la première fois.

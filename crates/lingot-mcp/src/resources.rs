@@ -67,6 +67,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Fichier téléversé : type file, formulaire, liste, download",
         include_str!("../resources/recettes/fichiers.md"),
     ),
+    (
+        "listes",
+        "Catalogue et liste d'administration avec scan (...), recherche contains, total par jour",
+        include_str!("../resources/recettes/listes.md"),
+    ),
+    (
+        "creneaux",
+        "Créneaux libres d'une journée : generate_series et not exists borné",
+        include_str!("../resources/recettes/creneaux.md"),
+    ),
 ];
 
 macro_rules! example_files {

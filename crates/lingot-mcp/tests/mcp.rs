@@ -39,7 +39,7 @@ fn every_resource_answers_and_fits_its_budget() {
     let Some(Json::Arr(items)) = listed.get("result").and_then(|r| r.get("resources")) else {
         panic!()
     };
-    assert_eq!(items.len(), 13, "spec, example, eleven recipes");
+    assert_eq!(items.len(), 15, "spec, example, thirteen recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");

@@ -23,6 +23,9 @@ pub struct Alias {
     pub table: usize,
     pub slot: usize,
     pub nullable: bool,
+    /// L'alias d'une suite `generate_series` : une seule colonne, `value`.
+    /// `table` ne désigne alors rien.
+    pub series: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -89,6 +92,20 @@ pub enum SelMode {
     InsertSelect,
 }
 
+/// Ce que la vue en cours de compilation dit du parcours de sa table
+/// filtrée. Consommé par la requête de la vue ; jamais hérité par une
+/// sous-requête.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum ViewScan {
+    /// Pas une vue, ou une vue où `scan (...)` n'a pas de sens.
+    #[default]
+    No,
+    /// Une vue sans `scan (...)` : E0401 peut le proposer.
+    Hint,
+    /// La vue nomme sa table filtrée dans `scan (...)`.
+    Declared,
+}
+
 pub struct Planned {
     pub query: Query,
     pub fields: Vec<Field>,
@@ -122,6 +139,19 @@ pub struct Compiler<'a> {
     /// La vue en cours de compilation est `returns one` : seule, une colonne
     /// `file` peut y être projetée. Consommé par la requête de la vue.
     pub file_view: bool,
+    /// Parcours déclaré de la vue en cours de compilation.
+    pub view_scan: ViewScan,
+}
+
+/// Clé de tri demandée par `order by`.
+struct OrderKey {
+    /// `None` : l'alias d'un agrégat projeté, connu après la projection.
+    e: Option<CExpr>,
+    /// Colonne projetée que la clé désigne par son alias.
+    item: Option<usize>,
+    desc: bool,
+    nulls_first: bool,
+    span: Span,
 }
 
 struct Conj {
@@ -194,6 +224,7 @@ pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
 /// Vrai si `pred` tient pour un nœud des conditions et des accès de la requête.
 pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     q.pre.iter().any(|x| any_expr(x, pred))
+        || q.series_exprs().any(|x| any_expr(x, pred))
         || q.steps.iter().any(|s| {
             (match &s.access {
                 Access::Point { id } => any_expr(id, pred),
@@ -208,7 +239,7 @@ pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
 /// Emplacements référencés par une expression, sous-requêtes comprises.
 pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
     match e {
-        CExpr::Col { slot, .. } => {
+        CExpr::Col { slot, .. } | CExpr::SeriesValue(slot) => {
             if !out.contains(slot) {
                 out.push(*slot);
             }
@@ -219,7 +250,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => slots_of(a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
             slots_of(a, out);
             slots_of(b, out);
         }
@@ -244,7 +275,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
 }
 
 fn query_slots(q: &Query, out: &mut Vec<usize>) {
-    q.pre.iter().for_each(|x| slots_of(x, out));
+    q.pre.iter().chain(q.series_exprs()).for_each(|x| slots_of(x, out));
     for s in &q.steps {
         match &s.access {
             Access::Point { id } => slots_of(id, out),
@@ -274,7 +305,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => expr_tables(a, out),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
             expr_tables(a, out);
             expr_tables(b, out);
         }
@@ -292,7 +323,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
 }
 
 pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
-    q.pre.iter().for_each(|x| expr_tables(x, out));
+    q.pre.iter().chain(q.series_exprs()).for_each(|x| expr_tables(x, out));
     for s in &q.steps {
         out.insert(s.table);
         match &s.access {
@@ -1089,6 +1120,22 @@ impl<'a> Compiler<'a> {
             Some(q) => {
                 for sc in scopes.iter().rev() {
                     if let Some(a) = sc.aliases.iter().find(|a| a.name == q) {
+                        if a.series {
+                            if name == "value" {
+                                return Some(Typed {
+                                    e: CExpr::SeriesValue(a.slot),
+                                    ty: Some(ColType::Int),
+                                    nullable: false,
+                                });
+                            }
+                            self.err(
+                                "E0202",
+                                span,
+                                format!("`generate_series` has no column `{name}`"),
+                                format!("a series has one column, an `int`: write `{q}.value`"),
+                            );
+                            return None;
+                        }
                         let t = &self.schema.tables[a.table];
                         return match t.col(name) {
                             Some(c) => Some(Typed {
@@ -1155,7 +1202,7 @@ impl<'a> Compiler<'a> {
                     .iter()
                     .rev()
                     .flat_map(|s| s.aliases.iter())
-                    .filter(|a| self.schema.tables[a.table].col(name).is_some())
+                    .filter(|a| !a.series && self.schema.tables[a.table].col(name).is_some())
                     .map(|a| format!("`{}.{name}`", a.name))
                     .collect();
                 self.err(
@@ -1355,6 +1402,26 @@ impl<'a> Compiler<'a> {
                     }
                 })
             }
+            "contains" => {
+                if !arity(self, 2, "contains(text, pattern)") {
+                    return None;
+                }
+                let a = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs);
+                let b = self.expr(unit, scopes, penv, &args[1], Some(ColType::Text), aggs);
+                let (a, b) = (a?, b?);
+                for (t, x, what) in [(&a, &args[0], "first"), (&b, &args[1], "second")] {
+                    if t.ty != Some(ColType::Text) || matches!(t.e, CExpr::Const(Value::Null)) {
+                        let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                        self.mismatch(x.span, &format!("{what} argument of `contains`"), ColType::Text, got);
+                        return None;
+                    }
+                }
+                Some(Typed {
+                    e: CExpr::Contains(Box::new(a.e), Box::new(b.e)),
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
             "coalesce" => {
                 if !arity(self, 2, "coalesce(a, b)") {
                     return None;
@@ -1456,7 +1523,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -1600,7 +1667,26 @@ impl<'a> Compiler<'a> {
         let mut scope = Scope::default();
         let mut sources: Vec<Source> = Vec::new();
         let mut ok = true;
-        let refs = std::iter::once((&sel.from, false)).chain(sel.joins.iter().map(|j| (&j.table, j.left)));
+        // Une suite mène la requête : compilée avant que ses propres alias
+        // n'existent, elle ne peut lire aucune colonne.
+        let mut series = None;
+        if let Some(args) = &sel.series {
+            match self.series(unit, scopes, penv, sel, args, mode) {
+                Some(g) => {
+                    scope.aliases.push(Alias {
+                        name: sel.from.alias.name.clone(),
+                        table: 0,
+                        slot: g.slot,
+                        nullable: false,
+                        series: true,
+                    });
+                    series = Some(g);
+                }
+                None => ok = false,
+            }
+        }
+        let from = (sel.series.is_none()).then_some((&sel.from, false));
+        let refs = from.into_iter().chain(sel.joins.iter().map(|j| (&j.table, j.left)));
         for (tr, left) in refs {
             let Some(table) = self.table_idx(&tr.table) else {
                 ok = false;
@@ -1624,6 +1710,7 @@ impl<'a> Compiler<'a> {
                 table,
                 slot,
                 nullable: false,
+                series: false,
             });
             sources.push(Source {
                 slot,
@@ -1636,11 +1723,128 @@ impl<'a> Compiler<'a> {
         if !ok {
             return None;
         }
-        let own: Vec<usize> = sources.iter().map(|s| s.slot).collect();
+        let own: Vec<usize> = series
+            .iter()
+            .map(|g| g.slot)
+            .chain(sources.iter().map(|s| s.slot))
+            .collect();
         scopes.push(scope);
-        let result = self.select_in_scope(unit, scopes, penv, sel, mode, hints, &sources, &own);
+        let result = self.select_in_scope(unit, scopes, penv, sel, mode, hints, &sources, &own, series);
         scopes.pop();
         result
+    }
+
+    /// `from generate_series(first, last[, step]) g` : des `int` constants
+    /// pour la requête, jamais nuls. Admis en tête d'une vue, d'un
+    /// `insert ... select` et d'un `let ... = select <agrégat>`.
+    fn series(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sel: &Select,
+        args: &[Expr],
+        mode: SelMode,
+    ) -> Option<Series> {
+        let span = sel.from.table.span;
+        let form = "write `from generate_series(<first>, <last>) g` or `from generate_series(<first>, <last>, <step>) g`: both ends are included, the step defaults to 1, and `g.value` is an `int`";
+        if mode == SelMode::Exists {
+            self.err(
+                "E0407",
+                span,
+                "`generate_series` is not allowed in a subquery, a policy or a `check`",
+                "a series leads a view, an `insert ... select` or a `let n = select <aggregate> ...`; inside it, `exists (...)` and `array(...)` read tables and may use `g.value`",
+            );
+            return None;
+        }
+        if !(2..=3).contains(&args.len()) {
+            self.err(
+                "E0407",
+                span,
+                format!("`generate_series` takes 2 or 3 arguments, found {}", args.len()),
+                form,
+            );
+            return None;
+        }
+        let mut vals = Vec::with_capacity(3);
+        let mut ok = true;
+        for (a, what) in args.iter().zip(["first value", "last value", "step"]) {
+            let Some(t) = self.expr(unit, scopes, penv, a, Some(ColType::Int), &mut None) else {
+                ok = false;
+                continue;
+            };
+            if t.ty != Some(ColType::Int) || matches!(t.e, CExpr::Const(Value::Null)) {
+                let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                self.mismatch(a.span, &format!("{what} of `generate_series`"), ColType::Int, got);
+                ok = false;
+                continue;
+            }
+            let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+            slots_of(&t.e, &mut slots);
+            expr_tables(&t.e, &mut tables);
+            if !slots.is_empty() || !tables.is_empty() {
+                self.err(
+                    "E0407",
+                    a.span,
+                    format!("the {what} of `generate_series` reads a row: it must be the same for the whole query"),
+                    "use literals, parameters and computations on them (`generate_series(0, :n - 1)`); a column belongs in `where`, compared with `g.value`",
+                );
+                ok = false;
+                continue;
+            }
+            if t.nullable {
+                self.err(
+                    "E0407",
+                    a.span,
+                    format!("the {what} of `generate_series` may be null"),
+                    "pass a parameter without a `null` default, or give a fallback: `coalesce(:n, 0)`",
+                );
+                ok = false;
+                continue;
+            }
+            vals.push(t.e);
+        }
+        if !ok {
+            return None;
+        }
+        let step = (vals.len() == 3).then(|| vals.remove(2));
+        let lit = |e: &CExpr| match e {
+            CExpr::Const(Value::Int(n)) => Some(*n),
+            _ => None,
+        };
+        let step_lit = step.as_ref().map_or(Some(1), lit);
+        if step_lit.is_some_and(|n| n <= 0) {
+            self.err(
+                "E0407",
+                args[2].span,
+                "the step of `generate_series` must be positive",
+                "use a step of 1 or more; for a descending list keep the series ascending and add `order by g.value desc`",
+            );
+            return None;
+        }
+        if let (Some(a), Some(b), Some(st)) = (lit(&vals[0]), lit(&vals[1]), step_lit)
+            && a <= b
+            && (i128::from(b) - i128::from(a)) / i128::from(st) >= i128::from(SERIES_MAX_VALUES)
+        {
+            self.err(
+                "E0407",
+                span,
+                format!("this `generate_series` has more than {SERIES_MAX_VALUES} values"),
+                format!("a series gives at most {SERIES_MAX_VALUES} values: narrow the bounds or raise the step"),
+            );
+            return None;
+        }
+        // Trop de valeurs ou un pas nul, à l'exécution : code `overflow`.
+        unit.arith = true;
+        let last = vals.pop()?;
+        let first = vals.pop()?;
+        Some(Series {
+            slot: unit.slot(),
+            first,
+            last,
+            step,
+            filter: Vec::new(),
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1654,8 +1858,13 @@ impl<'a> Compiler<'a> {
         hints: &[ColType],
         sources: &[Source],
         own: &[usize],
+        mut series: Option<Series>,
     ) -> Option<Planned> {
         let mut none: Option<&mut Vec<AggSpec>> = None;
+        let view_scan = match std::mem::take(&mut self.view_scan) {
+            v if mode == SelMode::View => v,
+            _ => ViewScan::No,
+        };
         // Vue de téléchargement : `returns one`, une colonne `file` seule.
         let file_view = std::mem::take(&mut self.file_view) && mode == SelMode::View && sel.items.len() == 1;
         let mut conjs: Vec<Conj> = Vec::new();
@@ -1696,8 +1905,11 @@ impl<'a> Compiler<'a> {
             }
             true
         };
+        // Rang de la première table jointe parmi les sources : la suite n'en
+        // est pas une.
+        let first_join = usize::from(series.is_none());
         for (i, j) in sel.joins.iter().enumerate() {
-            ok &= add_conjs(self, unit, scopes, &j.on, Some(i + 1), &mut conjs);
+            ok &= add_conjs(self, unit, scopes, &j.on, Some(i + first_join), &mut conjs);
         }
         // Dans `where` et la projection, une table jointe à gauche peut être nulle.
         if let Some(sc) = scopes.last_mut() {
@@ -1709,23 +1921,67 @@ impl<'a> Compiler<'a> {
             ok &= add_conjs(self, unit, scopes, w, None, &mut conjs);
         }
 
-        // Tri demandé.
-        let mut order: Vec<(Typed, bool, bool, Span)> = Vec::new();
+        // Tri demandé : une expression sans sous-requête, ou l'alias d'une
+        // colonne projetée.
+        let mut order: Vec<OrderKey> = Vec::new();
         for o in &sel.order_by {
-            match self.expr(unit, scopes, penv, &o.expr, None, &mut None) {
-                Some(t) => {
-                    if !matches!(t.e, CExpr::Col { .. }) {
-                        self.err(
-                            "E0403",
-                            o.expr.span,
-                            "`order by` accepts only columns",
-                            "order by a column: `order by t.col`",
-                        );
-                        ok = false;
-                    }
-                    order.push((t, o.desc, o.nulls_first.unwrap_or(o.desc), o.expr.span));
+            let item = match &o.expr.kind {
+                ExprKind::Column { table: None, name } => sel
+                    .items
+                    .iter()
+                    .position(|i| i.alias.as_ref().is_some_and(|a| a.name == *name)),
+                _ => None,
+            };
+            let src = item.map_or(&o.expr, |i| &sel.items[i].expr);
+            let mut key = OrderKey {
+                e: None,
+                item,
+                desc: o.desc,
+                nulls_first: o.nulls_first.unwrap_or(o.desc),
+                span: o.expr.span,
+            };
+            if has_aggregate(src) {
+                // Un agrégat se trie par son alias, une fois projeté.
+                if item.is_none() {
+                    self.err(
+                        "E0403",
+                        o.expr.span,
+                        "`order by` cannot compute an aggregate",
+                        "select the aggregate and order by its alias: `select ..., sum(x.amount) as total ... order by total desc`",
+                    );
+                    ok = false;
+                } else {
+                    order.push(key);
                 }
-                None => ok = false,
+                continue;
+            }
+            let subquery = "order by an expression of the rows read (`order by lower(t.name)`, `order by t.qty * t.price desc`) or by the alias of a selected column; a subquery cannot be a sort key";
+            if matches!(src.kind, ExprKind::Array(_) | ExprKind::Scalar(_)) {
+                self.err("E0403", o.expr.span, "`order by` cannot read a subquery", subquery);
+                ok = false;
+                continue;
+            }
+            let Some(t) = self.expr(unit, scopes, penv, src, None, &mut None) else {
+                ok = false;
+                continue;
+            };
+            let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+            slots_of(&t.e, &mut slots);
+            expr_tables(&t.e, &mut tables);
+            if !tables.is_empty() {
+                self.err("E0403", o.expr.span, "`order by` cannot read a subquery", subquery);
+                ok = false;
+            } else if slots.is_empty() {
+                self.err(
+                    "E0403",
+                    o.expr.span,
+                    "this `order by` key reads no column: it sorts nothing",
+                    "order by a column, an expression of columns or the alias of a selected column (`order by t.name`, `order by total desc`); a position such as `order by 1` does not exist",
+                );
+                ok = false;
+            } else {
+                key.e = Some(t.e);
+                order.push(key);
             }
         }
         if !ok {
@@ -1734,7 +1990,8 @@ impl<'a> Compiler<'a> {
 
         // Ordre des jointures et accès.
         let first_left = sources.iter().position(|s| s.left).unwrap_or(sources.len());
-        let mut bound: Vec<usize> = Vec::new();
+        // La suite est liée avant toute table.
+        let mut bound: Vec<usize> = series.iter().map(|g| g.slot).collect();
         let mut remaining: Vec<usize> = (0..sources.len()).collect();
         let mut steps: Vec<Step> = Vec::new();
         let mut step_of_slot: HashMap<usize, usize> = HashMap::new();
@@ -1762,7 +2019,7 @@ impl<'a> Compiler<'a> {
                 let reorderable: Vec<usize> = remaining.iter().copied().filter(|&i| i < first_left).collect();
                 // Sans égalité qui borne : refus, sauf dans une unité
                 // `operator`, où la table est parcourue (`unbounded`).
-                let (i, score) = if steps.is_empty() {
+                let (i, score) = if steps.is_empty() && !reorderable.is_empty() {
                     let mut best = (0u8, reorderable[0]);
                     for &i in &reorderable {
                         let sc = cand_score(self, i, &bound);
@@ -1780,8 +2037,10 @@ impl<'a> Compiler<'a> {
                     let i = remaining[0];
                     (i, cand_score(self, i, &bound))
                 };
-                if score == 0 && !unit.operator {
-                    self.full_scan(&sources[i], sel, &conjs, mode);
+                // Seule la table filtrée d'une vue se déclare par `scan (...)`.
+                let filtered = steps.is_empty() && i == 0 && series.is_none();
+                if score == 0 && !unit.operator && !(filtered && view_scan == ViewScan::Declared) {
+                    self.full_scan(&sources[i], &conjs, filtered && view_scan == ViewScan::Hint);
                     return None;
                 }
                 (i, score == 0)
@@ -1840,16 +2099,17 @@ impl<'a> Compiler<'a> {
                 // Colonnes de tri servies par cette table, si elle mène la requête.
                 let mut tail: Vec<(usize, bool, bool)> = Vec::new();
                 let leads_order = steps.is_empty()
+                    && series.is_none()
                     && !order.is_empty()
                     && order
                         .iter()
-                        .all(|o| matches!(o.0.e, CExpr::Col { slot, .. } if slot == src.slot));
+                        .all(|o| matches!(o.e, Some(CExpr::Col { slot, .. }) if slot == src.slot));
                 if leads_order {
                     for o in &order {
-                        if let CExpr::Col { col, .. } = o.0.e
+                        if let Some(CExpr::Col { col, .. }) = o.e
                             && !eq_set.contains(&col)
                         {
-                            tail.push((col, o.1, o.2));
+                            tail.push((col, o.desc, o.nulls_first));
                         }
                     }
                     order_tail_used = true;
@@ -1945,7 +2205,12 @@ impl<'a> Compiler<'a> {
                     let st = step_of_slot[&sources[si].slot];
                     steps[st].on.push(c.expr);
                 }
-                (_, None) => pre.push(c.expr),
+                // Une condition qui ne lit que la suite la filtre, valeur par
+                // valeur ; sans rien lire, elle est évaluée une fois.
+                (_, None) => match &mut series {
+                    Some(g) if !c.deps.is_empty() => g.filter.push(c.expr),
+                    _ => pre.push(c.expr),
+                },
                 (_, Some(st)) => {
                     let touches_left = c.deps.iter().any(|s| sources.iter().any(|x| x.slot == *s && x.left));
                     if touches_left {
@@ -1957,12 +2222,19 @@ impl<'a> Compiler<'a> {
             }
         }
 
-        let single_row = steps.iter().all(|s| match &s.access {
-            Access::Point { .. } => true,
-            Access::Scan => false,
-            Access::Range { at_most_one, .. } => *at_most_one,
-        });
-        let order_served = order.is_empty() || single_row || order_tail_used;
+        let single_row = series.is_none()
+            && steps.iter().all(|s| match &s.access {
+                Access::Point { .. } => true,
+                Access::Scan => false,
+                Access::Range { at_most_one, .. } => *at_most_one,
+            });
+        // Une suite rend ses valeurs en ordre croissant.
+        let order_served = order.is_empty()
+            || single_row
+            || match &series {
+                Some(g) => matches!(order.as_slice(), [k] if k.e == Some(CExpr::SeriesValue(g.slot)) && !k.desc),
+                None => order_tail_used,
+            };
 
         // Projection.
         let mut aggs: Vec<AggSpec> = Vec::new();
@@ -2100,18 +2372,42 @@ impl<'a> Compiler<'a> {
         let grouped = !aggs.is_empty() || !sel.group_by.is_empty();
         let mut group_by = Vec::new();
         for g in &sel.group_by {
-            match self.expr(unit, scopes, penv, g, None, &mut None) {
-                Some(t) if matches!(t.e, CExpr::Col { .. }) => group_by.push(t.e),
-                Some(_) => {
-                    self.err(
-                        "E0214",
-                        g.span,
-                        "`group by` accepts only columns",
-                        "group by a column: `group by t.col`",
-                    );
-                    ok = false;
-                }
-                None => ok = false,
+            let fix = "group by a column or an expression of the rows read, without aggregate or subquery: `group by t.col`, `group by date(t.created_at)`";
+            if has_aggregate(g) || matches!(g.kind, ExprKind::Array(_) | ExprKind::Scalar(_)) {
+                self.err(
+                    "E0214",
+                    g.span,
+                    "`group by` cannot contain an aggregate or a subquery",
+                    fix,
+                );
+                ok = false;
+                continue;
+            }
+            let Some(t) = self.expr(unit, scopes, penv, g, None, &mut None) else {
+                ok = false;
+                continue;
+            };
+            let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+            slots_of(&t.e, &mut slots);
+            expr_tables(&t.e, &mut tables);
+            if !tables.is_empty() {
+                self.err(
+                    "E0214",
+                    g.span,
+                    "`group by` cannot contain an aggregate or a subquery",
+                    fix,
+                );
+                ok = false;
+            } else if slots.is_empty() {
+                self.err(
+                    "E0214",
+                    g.span,
+                    "this `group by` key reads no column: it groups nothing",
+                    format!("{fix}; a position such as `group by 1` does not exist"),
+                );
+                ok = false;
+            } else {
+                group_by.push(t.e);
             }
         }
         let mut sort: Vec<SortKey> = Vec::new();
@@ -2137,25 +2433,31 @@ impl<'a> Compiler<'a> {
                             "E0214",
                             item.expr.span,
                             "selected column is neither grouped nor aggregated",
-                            "add the column to `group by`, or wrap it in `min(...)`, `max(...)` or `count(...)`",
+                            "add the column to `group by`, or wrap it in `min(...)`, `max(...)` or `count(...)`; with `group by <expression>`, select the same expression",
                         );
                         ok = false;
                     }
                 }
             }
             for o in &order {
-                match regroup(&o.0.e, &group_by) {
+                // L'alias d'un agrégat : la colonne projetée, déjà regroupée.
+                let key = match &o.e {
+                    Some(e) => regroup(e, &group_by),
+                    None => o.item.and_then(|i| project.get(i)).cloned(),
+                };
+                match key {
                     Some(e) => sort.push(SortKey {
                         expr: e,
-                        desc: o.1,
-                        nulls_first: o.2,
+                        desc: o.desc,
+                        nulls_first: o.nulls_first,
                     }),
+                    None if !ok => {}
                     None => {
                         self.err(
                             "E0214",
-                            o.3,
-                            "`order by` column is not in `group by`",
-                            "order a grouped view by its `group by` columns",
+                            o.span,
+                            "`order by` key is neither a `group by` expression nor a selected aggregate",
+                            "order a grouped view by an expression of its `group by`, or by the alias of a selected aggregate: `select ..., sum(x.amount) as total ... group by ... order by total desc`",
                         );
                         ok = false;
                     }
@@ -2164,10 +2466,24 @@ impl<'a> Compiler<'a> {
         } else if !order_served {
             for o in &order {
                 sort.push(SortKey {
-                    expr: o.0.e.clone(),
-                    desc: o.1,
-                    nulls_first: o.2,
+                    expr: o.e.clone()?,
+                    desc: o.desc,
+                    nulls_first: o.nulls_first,
                 });
+            }
+            // Un tri en mémoire sur une valeur calculée porte sur un
+            // résultat borné.
+            if mode == SelMode::InsertSelect
+                && sel.limit.is_none()
+                && let Some(o) = order.iter().find(|o| !matches!(o.e, Some(CExpr::Col { .. })))
+            {
+                self.err(
+                    "E0403",
+                    o.span,
+                    "this `order by` sorts in memory and needs a `limit`",
+                    "add `limit n` after `order by`, or order by columns of the first table only",
+                );
+                ok = false;
             }
         }
         if !ok {
@@ -2176,6 +2492,7 @@ impl<'a> Compiler<'a> {
         let limit = sel.limit.map(|l| l.0);
         let query = Query {
             pre,
+            series: series.map(Box::new),
             steps,
             grouped,
             group_by,
@@ -2203,6 +2520,10 @@ impl<'a> Compiler<'a> {
         outer: &[usize],
     ) -> Option<(Query, ColType, bool)> {
         let fix = "write `(select coalesce(sum(x.qty), 0) from t x where x.parent_id = p.id) as total`: one aggregate, an equality with the outer row, no `group by`, `order by` or `limit`";
+        if sub.series.is_some() {
+            self.series_in_subquery(sub);
+            return None;
+        }
         let is_agg = |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"));
         let one_agg = sub.items.len() == 1
             && (is_agg(&sub.items[0].expr)
@@ -2247,6 +2568,15 @@ impl<'a> Compiler<'a> {
         Some((p.query, ty?, nullable))
     }
 
+    fn series_in_subquery(&mut self, sub: &Select) {
+        self.err(
+            "E0407",
+            sub.from.table.span,
+            "`generate_series` is not allowed in a subquery",
+            "a series leads a view, an `insert ... select` or a `let n = select <aggregate> ...`; a subquery reads tables, and may compare them with the `g.value` of the outer series",
+        );
+    }
+
     /// `array(select ...)` : corrélé par égalité, trié, limité à 100.
     fn array(
         &mut self,
@@ -2256,6 +2586,10 @@ impl<'a> Compiler<'a> {
         sub: &Select,
         outer: &[usize],
     ) -> Option<Planned> {
+        if sub.series.is_some() {
+            self.series_in_subquery(sub);
+            return None;
+        }
         // Dit d'abord, avant toute autre règle : un agrégat n'a pas sa place ici.
         let aggregates = !sub.group_by.is_empty()
             || sub.items.iter().any(|i| {
@@ -2331,7 +2665,8 @@ impl<'a> Compiler<'a> {
     }
 
     /// Erreur E0401 : aucune égalité ne borne l'accès à une table.
-    fn full_scan(&mut self, src: &Source, sel: &Select, conjs: &[Conj], _mode: SelMode) {
+    /// `scan_hint` : la table filtrée d'une vue, qui peut la déclarer.
+    fn full_scan(&mut self, src: &Source, conjs: &[Conj], scan_hint: bool) {
         let t = &self.schema.tables[src.table];
         let tn = t.name.clone();
         let a = &src.alias;
@@ -2341,13 +2676,19 @@ impl<'a> Compiler<'a> {
             Some(col) => format!("`{a}.{col} = :{col}`"),
             None => format!("`{a}.id = :id`"),
         };
-        let _ = sel;
+        let scan = if scan_hint {
+            format!(
+                "; or end the view with `scan ({tn})` if it really must read the whole table (a catalogue, an administration list)"
+            )
+        } else {
+            String::new()
+        };
         self.err(
             "E0401",
             src.span,
             format!("full scan of table `{tn}`: no equality bounds the rows read"),
             format!(
-                "add an equality on a parameter, on `session.user_id` or on a joined column, for example {example}{}",
+                "add an equality on a parameter, on `session.user_id` or on a joined column, for example {example}{}{scan}",
                 if has_range {
                     "; an inequality, an `or` or an equality with a literal alone does not bound the scan"
                 } else {
@@ -2386,6 +2727,7 @@ impl<'a> Compiler<'a> {
                 table: ti,
                 slot,
                 nullable: false,
+                series: false,
             }],
             bare: true,
         }];
@@ -2402,6 +2744,7 @@ impl<'a> Compiler<'a> {
                 table: table.clone(),
                 alias: table.clone(),
             },
+            series: None,
             joins: Vec::new(),
             where_: cond.cloned(),
             group_by: Vec::new(),
@@ -2418,6 +2761,7 @@ impl<'a> Compiler<'a> {
             &[],
             &sources,
             &[slot],
+            None,
         )?;
         Some((ti, p.query))
     }
@@ -2537,6 +2881,15 @@ impl<'a> Compiler<'a> {
                 item.span,
                 format!("`let {}` mixes an aggregate with other operations", name.name),
                 "select the aggregate alone, `count(...)`, `sum(...)`, `min(...)`, `max(...)` or `coalesce(<aggregate>, <fallback>)`, then compute with the variable: `let n = select count(*) from t x where ...;` and `:n + 1`",
+            );
+            return None;
+        }
+        if sel.series.is_some() && !aggregate {
+            self.err(
+                "E0407",
+                sel.from.table.span,
+                format!("`let {}` over `generate_series` must read an aggregate", name.name),
+                "a series gives several rows: read one value from it with an aggregate, for example `let n = select count(*) from generate_series(0, 35) g where ...;`",
             );
             return None;
         }
@@ -3202,6 +3555,7 @@ impl<'a> Compiler<'a> {
                                 table: ti,
                                 slot,
                                 nullable: false,
+                                series: false,
                             }],
                             bare: true,
                         }];
@@ -3324,7 +3678,7 @@ impl<'a> Compiler<'a> {
 
 /// Vrai si l'expression appelle un agrégat, à n'importe quelle profondeur
 /// (sous-requêtes exclues : elles ont leurs propres règles).
-fn has_aggregate(e: &Expr) -> bool {
+pub(crate) fn has_aggregate(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, args, .. } => {
             matches!(name.as_str(), "count" | "sum" | "min" | "max") || args.iter().any(has_aggregate)
@@ -3389,7 +3743,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 /// L'expression dépend-elle d'un paramètre, de la session ou d'une colonne ?
 fn varies(e: &CExpr) -> bool {
     match e {
-        CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } => true,
+        CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } | CExpr::SeriesValue(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
@@ -3405,7 +3759,8 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         return Some(CExpr::GroupKey(i));
     }
     Some(match e {
-        CExpr::Col { .. } => return None,
+        CExpr::Col { .. } | CExpr::SeriesValue(_) => return None,
+        CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
         CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
         CExpr::Unary(op, a) => CExpr::Unary(*op, Box::new(regroup(a, group_by)?)),
@@ -3439,7 +3794,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
 /// Visite toutes les expressions d'une requête, sous-requêtes comprises.
 fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     let mut each = |e: &CExpr| visit_expr(e, f);
-    q.pre.iter().for_each(&mut each);
+    q.pre.iter().chain(q.series_exprs()).for_each(&mut each);
     for s in &q.steps {
         match &s.access {
             Access::Point { id } => each(id),
@@ -3467,7 +3822,7 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
         | CExpr::InList(a, _) => visit_expr(a, f),
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
             visit_expr(a, f);
             visit_expr(b, f);
         }
@@ -3704,6 +4059,7 @@ pub fn select_param_uses(s: &Select, out: &mut Vec<(String, Span, bool)>) {
         .items
         .iter()
         .map(|i| &i.expr)
+        .chain(s.series.iter().flatten())
         .chain(s.joins.iter().map(|j| &j.on))
         .chain(&s.where_)
         .chain(&s.group_by)

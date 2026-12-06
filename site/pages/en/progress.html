@@ -33,8 +33,8 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Write check redesigned after the reports of our tester agent.</li>
 <li><span class="tag tag-done">Done</span>Accounts: signup with a profile, forgotten password, redirect by role.</li>
 <li><span class="tag tag-done">Done</span>Uploaded files.</li>
-<li><span class="tag tag-now">Next</span>Text search; sorting and grouping by a computed value.</li>
-<li><span class="tag tag-todo">To do</span>Shape of API responses: nested objects.</li>
+<li><span class="tag tag-done">Done</span>Text search; sorting and grouping by a computed value; series of values; declared scans.</li>
+<li><span class="tag tag-now">Next</span>Shape of API responses: nested objects.</li>
 <li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
@@ -79,6 +79,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
+<dd><p><strong>Queries.</strong> Sorting and grouping on a computed value (<code>group by date(b.start)</code>), series of values (<code>generate_series(0, 35)</code>), text search (<code>contains</code>). A view that must read a whole table, such as a catalog, declares it: <code>scan (services)</code>. Lingot still rejects a scan that is not written down.</p></dd>
+<dd><p><strong>File uploads: availability.</strong> Our tester agent found no leak, but two ways to saturate the server. The body is no longer read before knowing who sends it, uploads in progress share 256 MiB of memory, and an upload that stalls is dropped.</p></dd>
 <dd><p><strong>Uploaded files.</strong> A <code>file</code> type for columns and action parameters. A file's type is recognized from its content, never from its name. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> serves it as an attachment, under the view's access rule, never as a page.</p></dd>
 <dd><p><strong>Write check, third pass.</strong> Two more holes found by our tester agent, and closed: a role branch in an <code>or</code> no longer covers a write, and an account can only be designated by the user's own identity.</p></dd>
 <dd><p><strong>Specification served to agents: budget raised.</strong> From 15,000 to 19,500 bytes. The language nearly doubled in surface in one day; keeping the old budget had removed passages whose absence cost agents extra attempts.</p></dd>

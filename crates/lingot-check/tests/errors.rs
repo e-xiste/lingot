@@ -375,6 +375,30 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0406",
+            "view v() as select n.id from notes n where n.owner = session.user_id order by n.id limit 10 scan (notes); policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0406",
+            "action a() as begin delete from notes where pinned = true scan (notes); end; policy a: public;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0407",
+            "view v() as select g.value from generate_series(1, 5000) g limit 10; policy v: public;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0407",
+            "view v() as select g.value from generate_series(1, 5) g order by g.value page 10; policy v: public;",
+            HOME,
+            TOML,
+        ),
         ("E0501", "", "<p onclick=\"x()\">a</p>", TOML),
         (
             "E0502",

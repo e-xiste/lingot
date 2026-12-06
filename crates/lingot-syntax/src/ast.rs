@@ -80,6 +80,9 @@ pub struct ViewDecl {
     pub returns_one: bool,
     pub select: Select,
     pub page: Option<(u64, Span)>,
+    /// `scan (t1, t2)` en fin de vue : tables que la vue déclare parcourir
+    /// sans égalité qui les borne. Vide sans la déclaration.
+    pub scan: Vec<Ident>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -255,7 +258,11 @@ pub struct ScheduleDecl {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Select {
     pub items: Vec<SelectItem>,
+    /// Première source. Pour une suite, `from.table` porte le nom
+    /// `generate_series` et `series` ses arguments.
     pub from: TableRef,
+    /// `from generate_series(a, b[, pas]) g` : les arguments de la suite.
+    pub series: Option<Vec<Expr>>,
     pub joins: Vec<Join>,
     pub where_: Option<Expr>,
     pub group_by: Vec<Expr>,

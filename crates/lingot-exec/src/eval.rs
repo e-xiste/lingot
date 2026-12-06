@@ -375,6 +375,15 @@ impl<'a, R: Reader> Exec<'a, R> {
                 Value::Text(t) => Value::Text(t.to_lowercase().into()),
                 _ => Value::Null,
             },
+            // La valeur courante d'une suite tient dans l'identifiant de son
+            // emplacement.
+            CExpr::SeriesValue(slot) => Value::Int(s.rows[*slot].id as i64),
+            // Sous-chaîne exacte, octet pour octet : aucun caractère n'est
+            // spécial, un motif vide est toujours présent.
+            CExpr::Contains(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
+                (Value::Text(t), Value::Text(p)) => Value::Bool(t.contains(&*p)),
+                _ => Value::Null,
+            },
             CExpr::Length(a) => match self.eval(a, s)? {
                 Value::Text(t) => Value::Int(t.chars().count() as i64),
                 _ => Value::Null,
@@ -758,11 +767,62 @@ impl<'a, R: Reader> Exec<'a, R> {
         Ok(go)
     }
 
+    /// Parcourt la requête depuis sa première source : la première table,
+    /// ou chaque valeur de la suite `generate_series` qui la mène.
+    fn drive(
+        &self,
+        q: &Query,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        cursor: Option<&[u8]>,
+    ) -> Result<bool, ExecError> {
+        let Some(g) = &q.series else {
+            return self.step(q, 0, s, leaf, cursor);
+        };
+        // Une suite n'a pas de curseur.
+        if cursor.is_some() {
+            return Err(ExecError::BadCursor);
+        }
+        let int = |v: Value| match v {
+            Value::Int(n) => Ok(n),
+            _ => Err(overflow()),
+        };
+        let first = int(self.eval(&g.first, s)?)?;
+        let last = int(self.eval(&g.last, s)?)?;
+        let step = match &g.step {
+            Some(e) => int(self.eval(e, s)?)?,
+            None => 1,
+        };
+        if step <= 0 {
+            return Err(overflow());
+        }
+        if first > last {
+            return Ok(true);
+        }
+        // Nombre de valeurs, sans débordement : bornes incluses.
+        let count = (i128::from(last) - i128::from(first)) / i128::from(step) + 1;
+        if count > i128::from(SERIES_MAX_VALUES) {
+            return Err(overflow());
+        }
+        let mut value = first;
+        for n in 0..count {
+            if n > 0 {
+                // Ne déborde pas : `value + step <= last`.
+                value += step;
+            }
+            s.rows[g.slot].id = value as u64;
+            if self.all(&g.filter, s)? && !self.step(q, 0, s, leaf, None)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Parcourt les lignes d'une requête sans les projeter (mises à jour et
     /// suppressions).
     pub fn for_each(&self, q: &Query, s: &mut Slots, f: &mut dyn FnMut(&Slots) -> bool) -> Result<(), ExecError> {
         if self.all(&q.pre, s)? {
-            self.step(q, 0, s, &mut |_, s| Ok(f(s)), None)?;
+            self.drive(q, s, &mut |_, s| Ok(f(s)), None)?;
         }
         Ok(())
     }
@@ -772,9 +832,8 @@ impl<'a, R: Reader> Exec<'a, R> {
             return Ok(false);
         }
         let mut found = false;
-        self.step(
+        self.drive(
             q,
-            0,
             s,
             &mut |_, _| {
                 found = true;
@@ -797,9 +856,8 @@ impl<'a, R: Reader> Exec<'a, R> {
             let sorted = !q.sort.is_empty();
             let mut last_key: Vec<u8> = Vec::new();
             let mut more = false;
-            self.step(
+            self.drive(
                 q,
-                0,
                 s,
                 &mut |ex, s| {
                     if let Some(p) = q.page
@@ -834,7 +892,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
         } else if cursor.is_some() {
             // Le curseur est contrôlé même si la requête est vide d'avance.
-            self.step(q, 0, s, &mut |_, _| Ok(false), cursor)?;
+            self.drive(q, s, &mut |_, _| Ok(false), cursor)?;
         }
         if let Some(l) = q.limit {
             out.truncate(l as usize);
@@ -860,9 +918,8 @@ impl<'a, R: Reader> Exec<'a, R> {
         let mut index: HashMap<Vec<u8>, usize> = HashMap::new();
         let mut kb = Vec::new();
         if pre {
-            self.step(
+            self.drive(
                 q,
-                0,
                 s,
                 &mut |ex, s| {
                     let mut keys = Vec::with_capacity(q.group_by.len());

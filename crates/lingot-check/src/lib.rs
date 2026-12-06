@@ -123,7 +123,8 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 18] = [
+const BUILTIN_FUNCS: [&str; 19] = [
+    "contains",
     "file_name",
     "file_size",
     "file_type",
@@ -350,6 +351,7 @@ pub fn check(src: &SourceSet) -> Checked {
         link: false,
         file_ok: false,
         file_view: false,
+        view_scan: compile::ViewScan::No,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -512,6 +514,14 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
     let mut declared: Vec<(usize, &ast::TableDecl)> = Vec::new();
     for t in &d.tables {
         reserved_prefix(c, &t.name, "table");
+        if t.name.name == "generate_series" {
+            c.err(
+                "E0209",
+                t.name.span,
+                "`generate_series` is the built-in series of integers, not a table name",
+                "choose another name for the table",
+            );
+        }
         if c.schema.table(&t.name.name).is_some() {
             c.err(
                 "E0207",
@@ -1252,15 +1262,46 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     let mut scopes = Vec::new();
     // Seule une vue `returns one` peut rendre un fichier, pour `download`.
     c.file_view = v.returns_one && v.page.is_none() && v.select.limit.is_none();
+    let scan_ok = declared_scan(c, v, &unit);
+    // Déclaration fautive : la requête se juge comme si elle était bonne,
+    // pour ne pas ajouter une erreur de parcours.
+    c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
     c.file_view = false;
+    c.view_scan = compile::ViewScan::No;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
     if !no_files {
         return None;
     }
     let name = &v.name.name;
+    scan_ok?;
     let mut ok = true;
+    // Pas de `scan` de précaution : la table nommée doit en avoir besoin.
+    if scan_ok == Some(compile::ViewScan::Declared) && !p.query.steps.iter().any(|s| s.unbounded) {
+        let id = &v.scan[0];
+        c.err(
+            "E0406",
+            id.span,
+            format!(
+                "`scan ({})` is useless: an equality already bounds table `{}`",
+                id.name, id.name
+            ),
+            "remove `scan (...)`: the view reads only the rows its equalities select",
+        );
+        ok = false;
+    }
+    if v.select.series.is_some()
+        && let Some((_, sp)) = v.page
+    {
+        c.err(
+            "E0407",
+            sp,
+            format!("view `{name}` pages over `generate_series`"),
+            "a series has no index to page on: end the view with `limit n` (a series gives at most 1000 values), or declare it `returns one` with an aggregate",
+        );
+        return None;
+    }
     let one_row = p.single_row || (p.query.grouped && p.query.group_by.is_empty());
     match (v.returns_one, v.page, v.select.limit) {
         (true, None, None) => {
@@ -1338,6 +1379,76 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     })
 }
 
+/// Contrôle le `scan (...)` d'une vue, avant sa requête. Rend ce que le
+/// planificateur doit en savoir, ou `None` si la déclaration est fautive.
+fn declared_scan(c: &mut Compiler, v: &ast::ViewDecl, unit: &Unit) -> Option<compile::ViewScan> {
+    use compile::ViewScan;
+    let sel = &v.select;
+    let aggregates = sel.items.iter().any(|i| compile::has_aggregate(&i.expr));
+    let Some(first) = v.scan.first() else {
+        // Ce que E0401 peut proposer : rien pour une suite, ni pour une vue
+        // qui désigne une seule ligne.
+        return Some(if sel.series.is_some() || (v.returns_one && !aggregates) {
+            ViewScan::No
+        } else {
+            ViewScan::Hint
+        });
+    };
+    let name = &v.name.name;
+    if unit.operator {
+        c.err(
+            "E0406",
+            first.span,
+            format!("view `{name}` is `operator`: it may already read whole tables, `scan (...)` declares nothing"),
+            "remove `scan (...)` from this view",
+        );
+        return None;
+    }
+    if v.returns_one && !aggregates {
+        c.err(
+            "E0406",
+            first.span,
+            format!("view `{name}` is `returns one` without aggregate: it names one row and cannot scan"),
+            "remove `scan (...)` and name the row by its `id` or a `unique` constraint; a `returns one` view scans only to aggregate: `select count(*) as total from ...`",
+        );
+        return None;
+    }
+    let filtered = (sel.series.is_none()).then_some(&sel.from.table.name);
+    let mut ok = true;
+    for (i, id) in v.scan.iter().enumerate() {
+        if v.scan[..i].iter().any(|x| x.name == id.name) {
+            c.err(
+                "E0406",
+                id.span,
+                format!("table `{}` is named twice in `scan (...)`", id.name),
+                "name the table once",
+            );
+            ok = false;
+        } else if filtered != Some(&id.name) {
+            let joined = sel.joins.iter().any(|j| j.table.table.name == id.name);
+            let fix = match filtered {
+                Some(t) => format!("only the first table of the view can be scanned: write `scan ({t})` if `{t}` has no bounding equality, or remove `scan (...)`; a joined table and a subquery are always reached by an equality"),
+                None => "remove `scan (...)`: this view starts from `generate_series`, and the tables it joins are reached by an equality".to_string(),
+            };
+            c.err(
+                "E0406",
+                id.span,
+                if joined {
+                    format!("`scan ({})` names a joined table", id.name)
+                } else {
+                    format!(
+                        "`scan ({})` names a table that is not the first table of view `{name}`",
+                        id.name
+                    )
+                },
+                fix,
+            );
+            ok = false;
+        }
+    }
+    ok.then_some(ViewScan::Declared)
+}
+
 /// Règles d'une vue paginée : le tri est servi par l'index de la table qui
 /// mène la requête, et se termine par une colonne unique.
 fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
@@ -1374,7 +1485,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
             "E0403",
             v.select.order_by[0].expr.span,
             format!("the sort of paged view `{name}` cannot be served by an index"),
-            format!("order only by columns of `{tn}`, the table bounded by the view's equalities; or use `limit n` (in-memory sort)"),
+            format!("order only by columns of `{tn}`, the first table of the view, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on a joined table is done in memory"),
         );
         return false;
     }
@@ -1388,7 +1499,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
         return false;
     }
     let last = v.select.order_by.last().map(|o| &o.expr);
-    let last_is_id = matches!(last.map(|e| &e.kind), Some(ExprKind::Column { name, .. }) if name == "id");
+    let last_is_id = matches!(last.map(|e| &e.kind), Some(ExprKind::Column { table: Some(_), name }) if name == "id");
     if !last_is_id {
         c.err(
             "E0403",
@@ -1547,7 +1658,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     a.name.name
                 ),
                 format!(
-                    "write `auth_set_password(session.user_id, :password);`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`) or checks with `exists (select 1 from <table> x where x.<column referencing auth_user> = :user_id and x.<owner> = session.user_id)`; if the account is found by a secret the action read (a reset token), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
+                    "write `auth_set_password(session.user_id, :password);`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`); an account is only designated by the user's own identity. If the account is another one (found by a reset token, or changed by an administrator), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
                     a.name.name,
                     writes::unscoped_with(&c.schema, &rule_text, &unscoped, TABLE_AUTH_USER)
                 ),

@@ -71,12 +71,15 @@ view note_detail(note_id id) returns one as
 
 - Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000).
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
-- `from` : une table avec alias, puis `join` / `left join` sur des égalités de colonnes.
+- `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur des égalités de colonnes.
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
-- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
-- `order by` : colonnes, `asc` / `desc`, `nulls first` / `nulls last`.
-- Fonctions : `now()`, `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `length(t)` (caractères), `coalesce(a, b)`.
+- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
+- `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
+- Fonctions : `now()`, `today()`, `lower(t)`, `upper(t)` (Unicode, accents gardés), `trim(t)`, `length(t)` (caractères), `coalesce(a, b)`.
+- Recherche : `contains(t, motif)`, vrai si `motif` est une sous-chaîne de `t`, octet pour octet (`%`, `_`, `*` littéraux ; motif vide : vrai ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Toujours un filtre après lecture, jamais une borne d'index.
+- Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses, sans colonne. `a > b` : aucune ligne ; plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
+- Parcours déclaré : une vue sans égalité sur sa première table (catalogue, liste d'administration) finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. Refusé si une égalité borne déjà la table, sur une table jointe, hors d'une vue. `lingot://recettes/listes`.
 - `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux (`case when :d <> 0 then :n / :d else 0 end`).
 - Calcul entre `int` : `+ - * / %` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `/` tronque : arrondi `(p * :pct + 50) / 100`. `date ± int` (jours), `date - date`. `null` donne `null` ; erreurs `overflow`, `division_by_zero`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
 - Durée : `interval '90 minutes'` (`second minute hour day` ; calculée : `:n * interval '1 minute'`), jamais colonne, paramètre ni résultat. `timestamp ± interval` ; `timestamp - timestamp` : durée, comparable (`now() - n.at >= interval '2 hours'`) ; `date ± interval` : instant depuis minuit local (`n.at >= :d + interval '0 seconds' and n.at < :d + 1 + interval '0 seconds'`).
@@ -85,9 +88,9 @@ view note_detail(note_id id) returns one as
 - Fichier (`lingot://recettes/fichiers`) : type `file`, colonne ou paramètre d'action (`<input type="file">`), lu par `file_name(f)`, `file_size(f)`, `file_type(f)` (`'pdf'`, `'png'`…), servi par `download "/f/{id}" (id id) from vue(id => :id);`.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Un seul agrégat (ou son `coalesce`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
-- Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, `case x when`, autres sous-requêtes ; `order by` et `group by` ne prennent que des colonnes.
+- Refusés : `distinct`, `union`, `with`, `having`, `like` (écris `contains`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance, vérifiée : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe demande `limit`.
+Performance, vérifiée : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe ou une expression demande `limit`, qui borne le résultat, pas la lecture.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -140,7 +143,7 @@ expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 20
 
 API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : `Content-Type: application/json` et un corps (`{}` sans paramètre). Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
 
-Opérateur (`lingot://recettes/operateur`) : avec `[operator]` dans `lingot.toml`, `policy x: operator;` réserve une vue ou une action à un en-tête secret (sinon 404) et y permet le parcours complet ; plus une horloge réglable et `schedule <action> every interval '60 seconds';`.
+Opérateur (`lingot://recettes/operateur`) : avec `[operator]` dans `lingot.toml`, `policy x: operator;` réserve une vue ou une action à un en-tête secret (sinon 404) et y permet le parcours complet sans `scan` ; plus une horloge réglable et `schedule <action> every interval '60 seconds';`.
 
 ## Gabarits
 
@@ -164,7 +167,7 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles, les tables touchées et les dérogations, `lingot_dev` sert l'application et la recharge à chaque changement.
+`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` les règles, les tables touchées, les parcours déclarés et les dérogations, `lingot_dev` sert l'application et la recharge à chaque changement.
 
 ## Production
 
@@ -180,7 +183,7 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
 - Écriture refusée par sa règle : 403, ligne existante ou non. Par l'API : code `forbidden`. Par un formulaire : page 403 nue, sans `request.error` ; ne propose le formulaire qu'à qui a le droit.
 - `x is [not] null` filtre après la lecture de l'index.
-- Tri d'une énumération : ordre de déclaration. Tri d'une vue groupée : seulement par des colonnes du `group by`.
+- Tri d'une énumération : ordre de déclaration. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
 - Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400. Un paramètre peut porter le nom de son type (`category category`).
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
