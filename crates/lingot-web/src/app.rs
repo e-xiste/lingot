@@ -44,6 +44,50 @@ const BODY_IDLE: Duration = Duration::from_secs(20);
 /// pas une connexion indéfiniment.
 const BODY_GRACE: Duration = Duration::from_secs(30);
 const BODY_MIN_RATE: u64 = 64 * 1024;
+/// Envois de fichiers simultanés admis pour un même client.
+const UPLOADS_PER_CLIENT: u8 = 2;
+
+/// Place d'un envoi en cours pour un client ; rendue à la fin de la requête.
+struct UploadSlot<'a> {
+    slots: &'a Mutex<HashMap<String, u8>>,
+    client: String,
+}
+
+impl<'a> UploadSlot<'a> {
+    fn take(slots: &'a Mutex<HashMap<String, u8>>, client: &str) -> Option<Self> {
+        let mut map = slots.lock().unwrap_or_else(|p| p.into_inner());
+        let n = map.entry(client.to_string()).or_insert(0);
+        if *n >= UPLOADS_PER_CLIENT {
+            return None;
+        }
+        *n += 1;
+        Some(UploadSlot {
+            slots,
+            client: client.to_string(),
+        })
+    }
+}
+
+impl Drop for UploadSlot<'_> {
+    fn drop(&mut self) {
+        let mut map = self.slots.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(n) = map.get_mut(&self.client) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.client);
+            }
+        }
+    }
+}
+
+/// Code d'erreur d'un corps refusé.
+fn body_code(s: StatusCode) -> &'static str {
+    if s == StatusCode::REQUEST_TIMEOUT {
+        "timeout"
+    } else {
+        "body_too_large"
+    }
+}
 /// Le programme servi et ce qui en dérive. Remplacé d'un bloc en mode `dev`.
 pub struct Live {
     pub program: Arc<Program>,
@@ -166,6 +210,8 @@ pub struct App {
     limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
     /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
     uploads: tokio::sync::Semaphore,
+    /// Envois en cours par client (cookie de session ou anonyme).
+    upload_slots: Mutex<HashMap<String, u8>>,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -541,6 +587,7 @@ impl App {
             secret,
             limiter: Mutex::new(HashMap::new()),
             uploads: tokio::sync::Semaphore::new(UPLOAD_BUDGET_KIB),
+            upload_slots: Mutex::new(HashMap::new()),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -985,7 +1032,9 @@ impl App {
         }
         // Délais : un corps qui s'arrête, ou qui arrive au compte-gouttes, ne
         // retient ni la connexion ni la mémoire déjà reçue.
-        let total = BODY_GRACE + Duration::from_secs(limit as u64 / BODY_MIN_RATE);
+        // La durée admise suit la taille annoncée, pas la plus grande possible.
+        let expected = announced.unwrap_or(limit as u64);
+        let total = BODY_GRACE + Duration::from_secs(expected / BODY_MIN_RATE);
         let deadline = tokio::time::Instant::now() + total;
         let mut body = Limited::new(req.into_body(), limit);
         let mut out = Vec::with_capacity(announced.unwrap_or(0) as usize);
@@ -1244,10 +1293,19 @@ impl App {
         let max_file = program.config.max_file_bytes;
         // Budget de mémoire des envois en cours : tenu jusqu'à la réponse.
         let _upload = if nfiles > 0 {
-            let kib = ((nfiles * max_file + MULTIPART_SLACK_BYTES) / 1024 + 1).min(UPLOAD_BUDGET_KIB) as u32;
-            match self.uploads.try_acquire_many(kib) {
-                Ok(permit) => Some(permit),
-                Err(_) => {
+            // Chaque envoi réserve la taille qu'il annonce ; sans annonce
+            // (`chunked`), la plus grande possible.
+            let limit = nfiles * max_file + MULTIPART_SLACK_BYTES;
+            let announced = header_str(&headers, header::CONTENT_LENGTH)
+                .parse::<usize>()
+                .map_or(limit, |n| n.min(limit));
+            let kib = (announced / 1024 + 1).min(UPLOAD_BUDGET_KIB) as u32;
+            // Deux envois à la fois par client : un seul compte ne tient pas
+            // le budget de tous.
+            let slot = UploadSlot::take(&self.upload_slots, binding);
+            match slot.and_then(|s| self.uploads.try_acquire_many(kib).ok().map(|p| (p, s))) {
+                Some(held) => Some(held),
+                None => {
                     let mut resp = error_why(
                         StatusCode::SERVICE_UNAVAILABLE,
                         "busy",
@@ -1269,15 +1327,23 @@ impl App {
                 Err(s) => {
                     return error_why(
                         s,
-                        "body_too_large",
-                        &format!("this form accepts {nfiles} file(s) of {max_file} bytes at most"),
+                        body_code(s),
+                        &format!(
+                            "this form accepts {nfiles} file(s) of {max_file} bytes at most, sent without stalling"
+                        ),
                     );
                 }
             }
         } else {
             match Self::body(req).await {
                 Ok(b) => b,
-                Err(s) => return error_why(s, "body_too_large", "a request body is limited to 64 KiB"),
+                Err(s) => {
+                    return error_why(
+                        s,
+                        body_code(s),
+                        "a request body is limited to 64 KiB, sent without stalling",
+                    );
+                }
             }
         };
         // Champs texte, et parties fichier d'un corps `multipart`.
@@ -1562,7 +1628,7 @@ impl App {
             }
             let body = match Self::body(req).await {
                 Ok(b) => b,
-                Err(s) => return json_error(s, "body_too_large"),
+                Err(s) => return json_error(s, body_code(s)),
             };
             let Some(Json::Obj(items)) = json::parse(&body) else {
                 return bad("invalid_json");
@@ -1648,6 +1714,7 @@ impl App {
                         .map(|(n, t)| Field {
                             name: n.clone(),
                             ty: Ty::Scalar(*t),
+                            object: None,
                         })
                         .collect();
                     let mut out = String::new();
