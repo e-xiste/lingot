@@ -463,6 +463,30 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         ("E0605", "download \"/notes/{id}/file\" (id id) from my_notes();", HOME, TOML),
+        (
+            "E0220",
+            "view v() as select n.id, n.title as note.title.text from notes n where n.owner = session.user_id limit 1; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0606",
+            "expose action add_note as post \"/api/notes\" returns my_notes();",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0130",
+            "",
+            HOME,
+            "name = \"notes\"\n[api.errors]\ntitle_length = \"bad_title\"\n",
+        ),
+        (
+            "E0221",
+            "view v(n int) as check :n > 0 else 'Bad N' select n.id from notes n where n.owner = session.user_id limit 1; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

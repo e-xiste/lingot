@@ -272,3 +272,9 @@ Reste pour livrer le sujet Réservations : suite de valeurs (créneaux d'un jour
 Tri et regroupement calculés, `generate_series`, `scan (...)`, `contains` ; envois de fichiers bornés en mémoire et en durée après le rapport n° 8 du testeur. 261 tests, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, trois applications inchangées.
 
 Reste pour le sujet Réservations : objets imbriqués, paramètre `limit` et formes JSON de l'API ; envoi d'e-mails. Ensuite : écrire l'application de référence du sujet et lancer `acceptance-reservations/` pour la première fois.
+
+## Budget de lecture, forme des réponses de l'API (6 décembre 2026)
+
+Budget de lecture par exécution (`too_costly`), envois bornés par client, objets imbriqués, `page n max m`, `check` de vue, `expose ... returns`, `[api.errors]`. 300 tests, `fmt` et `clippy` propres, suite d'acceptation gelée repassée, campagne de charge courte sans régression.
+
+Reste avant d'écrire l'application Réservations : liste de valeurs nues en JSON, heure locale d'un jour (`date + interval`), envoi d'e-mails (boîte d'envoi : une table suffit pour le sujet).

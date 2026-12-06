@@ -26,3 +26,5 @@ La page déclare `cursor text = null` et le passe au `load`. Le lien « page sui
 ```
 
 Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Un curseur illisible rend 400 `invalid_cursor`. Un curseur est une position dans le tri : réutilise-le avec les mêmes filtres, sinon la page rendue n'a pas de sens (pas d'erreur).
+
+Taille au choix de l'appelant : `page 20 max 100` (20 ≤ max ≤ 1000) ajoute le paramètre implicite `limit`. `?limit=50` : de 1 à 100, sinon 400 `invalid_param` ; absent ou vide : 20. Le curseur reste valable d'une taille à l'autre. Par une page : `(..., limit int = null)` et `load notes = notebook_notes(..., limit => :limit)` ; le lien reprend `&amp;limit={{params.limit}}`. Sans `max`, la vue refuse `limit`.

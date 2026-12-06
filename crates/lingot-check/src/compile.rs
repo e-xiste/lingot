@@ -495,7 +495,7 @@ impl<'a> Compiler<'a> {
         );
     }
 
-    fn want_bool(&mut self, t: &Typed, span: Span, what: &str) -> bool {
+    pub(crate) fn want_bool(&mut self, t: &Typed, span: Span, what: &str) -> bool {
         if t.ty == Some(ColType::Bool) {
             true
         } else {
@@ -1735,8 +1735,9 @@ impl<'a> Compiler<'a> {
     }
 
     /// `from generate_series(first, last[, step]) g` : des `int` constants
-    /// pour la requête, jamais nuls. Admis en tête d'une vue, d'un
-    /// `insert ... select` et d'un `let ... = select <agrégat>`.
+    /// pour la requête, jamais nuls. Admis en tête d'une vue, de la
+    /// sous-requête d'un `array(...)`, d'un `insert ... select` et d'un
+    /// `let ... = select <agrégat>`.
     fn series(
         &mut self,
         unit: &mut Unit,
@@ -1753,7 +1754,7 @@ impl<'a> Compiler<'a> {
                 "E0407",
                 span,
                 "`generate_series` is not allowed in a subquery, a policy or a `check`",
-                "a series leads a view, an `insert ... select` or a `let n = select <aggregate> ...`; inside it, `exists (...)` and `array(...)` read tables and may use `g.value`",
+                "a series leads a view, an `array(select ... from generate_series(a, b) g ... order by g.value limit n)`, an `insert ... select` or a `let n = select <aggregate> ...`; inside it, `exists (...)` reads tables and may use `g.value`",
             );
             return None;
         }
@@ -1929,7 +1930,12 @@ impl<'a> Compiler<'a> {
                 ExprKind::Column { table: None, name } => sel
                     .items
                     .iter()
-                    .position(|i| i.alias.as_ref().is_some_and(|a| a.name == *name)),
+                    .position(|i| i.object.is_none() && i.alias.as_ref().is_some_and(|a| a.name == *name)),
+                // Alias pointé `objet.clé` : jamais confondu avec une colonne,
+                // un objet ne porte pas le nom d'un alias de table.
+                ExprKind::Column { table: Some(t), name } => sel.items.iter().position(|i| {
+                    i.object.as_ref().is_some_and(|o| o.name == *t) && i.alias.as_ref().is_some_and(|a| a.name == *name)
+                }),
                 _ => None,
             };
             let src = item.map_or(&o.expr, |i| &sel.items[i].expr);
@@ -2243,6 +2249,7 @@ impl<'a> Compiler<'a> {
         let mut cols: Vec<(Option<ColType>, bool)> = Vec::new();
         let mut ok = true;
         if mode == SelMode::Exists {
+            ok &= self.flat_aliases(sel, "`exists (...)`");
             // `exists (select count(*) ...)` serait toujours vrai : refusé
             // plutôt qu'ignoré.
             for item in &sel.items {
@@ -2258,6 +2265,9 @@ impl<'a> Compiler<'a> {
                     ok = false;
                 }
             }
+        }
+        if mode == SelMode::InsertSelect {
+            ok &= self.flat_aliases(sel, "`insert ... select`");
         }
         if mode != SelMode::Exists {
             for (i, item) in sel.items.iter().enumerate() {
@@ -2353,18 +2363,83 @@ impl<'a> Compiler<'a> {
                         continue;
                     }
                 };
-                if fields.iter().any(|f| f.name == name) {
+                let Some(obj) = &item.object else {
+                    if fields.iter().any(|f| f.object.is_none() && f.name == name) {
+                        self.err(
+                            "E0207",
+                            item.alias.as_ref().map(|a| a.span).unwrap_or(item.expr.span),
+                            format!("two selected columns are named `{name}`"),
+                            format!("rename one with `as`: `... as other_{name}`"),
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    fields.push(Field { name, ty, object: None });
+                    project.push(ce);
+                    continue;
+                };
+                // Alias pointé `as objet.clé`.
+                if scopes.iter().any(|s| s.aliases.iter().any(|a| a.name == obj.name)) {
                     self.err(
-                        "E0207",
-                        item.alias.as_ref().map(|a| a.span).unwrap_or(item.expr.span),
-                        format!("two selected columns are named `{name}`"),
-                        format!("rename one with `as`: `... as other_{name}`"),
+                        "E0220",
+                        obj.span,
+                        format!("nested object `{0}` has the name of the table alias `{0}`", obj.name),
+                        format!("rename the object or the table alias, so that `{0}.{name}` names one thing: `as {0}_info.{name}`", obj.name),
                     );
                     ok = false;
                     continue;
                 }
-                fields.push(Field { name, ty });
+                if fields
+                    .iter()
+                    .any(|f| f.object.as_ref().is_some_and(|o| o.name == obj.name) && f.name == name)
+                {
+                    self.err(
+                        "E0207",
+                        obj.span,
+                        format!("nested object `{}` has two keys named `{name}`", obj.name),
+                        format!("rename one key: `... as {}.other_{name}`", obj.name),
+                    );
+                    ok = false;
+                    continue;
+                }
+                fields.push(Field {
+                    name,
+                    ty,
+                    object: Some(Nested {
+                        name: obj.name.clone(),
+                        keys: Vec::new(),
+                    }),
+                });
                 project.push(ce);
+            }
+            // Un nom désigne une colonne ou un objet, jamais les deux. Puis la
+            // forme de sortie : la première clé de chaque objet porte les
+            // rangs de toutes, les lignes restent plates.
+            let mut i = 0;
+            while ok && i < fields.len() {
+                let item = sel.items.get(i);
+                let Some(obj) = fields[i].object.as_ref().map(|o| o.name.clone()) else {
+                    i += 1;
+                    continue;
+                };
+                if fields.iter().any(|f| f.object.is_none() && f.name == obj) {
+                    self.err(
+                        "E0207",
+                        item.and_then(|it| it.object.as_ref()).map_or(sel.span, |o| o.span),
+                        format!("`{obj}` names both a selected column and a nested object"),
+                        format!("rename one of them: `... as {obj}_id` for the column, or `... as {obj}_info.<key>` for the object"),
+                    );
+                    ok = false;
+                    break;
+                }
+                let of = |f: &Field| f.object.as_ref().is_some_and(|o| o.name == obj);
+                if !fields[..i].iter().any(of) {
+                    let keys = (i..fields.len()).filter(|&k| of(&fields[k])).collect();
+                    if let Some(o) = &mut fields[i].object {
+                        o.keys = keys;
+                    }
+                }
+                i += 1;
             }
         }
 
@@ -2501,6 +2576,7 @@ impl<'a> Compiler<'a> {
             sort,
             limit,
             page: None,
+            page_max: None,
         };
         Some(Planned {
             query,
@@ -2522,6 +2598,9 @@ impl<'a> Compiler<'a> {
         let fix = "write `(select coalesce(sum(x.qty), 0) from t x where x.parent_id = p.id) as total`: one aggregate, an equality with the outer row, no `group by`, `order by` or `limit`";
         if sub.series.is_some() {
             self.series_in_subquery(sub);
+            return None;
+        }
+        if !self.flat_aliases(sub, "`(select <aggregate> ...)`") {
             return None;
         }
         let is_agg = |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"));
@@ -2572,9 +2651,28 @@ impl<'a> Compiler<'a> {
         self.err(
             "E0407",
             sub.from.table.span,
-            "`generate_series` is not allowed in a subquery",
-            "a series leads a view, an `insert ... select` or a `let n = select <aggregate> ...`; a subquery reads tables, and may compare them with the `g.value` of the outer series",
+            "`generate_series` is not allowed in a subquery other than `array(...)`",
+            "a series leads a view, an `array(select ... from generate_series(a, b) g ... order by g.value limit n)`, an `insert ... select` or a `let n = select <aggregate> ...`; apart from `array(...)`, a subquery reads tables, and may compare them with the `g.value` of the outer series",
         );
+    }
+
+    /// Refuse un alias pointé `as objet.clé` hors de la projection d'une vue
+    /// ou d'un `array(select ...)`. Rend `false` s'il y en avait un.
+    fn flat_aliases(&mut self, sel: &Select, place: &str) -> bool {
+        let Some((obj, key)) = sel
+            .items
+            .iter()
+            .find_map(|i| Some((i.object.as_ref()?, i.alias.as_ref()?)))
+        else {
+            return true;
+        };
+        self.err(
+            "E0220",
+            obj.span,
+            format!("dotted alias `{}.{}` is not allowed in {place}", obj.name, key.name),
+            format!("a nested object is built by the select list of a view or of an `array(select ...)` only; here name the value with one word: `as {}_{}`", obj.name, key.name),
+        );
+        false
     }
 
     /// `array(select ...)` : corrélé par égalité, trié, limité à 100.
@@ -2586,10 +2684,6 @@ impl<'a> Compiler<'a> {
         sub: &Select,
         outer: &[usize],
     ) -> Option<Planned> {
-        if sub.series.is_some() {
-            self.series_in_subquery(sub);
-            return None;
-        }
         // Dit d'abord, avant toute autre règle : un agrégat n'a pas sa place ici.
         let aggregates = !sub.group_by.is_empty()
             || sub.items.iter().any(|i| {
@@ -2643,7 +2737,9 @@ impl<'a> Compiler<'a> {
             }
             d.iter().any(|x| outer.contains(x))
         });
-        if !correlated {
+        // Une suite borne d'elle-même la sous-requête (1 000 valeurs au
+        // plus) : pas d'égalité exigée avec la ligne externe.
+        if !correlated && sub.series.is_none() {
             self.err(
                 "E0404",
                 sub.span,
@@ -3262,11 +3358,7 @@ impl<'a> Compiler<'a> {
                         Some(_) => {}
                         None => unit.statuses.push((code.clone(), wanted)),
                     }
-                    if code.is_empty()
-                        || !code
-                            .bytes()
-                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-                    {
+                    if !check_code_ok(code) {
                         self.err(
                             "E0216",
                             *span,
@@ -3678,6 +3770,15 @@ impl<'a> Compiler<'a> {
 
 /// Vrai si l'expression appelle un agrégat, à n'importe quelle profondeur
 /// (sous-requêtes exclues : elles ont leurs propres règles).
+/// Forme d'un code de `check`, d'une action ou d'une vue : minuscules,
+/// chiffres et `_`, non vide.
+pub(crate) fn check_code_ok(code: &str) -> bool {
+    !code.is_empty()
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
 pub(crate) fn has_aggregate(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call { name, args, .. } => {

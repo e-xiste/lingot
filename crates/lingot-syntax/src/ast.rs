@@ -78,11 +78,27 @@ pub struct ViewDecl {
     pub name: Ident,
     pub params: Vec<Param>,
     pub returns_one: bool,
+    /// `check <cond> else '<code>' [status n]` avant le `select` : conditions
+    /// d'entrée, jugées après la règle d'accès et avant la requête.
+    pub checks: Vec<ViewCheck>,
     pub select: Select,
     pub page: Option<(u64, Span)>,
+    /// `page n max m` : la plus grande taille de page que l'appelant peut
+    /// demander par le paramètre implicite `limit`.
+    pub page_max: Option<(u64, Span)>,
     /// `scan (t1, t2)` en fin de vue : tables que la vue déclare parcourir
     /// sans égalité qui les borne. Vide sans la déclaration.
     pub scan: Vec<Ident>,
+}
+
+/// Condition d'entrée d'une vue : même forme que le `check` d'une action,
+/// sans `;`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewCheck {
+    pub cond: Expr,
+    pub code: String,
+    pub status: Option<(u16, Span)>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -208,6 +224,18 @@ pub struct ExposeDecl {
     pub path: String,
     pub path_span: Span,
     pub status: Option<u16>,
+    /// `returns <vue>(<param> => <nom>, ...)` : la réponse d'une action est
+    /// celle de cette vue, lue après la validation.
+    pub returns: Option<ExposeReturns>,
+}
+
+/// La vue qui forme la réponse d'une action exposée. Chaque argument nomme
+/// une valeur du `return` de l'action ou l'un de ses paramètres, sans `:`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExposeReturns {
+    pub view: Ident,
+    /// (paramètre de la vue, nom dans l'action)
+    pub args: Vec<(Ident, Ident)>,
 }
 
 /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);` : sert en
@@ -274,7 +302,11 @@ pub struct Select {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectItem {
     pub expr: Expr,
+    /// `as nom`, ou la clé d'un alias pointé `as objet.clé`.
     pub alias: Option<Ident>,
+    /// Alias pointé `as objet.clé` : le nom de l'objet imbriqué. `alias`
+    /// porte alors la clé.
+    pub object: Option<Ident>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

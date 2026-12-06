@@ -23,7 +23,7 @@ pub enum ExecError {
     NotFound,
     /// Curseur invalide (400).
     BadCursor,
-    /// Action arrêtée avec ce code (400).
+    /// Action ou vue arrêtée avec ce code (400, ou le statut de son `check`).
     Failed(String),
     Store(StoreError),
 }
@@ -109,6 +109,18 @@ pub struct Exec<'a, R: Reader> {
     tz: Option<Arc<Tz>>,
     /// Lignes lues dans les tables.
     pub rows_read: Cell<u64>,
+    /// Lignes que l'exécution peut lire : au-delà, elle échoue avec le code
+    /// `too_costly`. L'opérateur n'a pas de budget.
+    budget: u64,
+}
+
+/// Budget de lecture d'une exécution quand la configuration n'en dit rien.
+pub const ROW_BUDGET_DEFAULT: u64 = 200_000;
+static ROW_BUDGET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(ROW_BUDGET_DEFAULT);
+
+/// Fixe le budget de lecture des exécutions à venir (`[server] max_rows_read`).
+pub fn set_row_budget(rows: u64) {
+    ROW_BUDGET.store(rows, std::sync::atomic::Ordering::Relaxed);
 }
 
 fn truthy(v: &Value) -> bool {
@@ -342,17 +354,36 @@ impl<'a, R: Reader> Exec<'a, R> {
             today: tz::day_of(tz.as_deref(), now),
             tz,
             rows_read: Cell::new(0),
+            budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
         }
+    }
+
+    /// Fixe le budget de lecture de cette exécution.
+    pub fn with_budget(mut self, rows: u64) -> Self {
+        self.budget = rows;
+        self
     }
 
     /// Marque l'exécution comme venant de l'opérateur.
     pub fn as_operator(mut self, operator: bool) -> Self {
         self.operator = operator;
+        if operator {
+            self.budget = u64::MAX;
+        }
         self
     }
 
-    fn read_one(&self) {
-        self.rows_read.set(self.rows_read.get() + 1);
+    /// Compte une ligne lue. Le budget borne le coût d'une exécution quelle
+    /// que soit la requête : une jointure peu sélective, un parcours déclaré
+    /// filtré, un agrégat sur une grande plage s'arrêtent ici au lieu de
+    /// tenir un cœur.
+    fn read_one(&self) -> Result<(), ExecError> {
+        let n = self.rows_read.get() + 1;
+        self.rows_read.set(n);
+        if n > self.budget {
+            return Err(ExecError::Failed("too_costly".into()));
+        }
+        Ok(())
     }
 
     /// Évalue une expression. Logique à trois valeurs : `Null` est l'inconnu.
@@ -648,7 +679,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         row.present = true;
                         row.table = st.table;
                         row.id = id;
-                        self.read_one();
+                        self.read_one()?;
                         go = self.bound_row(q, i, s, leaf, &mut matched)?;
                     }
                 }
@@ -673,7 +704,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                     row.present = true;
                     row.table = st.table;
                     row.id = u64::from_be_bytes(idb);
-                    self.read_one();
+                    if let Err(e) = self.read_one() {
+                        failure = Some(e);
+                        return Ok(false);
+                    }
                     if track {
                         s.lead_key.clear();
                         s.lead_key.extend_from_slice(k);
@@ -734,7 +768,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                         row.present = true;
                         row.table = st.table;
                         row.id = u64::from_be_bytes(idb);
-                        self.read_one();
+                        if let Err(e) = self.read_one() {
+                            failure = Some(e);
+                            return Ok(false);
+                        }
                         if track {
                             s.lead_key.clear();
                             s.lead_key.extend_from_slice(k);
@@ -846,6 +883,19 @@ impl<'a, R: Reader> Exec<'a, R> {
 
     /// Exécute une requête et rend ses lignes projetées.
     pub fn query(&self, q: &Query, s: &mut Slots, cursor: Option<&[u8]>) -> Result<Rows, ExecError> {
+        self.query_sized(q, s, cursor, q.page)
+    }
+
+    /// Comme `query`, avec la taille de page `page` à la place de `q.page` :
+    /// celle que l'appelant d'une vue `page n max m` a demandée. `page` est
+    /// `Some` si et seulement si `q.page` l'est.
+    pub fn query_sized(
+        &self,
+        q: &Query,
+        s: &mut Slots,
+        cursor: Option<&[u8]>,
+        page: Option<u64>,
+    ) -> Result<Rows, ExecError> {
         let pre = self.all(&q.pre, s)?;
         if q.grouped {
             return self.grouped(q, s, pre);
@@ -860,7 +910,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                 q,
                 s,
                 &mut |ex, s| {
-                    if let Some(p) = q.page
+                    if let Some(p) = page
                         && out.len() as u64 >= p
                     {
                         more = true;
@@ -875,6 +925,15 @@ impl<'a, R: Reader> Exec<'a, R> {
                         keys.push(ex.eval(&k.expr, s)?);
                     }
                     out.push((keys, row));
+                    // Tri en mémoire borné par `limit` : on ne garde que les
+                    // meilleures lignes vues, pas toute la lecture.
+                    if sorted
+                        && let Some(l) = q.limit
+                        && out.len() >= (l as usize).saturating_mul(2).max(1024)
+                    {
+                        sort_rows(&mut out, &q.sort);
+                        out.truncate(l as usize);
+                    }
                     if q.page.is_some() {
                         last_key.clear();
                         last_key.extend_from_slice(&s.lead_key);
@@ -1048,8 +1107,10 @@ pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots)
     }
 }
 
-/// Exécute une vue : règle d'accès, puis requête. `params` a un élément par
-/// paramètre de la vue. Une vue `returns one` vide rend `NotFound`.
+/// Exécute une vue : règle d'accès, conditions d'entrée (`check`), puis
+/// requête. `params` a un élément par paramètre de la vue. Une vue `returns
+/// one` vide rend `NotFound` ; un `check` qui ne vaut pas `true` rend
+/// `Failed(code)`, dont `View::status_of` donne le statut.
 pub fn run_view<R: Reader>(
     schema: &Schema,
     r: &R,
@@ -1059,7 +1120,38 @@ pub fn run_view<R: Reader>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
-    view_as(schema, r, view, params, user, false, cursor, now)
+    view_as(schema, r, view, params, user, false, cursor, None, now)
+}
+
+/// Appelant d'une vue : un utilisateur (ou personne), ou l'opérateur, dont
+/// le secret a été vérifié.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    User(Option<u64>),
+    Operator,
+}
+
+/// Comme `run_view` ou `run_view_operator`, avec la taille de page demandée
+/// par l'appelant (`limit`) : `None` vaut la taille déclarée. Une valeur hors
+/// de `1..=max`, ou donnée à une vue sans `page n max m`, rend
+/// `Failed("invalid_param")` : le serveur la refuse avant, avec le nom du
+/// paramètre.
+#[allow(clippy::too_many_arguments)]
+pub fn run_view_sized<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    caller: Caller,
+    cursor: Option<&str>,
+    limit: Option<u64>,
+    now: i64,
+) -> Result<ViewResult, ExecError> {
+    let (user, operator) = match caller {
+        Caller::User(u) => (u, false),
+        Caller::Operator => (None, true),
+    };
+    view_as(schema, r, view, params, user, operator, cursor, limit, now)
 }
 
 /// Exécute une vue pour l'opérateur : l'appelant a vérifié le secret. Sans
@@ -1073,7 +1165,7 @@ pub fn run_view_operator<R: Reader>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
-    view_as(schema, r, view, params, None, true, cursor, now)
+    view_as(schema, r, view, params, None, true, cursor, None, now)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1085,11 +1177,23 @@ fn view_as<R: Reader>(
     user: Option<u64>,
     operator: bool,
     cursor: Option<&str>,
+    limit: Option<u64>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
     let ex = Exec::new(schema, r, params, user, now).as_operator(operator);
     let mut s = Slots::new(view.nslots);
+    // La règle d'abord : un refus ne révèle rien des conditions d'entrée.
     check_policy(&ex, &view.policy, &mut s)?;
+    for k in &view.checks {
+        if !matches!(ex.eval(&k.cond, &mut s)?, Value::Bool(true)) {
+            return Err(ExecError::Failed(k.code.clone()));
+        }
+    }
+    let page = match limit {
+        None => view.query.page,
+        Some(l) if view.page_max().is_some_and(|m| (1..=m).contains(&l)) => Some(l),
+        Some(_) => return Err(ExecError::Failed("invalid_param".into())),
+    };
     let cursor = match cursor {
         Some(c) if view.paged() => Some(
             crate::auth::b64_decode(c)
@@ -1099,7 +1203,7 @@ fn view_as<R: Reader>(
         Some(_) => return Err(ExecError::BadCursor),
         None => None,
     };
-    let rows = ex.query(&view.query, &mut s, cursor.as_deref())?;
+    let rows = ex.query_sized(&view.query, &mut s, cursor.as_deref(), page)?;
     if view.returns_one && rows.rows.is_empty() {
         return Err(ExecError::NotFound);
     }

@@ -74,8 +74,18 @@ const RECIPES: &[(&str, &str, &str)] = &[
     ),
     (
         "creneaux",
-        "Créneaux libres d'une journée : generate_series et not exists borné",
+        "Créneaux libres d'une journée : generate_series (vue ou array) et not exists borné",
         include_str!("../resources/recettes/creneaux.md"),
+    ),
+    (
+        "api-contrat",
+        "Contrat JSON : objets imbriqués (as objet.clé), réponse d'une action par une vue (returns), codes d'erreur renommés ([api.errors])",
+        include_str!("../resources/recettes/api-contrat.md"),
+    ),
+    (
+        "verifications",
+        "Refuser un paramètre dans une vue : check ... else 'code' [status n] avant le select",
+        include_str!("../resources/recettes/verifications.md"),
     ),
 ];
 

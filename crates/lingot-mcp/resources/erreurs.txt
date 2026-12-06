@@ -58,7 +58,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section manquante ou valeur mal typée. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `[data] path`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune : un nom de variable d'environnement en majuscules, un en-tête qui commence par `X-`).
+Clé inconnue, section manquante ou valeur mal typée. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `[data] path`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune : un nom de variable d'environnement en majuscules, un en-tête qui commence par `X-`). Section `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne (liste : `lingot://recettes/api-contrat`), une fois par code.
 --- bad toml
 name = "notes"
 colour = "red"
@@ -154,7 +154,7 @@ page "/all" () load notes = all_notes() render "home.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0212 Argument de `load` invalide
-Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`.
+Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`. `cursor => :cursor` (paramètre `text`) pour une vue `page n` ; `limit => :limit` (paramètre `int`) seulement pour une vue `page n max m`.
 --- bad lingot
 page "/all" () load notes = my_notes(owner => 1) render "home.html";
 --- good lingot
@@ -213,6 +213,22 @@ policy scan: authenticated;
 table scans (id id primary key, doc file);
 view scan(id id) returns one as select s.id, file_name(s.doc) as name from scans s where s.id = :id;
 policy scan: authenticated;
+# E0220 Alias pointé invalide
+`<expr> as objet.clé` range la colonne dans un objet imbriqué du JSON (`s.id as service.id` rend `"service": {"id": 3}`). Un seul niveau. Seulement dans la projection d'une vue ou d'un `array(select ...)` : ni `insert ... select`, ni `let`, ni `return`, ni `exists`, ni `(select <agrégat> ...)`. L'objet ne porte pas le nom d'un alias de table. `lingot://recettes/api-contrat`.
+--- bad lingot
+view v() as select n.id, n.title as note.title.text from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title as note.title, n.color as note.color from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+# E0221 `check` de vue invalide
+Une vue juge ses paramètres avant son `select` : `check <cond> else '<code>' [status n]`, sans `;`, huit au plus, après la règle d'accès. Le code s'écrit en minuscules, chiffres et `_`, et n'a qu'un `status` par vue (400 par défaut, 403, 404, 409, 422). La condition lit les paramètres, `session.user_id`, `now()`, `today()`, des prédicats et des `exists (...)` bornés ; ni colonne de la vue, ni agrégat. `lingot://recettes/verifications`.
+--- bad lingot
+view v(n int) as check :n > 0 else 'Bad N' select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
+--- good lingot
+view v(n int) as check :n > 0 else 'bad_n' select n.id from notes n where n.owner = session.user_id limit 10;
+policy v: authenticated;
 # E0301 Vue ou action sans règle
 Refus par défaut : chaque vue et chaque action a exactement une `policy`.
 --- bad lingot
@@ -272,7 +288,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() limit 10;
 policy v: authenticated;
 # E0402 Vue sans `page` ni `limit`, ou borne invalide
-Une vue qui rend plusieurs lignes finit par `page n` ou `limit n` (n ≤ 1000), jamais les deux.
+Une vue qui rend plusieurs lignes finit par `page n` ou `limit n` (n ≤ 1000), jamais les deux. `page n max m` (n ≤ m ≤ 1000) laisse l'appelant choisir la taille par `limit` ; `max` ne suit que `page n`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id;
 policy v: authenticated;
@@ -288,7 +304,7 @@ policy v: authenticated;
 view v() as select n.id from notes n where n.owner = session.user_id order by n.title, n.id page 10;
 policy v: authenticated;
 # E0404 `array(select ...)` invalide
-`array(select ...)` : liée à la ligne par une égalité, avec `order by` et `limit` ≤ 100, colonnes simples seulement. Total par ligne : `(select count(*) from t x where x.parent_id = p.id) as n`, un seul agrégat, une égalité avec la ligne, sans `group by`, `order by` ni `limit`. Les deux n'existent que dans la projection d'une vue.
+`array(select ...)` : liée à la ligne par une égalité (ou menée par une suite), avec `order by` et `limit` ≤ 100, sans agrégat. Total par ligne : `(select count(*) from t x where x.parent_id = p.id) as n`, un seul agrégat, une égalité avec la ligne, sans `group by`, `order by` ni `limit`. Les deux n'existent que dans la projection d'une vue.
 --- bad lingot
 view v() as select u.id, array(select n.id from notes n where n.owner = u.id order by n.id) as notes from auth_user u where u.id = session.user_id limit 1;
 policy v: authenticated;
@@ -312,7 +328,7 @@ policy v: authenticated;
 view v() as select n.id, n.title from notes n where n.pinned = true order by n.title, n.id limit 10 scan (notes);
 policy v: authenticated;
 # E0407 `generate_series` invalide
-`from generate_series(a, b) g` ou `(a, b, pas)` : première source d'un `from`, avec alias ; `g.value` est un `int`. Bornes et pas : des `int` jamais nuls, sans colonne (littéraux, paramètres, calculs), pas positif, 1 000 valeurs au plus (à l'exécution : `overflow`). Pas de `page` (utilise `limit`), pas dans une sous-requête. Dans une action : `insert ... select` ou `let n = select <agrégat> ...`.
+`from generate_series(a, b) g` ou `(a, b, pas)` : première source d'un `from`, avec alias ; `g.value` est un `int`. Bornes et pas : des `int` jamais nuls, sans colonne (littéraux, paramètres, calculs), pas positif, 1 000 valeurs au plus (à l'exécution : `overflow`). Pas de `page` (utilise `limit`). Sous-requête : en tête d'un `array(select ... from generate_series(a, b) g ...)` seulement, jamais dans `exists`. Dans une action : `insert ... select` ou `let n = select <agrégat> ...`.
 --- bad lingot
 view v() as select g.value from generate_series(1, 5000) g order by g.value limit 10;
 policy v: public;
@@ -404,3 +420,11 @@ table scans (id id primary key, owner id not null references auth_user(id) on de
 view scan_file(id id) returns one as select s.doc from scans s where s.id = :id and s.owner = session.user_id;
 policy scan_file: authenticated;
 download "/scans/{id}" (id id) from scan_file(id => :id);
+# E0606 `returns` invalide sur un `expose`
+`expose action a as post "..." [status n] returns vue(param => nom);` : la réponse est l'objet d'une vue `returns one`, sans `file`. Chaque `nom`, sans `:`, est une valeur du `return` de l'action ou l'un de ses paramètres (pas les deux : renomme l'un ; ni mot de passe ni fichier). Tout paramètre sans défaut de la vue reçoit un argument. Ni sur une vue exposée, ni sur une action intégrée.
+--- bad lingot
+expose action add_note as post "/api/notes" returns my_notes();
+--- good lingot
+view note_count() returns one as select count(*) as notes from notes n where n.owner = session.user_id;
+policy note_count: authenticated;
+expose action add_note as post "/api/notes" status 201 returns note_count();

@@ -33,6 +33,8 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0217", "invalid `auth_*` call or `random_token()`"),
     ("E0218", "password read outside an `auth_*` call"),
     ("E0219", "invalid use of a `file`"),
+    ("E0220", "invalid dotted alias (`as object.key`)"),
+    ("E0221", "invalid `check` of a view"),
     ("E0301", "view or action without policy"),
     ("E0302", "duplicate policy"),
     ("E0303", "policy for an unknown or built-in target"),
@@ -60,6 +62,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0603", "invalid exposition"),
     ("E0604", "invalid `schedule`"),
     ("E0605", "invalid `download`"),
+    ("E0606", "invalid `returns` of an exposed action"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

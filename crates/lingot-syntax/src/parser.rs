@@ -207,6 +207,21 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Un identifiant, ou le mot réservé `limit` : le paramètre implicite
+    /// d'une vue `page n max m`, que seuls une page et un argument nommé
+    /// peuvent écrire.
+    fn ident_or_limit(&mut self, what: &str) -> PResult<Ident> {
+        if self.is_kw("limit") {
+            let span = self.span();
+            self.bump();
+            return Ok(Ident {
+                name: "limit".into(),
+                span,
+            });
+        }
+        self.ident(what)
+    }
+
     fn dstring(&mut self, what: &str) -> PResult<(String, Span)> {
         let span = self.span();
         match self.peek().clone() {
@@ -484,7 +499,9 @@ impl<'a> Parser<'a> {
         Ok(col)
     }
 
-    fn params(&mut self) -> PResult<Vec<Param>> {
+    /// `limit_ok` : la liste est celle d'une page, qui peut déclarer un
+    /// paramètre `limit` pour le passer à une vue `page n max m`.
+    fn params(&mut self, limit_ok: bool) -> PResult<Vec<Param>> {
         self.expect(Tok::LParen, "write the parameter list, `()` when there is none")?;
         let mut out = Vec::new();
         if self.eat(&Tok::RParen) {
@@ -497,7 +514,11 @@ impl<'a> Parser<'a> {
                     &format!("declare the parameter without `:` : `{p} <type>`"),
                 );
             }
-            let name = self.ident("a parameter name")?;
+            let name = if limit_ok {
+                self.ident_or_limit("a parameter name")?
+            } else {
+                self.ident("a parameter name")?
+            };
             let ty = self.ident("a parameter type")?;
             let default = if self.eat(&Tok::Eq) {
                 Some(self.primary()?)
@@ -518,8 +539,14 @@ impl<'a> Parser<'a> {
     fn predicate_decl(&mut self) -> PResult<PredicateDecl> {
         self.bump();
         let name = self.ident("a predicate name")?;
-        let params = self.params()?;
+        let params = self.params(false)?;
         self.expect_kw("as", "write `predicate name(params) as <boolean expression>;`")?;
+        if self.is_kw("check") {
+            return self.unexpected(
+                "a condition",
+                "a predicate is one condition and has no `check`: write `check <condition> else 'code'` in the view (before its `select`) or in the action that calls the predicate",
+            );
+        }
         let body = self.expr()?;
         self.end_decl("predicate")?;
         Ok(PredicateDecl { name, params, body })
@@ -528,25 +555,58 @@ impl<'a> Parser<'a> {
     fn view_decl(&mut self) -> PResult<ViewDecl> {
         self.bump();
         let name = self.ident("a view name")?;
-        let params = self.params()?;
+        let params = self.params(false)?;
         let mut returns_one = false;
         if self.eat_kw("returns") {
             self.expect_kw("one", "write `returns one` (the only form) or remove `returns`")?;
             returns_one = true;
         }
         self.expect_kw("as", "write `view name(params) [returns one] as select ...;`")?;
+        // Conditions d'entrée : `check ... else 'code' [status n]`, sans `;`.
+        let mut checks = Vec::new();
+        while self.is_kw("check") {
+            let span = self.span();
+            let (cond, code, status) =
+                self.check_clause("write `check <condition> else 'error_code'` before the `select` of the view")?;
+            if matches!(self.peek(), Tok::Semi) {
+                return self.unexpected(
+                    "`check` or `select`",
+                    "the `check` of a view takes no `;`: write the next `check` or the `select` right after it, `view v(...) as check <condition> else 'code' select ...;`",
+                );
+            }
+            checks.push(ViewCheck {
+                cond,
+                code,
+                status,
+                span,
+            });
+        }
         if !self.is_kw("select") {
-            return self.unexpected("`select`", "a view body is a single `select`");
+            return self.unexpected(
+                "`select`",
+                "a view body is a single `select`, after its `check <condition> else 'code'` lines if any",
+            );
         }
         self.view_body = true;
         let select = self.select()?;
+        let mut page_max = None;
         let page = if self.eat_kw("page") {
-            Some(self.uint("a page size")?)
+            let n = self.uint("a page size")?;
+            if self.eat_kw("max") {
+                page_max = Some(self.uint("a maximum page size")?);
+            }
+            Some(n)
         } else {
             None
         };
         if self.is_kw("limit") {
             return self.unexpected("`;`", "a view has either `limit n` or `page n`, not both");
+        }
+        if self.is_kw("max") {
+            return self.unexpected(
+                "`;`",
+                "`max` follows a page size only: end the view with `page 50 max 100` to let the caller choose a page size up to 100 by `limit`; `limit n` is a fixed bound",
+            );
         }
         let mut scan = Vec::new();
         if self.is_kw("scan") && matches!(self.peek_at(1), Tok::LParen) {
@@ -572,16 +632,43 @@ impl<'a> Parser<'a> {
             name,
             params,
             returns_one,
+            checks,
             select,
             page,
+            page_max,
             scan,
         })
+    }
+
+    /// `check <cond> else '<code>' [status n]`, d'une action ou d'une vue ;
+    /// le mot `check` est le jeton courant.
+    #[allow(clippy::type_complexity)]
+    fn check_clause(&mut self, form: &str) -> PResult<(Expr, String, Option<(u16, Span)>)> {
+        self.bump();
+        let cond = self.expr()?;
+        self.expect_kw("else", form)?;
+        let (code, _) = self.sstring("an error code")?;
+        let status = if self.eat_kw("status") {
+            let (n, sp) = self.uint("an HTTP status")?;
+            if ![400, 403, 404, 409, 422].contains(&n) {
+                return self.fail(
+                    "E0101",
+                    sp,
+                    format!("status {n} is not a status a `check` can give"),
+                    "use one of 400 (the default), 403, 404, 409 or 422, for example `check <condition> else 'slot_taken' status 409;`".into(),
+                );
+            }
+            Some((n as u16, sp))
+        } else {
+            None
+        };
+        Ok((cond, code, status))
     }
 
     fn action_decl(&mut self) -> PResult<ActionDecl> {
         self.bump();
         let name = self.ident("an action name")?;
-        let params = self.params()?;
+        let params = self.params(false)?;
         self.expect_kw("as", "write `action name(params) as begin ... end;`")?;
         self.expect_kw("begin", "write `action name(params) as begin ... end;`")?;
         let mut body = Vec::new();
@@ -604,24 +691,7 @@ impl<'a> Parser<'a> {
         };
         let stmt = match word.as_str() {
             "check" => {
-                self.bump();
-                let cond = self.expr()?;
-                self.expect_kw("else", "write `check <condition> else 'error_code';`")?;
-                let (code, _) = self.sstring("an error code")?;
-                let status = if self.eat_kw("status") {
-                    let (n, sp) = self.uint("an HTTP status")?;
-                    if ![400, 403, 404, 409, 422].contains(&n) {
-                        return self.fail(
-                            "E0101",
-                            sp,
-                            format!("status {n} is not a status a `check` can give"),
-                            "use one of 400 (the default), 403, 404, 409 or 422, for example `check <condition> else 'slot_taken' status 409;`".into(),
-                        );
-                    }
-                    Some((n as u16, sp))
-                } else {
-                    None
-                };
+                let (cond, code, status) = self.check_clause("write `check <condition> else 'error_code';`")?;
                 Stmt::Check {
                     cond,
                     code,
@@ -697,9 +767,18 @@ impl<'a> Parser<'a> {
                     let expr = self.expr()?;
                     self.expect_kw("as", "name each returned value: `return :task_id as id;`")?;
                     let alias = self.ident("a result name")?;
+                    if matches!(self.peek(), Tok::Dot) {
+                        return self.fail(
+                            "E0220",
+                            alias.span,
+                            format!("`return` gives flat values: `as {}.<key>` is not allowed here", alias.name),
+                            format!("name the value with one word: `return ... as {}_id;`; only the select list of a view builds a nested object with `as object.key`", alias.name),
+                        );
+                    }
                     items.push(SelectItem {
                         expr,
                         alias: Some(alias),
+                        object: None,
                     });
                     if !self.eat(&Tok::Comma) {
                         break;
@@ -933,7 +1012,7 @@ impl<'a> Parser<'a> {
                         "arguments are always named: `view(param => :value)`",
                     );
                 }
-                let arg = self.ident("an argument name")?;
+                let arg = self.ident_or_limit("an argument name")?;
                 self.bump();
                 args.push((arg, self.primary()?));
                 if !self.eat(&Tok::Comma) {
@@ -950,7 +1029,7 @@ impl<'a> Parser<'a> {
         self.bump();
         let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
         let (path, span) = self.dstring("a download path")?;
-        let params = self.params()?;
+        let params = self.params(false)?;
         self.expect_kw("from", fix)?;
         let view = self.ident("a view name")?;
         let args = self.named_args(fix)?;
@@ -967,7 +1046,7 @@ impl<'a> Parser<'a> {
     fn page_decl(&mut self) -> PResult<PageDecl> {
         self.bump();
         let (path, span) = self.dstring("a page path")?;
-        let params = self.params()?;
+        let params = self.params(true)?;
         let authenticated = self.eat_kw("authenticated");
         let mut loads = Vec::new();
         while self.eat_kw("load") {
@@ -1037,6 +1116,11 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let returns = if self.eat_kw("returns") {
+            Some(self.expose_returns()?)
+        } else {
+            None
+        };
         self.end_decl("expose")?;
         Ok(ExposeDecl {
             is_view,
@@ -1046,7 +1130,34 @@ impl<'a> Parser<'a> {
             path,
             path_span,
             status,
+            returns,
         })
+    }
+
+    /// `<vue>(<param> => <nom>, ...)` après `returns` : chaque valeur est un
+    /// nom nu, celui d'une valeur rendue par l'action ou d'un de ses
+    /// paramètres.
+    fn expose_returns(&mut self) -> PResult<ExposeReturns> {
+        let fix = "write `returns view_name(param => name, ...)` after the path and `status`: each `name` is a value of the action's `return` or one of its parameters, without `:`";
+        let view = self.ident("a view name")?;
+        self.expect(Tok::LParen, fix)?;
+        let mut args = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                let param = self.ident("a parameter name of the view")?;
+                self.expect(Tok::Arrow, fix)?;
+                // Ni `:param`, ni littéral, ni `session.user_id`.
+                if !matches!(self.peek(), Tok::Word { .. }) || self.is_kw("session") || self.is_kw("null") {
+                    return self.unexpected("the name of a returned value or of an action parameter", fix);
+                }
+                args.push((param, self.ident("a name")?));
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "close the argument list with `)`")?;
+        }
+        Ok(ExposeReturns { view, args })
     }
 
     /// `schedule <action> every interval '<n> <unité>';`
@@ -1114,14 +1225,37 @@ impl<'a> Parser<'a> {
                 return self.unsupported("`select *`", "list the columns the screen needs: `select x.id, x.name`");
             }
             let expr = self.expr()?;
+            let mut object = None;
             let alias = if self.eat_kw("as") {
-                Some(self.ident("an alias")?)
+                let first = self.ident("an alias")?;
+                // Alias pointé `as objet.clé` : un seul niveau.
+                if self.eat(&Tok::Dot) {
+                    let key = self.ident("a key of the nested object")?;
+                    if matches!(self.peek(), Tok::Dot) {
+                        return self.fail(
+                            "E0220",
+                            first.span,
+                            format!(
+                                "a dotted alias has one level: `{}.{}` cannot be nested further",
+                                first.name, key.name
+                            ),
+                            format!(
+                                "write `as {}.{}_<key>`, or select the deeper values in a second object: `as {}.<key>`",
+                                first.name, key.name, key.name
+                            ),
+                        );
+                    }
+                    object = Some(first);
+                    Some(key)
+                } else {
+                    Some(first)
+                }
             } else if matches!(self.peek(), Tok::Word { text, .. } if text != "from") {
                 return self.unexpected("`,` or `from`", "write the alias with `as`: `expr as name`");
             } else {
                 None
             };
-            items.push(SelectItem { expr, alias });
+            items.push(SelectItem { expr, alias, object });
             if !self.eat(&Tok::Comma) {
                 break;
             }

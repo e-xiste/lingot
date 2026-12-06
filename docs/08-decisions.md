@@ -397,3 +397,27 @@ Manques du sujet Réservations : catalogue public, liste d'administration avec r
 - Dettes : une liste paginée avec `scan` et un filtre `contains` rare lit toute la table pour remplir une page (coût déclaré, non borné) ; pas de campagne de charge après cette tranche (plans de la référence inchangés) ; `docs/06-mcp.md` ne liste pas les recettes récentes.
 - Le `fix` d'E0305 pour `auth_set_password` ne propose plus la forme `exists` que la troisième passe refuse (rapport n° 8).
 - Erreur de suivi : le commit b31cdb7 a embarqué par mégarde un fichier de test inachevé de cette tranche (`crates/lingot-web/tests/queries.rs`) ; `main` a donc porté un test en échec jusqu'au commit de cette tranche.
+
+## Budget de lecture ; envois, deuxième passe (6 décembre 2026)
+
+Rapport n° 9 du testeur. Les requêtes de la tranche précédente sont exactes (pagination d'un parcours filtré, tris, changements d'heure, suites) et s'écrivent du premier coup. Mais rien ne bornait leur coût : une vue publique `scan` + jointure sur une colonne à cent valeurs + filtre rare tenait un cœur sans fin, même client parti ; neuf requêtes arrêtaient le service. Un tri `limit 10` sur un million de lignes montait à 463 Mio.
+
+- **Budget de lecture par exécution** : `[server] max_rows_read`, 200 000 lignes par défaut, code `too_costly` (400). Il vaut pour toute vue et toute action, quelle que soit la requête ; l'opérateur en est dispensé. C'est la borne que la compilation ne peut pas donner : « atteinte par une égalité » ne dit rien de la sélectivité.
+- **Tri en mémoire borné par `limit`** : seules les meilleures lignes vues sont gardées.
+- **Envois** : chaque envoi réserve la taille qu'il annonce (et non la taille maximale), deux envois simultanés au plus par client, délai total calculé sur la taille annoncée, 408 nommé `timeout`.
+- Mesure (campagne courte, un million de tâches, 64 connexions, 20 s, une répétition, machine occupée) : P1 4 473, P2 13 762, P3 13 505, P4 5 120, P5 46 123, A1 41 329, A2 18 079, A3 4 466, M1 6 024 req/s, aucune erreur : aucune requête de la référence n'atteint le budget, pas de régression.
+- Ouverts : pas de limite de débit (une recherche publique coûte jusqu'au budget par requête anonyme) ; mémoire d'un `group by` à nombreux groupes bornée seulement par le budget ; une vue paginée à `scan` dont le filtre écarte plus que le budget échoue au lieu de rendre une page partielle et son curseur ; `date + interval '9 hours'` compte neuf heures depuis minuit et non 9 h locales (décalé les jours de changement d'heure) ; `fix` de `like` à réécrire vers `contains` ; curseur repris avec un autre filtre accepté.
+
+## Forme des réponses de l'API (6 décembre 2026)
+
+Dernier manque de langage du sujet Réservations, hors e-mails. Règles dans `docs/02-langage-v0.md`, recettes `api-contrat` et `verifications`.
+
+- **Objets imbriqués** par alias pointé : `s.name as service.name`. Un niveau.
+- **`page n max m`** : paramètre implicite `limit`, comme `cursor`.
+- **`check ... else 'code' status n` en tête d'une vue** : après la règle d'accès, avant la requête. Un code n'a qu'un statut par vue, comme dans une action.
+- **`expose action ... returns vue(param => nom)`** : la réponse est la vue, lue après validation avec les droits de l'appelant. Si la vue refuse, l'action reste validée et la réponse porte l'erreur de la vue.
+- **`[api.errors]`** : renomme vingt codes du serveur dans les réponses JSON (les statuts ne changent pas ; `X-Lingot-Error` garde le code d'origine). Une ligne par code : l'analyseur TOML maison ne lit pas de table en ligne.
+- **`generate_series` dans `array(...)`**, avec `limit`.
+- Codes nouveaux : E0220, E0221, E0606.
+- Non atteint : `{"slots": ["...", ...]}`. Un `array` rend une liste d'objets ; une liste de valeurs nues demande une construction de plus.
+- L'agent a délégué à trois sous-agents et n'a pas relu leur code ligne à ligne ; la relecture repose sur les 300 tests, la suite d'acceptation gelée (repassée) et le prochain rapport du testeur.

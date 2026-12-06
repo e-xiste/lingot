@@ -548,14 +548,6 @@ fn a_series_is_refused_where_it_does_not_belong() {
     );
     refused(
         &view(
-            "select s.id, array(select g.value from generate_series(0, 9) g order by g.value limit 5) as vs from services s where s.price = :n limit 10",
-        ),
-        "E0407",
-        "not allowed in a subquery",
-        "a subquery reads tables",
-    );
-    refused(
-        &view(
             "select s.id, (select count(*) from generate_series(0, 9) g where g.value = s.price) as c from services s where s.price = :n limit 10",
         ),
         "E0407",

@@ -34,7 +34,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
 <li><span class="tag tag-done">Fait</span>Fichiers téléversés.</li>
 <li><span class="tag tag-done">Fait</span>Recherche de texte ; tri et regroupement par une valeur calculée ; suites de valeurs ; parcours déclaré.</li>
-<li><span class="tag tag-now">Ensuite</span>Forme des réponses de l'API : objets imbriqués.</li>
+<li><span class="tag tag-done">Fait</span>Forme des réponses de l'API : objets imbriqués, taille de page, codes d'erreur.</li>
+<li><span class="tag tag-done">Fait</span>Budget de lecture par requête.</li>
+<li><span class="tag tag-now">Ensuite</span>Écrire l'application Réservations en Lingot et passer sa suite de 322 tests.</li>
 <li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
@@ -79,6 +81,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>6 décembre 2026</dt>
+<dd><p><strong>Budget de lecture.</strong> Notre agent testeur a arrêté le serveur avec neuf requêtes : une vue publique, acceptée par le compilateur, dont la jointure lisait sans fin. Chaque vue et chaque action s'arrête maintenant au-delà de 200 000 lignes lues (<code>max_rows_read</code>), avec le code <code>too_costly</code>. Les règles de compilation disent comment une requête lit ; seul ce budget dit combien.</p></dd>
+<dd><p><strong>Forme des réponses de l'API.</strong> Objets imbriqués (<code>s.name as service.name</code>), taille de page choisie par l'appelant (<code>page 50 max 100</code>), conditions d'entrée d'une vue (<code>check ... else 'invalid'</code>), réponse d'une action par une vue, codes d'erreur renommables.</p></dd>
 <dd><p><strong>Requêtes.</strong> Tri et regroupement sur un calcul (<code>group by date(b.start)</code>), suite de valeurs (<code>generate_series(0, 35)</code>), recherche de texte (<code>contains</code>). Une vue qui doit lire toute une table, comme un catalogue, le déclare : <code>scan (services)</code>. Lingot refuse toujours le parcours qui n'est pas écrit.</p></dd>
 <dd><p><strong>Envois de fichiers : disponibilité.</strong> Notre agent testeur n'a trouvé aucune fuite, mais deux façons de saturer le serveur. Le corps n'est plus lu avant de savoir qui l'envoie, les envois en cours se partagent 256 Mio de mémoire, et un envoi qui s'arrête est abandonné.</p></dd>
 <dd><p><strong>Fichiers téléversés.</strong> Un type <code>file</code> pour les colonnes et les paramètres d'action. Le type d'un fichier se reconnaît à son contenu, jamais à son nom. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> le sert en pièce jointe, sous la règle d'accès de la vue, jamais comme une page.</p></dd>

@@ -711,7 +711,13 @@ impl Ex<'_> {
             self.line(depth, format!("Sort in memory on {} column(s)", q.sort.len()));
         }
         match (q.page, q.limit) {
-            (Some(n), _) => self.line(depth, format!("Limit {n} per page, cursor on the index key")),
+            (Some(n), _) => match q.page_max {
+                Some(m) => self.line(
+                    depth,
+                    format!("Limit {n} per page, at most {m} (`limit`), cursor on the index key"),
+                ),
+                None => self.line(depth, format!("Limit {n} per page, cursor on the index key")),
+            },
             (None, Some(n)) => self.line(depth, format!("Limit {n}")),
             _ => {}
         }
@@ -745,7 +751,8 @@ fn bound(q: &Query) -> Option<u64> {
     let driving = if single(first) {
         1
     } else if !q.grouped && q.sort.is_empty() && !filtered {
-        q.page.or(q.limit)? + 1
+        // La plus grande page que l'appelant peut demander.
+        q.page_max.or(q.page).or(q.limit)? + 1
     } else {
         return None;
     };
@@ -769,6 +776,9 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
     if let Policy::Expr(e) = &v.policy {
         collect_expr_slots(e, &mut slots);
     }
+    for k in &v.checks {
+        collect_expr_slots(&k.cond, &mut slots);
+    }
     let mut ex = Ex {
         p,
         slots,
@@ -788,6 +798,10 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
             ex.line(0, format!("Policy {}", v.policy_text));
             ex.sub(e, &v.params, 1);
         }
+    }
+    for k in &v.checks {
+        ex.line(0, format!("Check {} else '{}' status {}", k.text, k.code, k.status));
+        ex.sub(&k.cond, &v.params, 1);
     }
     ex.query(&v.query, &v.params, 0);
     Some(Explain {

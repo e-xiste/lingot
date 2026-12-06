@@ -22,6 +22,8 @@ login_page = "/login" # une page déclarée
 password_min_length = 8
 [data]
 path = "data/notes.redb"
+[api.errors] # facultatif : renomme des codes d'erreur du serveur dans le JSON
+invalid_param = "invalid"
 ```
 
 ## Lexique et types
@@ -69,7 +71,8 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000).
+- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : l'appelant choisit la taille par `?limit=` (1 à 100 ; page : `limit int = null`, `limit => :limit`).
+- Avant le `select`, sans `;` : `check <cond> else '<code>' [status 404]`, jugé après la règle, répond le code au lieu d'une liste vide (paramètres, `exists`, prédicats ; `null` échoue). `lingot://recettes/verifications`.
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur des égalités de colonnes.
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)`, prédicats.
@@ -86,11 +89,12 @@ view note_detail(note_id id) returns one as
 - `extract(c from x)`, un `int` : `year month day hour minute second dow epoch` d'un `timestamp` (heure locale ; `dow` 0 = dimanche), `year month day dow` d'une `date`, `epoch` (secondes) d'une durée. `date(ts)` : jour local.
 - Texte : `a || b` (sous `+ -`) : un côté `text`, l'autre aussi `int`, `date`, `timestamp` ou énumération (forme JSON), ni `bool` ni `id`. `lpad(x, n, 'c')`, `n` littéral ≤ 100, complète à gauche sans tronquer : `(c / 100) || ',' || lpad(c % 100, 2, '0') || ' €'` rend `14,92 €`. Plus de 65 536 octets : `overflow`.
 - Fichier (`lingot://recettes/fichiers`) : type `file`, colonne ou paramètre d'action (`<input type="file">`), lu par `file_name(f)`, `file_size(f)`, `file_type(f)` (`'pdf'`, `'png'`…), servi par `download "/f/{id}" (id id) from vue(id => :id);`.
-- `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue.
+- `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100) : lignes imbriquées, dans la projection d'une vue ; toujours une liste d'objets (`[{"v": 1}]`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`.
+- Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. `lingot://recettes/api-contrat`.
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Un seul agrégat (ou son `coalesce`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (écris `contains`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance, vérifiée : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe ou une expression demande `limit`, qui borne le résultat, pas la lecture.
+Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe ou une expression demande `limit`, qui borne le résultat, pas la lecture. À l'exécution, une vue ou une action qui lit plus de 200 000 lignes (`[server] max_rows_read`) s'arrête : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -132,7 +136,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 ```
 
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400.
-- `load nom = vue(param => valeur, ...)` : arguments nommés, les optionnels s'omettent (`cursor` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`.
+- `load nom = vue(param => valeur, ...)` : arguments nommés, les optionnels s'omettent (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`). Une page sans `load` est publique, sauf `authenticated`.
 - Le gabarit `layout` place le contenu par `{{> content}}`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 
@@ -141,7 +145,9 @@ expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : `Content-Type: application/json` et un corps (`{}` sans paramètre). Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
+API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : `Content-Type: application/json` et un corps (`{}` sans paramètre). Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
+
+Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond et l'action reste faite. Détail, et codes que `[api.errors]` renomme (jamais ceux d'un `check`) : `lingot://recettes/api-contrat`.
 
 Opérateur (`lingot://recettes/operateur`) : avec `[operator]` dans `lingot.toml`, `policy x: operator;` réserve une vue ou une action à un en-tête secret (sinon 404) et y permet le parcours complet sans `scan` ; plus une horloge réglable et `schedule <action> every interval '60 seconds';`.
 

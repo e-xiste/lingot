@@ -232,7 +232,7 @@ pub fn compile_pages(
                 load_failed = true;
                 continue;
             }
-            let (args, cursor, args_ok) = view_args(c, view, &l.args, &params, l.view.span, "page");
+            let (args, (cursor, limit), args_ok) = view_args(c, view, &l.args, &params, l.view.span, "page");
             ok &= args_ok;
             load_tys.push((
                 l.name.name.clone(),
@@ -247,6 +247,7 @@ pub fn compile_pages(
                 view: vi,
                 args,
                 cursor,
+                limit,
             });
         }
         // Gabarit.
@@ -698,6 +699,16 @@ pub fn compile_pages(
                 },
             }
         }
+        let returns = match &e.returns {
+            None => None,
+            Some(r) => {
+                let action = if e.is_view { None } else { actions[target].as_ref() };
+                match expose_returns(c, e, r, action, views) {
+                    Some(r) => Some(r),
+                    None => continue,
+                }
+            }
+        };
         if ok {
             apis.push(Api {
                 is_view: e.is_view,
@@ -707,16 +718,268 @@ pub fn compile_pages(
                 path: e.path.clone(),
                 segs,
                 status: e.status.unwrap_or(200),
+                returns,
             });
         }
     }
     (out, apis, dls)
 }
 
+/// `returns <vue>(<param> => <nom>, ...)` d'un `expose action` : la vue
+/// `returns one` dont l'objet forme la réponse. Chaque `nom` est une valeur
+/// du `return` de l'action ou l'un de ses paramètres, jamais les deux. Rend
+/// `None` après avoir signalé une erreur (ou si la vue visée n'a pas
+/// compilé : elle a déjà la sienne).
+fn expose_returns(
+    c: &mut Compiler,
+    e: &ast::ExposeDecl,
+    r: &ast::ExposeReturns,
+    action: Option<&Action>,
+    views: &[Option<View>],
+) -> Option<ApiReturns> {
+    let vname = &r.view.name;
+    let Some(action) = action else {
+        c.err(
+            "E0606",
+            r.view.span,
+            format!("`returns` on exposed view `{}`", e.name.name),
+            format!(
+                "remove `returns {vname}(...)`: an exposed view answers with its own rows; `returns` gives the answer of an `expose action`"
+            ),
+        );
+        return None;
+    };
+    if action.builtin.is_some() {
+        c.err(
+            "E0606",
+            r.view.span,
+            format!("built-in action `{}` cannot answer with a view", action.name),
+            format!("remove `returns {vname}(...)`: a built-in action answers with its own values"),
+        );
+        return None;
+    }
+    let Some(vi) = views.iter().position(|v| v.as_ref().is_some_and(|v| v.name == *vname)) else {
+        if !views.iter().any(|v| v.is_none()) {
+            c.err(
+                "E0211",
+                r.view.span,
+                format!("unknown view `{vname}`"),
+                format!(
+                    "`returns` names a `returns one` view: declare `view {vname}(id id) returns one as select ...;` and its policy first"
+                ),
+            );
+        }
+        return None;
+    };
+    let view = views[vi].as_ref()?;
+    if view.is_file() {
+        c.err(
+            "E0606",
+            r.view.span,
+            format!("view `{vname}` returns a `file` and cannot be the answer of an action"),
+            "the JSON API carries no file: name a `returns one` view that selects `file_name(x.doc)` and `file_size(x.doc)`",
+        );
+        return None;
+    }
+    if !view.returns_one {
+        c.err(
+            "E0606",
+            r.view.span,
+            format!("view `{vname}` is not `returns one`"),
+            format!(
+                "the answer of an action is one object: name a `returns one` view, for example `view {vname}_detail(id id) returns one as select ... where x.id = :id;`"
+            ),
+        );
+        return None;
+    }
+    // Une unité `operator` ne répond que par une vue `operator`, lue comme
+    // opérateur ; toute autre action, par une vue soumise à l'appelant.
+    match (action.policy == Policy::Operator, view.policy == Policy::Operator) {
+        (true, false) => {
+            c.err(
+                "E0306",
+                r.view.span,
+                format!(
+                    "action `{}` is `operator`, but view `{vname}` is not: the operator has no `session.user_id` to read it",
+                    action.name
+                ),
+                format!("answer with a view whose policy is `operator`: `policy {vname}: operator;`, or remove `returns`"),
+            );
+            return None;
+        }
+        (false, true) => {
+            c.err(
+                "E0306",
+                r.view.span,
+                format!(
+                    "view `{vname}` is `operator`, but action `{}` is not: its caller is a user",
+                    action.name
+                ),
+                "answer with a view that the caller may read (a policy that tests `session.user_id`), or remove `returns`",
+            );
+            return None;
+        }
+        _ => {}
+    }
+    let mut ok = true;
+    let mut args = vec![RetSrc::Default; view.params.len()];
+    let mut given = vec![false; view.params.len()];
+    let known = |action: &Action| {
+        let list = |names: Vec<&str>| {
+            if names.is_empty() {
+                "none".to_string()
+            } else {
+                names.join(", ")
+            }
+        };
+        format!(
+            "returned values of `{}`: {}; parameters: {}",
+            action.name,
+            list(action.returns.iter().map(|x| x.0.as_str()).collect()),
+            list(action.params.iter().map(|x| x.name.as_str()).collect())
+        )
+    };
+    for (an, src) in &r.args {
+        let Some(pi) = view.params.iter().position(|x| x.name == an.name) else {
+            let list = view
+                .params
+                .iter()
+                .map(|x| x.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            c.err(
+                "E0606",
+                an.span,
+                format!("view `{vname}` has no parameter `{}`", an.name),
+                format!(
+                    "parameters of `{vname}`: {}",
+                    if list.is_empty() { "none" } else { &list }
+                ),
+            );
+            ok = false;
+            continue;
+        };
+        if given[pi] {
+            c.err(
+                "E0207",
+                an.span,
+                format!("argument `{}` is given twice", an.name),
+                "pass each argument once",
+            );
+            ok = false;
+            continue;
+        }
+        given[pi] = true;
+        let vp = &view.params[pi];
+        let value = action.returns.iter().position(|x| x.0 == src.name);
+        let param = action.params.iter().position(|x| x.name == src.name);
+        // (source, type, peut être nul à coup sûr connu)
+        let (from, ty, nullable) = match (value, param) {
+            (Some(_), Some(_)) => {
+                c.err(
+                    "E0606",
+                    src.span,
+                    format!(
+                        "`{}` names both a returned value and a parameter of action `{}`",
+                        src.name, action.name
+                    ),
+                    format!(
+                        "rename the returned value in the action (`return ... as new_{};`), then pass `{} => new_{}`",
+                        src.name, an.name, src.name
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            (Some(i), None) => (RetSrc::Value(i), action.returns[i].1, false),
+            (None, Some(i)) => {
+                let p = &action.params[i];
+                if p.ty == ColType::File || action.secrets.contains(&i) {
+                    c.err(
+                        "E0606",
+                        src.span,
+                        format!(
+                            "parameter `{}` of action `{}` is a {} and is not passed to a view",
+                            src.name,
+                            action.name,
+                            if p.ty == ColType::File { "`file`" } else { "password" }
+                        ),
+                        format!(
+                            "pass an identifier instead: return it from the action (`return :new_id as id;`) and write `{} => id`",
+                            an.name
+                        ),
+                    );
+                    ok = false;
+                    continue;
+                }
+                (RetSrc::Param(i), p.ty, p.nullable)
+            }
+            (None, None) => {
+                c.err(
+                    "E0606",
+                    src.span,
+                    format!(
+                        "`{}` is neither a value returned by action `{}` nor one of its parameters",
+                        src.name, action.name
+                    ),
+                    format!(
+                        "{}; a literal, `:{}` and `session.user_id` are not accepted",
+                        known(action),
+                        src.name
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+        };
+        if ty != vp.ty {
+            let (w, g) = (type_name(&c.schema, vp.ty), type_name(&c.schema, ty));
+            c.err(
+                "E0205",
+                src.span,
+                format!(
+                    "argument `{}` expects `{w}`, but `{}` of action `{}` is `{g}`",
+                    an.name, src.name, action.name
+                ),
+                format!("pass a `{w}`; {}", known(action)),
+            );
+            ok = false;
+        } else if nullable && !vp.nullable {
+            c.err(
+                "E0205",
+                src.span,
+                format!(
+                    "action parameter `{}` may be null, but `{}` of view `{vname}` is required",
+                    src.name, an.name
+                ),
+                format!(
+                    "remove the default of `{}` on the action, or give `{}` a default in the view",
+                    src.name, an.name
+                ),
+            );
+            ok = false;
+        } else {
+            args[pi] = from;
+        }
+    }
+    for (pi, vp) in view.params.iter().enumerate() {
+        if vp.required && !given[pi] {
+            c.err(
+                "E0606",
+                r.view.span,
+                format!("`returns {vname}(...)` misses required argument `{}`", vp.name),
+                format!("add `{} => <name>`; {}", vp.name, known(action)),
+            );
+            ok = false;
+        }
+    }
+    ok.then_some(ApiReturns { view: vi, args })
+}
+
 /// Arguments nommés d'une vue, donnés par une page (`load`) ou par un
 /// `download`. `owner` : `page` ou `download`, pour les messages. Rend un
-/// argument par paramètre de la vue, la source du curseur, et faux si une
-/// erreur a été signalée.
+/// argument par paramètre de la vue, les sources du curseur et de la taille
+/// de page, et faux si une erreur a été signalée.
 fn view_args(
     c: &mut Compiler,
     view: &View,
@@ -724,13 +987,68 @@ fn view_args(
     params: &[ParamDef],
     view_span: Span,
     owner: &str,
-) -> (Vec<ArgSrc>, Option<usize>, bool) {
+) -> (Vec<ArgSrc>, (Option<usize>, Option<usize>), bool) {
     let what = if owner == "page" { "load" } else { "download" };
     let mut ok = true;
     let mut args = vec![ArgSrc::Default; view.params.len()];
     let mut given = vec![false; view.params.len()];
     let mut cursor = None;
+    let mut limit = None;
     for (an, ae) in call {
+        // `limit` : mot réservé, jamais le nom d'un paramètre déclaré.
+        if an.name == "limit" {
+            let Some(max) = view.page_max() else {
+                c.err(
+                    "E0212",
+                    an.span,
+                    format!("view `{}` takes no `limit`: its page size is fixed", view.name),
+                    if view.paged() {
+                        format!(
+                            "remove `limit => ...`, or let the caller choose the page size: end view `{}` with `page n max m`",
+                            view.name
+                        )
+                    } else {
+                        format!(
+                            "remove `limit => ...`: only a view that ends with `page n max m` receives `limit`; view `{}` is not paged",
+                            view.name
+                        )
+                    },
+                );
+                ok = false;
+                continue;
+            };
+            let fix = format!(
+                "declare `limit int = null` on the {owner} and pass `limit => :limit`: `null` gives the default page size, a value from 1 to {max} is accepted"
+            );
+            match &ae.kind {
+                _ if limit.is_some() => {
+                    c.err(
+                        "E0207",
+                        an.span,
+                        "argument `limit` is given twice",
+                        "pass each argument once",
+                    );
+                    ok = false;
+                }
+                ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
+                    Some(pi) if params[pi].ty == ColType::Int => limit = Some(pi),
+                    _ => {
+                        c.err(
+                            "E0212",
+                            ae.span,
+                            format!("`limit` must come from a {owner} parameter of type `int`"),
+                            fix,
+                        );
+                        ok = false;
+                    }
+                },
+                _ => {
+                    c.err("E0212", ae.span, format!("`limit` must be a {owner} parameter"), fix);
+                    ok = false;
+                }
+            }
+            continue;
+        }
         if an.name == "cursor" && view.paged() {
             match &ae.kind {
                 ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
@@ -772,7 +1090,11 @@ fn view_args(
                     "parameters of `{}`: {}{}",
                     view.name,
                     if list.is_empty() { "none" } else { &list },
-                    if view.paged() { ", cursor" } else { "" }
+                    match (view.paged(), view.page_max()) {
+                        (true, Some(_)) => ", cursor, limit",
+                        (true, None) => ", cursor",
+                        _ => "",
+                    }
                 ),
             );
             ok = false;
@@ -904,7 +1226,7 @@ fn view_args(
             ok = false;
         }
     }
-    (args, cursor, ok)
+    (args, (cursor, limit), ok)
 }
 
 fn find_template<'t>(
@@ -957,24 +1279,63 @@ fn merge_text(ops: Vec<Op>) -> Vec<Op> {
 }
 
 fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<Resolved> {
-    let field = |fields: &[Field], name: &str| fields.iter().position(|f| f.name == name);
+    // Un champ : `x.nom`, ou `x.objet.clé` pour un alias pointé. Les lignes
+    // sont plates : le rang trouvé est celui de la valeur.
+    let field = |fields: &[Field], rest: &[String]| match rest {
+        [name] => fields.iter().position(|f| f.object.is_none() && f.name == *name),
+        [obj, key] => fields
+            .iter()
+            .position(|f| f.object.as_ref().is_some_and(|o| o.name == *obj) && f.name == *key),
+        _ => None,
+    };
+    // `x.objet` seul : un objet ne s'affiche pas, ses clés oui.
+    let object_keys = |fields: &[Field], rest: &[String]| -> Option<String> {
+        let [obj] = rest else { return None };
+        let keys: Vec<String> = fields
+            .iter()
+            .filter(|f| f.object.as_ref().is_some_and(|o| o.name == *obj))
+            .map(|f| format!("{obj}.{}", f.name))
+            .collect();
+        (!keys.is_empty()).then(|| keys.join(", "))
+    };
     let from_field = |f: &Field, src: Src| match &f.ty {
         Ty::Scalar(t) => Resolved::Scalar(src, *t),
         Ty::List(fs) => Resolved::List(src, fs.clone()),
     };
     let head = path[0].as_str();
-    let names = |fields: &[Field]| fields.iter().map(|f| f.name.as_str()).collect::<Vec<_>>().join(", ");
+    let names = |fields: &[Field]| {
+        fields
+            .iter()
+            .map(|f| match &f.object {
+                Some(o) => format!("{}.{}", o.name, f.name),
+                None => f.name.clone(),
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
     if let Some((vname, fields, slot)) = env.vars.iter().rev().find(|v| v.0 == head) {
         return match path {
-            [_, f] => match field(fields, f) {
+            [_, rest @ ..] if matches!(rest.len(), 1 | 2) => match field(fields, rest) {
                 Some(i) => Some(from_field(&fields[i], Src::VarField { var: *slot, field: i })),
                 None => {
-                    c.err(
-                        "E0505",
-                        span,
-                        format!("`{vname}` has no field `{f}`"),
-                        format!("fields of `{vname}`: {}", names(fields)),
-                    );
+                    let f = rest.join(".");
+                    match object_keys(fields, rest) {
+                        Some(keys) => c.err(
+                            "E0505",
+                            span,
+                            format!("`{vname}.{f}` is a nested object and cannot be printed"),
+                            format!(
+                                "read one of its keys: {keys} (for example `{{{{{vname}.{}}}}}`)",
+                                keys.split(", ").next().unwrap_or_default()
+                            ),
+                        ),
+                        None => c.err(
+                            "E0505",
+                            span,
+                            format!("`{vname}` has no field `{f}`"),
+                            format!("fields of `{vname}`: {}", names(fields)),
+                        ),
+                    }
                     None
                 }
             },
@@ -991,7 +1352,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
     }
     if let Some((lname, lty)) = env.loads.iter().find(|l| l.0 == head) {
         return match (lty, path) {
-            (LoadTy::One(fields), [_, f]) => match field(fields, f) {
+            (LoadTy::One(fields), [_, rest @ ..]) if matches!(rest.len(), 1 | 2) => match field(fields, rest) {
                 Some(i) => Some(from_field(
                     &fields[i],
                     Src::LoadField {
@@ -1000,12 +1361,24 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     },
                 )),
                 None => {
-                    c.err(
-                        "E0505",
-                        span,
-                        format!("`{lname}` has no field `{f}`"),
-                        format!("fields of `{lname}`: {}", names(fields)),
-                    );
+                    let f = rest.join(".");
+                    match object_keys(fields, rest) {
+                        Some(keys) => c.err(
+                            "E0505",
+                            span,
+                            format!("`{lname}.{f}` is a nested object and cannot be printed"),
+                            format!(
+                                "read one of its keys: {keys} (for example `{{{{{lname}.{}}}}}`)",
+                                keys.split(", ").next().unwrap_or_default()
+                            ),
+                        ),
+                        None => c.err(
+                            "E0505",
+                            span,
+                            format!("`{lname}` has no field `{f}`"),
+                            format!("fields of `{lname}`: {}", names(fields)),
+                        ),
+                    }
                     None
                 }
             },

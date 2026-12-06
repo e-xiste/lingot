@@ -14,7 +14,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
-use lingot_exec::{AuthInput, ExecError, auth, run_view, run_view_operator};
+use lingot_exec::{AuthInput, Caller, ExecError, auth, run_view, run_view_sized};
 use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
@@ -473,13 +473,62 @@ fn json_error(status: StatusCode, code: &str) -> Resp {
     )
 }
 
-fn json_bad_param(b: &BadParam) -> Resp {
+/// Nom, dans les réponses JSON des routes `expose`, d'un code d'erreur que le
+/// serveur produit lui-même : celui de `[api.errors]`, sinon le code tel
+/// quel. Sans la section, un test de longueur ; avec, une recherche sur
+/// vingt entrées au plus, sur le seul chemin d'erreur. Un code de `check` de
+/// la source ne passe jamais par ici.
+fn api_code<'a>(live: &'a Live, code: &'a str) -> &'a str {
+    let renamed = &live.program.config.api_errors;
+    if renamed.is_empty() {
+        return code;
+    }
+    renamed.iter().find(|(k, _)| k == code).map_or(code, |(_, v)| v)
+}
+
+/// Erreur JSON d'un code du serveur : le corps porte le nom du contrat
+/// (`[api.errors]`), l'en-tête `X-Lingot-Error` et le journal le code
+/// d'origine.
+fn api_error(live: &Live, status: StatusCode, code: &str) -> Resp {
+    mark(
+        json(
+            status,
+            format!("{{\"error\":{{\"code\":{}}}}}", json_str(api_code(live, code))),
+        ),
+        code,
+    )
+}
+
+fn json_bad_param(live: &Live, b: &BadParam) -> Resp {
     let body = format!(
-        "{{\"error\":{{\"code\":\"invalid_param\",\"param\":{},\"expected\":{}}}}}",
+        "{{\"error\":{{\"code\":{},\"param\":{},\"expected\":{}}}}}",
+        json_str(api_code(live, "invalid_param")),
         json_str(&b.param),
         json_str(&b.expected)
     );
     mark(json(StatusCode::BAD_REQUEST, body), "invalid_param")
+}
+
+/// Le code vient d'un `check` de l'action : l'auteur l'a écrit, il ne se
+/// renomme pas.
+fn action_check_code(action: &Action, code: &str) -> bool {
+    action
+        .stmts
+        .iter()
+        .any(|s| matches!(s, CStmt::Check { code: c, .. } if c == code))
+}
+
+/// Erreur JSON d'une vue lue par une route `expose`. Un `check` de la vue
+/// rend son code tel quel, au statut de ce `check` ; tout autre code vient
+/// du serveur.
+fn api_view_error(live: &Live, view: &View, e: &ExecError) -> Resp {
+    match e {
+        ExecError::Failed(code) if view.checks.iter().any(|k| k.code == *code) => json_error(
+            StatusCode::from_u16(view.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST),
+            code,
+        ),
+        _ => api_error(live, exec_status(e), exec_code(e)),
+    }
 }
 
 fn unknown_param(name: &str) -> BadParam {
@@ -533,6 +582,39 @@ fn exec_page(e: &ExecError, name: &str) -> Resp {
         other => exec_code(other),
     };
     error_why(exec_status(e), reason, &hint)
+}
+
+/// Page d'erreur d'une vue chargée par une page ou un `download`. Un `check`
+/// échoué rend la page du statut de ce `check`, son code pour raison.
+fn view_page(e: &ExecError, view: &View) -> Resp {
+    match e {
+        ExecError::Failed(code) if view.checks.iter().any(|k| k.code == *code) => error_why(
+            StatusCode::from_u16(view.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST),
+            code,
+            &format!("a `check` of view `{}` refused these parameters", view.name),
+        ),
+        _ => exec_page(e, &view.name),
+    }
+}
+
+/// Ce qu'un paramètre `limit` doit être pour une vue `page n max m`.
+fn bad_limit(max: u64) -> BadParam {
+    BadParam {
+        param: "limit".to_string(),
+        expected: format!("an integer from 1 to {max}"),
+    }
+}
+
+/// Taille de page demandée par le texte `raw` ; vide : la taille déclarée.
+fn limit_from_text(raw: &str, max: u64) -> Result<Option<u64>, BadParam> {
+    if raw.is_empty() {
+        return Ok(None);
+    }
+    let digits = raw.len() <= 4 && raw.bytes().all(|b| b.is_ascii_digit());
+    match raw.parse::<u64>() {
+        Ok(n) if digits && (1..=max).contains(&n) => Ok(Some(n)),
+        _ => Err(bad_limit(max)),
+    }
 }
 
 fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
@@ -705,7 +787,7 @@ impl App {
         // `Allow` dit ce que ce chemin accepte.
         let wrong_method = |mask: u8| {
             let mut r = if api_path {
-                json_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
+                api_error(&live, StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
             } else {
                 error_why(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "")
             };
@@ -718,7 +800,7 @@ impl App {
         // d'une route `operator` sans le secret.
         let no_route = || {
             if api_path {
-                json_error(StatusCode::NOT_FOUND, "not_found")
+                api_error(&live, StatusCode::NOT_FOUND, "not_found")
             } else {
                 error_why(StatusCode::NOT_FOUND, "no_route", "")
             }
@@ -873,14 +955,33 @@ impl App {
                 Value::Text(t) => Some(&**t),
                 _ => None,
             });
-            match run_view(&program.schema, &r, view, &args, client.user, cursor, now) {
+            // `limit => :limit` d'une vue `page n max m` ; `null` : la
+            // taille déclarée.
+            let limit = match (load.limit, view.page_max()) {
+                (Some(pi), Some(max)) => match &params[pi] {
+                    Value::Int(n) if (1..=max as i64).contains(n) => Some(*n as u64),
+                    Value::Null => None,
+                    _ => return bad_param_page(&bad_limit(max)),
+                },
+                _ => None,
+            };
+            match run_view_sized(
+                &program.schema,
+                &r,
+                view,
+                &args,
+                Caller::User(client.user),
+                cursor,
+                limit,
+                now,
+            ) {
                 Ok(mut res) => loads.push(if view.returns_one {
                     LoadData::One(res.rows.swap_remove(0))
                 } else {
                     LoadData::Rows(res.rows, res.next_cursor)
                 }),
                 Err(ExecError::Unauthenticated) => return self.login_redirect(live),
-                Err(e) => return exec_page(&e, &view.name),
+                Err(e) => return view_page(&e, view),
             }
         }
         *exec_us = started.elapsed().as_micros() as u64;
@@ -1005,7 +1106,7 @@ impl App {
                 _ => return exec_page(&ExecError::NotFound, &view.name),
             },
             Err(ExecError::Unauthenticated) => return self.login_redirect(live),
-            Err(e) => return exec_page(&e, &view.name),
+            Err(e) => return view_page(&e, view),
         };
         // Le contenu se lit dans la transaction qui a lu la ligne.
         let mut content = Vec::new();
@@ -1545,7 +1646,7 @@ impl App {
     ) -> Resp {
         let program = &live.program;
         let api = &program.apis[idx];
-        let bad = |code: &str| json_error(StatusCode::BAD_REQUEST, code);
+        let bad = |code: &str| api_error(live, StatusCode::BAD_REQUEST, code);
         let now = self.clock.now();
         // Jeton : absent, l'appel est anonyme ; présent et faux, il est refusé.
         let authz = header_str(req.headers(), header::AUTHORIZATION).to_string();
@@ -1563,8 +1664,8 @@ impl App {
                 .and_then(|r| auth::token_user(&r, token));
             match found {
                 Ok(Some(u)) => Some(u),
-                Ok(None) => return json_error(StatusCode::UNAUTHORIZED, "unauthenticated"),
-                Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                Ok(None) => return api_error(live, StatusCode::UNAUTHORIZED, "unauthenticated"),
+                Err(_) => return api_error(live, StatusCode::INTERNAL_SERVER_ERROR, "internal"),
             }
         };
         let defs: &[ParamDef] = if api.is_view {
@@ -1580,7 +1681,7 @@ impl App {
             };
             match param_from_text(&defs[*pi], Some(&raw), &live.enums, false) {
                 Ok(v) => params[*pi] = Some(v),
-                Err(b) => return json_bad_param(&b),
+                Err(b) => return json_bad_param(live, &b),
             }
         }
         let started = Instant::now();
@@ -1588,8 +1689,15 @@ impl App {
         // (ni corps ni `Content-Type`), corps JSON pour `post` et `put`.
         let in_query = matches!(api.method, Verb::Get | Verb::Delete);
         let paged = api.is_view && program.views[api.target].paged();
+        // `page n max m` : la vue reçoit aussi `limit`.
+        let page_max = if paged {
+            program.views[api.target].page_max()
+        } else {
+            None
+        };
         let pairs;
         let mut cursor = None;
+        let mut limit = None;
         let mut args = Vec::with_capacity(defs.len());
         if in_query {
             pairs = match parse_pairs(req.uri().query().unwrap_or("")) {
@@ -1597,20 +1705,32 @@ impl App {
                 None => return bad("bad_query"),
             };
             let mut cursor_seen = false;
+            let mut limit_seen = false;
             for (k, v) in &pairs {
                 if k == "cursor" && paged && !cursor_seen {
                     cursor_seen = true;
                     cursor = Some(v.as_str()).filter(|c| !c.is_empty());
                     continue;
                 }
+                if let Some(max) = page_max
+                    && k == "limit"
+                    && !limit_seen
+                {
+                    limit_seen = true;
+                    match limit_from_text(v, max) {
+                        Ok(l) => limit = l,
+                        Err(b) => return json_bad_param(live, &b),
+                    }
+                    continue;
+                }
                 match defs.iter().position(|d| d.name == *k) {
                     Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
                         match param_from_text(&defs[pi], Some(v), &live.enums, false) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(b) => return json_bad_param(&b),
+                            Err(b) => return json_bad_param(live, &b),
                         }
                     }
-                    _ => return json_bad_param(&unknown_param(k)),
+                    _ => return json_bad_param(live, &unknown_param(k)),
                 }
             }
             for (def, p) in defs.iter().zip(params) {
@@ -1619,16 +1739,16 @@ impl App {
                     .unwrap_or_else(|| param_from_text(def, None, &live.enums, false))
                 {
                     Ok(v) => args.push(v),
-                    Err(b) => return json_bad_param(&b),
+                    Err(b) => return json_bad_param(live, &b),
                 }
             }
         } else {
             if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
-                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
+                return api_error(live, StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
             }
             let body = match Self::body(req).await {
                 Ok(b) => b,
-                Err(s) => return json_error(s, body_code(s)),
+                Err(s) => return api_error(live, s, body_code(s)),
             };
             let Some(Json::Obj(items)) = json::parse(&body) else {
                 return bad("invalid_json");
@@ -1638,27 +1758,28 @@ impl App {
                     Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
                         match param_from_json(&defs[pi], Some(v), &live.enums) {
                             Ok(val) => params[pi] = Some(val),
-                            Err(b) => return json_bad_param(&b),
+                            Err(b) => return json_bad_param(live, &b),
                         }
                     }
-                    _ => return json_bad_param(&unknown_param(k)),
+                    _ => return json_bad_param(live, &unknown_param(k)),
                 }
             }
             for (def, p) in defs.iter().zip(params) {
                 match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
                     Ok(v) => args.push(v),
-                    Err(b) => return json_bad_param(&b),
+                    Err(b) => return json_bad_param(live, &b),
                 }
             }
         }
         if api.is_view {
             let view = &program.views[api.target];
             let res = self.store.read().map_err(ExecError::from).and_then(|r| {
-                if api.operator {
-                    run_view_operator(&program.schema, &r, view, &args, cursor, now)
+                let caller = if api.operator {
+                    Caller::Operator
                 } else {
-                    run_view(&program.schema, &r, view, &args, user, cursor, now)
-                }
+                    Caller::User(user)
+                };
+                run_view_sized(&program.schema, &r, view, &args, caller, cursor, limit, now)
             });
             *exec_us = started.elapsed().as_micros() as u64;
             match res {
@@ -1678,10 +1799,18 @@ impl App {
                     }
                     json(StatusCode::OK, out)
                 }
-                Err(e) => json_error(exec_status(&e), exec_code(&e)),
+                // Un `check` de la vue : le statut de son code, 400 sans lui.
+                Err(e) => api_view_error(live, view, &e),
             }
         } else {
             let action = &program.actions[api.target];
+            // `returns <vue>(...)` : les paramètres servent encore après
+            // l'action. Sans lui, rien n'est copié.
+            let kept = if api.returns.is_some() {
+                args.clone()
+            } else {
+                Vec::new()
+            };
             let res = match action.builtin {
                 Some(Builtin::ClockRead) => {
                     let fixed = self.clock.fixed();
@@ -1706,8 +1835,52 @@ impl App {
                 }
             };
             *exec_us = started.elapsed().as_micros() as u64;
-            match res {
-                Ok(written) => {
+            match (res, &api.returns) {
+                // L'action est validée ; sa réponse est l'objet de la vue,
+                // lue dans une nouvelle transaction, sous sa propre règle. Un
+                // refus de la vue donne son erreur : l'écriture reste faite.
+                (Ok(written), Some(ret)) => {
+                    let view = &program.views[ret.view];
+                    let vargs: Vec<Value> = ret
+                        .args
+                        .iter()
+                        .zip(&view.params)
+                        .map(|(a, def)| match a {
+                            RetSrc::Value(i) => written.values.get(*i).cloned().unwrap_or(Value::Null),
+                            RetSrc::Param(i) => kept.get(*i).cloned().unwrap_or(Value::Null),
+                            RetSrc::Default => def.default.clone(),
+                        })
+                        .collect();
+                    // Une valeur rendue `null` pour un paramètre obligatoire
+                    // ne désigne aucune ligne.
+                    let res = if vargs
+                        .iter()
+                        .zip(&view.params)
+                        .any(|(v, def)| v.is_null() && !def.nullable)
+                    {
+                        Err(ExecError::NotFound)
+                    } else {
+                        self.store.read().map_err(ExecError::from).and_then(|r| {
+                            let caller = if api.operator {
+                                Caller::Operator
+                            } else {
+                                Caller::User(user)
+                            };
+                            // L'horloge est relue : l'action vient d'écrire.
+                            run_view_sized(&program.schema, &r, view, &vargs, caller, None, None, self.clock.now())
+                        })
+                    };
+                    *exec_us = started.elapsed().as_micros() as u64;
+                    match res {
+                        Ok(res) => {
+                            let mut out = String::with_capacity(4096);
+                            json_object(&res.rows[0], &view.out, &live.enums, &mut out);
+                            json(StatusCode::from_u16(api.status).unwrap_or(StatusCode::OK), out)
+                        }
+                        Err(e) => api_view_error(live, view, &e),
+                    }
+                }
+                (Ok(written), None) => {
                     let fields: Vec<Field> = action
                         .returns
                         .iter()
@@ -1722,11 +1895,11 @@ impl App {
                     json(StatusCode::from_u16(api.status).unwrap_or(StatusCode::OK), out)
                 }
                 // `check ... status <n>` : le statut du code, 400 sans lui.
-                Err(ExecError::Failed(code)) => json_error(
+                (Err(ExecError::Failed(code)), _) if action_check_code(action, &code) => json_error(
                     StatusCode::from_u16(action.status_of(&code)).unwrap_or(StatusCode::BAD_REQUEST),
                     &code,
                 ),
-                Err(e) => json_error(exec_status(&e), exec_code(&e)),
+                (Err(e), _) => api_error(live, exec_status(&e), exec_code(&e)),
             }
         }
     }

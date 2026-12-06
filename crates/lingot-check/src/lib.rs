@@ -1028,7 +1028,11 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
                 "E0207",
                 p.name.span,
                 format!("parameter name `{}` is reserved here", p.name.name),
-                "a paged view receives `cursor` implicitly; do not declare it",
+                if p.name.name == "limit" {
+                    "a `page n max m` view receives `limit` implicitly; do not declare it"
+                } else {
+                    "a paged view receives `cursor` implicitly; do not declare it"
+                },
             );
             ok = false;
             continue;
@@ -1241,7 +1245,11 @@ fn compile_policy(
 pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`; a request then reaches `operator` views and actions only with that header set to the value of that environment variable";
 
 fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
-    let reserved: &[&str] = if v.page.is_some() { &["cursor"] } else { &[] };
+    let reserved: &[&str] = match (v.page, v.page_max) {
+        (Some(_), Some(_)) => &["cursor", "limit"],
+        (Some(_), None) => &["cursor"],
+        _ => &[],
+    };
     let prm = params(c, &v.params, reserved);
     let no_files = no_file_params(c, &v.params, "view");
     let mut unit = Unit {
@@ -1258,6 +1266,9 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         );
         pol = None;
     }
+    // Les conditions d'entrée se jugent hors de la requête : ni ses lignes,
+    // ni son `scan (...)`.
+    let checks = view_checks(c, &mut unit, v);
     let prm = prm?;
     let mut scopes = Vec::new();
     // Seule une vue `returns one` peut rendre un fichier, pour `download`.
@@ -1271,6 +1282,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.view_scan = compile::ViewScan::No;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
+    let checks = checks?;
     if !no_files {
         return None;
     }
@@ -1343,6 +1355,18 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
                 );
                 ok = false;
             }
+            if let Some((m, msp)) = v.page_max {
+                if !(n..=1000).contains(&m) {
+                    c.err(
+                        "E0402",
+                        msp,
+                        format!("maximum page size {m} is out of range"),
+                        format!("write `page {n} max m` with m between {n} (the default size) and 1000; without `max`, the page size is fixed and the view takes no `limit`"),
+                    );
+                    ok = false;
+                }
+                p.query.page_max = Some(m);
+            }
             ok &= check_paged(c, v, &p.query);
             p.query.page = Some(n);
         }
@@ -1373,10 +1397,75 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         returns_one: v.returns_one,
         policy,
         policy_text,
+        checks,
         query: p.query,
         out: p.fields,
         nslots: unit.nslots,
     })
+}
+
+/// Nombre maximal de `check` d'une vue.
+const VIEW_CHECKS_MAX: usize = 8;
+
+/// Conditions d'entrée d'une vue : `check <cond> else '<code>' [status n]`
+/// avant le `select`. Chacune lit les paramètres, `session.user_id`,
+/// l'horloge, des prédicats et des `exists (...)` bornés ; jamais une ligne
+/// de la vue, un agrégat ou une suite.
+fn view_checks(c: &mut Compiler, unit: &mut Unit, v: &ast::ViewDecl) -> Option<Vec<ViewCheck>> {
+    let name = &v.name.name;
+    let mut ok = true;
+    if let Some(extra) = v.checks.get(VIEW_CHECKS_MAX) {
+        c.err(
+            "E0221",
+            extra.span,
+            format!("view `{name}` has {} `check`, more than {VIEW_CHECKS_MAX}", v.checks.len()),
+            format!("keep at most {VIEW_CHECKS_MAX}: join conditions that give the same code with `and`, or move a rule into a predicate"),
+        );
+        ok = false;
+    }
+    let mut out: Vec<ViewCheck> = Vec::with_capacity(v.checks.len());
+    for k in &v.checks {
+        let status = k.status.map_or(400, |s| s.0);
+        let mut this_ok = true;
+        if !compile::check_code_ok(&k.code) {
+            c.err(
+                "E0221",
+                k.span,
+                format!("error code '{}' is not an identifier", k.code),
+                "use lowercase letters, digits and `_`, for example 'day_out_of_range'",
+            );
+            this_ok = false;
+        }
+        if let Some(prev) = out.iter().find(|x| x.code == k.code).map(|x| x.status)
+            && prev != status
+        {
+            c.err(
+                "E0221",
+                k.status.map_or(k.span, |s| s.1),
+                format!(
+                    "error code '{}' has two statuses in this view: {prev} and {status}",
+                    k.code
+                ),
+                format!(
+                    "a code has one status: write `status {}` on every `check` that gives '{}', or use two codes",
+                    prev.max(status),
+                    k.code
+                ),
+            );
+            this_ok = false;
+        }
+        let mut scopes = Vec::new();
+        match c.expr(unit, &mut scopes, &PEnv::Unit, &k.cond, Some(ColType::Bool), &mut None) {
+            Some(t) if c.want_bool(&t, k.cond.span, "`check` condition") && this_ok => out.push(ViewCheck {
+                cond: t.e,
+                code: k.code.clone(),
+                status,
+                text: report::fmt_expr(&k.cond),
+            }),
+            _ => ok = false,
+        }
+    }
+    ok.then_some(out)
 }
 
 /// Contrôle le `scan (...)` d'une vue, avant sa requête. Rend ce que le

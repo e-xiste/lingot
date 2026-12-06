@@ -24,7 +24,38 @@ pub struct Config {
     pub operator: Option<Operator>,
     /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
     pub max_file_bytes: usize,
+    /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
+    pub max_rows_read: u64,
+    /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
+    /// des routes `expose`). Vide sans la section.
+    pub api_errors: Vec<(String, String)>,
 }
+
+/// Codes d'erreur que le serveur produit lui-même dans les réponses JSON des
+/// routes `expose` : les seuls que `[api.errors]` renomme. Les codes des
+/// `check` de la source n'en font pas partie.
+pub const API_ERROR_CODES: [&str; 20] = [
+    "bad_path",
+    "bad_query",
+    "body_too_large",
+    "division_by_zero",
+    "forbidden",
+    "foreign_key_violation",
+    "internal",
+    "invalid_cursor",
+    "invalid_json",
+    "invalid_param",
+    "invalid_redirect",
+    "method_not_allowed",
+    "not_found",
+    "overflow",
+    "password_too_short",
+    "timeout",
+    "too_costly",
+    "unauthenticated",
+    "unique_violation",
+    "unsupported_media_type",
+];
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
 /// `[uploads] max_file_bytes`.
@@ -54,8 +85,24 @@ pub enum Ty {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
+    /// Nom de la colonne, ou clé dans son objet imbriqué.
     pub name: String,
     pub ty: Ty,
+    /// Alias pointé `as objet.clé` : la colonne est une clé d'un objet
+    /// imbriqué. Les lignes restent plates (une valeur par `Field`) ; seuls
+    /// le rendu JSON et les chemins de gabarit suivent cette forme.
+    pub object: Option<Nested>,
+}
+
+/// Place d'une colonne dans un objet imbriqué, fixée à la compilation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Nested {
+    /// Nom de l'objet.
+    pub name: String,
+    /// Sur la première clé de l'objet, là où il est rendu : les rangs de
+    /// toutes ses clés dans la ligne, dans l'ordre du `select` (le sien en
+    /// tête). Vide sur les clés suivantes, rendues avec la première.
+    pub keys: Vec<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -307,6 +354,10 @@ pub struct Query {
     /// Taille de page : pagination par curseur sur l'index de la première
     /// table.
     pub page: Option<u64>,
+    /// `page n max m` : la plus grande taille de page que l'appelant peut
+    /// demander par le paramètre implicite `limit`. `None` : la taille est
+    /// fixe.
+    pub page_max: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -328,9 +379,25 @@ pub struct View {
     pub policy: Policy,
     /// Texte de la règle, pour `lingot access`.
     pub policy_text: String,
+    /// Conditions d'entrée (`check ... else 'code'`), dans l'ordre de la
+    /// source : jugées après la règle d'accès, avant le curseur et la
+    /// requête. Vide pour la plupart des vues.
+    pub checks: Vec<ViewCheck>,
     pub query: Query,
     pub out: Vec<Field>,
     pub nslots: usize,
+}
+
+/// Condition d'entrée d'une vue. Elle échoue si `cond` ne vaut pas `true`
+/// (`null` compris) ; la vue rend alors `code`, avec `status` par HTTP.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ViewCheck {
+    pub cond: CExpr,
+    pub code: String,
+    /// L'un de `CHECK_STATUSES` ; 400 sans `status`.
+    pub status: u16,
+    /// Texte de la condition, pour `lingot explain`.
+    pub text: String,
 }
 
 impl Query {
@@ -345,6 +412,18 @@ impl Query {
 impl View {
     pub fn paged(&self) -> bool {
         self.query.page.is_some()
+    }
+
+    /// Plus grande taille de page que l'appelant peut demander par `limit`
+    /// (`page n max m`) ; `None` si la vue ne reçoit pas `limit`.
+    pub fn page_max(&self) -> Option<u64> {
+        self.query.page_max
+    }
+
+    /// Statut HTTP d'un code d'erreur de cette vue : celui de son `check`,
+    /// 400 pour les codes produits par Lingot (`overflow`...).
+    pub fn status_of(&self, code: &str) -> u16 {
+        self.checks.iter().find(|c| c.code == code).map_or(400, |c| c.status)
     }
 
     /// La vue parcourt une table qu'elle déclare par `scan (...)` : un accès
@@ -569,6 +648,10 @@ pub struct Load {
     pub args: Vec<ArgSrc>,
     /// Source du curseur pour une vue paginée.
     pub cursor: Option<usize>,
+    /// Paramètre `int` de la page qui porte la taille de page (`limit =>
+    /// :limit`), pour une vue `page n max m` ; `null` vaut la taille par
+    /// défaut.
+    pub limit: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -605,6 +688,30 @@ pub struct Api {
     pub path: String,
     pub segs: Vec<ApiSeg>,
     pub status: u16,
+    /// `returns <vue>(...)` : la réponse d'une action est celle de cette vue.
+    /// `None` pour une vue et pour une action qui répond par son `return`.
+    pub returns: Option<ApiReturns>,
+}
+
+/// Vue `returns one` qui forme la réponse d'une action exposée : lue après
+/// la validation de l'action, dans une nouvelle transaction de lecture, sous
+/// sa propre règle et avec les droits de l'appelant.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ApiReturns {
+    pub view: usize,
+    /// Un argument par paramètre de la vue.
+    pub args: Vec<RetSrc>,
+}
+
+/// Origine d'un argument de la vue d'un `returns`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum RetSrc {
+    /// Rang dans les valeurs rendues par le `return` de l'action.
+    Value(usize),
+    /// Rang dans les paramètres de l'action.
+    Param(usize),
+    /// Argument absent : défaut de la vue.
+    Default,
 }
 
 #[derive(Clone, Debug, PartialEq)]

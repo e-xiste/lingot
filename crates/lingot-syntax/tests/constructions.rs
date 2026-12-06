@@ -1034,3 +1034,140 @@ fn let_expression_account_calls_and_check_status() {
     // Le point-virgule reste obligatoire.
     assert_eq!(err("action a() as begin let x = 1 end;").code, "E0101");
 }
+
+#[test]
+fn a_dotted_alias_names_an_object_and_its_key() {
+    let d = ok(
+        "view v(id id) as select b.id, s.id as service.id, s.name as service.name, s.price as price
+           from bookings b join services s on s.id = b.service_id where b.id = :id order by service.name limit 5;",
+    );
+    let Decl::View(v) = &d[0] else { panic!() };
+    let names: Vec<(Option<&str>, Option<&str>)> = v
+        .select
+        .items
+        .iter()
+        .map(|i| {
+            (
+                i.object.as_ref().map(|o| o.name.as_str()),
+                i.alias.as_ref().map(|a| a.name.as_str()),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (None, None),
+            (Some("service"), Some("id")),
+            (Some("service"), Some("name")),
+            (None, Some("price"))
+        ]
+    );
+    // Un seul niveau.
+    let e = err("view v() as select s.id as a.b.c from services s limit 1;");
+    assert!(e.code == "E0220" && e.message.contains("one level"), "{e:?}");
+    // Ni mot réservé, ni majuscule, ni clé manquante.
+    assert_eq!(
+        err("view v() as select s.id as a.from from services s limit 1;").code,
+        "E0101"
+    );
+    assert_eq!(
+        err("view v() as select s.id as a. from services s limit 1;").code,
+        "E0101"
+    );
+    assert_eq!(
+        err("view v() as select s.id as a.B from services s limit 1;").code,
+        "E0103"
+    );
+    // Le `return` d'une action rend des valeurs plates.
+    let e = err("action a(id id) as begin return :id as item.id; end;");
+    assert!(e.code == "E0220" && e.fix.contains("as item_id"), "{e:?}");
+}
+
+#[test]
+fn a_view_reads_its_checks_and_its_maximum_page_size() {
+    let d = ok("view v(staff_id id, day date) as
+           check :day >= today() else 'too_early'
+           check exists (select 1 from staff s where s.id = :staff_id) else 'unknown_staff' status 404
+           select b.id from bookings b where b.staff_id = :staff_id order by b.start, b.id page 50 max 100;");
+    let Decl::View(v) = &d[0] else { panic!() };
+    let checks: Vec<(&str, Option<u16>)> = v
+        .checks
+        .iter()
+        .map(|k| (k.code.as_str(), k.status.map(|s| s.0)))
+        .collect();
+    assert_eq!(checks, [("too_early", None), ("unknown_staff", Some(404))]);
+    assert_eq!((v.page.map(|p| p.0), v.page_max.map(|p| p.0)), (Some(50), Some(100)));
+    // Sans eux : rien.
+    let d = ok("view v() as select b.id from bookings b where b.id = 1 page 50;");
+    let Decl::View(v) = &d[0] else { panic!() };
+    assert!(v.checks.is_empty() && v.page_max.is_none());
+
+    // Pas de `;` après un `check` de vue ; les statuts d'une action.
+    let e = err("view v(n int) as check :n > 0 else 'bad'; select b.id from bookings b limit 1;");
+    assert!(e.code == "E0101" && e.fix.contains("takes no `;`"), "{e:?}");
+    let e = err("view v(n int) as check :n > 0 else 'bad' status 500 select b.id from bookings b limit 1;");
+    assert!(e.code == "E0101" && e.message.contains("status 500"), "{e:?}");
+    assert_eq!(
+        err("view v(n int) as check :n > 0 select b.id from bookings b limit 1;").code,
+        "E0101"
+    );
+    // `max` ne suit que `page n`, avec un entier.
+    let e = err("view v() as select b.id from bookings b limit 5 max 10;");
+    assert!(
+        e.code == "E0101" && e.fix.contains("`max` follows a page size only"),
+        "{e:?}"
+    );
+    assert_eq!(err("view v() as select b.id from bookings b page 5 max;").code, "E0101");
+    // Un prédicat n'a pas de `check`.
+    let e = err("predicate p(n int) as check :n > 0 else 'bad' :n > 0;");
+    assert!(e.code == "E0101" && e.fix.contains("has no `check`"), "{e:?}");
+
+    // `limit` : paramètre d'une page et argument nommé, rien d'autre.
+    let d = ok(
+        "page \"/a\" (cursor text = null, limit int = null) load a = v(cursor => :cursor, limit => :limit) render \"a.html\";",
+    );
+    let Decl::Page(p) = &d[0] else { panic!() };
+    assert_eq!(p.params[1].name.name, "limit");
+    assert_eq!(p.loads[0].args[1].0.name, "limit");
+    for src in [
+        "view v(limit int) as select b.id from bookings b limit 1;",
+        "action a(limit int) as begin return :limit as n; end;",
+        "predicate p(limit int) as :limit > 0;",
+        "download \"/f/{id}\" (id id, limit int = null) from v(id => :id);",
+        "page \"/a\" (order int = null) render \"a.html\";",
+        "page \"/a\" (n int = null) load limit = v() render \"a.html\";",
+    ] {
+        let e = err(src);
+        assert!(e.code == "E0101" && e.message.contains("reserved word"), "{src}: {e:?}");
+    }
+}
+
+/// `returns <vue>(<param> => <nom>, ...)` : après le chemin et `status`, des
+/// noms nus pour valeurs.
+#[test]
+fn expose_returns() {
+    let d = ok(
+        "expose action a as post \"/api/a\" status 201 returns one(id => id, day => day); expose action b as put \"/api/b\" returns mine(); expose action c as delete \"/api/c\";",
+    );
+    let Decl::Expose(e) = &d[0] else { panic!() };
+    let r = e.returns.as_ref().unwrap();
+    assert_eq!((e.status, r.view.name.as_str()), (Some(201), "one"));
+    let args: Vec<(&str, &str)> = r.args.iter().map(|(p, n)| (p.name.as_str(), n.name.as_str())).collect();
+    assert_eq!(args, [("id", "id"), ("day", "day")]);
+    assert!(
+        matches!(&d[1], Decl::Expose(e) if e.status.is_none() && e.returns.as_ref().is_some_and(|r| r.args.is_empty()))
+    );
+    assert!(matches!(&d[2], Decl::Expose(e) if e.returns.is_none()));
+    // Une valeur est un nom : ni paramètre, ni littéral, ni session.
+    for bad in [":id", "3", "'x'", "session.user_id", "null"] {
+        let e = err(&format!("expose action a as post \"/api/a\" returns one(id => {bad});"));
+        assert!(e.code == "E0101" && e.fix.contains("without `:`"), "{bad}: {e:?}");
+    }
+    // `status` précède `returns` ; les arguments sont nommés.
+    assert_eq!(
+        err("expose action a as post \"/api/a\" returns one(id => id) status 201;").code,
+        "E0101"
+    );
+    assert_eq!(err("expose action a as post \"/api/a\" returns one(id);").code, "E0101");
+    assert_eq!(err("expose action a as post \"/api/a\" returns one;").code, "E0101");
+}

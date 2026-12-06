@@ -50,6 +50,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
         Some(p) => {
             // `today()` suit le fuseau de l'application.
             lingot_store::tz::set(lingot_store::tz::Tz::load(&p.config.timezone)?);
+            lingot_exec::set_row_budget(p.config.max_rows_read);
             Ok(p)
         }
         None => {

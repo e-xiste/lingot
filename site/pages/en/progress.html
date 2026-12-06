@@ -34,7 +34,9 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Accounts: signup with a profile, forgotten password, redirect by role.</li>
 <li><span class="tag tag-done">Done</span>Uploaded files.</li>
 <li><span class="tag tag-done">Done</span>Text search; sorting and grouping by a computed value; series of values; declared scans.</li>
-<li><span class="tag tag-now">Next</span>Shape of API responses: nested objects.</li>
+<li><span class="tag tag-done">Done</span>Shape of API responses: nested objects, page size, error codes.</li>
+<li><span class="tag tag-done">Done</span>Read budget per request.</li>
+<li><span class="tag tag-now">Next</span>Write the Bookings application in Lingot and pass its suite of 322 tests.</li>
 <li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
@@ -79,6 +81,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>6 December 2026</dt>
+<dd><p><strong>Read budget.</strong> Our tester agent stopped the server with nine requests: a public view, accepted by the compiler, whose join read without end. Every view and every action now stops beyond 200,000 rows read (<code>max_rows_read</code>), with the code <code>too_costly</code>. Compile-time rules say how a query reads; only this budget says how much.</p></dd>
+<dd><p><strong>Shape of API responses.</strong> Nested objects (<code>s.name as service.name</code>), page size chosen by the caller (<code>page 50 max 100</code>), entry conditions on a view (<code>check ... else 'invalid'</code>), an action answered by a view, renamable error codes.</p></dd>
 <dd><p><strong>Queries.</strong> Sorting and grouping on a computed value (<code>group by date(b.start)</code>), series of values (<code>generate_series(0, 35)</code>), text search (<code>contains</code>). A view that must read a whole table, such as a catalog, declares it: <code>scan (services)</code>. Lingot still rejects a scan that is not written down.</p></dd>
 <dd><p><strong>File uploads: availability.</strong> Our tester agent found no leak, but two ways to saturate the server. The body is no longer read before knowing who sends it, uploads in progress share 256 MiB of memory, and an upload that stalls is dropped.</p></dd>
 <dd><p><strong>Uploaded files.</strong> A <code>file</code> type for columns and action parameters. A file's type is recognized from its content, never from its name. <code>download "/attachments/{id}" (id id) from attachment_file(id =&gt; :id);</code> serves it as an attachment, under the view's access rule, never as a page.</p></dd>

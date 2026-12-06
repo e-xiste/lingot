@@ -1,7 +1,7 @@
 //! Lecture de `lingot.toml` : un sous-ensemble de TOML suffit (sections,
 //! chaînes, entiers), lu à la main.
 
-use crate::ir::{Config, Operator};
+use crate::ir::{API_ERROR_CODES, Config, Operator};
 use lingot_syntax::{Diagnostic, Span};
 
 const FILE: &str = "lingot.toml";
@@ -29,6 +29,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         login_attempts_per_minute: 10,
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
+        max_rows_read: 200_000,
+        api_errors: Vec::new(),
     };
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)
     let mut token_env: Option<String> = None;
@@ -55,11 +57,18 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "operator" {
                 op_line.get_or_insert(ln);
             }
-            if !matches!(section.as_str(), "server" | "auth" | "data" | "operator" | "uploads") {
+            if !matches!(
+                section.as_str(),
+                "server" | "auth" | "data" | "operator" | "uploads" | "api.errors"
+            ) {
                 fail(
                     ln,
                     format!("unknown section `[{section}]`"),
-                    "sections are `[server]`, `[auth]`, `[data]`, `[operator]` and `[uploads]`",
+                    if section == "api" {
+                        "the only section of the API is `[api.errors]`, with one `server_code = \"new_name\"` per line"
+                    } else {
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]` and `[api.errors]`"
+                    },
                 );
                 ok = false;
             }
@@ -76,6 +85,46 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 .and_then(|x| x.strip_suffix('"'))
                 .map(|x| x.to_string())
         };
+        // `[api.errors]` : chaque clé est un code du serveur, sa valeur le
+        // nom rendu à sa place dans les réponses JSON.
+        if section == "api.errors" {
+            let name = as_str(val).filter(|s| {
+                (1..=40).contains(&s.len())
+                    && s.starts_with(|c: char| c.is_ascii_lowercase())
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            });
+            if !API_ERROR_CODES.contains(&key) {
+                fail(
+                    ln,
+                    format!("`{key}` is not an error code of the server"),
+                    &format!(
+                        "`[api.errors]` renames only the codes that Lingot produces: {}; the code of a `check` is renamed in the source",
+                        API_ERROR_CODES.join(", ")
+                    ),
+                );
+                ok = false;
+            } else if cfg.api_errors.iter().any(|(k, _)| k == key) {
+                fail(
+                    ln,
+                    format!("error code `{key}` is renamed twice"),
+                    &format!("keep one line `{key} = \"...\"` in `[api.errors]`"),
+                );
+                ok = false;
+            } else if let Some(name) = name {
+                cfg.api_errors.push((key.to_string(), name));
+            } else {
+                fail(
+                    ln,
+                    format!("the new name of error code `{key}` must be a quoted lowercase identifier"),
+                    &format!(
+                        "write `{key} = \"invalid\"`: a lowercase letter, then lowercase letters, digits or `_`, 40 characters at most"
+                    ),
+                );
+                ok = false;
+            }
+            continue;
+        }
         let full = if section.is_empty() {
             key.to_string()
         } else {
@@ -136,6 +185,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         ln,
                         "`proxies` must be a number between 0 and 4".into(),
                         "write `proxies = 1` when one reverse proxy sits in front of Lingot, or remove the key",
+                    );
+                    ok = false;
+                }
+            },
+            "server.max_rows_read" => match val.parse::<u64>() {
+                Ok(n) if (1_000..=100_000_000).contains(&n) => cfg.max_rows_read = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`max_rows_read` must be a number of rows between 1000 and 100000000".into(),
+                        "write `max_rows_read = 200000` (the default): a view or an action that reads more rows stops with the code `too_costly`",
                     );
                     ok = false;
                 }
@@ -238,7 +298,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, and the section `[api.errors]`",
                 );
                 ok = false;
             }

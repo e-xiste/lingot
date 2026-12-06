@@ -120,15 +120,45 @@ pub fn json_value(v: &Value, ty: &Ty, enums: &[Vec<String>], out: &mut String) {
     }
 }
 
+/// Écrit une ligne en objet JSON. Les colonnes d'un alias pointé
+/// (`as objet.clé`) forment un objet imbriqué, jamais `null` en bloc : sans
+/// ligne jointe par un `left join`, ses valeurs sont `null` une à une.
 pub fn json_object(row: &[Value], fields: &[Field], enums: &[Vec<String>], out: &mut String) {
     out.push('{');
-    for (i, (v, f)) in row.iter().zip(fields).enumerate() {
-        if i > 0 {
+    let mut first = true;
+    for (v, f) in row.iter().zip(fields) {
+        // Alias pointé : l'objet est écrit à la place de sa première clé,
+        // d'après les rangs fixés à la compilation ; ses autres clés sont
+        // déjà rendues.
+        let keys = match &f.object {
+            None => None,
+            Some(o) if o.keys.is_empty() => continue,
+            Some(o) => Some(o),
+        };
+        if !first {
             out.push(',');
         }
-        out.push_str(&json_str(&f.name));
-        out.push(':');
-        json_value(v, &f.ty, enums, out);
+        first = false;
+        let Some(o) = keys else {
+            out.push_str(&json_str(&f.name));
+            out.push(':');
+            json_value(v, &f.ty, enums, out);
+            continue;
+        };
+        out.push_str(&json_str(&o.name));
+        out.push_str(":{");
+        for (n, &k) in o.keys.iter().enumerate() {
+            let (Some(v), Some(f)) = (row.get(k), fields.get(k)) else {
+                continue;
+            };
+            if n > 0 {
+                out.push(',');
+            }
+            out.push_str(&json_str(&f.name));
+            out.push(':');
+            json_value(v, &f.ty, enums, out);
+        }
+        out.push('}');
     }
     out.push('}');
 }

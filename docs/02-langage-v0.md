@@ -121,18 +121,19 @@ view list_tasks(list_id id, done bool = null, tag_id id = null) as
   page 50;
 ```
 
-Forme : `view nom(param type [= défaut], ...) [returns one] as <select> [page n];`
+Forme : `view nom(param type [= défaut], ...) [returns one] as [check ...] <select> [page n [max m]];`
 
 - Un paramètre sans défaut est obligatoire.
 - `returns one` : la vue rend un objet. Zéro ligne donne « introuvable » (404).
-- `page n` : pagination par curseur. La vue reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor` (`null` à la fin). Le `order by` doit se terminer par une colonne unique.
+- `page n` : pagination par curseur. La vue reçoit un paramètre implicite `cursor` et rend `rows` et `next_cursor` (`null` à la fin). Le `order by` doit se terminer par une colonne unique. Depuis le 6 décembre 2026, `page n max m` ajoute le paramètre implicite `limit` (section « Forme des réponses de l'API »).
+- Depuis le 6 décembre 2026, une vue peut juger ses paramètres avant son `select` par `check <cond> else '<code>' [status n]` (même section) : elle ne fait plus que filtrer.
 - Toute vue sans `returns one` porte soit `page n`, soit `limit n` avec n ≤ 1000.
 
 Sous-ensemble de `select` accepté :
 
 | Élément | Formes acceptées |
 |---|---|
-| Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
+| Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` ; alias pointé `as objet.clé` pour un objet imbriqué (section « Forme des réponses de l'API ») |
 | `from` | une table avec alias, ou une suite `generate_series(a, b[, pas]) g` (section « Requêtes », 6 décembre 2026), puis `join` et `left join` sur des égalités de colonnes |
 | `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `||`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
@@ -145,7 +146,7 @@ Sous-ensemble de `select` accepté :
 `today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
 
 
-`array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100.
+`array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100. Depuis le 6 décembre 2026, elle peut aussi partir d'une suite `generate_series`, sans égalité avec la ligne (section « Forme des réponses de l'API »).
 
 `(select <agrégat> from ... where ...) as nom` rend un total pour chaque ligne (ajout du 5 décembre 2026). Elle projette un seul agrégat (`count`, `sum`, `min`, `max`, ou `coalesce` d'un agrégat), est corrélée par égalité, et ne porte ni `group by`, ni `order by`, ni `limit`. Elle n'existe que dans la projection d'une vue ; on ne trie ni ne filtre sur sa valeur. Une infraction est une E0404.
 
@@ -367,8 +368,8 @@ expose action create_task as post "/api/lists/{list_id}/tasks" status 201;
 - Le chemin commence par `/api/`.
 - Paramètres : segments du chemin, puis chaîne de requête (`get`) ou corps JSON (`post`).
 - Authentification : `Authorization: Bearer <jeton>`. Les cookies sont ignorés sur `/api/`.
-- Réponses : vue paginée ou à `limit` `{"rows": [...], "next_cursor": ...}` ; vue `returns one` un objet ; action l'objet de `return`, ou `{}`.
-- Erreurs : `{"error": {"code": "..."}}` avec 400 (paramètre ou `check`), 401 (jeton absent ou invalide), 403 (règle refusée), 404 (introuvable).
+- Réponses : vue paginée ou à `limit` `{"rows": [...], "next_cursor": ...}` ; vue `returns one` un objet ; action l'objet de `return`, ou `{}`, ou l'objet d'une vue nommée par `returns <vue>(...)` (section « Forme des réponses de l'API »). Une ligne est un objet plat, sauf les colonnes à alias pointé, rendues en objets imbriqués (section « Forme des réponses de l'API »).
+- Erreurs : `{"error": {"code": "..."}}` avec 400 (paramètre ou `check`, d'une action ou d'une vue ; ou le `status` de ce `check`), 401 (jeton absent ou invalide), 403 (règle refusée), 404 (introuvable). Les codes que le serveur produit lui-même se renomment par `[api.errors]` dans `lingot.toml` (même section).
 
 ## 5. Gabarits
 
@@ -381,7 +382,7 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 | `{{#if expr}} ... {{else}} ... {{/if}}` | Condition |
 | `{{> nom}}` | Inclusion de `templates/_nom.html`, dans la portée courante |
 
-Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page.
+Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page. Une colonne à alias pointé se lit par son chemin entier : `{{b.service.name}}` (section « Forme des réponses de l'API »).
 
 Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée) et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
 
@@ -858,7 +859,7 @@ view free_slots(staff_id id, day date, minutes int) as
 - Forme : `generate_series(a, b)` ou `generate_series(a, b, pas)`, première source d'un `from`, avec alias obligatoire (sans `as`). Une colonne, `g.value`, de type `int`, jamais nulle. Bornes incluses ; `a > b` : aucune ligne ; pas par défaut : 1. `generate_series` n'est pas un nom de table (E0209).
 - `a`, `b`, `pas` : des `int` constants pour la requête (littéraux, paramètres, calculs sur eux), jamais nuls (un paramètre à défaut `null` s'écrit `coalesce(:n, 0)`), sans colonne ni sous-requête. Un pas littéral nul ou négatif, ou des bornes littérales qui donnent plus de 1 000 valeurs, sont refusés à la compilation (E0407).
 - À l'exécution : plus de 1 000 valeurs, ou un pas nul ou négatif, font échouer la requête avec le code `overflow` (400), même quand la suite serait vide. Le calcul du nombre de valeurs ne déborde pas, quelles que soient les bornes.
-- Où : en tête d'une vue (`limit n`, ou `returns one` avec un agrégat ; jamais `page`), d'un `insert ... select`, d'un `let n = select <agrégat> ...`. Jamais dans une sous-requête (`exists`, `array`, agrégat par ligne), donc ni dans une règle, ni dans un prédicat, ni dans un `check` ; jamais cible d'une écriture.
+- Où : en tête d'une vue (`limit n`, ou `returns one` avec un agrégat ; jamais `page`), de la sous-requête d'un `array(...)` (section « Forme des réponses de l'API »), d'un `insert ... select`, d'un `let n = select <agrégat> ...`. Jamais dans une autre sous-requête (`exists`, agrégat par ligne), donc ni dans une règle, ni dans un prédicat, ni dans un `check` ; jamais cible d'une écriture.
 - Ensuite : les tables se joignent par `join` / `left join` et restent atteintes par une égalité, qui peut porter sur `g.value` (`join shifts s on s.weekday = g.value`). `exists (...)` et `array(...)` se lient à `g.value` comme à une colonne de la ligne externe : une égalité atteint la table de la sous-requête, et une valeur calculée à partir de `g.value` et de paramètres borne son index. Dans l'exemple, `b.staff_id = :staff_id` est le préfixe de l'index `(staff_id, start)`, et les deux inégalités sur `b.start` en sont les bornes ; la condition sur la fin, qui lit une colonne de la table, reste un filtre.
 - Tri : `order by g.value` (croissant, seul) suit l'ordre de la suite ; tout autre tri se fait en mémoire.
 - Une condition du `where` qui ne lit que la suite est évaluée pour chaque valeur, avant toute table.
@@ -894,6 +895,139 @@ policy all_bookings: is_staff();
 Pour ignorer la casse : `contains(lower(c.name), lower(:q))`. `lower` et `upper` suivent Unicode (`'É'` devient `'é'`) et ne retirent pas les accents : `'e'` ne trouve pas `'é'`.
 
 `contains` est admis partout où une condition l'est (`where`, projection, `check`, `case`, `filter`, règle, prédicat). C'est toujours un filtre appliqué après la lecture, jamais une borne d'index : seul, il ne borne aucune table (E0401). `like` reste refusé (E0110).
+
+## Forme des réponses de l'API (6 décembre 2026)
+
+Huitième tranche après le POC. Elle donne à l'API la forme qu'un contrat écrit d'avance attend, sans rien changer aux réponses des vues et des actions existantes. Six constructions : des objets imbriqués par alias pointé ; une suite dans `array(...)` pour rendre une liste calculée dans un objet ; une taille de page choisie par l'appelant (`page n max m`) ; des conditions d'entrée sur une vue (`check`) ; la réponse d'une action exposée par une vue (`returns`) ; le renommage des codes d'erreur du serveur (`[api.errors]`). Le contrôle des écritures (E0305) ne change pas.
+
+### Objets imbriqués : alias pointé
+
+```sql
+view staff_bookings(staff_id id) as
+  select b.id, s.id as service.id, s.name as service.name, u.id as client.id
+  from bookings b join services s on s.id = b.service_id left join auth_user u on u.id = b.client_id
+  where b.staff_id = :staff_id
+  order by b.start, b.id page 20;
+```
+
+Chaque ligne se rend `{"id": 41, "service": {"id": 3, "name": "Révision"}, "client": {"id": 17}}`.
+
+- Forme : `<expr> as objet.clé`. Un seul niveau : `as a.b.c` est une E0220. `objet` et `clé` sont des identifiants ordinaires (un mot réservé est une E0101).
+- Rendu JSON : l'objet apparaît à la place de sa première clé ; ses clés suivent l'ordre du `select`. Les colonnes d'un même objet n'ont pas à se suivre. Les autres colonnes ne bougent pas, et une vue sans alias pointé rend exactement ce qu'elle rendait.
+- `left join` sans ligne : l'objet reste un objet, ses valeurs sont `null` une à une (`"client": {"id": null}`), jamais `null` en bloc. Pour savoir si la ligne jointe existe, lis son `id`.
+- Noms : un nom désigne une colonne ou un objet, jamais les deux (`select s.name as service, s.id as service.id` est une E0207, dans un ordre comme dans l'autre) ; deux fois la même clé dans un objet est une E0207 ; la même clé dans deux objets est permise. Un objet ne porte pas le nom d'un alias de table visible dans la requête (`s.name as s.name` est une E0220) : `objet.clé` ne désigne ainsi qu'une chose. Un objet peut s'appeler `rows` ou `next_cursor` : il est dans une ligne.
+- Où : dans la projection d'une vue, quelle que soit sa forme (`returns one`, `page`, `limit`, vue groupée), et dans celle d'un `array(select ...)`. Refusé (E0220) dans `insert ... select`, dans une sous-requête d'agrégat par ligne, dans `exists (...)` (donc dans une règle et un prédicat) et dans le `return` d'une action, qui rend des valeurs plates ; un `let ... = select` refuse déjà tout `as` (E0216).
+- Tri : `order by service.name` cite l'alias pointé comme tout alias, avec les mêmes règles (index si la colonne est celle de la première table, sinon tri en mémoire et `limit`). Une clé ne se cite pas sans son objet.
+- Gabarits : la valeur se lit par son chemin entier, `{{b.service.name}}` dans une boucle, `{{booking.service.name}}` pour une vue `returns one`. `{{b.service}}` seul est une E0505 (un objet ne s'affiche pas, ne se teste pas et ne se parcourt pas) ; un chemin inconnu (`{{b.service.price}}`, `{{b.name}}`) aussi, et son `fix` liste les chemins entiers.
+- Exécution : la ligne reste plate, une valeur par colonne du `select`. La forme de sortie est fixée à la compilation (`Field.object` : le nom de l'objet et, sur sa première clé, les rangs de toutes) ; le rendu JSON la suit et un chemin de gabarit se résout en un rang de la ligne. Rien n'est ajouté au chemin d'une requête.
+
+### Suite dans `array(...)`
+
+```sql
+view service_slots(service_id id, staff_id id, day date) returns one as
+  select array(select :day + interval '9 hours' + g.value * interval '15 minutes' as starts_at
+               from generate_series(0, 35) g
+               where :day + interval '9 hours' + g.value * interval '15 minutes' + s.duration_min * interval '1 minute'
+                       <= :day + interval '18 hours'
+                 and not exists (select 1 from bookings b where b.staff_id = :staff_id and ...)
+               order by g.value limit 36) as slots
+  from services s where s.id = :service_id and s.active = true;
+```
+
+La réponse est `{"slots": [{"starts_at": "2027-03-02T09:00:00Z"}, {"starts_at": "2027-03-02T09:15:00Z"}]}`, et 404 (`not_found`) si la prestation manque : c'est la ligne externe qui décide de l'existence, la suite ne fait que remplir la liste.
+
+- Forme rendue : un `array(...)` est toujours une liste d'objets, même à une seule colonne (`[{"starts_at": "..."}]`, jamais `["..."]`). Ce rendu ne change pas.
+- La sous-requête d'un `array(...)` peut partir d'une suite, et elle seule : une suite reste refusée (E0407) dans `exists (...)`, dans une sous-requête d'agrégat par ligne, dans une règle, un prédicat et un `check`.
+- Les règles d'`array(...)` tiennent : `order by` obligatoire, `limit` entre 1 et 100, pas d'agrégat (E0404). L'égalité avec la ligne externe n'est pas exigée quand la sous-requête part d'une suite : la suite la borne d'elle-même (1 000 valeurs au plus).
+- Les règles de la suite tiennent : première source, alias obligatoire, bornes et pas constants pour la requête, jamais nuls. Les bornes lisent les paramètres, pas la ligne externe (`generate_series(0, s.n)` est une E0407) : une valeur de la ligne se compare à `g.value` dans le `where`.
+- Le `where` lit la ligne externe, les paramètres, `g.value` et des `exists (...)`. Une table jointe à la suite reste atteinte par une égalité (E0401 sinon).
+- À l'exécution, la suite est produite une fois par ligne externe. Plus de 1 000 valeurs ou un pas nul ou négatif : `overflow` (400), seulement si la ligne externe existe.
+- Gabarits : `{{#each page.slots as s}}{{s.starts_at}}{{/each}}`, comme tout `array`.
+
+### Taille de page choisie par l'appelant : `page n max m`
+
+```sql
+view staff_bookings(staff_id id) as
+  select b.id, b.start from bookings b
+  where b.staff_id = :staff_id
+  order by b.start, b.id page 50 max 100;
+
+page "/staff/{staff_id}" (staff_id id, cursor text = null, limit int = null)
+  load bookings = staff_bookings(staff_id => :staff_id, cursor => :cursor, limit => :limit)
+  render "staff.html";
+```
+
+- Forme : `page n max m`, avec n ≤ m ≤ 1000 (E0402 sinon). `max` ne suit que `page n` ; après `limit n`, c'est une E0101. Sans `max`, rien ne change : la taille est fixe.
+- La vue reçoit un paramètre implicite `limit`, comme elle reçoit `cursor`. Absent ou vide : n. Sinon un entier de 1 à m, écrit en chiffres seuls.
+- API : `?limit=20`. Hors bornes ou mal formé : 400 `{"error": {"code": "invalid_param", "param": "limit", "expected": "an integer from 1 to 100"}}`. Donné deux fois : paramètre inconnu, comme `cursor`. Sur une vue sans `max`, `limit` est un paramètre inconnu (400 `invalid_param`), comme avant.
+- Page : elle déclare `limit int = null` et le passe par `limit => :limit` ; `null` vaut n. La source est un paramètre `int` de la page, jamais un littéral (E0212). Hors bornes : la page 400 d'un paramètre mal formé (`invalid_param`). Passer `limit` à une vue sans `max` est une E0212. Un `load` peut omettre `limit`.
+- Le curseur est une position dans le tri, indépendante de la taille : il reste valable quand `limit` change d'une page à l'autre.
+- Lexique : `limit` reste un mot réservé. Deux écritures seulement lui sont ouvertes : le nom d'un paramètre **de page** (`limit int = null`) et le nom d'un argument de `load` (`limit => ...`). Aucun paramètre de vue, d'action, de prédicat ou de `download` ne peut s'appeler `limit` (E0101) : une vue `page n max m` ne peut donc pas le déclarer elle-même.
+- `lingot explain` écrit `Limit 50 per page, at most 100 (`limit`), cursor on the index key` et borne les lignes lues par la plus grande page. Sans `max`, la ligne est inchangée.
+- Coût : aucun pour une vue sans `max` (la taille reste lue dans le plan).
+
+### Conditions d'entrée d'une vue : `check`
+
+Une vue ne savait que filtrer : un paramètre hors domaine rendait une liste vide ou un 404. Elle peut maintenant répondre par un code, comme une action.
+
+```sql
+view free_slots(staff_id id, day date) as
+  check :day between today() and today() + 60 else 'day_out_of_range'
+  check exists (select 1 from staff s where s.id = :staff_id) else 'unknown_staff' status 404
+  select b.id, b.start from bookings b
+  where b.staff_id = :staff_id and b.day = :day
+  order by b.start, b.id limit 50;
+```
+
+- Forme : zéro à huit `check <cond> else '<code>' [status n]` entre `as` et `select`, **sans** `;` entre eux (un `;` est une E0101 ; plus de huit, une E0221). Même grammaire et mêmes statuts que dans une action : 400 par défaut, ou `status` 403, 404, 409, 422.
+- Code : minuscules, chiffres et `_`, non vide, comme dans une action (E0221 sinon). Un code n'a qu'un statut par vue (E0221), comme un code d'action n'en a qu'un par action (E0216).
+- Condition : un `bool` qui lit les paramètres, `session.user_id`, `now()`, `today()`, des prédicats et des `exists (...)` bornés comme partout (E0401). Ni colonne de la vue (E0201), ni agrégat (E0214), ni `generate_series` (E0407). Dans une vue `operator`, un `exists` suit les règles de cette unité.
+- Exécution : la règle d'accès d'abord (un appelant refusé reçoit 401 ou 403, jamais le code d'un `check`), puis les `check` dans l'ordre de la source, puis le curseur et la requête. Une condition qui ne vaut pas `true` échoue, `null` compris : pour un paramètre optionnel, écrire `:n is null or :n > 0`. Un calcul fautif dans la condition garde son code (`overflow`, `division_by_zero`).
+- API : `{"error": {"code": "<code>"}}` avec le statut du `check`.
+- Page (`load`) et `download` : la page d'erreur du statut, le code dans `data-lingot-reason` et dans l'en-tête `X-Lingot-Error`, comme un paramètre mal formé pour 400. Pas de nouveau gabarit.
+- Toute vue (`returns one`, `page`, `limit`) ; un prédicat n'a pas de `check` (E0101).
+- `lingot explain` écrit une ligne par condition, après la règle : `Check <condition> else '<code>' status <n>`, puis le plan de ses `exists`.
+- Coût : une vue sans `check` parcourt une liste vide.
+
+### Réponse d'une action exposée par une vue : `returns`
+
+Une action rend des valeurs plates (`return :id as id`). Pour répondre par la ressource créée, telle que `GET` la rend, l'`expose` nomme une vue.
+
+```sql
+expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
+```
+
+- Forme : `expose action <nom> as <méthode> "<chemin>" [status n] returns <vue>(<param> => <nom>, ...);`. `status` précède `returns` (E0101 sinon).
+- Vue : déclarée (E0211), `returns one`, sans colonne `file` (E0606).
+- Arguments : toujours nommés. La valeur est un **nom nu**, celui d'une valeur du `return` de l'action ou d'un paramètre de l'action. Ni `:param`, ni littéral, ni `session.user_id` (E0101). Un nom qui désigne à la fois une valeur rendue et un paramètre est ambigu (E0606) : renomme la valeur rendue. Un nom inconnu, un paramètre de vue inconnu, un paramètre sans défaut de la vue laissé sans argument : E0606. Le même argument deux fois : E0207. Un paramètre optionnel de la vue omis prend son défaut.
+- Types : ceux d'un `load` (E0205). Un paramètre de l'action qui peut être `null` ne va pas à un paramètre obligatoire de la vue. Un paramètre `file` ou un mot de passe (paramètre passé à `auth_*`) ne se passe jamais (E0606).
+- Seulement sur `expose action`, pour une action déclarée : `expose view ... returns` et une action intégrée (`clock_set`, `clock_read`) sont refusés (E0606).
+- `operator` : une action `operator` ne répond que par une vue `operator`, lue comme l'opérateur ; une action qui ne l'est pas ne nomme pas une vue `operator` (E0306 dans les deux sens).
+- Exécution : l'action s'exécute et **est validée** comme sans `returns`. Puis la vue est lue dans une nouvelle transaction de lecture, avec l'identité de l'appelant (le même jeton) : sa règle, ses `check`, puis sa requête. La réponse porte le statut de l'`expose` (200, ou `status n`) et l'objet de la vue, octet pour octet celui de `GET` sur cette vue, alias pointés et `array` compris.
+- **Si la vue ne répond pas, l'action a quand même eu lieu.** La réponse porte alors l'erreur de la vue : 401 `unauthenticated` ou 403 `forbidden` (règle), le code et le statut d'un `check`, 404 `not_found` (aucune ligne, ou une valeur rendue `null` pour un paramètre obligatoire de la vue). Un client qui reçoit une telle erreur ne doit pas rejouer l'appel sans vérifier. Pour l'éviter, donne à la vue une règle que l'appelant de l'action satisfait toujours, et un filtre que la ligne écrite satisfait.
+- Si l'action échoue (paramètre, règle, `check`, contrainte), sa propre erreur répond ; la vue n'est pas lue et rien n'est écrit.
+- Un formulaire `lingot-action` ignore `returns` : il suit `lingot-then` ou `redirect`.
+- Coût : sans `returns`, la réponse d'une action exposée ne change pas d'un octet et son chemin d'exécution non plus. Avec, les paramètres de l'action sont copiés une fois et une lecture s'ajoute.
+
+### Codes d'erreur du contrat : `[api.errors]`
+
+Un contrat d'API fixe parfois d'autres noms que ceux de Lingot (`unauthorized` pour `unauthenticated`). `lingot.toml` les renomme :
+
+```toml
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+unauthenticated = "unauthorized"
+```
+
+- Forme : la section `[api.errors]`, une ligne `code_du_serveur = "nouveau_nom"` par code. C'est la seule forme : l'analyseur de `lingot.toml` ne lit pas de table en ligne (`[api]` suivi de `errors = { ... }` est une E0130).
+- Clés : les codes que le serveur produit lui-même dans les réponses JSON des routes `expose`, et eux seuls : `bad_path`, `bad_query`, `body_too_large`, `division_by_zero`, `forbidden`, `foreign_key_violation`, `internal`, `invalid_cursor`, `invalid_json`, `invalid_param`, `invalid_redirect`, `method_not_allowed`, `not_found`, `overflow`, `password_too_short`, `timeout`, `too_costly`, `unauthenticated`, `unique_violation`, `unsupported_media_type`. Toute autre clé est une E0130 dont le `fix` donne cette liste ; une clé écrite deux fois aussi.
+- Valeur : `[a-z][a-z0-9_]{0,39}`, entre guillemets (E0130 sinon). Deux codes peuvent prendre le même nom.
+- Portée : le champ `code` du corps JSON des routes `expose` (sous `/api/`, et les routes d'une unité `operator` où qu'elles soient), plus les réponses JSON 404 et 405 d'un chemin sous `/api/` sans route. Le statut ne change pas ; les champs `param` et `expected` restent.
+- L'en-tête `X-Lingot-Error` et le journal gardent le **code d'origine** : ils servent à l'exploitation, pas au contrat.
+- Le code d'un `check` (action ou vue) ne se renomme jamais, même s'il porte le nom d'un code du serveur : l'auteur l'écrit dans la source. Conséquence : dans une action ou une vue dont un `check` porte un tel nom (`not_found`), ce code sort tel quel, que le `check` ou Lingot l'ait produit (le code appartient à l'unité, comme son statut).
+- Non concernés : les pages HTML et leurs pages d'erreur, `request.error` des formulaires, `/_lingot/`.
+- Coût : sans la section, un test de longueur sur le chemin d'erreur ; avec, une recherche sur vingt entrées au plus, sur le chemin d'erreur seulement.
 
 ## 6. Commandes
 
@@ -965,6 +1099,8 @@ Liste complète des codes :
 | E0217 | Appel `auth_*` ou `random_token()` mal placé ou mal formé |
 | E0218 | Mot de passe lu hors d'un appel `auth_*` |
 | E0219 | Usage invalide d'un `file` |
+| E0220 | Alias pointé (`as objet.clé`) invalide |
+| E0221 | `check` de vue invalide |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -991,6 +1127,7 @@ Liste complète des codes :
 | E0603 | Exposition invalide |
 | E0604 | Planification (`schedule`) invalide |
 | E0605 | `download` invalide |
+| E0606 | `returns` invalide sur un `expose` |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
@@ -1000,3 +1137,7 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 ## 8. Hors v0
 
 Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+
+## Budget de lecture (6 décembre 2026)
+
+Les règles de compilation (chaque table atteinte par une égalité, `scan` déclaré) disent *comment* une requête lit, pas *combien*. Une jointure sur une colonne peu sélective, un parcours déclaré suivi d'un filtre rare, un agrégat sur une grande plage restent des lectures longues. À l'exécution, chaque vue et chaque action a donc un budget : au-delà de `max_rows_read` lignes lues (200 000 par défaut, de 1 000 à 100 000 000, section `[server]` de `lingot.toml`), elle s'arrête avec le code `too_costly` (400) ; une action est annulée. Les unités `operator` n'ont pas de budget. Un tri en mémoire borné par `limit` ne garde que les `limit` meilleures lignes vues.
