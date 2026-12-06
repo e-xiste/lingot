@@ -48,6 +48,8 @@ pub struct Unit {
     pub arith: bool,
     /// L'unité divise : elle peut échouer avec le code `division_by_zero`.
     pub div: bool,
+    /// Unité `operator` : un accès peut n'être borné par aucune égalité.
+    pub operator: bool,
 }
 
 impl Unit {
@@ -98,6 +100,9 @@ pub struct Compiler<'a> {
     pub reqs: BTreeSet<IndexReq>,
     /// Seconde passe : les index sont figés, les accès les désignent.
     pub frozen: bool,
+    /// La règle `operator` est admise : `lingot.toml` a une section
+    /// `[operator]`.
+    pub operator: bool,
 }
 
 struct Conj {
@@ -160,12 +165,48 @@ pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     }
 }
 
+/// Vrai si la condition `e` restreint réellement les lignes par une égalité
+/// avec une valeur que `pred` reconnaît (E0305). Seuls comptent : une égalité
+/// `colonne = valeur`, une conjonction dont un terme compte, et un `exists`
+/// non nié dont la requête compte. `is null`, `<>`, `not`, `coalesce` et les
+/// calculs ne comptent jamais.
+///
+/// `through_or` : dans une règle d'accès, une branche d'un `or` suffit
+/// (`is_owner(:id) or is_admin()` contrôle `:id` pour qui n'est pas
+/// administrateur). Dans le `where` d'une écriture, un `or` ne compte
+/// jamais : `owner = session.user_id or 1 = 1` ne restreint rien.
+pub fn designates(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool, through_or: bool) -> bool {
+    match e {
+        CExpr::Cmp(CmpOp::Eq, a, b) => {
+            (matches!(**a, CExpr::Col { .. }) && pred(b)) || (matches!(**b, CExpr::Col { .. }) && pred(a))
+        }
+        CExpr::And(v) => v.iter().any(|x| designates(x, pred, through_or)),
+        CExpr::Or(v) => through_or && v.iter().any(|x| designates(x, pred, through_or)),
+        CExpr::Exists { query, negated: false } => query_designates(query, pred, through_or),
+        _ => false,
+    }
+}
+
+/// Comme [`designates`], pour une requête : ses accès par égalité (clé,
+/// préfixe d'index) et ses conditions.
+pub fn query_designates(q: &Query, pred: &dyn Fn(&CExpr) -> bool, through_or: bool) -> bool {
+    q.pre.iter().any(|x| designates(x, pred, through_or))
+        || q.steps.iter().any(|s| {
+            (match &s.access {
+                Access::Point { id } => pred(id),
+                Access::Scan => false,
+                Access::Range { eq, .. } => eq.iter().any(pred),
+            }) || s.on.iter().chain(&s.post).any(|x| designates(x, pred, through_or))
+        })
+}
+
 /// Vrai si `pred` tient pour un nœud des conditions et des accès de la requête.
 pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     q.pre.iter().any(|x| any_expr(x, pred))
         || q.steps.iter().any(|s| {
             (match &s.access {
                 Access::Point { id } => any_expr(id, pred),
+                Access::Scan => false,
                 Access::Range { eq, lo, hi, .. } => {
                     eq.iter().any(|x| any_expr(x, pred)) || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
                 }
@@ -209,6 +250,7 @@ fn query_slots(q: &Query, out: &mut Vec<usize>) {
     for s in &q.steps {
         match &s.access {
             Access::Point { id } => slots_of(id, out),
+            Access::Scan => {}
             Access::Range { eq, lo, hi, .. } => {
                 eq.iter().for_each(|x| slots_of(x, out));
                 for b in [lo, hi].into_iter().flatten() {
@@ -250,6 +292,7 @@ pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
         out.insert(s.table);
         match &s.access {
             Access::Point { id } => expr_tables(id, out),
+            Access::Scan => {}
             Access::Range { eq, lo, hi, .. } => {
                 eq.iter().for_each(|x| expr_tables(x, out));
                 for b in [lo, hi].into_iter().flatten() {
@@ -1549,7 +1592,9 @@ impl<'a> Compiler<'a> {
                     }
                 };
                 let reorderable: Vec<usize> = remaining.iter().copied().filter(|&i| i < first_left).collect();
-                if steps.is_empty() {
+                // Sans égalité qui borne : refus, sauf dans une unité
+                // `operator`, où la table est parcourue (`unbounded`).
+                let (i, score) = if steps.is_empty() {
                     let mut best = (0u8, reorderable[0]);
                     for &i in &reorderable {
                         let sc = cand_score(self, i, &bound);
@@ -1557,28 +1602,23 @@ impl<'a> Compiler<'a> {
                             best = (sc, i);
                         }
                     }
-                    if best.0 == 0 {
-                        self.full_scan(&sources[reorderable[0]], sel, &conjs, mode);
-                        return None;
-                    }
-                    best.1
+                    (best.1, best.0)
                 } else if !reorderable.is_empty() {
                     match reorderable.iter().copied().find(|&i| cand_score(self, i, &bound) > 0) {
-                        Some(i) => i,
-                        None => {
-                            self.full_scan(&sources[reorderable[0]], sel, &conjs, mode);
-                            return None;
-                        }
+                        Some(i) => (i, 1),
+                        None => (reorderable[0], 0),
                     }
                 } else {
                     let i = remaining[0];
-                    if cand_score(self, i, &bound) == 0 {
-                        self.full_scan(&sources[i], sel, &conjs, mode);
-                        return None;
-                    }
-                    i
+                    (i, cand_score(self, i, &bound))
+                };
+                if score == 0 && !unit.operator {
+                    self.full_scan(&sources[i], sel, &conjs, mode);
+                    return None;
                 }
+                (i, score == 0)
             };
+            let (pick, unbounded) = pick;
             remaining.retain(|&i| i != pick);
             let src = &sources[pick];
             // Égalités utilisables : une par colonne.
@@ -1655,6 +1695,23 @@ impl<'a> Compiler<'a> {
                 {
                     tail.push((rc, false, false));
                 }
+                // Ni égalité, ni borne, ni tri autre que `id` : aucun index
+                // ne sert, la table est lue dans l'ordre de sa clé primaire.
+                if eq_set.is_empty() && matches!(tail.as_slice(), [] | [(0, false, _)]) {
+                    step_of_slot.insert(src.slot, steps.len());
+                    bound.push(src.slot);
+                    steps.push(Step {
+                        slot: src.slot,
+                        table: src.table,
+                        access: Access::Scan,
+                        index_only: false,
+                        unbounded,
+                        left: src.left,
+                        on: Vec::new(),
+                        post: Vec::new(),
+                    });
+                    continue;
+                }
                 let (index, eq_order) = self.request_index(src.table, &eq_set, &tail);
                 let mut eq_exprs = Vec::new();
                 for col in &eq_order {
@@ -1698,6 +1755,7 @@ impl<'a> Compiler<'a> {
                 table: src.table,
                 access,
                 index_only: false,
+                unbounded,
                 left: src.left,
                 on: Vec::new(),
                 post: Vec::new(),
@@ -1730,6 +1788,7 @@ impl<'a> Compiler<'a> {
 
         let single_row = steps.iter().all(|s| match &s.access {
             Access::Point { .. } => true,
+            Access::Scan => false,
             Access::Range { at_most_one, .. } => *at_most_one,
         });
         let order_served = order.is_empty() || single_row || order_tail_used;
@@ -1996,6 +2055,7 @@ impl<'a> Compiler<'a> {
             let mut d = Vec::new();
             match &s.access {
                 Access::Point { id } => slots_of(id, &mut d),
+                Access::Scan => {}
                 Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
             }
             d.iter().any(|x| outer.contains(x))
@@ -2070,6 +2130,7 @@ impl<'a> Compiler<'a> {
             let mut d = Vec::new();
             match &s.access {
                 Access::Point { id } => slots_of(id, &mut d),
+                Access::Scan => {}
                 Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
             }
             d.iter().any(|x| outer.contains(x))
@@ -2123,8 +2184,18 @@ impl<'a> Compiler<'a> {
     }
 
     /// Planifie l'accès d'un `update` ou d'un `delete` : une table, sans alias.
-    pub fn mutation(&mut self, unit: &mut Unit, table: &Ident, cond: &Expr) -> Option<(usize, Query)> {
+    /// Sans `where`, toutes les lignes : une unité `operator` seulement.
+    pub fn mutation(&mut self, unit: &mut Unit, table: &Ident, cond: Option<&Expr>) -> Option<(usize, Query)> {
         let ti = self.table_idx(table)?;
+        if cond.is_none() && !unit.operator {
+            self.err(
+                "E0401",
+                table.span,
+                format!("write to every row of table `{}`: no `where` bounds it", table.name),
+                "say which rows are written: add `where <condition>` with an equality on a parameter or on `session.user_id`; only an action whose policy is `operator` may write a whole table",
+            );
+            return None;
+        }
         if ti == lingot_store::schema::TABLE_AUTH_USER {
             self.err(
                 "E0216",
@@ -2158,11 +2229,11 @@ impl<'a> Compiler<'a> {
                 alias: table.clone(),
             },
             joins: Vec::new(),
-            where_: Some(cond.clone()),
+            where_: cond.cloned(),
             group_by: Vec::new(),
             order_by: Vec::new(),
             limit: None,
-            span: cond.span,
+            span: cond.map_or(table.span, |c| c.span),
         };
         let p = self.select_in_scope(
             unit,
@@ -2338,6 +2409,30 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    /// `let n = update ...` ou `let n = delete ...` : déclare la variable qui
+    /// reçoit le nombre de lignes touchées, un `int` jamais nul. Rend
+    /// `Some(None)` sans `let`, `None` si le nom est pris.
+    fn count_let(&mut self, unit: &mut Unit, name: Option<&Ident>) -> Option<Option<usize>> {
+        let Some(name) = name else { return Some(None) };
+        if unit.params.iter().any(|x| x.name == name.name) {
+            self.err(
+                "E0207",
+                name.span,
+                format!("`{}` is already a parameter or a variable", name.name),
+                "choose another name",
+            );
+            return None;
+        }
+        unit.params.push(ParamDef {
+            name: name.name.clone(),
+            ty: ColType::Int,
+            required: true,
+            nullable: false,
+            default: Value::Null,
+        });
+        Some(Some(unit.params.len() - 1))
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -2356,6 +2451,7 @@ impl<'a> Compiler<'a> {
                 && let Some(name) = match &body[si - 1] {
                     Stmt::Insert(prev) => prev.let_name.as_ref(),
                     Stmt::Let { name, .. } => Some(name),
+                    Stmt::Update { let_name, .. } | Stmt::Delete { let_name, .. } => let_name.as_ref(),
                     _ => None,
                 }
                 && !unit.params.iter().any(|p| p.name == name.name)
@@ -2600,8 +2696,14 @@ impl<'a> Compiler<'a> {
                         },
                     });
                 }
-                Stmt::Update { table, sets, cond, .. } => {
-                    let Some((ti, query)) = self.mutation(unit, table, cond) else {
+                Stmt::Update {
+                    table,
+                    sets,
+                    cond,
+                    let_name,
+                    ..
+                } => {
+                    let Some((ti, query)) = self.mutation(unit, table, cond.as_ref()) else {
                         ok = false;
                         continue;
                     };
@@ -2656,18 +2758,29 @@ impl<'a> Compiler<'a> {
                             codes.push(c.to_string());
                         }
                     }
+                    let let_param = self.count_let(unit, let_name.as_ref());
+                    ok &= let_param.is_some();
                     out.push(CStmt::Update {
                         table: ti,
                         query,
                         sets: csets,
+                        let_param: let_param.flatten(),
                     });
                 }
-                Stmt::Delete { table, cond, .. } => match self.mutation(unit, table, cond) {
+                Stmt::Delete {
+                    table, cond, let_name, ..
+                } => match self.mutation(unit, table, cond.as_ref()) {
                     Some((ti, query)) => {
                         if !codes.iter().any(|x| x == "foreign_key_violation") {
                             codes.push("foreign_key_violation".to_string());
                         }
-                        out.push(CStmt::Delete { table: ti, query });
+                        let let_param = self.count_let(unit, let_name.as_ref());
+                        ok &= let_param.is_some();
+                        out.push(CStmt::Delete {
+                            table: ti,
+                            query,
+                            let_param: let_param.flatten(),
+                        });
                     }
                     None => ok = false,
                 },
@@ -2840,6 +2953,7 @@ fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     for s in &q.steps {
         match &s.access {
             Access::Point { id } => each(id),
+            Access::Scan => {}
             Access::Range { eq, lo, hi, .. } => {
                 eq.iter().for_each(&mut each);
                 [lo, hi].into_iter().flatten().for_each(|b| each(&b.0));

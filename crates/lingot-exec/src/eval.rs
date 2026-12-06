@@ -95,6 +95,9 @@ pub struct Exec<'a, R: Reader> {
     pub r: &'a R,
     pub params: &'a [Value],
     pub user: Option<u64>,
+    /// L'appelant est l'opérateur (secret vérifié par le serveur) ou le
+    /// planificateur : seule manière de passer une règle `operator`.
+    operator: bool,
     /// Instant de l'exécution, en microsecondes : `now()` et `today()` sont
     /// stables pendant toute l'exécution.
     pub now: i64,
@@ -333,11 +336,18 @@ impl<'a, R: Reader> Exec<'a, R> {
             r,
             params,
             user,
+            operator: false,
             now,
             today: tz::day_of(tz.as_deref(), now),
             tz,
             rows_read: Cell::new(0),
         }
+    }
+
+    /// Marque l'exécution comme venant de l'opérateur.
+    pub fn as_operator(mut self, operator: bool) -> Self {
+        self.operator = operator;
+        self
     }
 
     fn read_one(&self) {
@@ -617,6 +627,46 @@ impl<'a, R: Reader> Exec<'a, R> {
                         self.read_one();
                         go = self.bound_row(q, i, s, leaf, &mut matched)?;
                     }
+                }
+            }
+            Access::Scan => {
+                // Toute la table, dans l'ordre de la clé primaire. Le curseur
+                // d'une vue paginée est la clé de la dernière ligne rendue.
+                let lower = match cursor {
+                    Some(c) if c.len() == 8 => Bound::Excluded(c),
+                    Some(_) => return Err(ExecError::BadCursor),
+                    None => Bound::Unbounded,
+                };
+                let track = i == 0 && q.page.is_some();
+                let mut failure = None;
+                self.r.scan(t.tree, lower, Bound::Unbounded, &mut |k, v| {
+                    let Ok(idb) = <[u8; 8]>::try_from(k) else {
+                        return Ok(true);
+                    };
+                    let row = &mut s.rows[st.slot];
+                    row.buf.clear();
+                    row.buf.extend_from_slice(v);
+                    row.present = true;
+                    row.table = st.table;
+                    row.id = u64::from_be_bytes(idb);
+                    self.read_one();
+                    if track {
+                        s.lead_key.clear();
+                        s.lead_key.extend_from_slice(k);
+                    }
+                    match self.bound_row(q, i, s, leaf, &mut matched) {
+                        Ok(cont) => {
+                            go = cont;
+                            Ok(cont)
+                        }
+                        Err(e) => {
+                            failure = Some(e);
+                            Ok(false)
+                        }
+                    }
+                })?;
+                if let Some(e) = failure {
+                    return Err(e);
                 }
             }
             Access::Range { index, eq, lo, hi, .. } => {
@@ -915,6 +965,14 @@ pub fn check_policy<R: Reader>(ex: &Exec<'_, R>, policy: &Policy, s: &mut Slots)
                 Err(ExecError::Forbidden)
             }
         }
+        // Sans le secret, une unité `operator` n'existe pas.
+        Policy::Operator => {
+            if ex.operator {
+                Ok(())
+            } else {
+                Err(ExecError::NotFound)
+            }
+        }
     }
 }
 
@@ -929,7 +987,35 @@ pub fn run_view<R: Reader>(
     cursor: Option<&str>,
     now: i64,
 ) -> Result<ViewResult, ExecError> {
-    let ex = Exec::new(schema, r, params, user, now);
+    view_as(schema, r, view, params, user, false, cursor, now)
+}
+
+/// Exécute une vue pour l'opérateur : l'appelant a vérifié le secret. Sans
+/// utilisateur ; une vue dont la règle n'est pas `operator` reste soumise à
+/// sa règle.
+pub fn run_view_operator<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    cursor: Option<&str>,
+    now: i64,
+) -> Result<ViewResult, ExecError> {
+    view_as(schema, r, view, params, None, true, cursor, now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn view_as<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    user: Option<u64>,
+    operator: bool,
+    cursor: Option<&str>,
+    now: i64,
+) -> Result<ViewResult, ExecError> {
+    let ex = Exec::new(schema, r, params, user, now).as_operator(operator);
     let mut s = Slots::new(view.nslots);
     check_policy(&ex, &view.policy, &mut s)?;
     let cursor = match cursor {

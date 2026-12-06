@@ -19,6 +19,7 @@ pub enum Decl {
     Policy(PolicyDecl),
     Page(PageDecl),
     Expose(ExposeDecl),
+    Schedule(ScheduleDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -101,15 +102,19 @@ pub enum Stmt {
         select: Box<Select>,
         span: Span,
     },
+    /// `cond` absent : toutes les lignes (unité `operator` seulement).
+    /// `let_name` : `let n = update ...`, le nombre de lignes touchées.
     Update {
         table: Ident,
         sets: Vec<(Ident, Expr)>,
-        cond: Expr,
+        cond: Option<Expr>,
+        let_name: Option<Ident>,
         span: Span,
     },
     Delete {
         table: Ident,
-        cond: Expr,
+        cond: Option<Expr>,
+        let_name: Option<Ident>,
         span: Span,
     },
     Return {
@@ -146,6 +151,8 @@ pub struct PolicyDecl {
 pub enum PolicyRule {
     Public,
     Authenticated,
+    /// Réservé à qui détient le secret de `[operator]`.
+    Operator,
     Expr(Expr),
 }
 
@@ -171,10 +178,46 @@ pub struct Load {
 pub struct ExposeDecl {
     pub is_view: bool,
     pub name: Ident,
+    /// Vrai pour `post` seulement ; `method` dit tout.
     pub method_post: bool,
+    pub method: Method,
     pub path: String,
     pub path_span: Span,
     pub status: Option<u16>,
+}
+
+/// Méthode HTTP d'une route `expose`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+    Put,
+    Delete,
+}
+
+impl Method {
+    pub const ALL: [Method; 4] = [Method::Get, Method::Post, Method::Put, Method::Delete];
+
+    /// Le mot de la source.
+    pub fn word(self) -> &'static str {
+        match self {
+            Method::Get => "get",
+            Method::Post => "post",
+            Method::Put => "put",
+            Method::Delete => "delete",
+        }
+    }
+}
+
+/// `schedule <action> every interval '<n> <unité>';`
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScheduleDecl {
+    pub action: Ident,
+    /// Intervalle en microsecondes, et son texte.
+    pub micros: i64,
+    pub text: String,
+    /// Position du littéral `interval`.
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -1,6 +1,6 @@
 # Lingot v0
 
-Lingot compile une source déclarative en une application web complète (base, serveur, pages HTML, API JSON). Tout ce qui n'est pas décrit ici est refusé par `lingot check` avec un code d'erreur et un champ `fix`. Lis `lingot://exemples/notes` : c'est une application entière.
+Lingot compile une source déclarative en application web (base, serveur, pages HTML, API JSON). Ce qui n'est pas décrit ici est refusé par `lingot check`, avec un code et un `fix`. Exemple entier : `lingot://exemples/notes`.
 
 ## Projet
 
@@ -36,7 +36,7 @@ Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (RFC 333
 enum role ('owner', 'editor', 'reader');
 
 table notes (
-  id id primary key, -- toujours la première colonne, attribuée par Lingot
+  id id primary key, -- première colonne, attribuée par Lingot
   notebook_id id not null references notebooks(id) on delete cascade, -- ou restrict : suppression refusée, foreign_key_violation
   title text not null,
   pinned bool not null default false,
@@ -46,7 +46,7 @@ table notes (
 );
 ```
 
-Aucun index à déclarer : ils sont déduits. Table intégrée en lecture seule : `auth_user (id, email, created_at)`, adresses en minuscules.
+Les index sont déduits. Table intégrée en lecture seule : `auth_user (id, email, created_at)`, adresses en minuscules.
 
 ```sql
 predicate can_read(notebook_id id) as
@@ -54,7 +54,7 @@ predicate can_read(notebook_id id) as
     where m.notebook_id = :notebook_id and m.user_id = session.user_id);
 ```
 
-Un prédicat est une condition nommée, appelée par `can_read(:notebook_id)` ou `can_read(n.notebook_id)`. Pas de récursion.
+Prédicat : condition nommée, appelée par `can_read(:notebook_id)` ou `can_read(n.notebook_id)` ; pas de récursion.
 
 ```sql
 view notebook_notes(notebook_id id, pinned bool = null) as
@@ -69,7 +69,6 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Forme : `view nom(param type [= défaut], ...) [returns one] as <select> [page n];`
 - Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000).
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias, puis `join` / `left join` sur des égalités de colonnes.
@@ -86,7 +85,7 @@ view note_detail(note_id id) returns one as
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Un seul agrégat (ou son `coalesce`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like`, fenêtrage, autres sous-requêtes.
 
-Performance, vérifiée à la compilation : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; elle peut joindre d'autres tables, mais un tri sur une table jointe demande `limit`.
+Performance, vérifiée : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure ; une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; elle peut joindre d'autres tables, mais un tri sur une table jointe demande `limit`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -98,7 +97,7 @@ begin
 end;
 ```
 
-Une action est une transaction : tout ou rien. Instructions : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id; check :n < 3 else 'too_many';`, `coalesce(sum(x.n), 0)`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`.
+Une action est une transaction, tout ou rien : `check <cond> else '<code>';` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id; check :n < 3 else 'too_many';`, `coalesce(sum(x.n), 0)`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`.
 
 Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`, `rate_limited`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois.
 
@@ -107,7 +106,7 @@ policy notebook_notes: can_read(:notebook_id);
 policy my_notebooks: authenticated;
 ```
 
-`policy <vue ou action>: public | authenticated | <condition>;` **Chaque vue et chaque action a exactement une règle**, sinon rien ne compile. Une condition lit les paramètres, `session.user_id`, des prédicats, `exists (...)` ; elle doit dépendre de `session.user_id`. Dans une action, chaque `update` et `delete` porte sur une ligne désignée par `session.user_id`, par un paramètre que la règle lit, ou par un `let ... = insert` (ni valeur lue par `select`, ni `upper(:p)`).
+`policy <vue ou action>: public | authenticated | operator | <condition>;` **Chaque vue et chaque action a exactement une règle**, sinon rien ne compile. Une condition lit les paramètres, `session.user_id`, des prédicats, `exists (...)` ; elle doit dépendre de `session.user_id`. Dans une action, le `where` de chaque `update` et `delete` porte une égalité `colonne = session.user_id`, `= :param` que la règle compare à une colonne, ou `= :x` d'un `let x = insert ... returning id`.
 
 ```sql
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
@@ -128,16 +127,18 @@ expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/`, authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). Un `post` exige `Content-Type: application/json` et un corps, `{}` s'il n'y a aucun paramètre. Paramètres : chemin, puis chaîne de requête (`get`, plus `cursor`) ou corps JSON (`post`). Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one`, l'objet de `return` pour une action. Erreurs `{"error": {"code": "..."}}` : 400, 401, 403, 404.
+API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : `Content-Type: application/json` et un corps (`{}` sans paramètre). Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one`, l'objet de `return` pour une action. Erreurs `{"error": {"code": "..."}}` : 400, 401, 403, 404.
+
+Opérateur (`lingot://recettes/operateur`) : avec `[operator]` dans `lingot.toml`, `policy x: operator;` réserve une vue ou une action à un en-tête secret (sinon 404) et y permet le parcours complet ; plus une horloge réglable et `schedule <action> every interval '60 seconds';`.
 
 ## Gabarits
 
-HTML avec quatre constructions : `{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
+Quatre constructions : `{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
 
 - Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error`, `request.result.<nom>` (résultat de la dernière action réussie, lu une fois).
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
-- Interdits : `<script>` et les attributs `on*` ; toute interpolation `{{...}}` dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>` (ces balises restent permises en littéral : `<meta charset="utf-8">`).
+- Interdits : `<script>` et les attributs `on*` ; toute interpolation `{{...}}` dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>` (permises en littéral : `<meta charset="utf-8">`).
 - Un attribut d'URL (`href`, `src`...) commence par un littéral `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières, jamais l'intérieur d'une balise.
 
 ```html
@@ -156,7 +157,7 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 
 ## Production
 
-`lingot serve <app>` sert en production. `lingot import <app> --dir <d>` charge un `<table>.csv` par table (en-tête = colonnes, `id` conservés ; `auth_user.csv` : `id,email,password` en clair, haché). Pour vider : supprime le fichier de données.
+`lingot serve <app>` sert. `lingot import <app> --dir <d>` charge un `<table>.csv` par table (en-tête = colonnes, `id` conservés ; `auth_user.csv` : `id,email,password` en clair, haché). Vider : supprime le fichier de données.
 
 ## Essayer par HTTP
 
@@ -166,14 +167,14 @@ Chaque champ `name` est un paramètre de l'action, chaque paramètre sans défau
 
 - Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
 - Les alias de table sont locaux à chaque requête et sous-requête.
-- Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais `today()` ni une expression. Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
+- Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). Pour « aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())` dans le `values`.
 - Écriture refusée par une règle : 403, que la ligne visée existe ou non. Par l'API : code `forbidden`. Par un formulaire : page 403 nue, sans `request.error` ; ne propose le formulaire qu'à qui a le droit.
 - `x is [not] null` filtre après la lecture de l'index.
 - Tri d'une énumération : ordre de déclaration des valeurs. Tri d'une vue groupée : seulement par des colonnes du `group by`.
 - `check` et `values` acceptent les mêmes expressions qu'un `where`.
 - Case à cocher : `<input type="checkbox" name="x">` envoie `on`, lu comme `true` ; absente, `false`.
 - Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400. Un paramètre peut porter le nom de son type (`category category`).
-- Un `update` ou un `delete` qui ne touche aucune ligne réussit en silence. Pour signaler l'absence : `check exists (select 1 from t x where x.id = :id and x.owner = session.user_id) else 'not_found';` avant l'écriture.
+- Une écriture qui ne touche aucune ligne réussit. `let n = update ...;` (ou `delete`) compte les lignes touchées : `check :n = 1 else 'not_found';`.
 - Formulaire : un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible. Pour ouvrir la ligne créée, redirige vers une page fixe qui affiche `<a href="/items/{{request.result.id}}">`.
 - Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. Nom écrit en entier, fichier existant. `style=` et `<style>` sont neutralisés.

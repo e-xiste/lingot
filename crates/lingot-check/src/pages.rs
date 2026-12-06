@@ -203,6 +203,20 @@ pub fn compile_pages(
                 load_failed = true;
                 continue;
             };
+            if view.policy == Policy::Operator {
+                c.err(
+                    "E0306",
+                    l.view.span,
+                    format!("page \"{}\" loads view `{}`, whose policy is `operator`", p.path, view.name),
+                    format!(
+                        "an `operator` view is reached by `expose` only: write `expose view {} as get \"/_ops/{}\";`, or give the view another policy",
+                        view.name, view.name
+                    ),
+                );
+                ok = false;
+                load_failed = true;
+                continue;
+            }
             let mut args = vec![ArgSrc::Default; view.params.len()];
             let mut given = vec![false; view.params.len()];
             let mut cursor = None;
@@ -461,13 +475,48 @@ pub fn compile_pages(
     let mut apis = Vec::new();
     let mut api_shapes: HashMap<String, String> = HashMap::new();
     for e in exposes {
-        if !e.path.starts_with("/api/") {
+        // Une unité `operator` s'expose où elle veut, hors des préfixes de
+        // Lingot ; toute autre route vit sous `/api/`.
+        let operator = if e.is_view {
+            views
+                .iter()
+                .flatten()
+                .any(|v| v.name == e.name.name && v.policy == Policy::Operator)
+        } else {
+            actions
+                .iter()
+                .flatten()
+                .any(|a| a.name == e.name.name && a.policy == Policy::Operator)
+        };
+        let clock = !e.is_view && CLOCK_ACTIONS.contains(&e.name.name.as_str());
+        if operator || clock {
+            let first = e.path.strip_prefix('/').and_then(|p| p.split('/').next()).unwrap_or("");
+            if matches!(first, "_action" | "_lingot" | "static") {
+                c.err(
+                    "E0601",
+                    e.path_span,
+                    format!("exposed path \"{}\" uses the reserved prefix `/{first}`", e.path),
+                    "choose another path, for example \"/_ops/...\": `/_action/`, `/_lingot/` and `/static/` belong to Lingot",
+                );
+                continue;
+            }
+        } else if !e.path.starts_with("/api/") {
+            // La cible ne compile pas : sa règle est inconnue, on ne lui
+            // reproche pas en plus son chemin.
+            let broken = if e.is_view {
+                views.iter().any(|v| v.is_none()) && !views.iter().flatten().any(|v| v.name == e.name.name)
+            } else {
+                actions.iter().any(|a| a.is_none()) && !actions.iter().flatten().any(|a| a.name == e.name.name)
+            };
+            if broken {
+                continue;
+            }
             c.err(
                 "E0601",
                 e.path_span,
                 format!("exposed path \"{}\" is outside `/api/`", e.path),
                 format!(
-                    "write \"/api{}\"",
+                    "write \"/api{}\"; only a view or an action whose policy is `operator` is exposed elsewhere",
                     if e.path.starts_with('/') {
                         e.path.clone()
                     } else {
@@ -511,6 +560,19 @@ pub fn compile_pages(
                     actions[i].as_ref().map(|a| a.params.as_slice()).unwrap_or(&[]),
                     "action",
                 ),
+                None if clock => {
+                    // Les actions de l'horloge n'existent qu'avec `[operator]`.
+                    c.err(
+                        "E0306",
+                        e.name.span,
+                        format!(
+                            "built-in action `{}` needs an `[operator]` section in lingot.toml",
+                            e.name.name
+                        ),
+                        crate::OPERATOR_SECTION_FIX,
+                    );
+                    continue;
+                }
                 None => {
                     if !actions.iter().any(|a| a.is_none()) {
                         let hint = if views.iter().flatten().any(|v| v.name == e.name.name) {
@@ -527,20 +589,39 @@ pub fn compile_pages(
                 }
             }
         };
-        if e.is_view == e.method_post {
+        let builtin = if e.is_view {
+            None
+        } else {
+            actions[target].as_ref().and_then(|a| a.builtin)
+        };
+        // Méthodes admises : `get` pour une vue et pour `clock_read` ;
+        // `post`, `put` ou `delete` pour une action ; `put` ou `post` pour
+        // `clock_set`.
+        let (allowed, rule): (&[Method], &str) = match (e.is_view, builtin) {
+            (true, _) => (
+                &[Method::Get],
+                "views are exposed with `get`, actions with `post`, `put` or `delete`",
+            ),
+            (false, Some(Builtin::ClockRead)) => (&[Method::Get], "`clock_read` is exposed with `get`"),
+            (false, Some(Builtin::ClockSet)) => (
+                &[Method::Put, Method::Post],
+                "`clock_set` is exposed with `put` or `post`",
+            ),
+            (false, _) => (
+                &[Method::Post, Method::Put, Method::Delete],
+                "views are exposed with `get`, actions with `post`, `put` or `delete`",
+            ),
+        };
+        if !allowed.contains(&e.method) {
             c.err(
                 "E0603",
                 e.name.span,
-                format!(
-                    "{kind} `{}` cannot be exposed with `{}`",
-                    e.name.name,
-                    if e.method_post { "post" } else { "get" }
-                ),
-                "views are exposed with `get`, actions with `post`",
+                format!("{kind} `{}` cannot be exposed with `{}`", e.name.name, e.method.word()),
+                rule,
             );
             continue;
         }
-        if !e.is_view && actions[target].as_ref().is_some_and(|a| a.builtin.is_some()) {
+        if builtin.is_some_and(|b| !b.is_clock()) {
             c.err(
                 "E0603",
                 e.name.span,
@@ -558,7 +639,18 @@ pub fn compile_pages(
             );
             continue;
         }
-        let key = format!("{} {}", if e.method_post { "post" } else { "get" }, shape(&raw));
+        // Hors de `/api/`, une route ne doit pas prendre la place d'une page,
+        // quelle que soit la méthode.
+        if let Some(page) = shapes.get(&shape(&raw)) {
+            c.err(
+                "E0602",
+                e.path_span,
+                format!("route \"{}\" conflicts with page \"{page}\"", e.path),
+                "give the exposed route a path that no page uses",
+            );
+            continue;
+        }
+        let key = format!("{} {}", e.method.word(), shape(&raw));
         if let Some(prev) = api_shapes.get(&key) {
             c.err(
                 "E0602",
@@ -608,6 +700,8 @@ pub fn compile_pages(
         if ok {
             apis.push(Api {
                 is_view: e.is_view,
+                method: e.method,
+                operator: operator || clock,
                 target,
                 path: e.path.clone(),
                 segs,
@@ -1084,6 +1178,19 @@ fn compile_nodes(
                 let Some(action) = actions[ai].as_ref() else {
                     continue;
                 };
+                if action.policy == Policy::Operator {
+                    c.err(
+                        "E0306",
+                        info.span,
+                        format!("form for action `{}`, whose policy is `operator`", action.name),
+                        format!(
+                            "an `operator` action is reached by `expose` or `schedule` only: remove the form and write `expose action {} as post \"/_ops/{}\";`, or give the action another policy",
+                            action.name, action.name
+                        ),
+                    );
+                    ok = false;
+                    continue;
+                }
                 for f in &info.fields {
                     if !action.params.iter().any(|p| p.name == f.name) {
                         let list = action

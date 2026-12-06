@@ -1,7 +1,7 @@
 //! Lecture de `lingot.toml` : un sous-ensemble de TOML suffit (sections,
 //! chaînes, entiers), lu à la main.
 
-use crate::ir::Config;
+use crate::ir::{Config, Operator};
 use lingot_syntax::{Diagnostic, Span};
 
 const FILE: &str = "lingot.toml";
@@ -27,7 +27,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         timezone: "UTC".into(),
         proxies: 0,
         login_attempts_per_minute: 10,
+        operator: None,
     };
+    // `[operator]` : les deux clés ou aucune. (valeur, ligne)
+    let mut token_env: Option<String> = None;
+    let mut op_header: Option<String> = None;
+    let mut op_line: Option<usize> = None;
     let mut section = String::new();
     let mut ok = true;
     let mut fail = |line: usize, msg: String, fix: &str| {
@@ -46,11 +51,14 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         }
         if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = sec.trim().to_string();
-            if !matches!(section.as_str(), "server" | "auth" | "data") {
+            if section == "operator" {
+                op_line.get_or_insert(ln);
+            }
+            if !matches!(section.as_str(), "server" | "auth" | "data" | "operator") {
                 fail(
                     ln,
                     format!("unknown section `[{section}]`"),
-                    "sections are `[server]`, `[auth]` and `[data]`",
+                    "sections are `[server]`, `[auth]`, `[data]` and `[operator]`",
                 );
                 ok = false;
             }
@@ -175,11 +183,47 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "operator.token_env" => match as_str(val) {
+                Some(s)
+                    if s.starts_with(|c: char| c.is_ascii_uppercase())
+                        && s.bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') =>
+                {
+                    token_env = Some(s)
+                }
+                _ => {
+                    fail(
+                        ln,
+                        "`token_env` must be the quoted name of an environment variable: uppercase letters, digits and `_`, starting with a letter".into(),
+                        "write `token_env = \"OPERATOR_TOKEN\"`: the name of the variable, never the secret itself",
+                    );
+                    ok = false;
+                }
+            },
+            "operator.header" => match as_str(val) {
+                Some(s)
+                    if s.len() > 2
+                        && s.len() <= 64
+                        && s[..2].eq_ignore_ascii_case("x-")
+                        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') =>
+                {
+                    op_header = Some(s.to_ascii_lowercase())
+                }
+                _ => {
+                    fail(
+                        ln,
+                        "`header` must be a quoted HTTP header name starting with `X-` (letters, digits and `-`)"
+                            .into(),
+                        "write `header = \"X-Operator-Token\"`",
+                    );
+                    ok = false;
+                }
+            },
             _ => {
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`",
                 );
                 ok = false;
             }
@@ -194,6 +238,23 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             "add `name = \"my-app\"` at the top of lingot.toml",
         ));
         ok = false;
+    }
+    match (token_env, op_header) {
+        (Some(token_env), Some(header)) => cfg.operator = Some(Operator { token_env, header }),
+        (None, None) if op_line.is_none() => {}
+        // Une clé fautive a déjà son erreur.
+        _ if !ok => {}
+        (env, _) => {
+            let missing = if env.is_none() { "token_env" } else { "header" };
+            errs.push(Diagnostic::new(
+                "E0130",
+                FILE,
+                Span::new(file, op_line.unwrap_or(0) as u32 + 1, 1),
+                format!("section `[operator]` has no `{missing}`"),
+                "give both keys or remove the section: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`",
+            ));
+            ok = false;
+        }
     }
     if cfg.data_path.is_empty() {
         cfg.data_path = format!("data/{}.redb", cfg.name);

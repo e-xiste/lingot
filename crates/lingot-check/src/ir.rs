@@ -3,7 +3,7 @@
 //! index, ordre des jointures, contextes d'échappement).
 
 pub use lingot_store::{ColType, Schema, Value};
-pub use lingot_syntax::ast::{ArithOp, CmpOp};
+pub use lingot_syntax::ast::{ArithOp, CmpOp, Method};
 pub use lingot_syntax::template::EscCtx;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +20,17 @@ pub struct Config {
     pub proxies: usize,
     /// Échecs de connexion admis par minute, par adresse e-mail et par client.
     pub login_attempts_per_minute: u32,
+    /// Section `[operator]` : `None` si l'application n'en a pas.
+    pub operator: Option<Operator>,
+}
+
+/// Accès de l'opérateur : qui présente, dans l'en-tête `header`, la valeur de
+/// la variable d'environnement `token_env` atteint les unités `operator`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Operator {
+    pub token_env: String,
+    /// Nom de l'en-tête, en minuscules.
+    pub header: String,
 }
 
 /// Type d'une valeur visible dans un gabarit ou une réponse.
@@ -183,6 +194,9 @@ pub struct AggSpec {
 pub enum Access {
     /// Lecture d'une ligne par identifiant.
     Point { id: CExpr },
+    /// Parcours de toute la table dans l'ordre de la clé primaire. N'existe
+    /// que dans une unité `operator`.
+    Scan,
     /// Parcours d'un index sur un préfixe d'égalités, avec bornes éventuelles
     /// sur la colonne suivante. `(expr, inclusif)`.
     Range {
@@ -203,6 +217,9 @@ pub struct Step {
     pub access: Access,
     /// L'index contient toutes les colonnes lues : la ligne n'est pas chargée.
     pub index_only: bool,
+    /// Aucune égalité sur un paramètre, la session ou une jointure ne borne
+    /// cet accès : admis dans une unité `operator` seulement.
+    pub unbounded: bool,
     pub left: bool,
     /// Conditions qui décident si une ligne lue correspond.
     pub on: Vec<CExpr>,
@@ -241,6 +258,9 @@ pub enum Policy {
     Authenticated,
     /// Implique `authenticated`.
     Expr(CExpr),
+    /// Réservé à l'opérateur : ni session ni jeton d'API, `session.user_id`
+    /// vaut `null`. Atteint par `expose` et par `schedule` seulement.
+    Operator,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -268,7 +288,22 @@ pub enum Builtin {
     Login,
     Logout,
     CreateToken,
+    /// `clock_set(now timestamp = null)` : fige l'horloge de la source, ou la
+    /// rend réelle.
+    ClockSet,
+    /// `clock_read()` : l'instant que voit la source, et s'il est figé.
+    ClockRead,
 }
+
+impl Builtin {
+    /// Les deux actions de l'horloge, `operator` d'office.
+    pub fn is_clock(self) -> bool {
+        matches!(self, Builtin::ClockSet | Builtin::ClockRead)
+    }
+}
+
+/// Noms des actions de l'horloge : réservés, avec ou sans `[operator]`.
+pub const CLOCK_ACTIONS: [&str; 2] = ["clock_set", "clock_read"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CStmt {
@@ -298,14 +333,17 @@ pub enum CStmt {
         query: Query,
         on_conflict_nothing: bool,
     },
+    /// `let_param` : variable qui reçoit le nombre de lignes touchées.
     Update {
         table: usize,
         query: Query,
         sets: Vec<(usize, CExpr)>,
+        let_param: Option<usize>,
     },
     Delete {
         table: usize,
         query: Query,
+        let_param: Option<usize>,
     },
     Return {
         items: Vec<(String, CExpr, ColType)>,
@@ -379,6 +417,9 @@ pub struct Page {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Api {
     pub is_view: bool,
+    pub method: Method,
+    /// La cible est une unité `operator` : la route exige le secret.
+    pub operator: bool,
     pub target: usize,
     pub path: String,
     pub segs: Vec<ApiSeg>,
@@ -469,7 +510,21 @@ pub struct Program {
     pub apis: Vec<Api>,
     /// Fichiers de `static/`, servis sous `/static/<nom>`.
     pub statics: Vec<StaticFile>,
+    /// Travaux planifiés par `schedule`.
+    pub schedules: Vec<Schedule>,
 }
+
+/// `schedule <action> every interval '...'` : une action `operator` lancée
+/// par le serveur à intervalle fixe.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Schedule {
+    pub action: usize,
+    pub every_micros: i64,
+}
+
+/// Bornes de l'intervalle d'un `schedule` : une seconde, un jour.
+pub const SCHEDULE_MIN_MICROS: i64 = 1_000_000;
+pub const SCHEDULE_MAX_MICROS: i64 = 86_400_000_000;
 
 /// Un fichier statique, chargé en mémoire à la vérification.
 #[derive(Clone, Debug, PartialEq)]
@@ -506,5 +561,10 @@ impl Program {
 
     pub fn action(&self, name: &str) -> Option<usize> {
         self.actions.iter().position(|a| a.name == name)
+    }
+
+    /// Nombre d'actions déclarées par l'application (sans les intégrées).
+    pub fn declared_actions(&self) -> usize {
+        self.actions.iter().filter(|a| a.builtin.is_none()).count()
     }
 }

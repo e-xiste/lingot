@@ -297,3 +297,23 @@ Troisième tranche du calcul. Règles dans `docs/02-langage-v0.md`.
 `acceptance-reservations/` : 322 tests (boîte noire HTTP, Playwright), générateur déterministe des deux jeux et contrôle de cohérence, écrits par un agent qui n'a lu que le sujet et la forme de la première suite. **Jamais lancée contre une application** : elle n'est pas encore gelée, et ne le sera qu'après un premier passage sur deux livraisons, qui révélera ses propres défauts. Ses 19 choix d'interprétation sont dans son README.
 
 Le sujet a été corrigé sur dix points relevés en l'écrivant : exemple d'occupation impossible (195 minutes donnent 36), casse de l'adresse, code vide, nom courant d'une prestation, période de 365 jours d'écart, jetons d'API après réinitialisation, fenêtre de dates, `next_cursor` et curseur mal formé, motif littéral dans l'e-mail, ordre de tri. Laissés tels quels et assumés : une réservation `pending` au début passé se confirme tant que la tâche n'a pas tourné ; la suspension de la tâche sous horloge figée n'est pas testée.
+
+## L'opérateur : secret d'environnement, horloge, planification (6 décembre 2026)
+
+Manques n° 3 et 4 du sujet Réservations, et la moitié du n° 2. Règles dans `docs/02-langage-v0.md`, recette `lingot://recettes/operateur`.
+
+- **`policy x: operator;`** : la requête porte, dans l'en-tête nommé par `[operator] header`, la valeur de la variable d'environnement nommée par `token_env`. Sinon 404, identique à une route inconnue. Un seul secret par application, dans `lingot.toml` : la source ne décrit pas le déploiement. Une unité `operator` ne s'atteint que par `expose` ou `schedule`, jamais par une page ni un formulaire. Codes nouveaux : E0306, E0604.
+- **Parcours complet admis pour l'opérateur seulement** : vider une table, traiter toutes les lignes en attente. L'invariant « jamais de parcours complet » protège ce qu'un utilisateur atteint ; un test prouve que les mêmes sources restent refusées avec `authenticated` ou `public`. `explain` et `access` signalent ces parcours.
+- **Horloge** : `clock_set`, `clock_read`, actions intégrées réservées à l'opérateur. Elle vaut pour `now()`, `today()` et les défauts de colonne ; sessions, jetons, limite de connexion et journaux gardent l'heure réelle.
+- **`schedule <action> every interval '...'`** : action `operator` sans paramètre obligatoire, de 1 seconde à 1 jour, pas d'empilement, suspendue tant que l'horloge est figée.
+- **`let n = update|delete`** (nombre de lignes), **`expose ... as put|delete`**.
+- **E-mails** : pas de construction dédiée. Une boîte d'envoi est une table de l'application, remplie dans la transaction ; le corps se compose avec `||`. L'envoi réel (SMTP) reste à faire et videra cette table.
+- En-tête du secret présenté deux fois : refusé. `clock_set` et `clock_read` sont des noms réservés même sans `[operator]`.
+
+## E0305 resserrée (6 décembre 2026)
+
+Rapport n° 5 du testeur : la règle « une écriture porte sur une ligne que la règle contrôle » se contournait, et un utilisateur modifiait la ligne d'un autre. Le contrôle cherchait seulement une *mention* de `session.user_id` ou d'un paramètre lu par la règle. Trois contournements vérifiés : `and session.user_id is not null` (ou `<>`, ou `or 1 = 1`) ; un paramètre recopié par `let t = insert ... returning <autre colonne>` ; une règle `:id is not null and session.user_id is not null`.
+
+Désormais une écriture n'est couverte que par une **égalité entre une colonne et une valeur contrôlée** (session, paramètre que la règle compare elle-même à une colonne, clé `id` d'une ligne créée par l'action), en conjonction, directement ou dans un `exists` non nié. Dans le `where` d'une écriture un `or` ne compte jamais ; dans une règle une branche suffit (`is_owner(:id) or is_admin()`). Les deux premiers défauts dataient du v0 ; `reference/todo`, `examples/notes` et la livraison A du POC compilent sans changement.
+
+Autres constats du rapport n° 5, ouverts : coût d'un `let` agrégat dans la transaction d'écriture, invisible faute d'`explain` pour les actions ; division par zéro venue d'une ligne qui fait échouer toute une liste ; formules d'arrondi et de montant fausses pour un négatif ; `interval '1 day'` vaut 24 h ; `order by` et `group by` ne prennent que des colonnes.

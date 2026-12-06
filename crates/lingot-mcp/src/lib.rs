@@ -382,7 +382,7 @@ impl Server {
                 )
             }
             "resources/templates/list" => format!(
-                "{{\"resultType\":\"complete\",\"resourceTemplates\":[{{\"uriTemplate\":\"lingot://erreurs/{{code}}\",\"name\":\"Fiche d'erreur\",\"description\":\"Cause, exemple fautif et exemple corrigé d'un code d'erreur du compilateur (E0101 à E0603)\",\"mimeType\":\"text/markdown\"}}],{cache}}}"
+                "{{\"resultType\":\"complete\",\"resourceTemplates\":[{{\"uriTemplate\":\"lingot://erreurs/{{code}}\",\"name\":\"Fiche d'erreur\",\"description\":\"Cause, exemple fautif et exemple corrigé d'un code d'erreur du compilateur (E0101 à E0604)\",\"mimeType\":\"text/markdown\"}}],{cache}}}"
             ),
             "resources/read" => {
                 let uri = params.and_then(|p| p.get("uri")).and_then(Json::as_str).unwrap_or("");

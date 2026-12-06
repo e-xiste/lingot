@@ -57,7 +57,7 @@ fn main() -> ExitCode {
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}}}",
                         p.schema.tables.len() - 1,
                         p.views.len(),
-                        p.actions.len() - 4,
+                        p.declared_actions(),
                         p.pages.len(),
                         p.apis.len()
                     );
@@ -66,7 +66,7 @@ fn main() -> ExitCode {
                         "ok: {} tables, {} views, {} actions, {} pages, {} API routes",
                         p.schema.tables.len() - 1,
                         p.views.len(),
-                        p.actions.len() - 4,
+                        p.declared_actions(),
                         p.pages.len(),
                         p.apis.len()
                     );

@@ -58,7 +58,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section manquante ou valeur mal typée. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `[data] path`.
+Clé inconnue, section manquante ou valeur mal typée. Les seules clés : `name`, `[server] port`, `timezone`, `proxies`, `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `[data] path`, `[operator] token_env` et `header` (les deux ou aucune : un nom de variable d'environnement en majuscules, un en-tête qui commence par `X-`).
 --- bad toml
 name = "notes"
 colour = "red"
@@ -200,7 +200,7 @@ Une vue ou une action n'a qu'une `policy`. Combine les conditions par `and` / `o
 policy my_notes: public;
 --- good lingot
 # E0303 Règle pour une cible inconnue ou intégrée
-La `policy` nomme une vue ou une action déclarée. Les actions `auth_*` ont déjà leur règle : n'en écris pas.
+La `policy` nomme une vue ou une action déclarée. Les actions `auth_*`, `clock_set` et `clock_read` ont déjà leur règle : n'en écris pas.
 --- bad lingot
 policy auth_login: public;
 --- good lingot
@@ -213,15 +213,32 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Dans une action, chaque `update` et `delete` vise une ligne désignée par `session.user_id`, par un paramètre que la règle lit, ou par un `let ... = insert ... returning`. Une valeur lue par `let ... = select` ou transformée (`upper(:code)`) ne désigne rien. Sinon un utilisateur écrirait la ligne d'un autre.
+Le `where` de chaque `update` et `delete` porte une égalité entre une colonne et `session.user_id`, un paramètre que la règle compare à une colonne, ou le `let x = insert ... returning id` de l'action ; un `exists (...)` qui porte cette égalité compte aussi. Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select` ou calculée (`upper(:code)`). Sinon un utilisateur écrirait la ligne d'un autre.
 --- bad lingot
 action a(note_id id) as begin delete from notes where id = :note_id; end;
 policy a: authenticated;
 --- good lingot
 action a(note_id id) as begin delete from notes where id = :note_id and owner = session.user_id; end;
 policy a: authenticated;
+# E0306 Règle `operator` mal employée
+Une vue ou une action `operator` exige la section `[operator]` de `lingot.toml`, et ne s'atteint que par `expose` ou `schedule` : ni `load` d'une page, ni formulaire. `clock_set` et `clock_read` n'existent qu'avec cette section.
+--- bad lingot
+view all_notes() as select n.id from notes n limit 10;
+policy all_notes: operator;
+--- good toml
+name = "notes"
+[server]
+port = 8080
+[auth]
+login_page = "/login"
+password_min_length = 8
+[data]
+path = "data/notes.redb"
+[operator]
+token_env = "OPS_TOKEN"
+header = "X-Ops-Token"
 # E0401 Parcours complet
-Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité seule, un `or` entre deux colonnes ou une jointure sans égalité ne bornent rien.
+Chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure. Une inégalité seule, un `or` entre deux colonnes ou une jointure sans égalité ne bornent rien. Seule une vue ou une action `operator` parcourt une table entière, ou écrit sans `where`.
 --- bad lingot
 view v() as select n.id from notes n where n.due > today() limit 10;
 policy v: authenticated;
@@ -313,21 +330,26 @@ Une URL `/static/<nom>` désigne un fichier présent dans `static/`, écrit en e
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé
-Un `expose` vit sous `/api/`, sans segment `.` ni `..`.
+Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot
 expose view my_notes as get "/notes";
 --- good lingot
 expose view my_notes as get "/api/notes";
 # E0602 Routes en conflit
-Deux `expose` ont la même méthode et le même chemin (deux noms de paramètre différents au même endroit sont le même chemin).
+Deux `expose` ont la même méthode et le même chemin (deux noms de paramètre différents au même endroit sont le même chemin), ou une route `operator` prend le chemin d'une page.
 --- bad lingot
 expose view my_notes as get "/api/notes";
 expose view my_notes as get "/api/notes";
 --- good lingot
 expose view my_notes as get "/api/notes";
 # E0603 Exposition invalide
-Une vue s'expose en `get`, une action en `post`. Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` ne s'exposent pas.
+Une vue s'expose en `get`, une action en `post`, `put` ou `delete` (`clock_read` en `get`, `clock_set` en `put` ou `post`). Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` ne s'exposent pas.
 --- bad lingot
 expose view my_notes as post "/api/notes";
 --- good lingot
 expose view my_notes as get "/api/notes";
+# E0604 Planification invalide
+`schedule <action> every interval '<n> <unité>';` vise une action de l'application dont la règle est `operator`, sans paramètre obligatoire, planifiée une seule fois, à un intervalle de 1 seconde à 1 jour. Forme juste : `policy purge: operator; schedule purge every interval '1 hour';`.
+--- bad lingot
+schedule add_note every interval '1 minute';
+--- good lingot

@@ -435,6 +435,92 @@ Le dossier `static/`, à côté de `templates/`, est servi sous `/static/<nom>`,
 - Les fichiers sont chargés en mémoire à la vérification ; `lingot dev` les recharge comme le reste de la source.
 - L'attribut `style` et la balise `<style>` restent neutralisés par `Content-Security-Policy: default-src 'self'` : le style passe par une feuille de `static/`.
 
+## L'opérateur (6 décembre 2026)
+
+L'opérateur est celui qui exploite l'application : il vide une boîte d'envoi, lance un travail de fond, règle l'horloge d'un banc d'essai. Il n'est pas un utilisateur : il n'a ni compte ni session. Il se présente avec un secret que seul le déploiement connaît.
+
+### Configuration
+
+```toml
+[operator]
+token_env = "TEST_TOKEN"   # nom d'une variable d'environnement : [A-Z][A-Z0-9_]*
+header = "X-Test-Token"    # en-tête HTTP, commence par X-, comparé sans casse
+```
+
+Les deux clés ou aucune (E0130). `lingot.toml` porte le **nom** de la variable, jamais le secret. La variable est lue une fois, au démarrage du serveur.
+
+### La règle `operator`
+
+```sql
+policy outbox_all: operator;
+```
+
+- Sans section `[operator]`, la règle ne compile pas (E0306).
+- Une requête passe si et seulement si la variable d'environnement était définie et non vide au démarrage, et que l'en-tête, présent une seule fois, lui est égal. La comparaison se fait en temps constant.
+- Sinon la réponse est **404, exactement celle d'une route inconnue** : même corps, mêmes en-têtes. Une mauvaise méthode sur un chemin qui n'a que des routes `operator` répond 404 aussi ; `Allow` ne cite les méthodes de l'opérateur qu'à l'opérateur.
+- Ni session, ni jeton d'API, ni jeton CSRF. `session.user_id` vaut `null`.
+- Une unité `operator` ne s'atteint que par `expose` et par `schedule` : un `load` de page ou un formulaire `lingot-action` qui la vise est une erreur (E0306). Aucune route `/_action/<nom>` n'existe pour elle.
+- Sa route `expose` prend n'importe quel chemin hors des préfixes `/_action/`, `/_lingot/` et `/static/` (E0601). Elle ne prend pas le chemin d'une page, quelle que soit la méthode (E0602). Les autres `expose` restent sous `/api/`.
+
+### Ce qu'une unité `operator` a le droit de faire
+
+Dans une vue ou une action `operator`, et là seulement :
+
+- la règle « chaque table est atteinte par une égalité » (E0401) ne s'applique pas ;
+- le `where` d'un `select`, d'un `update` et d'un `delete` est facultatif ;
+- E0305 ne s'applique pas (il n'y a pas d'utilisateur).
+
+Le planificateur choisit toujours le meilleur index et en déduit un s'il le faut : `where status = 'pending' and created_at <= now() - interval '2 hours'` donne l'index `(status, created_at)`. Sans condition utilisable, la table est lue dans l'ordre de sa clé primaire. `lingot explain` écrit `Policy operator` et marque l'accès `(full scan, operator only)` ; `lingot access` ajoute une ligne `scans:`.
+
+Une vue `operator` garde l'obligation `returns one`, `page` ou `limit`. Rien ne change pour les autres unités : les mêmes sources restent refusées avec `authenticated` ou `public`.
+
+### Nombre de lignes touchées
+
+```sql
+let n = update bookings set status = 'cancelled' where id = :id and owner = session.user_id;
+let m = delete from outbox;
+```
+
+Dans toute action, `let nom = update ...;` et `let nom = delete ...;` donnent un `int` jamais nul : le nombre de lignes de la table visée que l'instruction a touchées (les suppressions en cascade ne comptent pas). Ce nombre ne désigne pas une ligne au sens de E0305.
+
+### `put` et `delete`
+
+```sql
+expose action rename as put "/api/items/{id}";
+expose action remove as delete "/api/items/{id}";
+```
+
+Toute action s'expose en `post`, `put` ou `delete`. `put` lit un corps JSON, comme `post`. `delete` ne demande ni corps ni `Content-Type` : ses paramètres viennent du chemin et de la chaîne de requête.
+
+### L'horloge
+
+Deux actions intégrées existent dès que `[operator]` est configuré. Leur règle est `operator` ; leur écrire une `policy` est une erreur (E0303), les exposer sans la section aussi (E0306).
+
+| Action | Exposée en | Effet |
+|---|---|---|
+| `clock_set(now timestamp = null)` | `put` ou `post` | fige l'horloge à `now` ; la rend réelle si `now` est `null` ou absent |
+| `clock_read()` | `get` (la seule action dans ce cas) | lit l'horloge |
+
+Les deux répondent `{"now": "2027-03-01T08:00:00Z", "fixed": true}`.
+
+Une horloge figée n'avance pas. Elle vaut pour `now()`, `today()`, les défauts de colonne `default now()` et `default today()`, et tout calcul de la source ; `auth_user.created_at`, qui se lit depuis la source, la suit aussi. Elle peut reculer. Elle ne vaut **pas** pour les sessions, les jetons, la limite de connexion, les journaux ni les `ETag` : ils gardent l'heure réelle.
+
+L'état est en mémoire : l'horloge est réelle à chaque démarrage. Toute lecture d'heure de la source passe par un seul point (`lingot-web/src/clock.rs`), une lecture atomique sans verrou.
+
+### `schedule`
+
+```sql
+schedule run_jobs every interval '60 seconds';
+```
+
+- `schedule` est la neuvième déclaration du langage. L'intervalle va d'une seconde à un jour.
+- L'action est déclarée par l'application (pas intégrée), sa règle est `operator`, elle n'a aucun paramètre obligatoire, et elle n'est planifiée qu'une fois. Sinon : E0604.
+- `lingot serve` et `lingot dev` exécutent l'action à son intervalle, la première fois un intervalle après le démarrage, par le même fil d'écriture que les requêtes (un seul écrivain). Les paramètres prennent leur défaut.
+- Un échec est écrit sur la sortie d'erreur avec son code (`lingot: schedule `run_jobs` failed: <code>`) et n'arrête rien.
+- Si une exécution dure plus que l'intervalle, l'échéance suivante est sautée : les exécutions ne s'empilent pas.
+- **Tant que l'horloge est figée, aucune exécution automatique.** Elles reprennent quand elle redevient réelle. L'action exposée reste appelable à la main.
+- En `dev`, un rechargement remplace les planifications par celles de la nouvelle source. À l'arrêt du serveur, plus aucune exécution ne part.
+
 ## 6. Commandes
 
 | Commande | Effet |
@@ -507,6 +593,7 @@ Liste complète des codes :
 | E0303 | Règle pour une cible inconnue ou intégrée |
 | E0304 | Règle qui ne dépend pas de l'utilisateur |
 | E0305 | Écriture non couverte par la règle |
+| E0306 | Règle `operator` mal employée |
 | E0401 | Parcours complet |
 | E0402 | Vue sans `page` ni `limit`, ou borne invalide |
 | E0403 | Tri paginé non servi par un index |
@@ -523,6 +610,7 @@ Liste complète des codes :
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
+| E0604 | Planification (`schedule`) invalide |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
@@ -531,4 +619,4 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées autres que `schedule` (section « L'opérateur »), effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

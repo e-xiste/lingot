@@ -407,6 +407,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0603", "expose view my_notes as post \"/api/notes\";", HOME, TOML),
         ("E0603", "expose view my_notes as get \"/api/notes/{zzz}\";", HOME, TOML),
         ("E0603", "expose action auth_login as post \"/api/login\";", HOME, TOML),
+        (
+            "E0306",
+            "view all_notes() as select n.id from notes n limit 10; policy all_notes: operator;",
+            HOME,
+            TOML,
+        ),
+        ("E0604", "schedule add_note every interval '1 minute';", HOME, TOML),
     ]
 }
 
@@ -2109,4 +2116,60 @@ fn a_value_read_by_let_select_does_not_designate_a_row() {
         TOML,
     );
     assert!(got.is_empty(), "{got:?}");
+}
+
+/// E0305, rapport n° 5 du testeur : une écriture n'est couverte que par une
+/// égalité réelle entre une colonne et une valeur contrôlée. Mentionner la
+/// session, blanchir un paramètre par une insertion ou citer le paramètre
+/// dans la règle sans le comparer ne suffit pas.
+#[test]
+fn a_write_is_covered_only_by_a_real_equality() {
+    let action = |body: &str| codes(&shop_action(body), HOME, TOML);
+    for body in [
+        // La session citée sans rien restreindre.
+        "update coupons set uses = 1 where id = :coupon_id and session.user_id is not null;",
+        "update coupons set uses = 1 where id = :coupon_id and (owner = session.user_id or 1 = 1);",
+        "delete from coupons where id = :coupon_id and owner <> session.user_id;",
+        "delete from coupons where id = :coupon_id and not (owner = session.user_id);",
+        "delete from coupons where id = :coupon_id and coalesce(owner, session.user_id) = owner;",
+        // Un paramètre recopié par `returning` d'une autre colonne que `id`.
+        "let t = insert into files (coupon_id, name) values (:coupon_id, 'x') returning coupon_id;
+         delete from coupons where id = :t;",
+    ] {
+        assert_eq!(action(body), ["E0305"], "{body}");
+    }
+    // Admis : égalité avec la session, directe ou dans un `exists`.
+    for body in [
+        "update coupons set uses = 1 where id = :coupon_id and owner = session.user_id;",
+        "delete from files where coupon_id = :coupon_id and exists (select 1 from coupons c where c.id = files.coupon_id and c.owner = session.user_id);",
+    ] {
+        assert!(action(body).is_empty(), "{body}: {:?}", action(body));
+    }
+    // Une règle qui cite le paramètre sans le comparer à une colonne ne le contrôle pas.
+    let with_policy = |policy: &str| {
+        codes(
+            &format!(
+                "{SHOP} action a(coupon_id id) as begin delete from coupons where id = :coupon_id; end; policy a: {policy};"
+            ),
+            HOME,
+            TOML,
+        )
+    };
+    assert_eq!(
+        with_policy(":coupon_id is not null and session.user_id is not null"),
+        ["E0305"]
+    );
+    assert_eq!(
+        with_policy(":coupon_id = :coupon_id and session.user_id is not null"),
+        ["E0305"]
+    );
+    let owner = "exists (select 1 from coupons c where c.id = :coupon_id and c.owner = session.user_id)";
+    assert!(with_policy(owner).is_empty());
+    // Une branche d'un `or` suffit dans une règle : le propriétaire, ou un compte désigné.
+    assert!(
+        with_policy(&format!(
+            "{owner} or exists (select 1 from coupons k where k.owner = session.user_id and k.code = 'admin')"
+        ))
+        .is_empty()
+    );
 }

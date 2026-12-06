@@ -2,8 +2,10 @@
 //! gabarits, passerelle JSON, modes `serve` et `dev`.
 
 pub mod app;
+pub mod clock;
 pub mod render;
 pub mod router;
+mod schedule;
 pub mod text;
 pub mod writer;
 
@@ -185,8 +187,15 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     Some((newest, count))
 }
 
+/// Le secret de l'opérateur : la valeur de la variable d'environnement que
+/// nomme `[operator] token_env`. Seul endroit où elle est lue.
+pub fn operator_token(program: &Program) -> Option<String> {
+    let op = program.config.operator.as_ref()?;
+    std::env::var(&op.token_env).ok().filter(|t| !t.is_empty())
+}
+
 /// Recharge la source. En cas d'échec, la version servie reste en place.
-fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
+pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     let program = load_program(app_dir)?;
     let live = app.live();
     let applied = app
@@ -202,13 +211,21 @@ fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     let mut summary = format!(
         "{} views, {} actions, {} pages",
         program.views.len(),
-        program.actions.len() - 4,
+        program.declared_actions(),
         program.pages.len()
     );
     if program.config.port != live.program.config.port {
         summary.push_str("; the new `port` applies after a restart");
     }
-    app.set_live(Live::new(program));
+    // Le secret de l'opérateur est lu une fois, au démarrage ; il n'est relu
+    // que si la source nomme une autre variable d'environnement.
+    let env_name = |p: &Program| p.config.operator.as_ref().map(|o| o.token_env.clone());
+    let token = if env_name(&program) == env_name(&live.program) {
+        live.operator_token()
+    } else {
+        operator_token(&program)
+    };
+    app.set_live(Live::with_operator(program, token));
     Ok(summary)
 }
 
@@ -254,11 +271,14 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
         (Mode::Serve, _) => Some(start_logger()),
         (Mode::Dev, _) => None,
     };
-    App::new(store, program, log, mode == Mode::Dev)
+    let token = operator_token(&program);
+    App::with_operator(store, program, log, mode == Mode::Dev, token)
 }
 
-/// Sert l'application sur `listener` jusqu'à l'arrêt du processus.
+/// Sert l'application sur `listener` jusqu'à l'arrêt du processus. Les
+/// travaux planifiés vivent le temps de cet appel : ils s'arrêtent avec lui.
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
+    let _schedules = schedule::start(app.clone());
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(s) => s,

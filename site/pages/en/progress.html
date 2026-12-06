@@ -29,7 +29,8 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Client address behind a proxy, configurable login limit.</li>
 <li><span class="tag tag-done">Done</span>Arithmetic: <code>+</code>, <code>-</code>, <code>*</code>, relative dates, totals of a product.</li>
 <li><span class="tag tag-done">Done</span>Division, durations, <code>extract</code>, dates in local time.</li>
-<li><span class="tag tag-now">Next</span>Emails through an outbox, scheduled job, test clock.</li>
+<li><span class="tag tag-done">Done</span><code>operator</code> rule, test clock, scheduled job.</li>
+<li><span class="tag tag-now">Next</span>Accounts (forgotten password, attributes), uploaded files, shape of API responses.</li>
 <li><span class="tag tag-done">Done</span>Computed text, reading a value inside an action.</li>
 <li><span class="tag tag-todo">To do</span>Text search.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
@@ -76,6 +77,9 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>6 December 2026</dt>
+<dd><p><strong>A flaw fixed in the write check.</strong> Lingot rejects at compile time an action that would modify a row its access rule does not control. Our tester agent showed three ways to fool that check, two of which dated from the first version: mentioning the session without restricting anything (<code>and session.user_id is not null</code>) was enough. From now on only a real equality between a column and a controlled value counts. The reference application and the POC delivery compile unchanged.</p></dd>
+<dd><p><strong>The operator.</strong> An <code>operator</code> rule reserves endpoints for whoever holds an environment secret; without it they answer 404. They can freeze the application clock, to test reminders and expirations. <code>schedule expire every interval '60 seconds';</code> declares a scheduled job. An email outbox is written as a table filled inside the transaction; actual sending is still to do.</p></dd>
 <dt>6 December 2026</dt>
 <dd><p><strong>Text, and reading inside an action.</strong> Concatenation <code>||</code>, <code>upper</code>, <code>trim</code>, <code>lpad</code>: enough to write an amount such as <code>14,92 €</code> or the body of a message. An action can read a value before it writes: <code>let n = select count(*) from ...</code>, then <code>check :n &lt; 3</code>.</p></dd>
 <dt>6 December 2026</dt>

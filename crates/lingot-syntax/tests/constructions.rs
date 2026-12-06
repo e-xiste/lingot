@@ -210,9 +210,12 @@ fn e0101_unexpected_token() {
     assert!(e.code == "E0101" && e.fix.contains("<>"));
     let e = err("view v() as select t.id x from t t limit 1;");
     assert!(e.code == "E0101" && e.fix.contains("`as`"));
-    let e = err("action a() as begin update t set x = 1; end;");
+    // Sans `where`, l'instruction s'analyse (action `operator`) ; c'est la
+    // vérification qui la refuse ailleurs. Autre chose qu'un `where` reste
+    // une erreur de syntaxe.
+    let e = err("action a() as begin update t set x = 1 end;");
     assert!(e.code == "E0101" && e.fix.contains("where"));
-    let e = err("action a() as begin delete from t; end;");
+    let e = err("action a() as begin delete from t end;");
     assert!(e.code == "E0101" && e.fix.contains("where"));
     let e = err("table t (id id primary key, x id references u(id));");
     assert!(e.code == "E0101" && e.fix.contains("on delete"));
@@ -827,7 +830,6 @@ fn let_reads_a_value_with_a_select() {
     for src in [
         "action a() as begin let x = 1; end;",
         "action a() as begin let x = :y + 1; end;",
-        "action a() as begin let x = update t set a = 1 where id = 1; end;",
         "action a() as begin let x = (select count(*) from t x where x.id = 1); end;",
     ] {
         let e = err(src);
@@ -846,4 +848,69 @@ fn let_reads_a_value_with_a_select() {
     // Le point-virgule reste obligatoire.
     let e = err("action a() as begin let x = select t.a from t t where t.id = 1 end;");
     assert_eq!(e.code, "E0101", "{e:?}");
+}
+
+#[test]
+fn operator_constructions() {
+    // La règle `operator`.
+    let d = ok("policy v: operator;");
+    let Decl::Policy(p) = &d[0] else { panic!() };
+    assert!(matches!(p.rule, PolicyRule::Operator));
+    // `where` facultatif, `let n = update|delete`.
+    let d = ok("action a() as begin
+          update t set x = 1;
+          delete from t;
+          let n = update t set x = 1 where id = 1;
+          let m = delete from t;
+          return :n as n, :m as m;
+        end;");
+    let Decl::Action(a) = &d[0] else { panic!() };
+    assert!(matches!(
+        &a.body[0],
+        Stmt::Update {
+            cond: None,
+            let_name: None,
+            ..
+        }
+    ));
+    assert!(matches!(
+        &a.body[1],
+        Stmt::Delete {
+            cond: None,
+            let_name: None,
+            ..
+        }
+    ));
+    assert!(matches!(&a.body[2], Stmt::Update { cond: Some(_), let_name: Some(n), .. } if n.name == "n"));
+    assert!(matches!(&a.body[3], Stmt::Delete { cond: None, let_name: Some(n), .. } if n.name == "m"));
+    // `put` et `delete` pour une action ; pas de `patch`.
+    let d = ok(
+        "expose action a as put \"/x/{id}\"; expose action b as delete \"/x/{id}\"; expose action clock_read as get \"/_test/clock\";",
+    );
+    let methods: Vec<Method> = d
+        .iter()
+        .map(|d| match d {
+            Decl::Expose(e) => e.method,
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(methods, [Method::Put, Method::Delete, Method::Get]);
+    let e = err("expose action a as patch \"/x\";");
+    assert!(e.code == "E0101" && e.fix.contains("put"), "{e:?}");
+    // `schedule`.
+    let d = ok("schedule run_jobs every interval '60 seconds';");
+    let Decl::Schedule(s) = &d[0] else { panic!() };
+    assert_eq!((s.action.name.as_str(), s.micros), ("run_jobs", 60_000_000));
+    for src in [
+        "schedule run_jobs;",
+        "schedule run_jobs every 60;",
+        "schedule run_jobs every interval 'often';",
+        "schedule every interval '1 minute';",
+    ] {
+        let e = err(src);
+        assert!(
+            e.fix.contains("schedule") || e.fix.contains("interval '"),
+            "{src} -> {e:?}"
+        );
+    }
 }

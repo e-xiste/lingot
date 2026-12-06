@@ -252,3 +252,7 @@ Division, modulo, durées, `extract`, `date(ts)` ; durcissement de `static/` apr
 ## Texte et lecture dans une action (6 décembre 2026)
 
 `||`, `upper`, `trim`, `lpad`, `let nom = select`. 145 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Spécification MCP : 14 969 octets. Pas de mesure de performance depuis l'arithmétique : à faire avant le prochain banc d'essai.
+
+## Opérateur, et faille E0305 (6 décembre 2026)
+
+Règle `operator`, horloge de test, `schedule`, `let n = update|delete`, `put` et `delete` ; E0305 resserrée après le rapport n° 5 du testeur. 162 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Non vérifié : le saut d'une exécution planifiée plus longue que son intervalle (codé, sans test) ; le rechargement des planifications par le surveillant de fichiers de `dev` (testé par appel direct). Les rapports du testeur sont dans `essais/`, hors dépôt.

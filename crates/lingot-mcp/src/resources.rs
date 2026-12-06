@@ -47,6 +47,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Pages d'inscription et de connexion avec les actions intégrées",
         include_str!("../resources/recettes/auth.md"),
     ),
+    (
+        "operateur",
+        "Règle operator, en-tête secret, parcours complets, horloge figée, planification",
+        include_str!("../resources/recettes/operateur.md"),
+    ),
 ];
 
 macro_rules! example_files {

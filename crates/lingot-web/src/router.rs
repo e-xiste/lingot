@@ -1,7 +1,7 @@
 //! Routeur : un arbre de segments construit au démarrage. Un segment
 //! littéral l'emporte sur un segment paramètre.
 
-use lingot_check::ir::{ApiSeg, Program, Seg};
+use lingot_check::ir::{ApiSeg, Method, Policy, Program, Seg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -20,8 +20,27 @@ pub enum Target {
 struct Node {
     lits: Vec<(String, Node)>,
     param: Option<Box<Node>>,
-    get: Option<Target>,
-    post: Option<Target>,
+    /// Une cible par méthode, dans l'ordre de `Method::ALL`.
+    routes: [Option<Target>; 4],
+    /// Méthodes réservées à l'opérateur (un bit par méthode).
+    hidden: u8,
+}
+
+fn slot(m: Method) -> usize {
+    match m {
+        Method::Get => 0,
+        Method::Post => 1,
+        Method::Put => 2,
+        Method::Delete => 3,
+    }
+}
+
+/// Valeur de l'en-tête `Allow` pour un ensemble de méthodes (`HEAD` suit
+/// `GET`).
+pub fn allow(mask: u8) -> String {
+    let names = ["GET, HEAD", "POST", "PUT", "DELETE"];
+    let list: Vec<&str> = (0..4).filter(|i| mask & (1 << i) != 0).map(|i| names[i]).collect();
+    list.join(", ")
 }
 
 #[derive(Default)]
@@ -32,8 +51,12 @@ pub struct Router {
 pub enum Found<'a> {
     /// La cible et les segments paramètres, dans l'ordre du chemin.
     Hit(Target, Vec<&'a str>),
-    /// Le chemin existe, pas avec cette méthode ; la valeur de `Allow`.
-    WrongMethod(&'static str),
+    /// Le chemin existe, pas avec cette méthode. `open` : les méthodes que
+    /// tout le monde peut connaître ; `all` : avec celles de l'opérateur.
+    WrongMethod {
+        open: u8,
+        all: u8,
+    },
     None,
 }
 
@@ -49,10 +72,18 @@ impl Router {
                     Seg::Param(_) => None,
                 })
                 .collect();
-            r.add(&segs, false, Target::Page(i));
+            r.add(&segs, Method::Get, false, Target::Page(i));
         }
         for (i, a) in p.actions.iter().enumerate() {
-            r.add(&[Some("_action"), Some(a.name.as_str())], true, Target::Form(i));
+            // Une action `operator` n'a pas de formulaire : pas de route.
+            if a.policy != Policy::Operator {
+                r.add(
+                    &[Some("_action"), Some(a.name.as_str())],
+                    Method::Post,
+                    false,
+                    Target::Form(i),
+                );
+            }
         }
         for (i, api) in p.apis.iter().enumerate() {
             let segs: Vec<Option<&str>> = api
@@ -63,21 +94,27 @@ impl Router {
                     ApiSeg::Param(_) => None,
                 })
                 .collect();
-            r.add(&segs, !api.is_view, Target::Api(i));
+            r.add(&segs, api.method, api.operator, Target::Api(i));
         }
         for (i, f) in p.statics.iter().enumerate() {
-            r.add(&[Some("static"), Some(f.name.as_str())], false, Target::Static(i));
+            r.add(
+                &[Some("static"), Some(f.name.as_str())],
+                Method::Get,
+                false,
+                Target::Static(i),
+            );
         }
-        r.add(&[Some("_lingot"), Some("health")], false, Target::Health);
+        r.add(&[Some("_lingot"), Some("health")], Method::Get, false, Target::Health);
         r.add(
             &[Some("_lingot"), Some("dev"), Some("status")],
+            Method::Get,
             false,
             Target::DevStatus,
         );
         r
     }
 
-    fn add(&mut self, segs: &[Option<&str>], post: bool, target: Target) {
+    fn add(&mut self, segs: &[Option<&str>], method: Method, hidden: bool, target: Target) {
         let mut node = &mut self.root;
         for s in segs {
             node = match s {
@@ -94,14 +131,15 @@ impl Router {
                 None => node.param.get_or_insert_with(Default::default),
             };
         }
-        if post {
-            node.post = Some(target);
-        } else {
-            node.get = Some(target);
+        node.routes[slot(method)] = Some(target);
+        if hidden {
+            node.hidden |= 1 << slot(method);
         }
     }
 
-    pub fn find<'a>(&self, path: &'a str, post: bool) -> Found<'a> {
+    /// Cherche la route d'un chemin. `method` : `None` pour une méthode que
+    /// Lingot ne sert jamais (`PATCH`...).
+    pub fn find<'a>(&self, path: &'a str, method: Option<Method>) -> Found<'a> {
         let mut params = Vec::new();
         let rest = path.strip_prefix('/').unwrap_or(path);
         let segs: Vec<&str> = if rest.is_empty() {
@@ -110,9 +148,15 @@ impl Router {
             rest.split('/').collect()
         };
         match walk(&self.root, &segs, &mut params) {
-            Some(node) => match if post { node.post } else { node.get } {
+            Some(node) => match method.and_then(|m| node.routes[slot(m)]) {
                 Some(t) => Found::Hit(t, params),
-                None => Found::WrongMethod(if post { "GET, HEAD" } else { "POST" }),
+                None => {
+                    let all = (0..4).filter(|i| node.routes[*i].is_some()).fold(0, |m, i| m | 1 << i);
+                    Found::WrongMethod {
+                        open: all & !node.hidden,
+                        all,
+                    }
+                }
             },
             None => Found::None,
         }
@@ -121,7 +165,7 @@ impl Router {
 
 fn walk<'n, 'a>(node: &'n Node, segs: &[&'a str], params: &mut Vec<&'a str>) -> Option<&'n Node> {
     let Some((first, rest)) = segs.split_first() else {
-        return (node.get.is_some() || node.post.is_some()).then_some(node);
+        return node.routes.iter().any(|r| r.is_some()).then_some(node);
     };
     if let Some((_, child)) = node.lits.iter().find(|(k, _)| k == first)
         && let Some(n) = walk(child, rest, params)

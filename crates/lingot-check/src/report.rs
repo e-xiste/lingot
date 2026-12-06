@@ -114,6 +114,44 @@ pub struct AccessEntry {
     pub policy: String,
     pub reads: Vec<String>,
     pub writes: Vec<String>,
+    /// Parcours qu'aucune égalité ne borne (unités `operator` seulement) :
+    /// `<table> using <index>` ou `<table> in primary key order`.
+    pub scans: Vec<String>,
+}
+
+/// Parcours non bornés d'une requête, sous-requêtes comprises.
+fn query_scans(p: &Program, q: &Query, out: &mut BTreeSet<String>) {
+    let mut each = |e: &CExpr| expr_scans(p, e, out);
+    q.pre.iter().for_each(&mut each);
+    for s in &q.steps {
+        s.on.iter().chain(&s.post).for_each(&mut each);
+    }
+    q.project.iter().for_each(&mut each);
+    for s in q.steps.iter().filter(|s| s.unbounded) {
+        let t = &p.schema.tables[s.table];
+        out.insert(match &s.access {
+            Access::Range { index, .. } => format!("{} using {}", t.name, p.schema.trees[t.indexes[*index].tree]),
+            _ => format!("{} in primary key order", t.name),
+        });
+    }
+}
+
+fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
+    match e {
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_scans(p, query, out),
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => expr_scans(p, a, out),
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
+            expr_scans(p, a, out);
+            expr_scans(p, b, out);
+        }
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_scans(p, x, out)),
+        _ => {}
+    }
 }
 
 fn names(p: &Program, set: &BTreeSet<usize>) -> Vec<String> {
@@ -139,18 +177,32 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         if let Policy::Expr(e) = &v.policy {
             expr_tables(e, &mut reads);
         }
+        let mut scans = BTreeSet::new();
+        query_scans(p, &v.query, &mut scans);
         out.push(AccessEntry {
             name: v.name.clone(),
             kind: "view",
             policy: v.policy_text.clone(),
             reads: names(p, &reads),
             writes: Vec::new(),
+            scans: scans.into_iter().collect(),
         });
     }
     for a in &p.actions {
         let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
+        let mut scans = BTreeSet::new();
         if let Policy::Expr(e) = &a.policy {
             expr_tables(e, &mut reads);
+        }
+        for s in &a.stmts {
+            match s {
+                CStmt::Check { cond, .. } => expr_scans(p, cond, &mut scans),
+                CStmt::InsertSelect { query, .. }
+                | CStmt::LetSelect { query, .. }
+                | CStmt::Update { query, .. }
+                | CStmt::Delete { query, .. } => query_scans(p, query, &mut scans),
+                _ => {}
+            }
         }
         match a.builtin {
             Some(Builtin::Signup) => {
@@ -177,7 +229,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                     query_tables(query, &mut reads);
                 }
                 CStmt::LetSelect { query, .. } => query_tables(query, &mut reads),
-                CStmt::Update { table, query, sets } => {
+                CStmt::Update { table, query, sets, .. } => {
                     writes.insert(*table);
                     let mut r = BTreeSet::new();
                     query_tables(query, &mut r);
@@ -187,7 +239,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                         expr_tables(e, &mut reads);
                     }
                 }
-                CStmt::Delete { table, query } => {
+                CStmt::Delete { table, query, .. } => {
                     writes.insert(*table);
                     cascade(p, *table, &mut writes);
                     let mut r = BTreeSet::new();
@@ -204,6 +256,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             policy: a.policy_text.clone(),
             reads: names(p, &reads),
             writes: names(p, &writes),
+            scans: scans.into_iter().collect(),
         });
     }
     out
@@ -217,8 +270,14 @@ pub fn access_json(p: &Program) -> String {
     let entries: Vec<String> = access(p)
         .iter()
         .map(|e| {
+            // `scans` n'apparaît que s'il y en a : une unité `operator`.
+            let scans = if e.scans.is_empty() {
+                String::new()
+            } else {
+                format!(",\"scans\":{}", json_list(&e.scans))
+            };
             format!(
-                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}}}",
+                "{{\"name\":{},\"kind\":{},\"policy\":{},\"reads\":{},\"writes\":{}{scans}}}",
                 json_str(&e.name),
                 json_str(e.kind),
                 json_str(&e.policy),
@@ -240,6 +299,12 @@ pub fn access_text(p: &Program) -> String {
         if !e.writes.is_empty() {
             out.push_str(&format!("  writes: {}\n", e.writes.join(", ")));
         }
+        if !e.scans.is_empty() {
+            out.push_str(&format!(
+                "  scans:  {} (full scan, operator only)\n",
+                e.scans.join(", ")
+            ));
+        }
     }
     out
 }
@@ -249,6 +314,8 @@ pub struct Explain {
     pub plan: Vec<String>,
     pub indexes: Vec<String>,
     pub rows_read_bound: Option<u64>,
+    /// Un accès n'est borné par aucune égalité : vue `operator`.
+    pub full_scan: bool,
 }
 
 struct Ex<'a> {
@@ -423,8 +490,11 @@ impl Ex<'_> {
                 (_, true) => "Lookup (left) ",
                 (_, false) => "Lookup ",
             };
+            // Dit en clair ce qu'une unité ordinaire n'aurait pas le droit de faire.
+            let note = if s.unbounded { " (full scan, operator only)" } else { "" };
             let line = match &s.access {
                 Access::Point { id } => format!("{prefix}PointGet {} where id = {}", t.name, self.expr(id, params)),
+                Access::Scan => format!("{prefix}FullScan {} in primary key order{note}", t.name),
                 Access::Range {
                     index,
                     eq,
@@ -460,9 +530,10 @@ impl Ex<'_> {
                         }
                     }
                     format!(
-                        "{prefix}{} {} using {tree} where {}{}",
+                        "{prefix}{} {} using {tree}{}{}{}{note}",
                         if s.index_only { "IndexOnlyRange" } else { "IndexRange" },
                         t.name,
+                        if conds.is_empty() { "" } else { " where " },
                         conds.join(" and "),
                         if *at_most_one { " (at most one row)" } else { "" }
                     )
@@ -555,6 +626,7 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
     match &v.policy {
         Policy::Public => ex.line(0, "Policy public".into()),
         Policy::Authenticated => ex.line(0, "Policy authenticated".into()),
+        Policy::Operator => ex.line(0, "Policy operator".into()),
         Policy::Expr(e) => {
             ex.line(0, format!("Policy {}", v.policy_text));
             ex.sub(e, &v.params, 1);
@@ -565,17 +637,23 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         plan: ex.lines,
         indexes: ex.indexes.into_iter().collect(),
         rows_read_bound: bound(&v.query),
+        full_scan: {
+            let mut scans = BTreeSet::new();
+            query_scans(p, &v.query, &mut scans);
+            !scans.is_empty()
+        },
     })
 }
 
 pub fn explain_json(e: &Explain) -> String {
     format!(
-        "{{\"plan\":{},\"indexes\":{},\"rows_read_bound\":{}}}",
+        "{{\"plan\":{},\"indexes\":{},\"rows_read_bound\":{}{}}}",
         json_list(&e.plan),
         json_list(&e.indexes),
         e.rows_read_bound
             .map(|n| n.to_string())
-            .unwrap_or_else(|| "null".into())
+            .unwrap_or_else(|| "null".into()),
+        if e.full_scan { ",\"full_scan\":true" } else { "" }
     )
 }
 
@@ -591,6 +669,7 @@ pub fn explain_text(e: &Explain) -> String {
     ));
     out.push_str(&match e.rows_read_bound {
         Some(n) => format!("rows read at most: {n}\n"),
+        None if e.full_scan => "rows read at most: the whole table (full scan, operator only)\n".to_string(),
         None => "rows read at most: bounded by the index prefix (data dependent)\n".to_string(),
     });
     out

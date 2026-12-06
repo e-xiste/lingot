@@ -136,6 +136,7 @@ struct Decls<'a> {
     policies: Vec<&'a ast::PolicyDecl>,
     pages: Vec<&'a ast::PageDecl>,
     exposes: Vec<&'a ast::ExposeDecl>,
+    schedules: Vec<&'a ast::ScheduleDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -299,6 +300,7 @@ pub fn check(src: &SourceSet) -> Checked {
         policies: Vec::new(),
         pages: Vec::new(),
         exposes: Vec::new(),
+        schedules: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -310,6 +312,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Policy(x) => d.policies.push(x),
             Decl::Page(x) => d.pages.push(x),
             Decl::Expose(x) => d.exposes.push(x),
+            Decl::Schedule(x) => d.schedules.push(x),
         }
     }
 
@@ -321,6 +324,9 @@ pub fn check(src: &SourceSet) -> Checked {
         predicates: HashMap::new(),
         reqs: BTreeSet::new(),
         frozen: false,
+        // Configuration fautive : on ne reproche pas en plus l'absence de
+        // `[operator]`.
+        operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -362,6 +368,8 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
 
+    let schedules = compile_schedules(&mut c, &d.schedules, &views, &actions);
+
     let mut errors = c.errs;
     // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
     // est rendue.
@@ -393,6 +401,7 @@ pub fn check(src: &SourceSet) -> Checked {
             pages,
             apis,
             statics,
+            schedules,
         }),
         _ => None,
     };
@@ -906,7 +915,14 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
         .chain(d.actions.iter().map(|a| (&a.name, "action")));
     for (id, kind) in names {
         reserved_prefix(c, id, kind);
-        if let Some(prev) = seen.get(id.name.as_str()) {
+        if CLOCK_ACTIONS.contains(&id.name.as_str()) {
+            c.err(
+                "E0207",
+                id.span,
+                format!("`{}` is the name of a built-in action", id.name),
+                "choose another name; the built-in `clock_set` and `clock_read` exist when lingot.toml has an `[operator]` section",
+            );
+        } else if let Some(prev) = seen.get(id.name.as_str()) {
             c.err(
                 "E0207",
                 id.span,
@@ -1006,13 +1022,18 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     let builtins = ["auth_signup", "auth_login", "auth_logout", "auth_create_token"];
     for p in &d.policies {
         let name = p.target.name.as_str();
-        if builtins.contains(&name) {
+        let clock = CLOCK_ACTIONS.contains(&name);
+        if builtins.contains(&name) || clock {
             if !c.frozen {
                 c.err(
                     "E0303",
                     p.target.span,
                     format!("built-in action `{name}` already has its policy"),
-                    "remove this policy",
+                    if clock {
+                        "remove this policy: `clock_set` and `clock_read` are always `operator`"
+                    } else {
+                        "remove this policy"
+                    },
                 );
             }
             continue;
@@ -1059,7 +1080,7 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     for v in &d.views {
         views.push(compile_view(c, v, policies.get(v.name.name.as_str()).copied()));
     }
-    let mut actions: Vec<Option<Action>> = builtin_actions().into_iter().map(Some).collect();
+    let mut actions: Vec<Option<Action>> = builtin_actions(c.operator).into_iter().map(Some).collect();
     for a in &d.actions {
         actions.push(compile_action(c, a, policies.get(a.name.name.as_str()).copied()));
     }
@@ -1079,7 +1100,7 @@ fn compile_policy(
             name.span,
             format!("{kind} `{}` has no policy", name.name),
             format!(
-                "add `policy {}: <rule>;` (use `public`, `authenticated` or a predicate)",
+                "add `policy {}: <rule>;` (use `public`, `authenticated`, `operator` or a predicate)",
                 name.name
             ),
         );
@@ -1093,6 +1114,27 @@ fn compile_policy(
         PolicyRule::Authenticated => {
             unit.authenticated = true;
             Some((Policy::Authenticated, "authenticated".to_string()))
+        }
+        PolicyRule::Operator => {
+            // Même sans la section : le corps se juge comme celui d'une unité
+            // `operator`, pour ne pas ajouter une erreur de parcours.
+            unit.authenticated = false;
+            unit.operator = true;
+            if !c.operator {
+                c.err(
+                    "E0306",
+                    p.target.span,
+                    format!(
+                        "{kind} `{}` has the `operator` rule, but lingot.toml has no `[operator]` section",
+                        name.name
+                    ),
+                    OPERATOR_SECTION_FIX,
+                );
+                return None;
+            }
+            unit.authenticated = false;
+            unit.operator = true;
+            Some((Policy::Operator, "operator".to_string()))
         }
         PolicyRule::Expr(e) => {
             unit.authenticated = true;
@@ -1120,6 +1162,9 @@ fn compile_policy(
         }
     }
 }
+
+/// Correction proposée quand `[operator]` manque.
+pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`; a request then reaches `operator` views and actions only with that header set to the value of that environment variable";
 
 fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
     let reserved: &[&str] = if v.page.is_some() { &["cursor"] } else { &[] };
@@ -1237,9 +1282,10 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
         return false;
     }
     let lead = &q.steps[0];
-    let lead_ok = matches!(lead.access, Access::Range { at_most_one: false, .. });
+    let lead_ok = matches!(lead.access, Access::Range { at_most_one: false, .. } | Access::Scan);
     let others_ok = q.steps[1..].iter().all(|s| match &s.access {
         Access::Point { .. } => true,
+        Access::Scan => false,
         Access::Range { at_most_one, .. } => *at_most_one,
     });
     if !q.sort.is_empty() || !lead_ok {
@@ -1298,19 +1344,28 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     // session, un paramètre que la règle lit, ou une ligne créée par l'action
     // (`let ... = insert ... returning`). Une valeur lue par `let ... = select`
     // ne désigne rien : elle vient d'une ligne que la règle n'a pas contrôlée.
-    if policy != Policy::Public {
-        let read: Vec<usize> = stmts
+    // Une unité `operator` n'a pas d'utilisateur : la règle ne s'y applique pas.
+    if policy != Policy::Public && policy != Policy::Operator {
+        // Seule la clé d'une ligne créée par l'action la désigne : ni une
+        // valeur lue, ni un nombre de lignes, ni une autre colonne rendue par
+        // `returning` (elle recopierait un paramètre non contrôlé).
+        let created: Vec<usize> = stmts
             .iter()
             .filter_map(|st| match st {
-                CStmt::LetSelect { param, .. } => Some(*param),
+                CStmt::InsertValues {
+                    let_param: Some((param, 0)),
+                    ..
+                } => Some(*param),
                 _ => None,
             })
             .collect();
+        // Un paramètre est contrôlé si la règle le compare vraiment à une
+        // colonne : `:id is not null` ne contrôle rien.
         let checked = |x: &CExpr| match x {
             CExpr::SessionUser => true,
             CExpr::Param(i) => {
-                (*i >= nparams && !read.contains(i))
-                    || matches!(&policy, Policy::Expr(p) if compile::any_expr(p, &|y| matches!(y, CExpr::Param(j) if j == i)))
+                created.contains(i)
+                    || matches!(&policy, Policy::Expr(p) if compile::designates(p, &|y| matches!(y, CExpr::Param(j) if j == i), true))
             }
             _ => false,
         };
@@ -1318,10 +1373,10 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
         for st in &stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
-                CStmt::Delete { table, query } => ("deletes", *table, query),
+                CStmt::Delete { table, query, .. } => ("deletes", *table, query),
                 _ => continue,
             };
-            if !compile::any_query(query, &checked) {
+            if !compile::query_designates(query, &checked, false) {
                 let tn = c.schema.tables[table].name.clone();
                 c.err(
                     "E0305",
@@ -1330,7 +1385,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
                         "action `{}` {verb} rows of `{tn}` chosen by parameters that its policy `{policy_text}` does not check",
                         a.name.name
                     ),
-                    format!("make the policy test the same parameter (for example a predicate over `{tn}` and `session.user_id`), or add a condition on `session.user_id` to the `where`"),
+                    format!("make the policy test the same parameter (for example a predicate over `{tn}` and `session.user_id`), or add an equality between a column of the row and `session.user_id` to the `where` (`and <owner_column> = session.user_id`); `is not null`, `<>`, `or` and computed values do not count"),
                 );
                 covered = false;
             }
@@ -1353,7 +1408,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     })
 }
 
-fn builtin_actions() -> Vec<Action> {
+fn builtin_actions(operator: bool) -> Vec<Action> {
     let text = |name: &str| ParamDef {
         name: name.to_string(),
         ty: ColType::Text,
@@ -1370,10 +1425,10 @@ fn builtin_actions() -> Vec<Action> {
         name: name.to_string(),
         params,
         nlets: 0,
-        policy_text: if policy == Policy::Public {
-            "public".into()
-        } else {
-            "authenticated".into()
+        policy_text: match policy {
+            Policy::Public => "public".into(),
+            Policy::Operator => "operator".into(),
+            _ => "authenticated".into(),
         },
         policy,
         stmts: Vec::new(),
@@ -1382,7 +1437,7 @@ fn builtin_actions() -> Vec<Action> {
         nslots: 0,
         error_codes: codes.iter().map(|s| s.to_string()).collect(),
     };
-    vec![
+    let mut out = vec![
         mk(
             "auth_signup",
             vec![text("email"), text("password")],
@@ -1408,5 +1463,152 @@ fn builtin_actions() -> Vec<Action> {
             vec![("token".to_string(), ColType::Text)],
             &["invalid_param"],
         ),
-    ]
+    ];
+    if operator {
+        // L'horloge de la source : mêmes valeurs rendues par les deux actions.
+        let shape = || {
+            vec![
+                ("now".to_string(), ColType::Timestamp),
+                ("fixed".to_string(), ColType::Bool),
+            ]
+        };
+        let now = ParamDef {
+            name: "now".to_string(),
+            ty: ColType::Timestamp,
+            required: false,
+            nullable: true,
+            default: Value::Null,
+        };
+        out.push(mk(
+            "clock_set",
+            vec![now],
+            Policy::Operator,
+            Builtin::ClockSet,
+            shape(),
+            &["invalid_param"],
+        ));
+        out.push(mk(
+            "clock_read",
+            vec![],
+            Policy::Operator,
+            Builtin::ClockRead,
+            shape(),
+            &[],
+        ));
+    }
+    out
+}
+
+/// Vérifie les déclarations `schedule` : une action `operator` de
+/// l'application, sans paramètre obligatoire, planifiée une seule fois, à un
+/// intervalle d'une seconde à un jour.
+fn compile_schedules(
+    c: &mut Compiler,
+    decls: &[&ast::ScheduleDecl],
+    views: &[Option<View>],
+    actions: &[Option<Action>],
+) -> Vec<Schedule> {
+    let mut out: Vec<Schedule> = Vec::new();
+    for s in decls {
+        let name = &s.action.name;
+        let mut ok = true;
+        if !(SCHEDULE_MIN_MICROS..=SCHEDULE_MAX_MICROS).contains(&s.micros) {
+            c.err(
+                "E0604",
+                s.span,
+                format!("schedule interval '{}' is out of range", s.text),
+                "use an interval from `interval '1 second'` to `interval '1 day'`",
+            );
+            ok = false;
+        }
+        let Some(ai) = actions.iter().position(|a| a.as_ref().is_some_and(|a| a.name == *name)) else {
+            if views.iter().flatten().any(|v| v.name == *name) {
+                c.err(
+                    "E0604",
+                    s.action.span,
+                    format!("`{name}` is a view: a schedule runs an action"),
+                    "schedule an action whose policy is `operator`",
+                );
+            } else if CLOCK_ACTIONS.contains(&name.as_str()) {
+                c.err(
+                    "E0604",
+                    s.action.span,
+                    format!("built-in action `{name}` cannot be scheduled"),
+                    "schedule an action declared by the application",
+                );
+            } else if !actions.iter().any(|a| a.is_none()) {
+                let mut names: Vec<&str> = actions
+                    .iter()
+                    .flatten()
+                    .filter(|a| a.builtin.is_none())
+                    .map(|a| a.name.as_str())
+                    .collect();
+                names.sort();
+                c.err(
+                    "E0211",
+                    s.action.span,
+                    format!("unknown action `{name}`"),
+                    if names.is_empty() {
+                        "declare the action first".to_string()
+                    } else {
+                        format!("declared actions: {}", names.join(", "))
+                    },
+                );
+            }
+            continue;
+        };
+        let Some(action) = actions[ai].as_ref() else { continue };
+        if action.builtin.is_some() {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!("built-in action `{name}` cannot be scheduled"),
+                "schedule an action declared by the application",
+            );
+            continue;
+        }
+        if action.policy != Policy::Operator {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!(
+                    "scheduled action `{name}` has the policy `{}`: a schedule runs without a user",
+                    action.policy_text
+                ),
+                format!("write `policy {name}: operator;`"),
+            );
+            ok = false;
+        }
+        if let Some(p) = action.params.iter().find(|p| p.required) {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!(
+                    "scheduled action `{name}` has the required parameter `{}`: a schedule passes no argument",
+                    p.name
+                ),
+                format!(
+                    "give every parameter a default, for example `{} <type> = null`, or remove it",
+                    p.name
+                ),
+            );
+            ok = false;
+        }
+        if out.iter().any(|x| x.action == ai) {
+            c.err(
+                "E0604",
+                s.action.span,
+                format!("action `{name}` is scheduled twice"),
+                "keep one `schedule` per action",
+            );
+            ok = false;
+        }
+        if ok {
+            out.push(Schedule {
+                action: ai,
+                every_micros: s.micros,
+            });
+        }
+    }
+    out
 }

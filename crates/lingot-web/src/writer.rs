@@ -4,8 +4,9 @@
 //! est défaite par son journal d'annulation sans toucher aux autres. La
 //! réponse ne part qu'après la validation.
 
-use lingot_check::ir::{Program, Value};
-use lingot_exec::{ExecError, auth, run_action};
+use crate::clock::Clock;
+use lingot_check::ir::{Policy, Program, Value};
+use lingot_exec::{ExecError, auth, run_action_at, run_action_operator};
 use lingot_store::value::now_micros;
 use lingot_store::{Store, StoreError, WriteTx};
 use std::sync::Arc;
@@ -17,6 +18,19 @@ pub enum Write {
         action: usize,
         params: Vec<Value>,
         user: Option<u64>,
+        /// Le serveur a vérifié le secret de l'opérateur.
+        operator: bool,
+    },
+    /// Exécution automatique d'un travail planifié : ignorée tant que
+    /// l'horloge est figée.
+    Scheduled {
+        action: usize,
+    },
+    /// Fige l'horloge de la source, ou la rend réelle. Passe par le fil
+    /// d'écriture pour s'ordonner avec les travaux planifiés : une fois la
+    /// réponse partie, plus aucun ne s'exécute.
+    ClockSet {
+        at: Option<i64>,
     },
     /// Crée le compte et ouvre la session.
     Signup {
@@ -42,6 +56,8 @@ pub struct Written {
     /// Nouvelle session à poser en cookie.
     pub session: Option<String>,
     pub token: Option<String>,
+    /// Travail planifié non exécuté : l'horloge est figée.
+    pub skipped: bool,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -60,23 +76,60 @@ pub struct Writer {
 /// Taille maximale d'un lot.
 const MAX_BATCH: usize = 512;
 
-fn apply(w: &WriteTx, program: &Program, write: Write) -> Result<Written, ExecError> {
-    let now = now_micros();
+fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<Written, ExecError> {
+    // `real` : sessions, jetons, journal. `now` : ce que voit la source.
+    let real = now_micros();
+    let now = clock.at(real);
     let schema = &program.schema;
     Ok(match write {
-        Write::Action { action, params, user } => Written {
-            values: run_action(schema, w, &program.actions[action], params, user, now)?,
-            ..Default::default()
-        },
+        Write::Action {
+            action,
+            params,
+            user,
+            operator,
+        } => {
+            let a = &program.actions[action];
+            Written {
+                values: if operator {
+                    run_action_operator(schema, w, a, params, now, real)?
+                } else {
+                    run_action_at(schema, w, a, params, user, now, real)?
+                },
+                ..Default::default()
+            }
+        }
+        Write::Scheduled { action } => {
+            let a = &program.actions[action];
+            if clock.fixed().is_some() || a.policy != Policy::Operator {
+                return Ok(Written {
+                    skipped: true,
+                    ..Default::default()
+                });
+            }
+            let params = a.params.iter().map(|p| p.default.clone()).collect();
+            Written {
+                values: run_action_operator(schema, w, a, params, now, real)?,
+                ..Default::default()
+            }
+        }
+        Write::ClockSet { at } => {
+            clock.set(at);
+            Written {
+                values: vec![Value::Ts(clock.at(real)), Value::Bool(at.is_some())],
+                ..Default::default()
+            }
+        }
         Write::Signup { email, hash } => {
+            // `auth_user.created_at` se lit depuis la source : horloge de la
+            // source. La session, elle, expire à l'heure réelle.
             let user = auth::create_user(w, schema, &email, &hash, now)?;
             Written {
-                session: Some(auth::create_session(w, user, now)?),
+                session: Some(auth::create_session(w, user, real)?),
                 ..Default::default()
             }
         }
         Write::OpenSession { user } => Written {
-            session: Some(auth::create_session(w, user, now)?),
+            session: Some(auth::create_session(w, user, real)?),
             ..Default::default()
         },
         Write::CloseSession { token } => {
@@ -93,7 +146,7 @@ fn apply(w: &WriteTx, program: &Program, write: Write) -> Result<Written, ExecEr
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
     /// validation réussie.
-    pub fn start(store: Arc<Store>, on_commit: impl Fn() + Send + 'static) -> Writer {
+    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn() + Send + 'static) -> Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -107,7 +160,7 @@ impl Writer {
                 let committed: Result<(), StoreError> = store.write(true, |w| {
                     for job in jobs {
                         let mark = w.mark();
-                        let res = apply(w, &job.program, job.write);
+                        let res = apply(w, &job.program, &clock, job.write);
                         if res.is_err() {
                             // Les fonctions défont déjà leurs écritures ; ceci
                             // garantit l'invariant quoi qu'il arrive.

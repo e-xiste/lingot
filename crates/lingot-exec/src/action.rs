@@ -23,15 +23,58 @@ pub fn run_action(
     schema: &Schema,
     w: &WriteTx,
     action: &Action,
-    mut params: Vec<Value>,
+    params: Vec<Value>,
     user: Option<u64>,
     now: i64,
 ) -> Result<Vec<Value>, ExecError> {
+    action_as(schema, w, action, params, user, false, now, now)
+}
+
+/// Exécute une action pour l'opérateur ou le planificateur : l'appelant a
+/// vérifié le secret. Sans utilisateur ; une action dont la règle n'est pas
+/// `operator` reste soumise à sa règle. `now` est l'instant que voit la
+/// source (figé ou non), `real_now` l'instant réel, celui du journal.
+pub fn run_action_operator(
+    schema: &Schema,
+    w: &WriteTx,
+    action: &Action,
+    params: Vec<Value>,
+    now: i64,
+    real_now: i64,
+) -> Result<Vec<Value>, ExecError> {
+    action_as(schema, w, action, params, None, true, now, real_now)
+}
+
+/// Comme `run_action`, avec deux instants : `now` pour la source, `real_now`
+/// pour le journal (qui ne suit jamais une horloge figée).
+pub fn run_action_at(
+    schema: &Schema,
+    w: &WriteTx,
+    action: &Action,
+    params: Vec<Value>,
+    user: Option<u64>,
+    now: i64,
+    real_now: i64,
+) -> Result<Vec<Value>, ExecError> {
+    action_as(schema, w, action, params, user, false, now, real_now)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn action_as(
+    schema: &Schema,
+    w: &WriteTx,
+    action: &Action,
+    mut params: Vec<Value>,
+    user: Option<u64>,
+    operator: bool,
+    now: i64,
+    real_now: i64,
+) -> Result<Vec<Value>, ExecError> {
     let mark = w.mark();
     params.resize(action.params.len() + action.nlets, Value::Null);
-    match run_body(schema, w, action, &mut params, user, now) {
+    match run_body(schema, w, action, &mut params, user, operator, now) {
         Ok(out) => {
-            journal(schema, w, action, &params, user, now)?;
+            journal(schema, w, action, &params, user, real_now)?;
             Ok(out)
         }
         Err(e) => {
@@ -47,10 +90,15 @@ fn run_body(
     action: &Action,
     params: &mut [Value],
     user: Option<u64>,
+    operator: bool,
     now: i64,
 ) -> Result<Vec<Value>, ExecError> {
     let mut s = Slots::new(action.nslots);
-    check_policy(&Exec::new(schema, w, params, user, now), &action.policy, &mut s)?;
+    check_policy(
+        &Exec::new(schema, w, params, user, now).as_operator(operator),
+        &action.policy,
+        &mut s,
+    )?;
     let mut out = Vec::new();
     for stmt in &action.stmts {
         let ex = Exec::new(schema, w, params, user, now);
@@ -114,7 +162,12 @@ fn run_body(
                     insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
                 }
             }
-            CStmt::Update { table, query, sets } => {
+            CStmt::Update {
+                table,
+                query,
+                sets,
+                let_param,
+            } => {
                 let slot = query.steps[0].slot;
                 let mut ids = Vec::new();
                 ex.for_each(query, &mut s, &mut |s| {
@@ -123,10 +176,12 @@ fn run_body(
                 })?;
                 let t = &schema.tables[*table];
                 let mut buf = Vec::new();
+                let mut touched = 0i64;
                 for id in ids {
                     if !w.get(t.tree, &id_key(id), &mut buf)? {
                         continue;
                     }
+                    touched += 1;
                     let old = t.layout.decode(&buf, id);
                     s.bind(slot, *table, id, &buf);
                     let mut new = old.clone();
@@ -135,16 +190,29 @@ fn run_body(
                     }
                     update_row(w, schema, *table, id, &old, &new).map_err(write_error)?;
                 }
+                if let Some(pi) = let_param {
+                    params[*pi] = Value::Int(touched);
+                }
             }
-            CStmt::Delete { table, query } => {
+            CStmt::Delete {
+                table,
+                query,
+                let_param,
+            } => {
                 let slot = query.steps[0].slot;
                 let mut ids = Vec::new();
                 ex.for_each(query, &mut s, &mut |s| {
                     ids.push(s.id(slot));
                     true
                 })?;
+                // Lignes de cette table seulement : les suppressions en
+                // cascade ne comptent pas.
+                let mut touched = 0i64;
                 for id in ids {
-                    delete_row(w, schema, *table, id).map_err(write_error)?;
+                    touched += i64::from(delete_row(w, schema, *table, id).map_err(write_error)?);
+                }
+                if let Some(pi) = let_param {
+                    params[*pi] = Value::Int(touched);
                 }
             }
             CStmt::Return { items } => {

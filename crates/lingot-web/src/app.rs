@@ -1,17 +1,19 @@
 //! L'application servie : état partagé et traitement des requêtes (pages,
 //! formulaires d'action, API JSON).
 
+use crate::clock::Clock;
 use crate::render::{LoadData, Render};
-use crate::router::{Found, Router, Target};
+use crate::router::{Found, Router, Target, allow};
 use crate::text::{cookie, esc_attr, esc_text, parse_pairs, pct_decode, pct_encode, safe_local};
 use crate::writer::{Write, Writer, Written};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use lingot_check::ir::Method as Verb;
 use lingot_check::ir::*;
 use lingot_exec::bind::{BadParam, json_object, json_rows, param_from_json, param_from_text};
-use lingot_exec::{ExecError, auth, run_view};
+use lingot_exec::{ExecError, auth, run_view, run_view_operator};
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
 use lingot_syntax::diag::json_str;
@@ -40,6 +42,16 @@ pub struct Live {
     page_has_form: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
+    /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
+    gate: Option<Gate>,
+}
+
+/// L'en-tête où l'opérateur présente son secret, et le secret attendu.
+struct Gate {
+    header: header::HeaderName,
+    /// Valeur de la variable d'environnement ; `None` si elle est absente ou
+    /// vide : personne ne passe.
+    token: Option<String>,
 }
 
 fn has_form(ops: &[Op]) -> bool {
@@ -53,6 +65,19 @@ fn has_form(ops: &[Op]) -> bool {
 
 impl Live {
     pub fn new(program: Program) -> Live {
+        Live::with_operator(program, None)
+    }
+
+    /// `token` : la valeur de la variable d'environnement que nomme
+    /// `[operator] token_env`, lue par l'appelant. C'est le point d'injection
+    /// des tests : rien ici ne lit l'environnement.
+    pub fn with_operator(program: Program, token: Option<String>) -> Live {
+        let gate = program.config.operator.as_ref().and_then(|op| {
+            Some(Gate {
+                header: header::HeaderName::from_bytes(op.header.as_bytes()).ok()?,
+                token: token.filter(|t| !t.is_empty()),
+            })
+        });
         let router = Router::new(&program);
         let enums = program.schema.enum_values();
         let page_path_params = program
@@ -95,7 +120,13 @@ impl Live {
             api_path_params,
             page_has_form,
             statics,
+            gate,
         }
+    }
+
+    /// Le secret de l'opérateur, pour le reporter d'un rechargement à l'autre.
+    pub(crate) fn operator_token(&self) -> Option<String> {
+        self.gate.as_ref().and_then(|g| g.token.clone())
     }
 }
 
@@ -130,6 +161,14 @@ pub struct App {
     /// Incrémenté à chaque validation d'écriture.
     pub generation: Arc<AtomicU64>,
     pub log: Option<mpsc::Sender<LogLine>>,
+    /// Horloge de la source : la seule lecture d'heure de `now()`, `today()`
+    /// et des défauts de colonne.
+    pub clock: Arc<Clock>,
+    /// Réveille le planificateur quand le programme servi change.
+    pub(crate) live_changed: tokio::sync::Notify,
+    /// Exécutions automatiques réussies et échouées des travaux planifiés.
+    pub schedule_runs: AtomicU64,
+    pub schedule_failures: AtomicU64,
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -325,7 +364,7 @@ fn exec_status(e: &ExecError) -> StatusCode {
     }
 }
 
-fn exec_code(e: &ExecError) -> &str {
+pub(crate) fn exec_code(e: &ExecError) -> &str {
     match e {
         ExecError::Unauthenticated => "unauthenticated",
         ExecError::Forbidden => "forbidden",
@@ -362,6 +401,20 @@ impl App {
         log: Option<mpsc::Sender<LogLine>>,
         dev: bool,
     ) -> Result<Arc<App>, String> {
+        App::with_operator(store, program, log, dev, None)
+    }
+
+    /// Comme `new`, avec le secret de l'opérateur : la valeur de la variable
+    /// d'environnement que nomme `[operator] token_env`, lue une fois par
+    /// l'appelant (`prepare`) au démarrage. `None` ou vide : aucune requête
+    /// n'atteint les unités `operator`.
+    pub fn with_operator(
+        store: Arc<Store>,
+        program: Program,
+        log: Option<mpsc::Sender<LogLine>>,
+        dev: bool,
+        operator_token: Option<String>,
+    ) -> Result<Arc<App>, String> {
         let secret = store
             .write(true, |w| -> Result<[u8; 32], lingot_store::StoreError> {
                 let mut buf = Vec::new();
@@ -377,13 +430,14 @@ impl App {
             .map_err(|e| e.to_string())?;
         let generation = Arc::new(AtomicU64::new(0));
         let g = generation.clone();
-        let writer = Writer::start(store.clone(), move || {
+        let clock = Arc::new(Clock::new());
+        let writer = Writer::start(store.clone(), clock.clone(), move || {
             g.fetch_add(1, Ordering::Release);
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Arc::new(App {
             store,
-            live: RwLock::new(Arc::new(Live::new(program))),
+            live: RwLock::new(Arc::new(Live::with_operator(program, operator_token))),
             writer,
             secret,
             limiter: Mutex::new(HashMap::new()),
@@ -394,6 +448,10 @@ impl App {
             hash_slots: tokio::sync::Semaphore::new(cores),
             generation,
             log,
+            clock,
+            live_changed: tokio::sync::Notify::new(),
+            schedule_runs: AtomicU64::new(0),
+            schedule_failures: AtomicU64::new(0),
         }))
     }
 
@@ -411,6 +469,24 @@ impl App {
             Ok(mut l) => *l = live,
             Err(p) => *p.into_inner() = live,
         }
+        // Les travaux planifiés sont ceux du nouveau programme.
+        self.live_changed.notify_one();
+    }
+
+    /// La requête porte-t-elle le secret de l'opérateur ? Vrai si et
+    /// seulement si la variable d'environnement était définie et non vide, et
+    /// que l'en-tête, donné une seule fois, lui est égal. La comparaison porte
+    /// sur deux empreintes : son temps ne dépend ni du contenu ni de la
+    /// longueur de ce qui est présenté.
+    fn operator(&self, live: &Live, headers: &HeaderMap) -> bool {
+        let Some(gate) = &live.gate else { return false };
+        let Some(token) = &gate.token else { return false };
+        let mut given = headers.get_all(&gate.header).iter();
+        let (Some(value), None) = (given.next(), given.next()) else {
+            return false;
+        };
+        let mac = |bytes: &[u8]| auth::hmac_sha256(&self.secret, bytes);
+        auth::ct_eq(&mac(value.as_bytes()), &mac(token.as_bytes()))
     }
 
     fn csrf(&self, binding: &str) -> String {
@@ -470,41 +546,51 @@ impl App {
         let peer = client_addr(live.program.config.proxies, req.headers(), peer);
         let path = req.uri().path().to_string();
         let api_path = is_api(&path);
-        let method = match *req.method() {
-            Method::GET => "GET",
+        let (method, verb) = match *req.method() {
+            Method::GET => ("GET", Some(Verb::Get)),
             // `HEAD` suit le chemin de `GET` ; hyper n'envoie pas le corps.
-            Method::HEAD => "HEAD",
-            Method::POST => "POST",
-            _ => "OTHER",
+            Method::HEAD => ("HEAD", Some(Verb::Get)),
+            Method::POST => ("POST", Some(Verb::Post)),
+            Method::PUT => ("PUT", Some(Verb::Put)),
+            Method::DELETE => ("DELETE", Some(Verb::Delete)),
+            _ => ("OTHER", None),
         };
-        let wrong_method = |allow: &'static str| {
+        // `Allow` dit ce que ce chemin accepte.
+        let wrong_method = |mask: u8| {
             let mut r = if api_path {
                 json_error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed")
             } else {
                 error_why(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed", "")
             };
-            r.headers_mut().insert(header::ALLOW, HeaderValue::from_static(allow));
+            if let Ok(v) = HeaderValue::from_str(&allow(mask)) {
+                r.headers_mut().insert(header::ALLOW, v);
+            }
             r
         };
-        let mut exec_us = 0u64;
-        let found = if method == "OTHER" {
-            // `Allow` dit ce que ce chemin accepte.
-            match live.router.find(&path, false) {
-                Found::Hit(..) => Found::WrongMethod("GET, HEAD"),
-                other => other,
+        // La réponse d'une route inconnue : c'est aussi, à l'octet près, celle
+        // d'une route `operator` sans le secret.
+        let no_route = || {
+            if api_path {
+                json_error(StatusCode::NOT_FOUND, "not_found")
+            } else {
+                error_why(StatusCode::NOT_FOUND, "no_route", "")
             }
-        } else {
-            live.router.find(&path, method == "POST")
         };
-        let mut resp = match found {
-            Found::None => {
-                if api_path {
-                    json_error(StatusCode::NOT_FOUND, "not_found")
+        let mut exec_us = 0u64;
+        let mut resp = match live.router.find(&path, verb) {
+            Found::None => no_route(),
+            // Sans le secret, les méthodes de l'opérateur n'existent pas.
+            Found::WrongMethod { open, all } => {
+                let mask = if open != all && self.operator(&live, req.headers()) {
+                    all
                 } else {
-                    error_why(StatusCode::NOT_FOUND, "no_route", "")
-                }
+                    open
+                };
+                if mask == 0 { no_route() } else { wrong_method(mask) }
             }
-            Found::WrongMethod(allow) => wrong_method(allow),
+            Found::Hit(Target::Api(i), _) if live.program.apis[i].operator && !self.operator(&live, req.headers()) => {
+                no_route()
+            }
             Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
@@ -592,11 +678,14 @@ impl App {
     ) -> Resp {
         let program = &live.program;
         let page = &program.pages[idx];
-        let now = now_micros();
+        // La session se juge à l'heure réelle ; les vues lisent l'horloge de
+        // la source.
+        let real = now_micros();
+        let now = self.clock.at(real);
         let Ok(r) = self.store.read() else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
-        let Ok(client) = self.client(&r, headers, now) else {
+        let Ok(client) = self.client(&r, headers, real) else {
             return error_page(StatusCode::INTERNAL_SERVER_ERROR);
         };
         // Paramètres : segments du chemin, puis chaîne de requête.
@@ -791,10 +880,14 @@ impl App {
                             action: idx,
                             params,
                             user,
+                            operator: false,
                         },
                     )
                     .await
             }
+            // L'horloge n'a ni formulaire ni route `/_action/` : seule une
+            // route `expose` y mène, après le contrôle du secret.
+            Some(Builtin::ClockSet | Builtin::ClockRead) => Err(ExecError::NotFound),
             Some(Builtin::Signup) => {
                 let password = text(1);
                 let email = auth::check_signup(&text(0), &password, program.config.password_min_length)?;
@@ -991,15 +1084,17 @@ impl App {
         }
     }
 
-    /// Routes `/api/` : jeton en `Authorization: Bearer`, cookies ignorés.
+    /// Routes `expose`. Sous `/api/` : jeton en `Authorization: Bearer`,
+    /// cookies ignorés. Route d'une unité `operator` : `handle` a déjà vérifié
+    /// le secret ; ni jeton ni session, `session.user_id` vaut `null`.
     async fn api(&self, live: &Live, idx: usize, segs: &[String], req: Request<Incoming>, exec_us: &mut u64) -> Resp {
         let program = &live.program;
         let api = &program.apis[idx];
         let bad = |code: &str| json_error(StatusCode::BAD_REQUEST, code);
-        let now = now_micros();
+        let now = self.clock.now();
         // Jeton : absent, l'appel est anonyme ; présent et faux, il est refusé.
         let authz = header_str(req.headers(), header::AUTHORIZATION).to_string();
-        let user = if authz.is_empty() {
+        let user = if api.operator || authz.is_empty() {
             None
         } else {
             let token = match authz.split_once(' ') {
@@ -1034,15 +1129,21 @@ impl App {
             }
         }
         let started = Instant::now();
-        if api.is_view {
-            let view = &program.views[api.target];
-            let Some(pairs) = parse_pairs(req.uri().query().unwrap_or("")) else {
-                return bad("bad_query");
+        // Les autres paramètres : chaîne de requête pour `get` et `delete`
+        // (ni corps ni `Content-Type`), corps JSON pour `post` et `put`.
+        let in_query = matches!(api.method, Verb::Get | Verb::Delete);
+        let paged = api.is_view && program.views[api.target].paged();
+        let pairs;
+        let mut cursor = None;
+        let mut args = Vec::with_capacity(defs.len());
+        if in_query {
+            pairs = match parse_pairs(req.uri().query().unwrap_or("")) {
+                Some(p) => p,
+                None => return bad("bad_query"),
             };
-            let mut cursor = None;
             let mut cursor_seen = false;
             for (k, v) in &pairs {
-                if k == "cursor" && view.paged() && !cursor_seen {
+                if k == "cursor" && paged && !cursor_seen {
                     cursor_seen = true;
                     cursor = Some(v.as_str()).filter(|c| !c.is_empty());
                     continue;
@@ -1057,7 +1158,6 @@ impl App {
                     _ => return json_bad_param(&unknown_param(k)),
                 }
             }
-            let mut args = Vec::with_capacity(defs.len());
             for (def, p) in defs.iter().zip(params) {
                 match p
                     .map(Ok)
@@ -1067,11 +1167,44 @@ impl App {
                     Err(b) => return json_bad_param(&b),
                 }
             }
-            let res = self
-                .store
-                .read()
-                .map_err(ExecError::from)
-                .and_then(|r| run_view(&program.schema, &r, view, &args, user, cursor, now));
+        } else {
+            if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
+                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
+            }
+            let body = match Self::body(req).await {
+                Ok(b) => b,
+                Err(s) => return json_error(s, "body_too_large"),
+            };
+            let Some(Json::Obj(items)) = json::parse(&body) else {
+                return bad("invalid_json");
+            };
+            for (k, v) in &items {
+                match defs.iter().position(|d| d.name == *k) {
+                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
+                        match param_from_json(&defs[pi], Some(v), &live.enums) {
+                            Ok(val) => params[pi] = Some(val),
+                            Err(b) => return json_bad_param(&b),
+                        }
+                    }
+                    _ => return json_bad_param(&unknown_param(k)),
+                }
+            }
+            for (def, p) in defs.iter().zip(params) {
+                match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
+                    Ok(v) => args.push(v),
+                    Err(b) => return json_bad_param(&b),
+                }
+            }
+        }
+        if api.is_view {
+            let view = &program.views[api.target];
+            let res = self.store.read().map_err(ExecError::from).and_then(|r| {
+                if api.operator {
+                    run_view_operator(&program.schema, &r, view, &args, cursor, now)
+                } else {
+                    run_view(&program.schema, &r, view, &args, user, cursor, now)
+                }
+            });
             *exec_us = started.elapsed().as_micros() as u64;
             match res {
                 Ok(res) => {
@@ -1094,45 +1227,38 @@ impl App {
             }
         } else {
             let action = &program.actions[api.target];
-            if !header_str(req.headers(), header::CONTENT_TYPE).starts_with("application/json") {
-                return json_error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
-            }
-            let body = match Self::body(req).await {
-                Ok(b) => b,
-                Err(s) => return json_error(s, "body_too_large"),
-            };
-            let Some(Json::Obj(items)) = json::parse(&body) else {
-                return bad("invalid_json");
-            };
-            for (k, v) in &items {
-                match defs.iter().position(|d| d.name == *k) {
-                    Some(pi) if !path_params.contains(&pi) && params[pi].is_none() => {
-                        match param_from_json(&defs[pi], Some(v), &live.enums) {
-                            Ok(val) => params[pi] = Some(val),
-                            Err(b) => return json_bad_param(&b),
-                        }
-                    }
-                    _ => return json_bad_param(&unknown_param(k)),
+            let res = match action.builtin {
+                Some(Builtin::ClockRead) => {
+                    let fixed = self.clock.fixed();
+                    Ok(Written {
+                        values: vec![
+                            Value::Ts(fixed.unwrap_or_else(now_micros)),
+                            Value::Bool(fixed.is_some()),
+                        ],
+                        ..Default::default()
+                    })
                 }
-            }
-            let mut args = Vec::with_capacity(defs.len());
-            for (def, p) in defs.iter().zip(params) {
-                match p.map(Ok).unwrap_or_else(|| param_from_json(def, None, &live.enums)) {
-                    Ok(v) => args.push(v),
-                    Err(b) => return json_bad_param(&b),
+                Some(Builtin::ClockSet) => {
+                    let at = match args.first() {
+                        Some(Value::Ts(t)) => Some(*t),
+                        _ => None,
+                    };
+                    self.writer.send(program.clone(), Write::ClockSet { at }).await
                 }
-            }
-            let res = self
-                .writer
-                .send(
-                    program.clone(),
-                    Write::Action {
-                        action: api.target,
-                        params: args,
-                        user,
-                    },
-                )
-                .await;
+                _ => {
+                    self.writer
+                        .send(
+                            program.clone(),
+                            Write::Action {
+                                action: api.target,
+                                params: args,
+                                user,
+                                operator: api.operator,
+                            },
+                        )
+                        .await
+                }
+            };
             *exec_us = started.elapsed().as_micros() as u64;
             match res {
                 Ok(written) => {

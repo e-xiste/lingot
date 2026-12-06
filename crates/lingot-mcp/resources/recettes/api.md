@@ -6,7 +6,7 @@ expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
 expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-Une vue s'expose en `get`, une action en `post`. La règle (`policy`) de la vue ou de l'action s'applique telle quelle.
+Une vue s'expose en `get`, une action en `post`, `put` ou `delete`. La règle (`policy`) de la vue ou de l'action s'applique telle quelle.
 
 Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (voir `lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`.
 
@@ -28,7 +28,7 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 | 400 | `{"error": {"code": "invalid_param", "param": "day", "expected": "date (YYYY-MM-DD)"}}` | paramètre absent, inconnu ou mal formé |
 | 405 | `method_not_allowed` | mauvaise méthode ; l'en-tête `Allow` donne la bonne |
 | 413 | `body_too_large` | corps trop gros |
-| 415 | `unsupported_media_type` | `post` sans `Content-Type: application/json` |
+| 415 | `unsupported_media_type` | `post`, `put` sans `Content-Type: application/json` |
 | 400 | `{"error": {"code": "title_length"}}` | le code du `check` échoué |
 | 400 | `{"error": {"code": "invalid_cursor"}}` | curseur d'une autre requête |
 | 401 | `{"error": {"code": "unauthenticated"}}` | jeton absent ou invalide |

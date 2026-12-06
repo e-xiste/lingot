@@ -22,6 +22,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "policy",
     "page",
     "expose",
+    "schedule",
     "create",
 ];
 
@@ -298,6 +299,7 @@ impl<'a> Parser<'a> {
             "policy" => self.policy_decl().map(Decl::Policy),
             "page" => self.page_decl().map(Decl::Page),
             "expose" => self.expose_decl().map(Decl::Expose),
+            "schedule" => self.schedule_decl().map(Decl::Schedule),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -319,7 +321,7 @@ impl<'a> Parser<'a> {
                     ),
                     _ => (
                         "`create` is not part of Lingot".to_string(),
-                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page` or `expose`".to_string(),
+                        "declarations start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose` or `schedule`".to_string(),
                     ),
                 };
                 self.fail("E0102", span, msg, fix)
@@ -338,7 +340,7 @@ impl<'a> Parser<'a> {
             ),
             _ => self.unexpected(
                 "a declaration",
-                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page` or `expose`",
+                "start with `enum`, `table`, `predicate`, `view`, `action`, `policy`, `page`, `expose` or `schedule`",
             ),
         }
     }
@@ -586,7 +588,7 @@ impl<'a> Parser<'a> {
                 let name = self.ident("a variable name")?;
                 self.expect(
                     Tok::Eq,
-                    "write `let name = insert into ... returning col;` or `let name = select <expr> from ... where ...;`",
+                    "write `let name = insert into ... returning col;`, `let name = select <expr> from ... where ...;` or `let n = update ...;`",
                 )?;
                 if self.is_kw("select") {
                     let select = Box::new(self.select()?);
@@ -599,10 +601,16 @@ impl<'a> Parser<'a> {
                     self.expect(Tok::Semi, "end each statement with `;`")?;
                     return Ok(Stmt::Let { name, select, span });
                 }
+                if self.is_kw("update") {
+                    return self.update_stmt(span, Some(name));
+                }
+                if self.is_kw("delete") {
+                    return self.delete_stmt(span, Some(name));
+                }
                 if !self.is_kw("insert") {
                     return self.unsupported(
-                        "`let` with anything but an insert or a select",
-                        "`let` captures a generated value, `let name = insert into t (...) values (...) returning id;`, or reads one, `let name = select <expr> from t x where x.id = <value>;`",
+                        "`let` with anything but an insert, a select, an update or a delete",
+                        "`let` captures a generated value, `let name = insert into t (...) values (...) returning id;`, reads one, `let name = select <expr> from t x where x.id = <value>;`, or counts the rows written, `let n = update t set ... where ...;` and `let n = delete from t where ...;`",
                     );
                 }
                 let mut ins = self.insert()?;
@@ -624,48 +632,8 @@ impl<'a> Parser<'a> {
                 }
                 Stmt::Insert(ins)
             }
-            "update" => {
-                self.bump();
-                let table = self.ident("a table name")?;
-                self.expect_kw("set", "write `update t set col = value where <condition>;`")?;
-                let mut sets = Vec::new();
-                loop {
-                    let col = self.ident("a column name")?;
-                    self.expect(Tok::Eq, "write `col = value`")?;
-                    sets.push((col, self.expr()?));
-                    if !self.eat(&Tok::Comma) {
-                        break;
-                    }
-                }
-                if !self.is_kw("where") {
-                    return self.unexpected(
-                        "`where`",
-                        "an update must say which rows it changes: add `where <condition>`",
-                    );
-                }
-                self.bump();
-                let cond = self.expr()?;
-                Stmt::Update {
-                    table,
-                    sets,
-                    cond,
-                    span,
-                }
-            }
-            "delete" => {
-                self.bump();
-                self.expect_kw("from", "write `delete from t where <condition>;`")?;
-                let table = self.ident("a table name")?;
-                if !self.is_kw("where") {
-                    return self.unexpected(
-                        "`where`",
-                        "a delete must say which rows it removes: add `where <condition>`",
-                    );
-                }
-                self.bump();
-                let cond = self.expr()?;
-                Stmt::Delete { table, cond, span }
-            }
+            "update" => return self.update_stmt(span, None),
+            "delete" => return self.delete_stmt(span, None),
             "return" => {
                 self.bump();
                 let mut items = Vec::new();
@@ -704,6 +672,57 @@ impl<'a> Parser<'a> {
         };
         self.expect(Tok::Semi, "end each statement with `;`")?;
         Ok(stmt)
+    }
+
+    /// `update t set c = v, ... [where <cond>];`. Sans `where`, toutes les
+    /// lignes : le vérificateur ne l'admet que dans une unité `operator`.
+    fn update_stmt(&mut self, span: Span, let_name: Option<Ident>) -> PResult<Stmt> {
+        self.bump();
+        let table = self.ident("a table name")?;
+        self.expect_kw("set", "write `update t set col = value where <condition>;`")?;
+        let mut sets = Vec::new();
+        loop {
+            let col = self.ident("a column name")?;
+            self.expect(Tok::Eq, "write `col = value`")?;
+            sets.push((col, self.expr()?));
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        let cond = self.write_cond("an update must say which rows it changes: add `where <condition>`")?;
+        self.expect(Tok::Semi, "end each statement with `;`")?;
+        Ok(Stmt::Update {
+            table,
+            sets,
+            cond,
+            let_name,
+            span,
+        })
+    }
+
+    fn delete_stmt(&mut self, span: Span, let_name: Option<Ident>) -> PResult<Stmt> {
+        self.bump();
+        self.expect_kw("from", "write `delete from t where <condition>;`")?;
+        let table = self.ident("a table name")?;
+        let cond = self.write_cond("a delete must say which rows it removes: add `where <condition>`")?;
+        self.expect(Tok::Semi, "end each statement with `;`")?;
+        Ok(Stmt::Delete {
+            table,
+            cond,
+            let_name,
+            span,
+        })
+    }
+
+    /// Le `where` d'une écriture, ou rien juste avant le `;`.
+    fn write_cond(&mut self, fix: &str) -> PResult<Option<Expr>> {
+        if self.eat_kw("where") {
+            return Ok(Some(self.expr()?));
+        }
+        if matches!(self.peek(), Tok::Semi) {
+            return Ok(None);
+        }
+        self.unexpected("`where`", fix)
     }
 
     fn insert(&mut self) -> PResult<Insert> {
@@ -780,15 +799,15 @@ impl<'a> Parser<'a> {
         let target = self.ident("a view or action name")?;
         self.expect(
             Tok::Colon,
-            "write `policy name: public | authenticated | <boolean expression>;`",
+            "write `policy name: public | authenticated | operator | <boolean expression>;`",
         )?;
-        if (self.is_kw("public") || self.is_kw("authenticated"))
+        if (self.is_kw("public") || self.is_kw("authenticated") || self.is_kw("operator"))
             && !matches!(self.peek_at(1), Tok::Semi | Tok::Dot | Tok::LParen)
         {
             self.bump();
             return self.unexpected(
                 "`;`",
-                "`public` and `authenticated` stand alone: write `policy name: public;`, `policy name: authenticated;`, or a boolean expression (which already implies `authenticated`)",
+                "`public`, `authenticated` and `operator` stand alone: write `policy name: public;`, `policy name: authenticated;`, `policy name: operator;`, or a boolean expression (which already implies `authenticated`)",
             );
         }
         let rule = if self.is_kw("public") && matches!(self.peek_at(1), Tok::Semi) {
@@ -797,6 +816,9 @@ impl<'a> Parser<'a> {
         } else if self.is_kw("authenticated") && matches!(self.peek_at(1), Tok::Semi) {
             self.bump();
             PolicyRule::Authenticated
+        } else if self.is_kw("operator") && matches!(self.peek_at(1), Tok::Semi) {
+            self.bump();
+            PolicyRule::Operator
         } else {
             PolicyRule::Expr(self.expr()?)
         };
@@ -873,16 +895,13 @@ impl<'a> Parser<'a> {
         };
         let name = self.ident("a view or action name")?;
         self.expect_kw("as", fix)?;
-        let method_post = if self.eat_kw("get") {
-            false
-        } else if self.eat_kw("post") {
-            true
-        } else {
+        let Some(method) = Method::ALL.into_iter().find(|m| self.is_kw(m.word())) else {
             return self.unexpected(
-                "`get` or `post`",
-                "views are exposed with `get`, actions with `post` (no put, patch or delete)",
+                "`get`, `post`, `put` or `delete`",
+                "views are exposed with `get`, actions with `post`, `put` or `delete` (no patch)",
             );
         };
+        self.bump();
         let (path, path_span) = self.dstring("an API path")?;
         let status = if self.eat_kw("status") {
             let (n, sp) = self.uint("an HTTP status")?;
@@ -902,10 +921,42 @@ impl<'a> Parser<'a> {
         Ok(ExposeDecl {
             is_view,
             name,
-            method_post,
+            method_post: method == Method::Post,
+            method,
             path,
             path_span,
             status,
+        })
+    }
+
+    /// `schedule <action> every interval '<n> <unité>';`
+    fn schedule_decl(&mut self) -> PResult<ScheduleDecl> {
+        self.bump();
+        let fix = "write `schedule <action> every interval '<n> <unit>';`, for example `schedule purge every interval '10 minutes';`";
+        let action = self.ident("an action name")?;
+        self.expect_kw("every", fix)?;
+        let span = self.span();
+        if !self.is_kw("interval") || !matches!(self.peek_at(1), Tok::Str(_)) {
+            return self.unexpected("`interval '<n> <unit>'`", fix);
+        }
+        self.bump();
+        let Tok::Str(text) = self.bump().tok else {
+            return Err(Abort);
+        };
+        let Some(micros) = interval_micros(&text) else {
+            return self.fail(
+                "E0110",
+                span,
+                format!("interval '{text}' is not part of Lingot"),
+                "write one unsigned whole number and one unit among `second`, `minute`, `hour`, `day` (or their plurals), for example `interval '10 minutes'`".into(),
+            );
+        };
+        self.end_decl("schedule")?;
+        Ok(ScheduleDecl {
+            action,
+            micros,
+            text,
+            span,
         })
     }
 
