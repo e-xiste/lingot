@@ -62,6 +62,71 @@ fn scope_of(extra: &str) -> (&'static str, Vec<String>, Vec<String>) {
     (s.kind, s.by, s.conds)
 }
 
+fn full(extra: &str) -> lingot_check::report::Scope {
+    let p = prog(extra);
+    access(&p).into_iter().find(|e| e.name == "v").unwrap().scope.unwrap()
+}
+
+// Rapport n° 14 du testeur : dix vues que l'outil disait cloisonnées et qui
+// rendaient les lignes d'autrui. Aucune ne doit être dite `user`.
+#[test]
+fn a_view_is_scoped_only_when_no_table_it_renders_escapes_the_user() {
+    let traps = [
+        // L'égalité porte sur une table jointe qui ne borne pas les lignes rendues.
+        (
+            "select n.id, n.title from notes n join profiles p on p.user_id = session.user_id where n.project_id = :d order by n.id limit 50",
+            "notes",
+        ),
+        (
+            "select n.id, n.title from profiles p join notes n on n.project_id = :d where p.user_id = session.user_id order by n.id limit 50",
+            "notes",
+        ),
+        // La table principale est bornée, les données viennent d'ailleurs.
+        (
+            "select k.title from notes n join notes k on k.title = n.title where n.owner = session.user_id order by k.id limit 50",
+            "notes",
+        ),
+        (
+            "select n.id, array(select k.title from notes k where k.title = n.title order by k.id limit 5) as same from notes n where n.owner = session.user_id order by n.id limit 50",
+            "notes",
+        ),
+        (
+            "select n.id, (select count(k.id) from notes k where k.title = n.title) as same from notes n where n.owner = session.user_id order by n.id limit 50",
+            "notes",
+        ),
+    ];
+    for (select, free) in traps {
+        let s = full(&format!("view v(d id = null) as {select}; policy v: authenticated;"));
+        assert_eq!(s.kind, "partial", "{select}");
+        assert_eq!(s.free, [free], "{select}");
+        let text = access_text(&prog(&format!(
+            "view v(d id = null) as {select}; policy v: authenticated;"
+        )));
+        assert!(text.contains("NOT bounded by user: notes"), "{text}");
+    }
+    // Un `exists` lié par une colonne ordinaire : conditionnel.
+    let s = full(
+        "view v() as select n.id from notes n
+           where exists (select 1 from notes k where k.title = n.title and k.owner = session.user_id)
+           order by n.id limit 50 scan (notes);
+         policy v: authenticated;",
+    );
+    assert_eq!((s.kind, s.by.len()), ("conditional", 0));
+    // Une clé et sa référence relient : le parent d'une ligne bornée.
+    let s = full(
+        "view v() as select n.id, p.name from notes n join projects p on p.id = n.project_id
+           where n.owner = session.user_id order by n.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!((s.kind, s.reached), ("user", vec!["projects".to_string()]));
+    // La ligne que choisit un paramètre est nommée, à rapprocher de la règle.
+    let s = full(
+        "view v(id id, other id) returns one as select n.title from notes n where n.id = :other;
+         policy v: exists (select 1 from notes n where n.id = :id and n.owner = session.user_id);",
+    );
+    assert_eq!((s.kind, s.chosen), ("none", vec!["notes.id = :other".to_string()]));
+}
+
 #[test]
 fn a_view_bounded_by_the_user_says_which_column() {
     let (kind, by, conds) = scope_of(
@@ -80,6 +145,17 @@ fn a_view_bounded_by_the_user_says_which_column() {
     );
     assert_eq!(kind, "user");
     assert_eq!(by, ["members.user_id = session.user_id"]);
+    // ... et la table rendue est dite atteinte par une clé (deux références
+    // au même projet), pas bornée directement.
+    assert_eq!(
+        full(
+            "view v() as select n.id, n.title from members m join notes n on n.project_id = m.project_id
+           where m.user_id = session.user_id order by n.id limit 50;
+         policy v: authenticated;"
+        )
+        .reached,
+        ["notes"]
+    );
 
     // La table des comptes : sa clé.
     let (kind, by, _) = scope_of(
@@ -97,8 +173,11 @@ fn an_exists_tied_to_the_row_scopes_and_a_role_does_not() {
            where n.project_id = :project_id and member_of(n.project_id) order by n.id limit 50;
          policy v: authenticated;",
     );
-    assert_eq!(kind, "exists");
-    assert_eq!(by, ["exists (members.user_id = session.user_id) tied to the row"]);
+    // Rapport n° 14 du testeur : un `exists`, même lié à la ligne, peut
+    // l'être par une colonne qui n'identifie rien. Il n'est jamais annoncé
+    // comme un cloisonnement : ses conditions sont citées.
+    assert_eq!(kind, "conditional");
+    assert!(by.is_empty());
     assert_eq!(conds, ["member_of(n.project_id)"]);
 
     // Un rôle dans le `where` : `session.user_id` y figure, aucune ligne
@@ -139,7 +218,7 @@ fn a_branch_of_an_or_is_not_a_scope() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
+            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"reached\":[],\"free\":[\"notes\"],\"chosen\":[\"notes.project_id = :project_id\"],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
         ),
         "{}",
         access_json(&p)
@@ -155,8 +234,10 @@ fn a_left_join_on_the_user_is_not_a_scope() {
            where n.project_id = :project_id order by n.id limit 50;
          policy v: is_staff();",
     );
-    assert_eq!(kind, "conditional");
-    assert!(by.is_empty() && conds.is_empty());
+    // La table jointe est bornée, celle dont viennent les lignes ne l'est pas.
+    assert_eq!(kind, "partial");
+    assert_eq!(by, ["members.user_id = session.user_id"]);
+    assert!(conds.is_empty());
 }
 
 #[test]
@@ -170,13 +251,13 @@ fn a_view_without_the_user_says_so() {
     let p = prog(extra);
     assert!(
         access_text(&p).contains(
-            "view v\n  policy: member_of(:project_id)\n  reads:  members, notes\n  scope:  not scoped by user (all rows the rule admits)\n  routes: none (no page, route or download reads it)\n"
+            "view v\n  policy: member_of(:project_id)\n  reads:  members, notes\n  scope:  not scoped by user (all rows the rule admits)\n  chosen: notes.project_id = :project_id\n  routes: none (no page, route or download reads it)\n"
         ),
         "{}",
         access_text(&p)
     );
     assert!(
-        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"where\":[]},\"routes\":[],\"api\":false}"),
+        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"reached\":[],\"free\":[\"notes\"],\"chosen\":[\"notes.project_id = :project_id\"],\"where\":[]},\"routes\":[],\"api\":false}"),
         "{}",
         access_json(&p)
     );
@@ -192,7 +273,7 @@ fn a_view_without_the_user_says_so() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"where\":[\"n.owner = session.user_id\"]}"
+            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"reached\":[],\"free\":[],\"chosen\":[],\"where\":[\"n.owner = session.user_id\"]}"
         ),
         "{}",
         access_json(&p)

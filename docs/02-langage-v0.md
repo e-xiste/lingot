@@ -1051,10 +1051,12 @@ Le rapport suffit à relire la sécurité d'une application sans ouvrir toute la
 
 | Texte | `kind` en JSON | Sens |
 |---|---|---|
-| `scope: bookings.client_id = session.user_id` | `user` | Une égalité avec `session.user_id` est un terme de la conjonction du `where` (ou d'un `join ... on`) : toute ligne rendue la satisfait. La table est nommée, car l'égalité peut porter sur une table jointe |
-| `scope: exists (members.user_id = session.user_id) tied to the row` | `exists` | Un `exists` du `where`, écrit ou venu d'un prédicat, porte cette égalité et lit une colonne de la ligne courante |
-| `scope: not scoped by user in every case: <conditions>` | `conditional` | `session.user_id` figure dans les conditions sans borner toutes les lignes : branche d'un `or`, rôle (`is_staff()`), `exists` sans lien avec la ligne, `left join`. Les conditions source concernées sont citées |
+| `scope: bookings.client_id = session.user_id (reached by key: services)` | `user` | Chaque table dont la vue rend des données (requête, `array(select ...)`, sous-requête scalaire) est bornée par une égalité avec `session.user_id`, ou atteinte depuis une table bornée par une clé et sa référence (ou deux références au même parent) |
+| `scope: PARTIAL: profiles.user_id = session.user_id; NOT bounded by user: items` | `partial` | Une table est bornée, une autre dont la vue rend des données ne l'est pas : jointure sans clé, auto-jointure par une colonne ordinaire, `array` ou sous-requête scalaire libre |
+| `scope: not scoped by user in every case: <conditions>` | `conditional` | `session.user_id` figure dans les conditions sans borner aucune table : branche d'un `or`, rôle, `exists` (même lié à la ligne : la colonne qui le lie peut ne rien identifier) |
 | `scope: not scoped by user (all rows the rule admits)` | `none` | La requête ne dépend pas de l'appelant : seule la règle décide |
+
+Une ligne `chosen: bookings.id = :id` suit quand un paramètre choisit la ligne : à rapprocher du paramètre que lit la règle (`policy v: owns(:id)` ne protège pas une vue qui lit `:other`). En JSON : `scope.reached`, `scope.free`, `scope.chosen`. Le rapport texte commence par `review first` : unités `public`, vues ouvertes à tout compte et non bornées, bornes partielles ou conditionnelles, écritures `unscoped`, `scan` déclarés, réglages écartés. Le constat ne dit jamais `user` par défaut : dans le doute, `partial` ou `conditional`.
 
   Le rapport n'affirme `user` ou `exists` que si la forme de la requête compilée le prouve ; dans le doute il dit `conditional`. Une vue `where b.id = :id` sous la règle `can_see_booking(:id)` est `none` : c'est la règle qui cloisonne, et son prédicat est déplié plus bas.
 

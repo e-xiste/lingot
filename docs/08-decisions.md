@@ -536,3 +536,11 @@ Demandé par les rapports n° 11 et n° 12 du testeur : la commande ne suffisait
 Forme du JSON : le tableau de premier niveau est gardé et aucune clé existante ne disparaît ; prédicats, routes et réglages s'ajoutent comme éléments d'autres `kind`. Un lecteur qui ne filtre pas sur `kind` doit le faire. Cinq assertions (`access_reports_account_calls`, `a_catalogue_declares_its_scan_and_reads_a_deduced_index`, `unscoped_exempts_named_tables_and_shows_in_access`) épinglaient l'accolade fermante d'une entrée : elles nomment maintenant la clé suivante.
 
 Écrit par un sous-agent en arbre séparé, fusionné puis recontrôlé : 344 tests, suite gelée 95/95, Réservations 312/312. Non traités : le `where` et les `check` des écritures `unscoped`, `[api.errors]`, les colonnes rendues par une vue.
+
+### Rapport n° 14 du testeur : la ligne `scope` mentait (6 décembre 2026)
+
+Routes, réglages, prédicats et JSON exacts (79 routes annoncées répondent, 42 portes non annoncées fermées). Mais la ligne `scope`, livrée une heure plus tôt, disait « cloisonnée » pour 10 vues pièges sur 32 qui rendaient les lignes d'autrui : égalité portée par une table jointe qui ne borne pas les lignes rendues, données venues d'une auto-jointure, d'un `array` ou d'une sous-requête scalaire, `exists` lié par une colonne qui n'identifie rien. **Défaut grave pour un outil de relecture : corrigé le jour même.**
+
+Le constat est refait table par table. Une table dont la vue rend des données est bornée si une égalité la compare à `session.user_id`, ou si elle est atteinte depuis une table bornée par une clé et sa référence (ou deux références au même parent). La vue n'est dite `user` que si toutes le sont ; sinon `partial`, avec le nom des tables libres. Un `exists` n'est plus jamais un cloisonnement (`conditional`, conditions citées) ; le genre `exists` disparaît du JSON. Une ligne `chosen` nomme la ligne qu'un paramètre choisit. Le rapport commence par un résumé `review first`. Les pièges du testeur sont des tests (`access_review.rs`) ; cinq assertions du même fichier, écrites pour l'ancien constat, sont alignées.
+
+Non traités du rapport n° 14 : paramètres des actions, colonnes rendues, `where` et `check` des écritures `unscoped`, `[api.errors]` dans `settings`, forme du JSON quand l'application est en erreur, répétitions de la section des entrées.

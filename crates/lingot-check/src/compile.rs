@@ -4100,6 +4100,34 @@ fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     q.sort.iter().for_each(|k| each(&k.expr));
 }
 
+/// Visite une expression et tout ce qu'elle contient, en gardant la durée
+/// de vie des nœuds : pour qui veut retenir les sous-requêtes rencontrées.
+pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
+    f(e);
+    match e {
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => visit_expr_ref(a, f),
+        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) | CExpr::Contains(a, b) => {
+            visit_expr_ref(a, f);
+            visit_expr_ref(b, f);
+        }
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| visit_expr_ref(x, f)),
+        CExpr::Case(whens, els) => {
+            for (c, v) in whens {
+                visit_expr_ref(c, f);
+                visit_expr_ref(v, f);
+            }
+            visit_expr_ref(els, f);
+        }
+        // Les sous-requêtes sont rendues au visiteur, qui y descend lui-même.
+        _ => {}
+    }
+}
+
 fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
     f(e);
     match e {

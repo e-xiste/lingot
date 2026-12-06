@@ -302,4 +302,5 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 
 - **Fait** : `lingot access` montre le filtre par utilisateur de chaque vue, le corps des prédicats, toutes les routes et les réglages de sécurité changés. Rapport n° 13 : anonyme sur formulaire, actions à fichier, `case` dans une règle.
 - **Mesures** : 344 tests cargo ; suite gelée 95/95 ; Réservations 312/312 ; le rapport d'accès de Réservations fait 307 lignes.
+- **Écart corrigé** : la ligne `scope` de `lingot access` annonçait cloisonnées des vues qui ne l'étaient pas (rapport n° 14) ; constat refait table par table, 345 tests.
 - **Questions ouvertes** : page HTML qui répond 400 avant la règle ; refus sur requête valide par la transaction d'écriture ; limite de débit ; relecture ligne à ligne des deux tranches écrites par sous-agents ; répétition du POC sur le second sujet.
