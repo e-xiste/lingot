@@ -552,3 +552,9 @@ Les dix mensonges du n° 14 étaient corrigés, mais 16 nouvelles vues sur 35 é
 Règle retenue, celle que propose le testeur : **une table n'est bornée que par sa colonne de compte, ou comme enfant direct d'une table bornée.** Le parent d'une ligne bornée est noté à part (`references`), n'est pas dit borné, et l'on n'en repart pas. Tout le reste est `partial`. Une ligne `filters` cite les tables qu'un `exists` lit ; `chosen` dit quand la règle ne lit pas le paramètre qui choisit la ligne, et le résumé le reprend.
 
 Leçon consignée : en deux versions, chaque règle qui élargissait `user` a produit un mensonge. Le constat décrit ; il ne classe que le cas sûr. Conséquence assumée : des vues réellement cloisonnées par appartenance (`members` joint par une référence commune) sont dites `partial`.
+
+### Rapport n° 16 du testeur : un dernier `user` à tort (6 décembre 2026)
+
+23 des 26 mensonges n'étaient plus `user`. Restait l'enfant direct qui porte son propre compte : la ligne de B rattachée par `parent_id` à une ligne de A était dite bornée par A. Corrigé : un enfant n'est borné par son parent que s'il ne porte pas de colonne de compte ; sinon `partial`, « child rows carry their own owner ». Aussi : deux colonnes de compte égales bornent quand l'une est celle comparée à `session.user_id` ; l'enfant et la référence sont nommés avec la colonne suivie ; une table à colonne de compte lue par référence rend la vue `partial` et figure à part dans le résumé ; `filters` ne cite que les `exists` qui ne regardent pas l'appelant, repris dans le résumé.
+
+Non fait : une clé unique non primaire (`profiles.user_id`) n'est pas reconnue comme référence, d'où deux `partial` de trop sur Réservations.

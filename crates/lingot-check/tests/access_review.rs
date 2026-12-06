@@ -26,6 +26,14 @@ table notes (
   project_id id not null references projects(id) on delete cascade,
   title text not null
 );
+table tickets (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  reviewer id references auth_user(id) on delete cascade,
+  parent id references tickets(id) on delete cascade,
+  secret text not null
+);
+table ticket_notes (id id primary key, ticket_id id not null references tickets(id) on delete cascade, body text not null);
 predicate is_staff() as exists (select 1 from profiles p where p.user_id = session.user_id and p.role = 'staff');
 predicate member_of(project_id id) as
   exists (select 1 from members m where m.project_id = :project_id and m.user_id = session.user_id);
@@ -119,7 +127,10 @@ fn a_view_is_scoped_only_when_no_table_it_renders_escapes_the_user() {
          policy v: authenticated;",
     );
     // ... mais montée vers un parent : dit à part, jamais `user`.
-    assert_eq!((s.kind, s.references), ("references", vec!["projects".to_string()]));
+    assert_eq!(
+        (s.kind, s.references),
+        ("references", vec!["projects (by notes.project_id)".to_string()])
+    );
     // On ne repart pas d'un parent : ses autres enfants ne sont pas bornés.
     let s = full(
         "view v() as select n.id, n.title from projects p join members m on m.project_id = p.id
@@ -170,7 +181,10 @@ fn a_view_is_scoped_only_when_no_table_it_renders_escapes_the_user() {
            where u.id = session.user_id order by p.id limit 5;
          policy v: authenticated;",
     );
-    assert_eq!((s.kind, s.children), ("user", vec!["profiles".to_string()]));
+    assert_eq!(
+        (s.kind, s.children),
+        ("user", vec!["profiles (by user_id)".to_string()])
+    );
 }
 
 #[test]
@@ -264,7 +278,7 @@ fn a_branch_of_an_or_is_not_a_scope() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"children\":[],\"references\":[],\"free\":[\"notes\"],\"filters\":[\"profiles\"],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[\"project_id\"],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
+            "\"scope\":{\"kind\":\"conditional\",\"by\":[],\"children\":[],\"references\":[],\"owned_references\":[],\"free\":[\"notes\"],\"filters\":[],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[\"project_id\"],\"where\":[\"(n.owner = session.user_id or is_staff())\"]}"
         ),
         "{}",
         access_json(&p)
@@ -303,7 +317,7 @@ fn a_view_without_the_user_says_so() {
         access_text(&p)
     );
     assert!(
-        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"children\":[],\"references\":[],\"free\":[\"notes\"],\"filters\":[],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[],\"where\":[]},\"routes\":[],\"api\":false}"),
+        access_json(&p).contains("\"scope\":{\"kind\":\"none\",\"by\":[],\"children\":[],\"references\":[],\"owned_references\":[],\"free\":[\"notes\"],\"filters\":[],\"chosen\":[\"notes.project_id = :project_id\"],\"unruled\":[],\"where\":[]},\"routes\":[],\"api\":false}"),
         "{}",
         access_json(&p)
     );
@@ -319,7 +333,7 @@ fn a_view_without_the_user_says_so() {
     );
     assert!(
         access_json(&p).contains(
-            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"children\":[],\"references\":[],\"free\":[],\"filters\":[],\"chosen\":[],\"unruled\":[],\"where\":[\"n.owner = session.user_id\"]}"
+            "\"scope\":{\"kind\":\"user\",\"by\":[\"notes.owner = session.user_id\"],\"children\":[],\"references\":[],\"owned_references\":[],\"free\":[],\"filters\":[],\"chosen\":[],\"unruled\":[],\"where\":[\"n.owner = session.user_id\"]}"
         ),
         "{}",
         access_json(&p)
@@ -653,4 +667,59 @@ fn the_report_keeps_views_and_actions_first() {
         first("view") < first("predicate") && first("predicate") < first("route") && first("route") < first("setting")
     );
     assert_eq!(access(&p).len(), p.views.len() + p.actions.len());
+}
+
+// Rapport n° 16 du testeur : la ligne enfant d'une ligne bornée peut
+// appartenir à un autre compte.
+#[test]
+fn a_child_that_carries_its_own_account_is_not_bounded_by_its_parent() {
+    let lies = [
+        "select k.id, k.secret from tickets i join tickets k on k.parent = i.id where i.owner = session.user_id order by k.id limit 50",
+        "select i.id, array(select k.secret from tickets k where k.parent = i.id order by k.id limit 5) as kids from tickets i where i.owner = session.user_id order by i.id limit 50",
+        "select n.body from tickets i join tickets k on k.parent = i.id join ticket_notes n on n.ticket_id = k.id where i.owner = session.user_id order by n.id limit 50",
+    ];
+    for select in lies {
+        let s = full(&format!("view v() as {select}; policy v: authenticated;"));
+        assert_eq!(s.kind, "partial", "{select}\n{s:?}");
+        assert!(
+            s.free
+                .contains(&"tickets (child rows carry their own owner)".to_string()),
+            "{select}\n{s:?}"
+        );
+    }
+    // Un enfant sans compte propre : borné, et nommé avec sa colonne.
+    let s = full(
+        "view v() as select n.body from tickets i join ticket_notes n on n.ticket_id = i.id
+           where i.owner = session.user_id order by n.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(
+        (s.kind, s.children),
+        ("user", vec!["ticket_notes (by ticket_id)".to_string()])
+    );
+    // Le parent d'une ligne bornée, quand il porte un compte : jamais rassurant.
+    let s = full(
+        "view v() as select k.secret from tickets i join tickets k on k.id = i.parent
+           where i.owner = session.user_id order by i.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(s.kind, "partial", "{s:?}");
+    assert_eq!(s.owned_refs, ["tickets (by tickets.parent; has its own owner)"]);
+    // La borne passe par le compte : la colonne suivie est nommée.
+    let s = full(
+        "view v() as select k.secret from auth_user u join tickets k on k.reviewer = u.id
+           where u.id = session.user_id order by k.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!(
+        (s.kind, s.children),
+        ("user", vec!["tickets (by reviewer)".to_string()])
+    );
+    // Deux colonnes de compte égales, dont celle qui borne : borné.
+    let s = full(
+        "view v() as select i.secret, p.role from tickets i join profiles p on p.user_id = i.owner
+           where p.user_id = session.user_id order by i.id limit 50;
+         policy v: authenticated;",
+    );
+    assert_eq!((s.kind, s.children), ("user", vec!["tickets (by owner)".to_string()]));
 }
