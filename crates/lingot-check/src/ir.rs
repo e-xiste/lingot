@@ -70,8 +70,12 @@ pub enum CExpr {
     /// Littéral `interval '...'`, en microsecondes. Vaut un `Value::Int` ;
     /// distinct de `Const` pour que le plan l'affiche comme une durée.
     Interval(i64),
-    /// Fonction du temps à un argument ; un argument nul donne nul.
+    /// Fonction du temps ou du texte à un argument ; un argument nul donne nul.
     Unary(UnOp, Box<CExpr>),
+    /// `a || b || ...`, aplati : chaque partie est un texte, au besoin par
+    /// `UnOp::ToText`. Une partie nulle donne nul ; un résultat de plus de
+    /// `TEXT_MAX_BYTES` octets arrête l'exécution (`overflow`).
+    Concat(Vec<CExpr>),
     Not(Box<CExpr>),
     And(Vec<CExpr>),
     Or(Vec<CExpr>),
@@ -142,7 +146,22 @@ pub enum UnOp {
     DateOf,
     /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.
     Extract(Part),
+    /// `upper(text)`.
+    Upper,
+    /// `trim(text)` : sans les espaces blancs de début et de fin.
+    Trim,
+    /// Forme texte d'un `int`, d'une `date`, d'un `timestamp` ou d'une
+    /// énumération : celle de l'API JSON. Jamais écrite dans la source : c'est
+    /// l'opérande non textuel de `||` ou de `lpad`.
+    ToText(ColType),
+    /// `lpad(text, n, 'c')` : complète à gauche jusqu'à `n` caractères, sans
+    /// jamais tronquer.
+    Lpad(u8, char),
 }
+
+/// Taille maximale, en octets, d'un texte calculé (`||`, `upper`, `trim`,
+/// `lpad`). Au-delà, l'exécution s'arrête avec le code `overflow`.
+pub const TEXT_MAX_BYTES: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AggFunc {
@@ -264,6 +283,12 @@ pub enum CStmt {
         values: Vec<InsertValue>,
         on_conflict_nothing: bool,
         let_param: Option<(usize, usize)>,
+    },
+    /// `let nom = select <expr> from ...` : la requête rend une ligne au plus
+    /// et une colonne ; sans ligne, la variable `param` vaut `null`.
+    LetSelect {
+        param: usize,
+        query: Query,
     },
     /// `insert ... select` : la requête rend les colonnes `cols`.
     InsertSelect {

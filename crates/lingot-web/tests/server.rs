@@ -830,3 +830,105 @@ async fn division_by_zero_is_a_400() {
     let ok = send(port, "GET", "/api/prices/1/calc?pct=0&per=1000", &[], "").await;
     assert!(ok.body.starts_with("{\"discount\":0,\"rest\":666,"), "{}", ok.body);
 }
+
+/// Texte calculé et valeur lue dans une action, de bout en bout : le montant
+/// s'affiche dans une page et dans l'API, un code saisi est normalisé, un
+/// `check` porte sur un nombre lu par `let ... = select`, et un texte trop
+/// grand suit la voie du débordement (400 de code `overflow`).
+#[tokio::test(flavor = "multi_thread")]
+async fn computed_text_and_values_read_in_an_action() {
+    let port = start_source(
+        "text",
+        "table offers (id id primary key, code text not null, cents int not null, at timestamp not null, unique (code));
+         table files (id id primary key, offer_id id not null references offers(id) on delete cascade, name text not null);
+         action open(code text, cents int, at timestamp) as begin
+           let id = insert into offers (code, cents, at) values (upper(trim(:code)), :cents, :at) returning id;
+           return :id as id, upper(trim(:code)) as code;
+         end;
+         policy open: public;
+         action attach(code text, name text) as begin
+           let offer = select o.id from offers o where o.code = upper(trim(:code));
+           check :offer is not null else 'unknown_code';
+           let n = select count(*) from files f where f.offer_id = :offer;
+           check :n < 3 else 'too_many';
+           insert into files (offer_id, name) values (coalesce(:offer, 0), :name);
+           let price = select o.cents from offers o where o.id = :offer;
+           return :n + 1 as files, :price - (:price * 10 + 50) / 100 as discounted;
+         end;
+         policy attach: public;
+         view shown(code text, pad text = '') returns one as
+           select (o.cents / 100) || ',' || lpad(o.cents % 100, 2, '0') || ' €' as amount,
+                  'Révision, ' || o.at || ', ' || (o.cents / 100) || ',' || lpad(o.cents % 100, 2, '0') || ' €' as body,
+                  o.code || :pad || :pad as padded
+           from offers o where o.code = upper(trim(:code));
+         policy shown: public;
+         expose action open as post \"/api/offers\";
+         expose action attach as post \"/api/offers/{code}/files\";
+         expose view shown as get \"/api/offers/{code}\";
+         page \"/login\" () render \"login.html\";
+         page \"/offers/{code}\" (code text) load o = shown(code => :code) render \"offer.html\";",
+        &[
+            ("login.html", "<p>login</p>"),
+            ("offer.html", "<p>{{o.amount}}</p><p>{{o.body}}</p>"),
+        ],
+    )
+    .await;
+    let json = ("content-type", "application/json");
+    let made = send(
+        port,
+        "POST",
+        "/api/offers",
+        &[json],
+        "{\"code\": \"  rev-1 \", \"cents\": 1492, \"at\": \"2027-03-02T09:00:00Z\"}",
+    )
+    .await;
+    assert_eq!(
+        (made.status, made.body.as_str()),
+        (200, "{\"id\":1,\"code\":\"REV-1\"}"),
+        "{}",
+        made.head
+    );
+    // Le code se retrouve quelle que soit sa saisie ; le texte calculé sort tel quel en JSON.
+    let ok = send(port, "GET", "/api/offers/rev-1", &[], "").await;
+    assert_eq!(
+        (ok.status, ok.body.as_str()),
+        (
+            200,
+            "{\"amount\":\"14,92 €\",\"body\":\"Révision, 2027-03-02T09:00:00Z, 14,92 €\",\"padded\":\"REV-1\"}"
+        )
+    );
+    // Dans une page, il est échappé comme tout texte.
+    let page = send(port, "GET", "/offers/Rev-1", &[], "").await;
+    assert_eq!(page.status, 200);
+    assert!(
+        page.body
+            .contains("<p>14,92 €</p><p>Révision, 2027-03-02T09:00:00Z, 14,92 €</p>"),
+        "{}",
+        page.body
+    );
+    // Trois pièces au plus : le compte est lu dans la transaction.
+    for n in 1..=3 {
+        let r = send(port, "POST", "/api/offers/rev-1/files", &[json], "{\"name\": \"a\"}").await;
+        assert_eq!(
+            (r.status, r.body),
+            (200, format!("{{\"files\":{n},\"discounted\":1343}}"))
+        );
+    }
+    let r = send(port, "POST", "/api/offers/rev-1/files", &[json], "{\"name\": \"a\"}").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"too_many\"}}")
+    );
+    let r = send(port, "POST", "/api/offers/nope/files", &[json], "{\"name\": \"a\"}").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"unknown_code\"}}")
+    );
+    // Un texte calculé de plus de 65 536 octets : 400 `overflow`, jamais 500.
+    let pad = "x".repeat(32_766);
+    let r = send(port, "GET", &format!("/api/offers/rev-1?pad={pad}"), &[], "").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"overflow\"}}")
+    );
+}

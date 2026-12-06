@@ -122,8 +122,9 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 7] = ["id", "int", "bool", "text", "date", "timestamp", "interval"];
-const BUILTIN_FUNCS: [&str; 11] = [
-    "now", "today", "date", "extract", "lower", "length", "coalesce", "count", "sum", "min", "max",
+const BUILTIN_FUNCS: [&str; 14] = [
+    "now", "today", "date", "extract", "lower", "upper", "trim", "lpad", "length", "coalesce", "count", "sum", "min",
+    "max",
 ];
 
 struct Decls<'a> {
@@ -1294,12 +1295,21 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
         codes.push("division_by_zero".to_string());
     }
     // Une écriture doit être bornée par ce que la règle contrôle : la
-    // session, un paramètre que la règle lit, ou une ligne créée par l'action.
+    // session, un paramètre que la règle lit, ou une ligne créée par l'action
+    // (`let ... = insert ... returning`). Une valeur lue par `let ... = select`
+    // ne désigne rien : elle vient d'une ligne que la règle n'a pas contrôlée.
     if policy != Policy::Public {
+        let read: Vec<usize> = stmts
+            .iter()
+            .filter_map(|st| match st {
+                CStmt::LetSelect { param, .. } => Some(*param),
+                _ => None,
+            })
+            .collect();
         let checked = |x: &CExpr| match x {
             CExpr::SessionUser => true,
             CExpr::Param(i) => {
-                *i >= nparams
+                (*i >= nparams && !read.contains(i))
                     || matches!(&policy, Policy::Expr(p) if compile::any_expr(p, &|y| matches!(y, CExpr::Param(j) if j == i)))
             }
             _ => false,

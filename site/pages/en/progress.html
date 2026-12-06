@@ -30,7 +30,8 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Arithmetic: <code>+</code>, <code>-</code>, <code>*</code>, relative dates, totals of a product.</li>
 <li><span class="tag tag-done">Done</span>Division, durations, <code>extract</code>, dates in local time.</li>
 <li><span class="tag tag-now">Next</span>Emails through an outbox, scheduled job, test clock.</li>
-<li><span class="tag tag-todo">To do</span>Text search, amount formatting.</li>
+<li><span class="tag tag-done">Done</span>Computed text, reading a value inside an action.</li>
+<li><span class="tag tag-todo">To do</span>Text search.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>External effects: email, outgoing HTTP calls, scheduled jobs, file uploads.</li>
 <li><span class="tag tag-todo">To do</span>Complete accounts: forgotten password, address verification, roles.</li>
@@ -75,6 +76,8 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>6 December 2026</dt>
+<dd><p><strong>Text, and reading inside an action.</strong> Concatenation <code>||</code>, <code>upper</code>, <code>trim</code>, <code>lpad</code>: enough to write an amount such as <code>14,92 €</code> or the body of a message. An action can read a value before it writes: <code>let n = select count(*) from ...</code>, then <code>check :n &lt; 3</code>.</p></dd>
 <dt>6 December 2026</dt>
 <dd><p><strong>Division, durations, dates.</strong> <code>/</code> and <code>%</code> on integers, durations (<code>now() - interval '2 hours'</code>, <code>start + n * interval '1 minute'</code>), <code>extract</code> and <code>date()</code> in local time. This is the first of the nine gaps found by the second set of requirements.</p></dd>
 <dd><p><strong>Hardening <code>static/</code>.</strong> Our tester agent showed that a symbolic link placed in <code>static/</code> was followed and served. Lingot now reads regular files only.</p></dd>

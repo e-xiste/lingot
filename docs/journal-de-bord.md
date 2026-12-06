@@ -248,3 +248,7 @@ Questions ouvertes : division et arrondi (à trancher avec les montants) ; secon
 ## Calcul, seconde tranche (6 décembre 2026)
 
 Division, modulo, durées, `extract`, `date(ts)` ; durcissement de `static/` après le rapport n° 4 du testeur. 127 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Une application de créneaux (fin de créneau, quart d'heure, chevauchement, jour local borné par l'index) compile au premier essai. Non fait : mesure de performance ; `serve` de bout en bout avec un fuseau lu dans `/usr/share/zoneinfo` pour `extract` (les tests passent par une règle POSIX).
+
+## Texte et lecture dans une action (6 décembre 2026)
+
+`||`, `upper`, `trim`, `lpad`, `let nom = select`. 145 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Spécification MCP : 14 969 octets. Pas de mesure de performance depuis l'arithmétique : à faire avant le prochain banc d'essai.

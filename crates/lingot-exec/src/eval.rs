@@ -4,7 +4,7 @@
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
-use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days};
+use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, write_text};
 use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -259,6 +259,33 @@ fn unary(op: UnOp, v: Value, tz: Option<&Tz>) -> Result<Value, ExecError> {
     })
 }
 
+/// Texte calculé, dans la limite de taille : au-delà, même voie que le
+/// débordement d'un calcul.
+fn computed_text(s: String) -> Result<Value, ExecError> {
+    if s.len() > TEXT_MAX_BYTES {
+        return Err(overflow());
+    }
+    Ok(Value::Text(s.into()))
+}
+
+/// `lpad` : complète à gauche jusqu'à `width` caractères. Un texte déjà assez
+/// long est rendu tel quel, jamais tronqué (écart assumé avec PostgreSQL).
+fn lpad(t: Box<str>, width: u8, pad: char) -> Result<Value, ExecError> {
+    if t.len() > TEXT_MAX_BYTES {
+        return Err(overflow());
+    }
+    // Au plus `width` caractères sont comptés.
+    let have = t.chars().take(usize::from(width)).count();
+    let missing = usize::from(width) - have;
+    if missing == 0 {
+        return Ok(Value::Text(t));
+    }
+    let mut out = String::with_capacity(t.len() + missing * pad.len_utf8());
+    out.extend(std::iter::repeat_n(pad, missing));
+    out.push_str(&t);
+    computed_text(out)
+}
+
 enum Acc {
     Count(u64),
     Sum(Option<i64>),
@@ -350,7 +377,51 @@ impl<'a, R: Reader> Exec<'a, R> {
                 arith(*op, x, y)?
             }
             CExpr::Interval(micros) => Value::Int(*micros),
-            CExpr::Unary(op, a) => unary(*op, self.eval(a, s)?, self.tz.as_deref())?,
+            CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
+                (_, Value::Null) => Value::Null,
+                (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase())?,
+                (UnOp::Trim, Value::Text(t)) => {
+                    let cut = t.trim();
+                    if cut.len() > TEXT_MAX_BYTES {
+                        return Err(overflow());
+                    }
+                    // Rien à retirer : le texte est rendu sans copie.
+                    if cut.len() == t.len() {
+                        Value::Text(t)
+                    } else {
+                        Value::text(cut)
+                    }
+                }
+                (UnOp::Lpad(width, pad), Value::Text(t)) => lpad(t, *width, *pad)?,
+                (UnOp::ToText(ty), v) => {
+                    let mut out = String::new();
+                    self.write_text(&v, *ty, &mut out);
+                    Value::Text(out.into())
+                }
+                (op, v) => unary(*op, v, self.tz.as_deref())?,
+            },
+            CExpr::Concat(parts) => {
+                // Toutes les parties sont évaluées, même après un nul : une
+                // erreur de calcul ne dépend pas de l'ordre des opérandes.
+                let mut out = String::new();
+                let mut null = false;
+                for p in parts {
+                    // La conversion écrit droit dans le résultat.
+                    let (v, ty) = match p {
+                        CExpr::Unary(UnOp::ToText(ty), inner) => (self.eval(inner, s)?, *ty),
+                        _ => (self.eval(p, s)?, ColType::Text),
+                    };
+                    if v.is_null() {
+                        null = true;
+                    } else if !null {
+                        self.write_text(&v, ty, &mut out);
+                        if out.len() > TEXT_MAX_BYTES {
+                            return Err(overflow());
+                        }
+                    }
+                }
+                if null { Value::Null } else { Value::Text(out.into()) }
+            }
             CExpr::Not(a) => match self.eval(a, s)? {
                 Value::Bool(b) => Value::Bool(!b),
                 _ => Value::Null,
@@ -408,6 +479,19 @@ impl<'a, R: Reader> Exec<'a, R> {
             CExpr::Agg(i) => s.gaggs[*i].clone(),
             CExpr::GroupKey(i) => s.gkeys[*i].clone(),
         })
+    }
+
+    /// Forme texte d'une valeur dans une concaténation : celle de l'API JSON
+    /// (même formateur), la valeur d'une énumération lue dans le schéma.
+    fn write_text(&self, v: &Value, ty: ColType, out: &mut String) {
+        match (v, ty) {
+            (Value::Enum(r), ColType::Enum(e)) => {
+                if let Some(name) = self.schema.enums.get(e as usize).and_then(|x| x.1.get(*r as usize)) {
+                    out.push_str(name);
+                }
+            }
+            _ => write_text(v, ty, &[], out),
+        }
     }
 
     fn all(&self, conds: &[CExpr], s: &mut Slots) -> Result<bool, ExecError> {

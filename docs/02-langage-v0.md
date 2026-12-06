@@ -134,12 +134,12 @@ Sous-ensemble de `select` accepté :
 |---|---|
 | Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
 | `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
-| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
+| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `||`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
 | Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
 | `group by` | colonnes |
 | `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
-| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
+| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(x, n, 'c')`, `length(text)` (un nombre de caractères), `coalesce(a, b)` |
 
 `today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
 
@@ -167,7 +167,7 @@ Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
 | `date + int`, `date - int`, `int + date` | `date`, décalée d'autant de jours |
 | `date - date` | `int`, un nombre de jours |
 
-  Aucune arithmétique sur `text`, `bool`, `id` ni sur une énumération ; celle des `timestamp` passe par les durées de la seconde tranche. Les types ne se convertissent pas. Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
+  Aucune arithmétique sur `text`, `bool`, `id` ni sur une énumération ; celle des `timestamp` passe par les durées de la seconde tranche. Les types ne se convertissent pas, sauf vers le texte à côté d'un `||` (troisième tranche, plus bas). Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
 - `null` se propage : un opérande `null` donne `null`. Le résultat d'un calcul peut donc être `null` dès qu'un opérande peut l'être, et ne va alors pas dans une colonne `not null` sans `coalesce`.
 - Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`, un instant aussi. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
 - Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)`, un argument de `load`, `group by` et `order by` n'acceptent toujours pas de calcul.
@@ -213,6 +213,49 @@ Les champs calendaires d'un instant se lisent dans le fuseau de l'application ; 
 
 **Index.** Comme en première tranche, une expression qui ne lit aucune colonne de la table filtrée borne l'index : `where b.staff_id = :staff and b.start >= :day + interval '0 seconds' and b.start < :day + 1 + interval '0 seconds'` parcourt l'index `(staff_id, start)` entre les deux bornes ; `where b.staff_id = :staff and b.status = 'pending' and b.created_at <= now() - interval '2 hours'` parcourt `(staff_id, status, created_at)`. Une expression qui lit une colonne de la table (`b.start + b.duration_min * interval '1 minute' > :start`, `extract(hour from b.start) = 9`, `date(b.start) = :day`) reste un filtre après lecture. La règle de base ne change pas : il faut toujours une égalité sur un paramètre, la session ou une colonne de jointure ; `b.status = 'pending'` seul ne borne pas une table (E0401).
 
+#### Texte (troisième tranche, ajout du 6 décembre 2026)
+
+Jusqu'ici `||` était refusé par E0110 et il n'existait que `lower` et `length`. Tout ce que dit la première tranche sur les endroits où une expression est admise, sur `null`, sur les index, sur les règles d'accès et sur le plafond d'opérateurs vaut ici.
+
+**Concaténation.** `a || b` rend un `text`. Elle lie moins fort que `+` et `-`, plus fort que les comparaisons, et s'évalue de gauche à droite, comme dans PostgreSQL : `a + 1 || b = c || d` se lit `((a + 1) || b) = (c || d)`.
+
+- Au moins un des deux opérandes est un `text` (un littéral compte). L'autre peut être un `int`, une `date`, un `timestamp` ou une énumération : il est converti. `c.cents || c.uses` est donc une E0205, `'' || c.cents || c.uses` est admis.
+
+| Opérande | Forme texte |
+|---|---|
+| `int` | décimale, avec `-` si négatif : `-1492` |
+| `date` | `AAAA-MM-JJ` : `2027-03-02` |
+| `timestamp` | celle de l'API JSON, RFC 3339 en UTC : `2027-03-02T09:00:00Z`, ou `2027-03-02T09:00:00.250000Z` (six décimales) quand l'instant a une fraction de seconde. Le fuseau de l'application n'y change rien |
+| énumération | sa valeur : `repair` |
+
+- `bool`, `id` et `interval` sont refusés (E0205 ; le `fix` dit quoi écrire à la place). Le littéral `null` comme opérande aussi, comme en arithmétique : le résultat serait toujours `null`.
+- `null` se propage : `x || y` est `null` dès que `x` ou `y` l'est. Pour l'éviter : `coalesce(x, '')`.
+
+**Fonctions.**
+
+| Fonction | Résultat |
+|---|---|
+| `upper(text)` | le texte en majuscules (Unicode : `ß` devient `SS`) |
+| `trim(text)` | le texte sans les espaces blancs de début et de fin (espaces blancs Unicode : espace, tabulation, saut de ligne, espace insécable...). PostgreSQL ne retire que l'espace ordinaire |
+| `lpad(x, n, 'c')` | `x` complété à gauche par le caractère `c` jusqu'à `n` caractères. `x` est un `text` ou un `int` (converti comme pour `\|\|`), `n` un littéral entier de 1 à 100, `'c'` un littéral d'un seul caractère |
+| `length(text)` | inchangé : un nombre de caractères (points de code Unicode), pas d'octets |
+
+`lpad` ne tronque jamais : un texte déjà plus long que `n` est rendu tel quel (`lpad('abc', 1, '.')` vaut `abc`). C'est un écart assumé avec PostgreSQL, qui couperait à `a` : un nombre mal dimensionné reste lisible au lieu d'être faux. Le signe d'un `int` négatif est un caractère comme un autre : `lpad(-5, 4, '0')` vaut `00-5`.
+
+Un montant en centimes s'affiche ainsi (pour un montant positif ou nul) :
+
+```sql
+select (o.cents / 100) || ',' || lpad(o.cents % 100, 2, '0') || ' €' as amount  -- 1492 donne « 14,92 € »
+```
+
+**Taille.** Un texte produit par `||`, `upper`, `trim` ou `lpad` fait au plus 65 536 octets (UTF-8). Au-delà, l'exécution s'arrête avec le code `overflow`, par la même voie que le débordement d'un calcul : 400, rien n'est écrit, code ajouté à ceux de l'action.
+
+**Où.** Partout où une expression est admise : projection d'une vue (avec `as nom`), `where`, `check`, `values`, `set`, `return`, `let ... = select`, prédicats et règles.
+
+**Index.** Une expression de texte qui ne lit aucune colonne de la table filtrée est une constante de la requête et borne l'index comme un paramètre : `where c.code = upper(trim(:code))` lit une seule ligne par l'index `unique (code)`. Si elle lit une colonne de la table (`upper(c.code) = :code`), c'est un filtre après lecture, qui ne borne rien à lui seul (E0401).
+
+**Règles d'accès.** Un paramètre pris dans `||`, `upper`, `trim` ou `lpad` ne compte pas comme « paramètre que la règle lit » pour E0305 : `where code = :code` est couvert, `where code = upper(:code)` ne l'est pas, puisque la règle a contrôlé une autre valeur.
+
 ### 4.5 `action`
 
 ```sql
@@ -232,12 +275,36 @@ Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions
 |---|---|
 | `check` | `check <expression booléenne> else '<code>';` Échec : l'action s'arrête avec ce code |
 | `insert` | `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif |
-| `let` | `let nom = insert ... returning col;` La valeur se lit ensuite par `:nom` |
+| `let` | `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (ajout du 6 décembre 2026, ci-dessous). La valeur se lit ensuite par `:nom` |
 | `update` | `update t set col = expr, ... where <condition>;` Le `where` est obligatoire |
 | `delete` | `delete from t where <condition>;` Le `where` est obligatoire |
 | `return` | `return <expr> as nom, ...;` Dernière instruction, facultative |
 
 Les règles de performance des vues s'appliquent aux `where` et aux `select` des actions.
+
+#### Lire une valeur : `let nom = select ...` (troisième tranche, ajout du 6 décembre 2026)
+
+Jusqu'ici une action ne lisait rien d'autre qu'une présence (`check exists`) et ne pouvait ni comparer un nombre de lignes, ni copier la valeur d'une ligne. Une action lit maintenant une valeur de trois façons : `check exists (...)`, `insert ... select`, et `let`.
+
+```sql
+let n = select count(*) from files f where f.booking_id = :booking_id;
+check :n < 3 else 'too_many';
+let price = select s.price_cents from services s where s.id = :service_id;
+check :price is not null else 'unknown_service';
+```
+
+Forme : `let nom = select <expr> from <table alias> [join ...] where <condition>;`
+
+- Une seule expression projetée, sans `as` (E0216).
+- Soit un agrégat : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif, ou `coalesce(<agrégat>, <valeur>)`. Il rend toujours une valeur : sans ligne, `count` vaut 0, les autres `null`. Un agrégat pris dans un calcul (`count(*) + 1`) est une E0214 : on lit l'agrégat, puis on calcule avec `:nom`.
+- Soit une expression sans agrégat. Le `where` désigne alors une ligne au plus : égalité sur la clé primaire de la table, ou sur toutes les colonnes d'une contrainte `unique` ; une table jointe est tenue à la même règle. Sinon c'est une E0216, dont le `fix` propose l'égalité sur `id` ou un agrégat. Sans ligne, la valeur est `null`.
+- Bornée comme une vue : mêmes règles d'index, jamais de parcours complet (E0401). Ni `group by`, ni `order by`, ni `limit` (E0216), ni `page` (E0110), ni `array(...)`, ni sous-requête d'agrégat (E0404).
+- `:nom` a le type de l'expression. Il peut être `null`, sauf pour `count` et pour `coalesce(<agrégat>, <valeur non nulle>)` ; une valeur lue dans une ligne est toujours tenue pour possiblement nulle, puisque la ligne peut manquer. Une durée ne se lit pas (E0205).
+- La lecture se fait dans la transaction de l'action, comme celle d'un `check exists` : elle voit les écritures des instructions précédentes. Un compte lu après un `insert` de la même action le compte.
+- Le nom est neuf : ni paramètre, ni autre `let` (E0207). Il n'est lisible qu'après son instruction.
+- Règles d'accès : une valeur lue par `let ... = select` ne désigne **jamais** la ligne d'un `update` ou d'un `delete` pour E0305, même si le `select` qui l'a lue était filtré par `session.user_id`. Seul `let ... = insert ... returning` désigne une ligne, celle que l'action vient de créer. Pour écrire une ligne trouvée par une lecture, le `where` de l'écriture porte lui-même `session.user_id` ou un paramètre que la règle lit.
+
+Un agrégat reste refusé dans une condition (`check count(*) < 3`, E0214) et dans un `exists` : on le lit par `let`, puis le `check` porte sur `:nom`.
 
 Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`, `overflow` (débordement d'un calcul) et `division_by_zero` (ajouts du 6 décembre 2026).
 
@@ -460,7 +527,7 @@ Liste complète des codes :
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
 - E0304 : une règle écrite comme expression dépend de `session.user_id`, directement, par un prédicat ou par `exists (...)`. `policy v: :a = :a;` est refusée.
-- E0305 : dans une action qui n'est pas `public`, chaque `update` et chaque `delete` est borné par `session.user_id`, par un paramètre que la règle lit, ou par une ligne que l'action vient de créer.
+- E0305 : dans une action qui n'est pas `public`, chaque `update` et chaque `delete` est borné par `session.user_id`, par un paramètre que la règle lit, ou par une ligne que l'action vient de créer (`let ... = insert ... returning`). Une valeur lue par `let ... = select` ne borne rien.
 
 ## 8. Hors v0
 

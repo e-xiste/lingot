@@ -281,3 +281,13 @@ Premier des neuf manques du sujet Réservations. Règles dans `docs/02-langage-v
 - Tests qui affirmaient un refus devenu faux, changés au minimum : sources E0110 passées de `/` à `interval '1 week'` ou `'1 month'`, `now() - s.seen_at` devenu `now() + s.seen_at`.
 
 **`static/`** (rapport n° 4 du testeur) : un lien symbolique y était suivi (un lien vers `/etc/passwd` était servi) et un tube ou `/dev/zero` bloquait `check`. Lingot n'y lit plus que des fichiers ordinaires, sans suivre les liens, avec une lecture bornée ; le reste est une E0108. Restent ouverts, de gravité moindre : `dev` ne voit pas un fichier déplacé ; `srcset` et `/./static/` échappent à E0509 ; fenêtre fixe de la limite de connexion ; `X-Forwarded-Proto` cru sans mandataire déclaré ; `If-None-Match` faible.
+
+## Texte et lecture d'une valeur dans une action (6 décembre 2026)
+
+Troisième tranche du calcul. Règles dans `docs/02-langage-v0.md`.
+
+- **`||`**, `upper`, `trim`, `lpad`. Un montant s'écrit `(c / 100) || ',' || lpad(c % 100, 2, '0') || ' €'` : pas de fonction de mise en forme, une seule manière. `lpad` ne tronque jamais (écart assumé avec PostgreSQL). Un texte calculé de plus de 65 536 octets échoue en `overflow`. Un `timestamp` devient le texte que rend l'API (`2027-03-02T09:00:00Z`).
+- **`let nom = select <expr> from ... where ...;`** dans une action : un agrégat, ou la valeur d'au plus une ligne (clé primaire ou contrainte `unique`), `null` sans ligne. Lève l'ancienne règle « une action ne lit pas de valeur » et « pas de `count` dans un `check` » : un maximum variable (`max_uses` lu dans une ligne) ne s'exprime pas par une contrainte `unique`. Un seul écrivain : la lecture puis l'écriture restent atomiques.
+- **Règles d'accès non affaiblies** : une valeur lue par `let ... = select` ne désigne jamais une ligne pour E0305, même filtrée par la session ; un paramètre pris dans `||` ou une fonction de texte non plus.
+- Défauts connus laissés ouverts : `lower(:p)` compte pour E0305 alors que `upper(:p)` non (incohérence antérieure, à unifier au plus strict) ; un `insert ... values` mal typé rend E0205 plus un E0216 parasite.
+- Un test qui affirmait le refus de `let x = select 1;` vérifie maintenant `let x = 1;`.

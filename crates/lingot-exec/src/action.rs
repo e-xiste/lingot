@@ -86,6 +86,18 @@ fn run_body(
                     params[*pi] = v;
                 }
             }
+            CStmt::LetSelect { param, query } => {
+                // Lue dans la transaction, comme un `check exists` : les
+                // écritures précédentes de l'action sont visibles.
+                let v = ex
+                    .query(query, &mut s, None)?
+                    .rows
+                    .into_iter()
+                    .next()
+                    .and_then(|r| r.into_iter().next())
+                    .unwrap_or(Value::Null);
+                params[*param] = v;
+            }
             CStmt::InsertSelect {
                 table,
                 defaults,

@@ -95,6 +95,12 @@ pub enum Stmt {
         span: Span,
     },
     Insert(Insert),
+    /// `let nom = select <expr> from ... where ...` : lit une valeur.
+    Let {
+        name: Ident,
+        select: Box<Select>,
+        span: Span,
+    },
     Update {
         table: Ident,
         sets: Vec<(Ident, Expr)>,
@@ -295,6 +301,8 @@ pub enum ExprKind {
     Cmp(CmpOp, Box<Expr>, Box<Expr>),
     /// `a + b`, `a - b`, `a * b`, `a / b`, `a % b`.
     Arith(ArithOp, Box<Expr>, Box<Expr>),
+    /// `a || b` : concaténation de texte, moins prioritaire que `+` et `-`.
+    Concat(Box<Expr>, Box<Expr>),
     /// `interval '<n> <unité>'` : la durée en microsecondes, et son texte.
     Interval {
         micros: i64,

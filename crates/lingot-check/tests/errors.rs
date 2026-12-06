@@ -1482,3 +1482,631 @@ fn static_links_and_special_files_are_refused() {
     assert!(refused.iter().all(|m| m.contains("symbolic link")), "{refused:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- Troisième tranche : texte, lecture d'une valeur dans une action ----
+
+const SHOP: &str = "enum state ('open', 'closed');
+table coupons (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  code text not null,
+  label text,
+  cents int not null,
+  max_uses int not null,
+  uses int not null default 0,
+  state state not null default 'open',
+  day date,
+  at timestamp not null default now(),
+  active bool not null default true,
+  unique (code)
+);
+table files (
+  id id primary key,
+  coupon_id id not null references coupons(id) on delete cascade,
+  name text not null,
+  unique (coupon_id, name)
+);";
+
+fn text_view(body: &str) -> String {
+    format!("{SHOP} view v(code text, n int) as {body}; policy v: authenticated;")
+}
+
+fn text_plan(body: &str) -> String {
+    let res = check(&app(&text_view(body), HOME, TOML));
+    assert!(res.errors.is_empty(), "{body}\n{:#?}", res.errors);
+    lingot_check::report::explain(&res.program.unwrap(), "v")
+        .unwrap()
+        .plan
+        .join("\n")
+}
+
+fn shop_action(body: &str) -> String {
+    format!("{SHOP} action a(coupon_id id, code text, n int) as begin {body} end; policy a: authenticated;")
+}
+
+#[test]
+fn concatenation_and_text_function_types() {
+    use lingot_check::ir::{ColType, Ty};
+    // Admis : un texte avec un texte, un `int`, une `date`, un `timestamp`, une énumération.
+    let res = check(&app(
+        &text_view(
+            "select c.id, c.code || '-' || c.cents as a, c.cents || ' cents' as b, c.day || '' as d, 'le ' || c.at as t,
+                    c.state || '!' as s, c.label || c.code as maybe, upper(c.code) as up, trim(c.label) as tr,
+                    lpad(c.cents % 100, 2, '0') as pad, lpad(c.code, 10, ' ') as padded, lpad(c.label, 100, 'é') as wide,
+                    (c.cents / 100) || ',' || lpad(c.cents % 100, 2, '0') || ' €' as amount,
+                    length(c.code || c.code) as len, coalesce(c.label, '') || :n as with_param
+             from coupons c where c.owner = session.user_id and c.code || 'x' <> :code and upper(c.code) = 'A' limit 10",
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let out = &p.views[p.view("v").unwrap()].out;
+    for f in &out[1..13] {
+        assert_eq!(f.ty, Ty::Scalar(ColType::Text), "{}", f.name);
+    }
+    assert_eq!(out[13].ty, Ty::Scalar(ColType::Int));
+    // Refusés, chacun avec sa correction.
+    for (expr, message, fix) in [
+        ("c.active || 'x'", "`bool` does not convert to `text`", "{{#if}}"),
+        ("'x' || c.active", "`bool` does not convert to `text`", "{{#if}}"),
+        ("c.id || 'x'", "`id` does not convert to `text`", "names a row"),
+        (
+            "'x' || session.user_id",
+            "`id` does not convert to `text`",
+            "names a row",
+        ),
+        (
+            "'x' || (now() - c.at)",
+            "`interval` does not convert to `text`",
+            "extract(epoch from",
+        ),
+        // Au moins un des deux opérandes est un texte.
+        (
+            "c.cents || c.uses",
+            "cannot apply `||` to `int` and `int`: one side must be a `text`",
+            "'' || a || b",
+        ),
+        (
+            "c.cents || c.day",
+            "cannot apply `||` to `int` and `date`",
+            "'' || a || b",
+        ),
+        (
+            "c.cents || c.uses || 'x'",
+            "cannot apply `||` to `int` and `int`",
+            "'' || a || b",
+        ),
+        (
+            "c.state || c.day",
+            "cannot apply `||` to `state` and `date`",
+            "'' || a || b",
+        ),
+        // Un `null` écrit en toutes lettres.
+        (
+            "c.code || null",
+            "`||` with a literal `null` is always null",
+            "coalesce(value, '')",
+        ),
+        (
+            "null || c.code",
+            "`||` with a literal `null` is always null",
+            "coalesce(value, '')",
+        ),
+        // Le résultat est un texte, et rien d'autre.
+        (
+            "(c.code || 'x') + 1",
+            "cannot apply `+` to `text` and `int`",
+            "`int` values",
+        ),
+        // Fonctions : un seul argument, de type texte.
+        (
+            "upper(c.cents)",
+            "argument of `upper`: expected `text`, found `int`",
+            "`text`",
+        ),
+        (
+            "trim(c.day)",
+            "argument of `trim`: expected `text`, found `date`",
+            "`text`",
+        ),
+        // `lpad` : un texte ou un `int`, une largeur littérale de 1 à 100, un caractère littéral.
+        (
+            "lpad(c.day, 2, '0')",
+            "first argument of `lpad`: expected `text` or `int`, found `date`",
+            "lpad(value, n, 'c')",
+        ),
+        ("lpad(c.active, 2, '0')", "found `bool`", "lpad(value, n, 'c')"),
+        ("lpad(null, 2, '0')", "first argument of `lpad`", "`text`"),
+        ("lpad(c.code, 0, '0')", "between 1 and 100", "lpad(value, n, 'c')"),
+        ("lpad(c.code, 101, '0')", "between 1 and 100", "lpad(value, n, 'c')"),
+        ("lpad(c.code, -2, '0')", "between 1 and 100", "lpad(value, n, 'c')"),
+        (
+            "lpad(c.code, :n, '0')",
+            "between 1 and 100",
+            "a parameter or a computed width",
+        ),
+        ("lpad(c.code, 1 + 1, '0')", "between 1 and 100", "computed width"),
+        (
+            "lpad(c.code, 2, '00')",
+            "exactly one character",
+            "one character in quotes",
+        ),
+        (
+            "lpad(c.code, 2, '')",
+            "exactly one character",
+            "one character in quotes",
+        ),
+        ("lpad(c.code, 2, 0)", "exactly one character", "one character in quotes"),
+        (
+            "lpad(c.code, 2, c.code)",
+            "exactly one character",
+            "one character in quotes",
+        ),
+    ] {
+        let e = one_error(&text_view(&format!(
+            "select c.id, {expr} as x from coupons c where c.owner = session.user_id limit 10"
+        )));
+        assert_eq!(e.code, "E0205", "{expr} -> {e:?}");
+        assert!(e.message.contains(message), "{expr} -> {e:?}");
+        assert!(e.fix.contains(fix), "{expr} -> {e:?}");
+    }
+    // Mauvais nombre d'arguments : la signature est dans la correction.
+    for (expr, sig) in [
+        ("upper()", "upper(text)"),
+        ("trim(c.code, 'x')", "trim(text)"),
+        ("lpad(c.code, 2)", "lpad(value, n, 'c')"),
+        ("lpad(c.code)", "lpad(value, n, 'c')"),
+    ] {
+        let e = one_error(&text_view(&format!(
+            "select c.id, {expr} as x from coupons c where c.owner = session.user_id limit 10"
+        )));
+        assert_eq!(
+            (e.code, e.fix.as_str()),
+            ("E0204", format!("write `{sig}`").as_str()),
+            "{expr}"
+        );
+    }
+    // Une fonction inconnue cite les nouvelles.
+    let e = one_error(&text_view(
+        "select c.id, rpad(c.code, 2, '0') as x from coupons c where c.owner = session.user_id limit 10",
+    ));
+    assert!(
+        e.code == "E0204" && e.fix.contains("`upper(text)`, `trim(text)`, `lpad(value, n, 'c')`"),
+        "{e:?}"
+    );
+    // Un texte calculé ne va pas dans une colonne d'un autre type, ni un nul dans une colonne `not null`.
+    let e = one_error(&shop_action(
+        "update coupons set cents = 'x' || :n where id = :coupon_id and owner = session.user_id;",
+    ));
+    assert!(
+        e.code == "E0205" && e.message.contains("expected `int`, found `text`"),
+        "{e:?}"
+    );
+    let e = one_error(&format!(
+        "{SHOP} action a(label text = null) as begin
+           update coupons set code = 'c-' || :label where owner = session.user_id;
+         end; policy a: authenticated;"
+    ));
+    assert!(e.code == "E0205" && e.message.contains("may be null"), "{e:?}");
+    // Les noms des fonctions sont pris : pas de prédicat homonyme.
+    for name in ["upper", "trim", "lpad"] {
+        let got = codes(&format!("predicate {name}(a id) as :a = session.user_id;"), HOME, TOML);
+        assert_eq!(got, ["E0207"], "{name}");
+    }
+}
+
+#[test]
+fn a_text_expression_bounds_an_index_only_when_it_reads_no_column_of_the_table() {
+    // Constante de la requête : elle borne l'index unique, comme un paramètre.
+    let plan = text_plan("select c.id from coupons c where c.code = upper(trim(:code)) limit 1");
+    assert!(
+        plan.contains("IndexOnlyRange coupons using u/coupons/code where code = upper(trim(:code)) (at most one row)")
+            || plan
+                .contains("IndexRange coupons using u/coupons/code where code = upper(trim(:code)) (at most one row)"),
+        "{plan}"
+    );
+    assert!(!plan.contains("Filter"), "{plan}");
+    // Une concaténation et `lpad` aussi ; la conversion d'un calcul garde ses parenthèses.
+    let plan = text_plan(
+        "select c.id from coupons c where c.code = 'c-' || lpad(:n, 4, '0') || '-' || (:n + 1) and c.owner = session.user_id limit 1",
+    );
+    assert!(
+        plan.contains("where code = 'c-' || lpad(:n, 4, '0') || '-' || (:n + 1) (at most one row)"),
+        "{plan}"
+    );
+    // Lit une colonne de la table : filtre après la lecture, jamais une borne.
+    for (cond, filter) in [
+        ("upper(c.code) = :code", "Filter upper(coupons.code) = :code"),
+        (
+            "c.code = c.label || :code",
+            "Filter coupons.code = coupons.label || :code",
+        ),
+        ("trim(c.code) = 'A'", "Filter trim(coupons.code) = 'A'"),
+    ] {
+        let plan = text_plan(&format!(
+            "select c.id from coupons c where c.owner = session.user_id and {cond} limit 10"
+        ));
+        assert!(plan.contains(filter), "{plan}");
+        assert!(plan.contains("where owner = session.user_id\n"), "{plan}");
+        // Seule, elle ne borne rien : parcours complet.
+        assert_eq!(
+            codes(
+                &text_view(&format!("select c.id from coupons c where {cond} limit 10")),
+                HOME,
+                TOML
+            ),
+            ["E0401"],
+            "{cond}"
+        );
+    }
+    // Un texte sans paramètre ni colonne est un littéral : il ne borne pas seul.
+    assert_eq!(
+        codes(
+            &text_view("select c.id from coupons c where c.label = upper('a') || 'b' limit 10"),
+            HOME,
+            TOML
+        ),
+        ["E0401"]
+    );
+}
+
+#[test]
+fn text_in_actions_policies_and_groups() {
+    let res = check(&app(
+        &format!(
+            "{SHOP}
+             action make(code text, cents int) as begin
+               check length(trim(:code)) between 1 and 20 else 'code_length';
+               let id = insert into coupons (owner, code, label, cents, max_uses)
+                        values (session.user_id, upper(trim(:code)), 'Bon ' || (:cents / 100) || ',' || lpad(:cents % 100, 2, '0') || ' €', :cents, 1) returning id;
+               update coupons set label = label || ' (' || state || ')' where id = :id;
+               return upper(trim(:code)) as code, :cents || '' as shown;
+             end;
+             policy make: authenticated;
+             action plain(code text) as begin
+               insert into coupons (owner, code, cents, max_uses) values (session.user_id, :code, 1, 1);
+             end;
+             policy plain: authenticated;
+             predicate mine(code text) as exists (select 1 from coupons x where x.code = upper(trim(:code)) and x.owner = session.user_id);
+             view by_state() as select c.state, c.state || ': ' || count(*) as line from coupons c where c.owner = session.user_id group by c.state order by c.state limit 10;
+             policy by_state: authenticated;
+             view one(code text) returns one as select c.id, upper(c.code) as code from coupons c where c.code = upper(trim(:code));
+             policy one: mine(:code || '');"
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    // Un texte calculé peut dépasser la taille admise : le code `overflow` s'annonce.
+    let codes_of = |n: &str| p.actions[p.action(n).unwrap()].error_codes.clone();
+    assert!(codes_of("make").contains(&"overflow".to_string()));
+    assert!(!codes_of("plain").contains(&"overflow".to_string()));
+    use lingot_check::ir::ColType;
+    assert_eq!(
+        p.actions[p.action("make").unwrap()].returns,
+        [
+            ("code".to_string(), ColType::Text),
+            ("shown".to_string(), ColType::Text)
+        ]
+    );
+    // Le texte de la règle se relit tel qu'il est écrit.
+    assert_eq!(p.views[p.view("one").unwrap()].policy_text, "mine(:code || '')");
+    // Une colonne hors du groupe reste refusée dans une concaténation.
+    let got = codes(
+        &format!(
+            "{SHOP} view g() as select c.state, c.code || 'x' as q from coupons c where c.owner = session.user_id group by c.state limit 10; policy g: authenticated;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert_eq!(got, ["E0214"]);
+    // Un paramètre transformé ne désigne pas la ligne que la règle a contrôlée.
+    let guarded = |cond: &str| {
+        codes(
+            &format!(
+                "{SHOP} action del(code text) as begin delete from coupons where {cond}; end;
+                 policy del: exists (select 1 from coupons x where x.owner = session.user_id and x.code = :code);"
+            ),
+            HOME,
+            TOML,
+        )
+    };
+    assert!(guarded("code = :code").is_empty());
+    assert_eq!(guarded("code = upper(:code)"), ["E0305"]);
+    assert_eq!(guarded("code = trim(:code)"), ["E0305"]);
+    assert_eq!(guarded("code = :code || ''"), ["E0305"]);
+    assert_eq!(guarded("code = lpad(:code, 3, '0')"), ["E0305"]);
+}
+
+#[test]
+fn let_select_reads_one_value() {
+    use lingot_check::ir::{CStmt, ColType};
+    let res = check(&app(
+        &shop_action(
+            "let k = select count(*) from files f where f.coupon_id = :coupon_id;
+             let named = select count(f.name) filter (where f.name <> 'x') from files f where f.coupon_id = :coupon_id;
+             let total = select sum(c.cents) from coupons c where c.owner = session.user_id;
+             let safe = select coalesce(sum(c.cents), 0) from coupons c where c.owner = session.user_id;
+             let last = select max(c.at) from coupons c where c.owner = session.user_id;
+             let price = select c.cents from coupons c where c.id = :coupon_id;
+             let by_code = select c.max_uses - c.uses from coupons c where c.code = upper(trim(:code));
+             let label = select c.label || ' (' || c.state || ')' from coupons c where c.id = :coupon_id;
+             let state = select c.state from files f join coupons c on c.id = f.coupon_id where f.coupon_id = :coupon_id and f.name = :code;
+             check :k < 3 else 'too_many';
+             check :by_code > 0 and :price is not null else 'used_up';
+             insert into files (coupon_id, name) values (:coupon_id, :code || '-' || :k);
+             update coupons set cents = coalesce(:price, 0) * (100 - :n) / 100, uses = :k + :safe where id = :coupon_id and owner = session.user_id;
+             return :k as n, :named as named, :total as total, :safe as safe, :last as last, :price as price, :label as label, :state as state;",
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let a = &p.actions[p.action("a").unwrap()];
+    assert_eq!(a.nlets, 9);
+    let state = ColType::Enum(p.schema.enums.iter().position(|e| e.0 == "state").unwrap() as u16);
+    assert_eq!(
+        a.returns.iter().map(|r| r.1).collect::<Vec<_>>(),
+        [
+            ColType::Int,
+            ColType::Int,
+            ColType::Int,
+            ColType::Int,
+            ColType::Timestamp,
+            ColType::Int,
+            ColType::Text,
+            state
+        ]
+    );
+    assert_eq!(
+        a.stmts.iter().filter(|s| matches!(s, CStmt::LetSelect { .. })).count(),
+        9
+    );
+    // `lingot access` compte les tables lues.
+    let access = lingot_check::report::access(&p);
+    let entry = access.iter().find(|e| e.name == "a").unwrap();
+    assert_eq!(entry.reads, ["coupons", "files"]);
+    assert_eq!(entry.writes, ["coupons", "files"]);
+
+    // Nullabilité : `count` et `coalesce(<agrégat>, <valeur>)` ne sont jamais nuls ; le reste peut l'être.
+    let into_not_null = |read: &str| {
+        codes(
+            &shop_action(&format!(
+                "let v = {read}; update coupons set cents = :v where id = :coupon_id and owner = session.user_id;"
+            )),
+            HOME,
+            TOML,
+        )
+    };
+    assert!(into_not_null("select count(*) from files f where f.coupon_id = :coupon_id").is_empty());
+    assert!(
+        into_not_null("select coalesce(sum(c.cents), 0) from coupons c where c.owner = session.user_id").is_empty()
+    );
+    for read in [
+        "select sum(c.cents) from coupons c where c.owner = session.user_id",
+        "select max(c.cents) from coupons c where c.owner = session.user_id",
+        // Une colonne `not null` lue dans une ligne qui peut manquer.
+        "select c.cents from coupons c where c.id = :coupon_id",
+        "select coalesce(c.cents, 0) from coupons c where c.id = :coupon_id",
+    ] {
+        assert_eq!(into_not_null(read), ["E0205"], "{read}");
+    }
+    // Le type est celui de l'expression.
+    let e = one_error(&shop_action(
+        "let v = select c.code from coupons c where c.id = :coupon_id; check :v > 3 else 'x';",
+    ));
+    assert!(
+        e.code == "E0205" && e.message.contains("cannot compare `text` with `int`"),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn let_select_refuses_lists_scans_and_unnamed_rows() {
+    for (body, code, message, fix) in [
+        // Plusieurs lignes possibles : le `fix` propose l'agrégat ou l'égalité sur `id`.
+        (
+            "let v = select c.cents from coupons c where c.owner = session.user_id;",
+            "E0216",
+            "`let v` may read several rows of `coupons`",
+            "`c.id = <value>`",
+        ),
+        (
+            "let v = select c.cents from coupons c where c.owner = session.user_id;",
+            "E0216",
+            "several rows",
+            "select count(*)",
+        ),
+        // Une contrainte `unique` incomplète ne désigne pas une ligne.
+        (
+            "let v = select f.name from files f where f.coupon_id = :coupon_id;",
+            "E0216",
+            "may read several rows of `files`",
+            "every column of a `unique` constraint",
+        ),
+        // Une table jointe à plusieurs lignes non plus.
+        (
+            "let v = select f.name from coupons c join files f on f.coupon_id = c.id where c.id = :coupon_id;",
+            "E0216",
+            "may read several rows",
+            "joined tables too",
+        ),
+        // Parcours complet : même règle que pour une vue.
+        (
+            "let v = select count(*) from coupons c;",
+            "E0401",
+            "full scan of table `coupons`",
+            "equality",
+        ),
+        (
+            "let v = select count(*) from coupons c where c.cents > :n;",
+            "E0401",
+            "full scan",
+            "inequality",
+        ),
+        (
+            "let v = select c.cents from coupons c where c.state = 'open';",
+            "E0401",
+            "full scan",
+            "equality",
+        ),
+        // Une valeur, sans nom.
+        (
+            "let v = select c.cents, c.uses from coupons c where c.id = :coupon_id;",
+            "E0216",
+            "selects several values",
+            "one `let` per value",
+        ),
+        (
+            "let v = select c.cents as cents from coupons c where c.id = :coupon_id;",
+            "E0216",
+            "names its value with `as`",
+            "without `as`",
+        ),
+        // Ni tri, ni limite, ni groupe.
+        (
+            "let v = select c.cents from coupons c where c.owner = session.user_id order by c.cents limit 1;",
+            "E0216",
+            "cannot use `order by`",
+            "`min(...)` or `max(...)`",
+        ),
+        (
+            "let v = select c.cents from coupons c where c.id = :coupon_id limit 1;",
+            "E0216",
+            "cannot use `limit`",
+            "remove `limit`",
+        ),
+        (
+            "let v = select count(*) from coupons c where c.owner = session.user_id group by c.state;",
+            "E0216",
+            "cannot use `group by`",
+            "remove `group by`",
+        ),
+        // Un agrégat seul, ou sous `coalesce`.
+        (
+            "let v = select count(*) + 1 from coupons c where c.owner = session.user_id;",
+            "E0214",
+            "mixes an aggregate",
+            ":n + 1",
+        ),
+        (
+            "let v = select c.cents + count(*) from coupons c where c.id = :coupon_id;",
+            "E0214",
+            "mixes an aggregate",
+            "aggregate alone",
+        ),
+        // Les sous-requêtes de projection restent celles des vues.
+        (
+            "let v = select (select count(*) from files f where f.coupon_id = c.id) from coupons c where c.id = :coupon_id;",
+            "E0404",
+            "only allowed in the select list of a view",
+            "remove",
+        ),
+        // Ni durée, ni `null` nu.
+        (
+            "let v = select now() - c.at from coupons c where c.id = :coupon_id;",
+            "E0205",
+            "cannot return an `interval`",
+            "extract(epoch from",
+        ),
+        (
+            "let v = select null from coupons c where c.id = :coupon_id;",
+            "E0205",
+            "has no type",
+            "column",
+        ),
+        // Le nom est neuf.
+        (
+            "let n = select count(*) from files f where f.coupon_id = :coupon_id;",
+            "E0207",
+            "`n` is already a parameter or a variable",
+            "another name",
+        ),
+        (
+            "let v = select count(*) from files f where f.coupon_id = :coupon_id; let v = select count(*) from files f where f.coupon_id = :coupon_id;",
+            "E0207",
+            "`v` is already",
+            "another name",
+        ),
+        // Lu avant d'être défini.
+        (
+            "check :v < 3 else 'x'; let v = select count(*) from files f where f.coupon_id = :coupon_id;",
+            "E0203",
+            "unknown parameter `:v`",
+            "declare",
+        ),
+    ] {
+        let e = one_error(&shop_action(body));
+        assert_eq!(e.code, code, "{body} -> {e:?}");
+        assert!(e.message.contains(message), "{body} -> {e:?}");
+        assert!(e.fix.contains(fix), "{body} -> {e:?}");
+    }
+    // Un `let` fautif ne fait pas signaler ses usages une seconde fois.
+    let e = one_error(&shop_action(
+        "let v = select c.cents from coupons c where c.owner = session.user_id; check :v < 3 else 'x';",
+    ));
+    assert_eq!(e.code, "E0216");
+    // Un agrégat dans une condition reste refusé : le `fix` dit de le lire d'abord.
+    for body in [
+        "check count(*) < 3 else 'x';",
+        "check exists (select count(*) from files f where f.coupon_id = :coupon_id) else 'x';",
+    ] {
+        let e = one_error(&shop_action(body));
+        assert!(
+            e.code == "E0214" && e.fix.contains("let n = select count(*)"),
+            "{body} -> {e:?}"
+        );
+    }
+}
+
+/// Les règles d'accès des écritures ne s'affaiblissent pas : une valeur lue
+/// par `let ... = select` ne désigne jamais la ligne d'un `update` ou d'un
+/// `delete`, alors qu'une ligne créée par `let ... = insert ... returning` le
+/// fait, comme avant.
+#[test]
+fn a_value_read_by_let_select_does_not_designate_a_row() {
+    let action = |body: &str| codes(&shop_action(body), HOME, TOML);
+    // Lue, même dans une ligne de l'utilisateur : refusé.
+    for body in [
+        "let v = select c.id from coupons c where c.code = :code; delete from coupons where id = :v;",
+        "let v = select c.id from coupons c where c.id = :coupon_id and c.owner = session.user_id; update coupons set uses = 1 where id = :v;",
+        "let v = select max(f.coupon_id) from files f where f.coupon_id = :coupon_id; delete from files where coupon_id = :v;",
+        "let v = select count(*) from files f where f.coupon_id = :coupon_id; update coupons set uses = :v where id = :coupon_id;",
+    ] {
+        assert_eq!(action(body), ["E0305"], "{body}");
+    }
+    // Avec la session dans le `where`, la valeur lue sert librement.
+    assert!(
+        action(
+            "let v = select c.id from coupons c where c.code = :code;
+             let k = select count(*) from files f where f.coupon_id = :coupon_id;
+             update coupons set uses = :k where id = :v and owner = session.user_id;"
+        )
+        .is_empty()
+    );
+    // Une ligne créée par l'action reste désignée par son `let`.
+    assert!(
+        action(
+            "let id = insert into coupons (owner, code, cents, max_uses) values (session.user_id, :code, 1, 1) returning id;
+             let k = select count(*) from files f where f.coupon_id = :coupon_id;
+             update coupons set uses = :k where id = :id;"
+        )
+        .is_empty()
+    );
+    // Une action publique n'a pas de règle à contourner : inchangé.
+    let got = codes(
+        &format!(
+            "{SHOP} action a(code text) as begin
+               let v = select c.id from coupons c where c.code = :code;
+               update coupons set uses = uses + 1 where id = :v;
+             end; policy a: public;"
+        ),
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
+}

@@ -44,7 +44,7 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0110 Construction SQL hors du sous-ensemble
-`distinct`, `union`, `with`, `having`, `like` et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Durée : `:n * interval '1 minute'` (ou `second`, `hour`, `day`), rien d'autre. Compter dans une condition (`count(*) < 5`) n'existe pas : une limite s'exprime par une contrainte `unique`, une présence par `exists (select 1 ...)`.
+`distinct`, `union`, `with`, `having`, `like` et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Durée : `:n * interval '1 minute'` (ou `second`, `hour`, `day`), rien d'autre. Comparer un compte : dans une action, `let n = select count(*) from t x where ...;` puis `check :n < 5 else 'code';`. Une présence : `exists (select 1 ...)`.
 --- bad lingot
 view v(q text) as select n.id from notes n where n.owner = session.user_id and n.title like :q limit 10;
 policy v: authenticated;
@@ -96,15 +96,15 @@ policy v: authenticated;
 view v(note_id id) as select n.id from notes n where n.id = :note_id and n.owner = session.user_id limit 1;
 policy v: authenticated;
 # E0204 Fonction ou prédicat inconnu, ou mauvais nombre d'arguments
-Fonctions : `now()`, `today()`, `lower(t)`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés.
+Fonctions : `now()`, `today()`, `date(ts)`, `extract(champ from x)`, `lower(t)`, `upper(t)`, `trim(t)`, `lpad(x, n, 'c')`, `length(t)`, `coalesce(a, b)`, les agrégats, et les prédicats déclarés. Pas de `substr`, `replace`, `concat` : un texte se compose par `||`.
 --- bad lingot
-view v() as select n.id from notes n where n.owner = session.user_id and trim(n.title) = 'x' limit 10;
+view v() as select n.id from notes n where n.owner = session.user_id and substr(n.title, 1, 1) = 'x' limit 10;
 policy v: authenticated;
 --- good lingot
 view v() as select n.id from notes n where n.owner = session.user_id and lower(n.title) = 'x' limit 10;
 policy v: authenticated;
 # E0205 Types incompatibles
-Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` se teste par `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Un paramètre de page optionnel (`= null`) ne se passe pas à un paramètre de vue obligatoire : rends celui de la vue optionnel aussi. Un `interval` se lit par `extract(epoch from ...)`, jamais tel quel.
+Les deux côtés d'une comparaison, une valeur insérée et sa colonne, un argument et son paramètre ont le même type. Une énumération se compare à l'une de ses valeurs ; `null` se teste par `is null` ; un paramètre à défaut `null` ne va pas dans une colonne `not null`. Un paramètre de page optionnel (`= null`) ne va pas à un paramètre de vue obligatoire : rends-le optionnel. Un `interval` se lit par `extract(epoch from x)`. `||` : un côté `text`, pas de `bool` ni `id`.
 --- bad lingot
 view v() as select n.id from notes n where n.owner = session.user_id and n.color = 'green' limit 10;
 policy v: authenticated;
@@ -166,7 +166,7 @@ predicate mine(note_id id) as mine(:note_id);
 --- good lingot
 predicate mine(note_id id) as exists (select 1 from notes n where n.id = :note_id and n.owner = session.user_id);
 # E0214 Agrégat ou groupement invalide
-Une colonne projetée à côté d'un agrégat figure dans `group by`. Un agrégat ne s'écrit pas dans un `where`, ni dans un `exists (...)` où il serait sans effet.
+Une colonne projetée à côté d'un agrégat figure dans `group by`. Un agrégat ne s'écrit pas dans un `where`, ni dans un `check`, ni dans un `exists (...)` où il serait sans effet : dans une action, lis-le seul par `let n = select count(*) from t x where ...;` puis calcule ou compare avec `:n`.
 --- bad lingot
 view v() as select n.color, count(*) as total from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
@@ -180,7 +180,7 @@ table drafts (id id primary key, day date default now());
 --- good lingot
 table drafts (id id primary key, day date default today());
 # E0216 Instruction d'écriture invalide
-`insert` ne fixe pas `id`, donne une valeur à chaque colonne `not null` sans défaut ; `return` est la dernière instruction ; `auth_user` ne s'écrit pas.
+`insert` ne fixe pas `id`, donne une valeur à chaque colonne `not null` sans défaut ; `return` est la dernière instruction ; `auth_user` ne s'écrit pas. `let n = select ...` lit une seule valeur sans `as`, sans `group by`, `order by` ni `limit` : un agrégat, ou une ligne désignée par `x.id = ...` ou par une contrainte `unique` complète.
 --- bad lingot
 action a() as begin insert into notes (owner) values (session.user_id); end;
 policy a: authenticated;
@@ -213,7 +213,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Dans une action, chaque `update` et `delete` vise une ligne désignée par `session.user_id`, par un paramètre que la règle lit, ou par un `let`. Sinon un utilisateur écrirait la ligne d'un autre.
+Dans une action, chaque `update` et `delete` vise une ligne désignée par `session.user_id`, par un paramètre que la règle lit, ou par un `let ... = insert ... returning`. Une valeur lue par `let ... = select` ou transformée (`upper(:code)`) ne désigne rien. Sinon un utilisateur écrirait la ligne d'un autre.
 --- bad lingot
 action a(note_id id) as begin delete from notes where id = :note_id; end;
 policy a: authenticated;

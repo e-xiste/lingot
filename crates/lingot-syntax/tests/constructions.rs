@@ -307,7 +307,7 @@ fn e0110_out_of_subset() {
             "action a() as begin insert into t (a) values (1) on conflict do update set a = 2; end;",
             "do nothing",
         ),
-        ("action a() as begin let x = select 1; end;", "returning"),
+        ("action a() as begin let x = 1; end;", "returning"),
         (
             "view v() as select count(distinct t.id) as n from t t limit 1;",
             "group by",
@@ -724,4 +724,126 @@ fn e0503_e0507_forms() {
     assert_eq!(terr("<form lingot-action=\"a\" method=\"get\"></form>").code, "E0507");
     assert_eq!(terr("<div lingot-action=\"a\"></div>").code, "E0507");
     assert_eq!(terr("<form lingot-then=\"/x\"></form>").code, "E0507");
+}
+
+// ---- Troisième tranche : texte, lecture d'une valeur dans une action ----
+
+/// Comme `shape`, avec `||`, les littéraux de texte et les arguments d'appel.
+fn text_shape(e: &Expr) -> String {
+    match &e.kind {
+        ExprKind::Str(s) => format!("'{s}'"),
+        ExprKind::Concat(a, b) => format!("[{} || {}]", text_shape(a), text_shape(b)),
+        ExprKind::Arith(op, a, b) => format!("({} {} {})", text_shape(a), op.symbol(), text_shape(b)),
+        ExprKind::Cmp(op, a, b) => format!("{} {} {}", text_shape(a), op.symbol(), text_shape(b)),
+        ExprKind::Between(x, lo, hi) => {
+            format!("{} between {} and {}", text_shape(x), text_shape(lo), text_shape(hi))
+        }
+        ExprKind::And(a, b) => format!("{} and {}", text_shape(a), text_shape(b)),
+        ExprKind::Call { name, args, .. } => {
+            format!("{name}({})", args.iter().map(text_shape).collect::<Vec<_>>().join(", "))
+        }
+        _ => shape(e),
+    }
+}
+
+#[test]
+fn concatenation_binds_below_addition_and_above_comparisons() {
+    for (src, want) in [
+        ("t.a || t.b", "[a || b]"),
+        // Associatif à gauche.
+        ("t.a || t.b || t.c", "[[a || b] || c]"),
+        ("t.a || (t.b || t.c)", "[a || [b || c]]"),
+        // `+ - * / %` lient plus fort.
+        ("t.a + 1 || t.b", "[(a + 1) || b]"),
+        ("t.a || t.b + 1", "[a || (b + 1)]"),
+        ("t.a || t.b * 2 - 1 || t.c", "[[a || ((b * 2) - 1)] || c]"),
+        ("t.a / 100 || ',' || t.a % 100", "[[(a / 100) || ','] || (a % 100)]"),
+        ("-t.a || 'x'", "[neg(a) || 'x']"),
+        // Les comparaisons lient moins fort, des deux côtés.
+        ("t.a || 'x' = t.b || 'y'", "[a || 'x'] = [b || 'y']"),
+        ("t.a < 'x' || t.b", "a < ['x' || b]"),
+        (
+            "t.a between 'a' || t.b and 'z' || t.b",
+            "a between ['a' || b] and ['z' || b]",
+        ),
+        ("t.a = 'x' || t.b and t.c = 'y'", "a = ['x' || b] and c = 'y'"),
+        // Les fonctions de texte sont des appels ordinaires.
+        (
+            "upper(trim(:n)) || lpad(t.a, 2, '0')",
+            "[upper(trim(:n)) || lpad(a, 2, '0')]",
+        ),
+    ] {
+        let e = selected_expr(src);
+        assert_eq!(text_shape(&e), want, "{src}");
+    }
+    // Partout où une expression est admise.
+    ok("action a(code text, n int) as begin
+          check length(trim(:code)) > 0 and upper(:code) <> 'X' || 'Y' else 'code';
+          insert into t (a, b) values (upper(trim(:code)), 'n° ' || :n);
+          update t set a = a || '-' || lpad(:n, 3, '0') where code = upper(trim(:code));
+          return (:n / 100) || ',' || lpad(:n % 100, 2, '0') || ' €' as amount;
+        end;");
+    ok("predicate known(code text) as exists (select 1 from t x where x.code = upper(trim(:code)));");
+    // Comptée dans le plafond d'opérateurs, comme `+`.
+    let e = err(&format!(
+        "view v() as select t.a{} as x from t t limit 1;",
+        " || 'x'".repeat(1200)
+    ));
+    assert_eq!(e.code, "E0106", "{e:?}");
+    // Un seul `|` n'est pas un opérateur.
+    let e = err("view v() as select t.a | t.b as x from t t limit 1;");
+    assert!(e.code == "E0110" && e.fix.contains("`||`"), "{e:?}");
+}
+
+#[test]
+fn let_reads_a_value_with_a_select() {
+    let d = ok("action a(id id) as begin
+          let n = select count(*) filter (where x.done = true) from t x join u y on y.id = x.u where x.parent = :id;
+          let price = select x.price * 2 from t x where x.id = :id;
+          check :n < 3 else 'too_many';
+          insert into t (parent, price) values (:id, :price);
+        end;");
+    let Decl::Action(a) = &d[0] else { panic!() };
+    let Stmt::Let { name, select, .. } = &a.body[0] else {
+        panic!("{:?}", a.body[0])
+    };
+    assert_eq!(name.name, "n");
+    assert!(select.items.len() == 1 && select.items[0].alias.is_none());
+    assert!(select.joins.len() == 1 && select.where_.is_some());
+    assert!(
+        matches!(&select.items[0].expr.kind, ExprKind::Call { name, star: true, filter: Some(_), .. } if name == "count")
+    );
+    let Stmt::Let { name, select, .. } = &a.body[1] else {
+        panic!("{:?}", a.body[1])
+    };
+    assert_eq!(name.name, "price");
+    assert!(matches!(select.items[0].expr.kind, ExprKind::Arith(ArithOp::Mul, ..)));
+    assert!(matches!(&a.body[2], Stmt::Check { .. }));
+    // `let ... = insert ... returning` reste ce qu'il était.
+    let d = ok("action a() as begin let id = insert into t (a) values (1) returning id; end;");
+    let Decl::Action(a) = &d[0] else { panic!() };
+    assert!(matches!(&a.body[0], Stmt::Insert(i) if i.let_name.is_some()));
+    // Formes fautives : la correction montre les deux formes de `let`.
+    for src in [
+        "action a() as begin let x = 1; end;",
+        "action a() as begin let x = :y + 1; end;",
+        "action a() as begin let x = update t set a = 1 where id = 1; end;",
+        "action a() as begin let x = (select count(*) from t x where x.id = 1); end;",
+    ] {
+        let e = err(src);
+        assert_eq!(e.code, "E0110", "{src} -> {e:?}");
+        assert!(
+            e.fix.contains("returning id") && e.fix.contains("select <expr> from"),
+            "{e:?}"
+        );
+    }
+    // `page` n'a pas de sens pour une valeur.
+    let e = err("action a() as begin let x = select t.id from t t where t.a = 1 page 10; end;");
+    assert!(e.code == "E0110" && e.fix.contains("count(*)"), "{e:?}");
+    // Un `select` nu dit comment nommer ce qu'il lit.
+    let e = err("action a() as begin select count(*) from t x where x.a = 1; end;");
+    assert!(e.code == "E0110" && e.fix.contains("let n = select"), "{e:?}");
+    // Le point-virgule reste obligatoire.
+    let e = err("action a() as begin let x = select t.a from t t where t.id = 1 end;");
+    assert_eq!(e.code, "E0101", "{e:?}");
 }

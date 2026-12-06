@@ -45,9 +45,18 @@ pub fn fmt_expr(e: &Expr) -> String {
                     format!("({})", fmt_expr(x))
                 }
                 ExprKind::Neg(_) if right => format!("({})", fmt_expr(x)),
+                ExprKind::Concat(..) => format!("({})", fmt_expr(x)),
                 _ => fmt_expr(x),
             };
             format!("{} {} {}", side(a, false), op.symbol(), side(b, true))
+        }
+        ExprKind::Concat(a, b) => {
+            // Associatif à gauche : seul l'opérande droit se parenthèse.
+            let right = match &b.kind {
+                ExprKind::Concat(..) => format!("({})", fmt_expr(b)),
+                _ => fmt_expr(b),
+            };
+            format!("{} || {right}", fmt_expr(a))
         }
         ExprKind::Interval { text, .. } => format!("interval '{text}'"),
         ExprKind::Extract { field, expr } => format!("extract({} from {})", field.name, fmt_expr(expr)),
@@ -167,6 +176,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                     writes.insert(*table);
                     query_tables(query, &mut reads);
                 }
+                CStmt::LetSelect { query, .. } => query_tables(query, &mut reads),
                 CStmt::Update { table, query, sets } => {
                     writes.insert(*table);
                     let mut r = BTreeSet::new();
@@ -290,7 +300,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
         }
-        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| collect_expr_slots(x, slots)),
         _ => {}
     }
 }
@@ -326,6 +336,16 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::DayStart, a) => self.expr(a, params),
             CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),
             CExpr::Unary(UnOp::Extract(part), a) => format!("extract({} from {})", part.name(), self.expr(a, params)),
+            CExpr::Unary(UnOp::Upper, a) => format!("upper({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::Trim, a) => format!("trim({})", self.expr(a, params)),
+            // La conversion en texte ne s'écrit pas dans la source ; un calcul
+            // converti garde ses parenthèses.
+            CExpr::Unary(UnOp::ToText(_), a) => match **a {
+                CExpr::Arith(..) => format!("({})", self.expr(a, params)),
+                _ => self.expr(a, params),
+            },
+            CExpr::Unary(UnOp::Lpad(n, c), a) => format!("lpad({}, {n}, '{c}')", self.expr(a, params)),
+            CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {
                     CExpr::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
@@ -381,7 +401,7 @@ impl Ex<'_> {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
-            CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
+            CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| self.sub(x, params, depth)),
             _ => {}
         }
     }

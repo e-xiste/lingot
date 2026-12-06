@@ -584,11 +584,25 @@ impl<'a> Parser<'a> {
             "let" => {
                 self.bump();
                 let name = self.ident("a variable name")?;
-                self.expect(Tok::Eq, "write `let name = insert into ... returning col;`")?;
+                self.expect(
+                    Tok::Eq,
+                    "write `let name = insert into ... returning col;` or `let name = select <expr> from ... where ...;`",
+                )?;
+                if self.is_kw("select") {
+                    let select = Box::new(self.select()?);
+                    if self.is_kw("page") {
+                        return self.unsupported(
+                            "`page` in a `let`",
+                            "a `let` reads one value: select one aggregate (`select count(*) from t x where ...`), or one row by `x.id = <value>`",
+                        );
+                    }
+                    self.expect(Tok::Semi, "end each statement with `;`")?;
+                    return Ok(Stmt::Let { name, select, span });
+                }
                 if !self.is_kw("insert") {
                     return self.unsupported(
-                        "`let` with anything but an insert",
-                        "`let` only captures a generated value: `let name = insert into t (...) values (...) returning id;`",
+                        "`let` with anything but an insert or a select",
+                        "`let` captures a generated value, `let name = insert into t (...) values (...) returning id;`, or reads one, `let name = select <expr> from t x where x.id = <value>;`",
                     );
                 }
                 let mut ins = self.insert()?;
@@ -672,7 +686,7 @@ impl<'a> Parser<'a> {
             "select" => {
                 return self.unsupported(
                     "a bare `select` statement in an action",
-                    "use `check exists (select ...) else 'code';` to validate, or `insert into t (...) select ...;` to copy rows",
+                    "name the value it reads: `let n = select count(*) from t x where ...;` then `:n`; or use `check exists (select ...) else 'code';` to validate, `insert into t (...) select ...;` to copy rows",
                 );
             }
             "if" | "case" | "while" | "for" => {
@@ -1232,8 +1246,24 @@ impl<'a> Parser<'a> {
         self.primary()
     }
 
+    /// `a || b` : concaténation. Lie moins fort que `+` et `-`, plus fort que
+    /// les comparaisons ; associatif à gauche (comme PostgreSQL).
+    fn concat(&mut self) -> PResult<Expr> {
+        let mut left = self.arith()?;
+        while matches!(self.peek(), Tok::Other(o) if o == "||") {
+            self.arith_term()?;
+            let span = self.bump().span;
+            let right = self.arith()?;
+            left = Expr {
+                kind: ExprKind::Concat(Box::new(left), Box::new(right)),
+                span,
+            };
+        }
+        Ok(left)
+    }
+
     fn cmp_expr(&mut self) -> PResult<Expr> {
-        let left = self.arith()?;
+        let left = self.concat()?;
         let span = self.span();
         let op = match self.peek().clone() {
             Tok::Eq => Some(CmpOp::Eq),
@@ -1246,14 +1276,13 @@ impl<'a> Parser<'a> {
                 return match o.as_str() {
                     "!=" => self.unexpected("an operator", "write `<>` for « not equal »"),
                     "==" => self.unexpected("an operator", "write `=` for « equal »"),
-                    "||" => self.unsupported("string concatenation", "build the text in the template instead"),
                     "::" => self.unsupported(
                         "a type cast",
                         "types are checked at compile time; declare the parameter or column with the right type",
                     ),
                     _ => self.unsupported(
                         &format!("the operator `{o}`"),
-                        "the operators are `+`, `-`, `*`, `/`, `%` and the comparisons `=`, `<>`, `<`, `<=`, `>`, `>=`; compute anything else in the caller or store it",
+                        "the operators are `+`, `-`, `*`, `/`, `%`, `||` and the comparisons `=`, `<>`, `<`, `<=`, `>`, `>=`; compute anything else in the caller or store it",
                     ),
                 };
             }
@@ -1261,7 +1290,7 @@ impl<'a> Parser<'a> {
         };
         if let Some(op) = op {
             self.bump();
-            let right = self.arith()?;
+            let right = self.concat()?;
             return Ok(Expr {
                 kind: ExprKind::Cmp(op, Box::new(left), Box::new(right)),
                 span,
@@ -1312,9 +1341,9 @@ impl<'a> Parser<'a> {
         }
         if self.is_kw("between") {
             self.bump();
-            let lo = self.arith()?;
+            let lo = self.concat()?;
             self.expect_kw("and", "write `between <low> and <high>`")?;
-            let hi = self.arith()?;
+            let hi = self.concat()?;
             return Ok(Expr {
                 kind: ExprKind::Between(Box::new(left), Box::new(lo), Box::new(hi)),
                 span,

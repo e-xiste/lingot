@@ -43,7 +43,8 @@ pub struct Unit {
     /// Variables `let` dont l'instruction est en erreur : leurs usages ne
     /// sont pas signalés une seconde fois.
     pub failed_lets: Vec<String>,
-    /// L'unité calcule : elle peut échouer avec le code `overflow`.
+    /// L'unité calcule (nombres, dates ou texte) : elle peut échouer avec le
+    /// code `overflow`.
     pub arith: bool,
     /// L'unité divise : elle peut échouer avec le code `division_by_zero`.
     pub div: bool,
@@ -140,9 +141,10 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
 /// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
-/// Les opérandes d'une arithmétique, de `extract` et de `date(...)` ne comptent
-/// pas : `:id + 1` ne désigne pas la ligne que la règle a contrôlée (E0305),
-/// et `session.user_id`, de type `id`, n'y figure jamais (E0304).
+/// Les opérandes d'une arithmétique, de `extract`, de `date(...)`, de `||`, de
+/// `upper`, de `trim` et de `lpad` ne comptent pas : ni `:id + 1` ni
+/// `upper(:code)` ne désignent la ligne que la règle a contrôlée (E0305), et
+/// `session.user_id`, de type `id`, n'y figure jamais (E0304).
 pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     if pred(e) {
         return true;
@@ -189,7 +191,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
             slots_of(a, out);
             slots_of(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| slots_of(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| slots_of(x, out)),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_slots(query, out),
         CExpr::Const(_)
         | CExpr::Interval(_)
@@ -236,7 +238,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
             expr_tables(a, out);
             expr_tables(b, out);
         }
-        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| expr_tables(x, out)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| expr_tables(x, out)),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_tables(query, out),
         _ => {}
     }
@@ -537,6 +539,36 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::Arith(op, l, r) => self.arith(unit, scopes, penv, e.span, *op, l, r, aggs),
+            ExprKind::Concat(l, r) => {
+                let a = self.expr(unit, scopes, penv, l, None, aggs);
+                let b = self.expr(unit, scopes, penv, r, None, aggs);
+                let (a, b) = (a?, b?);
+                if a.ty != Some(ColType::Text) && b.ty != Some(ColType::Text) && a.ty.is_some() && b.ty.is_some() {
+                    let (na, nb) = (self.tname(a.ty?), self.tname(b.ty?));
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("cannot apply `||` to `{na}` and `{nb}`: one side must be a `text`"),
+                        "`||` joins texts; start from a text, for example `'' || a || b`: an `int`, a `date`, a `timestamp` or an enum next to a text is converted",
+                    );
+                    return None;
+                }
+                let (a, b) = (self.concat_part(a, l), self.concat_part(b, r));
+                let (a, b) = (a?, b?);
+                let mut parts = Vec::new();
+                for x in [a.e, b.e] {
+                    match x {
+                        CExpr::Concat(v) => parts.extend(v),
+                        x => parts.push(x),
+                    }
+                }
+                unit.arith = true;
+                Some(Typed {
+                    e: CExpr::Concat(parts),
+                    ty: Some(ColType::Text),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
             ExprKind::Interval { micros, .. } => Some(Typed {
                 e: CExpr::Interval(*micros),
                 ty: Some(ColType::Interval),
@@ -674,7 +706,7 @@ impl<'a> Compiler<'a> {
                     "E0404",
                     e.span,
                     "`(select ...)` is only allowed as a selected column of a view",
-                    "move it to the select list: `select t.id, (select count(*) from ...) as n from ...`; for a test use `exists (select 1 ...)`",
+                    "move it to the select list: `select t.id, (select count(*) from ...) as n from ...`; for a test use `exists (select 1 ...)`; in an action read it first: `let n = select count(*) from t x where ...;`",
                 );
                 None
             }
@@ -688,6 +720,52 @@ impl<'a> Compiler<'a> {
                 None
             }
         }
+    }
+
+    /// Opérande de `||` : un texte tel quel ; un `int`, une `date`, un
+    /// `timestamp` ou une énumération par sa forme texte. Le reste est refusé.
+    fn concat_part(&mut self, t: Typed, x: &Expr) -> Option<Typed> {
+        if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
+            self.err(
+                "E0205",
+                x.span,
+                "`||` with a literal `null` is always null",
+                "remove the operand, or use `coalesce(value, '')` when a value may be null",
+            );
+            return None;
+        }
+        self.as_text(t, x.span, "operand of `||`")
+    }
+
+    /// Convertit une valeur en texte là où le langage le fait : `||` et le
+    /// premier argument de `lpad`.
+    fn as_text(&mut self, t: Typed, span: Span, what: &str) -> Option<Typed> {
+        let ty = t.ty?;
+        let fix = match ty {
+            ColType::Text => return Some(t),
+            ColType::Int | ColType::Date | ColType::Timestamp | ColType::Enum(_) => {
+                return Some(Typed {
+                    e: CExpr::Unary(UnOp::ToText(ty), Box::new(t.e)),
+                    ty: Some(ColType::Text),
+                    nullable: t.nullable,
+                });
+            }
+            ColType::Bool => {
+                "a `bool` has no text form: choose the words in the template with `{{#if}}`, or keep them in an enum or a `text` column".to_string()
+            }
+            ColType::Id => {
+                "an `id` names a row and is not shown as text here: build links in the template (`href=\"/items/{{x.id}}\"`), or put a `text` or `int` reference in a column".to_string()
+            }
+            ColType::Interval => format!("write whole seconds instead: `extract(epoch from <interval>)`; {INTERVAL_FIX}"),
+        };
+        let g = self.tname(ty);
+        self.err(
+            "E0205",
+            span,
+            format!("{what}: `{g}` does not convert to `text`"),
+            format!("{fix}; only `text`, `int`, `date`, `timestamp` and enum values are joined"),
+        );
+        None
     }
 
     /// Compile une opération arithmétique. Types admis :
@@ -995,7 +1073,63 @@ impl<'a> Compiler<'a> {
                     nullable: t.nullable,
                 })
             }
-            "lower" | "length" => {
+            "lpad" => {
+                let sig = "lpad(value, n, 'c')";
+                if !arity(self, 3, sig) {
+                    return None;
+                }
+                let t = self.expr(unit, scopes, penv, &args[0], None, aggs)?;
+                if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
+                    self.mismatch(args[0].span, "first argument of `lpad`", ColType::Text, None);
+                    return None;
+                }
+                if !matches!(t.ty, Some(ColType::Text | ColType::Int)) {
+                    let g = t.ty.map(|x| self.tname(x)).unwrap_or_default();
+                    self.err(
+                        "E0205",
+                        args[0].span,
+                        format!("first argument of `lpad`: expected `text` or `int`, found `{g}`"),
+                        format!(
+                            "write `{sig}` with a `text` or an `int` to pad, for example `lpad(t.cents % 100, 2, '0')`"
+                        ),
+                    );
+                    return None;
+                }
+                let width = match args[1].kind {
+                    ExprKind::Int(n) if (1..=100).contains(&n) => n as u8,
+                    _ => {
+                        self.err(
+                            "E0205",
+                            args[1].span,
+                            "second argument of `lpad` must be a literal whole number between 1 and 100",
+                            format!("write `{sig}` with the width as a number, for example `lpad(t.cents % 100, 2, '0')`; a parameter or a computed width is not accepted"),
+                        );
+                        return None;
+                    }
+                };
+                let pad = match &args[2].kind {
+                    ExprKind::Str(s) if s.chars().count() == 1 => s.chars().next()?,
+                    _ => {
+                        self.err(
+                            "E0205",
+                            args[2].span,
+                            "third argument of `lpad` must be a literal of exactly one character",
+                            format!(
+                                "write `{sig}` with one character in quotes, for example `lpad(t.cents % 100, 2, '0')`"
+                            ),
+                        );
+                        return None;
+                    }
+                };
+                let t = self.as_text(t, args[0].span, "first argument of `lpad`")?;
+                unit.arith = true;
+                Some(Typed {
+                    e: CExpr::Unary(UnOp::Lpad(width, pad), Box::new(t.e)),
+                    ty: Some(ColType::Text),
+                    nullable: t.nullable,
+                })
+            }
+            "lower" | "length" | "upper" | "trim" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
                 }
@@ -1004,7 +1138,14 @@ impl<'a> Compiler<'a> {
                     self.mismatch(args[0].span, &format!("argument of `{name}`"), ColType::Text, t.ty);
                     return None;
                 }
-                Some(if name == "lower" {
+                Some(if name == "upper" || name == "trim" {
+                    unit.arith = true;
+                    Typed {
+                        e: CExpr::Unary(if name == "upper" { UnOp::Upper } else { UnOp::Trim }, Box::new(t.e)),
+                        ty: Some(ColType::Text),
+                        nullable: t.nullable,
+                    }
+                } else if name == "lower" {
                     Typed {
                         e: CExpr::Lower(Box::new(t.e)),
                         ty: Some(ColType::Text),
@@ -1049,7 +1190,7 @@ impl<'a> Compiler<'a> {
                         "E0214",
                         e.span,
                         format!("aggregate `{name}` is not allowed here"),
-                        "aggregates belong in the select list of a view; to test for rows use `exists (...)`",
+                        "aggregates belong in the select list of a view; to test for rows use `exists (...)`; in an action read the value first: `let n = select count(*) from t x where ...;` then `check :n < 5 else 'code';`",
                     );
                     return None;
                 }
@@ -1106,7 +1247,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -1610,7 +1751,7 @@ impl<'a> Compiler<'a> {
                         "E0214",
                         item.expr.span,
                         format!("`{name}` has no effect inside `exists (...)`: `exists` only tests whether a row matches"),
-                        "write `exists (select 1 from ... where ...)`; Lingot v0 cannot compare a count inside a condition",
+                        "write `exists (select 1 from ... where ...)`; to compare a count in an action read it first: `let n = select count(*) from t x where ...;` then `check :n < 5 else 'code';`",
                     );
                     ok = false;
                 }
@@ -2100,6 +2241,103 @@ impl<'a> Compiler<'a> {
         true
     }
 
+    /// `let nom = select <expr> from ... where ...` : une valeur lue dans la
+    /// transaction. Soit un agrégat seul (toujours une ligne), soit une
+    /// expression d'une ligne désignée par `id` ou par une contrainte `unique`
+    /// complète (`null` sans ligne). Bornée comme une vue.
+    fn let_select(&mut self, unit: &mut Unit, name: &Ident, sel: &Select) -> Option<CStmt> {
+        let form = "write `let n = select count(*) from t x where x.parent_id = :id;` (one aggregate) or `let v = select x.col from t x where x.id = :id;` (one row), then read `:n`";
+        if sel.items.len() != 1 || sel.items[0].alias.is_some() {
+            let (span, what) = match sel.items.get(1) {
+                Some(second) => (second.expr.span, "selects several values"),
+                None => (
+                    sel.items[0].alias.as_ref().map_or(sel.span, |a| a.span),
+                    "names its value with `as`",
+                ),
+            };
+            self.err(
+                "E0216",
+                span,
+                format!("`let {}` {what}: it reads exactly one unnamed value", name.name),
+                format!("use one `let` per value, without `as`; {form}"),
+            );
+            return None;
+        }
+        if !sel.group_by.is_empty() || !sel.order_by.is_empty() || sel.limit.is_some() {
+            let (span, clause) = if let Some(g) = sel.group_by.first() {
+                (g.span, "group by")
+            } else if let Some(o) = sel.order_by.first() {
+                (o.expr.span, "order by")
+            } else {
+                (sel.limit.map_or(sel.span, |l| l.1), "limit")
+            };
+            self.err(
+                "E0216",
+                span,
+                format!(
+                    "`let {}` cannot use `{clause}`: it reads one value, not a list",
+                    name.name
+                ),
+                format!("remove `{clause}`; for the first or the largest value use `min(...)` or `max(...)`; {form}"),
+            );
+            return None;
+        }
+        let is_agg = |e: &Expr| matches!(&e.kind, ExprKind::Call { name, .. } if matches!(name.as_str(), "count" | "sum" | "min" | "max"));
+        let item = &sel.items[0].expr;
+        let aggregate = is_agg(item)
+            || matches!(&item.kind, ExprKind::Call { name, args, .. } if name == "coalesce" && args.first().is_some_and(is_agg));
+        if !aggregate && has_aggregate(item) {
+            self.err(
+                "E0214",
+                item.span,
+                format!("`let {}` mixes an aggregate with other operations", name.name),
+                "select the aggregate alone, `count(...)`, `sum(...)`, `min(...)`, `max(...)` or `coalesce(<aggregate>, <fallback>)`, then compute with the variable: `let n = select count(*) from t x where ...;` and `:n + 1`",
+            );
+            return None;
+        }
+        // La projection d'une requête porte un nom ; celui-ci ne se voit pas.
+        let mut named = sel.clone();
+        named.items[0].alias = Some(Ident {
+            name: "value".into(),
+            span: sel.span,
+        });
+        let mut scopes = Vec::new();
+        let p = self.select(unit, &mut scopes, &PEnv::Unit, &named, SelMode::Array, &[])?;
+        if !aggregate && !p.single_row {
+            let lead = &sel.from.alias.name;
+            self.err(
+                "E0216",
+                sel.from.table.span,
+                format!("`let {}` may read several rows of `{}`", name.name, sel.from.table.name),
+                format!("name one row with an equality on its primary key, `{lead}.id = <value>`, or on every column of a `unique` constraint (joined tables too); or read an aggregate: `select count(*) ...`, `select max({lead}.col) ...`"),
+            );
+            return None;
+        }
+        let (ty, nullable) = p.cols.first().copied()?;
+        if unit.params.iter().any(|x| x.name == name.name) {
+            self.err(
+                "E0207",
+                name.span,
+                format!("`{}` is already a parameter or a variable", name.name),
+                "choose another name",
+            );
+            return None;
+        }
+        unit.params.push(ParamDef {
+            name: name.name.clone(),
+            ty: ty?,
+            required: true,
+            // Sans ligne, une valeur lue est nulle ; un agrégat a toujours sa
+            // ligne, et sa nullabilité est celle de l'expression.
+            nullable: nullable || !aggregate,
+            default: Value::Null,
+        });
+        Some(CStmt::LetSelect {
+            param: unit.params.len() - 1,
+            query: p.query,
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -2115,13 +2353,20 @@ impl<'a> Compiler<'a> {
         let mut none: Option<&mut Vec<AggSpec>> = None;
         for (si, stmt) in body.iter().enumerate() {
             if si > 0
-                && let Stmt::Insert(prev) = &body[si - 1]
-                && let Some(name) = &prev.let_name
+                && let Some(name) = match &body[si - 1] {
+                    Stmt::Insert(prev) => prev.let_name.as_ref(),
+                    Stmt::Let { name, .. } => Some(name),
+                    _ => None,
+                }
                 && !unit.params.iter().any(|p| p.name == name.name)
             {
                 unit.failed_lets.push(name.name.clone());
             }
             match stmt {
+                Stmt::Let { name, select, .. } => match self.let_select(unit, name, select) {
+                    Some(st) => out.push(st),
+                    None => ok = false,
+                },
                 Stmt::Check { cond, code, span } => {
                     if code.is_empty()
                         || !code
@@ -2485,6 +2730,27 @@ impl<'a> Compiler<'a> {
     }
 }
 
+/// Vrai si l'expression appelle un agrégat, à n'importe quelle profondeur
+/// (sous-requêtes exclues : elles ont leurs propres règles).
+fn has_aggregate(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call { name, args, .. } => {
+            matches!(name.as_str(), "count" | "sum" | "min" | "max") || args.iter().any(has_aggregate)
+        }
+        ExprKind::Not(a) | ExprKind::Neg(a) | ExprKind::Extract { expr: a, .. } | ExprKind::IsNull { expr: a, .. } => {
+            has_aggregate(a)
+        }
+        ExprKind::And(a, b)
+        | ExprKind::Or(a, b)
+        | ExprKind::Cmp(_, a, b)
+        | ExprKind::Arith(_, a, b)
+        | ExprKind::Concat(a, b) => has_aggregate(a) || has_aggregate(b),
+        ExprKind::Between(a, b, c) => has_aggregate(a) || has_aggregate(b) || has_aggregate(c),
+        ExprKind::InList(a, _) => has_aggregate(a),
+        _ => false,
+    }
+}
+
 fn hint_none() -> Option<ColType> {
     None
 }
@@ -2531,6 +2797,7 @@ fn varies(e: &CExpr) -> bool {
         CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
+        CExpr::Concat(v) => v.iter().any(varies),
         _ => false,
     }
 }
@@ -2554,6 +2821,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Arith(op, a, b) => CExpr::Arith(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
+        CExpr::Concat(v) => CExpr::Concat(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Exists { .. } | CExpr::Array(_) | CExpr::Scalar(_) => {
             let mut d = Vec::new();
             slots_of(e, &mut d);
@@ -2599,7 +2867,7 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
             visit_expr(a, f);
             visit_expr(b, f);
         }
-        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| visit_expr(x, f)),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().for_each(|x| visit_expr(x, f)),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => visit_query(query, f),
         _ => {}
     }
