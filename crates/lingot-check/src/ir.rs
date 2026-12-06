@@ -847,6 +847,9 @@ pub enum Op {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
+    /// Un gabarit porte `lingot-live` : le serveur sert le flux et le
+    /// script de mise à jour en direct.
+    pub live: bool,
     pub config: Config,
     pub schema: Schema,
     pub views: Vec<View>,

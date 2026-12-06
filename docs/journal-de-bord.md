@@ -325,3 +325,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 350 tests cargo ; suite Réservations 312/312 ; suite gelée Todo 95/95 ; spec 19 490 octets, 19 ressources MCP.
 - **Écarts** : aucun.
 - **Questions ouvertes** : l'application de référence Réservations n'utilise pas encore ces ajouts ; aucun agent neuf ne les a encore essayés ; campagne de charge non refaite.
+
+## Mise à jour en direct et troisième jet (6 décembre 2026)
+
+- **Fait** : zones `lingot-live` (flux `/_lingot/live`, script servi par Lingot) ; plafond de recopie des fonctions, gabarit commun sans `scan`, `created_at` à la seconde (rapport n° 18) ; recette `direct`.
+- **Mesures** : 351 tests cargo ; troisième jet indépendant 311/312, 3 appels à `check`, 11 min 22 s ; mise à jour vue dans Chrome en 50 ms ; spec sous 19 500 octets, 20 ressources MCP.
+- **Écarts** : D10 levée pour le seul script du direct.
+- **Questions ouvertes** : signal par table ; charge avec beaucoup de flux ; attaque du direct par le testeur ; le même échec F10 dans deux jets (le cahier ou la recette `listes` ne dit pas assez de refuser une recherche trop longue sur une page).

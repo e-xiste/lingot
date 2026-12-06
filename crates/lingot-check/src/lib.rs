@@ -426,6 +426,7 @@ pub fn check(src: &SourceSet) -> Checked {
     errors.dedup();
     let program = match (errors.is_empty(), config) {
         (true, Some(config)) => Some(Program {
+            live: src.templates.iter().any(|t| t.1.contains("lingot-live")),
             config,
             schema: c.schema,
             views: views.into_iter().flatten().collect(),

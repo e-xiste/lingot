@@ -617,3 +617,20 @@ La recette `gabarit-commun` teste désormais `session.user_id` pour « connecté
 L'utilisateur a relevé que la page Avancement ne disait rien du JavaScript. La feuille de route portait « flux temps réel » mais pas l'interactivité, alors que « aucun JavaScript » figure parmi les limites de la page d'accueil.
 
 Piste inscrite, non commencée : l'agent déclare ce qui se met à jour sans rechargement (fragment de page, formulaire, liste) ; Lingot fournit le script, un seul, identique pour toutes les applications, servi par le binaire. L'agent n'écrit pas de JavaScript et `<script>` reste refusé dans un gabarit. Raisons : garder la règle de sécurité (aucune source de script venue de l'application), garder une seule façon de faire, et ne pas faire écrire à l'agent un second langage que le vérificateur ne contrôle pas. Le temps réel passera par le même mécanisme. Ce choix lève la décision D10 (« zéro JavaScript ») le jour où il est livré ; d'ici là elle tient.
+
+### Mise à jour en direct des pages : `lingot-live` (6 décembre 2026)
+
+Demande de l'utilisateur : « il faut des mécanismes de mise à jour en temps réel des pages ». La décision D10 (« zéro JavaScript ») est levée sur un seul point : Lingot sert un script, le sien, aux seules pages qui portent une zone `lingot-live`. `CLAUDE.md` est mis à jour en conséquence. Une application n'écrit toujours aucun script.
+
+Choix :
+
+- **Un attribut, pas un langage.** L'agent marque une zone ; il n'écrit ni abonnement, ni canal, ni fragment. C'est la plus petite surface à apprendre, et le vérificateur n'a rien de nouveau à contrôler.
+- **Le signal ne porte aucune donnée.** Le navigateur relit la page par une requête ordinaire, sous ses règles d'accès. Aucun nouveau chemin de lecture : ce que le direct montre, la page le montrait déjà à ce visiteur. Écarté : pousser le HTML ou les lignes par le flux, qui aurait demandé de rejuger les règles par abonné.
+- **Signal global**, sur le compteur de validations déjà tenu par le fil d'écriture. Écarté pour l'instant : un signal par table lue, plus économe, qui demande de connaître les tables qu'une écriture touche, cascades comprises.
+- **Flux d'événements (SSE)** plutôt que WebSocket : HTTP ordinaire, reconnexion par le navigateur, rien à ajouter à hyper. Aucune dépendance nouvelle.
+
+Vérifié : test de bout en bout du flux (`a_live_zone_is_told_when_something_is_written`) ; dans Chrome, une ligne créée par l'API apparaît dans la zone en 50 ms sans rechargement. Non vérifié : charge avec de nombreux flux ouverts ; comportement derrière le mandataire de production ; autres navigateurs.
+
+### Troisième jet indépendant de Réservations (6 décembre 2026)
+
+Même exercice que le second jet, avec la documentation à jour et le binaire `9f73443` : **311/312** au premier lancement (même échec : recherche de 101 caractères non refusée sur la page), 3 appels à `lingot check` dont 1 en erreur (4 dont 1 au second jet), 767 lignes de source (800), 11 min 22 s (13 min 41 s). L'agent a utilisé `function`, `only` et `layout ... load` et dit que la documentation lui a suffi pour chacun. Ses premiers points de coût : la colonne de la ligne écrite dans un `exists` d'un `delete` (E0210, deux jets de suite), la nullité de `||`, le plafond de 1 000 lignes, le défaut tiré des données. Écart de protocole signalé par lui : un `git status` lui a montré des noms de fichiers modifiés, sans leur contenu.

@@ -269,6 +269,7 @@ view labels() as
 policy labels: public;
 expose view labels as get \"/api/labels\" rows only;
 page \"/labels\" () load l = labels() render \"labels.html\" layout \"base.html\";
+page \"/board\" () load l = labels() render \"board.html\";
 view tick(id id) returns one as select now() as at from services s where s.id = :id;
 policy tick: public;
 expose view tick as get \"/api/tick/{id}\";
@@ -276,7 +277,7 @@ page \"/private\" (n int = null) authenticated render \"private.html\";
 page \"/login\" () render \"login.html\";
 ";
 
-const TEMPLATES: [(&str, &str); 8] = [
+const TEMPLATES: [(&str, &str); 9] = [
     (
         "base.html",
         "<header>{{#if me.email}}{{me.email}}{{else}}anonyme{{/if}}</header>{{> content}}",
@@ -284,6 +285,10 @@ const TEMPLATES: [(&str, &str); 8] = [
     (
         "labels.html",
         "{{#each l.rows as x}}[{{x.label}} {{x.plain}} {{x.other}}]{{/each}}",
+    ),
+    (
+        "board.html",
+        "<ul lingot-live>{{#each l.rows as x}}<li>{{x.label}}</li>{{/each}}</ul>",
     ),
     ("login.html", "<p>login</p>"),
     (
@@ -862,4 +867,59 @@ async fn a_layout_loads_the_current_user_for_every_page() {
         body.len() == "{\"at\":\"2027-03-02T09:00:00Z\"}".len() && body.ends_with("Z\"}"),
         "{body}"
     );
+}
+
+// ---- Mise à jour en direct : `lingot-live` ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_live_zone_is_told_when_something_is_written() {
+    let s = start("live").await;
+    let port = s.port;
+    // La page qui porte une zone reçoit le script ; les autres non.
+    let (status, body) = get(port, "/board").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        body,
+        "<ul lingot-live></ul><script src=\"/_lingot/live.js\" defer></script>"
+    );
+    assert!(!get(port, "/labels").await.1.contains("<script"));
+    let js = send(port, "GET", "/_lingot/live.js", &[], "").await;
+    assert_eq!(js.status, 200);
+    assert_eq!(
+        js.header("content-type").as_deref(),
+        Some("text/javascript; charset=utf-8")
+    );
+    assert!(js.body.contains("EventSource(\"/_lingot/live\")"));
+    // Le flux : rien tant que rien n'est écrit, un événement après une écriture.
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    stream
+        .write_all(format!("GET /_lingot/live HTTP/1.1\r\nhost: localhost:{port}\r\n\r\n").as_bytes())
+        .await
+        .unwrap();
+    let mut seen = String::new();
+    read_until(&mut stream, &mut seen, "retry: 2000").await;
+    assert!(
+        seen.to_lowercase().contains("content-type: text/event-stream"),
+        "{seen}"
+    );
+    assert!(!seen.contains("data: 1"), "{seen}");
+    service(port).await;
+    read_until(&mut stream, &mut seen, "data: 1").await;
+    // La page relue en direct montre la ligne.
+    let again = send(port, "GET", "/board", &[("x-lingot-live", "1")], "").await;
+    assert!(again.body.contains("<li>Coupe (30 min)</li>"), "{}", again.body);
+    assert_eq!(s._app.live_streams.load(std::sync::atomic::Ordering::Relaxed), 1);
+}
+
+async fn read_until(stream: &mut tokio::net::TcpStream, seen: &mut String, what: &str) {
+    let wait = tokio::time::Duration::from_secs(5);
+    let mut buf = [0u8; 1024];
+    while !seen.contains(what) {
+        let n = tokio::time::timeout(wait, stream.read(&mut buf))
+            .await
+            .unwrap_or_else(|_| panic!("no `{what}` in {seen:?}"))
+            .unwrap();
+        assert!(n > 0, "closed: {seen:?}");
+        seen.push_str(&String::from_utf8_lossy(&buf[..n]));
+    }
 }

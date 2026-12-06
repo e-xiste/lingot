@@ -214,6 +214,10 @@ pub struct LogLine {
 
 pub struct App {
     pub store: Arc<Store>,
+    /// Compteur des écritures validées, pour les flux `lingot-live`.
+    pub changes: tokio::sync::watch::Sender<u64>,
+    /// Flux `lingot-live` ouverts.
+    pub live_streams: std::sync::atomic::AtomicUsize,
     pub live: RwLock<Arc<Live>>,
     pub writer: Writer,
     secret: [u8; 32],
@@ -708,12 +712,17 @@ impl App {
         let generation = Arc::new(AtomicU64::new(0));
         let g = generation.clone();
         let clock = Arc::new(Clock::new());
+        let (changes, _) = tokio::sync::watch::channel(0u64);
+        let notify = changes.clone();
         let writer = Writer::start(store.clone(), clock.clone(), move || {
             g.fetch_add(1, Ordering::Release);
+            notify.send_modify(|n| *n += 1);
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Arc::new(App {
             store,
+            changes,
+            live_streams: std::sync::atomic::AtomicUsize::new(0),
             live: RwLock::new(Arc::new(Live::with_operator(program, operator_token))),
             writer,
             secret,
@@ -1095,7 +1104,12 @@ impl App {
         drop(r);
 
         // Message de la dernière action, lu une fois.
-        let flash_cookie = cookie(cookie_header(headers), FLASH_COOKIE);
+        // Une relecture en direct ne consomme pas le message d'une action.
+        let flash_cookie = if headers.contains_key("x-lingot-live") {
+            None
+        } else {
+            cookie(cookie_header(headers), FLASH_COOKIE)
+        };
         let flash = match (flash_cookie, client.binding) {
             (Some(f), Some(b)) => self.read_flash(f, b),
             _ => None,
@@ -1148,6 +1162,11 @@ impl App {
             csrf: &csrf,
         }
         .page(page);
+        let body = if program.live {
+            crate::live::with_script(body)
+        } else {
+            body
+        };
         let mut resp = html(StatusCode::OK, body);
         if let Some(a) = new_anon {
             set_cookie(

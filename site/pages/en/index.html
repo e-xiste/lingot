@@ -49,7 +49,7 @@ expose view notebook_notes
 </div>
 <div>
 <h3>Fast without tuning</h3>
-<p>Indexes are deduced from the views. There is no ORM, no third-party SQL engine, and no JavaScript sent to the browser.</p>
+<p>Indexes are deduced from the views. There is no ORM, no third-party SQL engine, and no JavaScript to write.</p>
 <p>On one million tasks and 64 connections, the reference application serves 2,400 to 51,000 requests per second depending on the screen, on a desktop machine.</p>
 </div>
 <div>
@@ -157,7 +157,7 @@ claude mcp add lingot -- \
 <h2 class="bar-red">What Lingot does not do yet</h2>
 <p class="lede">Lingot is a first draft meant to prove a thesis. Do not run it in production. The <a href="/progress/">Progress</a> page says what is done and what comes next.</p>
 <ul class="limits">
-<li>No JavaScript sent to the browser.</li>
+<li>No JavaScript written by the application: the only script is the one Lingot serves to pages updated live.</li>
 <li>No external effects: no email, no outgoing HTTP call.</li>
 <li>No migrations: changing a table of a populated database means importing the data again.</li>
 <li>No floating-point numbers in the language.</li>

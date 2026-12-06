@@ -3,6 +3,7 @@
 
 pub mod app;
 pub mod clock;
+pub mod live;
 pub mod multipart;
 pub mod render;
 pub mod router;
@@ -296,7 +297,13 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
         tokio::spawn(async move {
             let service = service_fn(move |req| {
                 let app = app.clone();
-                async move { Ok::<_, std::convert::Infallible>(app.handle(req, peer.ip()).await) }
+                async move {
+                    let resp = match live::route(&app, &req) {
+                        Some(r) => r,
+                        None => live::full(app.handle(req, peer.ip()).await),
+                    };
+                    Ok::<_, std::convert::Infallible>(resp)
+                }
             });
             let mut builder = http1::Builder::new();
             builder

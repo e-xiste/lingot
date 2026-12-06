@@ -1283,3 +1283,18 @@ Ce que le gabarit commun charge pour chaque page qui le nomme. Règles (E0511) :
 ### `now()` à la seconde
 
 `now()` et le défaut `default now()` rendent l'instant tronqué à la seconde, pour qu'un instant écrit se relise tel qu'il est rendu (`2027-03-02T09:00:00Z`). Le type `timestamp` garde les microsecondes : un instant reçu en paramètre ou importé peut porter une fraction.
+
+## Mise à jour en direct : `lingot-live` (6 décembre 2026)
+
+```html
+<ul lingot-live>{{#each bookings.rows as b}}<li>{{b.start}}</li>{{/each}}</ul>
+```
+
+Un élément qui porte l'attribut nu `lingot-live` est une zone tenue à jour sans rechargement.
+
+- **Serveur.** `GET /_lingot/live` est un flux d'événements (`text/event-stream`) qui émet `data: 1` après chaque validation d'écriture, une fois par seconde au plus, et une ligne de maintien toutes les 25 secondes. Il ne porte aucune donnée et n'exige pas de session. 10 000 flux ouverts au plus, 503 au-delà. `GET /_lingot/live.js` sert le script, identique pour toutes les applications. Ces deux routes n'existent que si un gabarit de l'application porte `lingot-live`.
+- **Page.** Une page rendue qui contient une zone reçoit `<script src="/_lingot/live.js" defer></script>`, avant `</body>` s'il existe, sinon à la fin. Les autres pages ne reçoivent rien.
+- **Navigateur.** À chaque événement, et à chaque reconnexion du flux, le script relit l'adresse courante (en-tête `X-Lingot-Live: 1`, qui empêche de consommer le message d'une action), puis remplace le contenu de chaque zone, appariée par son rang, si ce contenu a changé. Une zone où un champ a le focus attend. Une relecture par seconde au plus.
+- **Accès.** La relecture est une requête ordinaire de la page : mêmes règles, mêmes `load`. Si la page ne répond plus 200 (session expirée, règle refusée), les zones restent en l'état.
+
+Limites connues : le signal est global (toute écriture réveille toutes les pages en direct, quelle que soit la table) ; le flux public laisse observer le rythme des écritures du site, à la seconde ; le nombre de zones ne doit pas dépendre des données ; pas de mise à jour hors d'une zone (titre de la page, autre onglet d'un formulaire).

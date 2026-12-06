@@ -93,6 +93,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/gabarit-commun.md"),
     ),
     (
+        "direct",
+        "Page mise à jour en direct, sans rechargement : attribut lingot-live",
+        include_str!("../resources/recettes/direct.md"),
+    ),
+    (
         "verifications",
         "Refuser un paramètre dans une vue : check ... else 'code' [status n] avant le select",
         include_str!("../resources/recettes/verifications.md"),

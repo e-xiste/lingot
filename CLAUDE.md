@@ -37,7 +37,7 @@ Suis les jalons de `docs/07-jalons.md` dans l'ordre. Ne commence pas un jalon ta
 - Le stockage est redb. Le serveur HTTP est hyper. Pas de SQLite, pas de moteur SQL tiers, pas d'ORM, pas de framework web (axum, actix) : le routeur et l'analyseur du langage sont écrits à la main.
 - Avant d'ajouter une dépendance, vérifie sa version courante sur crates.io. Ne te fie pas à ta mémoire pour les versions ni pour les API. Inscris chaque dépendance et sa raison dans `docs/08-decisions.md`.
 - Vise peu de dépendances. Une dépendance qui ne sert qu'à économiser cinquante lignes n'entre pas.
-- Aucun JavaScript n'est envoyé au navigateur dans le v0.
+- Une application n'envoie aucun JavaScript au navigateur : `<script>` reste refusé dans un gabarit. Seule exception, depuis le 6 décembre 2026 : le script de mise à jour en direct que Lingot sert lui-même (`lingot-live`, voir `docs/08-decisions.md`).
 
 **Qualité**
 
