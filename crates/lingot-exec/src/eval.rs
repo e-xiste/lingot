@@ -3,12 +3,14 @@
 
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
-use lingot_store::value::{DATE_MAX, DATE_MIN, day_of};
+use lingot_store::tz::{self, Tz};
+use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days};
 use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Bound;
+use std::sync::Arc;
 
 /// Échec d'une exécution, tel que le serveur le traduit en statut HTTP.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +101,9 @@ pub struct Exec<'a, R: Reader> {
     /// Jour de `now` dans le fuseau de l'application, calculé une fois :
     /// `today()` est évalué par ligne et ne doit pas prendre de verrou.
     today: i32,
+    /// Fuseau de l'application (`None` : UTC), pris une fois : `extract`,
+    /// `date(...)` et `date ± interval` le lisent par ligne, sans verrou.
+    tz: Option<Arc<Tz>>,
     /// Lignes lues dans les tables.
     pub rows_read: Cell<u64>,
 }
@@ -168,8 +173,22 @@ fn shift_date(day: i32, days: Option<i64>) -> Result<Value, ExecError> {
         .ok_or_else(overflow)
 }
 
-/// Arithmétique : entiers vérifiés, dates en jours. Un opérande nul donne
-/// nul. Les types sont garantis par la compilation.
+/// Division ou modulo par zéro : même voie que le débordement.
+fn division_by_zero() -> ExecError {
+    ExecError::Failed("division_by_zero".into())
+}
+
+/// Instant décalé, dans les bornes d'un instant (années 0 à 9999).
+fn shift_ts(micros: Option<i64>) -> Result<Value, ExecError> {
+    micros
+        .filter(|t| (TS_MIN..=TS_MAX).contains(t))
+        .map(Value::Ts)
+        .ok_or_else(overflow)
+}
+
+/// Arithmétique : entiers vérifiés, dates en jours, durées en microsecondes
+/// (des `Int`, comme les entiers). Un opérande nul donne nul. Les types sont
+/// garantis par la compilation : un `Int` à côté d'un instant est une durée.
 fn arith(op: ArithOp, x: Value, y: Value) -> Result<Value, ExecError> {
     Ok(match (op, x, y) {
         (_, Value::Int(a), Value::Int(b)) => Value::Int(
@@ -177,6 +196,12 @@ fn arith(op: ArithOp, x: Value, y: Value) -> Result<Value, ExecError> {
                 ArithOp::Add => a.checked_add(b),
                 ArithOp::Sub => a.checked_sub(b),
                 ArithOp::Mul => a.checked_mul(b),
+                ArithOp::Div | ArithOp::Mod if b == 0 => return Err(division_by_zero()),
+                // Comme PostgreSQL : le quotient tronque vers zéro, le reste
+                // a le signe du dividende. `MIN / -1` déborde ; `MIN % -1`
+                // vaut 0.
+                ArithOp::Div => a.checked_div(b),
+                ArithOp::Mod => Some(a.wrapping_rem(b)),
             }
             .ok_or_else(overflow)?,
         ),
@@ -185,6 +210,51 @@ fn arith(op: ArithOp, x: Value, y: Value) -> Result<Value, ExecError> {
         }
         (ArithOp::Sub, Value::Date(d), Value::Int(n)) => shift_date(d, n.checked_neg())?,
         (ArithOp::Sub, Value::Date(a), Value::Date(b)) => Value::Int(i64::from(a) - i64::from(b)),
+        (ArithOp::Add, Value::Ts(t), Value::Int(n)) | (ArithOp::Add, Value::Int(n), Value::Ts(t)) => {
+            shift_ts(t.checked_add(n))?
+        }
+        (ArithOp::Sub, Value::Ts(t), Value::Int(n)) => shift_ts(t.checked_sub(n))?,
+        (ArithOp::Sub, Value::Ts(a), Value::Ts(b)) => Value::Int(a.checked_sub(b).ok_or_else(overflow)?),
+        _ => Value::Null,
+    })
+}
+
+/// Champ calendaire d'un jour (jours depuis l'époque).
+fn day_part(part: Part, days: i64) -> i64 {
+    match part {
+        // 1970-01-01 est un jeudi (4) ; 0 = dimanche.
+        Part::Dow => (days + 4).rem_euclid(7),
+        _ => {
+            let (y, m, d) = civil_from_days(days);
+            match part {
+                Part::Year => y,
+                Part::Month => i64::from(m),
+                _ => i64::from(d),
+            }
+        }
+    }
+}
+
+/// `extract`, `date(...)` et le passage d'une date à un instant. Ni
+/// allocation ni verrou : le fuseau est celui que l'exécution a pris.
+fn unary(op: UnOp, v: Value, tz: Option<&Tz>) -> Result<Value, ExecError> {
+    Ok(match (op, v) {
+        (UnOp::DayStart, Value::Date(d)) => shift_ts(tz::day_start(tz, d).checked_mul(1_000_000))?,
+        (UnOp::DateOf, Value::Ts(t)) => Value::Date(tz::day_of(tz, t)),
+        (UnOp::Extract(Part::Epoch), Value::Ts(t)) => Value::Int(t.div_euclid(1_000_000)),
+        // Une durée : secondes entières, tronquées vers zéro.
+        (UnOp::Extract(Part::Epoch), Value::Int(n)) => Value::Int(n / 1_000_000),
+        (UnOp::Extract(part), Value::Ts(t)) => {
+            let local = tz::local_secs(tz, t);
+            let second = local.rem_euclid(86_400);
+            Value::Int(match part {
+                Part::Hour => second / 3600,
+                Part::Minute => second % 3600 / 60,
+                Part::Second => second % 60,
+                _ => day_part(part, local.div_euclid(86_400)),
+            })
+        }
+        (UnOp::Extract(part), Value::Date(d)) => Value::Int(day_part(part, i64::from(d))),
         _ => Value::Null,
     })
 }
@@ -229,13 +299,16 @@ fn sort_rows(rows: &mut [(Vec<Value>, Vec<Value>)], sort: &[SortKey]) {
 
 impl<'a, R: Reader> Exec<'a, R> {
     pub fn new(schema: &'a Schema, r: &'a R, params: &'a [Value], user: Option<u64>, now: i64) -> Self {
+        // Le seul verrou de l'exécution sur le fuseau.
+        let tz = tz::current();
         Exec {
             schema,
             r,
             params,
             user,
             now,
-            today: day_of(now),
+            today: tz::day_of(tz.as_deref(), now),
+            tz,
             rows_read: Cell::new(0),
         }
     }
@@ -276,6 +349,8 @@ impl<'a, R: Reader> Exec<'a, R> {
                 let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
                 arith(*op, x, y)?
             }
+            CExpr::Interval(micros) => Value::Int(*micros),
+            CExpr::Unary(op, a) => unary(*op, self.eval(a, s)?, self.tz.as_deref())?,
             CExpr::Not(a) => match self.eval(a, s)? {
                 Value::Bool(b) => Value::Bool(!b),
                 _ => Value::Null,

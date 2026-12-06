@@ -45,6 +45,8 @@ pub struct Unit {
     pub failed_lets: Vec<String>,
     /// L'unité calcule : elle peut échouer avec le code `overflow`.
     pub arith: bool,
+    /// L'unité divise : elle peut échouer avec le code `division_by_zero`.
+    pub div: bool,
 }
 
 impl Unit {
@@ -129,13 +131,18 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
         ColType::Date => "date".into(),
         ColType::Timestamp => "timestamp".into(),
         ColType::Enum(e) => schema.enums[e as usize].0.clone(),
+        ColType::Interval => "interval".into(),
     }
 }
 
+/// Correction proposée quand une durée arrive là où une valeur se stocke, se
+/// rend ou se compare à un nombre.
+const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
+
 /// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
-/// Les opérandes d'une arithmétique ne comptent pas : `:id + 1` ne désigne pas
-/// la ligne que la règle a contrôlée (E0305), et `session.user_id`, de type
-/// `id`, n'y figure jamais (E0304).
+/// Les opérandes d'une arithmétique, de `extract` et de `date(...)` ne comptent
+/// pas : `:id + 1` ne désigne pas la ligne que la règle a contrôlée (E0305),
+/// et `session.user_id`, de type `id`, n'y figure jamais (E0304).
 pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
     if pred(e) {
         return true;
@@ -172,9 +179,12 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
                 out.push(*slot);
             }
         }
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-            slots_of(a, out)
-        }
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => slots_of(a, out),
         CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             slots_of(a, out);
             slots_of(b, out);
@@ -182,6 +192,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| slots_of(x, out)),
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_slots(query, out),
         CExpr::Const(_)
+        | CExpr::Interval(_)
         | CExpr::Param(_)
         | CExpr::SessionUser
         | CExpr::Now
@@ -215,9 +226,12 @@ fn query_slots(q: &Query, out: &mut Vec<usize>) {
 /// Tables lues par une expression (sous-requêtes).
 pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
     match e {
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-            expr_tables(a, out)
-        }
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => expr_tables(a, out),
         CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             expr_tables(a, out);
             expr_tables(b, out);
@@ -299,6 +313,9 @@ impl<'a> Compiler<'a> {
                             "there are no floating-point numbers; use `int` (store cents)"
                         }
                         "json" | "jsonb" => "there is no JSON column; use tables and columns",
+                        "interval" => {
+                            "an `interval` exists only inside an expression, never as a column or a parameter: store or pass an `int` (a number of minutes, say) and write `:n * interval '1 minute'`"
+                        }
                         _ => "types are `id`, `int`, `bool`, `text`, `date`, `timestamp` or a declared `enum`",
                     };
                     self.err("E0208", id.span, format!("unknown type `{other}`"), hint);
@@ -385,7 +402,11 @@ impl<'a> Compiler<'a> {
             "E0205",
             span,
             format!("{what}: expected `{w}`, found `{g}`"),
-            format!("use a value of type `{w}`; types never convert implicitly"),
+            if got == Some(ColType::Interval) {
+                INTERVAL_FIX.to_string()
+            } else {
+                format!("use a value of type `{w}`; types never convert implicitly")
+            },
         );
     }
 
@@ -516,6 +537,51 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::Arith(op, l, r) => self.arith(unit, scopes, penv, e.span, *op, l, r, aggs),
+            ExprKind::Interval { micros, .. } => Some(Typed {
+                e: CExpr::Interval(*micros),
+                ty: Some(ColType::Interval),
+                nullable: false,
+            }),
+            ExprKind::Extract { field, expr } => {
+                let t = self.expr(unit, scopes, penv, expr, None, aggs)?;
+                // Champs admis pour ce type.
+                let allowed: &[Part] = match t.ty {
+                    Some(ColType::Timestamp) => &Part::ALL,
+                    Some(ColType::Date) => &[Part::Year, Part::Month, Part::Day, Part::Dow],
+                    Some(ColType::Interval) => &[Part::Epoch],
+                    _ => &[],
+                };
+                let fix = "fields of a `timestamp`: `year`, `month`, `day`, `hour`, `minute`, `second`, `dow` (0 = Sunday), `epoch`; of a `date`: `year`, `month`, `day`, `dow`; of an `interval`: `epoch` (whole seconds)";
+                let g = t.ty.map(|x| self.tname(x)).unwrap_or_else(|| "null".into());
+                if allowed.is_empty() || matches!(t.e, CExpr::Const(Value::Null)) {
+                    self.err(
+                        "E0205",
+                        expr.span,
+                        format!("cannot `extract` from `{g}`: it reads a `timestamp`, a `date` or an `interval`"),
+                        fix,
+                    );
+                    return None;
+                }
+                let Some(part) = allowed.iter().copied().find(|p| p.name() == field.name) else {
+                    let list = allowed
+                        .iter()
+                        .map(|p| format!("`{}`", p.name()))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    self.err(
+                        "E0205",
+                        field.span,
+                        format!("`extract` has no field `{}` for `{g}`", field.name),
+                        format!("fields of `{g}`: {list}; {fix}"),
+                    );
+                    return None;
+                };
+                Some(Typed {
+                    e: CExpr::Unary(UnOp::Extract(part), Box::new(t.e)),
+                    ty: Some(ColType::Int),
+                    nullable: t.nullable,
+                })
+            }
             ExprKind::Neg(inner) => {
                 let t = self.expr(unit, scopes, penv, inner, None, aggs)?;
                 if t.ty != Some(ColType::Int) || matches!(t.e, CExpr::Const(Value::Null)) {
@@ -624,9 +690,16 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    /// Compile une opération arithmétique. Types admis : `int op int`,
-    /// `date + int`, `date - int`, `int + date` (des jours) et `date - date`
-    /// (un nombre de jours). Tout autre mélange est une E0205.
+    /// Compile une opération arithmétique. Types admis :
+    /// - `int op int` pour les cinq opérateurs ;
+    /// - `date + int`, `date - int`, `int + date` (des jours), `date - date`
+    ///   (un nombre de jours) ;
+    /// - `int * interval`, `interval * int`, `interval ± interval` ;
+    /// - `timestamp ± interval`, `interval + timestamp`,
+    ///   `timestamp - timestamp` (une durée) ;
+    /// - `date ± interval` : un instant, compté depuis minuit de ce jour.
+    ///
+    /// Tout autre mélange est une E0205.
     #[allow(clippy::too_many_arguments)]
     fn arith(
         &mut self,
@@ -651,7 +724,7 @@ impl<'a> Compiler<'a> {
             let b = self.expr(unit, scopes, penv, r, a.as_ref().and_then(date_hint), aggs);
             (a, b)
         };
-        let (a, b) = (a?, b?);
+        let (mut a, b) = (a?, b?);
         for (t, x) in [(&a, l), (&b, r)] {
             if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                 self.err(
@@ -663,25 +736,38 @@ impl<'a> Compiler<'a> {
                 return None;
             }
         }
+        use ArithOp::{Add, Mul, Sub};
+        use ColType::{Date, Int, Interval, Timestamp};
         let ty = match (op, a.ty?, b.ty?) {
-            (_, ColType::Int, ColType::Int) => ColType::Int,
-            (ArithOp::Add | ArithOp::Sub, ColType::Date, ColType::Int) => ColType::Date,
-            (ArithOp::Add, ColType::Int, ColType::Date) => ColType::Date,
-            (ArithOp::Sub, ColType::Date, ColType::Date) => ColType::Int,
+            (_, Int, Int) => Int,
+            (Add | Sub, Date, Int) | (Add, Int, Date) => Date,
+            (Sub, Date, Date) => Int,
+            (Mul, Int, Interval) | (Mul, Interval, Int) => Interval,
+            (Add | Sub, Interval, Interval) => Interval,
+            (Add | Sub, Timestamp, Interval) | (Add, Interval, Timestamp) => Timestamp,
+            (Sub, Timestamp, Timestamp) => Interval,
+            (Add | Sub, Date, Interval) => {
+                // Passage d'une date à un instant : minuit local de ce jour.
+                a.e = CExpr::Unary(UnOp::DayStart, Box::new(a.e));
+                Timestamp
+            }
             (_, ta, tb) => {
                 let (na, nb) = (self.tname(ta), self.tname(tb));
-                let fix = match (ta, tb) {
-                    (ColType::Timestamp, _) | (_, ColType::Timestamp) => {
-                        "a `timestamp` has no arithmetic: compare it with `now()` or a parameter, or keep a `date` column and write `today() - 7`"
+                let fix = match (op, ta, tb) {
+                    (ArithOp::Div | ArithOp::Mod, ..) => {
+                        "`/` and `%` apply to two `int` values only: `/` truncates toward zero, `%` takes the sign of its left operand; to scale a duration multiply it: `:n * interval '1 minute'`"
                     }
-                    (ColType::Date, _) | (_, ColType::Date) => {
-                        "with a date: `date + int` and `date - int` move it by days, `date - date` gives a number of days"
+                    (_, Timestamp | Interval, _) | (_, _, Timestamp | Interval) => {
+                        "durations: `timestamp + interval`, `timestamp - interval`, `timestamp - timestamp` (an interval), `date + interval` and `date - interval` (a timestamp counted from local midnight), `interval + interval`, `interval - interval`, `int * interval`; write a duration as `interval '2 hours'` or `:n * interval '1 minute'`"
                     }
-                    (ColType::Id, _) | (_, ColType::Id) => {
+                    (_, Date, _) | (_, _, Date) => {
+                        "with a date: `date + int` and `date - int` move it by days, `date - date` gives a number of days, `date + interval` gives a timestamp"
+                    }
+                    (_, ColType::Id, _) | (_, _, ColType::Id) => {
                         "an `id` names a row and is not a number: compute with `int` columns and parameters"
                     }
                     _ => {
-                        "`+`, `-` and `*` apply to `int` values; `date + int`, `date - int` and `date - date` count days"
+                        "`+`, `-`, `*`, `/` and `%` apply to `int` values; `date + int`, `date - int` and `date - date` count days; `timestamp ± interval` moves an instant"
                     }
                 };
                 self.err(
@@ -694,6 +780,7 @@ impl<'a> Compiler<'a> {
             }
         };
         unit.arith = true;
+        unit.div |= matches!(op, ArithOp::Div | ArithOp::Mod);
         Some(Typed {
             e: CExpr::Arith(op, Box::new(a.e), Box::new(b.e)),
             ty: Some(ty),
@@ -737,7 +824,11 @@ impl<'a> Compiler<'a> {
                 "E0205",
                 r.span,
                 format!("cannot compare `{ta}` with `{tb}`"),
-                format!("both sides must have the same type; declare the parameter or column as `{ta}`"),
+                if a.ty == Some(ColType::Interval) || b.ty == Some(ColType::Interval) {
+                    format!("write the other side as a duration too: `interval '2 hours'`; {INTERVAL_FIX}")
+                } else {
+                    format!("both sides must have the same type; declare the parameter or column as `{ta}`")
+                },
             );
             return None;
         }
@@ -889,6 +980,21 @@ impl<'a> Compiler<'a> {
                 ty: Some(ColType::Date),
                 nullable: false,
             }),
+            "date" => {
+                if !arity(self, 1, "date(timestamp)") {
+                    return None;
+                }
+                let t = self.expr(unit, scopes, penv, &args[0], Some(ColType::Timestamp), aggs)?;
+                if t.ty != Some(ColType::Timestamp) || matches!(t.e, CExpr::Const(Value::Null)) {
+                    self.mismatch(args[0].span, "argument of `date`", ColType::Timestamp, t.ty);
+                    return None;
+                }
+                Some(Typed {
+                    e: CExpr::Unary(UnOp::DateOf, Box::new(t.e)),
+                    ty: Some(ColType::Date),
+                    nullable: t.nullable,
+                })
+            }
             "lower" | "length" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
                     return None;
@@ -1000,7 +1106,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `length(text)`, `coalesce(a, b)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -1555,6 +1661,16 @@ impl<'a> Compiler<'a> {
                         ok = false;
                         continue;
                     };
+                    if t.ty == Some(ColType::Interval) && mode != SelMode::InsertSelect {
+                        self.err(
+                            "E0205",
+                            item.expr.span,
+                            "a query cannot return an `interval`",
+                            format!("select whole seconds instead: `extract(epoch from <interval>) as seconds`; {INTERVAL_FIX}"),
+                        );
+                        ok = false;
+                        continue;
+                    }
                     cols.push((t.ty, t.nullable));
                     let Some(ty) = t.ty else {
                         if mode == SelMode::InsertSelect {
@@ -2337,6 +2453,16 @@ impl<'a> Compiler<'a> {
                             ok = false;
                             continue;
                         };
+                        if ty == ColType::Interval {
+                            self.err(
+                                "E0205",
+                                it.expr.span,
+                                "an action cannot return an `interval`",
+                                format!("return whole seconds instead: `extract(epoch from <interval>) as seconds`; {INTERVAL_FIX}"),
+                            );
+                            ok = false;
+                            continue;
+                        }
                         let name = it.alias.as_ref().map(|a| a.name.clone()).unwrap_or_default();
                         if citems.iter().any(|(n, _, _): &(String, CExpr, ColType)| *n == name) {
                             self.err(
@@ -2403,7 +2529,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 fn varies(e: &CExpr) -> bool {
     match e {
         CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } => true,
-        CExpr::Lower(a) | CExpr::Length(a) => varies(a),
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
         _ => false,
     }
@@ -2419,6 +2545,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Col { .. } => return None,
         CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
         CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
+        CExpr::Unary(op, a) => CExpr::Unary(*op, Box::new(regroup(a, group_by)?)),
         CExpr::Not(a) => CExpr::Not(Box::new(regroup(a, group_by)?)),
         CExpr::IsNull(a, n) => CExpr::IsNull(Box::new(regroup(a, group_by)?), *n),
         CExpr::InList(a, v) => CExpr::InList(Box::new(regroup(a, group_by)?), v.clone()),
@@ -2462,9 +2589,12 @@ fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
 fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
     f(e);
     match e {
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-            visit_expr(a, f)
-        }
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => visit_expr(a, f),
         CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             visit_expr(a, f);
             visit_expr(b, f);

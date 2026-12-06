@@ -28,7 +28,9 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Static files: stylesheets, images, fonts.</li>
 <li><span class="tag tag-done">Done</span>Client address behind a proxy, configurable login limit.</li>
 <li><span class="tag tag-done">Done</span>Arithmetic: <code>+</code>, <code>-</code>, <code>*</code>, relative dates, totals of a product.</li>
-<li><span class="tag tag-now">Next</span>Computation, continued: division and amounts, date functions, text search.</li>
+<li><span class="tag tag-done">Done</span>Division, durations, <code>extract</code>, dates in local time.</li>
+<li><span class="tag tag-now">Next</span>Emails through an outbox, scheduled job, test clock.</li>
+<li><span class="tag tag-todo">To do</span>Text search, amount formatting.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
 <li><span class="tag tag-todo">To do</span>External effects: email, outgoing HTTP calls, scheduled jobs, file uploads.</li>
 <li><span class="tag tag-todo">To do</span>Complete accounts: forgotten password, address verification, roles.</li>
@@ -73,6 +75,9 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>6 December 2026</dt>
+<dd><p><strong>Division, durations, dates.</strong> <code>/</code> and <code>%</code> on integers, durations (<code>now() - interval '2 hours'</code>, <code>start + n * interval '1 minute'</code>), <code>extract</code> and <code>date()</code> in local time. This is the first of the nine gaps found by the second set of requirements.</p></dd>
+<dd><p><strong>Hardening <code>static/</code>.</strong> Our tester agent showed that a symbolic link placed in <code>static/</code> was followed and served. Lingot now reads regular files only.</p></dd>
 <dt>6 December 2026</dt>
 <dd><p><strong>Second set of requirements.</strong> A slot booking application, with amounts, emails, uploaded files, a scheduled job and roles: <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">the subject</a> (in French) of the next benchmark. It was written by an agent that does not know Lingot. Lingot cannot deliver it yet: the <a href="{{github}}/blob/main/docs/08-decisions.md">decision log</a> lists the nine gaps, which set the order of what comes next.</p></dd>
 <dt>6 December 2026</dt>

@@ -69,7 +69,7 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0106", Box::leak(format!("view v() as select n.id from notes n where n.owner = session.user_id{} limit 1; policy v: authenticated;", " and n.pinned = true".repeat(1200)).into_boxed_str()), HOME, TOML),
         ("E0106", "", Box::leak(format!("{}x{}", "{{#if notes.rows}}".repeat(40), "{{/if}}".repeat(40)).into_boxed_str()), TOML),
         ("E0105", "/* note */ enum e ('a');", HOME, TOML),
-        ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() / 7 limit 1; policy v: authenticated;", HOME, TOML),
+        ("E0110", "view v() as select n.id from notes n where n.owner = session.user_id and n.due > today() - interval '1 week' limit 1; policy v: authenticated;", HOME, TOML),
         ("E0101", "view v(a id) as select n.id from notes n where n.id = $1 limit 1; policy v: public;", HOME, TOML),
         ("E0101", "policy my_notes2: public or authenticated;", HOME, TOML),
         ("E0120", "", "{{#if notes.rows}}a{{else if notes.rows}}b{{/if}}", TOML),
@@ -508,7 +508,7 @@ fn consequences_of_a_broken_declaration_are_not_reported() {
     let mut broken = src.clone();
     broken.files[0].1 = broken.files[0].1.replace(
         "insert into notes (owner, title) values (session.user_id, :title);",
-        "check length(:title) / 1 > 2 else 'x';",
+        "check now() > now() - interval '1 week' else 'x';",
     );
     let got: Vec<_> = check(&broken).errors.iter().map(|e| e.code).collect();
     assert_eq!(got, ["E0110"]);
@@ -767,7 +767,7 @@ fn arithmetic_types() {
         ("s.id + 1", "`id` and `int`"),
         ("s.owner * 2", "`id` and `int`"),
         ("s.seen_at - 7", "`timestamp` and `int`"),
-        ("now() - s.seen_at", "`timestamp` and `timestamp`"),
+        ("now() + s.seen_at", "`timestamp` and `timestamp`"),
         ("s.bought + s.bought", "`date` and `date`"),
         ("s.bought * 2", "`date` and `int`"),
         ("7 - s.bought", "`int` and `date`"),
@@ -945,4 +945,540 @@ fn arithmetic_in_aggregates_actions_and_policies() {
     };
     assert!(guarded("qty = :n").is_empty());
     assert_eq!(guarded("qty = :n + 1"), ["E0305"]);
+}
+
+// ---- Seconde tranche du calcul : division, modulo, durées, extract, date() ----
+
+fn time_view(body: &str) -> String {
+    format!("{STOCK} view v(n int, d date, t timestamp) as {body}; policy v: authenticated;")
+}
+
+fn time_plan(body: &str) -> String {
+    let res = check(&app(&time_view(body), HOME, TOML));
+    assert!(res.errors.is_empty(), "{body}\n{:#?}", res.errors);
+    lingot_check::report::explain(&res.program.unwrap(), "v")
+        .unwrap()
+        .plan
+        .join("\n")
+}
+
+/// L'unique erreur d'une source fautive.
+fn one_error(extra: &str) -> lingot_syntax::Diagnostic {
+    let res = check(&app(extra, HOME, TOML));
+    assert_eq!(res.errors.len(), 1, "{extra}\n{:#?}", res.errors);
+    let e = res.errors[0].clone();
+    assert!(!e.fix.is_empty() && e.line > 0 && e.column > 0, "{e:?}");
+    e
+}
+
+#[test]
+fn division_durations_and_extract_types() {
+    use lingot_check::ir::{ColType, Ty};
+    // Chaque combinaison admise, et le type de son résultat.
+    let cases: &[(&str, ColType)] = &[
+        ("s.qty / 2", ColType::Int),
+        ("s.qty % :n", ColType::Int),
+        ("(s.price * :n + 50) / 100", ColType::Int),
+        ("s.seen_at + interval '1 hour'", ColType::Timestamp),
+        ("interval '1 hour' + s.seen_at", ColType::Timestamp),
+        ("s.seen_at - interval '30 minutes'", ColType::Timestamp),
+        ("s.seen_at + s.qty * interval '1 minute'", ColType::Timestamp),
+        ("s.seen_at + interval '1 minute' * s.qty", ColType::Timestamp),
+        (
+            "s.seen_at + (interval '1 hour' + interval '30 minutes' - interval '1 second')",
+            ColType::Timestamp,
+        ),
+        ("s.bought + interval '0 seconds'", ColType::Timestamp),
+        ("s.bought - interval '1 day'", ColType::Timestamp),
+        ("s.bought + 1 + interval '0 seconds'", ColType::Timestamp),
+        (":d + :n * interval '1 hour'", ColType::Timestamp),
+        ("now() - s.seen_at >= interval '2 hours'", ColType::Bool),
+        ("now() - s.seen_at = :t - s.seen_at", ColType::Bool),
+        ("interval '1 day' <> 24 * interval '1 hour'", ColType::Bool),
+        ("extract(epoch from now() - s.seen_at)", ColType::Int),
+        ("extract(epoch from interval '90 minutes')", ColType::Int),
+        ("extract(year from s.seen_at)", ColType::Int),
+        ("extract(month from s.seen_at)", ColType::Int),
+        ("extract(day from s.seen_at)", ColType::Int),
+        ("extract(hour from s.seen_at)", ColType::Int),
+        ("extract(minute from s.seen_at)", ColType::Int),
+        ("extract(second from s.seen_at)", ColType::Int),
+        ("extract(dow from s.seen_at)", ColType::Int),
+        ("extract(epoch from s.seen_at)", ColType::Int),
+        ("extract(year from s.bought)", ColType::Int),
+        ("extract(month from s.bought)", ColType::Int),
+        ("extract(day from s.bought)", ColType::Int),
+        ("extract(dow from s.bought)", ColType::Int),
+        ("extract(hour from :t) * 60 + extract(minute from :t)", ColType::Int),
+        ("date(s.seen_at)", ColType::Date),
+        ("date(s.seen_at + interval '1 day') - s.bought", ColType::Int),
+        ("date('2026-03-29T00:30:00Z')", ColType::Date),
+    ];
+    let items: Vec<String> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (e, _))| format!("{e} as c{i}"))
+        .collect();
+    let res = check(&app(
+        &time_view(&format!(
+            "select s.id, {} from stock s where s.owner = session.user_id and now() - s.seen_at < interval '1 day' limit 10",
+            items.join(", ")
+        )),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    let out = &p.views[p.view("v").unwrap()].out;
+    for (i, (e, ty)) in cases.iter().enumerate() {
+        assert_eq!(out[i + 1].ty, Ty::Scalar(*ty), "{e}");
+    }
+
+    // Refusés : E0205, le message nomme les types ou le champ.
+    for (expr, needle, fix) in [
+        ("s.label / 2", "`/` to `text` and `int`", "two `int` values"),
+        ("s.bought / 2", "`/` to `date` and `int`", "two `int` values"),
+        ("s.seen_at % 2", "`%` to `timestamp` and `int`", "two `int` values"),
+        ("s.id % 2", "`%` to `id` and `int`", "two `int` values"),
+        ("interval '1 hour' / 2", "`/` to `interval` and `int`", "multiply"),
+        (
+            "interval '1 hour' % interval '1 minute'",
+            "`interval` and `interval`",
+            "two `int`",
+        ),
+        (
+            "interval '1 hour' * interval '1 hour'",
+            "`*` to `interval` and `interval`",
+            "int * interval",
+        ),
+        ("s.seen_at + s.qty", "`timestamp` and `int`", ":n * interval '1 minute'"),
+        (
+            "s.seen_at + s.seen_at",
+            "`timestamp` and `timestamp`",
+            "timestamp - timestamp",
+        ),
+        ("s.seen_at * 2", "`timestamp` and `int`", "interval '2 hours'"),
+        ("s.seen_at - s.bought", "`timestamp` and `date`", "date + interval"),
+        ("s.bought - s.seen_at", "`date` and `timestamp`", "date + interval"),
+        (
+            "interval '1 hour' + s.bought",
+            "`interval` and `date`",
+            "date + interval",
+        ),
+        (
+            "interval '1 hour' - s.seen_at",
+            "`interval` and `timestamp`",
+            "timestamp - interval",
+        ),
+        ("s.qty + interval '1 hour'", "`int` and `interval`", "int * interval"),
+        ("interval '1 hour' - 1", "`interval` and `int`", "int * interval"),
+        (
+            "s.bought * interval '1 day'",
+            "`date` and `interval`",
+            "date + interval",
+        ),
+        (
+            "s.label + interval '1 day'",
+            "`text` and `interval`",
+            "interval '2 hours'",
+        ),
+        (
+            "'2026-01-01' + interval '1 day'",
+            "`text` and `interval`",
+            "date + interval",
+        ),
+        ("-interval '1 hour'", "cannot negate `interval`", "int"),
+        ("interval '1 hour' + null", "literal `null`", "coalesce"),
+        // Une durée ne se compare qu'à une durée.
+        (
+            "(now() - s.seen_at > 5)",
+            "cannot compare `interval` with `int`",
+            "interval '2 hours'",
+        ),
+        (
+            "(now() - s.seen_at > '2 hours')",
+            "cannot compare `interval` with `text`",
+            "interval '2 hours'",
+        ),
+        (
+            "(s.qty < interval '1 hour')",
+            "cannot compare `int` with `interval`",
+            "extract(epoch from",
+        ),
+        (
+            "(s.seen_at > interval '1 hour')",
+            "cannot compare `timestamp` with `interval`",
+            "extract(epoch from",
+        ),
+        // Une durée ne sort pas d'une requête.
+        ("now() - s.seen_at", "cannot return an `interval`", "extract(epoch from"),
+        ("interval '1 hour'", "cannot return an `interval`", "extract(epoch from"),
+        (
+            "s.qty * interval '1 minute'",
+            "cannot return an `interval`",
+            "extract(epoch from",
+        ),
+        (
+            "coalesce(now() - s.seen_at, interval '0 seconds')",
+            "cannot return an `interval`",
+            "extract(epoch from",
+        ),
+        (
+            "coalesce(now() - s.seen_at, 0)",
+            "expected `interval`, found `int`",
+            "types never convert",
+        ),
+        (
+            "coalesce(s.qty, interval '1 hour')",
+            "expected `int`, found `interval`",
+            "extract(epoch from",
+        ),
+        (
+            "length(now() - s.seen_at)",
+            "expected `text`, found `interval`",
+            "extract(epoch from",
+        ),
+        // extract : champ ou type hors liste.
+        (
+            "extract(week from s.seen_at)",
+            "no field `week` for `timestamp`",
+            "`year`, `month`, `day`, `hour`, `minute`, `second`, `dow`, `epoch`",
+        ),
+        (
+            "extract(quarter from s.bought)",
+            "no field `quarter` for `date`",
+            "fields of `date`: `year`, `month`, `day`, `dow`",
+        ),
+        (
+            "extract(hour from s.bought)",
+            "no field `hour` for `date`",
+            "fields of `date`: `year`, `month`, `day`, `dow`",
+        ),
+        (
+            "extract(epoch from s.bought)",
+            "no field `epoch` for `date`",
+            "fields of `date`",
+        ),
+        (
+            "extract(day from now() - s.seen_at)",
+            "no field `day` for `interval`",
+            "fields of `interval`: `epoch`",
+        ),
+        ("extract(hours from s.seen_at)", "no field `hours`", "`hour`"),
+        (
+            "extract(year from s.qty)",
+            "cannot `extract` from `int`",
+            "of a `date`: `year`, `month`, `day`, `dow`",
+        ),
+        ("extract(year from s.label)", "cannot `extract` from `text`", "`epoch`"),
+        (
+            "extract(year from '2026-01-01')",
+            "cannot `extract` from `text`",
+            "`epoch`",
+        ),
+        ("extract(year from null)", "cannot `extract` from `null`", "`epoch`"),
+        // date(...) : un instant seulement.
+        (
+            "date(s.bought)",
+            "argument of `date`: expected `timestamp`, found `date`",
+            "timestamp",
+        ),
+        (
+            "date(s.qty)",
+            "argument of `date`: expected `timestamp`, found `int`",
+            "timestamp",
+        ),
+        (
+            "date(now() - s.seen_at)",
+            "expected `timestamp`, found `interval`",
+            "extract(epoch from",
+        ),
+        ("date(null)", "argument of `date`", "timestamp"),
+        ("date('yesterday')", "is not a timestamp", "RFC 3339"),
+    ] {
+        let e = one_error(&time_view(&format!(
+            "select s.id, {expr} as x from stock s where s.owner = session.user_id limit 10"
+        )));
+        assert_eq!(e.code, "E0205", "{expr}: {e:?}");
+        assert!(e.message.contains(needle), "{expr}: {}", e.message);
+        assert!(e.fix.contains(fix), "{expr}: {}", e.fix);
+    }
+    let e = one_error(&time_view(
+        "select s.id, date(s.seen_at, s.seen_at) as x from stock s where s.owner = session.user_id limit 10",
+    ));
+    assert_eq!((e.code, e.fix.as_str()), ("E0204", "write `date(timestamp)`"));
+
+    // Agrégats : ni somme ni résultat d'une durée ; ses secondes, oui.
+    let e = one_error(&time_view(
+        "select sum(now() - s.seen_at) as x from stock s where s.owner = session.user_id limit 10",
+    ));
+    assert!(e.code == "E0205" && e.fix.contains("extract(epoch from"), "{e:?}");
+    let e = one_error(&time_view(
+        "select max(now() - s.seen_at) as x from stock s where s.owner = session.user_id limit 10",
+    ));
+    assert!(
+        e.code == "E0205" && e.message.contains("cannot return an `interval`"),
+        "{e:?}"
+    );
+    let got = codes(
+        &time_view(
+            "select s.label, extract(epoch from max(now() - s.seen_at)) as oldest, sum(extract(epoch from now() - s.seen_at)) / 60 as minutes,
+                    count(*) filter (where extract(dow from s.seen_at) % 6 = 0) as weekend
+             from stock s where s.owner = session.user_id group by s.label limit 10",
+        ),
+        HOME,
+        TOML,
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Une colonne hors du groupe reste refusée sous `extract` et `date`.
+    for expr in [
+        "extract(hour from s.seen_at)",
+        "date(s.seen_at)",
+        "s.seen_at + interval '1 hour'",
+    ] {
+        let got = codes(
+            &time_view(&format!(
+                "select s.label, {expr} as x from stock s where s.owner = session.user_id group by s.label limit 10"
+            )),
+            HOME,
+            TOML,
+        );
+        assert_eq!(got, ["E0214"], "{expr}");
+    }
+}
+
+#[test]
+fn an_interval_is_neither_a_column_nor_a_parameter_nor_a_result() {
+    // Type de colonne, de paramètre de vue, d'action, de prédicat : E0208.
+    for src in [
+        "table slots (id id primary key, length interval not null);".to_string(),
+        time_view("select s.id from stock s where s.owner = session.user_id limit 10").replace("n int", "n interval"),
+        format!(
+            "{STOCK} action a(d interval) as begin delete from stock where owner = session.user_id; end; policy a: authenticated;"
+        ),
+        "predicate long(d interval) as :d > interval '1 hour';".to_string(),
+    ] {
+        let e = one_error(&src);
+        assert_eq!(e.code, "E0208", "{src}: {e:?}");
+        assert!(e.message.contains("unknown type `interval`"), "{e:?}");
+        assert!(e.fix.contains(":n * interval '1 minute'"), "{e:?}");
+    }
+    // Une énumération ne peut pas prendre ce nom.
+    assert_eq!(codes("enum interval ('a', 'b');", HOME, TOML), ["E0207"]);
+    // Ni stockée, ni rendue par une action.
+    for (body, needle) in [
+        (
+            "update stock set qty = now() - seen_at where owner = session.user_id;",
+            "expected `int`, found `interval`",
+        ),
+        (
+            "insert into stock (owner, qty, price, label, bonus) values (session.user_id, 1, 1, 'x', interval '1 hour');",
+            "expected `int`, found `interval`",
+        ),
+        (
+            "insert into stock (owner, qty, price, label, bonus) select s.owner, 1, 1, 'x', now() - s.seen_at from stock s where s.owner = session.user_id;",
+            "expected `int`, found `interval`",
+        ),
+        (
+            "update stock set seen_at = interval '1 hour' where owner = session.user_id;",
+            "expected `timestamp`, found `interval`",
+        ),
+        (
+            "return now() - now() as waited;",
+            "an action cannot return an `interval`",
+        ),
+        (
+            "return 2 * interval '1 hour' as waited;",
+            "an action cannot return an `interval`",
+        ),
+    ] {
+        let e = one_error(&format!(
+            "{STOCK} action a() as begin {body} end; policy a: authenticated;"
+        ));
+        assert_eq!(e.code, "E0205", "{body}: {e:?}");
+        assert!(e.message.contains(needle), "{body}: {}", e.message);
+        assert!(e.fix.contains("extract(epoch from"), "{body}: {}", e.fix);
+    }
+    // Les secondes d'une durée, elles, se stockent et se rendent.
+    let res = check(&app(
+        &format!(
+            "{STOCK}
+             action a(pct int, minutes int) as begin
+               check :pct between 0 and 100 else 'pct';
+               update stock set qty = extract(epoch from now() - seen_at) / 60, price = (price * (100 - :pct) + 50) / 100,
+                                seen_at = seen_at + :minutes * interval '1 minute', bought = date(seen_at)
+               where owner = session.user_id;
+               return extract(epoch from :minutes * interval '1 minute') as seconds, :minutes % 15 as rest, now() + interval '1 day' as until;
+             end;
+             policy a: authenticated;
+             action b(minutes int) as begin
+               update stock set seen_at = seen_at + :minutes * interval '1 minute' where owner = session.user_id;
+             end;
+             policy b: authenticated;
+             predicate stale(at timestamp) as now() - :at >= interval '2 hours';
+             predicate office_hours(at timestamp) as extract(hour from :at) between 9 and 17 and extract(minute from :at) % 15 = 0;
+             view old() as select s.id from stock s where s.owner = session.user_id and stale(s.seen_at) and office_hours(s.seen_at) limit 10;
+             policy old: exists (select 1 from stock x where x.owner = session.user_id and x.seen_at > now() - interval '7 days' and extract(dow from x.seen_at) % 7 <> 0);"
+        ),
+        HOME,
+        TOML,
+    ));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    // `division_by_zero` s'annonce là où l'action divise, et là seulement.
+    let codes_of = |n: &str| p.actions[p.action(n).unwrap()].error_codes.clone();
+    assert!(codes_of("a").contains(&"division_by_zero".to_string()));
+    assert!(codes_of("a").contains(&"overflow".to_string()));
+    assert!(!codes_of("b").contains(&"division_by_zero".to_string()));
+    assert!(codes_of("b").contains(&"overflow".to_string()));
+    assert!(!codes_of("add_note").contains(&"division_by_zero".to_string()));
+    // Le texte de la règle rend la source.
+    let old = &p.views[p.view("old").unwrap()];
+    assert!(
+        old.policy_text
+            .ends_with("x.seen_at > now() - interval '7 days' and extract(dow from x.seen_at) % 7 <> 0)"),
+        "{}",
+        old.policy_text
+    );
+}
+
+#[test]
+fn durations_bound_a_timestamp_index_only_when_they_read_no_column_of_the_table() {
+    // Les rendez-vous d'un jour : deux bornes sur l'index, aucun filtre.
+    let plan = time_plan(
+        "select s.id from stock s where s.owner = session.user_id and s.seen_at >= :d + interval '0 seconds' and s.seen_at < :d + interval '1 day' order by s.seen_at, s.id limit 10",
+    );
+    assert!(
+        plan.contains(
+            "IndexOnlyRange stock using i/stock/owner+seen_at where owner = session.user_id and seen_at >= :d + interval '0 seconds' and seen_at < :d + interval '1 day'"
+        ),
+        "{plan}"
+    );
+    assert!(!plan.contains("Filter"), "{plan}");
+    // « En attente depuis deux heures ou plus » : égalités, puis la borne calculée.
+    let plan = time_plan(
+        "select s.id, s.qty from stock s where s.owner = session.user_id and s.label = 'pending' and s.seen_at <= now() - interval '2 hours' limit 10",
+    );
+    assert!(
+        plan.contains(
+            "IndexRange stock using i/stock/owner+label+seen_at where owner = session.user_id and label = 'pending' and seen_at <= now() - interval '2 hours'"
+        ),
+        "{plan}"
+    );
+    assert!(!plan.contains("Filter"), "{plan}");
+    // « Dans les 24 heures » ; durée calculée d'un paramètre ; `extract` et
+    // `date(...)` d'un paramètre ; division.
+    for (cond, bound) in [
+        (
+            "s.seen_at >= now() and s.seen_at < now() + interval '24 hours'",
+            "seen_at >= now() and seen_at < now() + interval '1 day'",
+        ),
+        (
+            "s.seen_at between :t - :n * interval '1 minute' and :t + interval '90 seconds'",
+            "seen_at >= :t - :n * interval '1 minute' and seen_at <= :t + interval '90 seconds'",
+        ),
+        (
+            "s.seen_at > :d + 1 + interval '0 seconds'",
+            "seen_at > :d + 1 + interval '0 seconds'",
+        ),
+        ("s.bought >= date(:t) - 7", "bought >= date(:t) - 7"),
+        (
+            "s.bought < date(now() + interval '36 hours')",
+            "bought < date(now() + interval '36 hours')",
+        ),
+        ("s.qty >= extract(hour from :t)", "qty >= extract(hour from :t)"),
+        (
+            "s.qty = extract(epoch from :t - now()) / 60",
+            "qty = extract(epoch from :t - now()) / 60",
+        ),
+        ("s.qty <= :n / 2 % 10", "qty <= :n / 2 % 10"),
+    ] {
+        let plan = time_plan(&format!(
+            "select s.id, s.price from stock s where s.owner = session.user_id and {cond} limit 10"
+        ));
+        assert!(
+            plan.contains(&format!("where owner = session.user_id and {bound}\n")),
+            "{cond}\n{plan}"
+        );
+        assert!(!plan.contains("Filter"), "{cond}\n{plan}");
+    }
+    // Lit une colonne de la table : filtre après la lecture, jamais une borne.
+    for (cond, filter) in [
+        (
+            "s.seen_at + s.qty * interval '1 minute' > :t",
+            "Filter stock.seen_at + stock.qty * interval '1 minute' > :t",
+        ),
+        (
+            "now() - s.seen_at >= interval '2 hours'",
+            "Filter now() - stock.seen_at >= interval '2 hours'",
+        ),
+        (
+            "extract(hour from s.seen_at) >= 9",
+            "Filter extract(hour from stock.seen_at) >= 9",
+        ),
+        ("date(s.seen_at) = :d", "Filter date(stock.seen_at) = :d"),
+        (
+            "s.seen_at >= s.bought + interval '0 seconds'",
+            "Filter stock.seen_at >= stock.bought + interval '0 seconds'",
+        ),
+        ("s.qty / 2 = :n", "Filter stock.qty / 2 = :n"),
+        ("s.qty % 15 = 0", "Filter stock.qty % 15 = 0"),
+    ] {
+        let plan = time_plan(&format!(
+            "select s.id from stock s where s.owner = session.user_id and {cond} limit 10"
+        ));
+        assert!(plan.contains(filter), "{plan}");
+        // La ligne est lue : la colonne du filtre n'est pas dans l'index.
+        assert!(
+            plan.contains("IndexRange stock using i/stock/owner where owner = session.user_id\n"),
+            "{plan}"
+        );
+    }
+    // Une durée seule ne borne pas une table, pas plus qu'un littéral : parcours complet.
+    for cond in [
+        "s.seen_at <= now() - interval '2 hours'",
+        "s.label = 'pending' and s.seen_at <= now() - interval '2 hours'",
+        "extract(hour from s.seen_at) = :n",
+        "s.qty = extract(hour from now())",
+    ] {
+        assert_eq!(
+            codes(
+                &time_view(&format!("select s.id from stock s where {cond} limit 10")),
+                HOME,
+                TOML
+            ),
+            ["E0401"],
+            "{cond}"
+        );
+    }
+}
+
+/// Un lien symbolique ou un fichier spécial de `static/` n'est jamais lu :
+/// il servirait un fichier hors de l'application, ou bloquerait la lecture.
+#[cfg(unix)]
+#[test]
+fn static_links_and_special_files_are_refused() {
+    let dir = std::env::temp_dir().join(format!("lingot-static-links-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("static")).unwrap();
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("secret.txt"), "secret").unwrap();
+    std::fs::write(dir.join("static/ok.txt"), "ok").unwrap();
+    std::os::unix::fs::symlink(dir.join("secret.txt"), dir.join("static/leak.txt")).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", dir.join("static/zero.txt")).unwrap();
+    let set = lingot_check::SourceSet::load(&dir).unwrap();
+    let names: Vec<&str> = set.statics.iter().map(|s| s.0.as_str()).collect();
+    assert_eq!(names, ["leak.txt@", "ok.txt", "zero.txt@"]);
+    assert!(set.statics.iter().all(|s| s.0 == "ok.txt" || s.1.is_empty()));
+    let res = check(&set);
+    let refused: Vec<&str> = res
+        .errors
+        .iter()
+        .filter(|e| e.code == "E0108")
+        .map(|e| e.message.as_str())
+        .collect();
+    assert_eq!(refused.len(), 2, "{:#?}", res.errors);
+    assert!(refused.iter().all(|m| m.contains("symbolic link")), "{refused:?}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

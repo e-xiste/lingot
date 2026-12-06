@@ -244,3 +244,7 @@ Questions ouvertes : pas d'adresse à empreinte (cache long) ; pas de sous-dossi
 Arithmétique `+ - *` de bout en bout (analyse, typage, plans, exécution, `explain`), écrite par un sous-agent sur spécification stricte puis relue ; `sum` passe en addition vérifiée. 112 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Intégration continue GitHub en place. Non fait : campagne de charge après ce changement (l'évaluation gagne une branche, aucune allocation par ligne) ; test dédié du débordement par formulaire HTML.
 
 Questions ouvertes : division et arrondi (à trancher avec les montants) ; second cahier des charges rédigé (`docs/09-reservations-cahier-des-charges.md`), à relire avant d'écrire sa suite de tests.
+
+## Calcul, seconde tranche (6 décembre 2026)
+
+Division, modulo, durées, `extract`, `date(ts)` ; durcissement de `static/` après le rapport n° 4 du testeur. 127 tests unitaires, `fmt` et `clippy` propres, suite d'acceptation gelée repassée. Une application de créneaux (fin de créneau, quart d'heure, chevauchement, jour local borné par l'index) compile au premier essai. Non fait : mesure de performance ; `serve` de bout en bout avec un fuseau lu dans `/usr/share/zoneinfo` pour `extract` (les tests passent par une règle POSIX).

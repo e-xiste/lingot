@@ -1195,26 +1195,22 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// `a * b` : lie plus fort que `+` et `-`.
+    /// `a * b`, `a / b`, `a % b` : lient plus fort que `+` et `-`, associatifs
+    /// à gauche.
     fn product(&mut self) -> PResult<Expr> {
         let mut left = self.unary()?;
         loop {
-            match self.peek() {
-                Tok::Star => {}
-                Tok::Other(o) if o == "/" || o == "%" => {
-                    let what = format!("the operator `{o}`");
-                    return self.unsupported(
-                        &what,
-                        "division and modulo do not exist yet: the arithmetic operators are `+`, `-` and `*`; store the computed value in a column or pass it as a parameter",
-                    );
-                }
+            let op = match self.peek() {
+                Tok::Star => ArithOp::Mul,
+                Tok::Other(o) if o == "/" => ArithOp::Div,
+                Tok::Other(o) if o == "%" => ArithOp::Mod,
                 _ => return Ok(left),
-            }
+            };
             self.arith_term()?;
             let span = self.bump().span;
             let right = self.unary()?;
             left = Expr {
-                kind: ExprKind::Arith(ArithOp::Mul, Box::new(left), Box::new(right)),
+                kind: ExprKind::Arith(op, Box::new(left), Box::new(right)),
                 span,
             };
         }
@@ -1257,7 +1253,7 @@ impl<'a> Parser<'a> {
                     ),
                     _ => self.unsupported(
                         &format!("the operator `{o}`"),
-                        "the operators are `+`, `-`, `*` and the comparisons `=`, `<>`, `<`, `<=`, `>`, `>=`; compute anything else in the caller or store it",
+                        "the operators are `+`, `-`, `*`, `/`, `%` and the comparisons `=`, `<>`, `<`, `<=`, `>`, `>=`; compute anything else in the caller or store it",
                     ),
                 };
             }
@@ -1458,10 +1454,37 @@ impl<'a> Parser<'a> {
                     ExprKind::SessionUserId
                 }
                 "interval" if matches!(self.peek_at(1), Tok::Str(_)) => {
-                    return self.unsupported(
-                        "`interval`",
-                        "add or subtract a number of days: `today() - 7`; a `timestamp` has no arithmetic, pass its bound as a parameter",
-                    );
+                    self.bump();
+                    let Tok::Str(text) = self.bump().tok else {
+                        return Err(Abort);
+                    };
+                    match interval_micros(&text) {
+                        Some(micros) => ExprKind::Interval { micros, text },
+                        None => {
+                            return self.fail(
+                                "E0110",
+                                span,
+                                format!("interval '{text}' is not part of Lingot"),
+                                "write `interval '<n> <unit>'`: one unsigned whole number and one unit among `second`, `minute`, `hour`, `day` (or their plurals), for example `interval '90 minutes'`; for any other duration multiply: `:n * interval '1 minute'`".into(),
+                            );
+                        }
+                    }
+                }
+                "extract" if matches!(self.peek_at(1), Tok::LParen) => {
+                    let form = "write `extract(<field> from <value>)`, for example `extract(hour from t.starts_at)`";
+                    self.bump();
+                    self.bump();
+                    let field = self.ident("a field name")?;
+                    self.expect_kw("from", form)?;
+                    self.enter()?;
+                    let inner = self.expr();
+                    self.depth -= 1;
+                    let inner = inner?;
+                    self.expect(Tok::RParen, form)?;
+                    ExprKind::Extract {
+                        field,
+                        expr: Box::new(inner),
+                    }
                 }
                 "case" => {
                     return self.unsupported(
@@ -1550,4 +1573,22 @@ impl<'a> Parser<'a> {
         };
         Ok(Expr { kind, span })
     }
+}
+
+/// Lit le texte d'un littéral `interval` : `<n> <unité>`, un entier non signé,
+/// une espace et une unité. Rend la durée en microsecondes ; `None` pour toute autre
+/// forme, ou si la durée ne tient pas dans 64 bits.
+fn interval_micros(text: &str) -> Option<i64> {
+    let (n, unit) = text.split_once(' ')?;
+    if n.is_empty() || n.len() > 18 || !n.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let per: i64 = match unit {
+        "second" | "seconds" => 1_000_000,
+        "minute" | "minutes" => 60_000_000,
+        "hour" | "hours" => 3_600_000_000,
+        "day" | "days" => 86_400_000_000,
+        _ => return None,
+    };
+    n.parse::<i64>().ok()?.checked_mul(per)
 }

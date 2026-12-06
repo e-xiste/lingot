@@ -134,14 +134,14 @@ Sous-ensemble de `select` accepté :
 |---|---|
 | Projection | colonnes, expressions (arithmétique comprise) avec `as alias` obligatoire, `array(select ...) as nom`, `(select <agrégat> ...) as nom` |
 | `from` | une table avec alias, puis `join` et `left join` sur des égalités de colonnes |
-| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
+| `where` | `and`, `or`, `not`, `=`, `<>`, `<`, `<=`, `>`, `>=`, `between`, `+`, `-`, `*`, `/`, `%`, `is null`, `is not null`, `in (littéraux)`, `exists (...)`, `not exists (...)`, appels de prédicats |
 | Filtre optionnel | `(:p is null or <condition utilisant :p>)`, seule forme admise |
 | Agrégats | `count(*)`, `count(col)`, `sum(col)`, `min(col)`, `max(col)`, chacun avec `filter (where ...)` facultatif ; l'argument peut être un calcul : `sum(l.qty * l.price)` |
 | `group by` | colonnes |
 | `order by` | colonnes, `asc` ou `desc`, `nulls first` ou `nulls last` |
-| Fonctions | `now()`, `today()`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
+| Fonctions | `now()`, `today()`, `date(timestamp)`, `extract(champ from x)`, `lower(text)`, `length(text)`, `coalesce(a, b)` |
 
-`today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC.
+`today()` est le jour courant dans le fuseau `[server] timezone` de `lingot.toml` (nom IANA comme `"Europe/Paris"`, lu dans `/usr/share/zoneinfo` ; UTC par défaut, ajout du 5 décembre 2026). `now()` et les `timestamp` restent en UTC ; `extract`, `date(...)` et `date ± interval` lisent le même fuseau que `today()` (voir « seconde tranche » plus bas).
 
 
 `array(select ...)` rend une liste d'objets pour chaque ligne. La sous-requête est corrélée par égalité, porte son propre `order by` et un `limit` ≤ 100.
@@ -158,7 +158,7 @@ Règles de performance, vérifiées à la compilation :
 
 Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
 
-- Opérateurs binaires `+`, `-`, `*`. `*` lie plus fort que `+` et `-` ; à priorité égale, l'évaluation va de gauche à droite ; les parenthèses regroupent. Le moins unaire s'applique à un `int` (`-t.qty`, `-(a + b)`). La division `/` et le modulo `%` n'existent pas encore : E0110.
+- Opérateurs binaires `+`, `-`, `*`. `*` lie plus fort que `+` et `-` ; à priorité égale, l'évaluation va de gauche à droite ; les parenthèses regroupent. Le moins unaire s'applique à un `int` (`-t.qty`, `-(a + b)`). La division `/` et le modulo `%` sont venus avec la seconde tranche, ci-dessous.
 - Types admis, tout autre mélange étant une E0205 :
 
 | Opération | Résultat |
@@ -167,13 +167,51 @@ Jusqu'ici toute arithmétique était refusée par E0110. Première tranche :
 | `date + int`, `date - int`, `int + date` | `date`, décalée d'autant de jours |
 | `date - date` | `int`, un nombre de jours |
 
-  Aucune arithmétique sur `timestamp`, `text`, `bool`, `id` ni sur une énumération. Les types ne se convertissent pas. Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
+  Aucune arithmétique sur `text`, `bool`, `id` ni sur une énumération ; celle des `timestamp` passe par les durées de la seconde tranche. Les types ne se convertissent pas. Un littéral texte à côté d'une date se lit comme une date (`:d - '2026-01-01'`). Le littéral `null` comme opérande est refusé (E0205) : le résultat serait toujours `null`.
 - `null` se propage : un opérande `null` donne `null`. Le résultat d'un calcul peut donc être `null` dès qu'un opérande peut l'être, et ne va alors pas dans une colonne `not null` sans `coalesce`.
-- Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
+- Débordement : les `int` sont des entiers signés de 64 bits, calculés avec vérification ; une date reste entre `0000-01-01` et `9999-12-31`, un instant aussi. Hors de ces bornes, l'exécution s'arrête avec le code `overflow`, sans enroulement ni valeur approchée. Dans une action, c'est un échec comme celui d'un `check` : rien n'est écrit. Dans une vue, la requête échoue : 400, `{"error": {"code": "overflow"}}` par l'API, page d'erreur 400 portant `X-Lingot-Error: overflow` pour une page.
 - Où : partout où une expression est admise. Projection d'une vue (avec `as nom`), `where`, bornes d'un `between`, `check`, `values`, `set` d'un `update`, `return`, argument et `filter` d'un agrégat (`sum(l.qty * l.price)`), corps d'un `predicate`, condition d'une `policy`. Le `set` d'un `update` lit la ligne qu'il modifie : `update stock set qty = qty + 1 where ...`. Un défaut de colonne ou de paramètre, un élément de `in (...)`, un argument de `load`, `group by` et `order by` n'acceptent toujours pas de calcul.
 - Index : un calcul qui ne lit aucune colonne de la table filtrée (paramètres, littéraux, `today()`, colonnes d'une table déjà jointe) est une valeur fixe pour la requête et borne l'index comme le ferait un paramètre : `where t.user_id = session.user_id and t.due >= today() - 7` parcourt l'index `(user_id, due)` à partir de la borne. Un calcul qui lit une colonne de la table (`t.due + 7 >= today()`) est un filtre appliqué après la lecture de l'index, jamais une borne. Une égalité avec un calcul sans paramètre ni colonne (`t.day = today() - 1`) ne suffit pas plus qu'un littéral à borner une table (E0401).
 - Règles d'accès : un paramètre pris dans un calcul ne compte pas comme « paramètre que la règle lit » pour E0305 (`where id = :id` est couvert, `where qty = :n + 1` ne l'est pas).
 - Plafond : mille opérateurs (logiques et arithmétiques confondus) par déclaration, au-delà E0106.
+
+#### Arithmétique, seconde tranche (ajout du 6 décembre 2026)
+
+Division, durées et lecture du calendrier. Tout ce que dit la première tranche (où un calcul est admis, `null`, débordement, index, règles d'accès, plafond) vaut ici.
+
+**Division et modulo entiers.** `int / int` et `int % int` rendent un `int`. Même priorité que `*`, de gauche à droite : `a / b * c` est `(a / b) * c`. Comme PostgreSQL, `/` tronque vers zéro (`-7 / 2` vaut `-3`) et `%` prend le signe du dividende (`-7 % 2` vaut `-1`). Aucun autre type n'admet `/` ni `%` (E0205). Diviseur nul : l'exécution s'arrête avec le code `division_by_zero`, par la même voie que `overflow` (400, rien n'est écrit, code ajouté à ceux de l'action). `-9223372036854775808 / -1` est un `overflow` ; son reste vaut 0. Un arrondi s'écrit `(prix * pourcent + 50) / 100`.
+
+**Durées.** `interval` est un type d'expression : ni colonne, ni paramètre (E0208), ni valeur projetée par une vue, rendue par une action ou stockée (E0205, dont le `fix` propose `extract(epoch from ...)`). Une durée naît d'un littéral ou d'une différence d'instants, et finit dans un instant, une comparaison ou un nombre de secondes.
+
+- Littéral : `interval '<n> <unité>'`, `n` entier non signé, une espace, une unité parmi `second`, `minute`, `hour`, `day` ou leurs pluriels. Toute autre forme (`'1 month'`, `'1 hour 30 minutes'`, `'1.5 hours'`, un signe) est une E0110. Une durée calculée se multiplie : `:n * interval '1 minute'`. Un jour vaut 24 heures.
+- Opérations, tout autre mélange étant une E0205 :
+
+| Opération | Résultat |
+|---|---|
+| `int * interval`, `interval * int` | `interval` |
+| `interval + interval`, `interval - interval` | `interval` |
+| `timestamp + interval`, `interval + timestamp`, `timestamp - interval` | `timestamp` |
+| `timestamp - timestamp` | `interval` |
+| `date + interval`, `date - interval` | `timestamp` |
+
+- `date ± interval` est le passage d'une date à un instant : minuit de ce jour dans le fuseau de l'application, décalé de la durée. `:day + interval '0 seconds'` est le début du jour. Si minuit n'existe pas ce jour-là (avance d'heure à minuit), c'est l'instant du changement ; s'il existe deux fois, le premier. Attention aux jours de changement d'heure : `:day + interval '1 day'` est minuit plus 24 heures, pas le minuit suivant ; le début du lendemain s'écrit `:day + 1 + interval '0 seconds'`.
+- Deux durées se comparent (`=`, `<>`, `<`, `<=`, `>`, `>=`, `between`) : `now() - t.created_at >= interval '2 hours'`. Une durée ne se compare à rien d'autre.
+- Pas de moins unaire, pas de division d'une durée, pas d'`interval + date` (écrire `date + interval`).
+- Une durée se compte en microsecondes, comme un instant, sur 64 bits signés ; au-delà, `overflow`.
+
+**`extract(<champ> from <expr>)`** rend un `int`.
+
+| Argument | Champs |
+|---|---|
+| `timestamp` | `year`, `month`, `day`, `hour`, `minute`, `second`, `dow` (0 = dimanche), `epoch` |
+| `date` | `year`, `month`, `day`, `dow` |
+| `interval` | `epoch` |
+
+Les champs calendaires d'un instant se lisent dans le fuseau de l'application ; `epoch` n'en dépend pas (secondes entières depuis 1970 UTC, arrondies vers le bas comme `second`). L'`epoch` d'une durée est son nombre de secondes entières, tronqué vers zéro. Tout autre champ ou type est une E0205 dont le `fix` liste les champs admis.
+
+**`date(<timestamp>)`** rend la `date` de l'instant dans le fuseau de l'application.
+
+**Index.** Comme en première tranche, une expression qui ne lit aucune colonne de la table filtrée borne l'index : `where b.staff_id = :staff and b.start >= :day + interval '0 seconds' and b.start < :day + 1 + interval '0 seconds'` parcourt l'index `(staff_id, start)` entre les deux bornes ; `where b.staff_id = :staff and b.status = 'pending' and b.created_at <= now() - interval '2 hours'` parcourt `(staff_id, status, created_at)`. Une expression qui lit une colonne de la table (`b.start + b.duration_min * interval '1 minute' > :start`, `extract(hour from b.start) = 9`, `date(b.start) = :day`) reste un filtre après lecture. La règle de base ne change pas : il faut toujours une égalité sur un paramètre, la session ou une colonne de jointure ; `b.status = 'pending'` seul ne borne pas une table (E0401).
 
 ### 4.5 `action`
 
@@ -201,7 +239,7 @@ Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions
 
 Les règles de performance des vues s'appliquent aux `where` et aux `select` des actions.
 
-Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`, `overflow` (débordement d'un calcul, ajout du 6 décembre 2026).
+Codes d'erreur produits par Lingot lui-même : `invalid_param` (valeur mal formée), `unique_violation`, `foreign_key_violation`, `overflow` (débordement d'un calcul) et `division_by_zero` (ajouts du 6 décembre 2026).
 
 Actions intégrées :
 
@@ -426,4 +464,4 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : division et modulo (`/`, `%`), arithmétique sur `timestamp`, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers, tâches planifiées, effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.

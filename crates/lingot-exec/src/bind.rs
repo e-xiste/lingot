@@ -23,6 +23,8 @@ pub fn expected(def: &ParamDef, enums: &[Vec<String>]) -> String {
         ColType::Text => "text".to_string(),
         ColType::Date => "date (YYYY-MM-DD)".to_string(),
         ColType::Timestamp => "timestamp (RFC 3339)".to_string(),
+        // Jamais le type d'un paramètre : le compilateur le refuse.
+        ColType::Interval => "interval".to_string(),
         ColType::Enum(e) => format!("one of: {}", enums[e as usize].join(", ")),
     };
     if def.required { format!("{ty}, required") } else { ty }

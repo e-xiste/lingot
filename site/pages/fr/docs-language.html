@@ -49,8 +49,9 @@ view note_detail(note_id id) returns one as
 <li>Toute vue est bornée : <code>returns one</code> (un objet, 404 sans ligne), <code>page n</code> (pagination par curseur) ou <code>limit n</code>.</li>
 <li>Jointures <code>join</code> et <code>left join</code> sur des égalités de colonnes ; <code>exists</code> ; agrégats <code>count</code>, <code>sum</code>, <code>min</code>, <code>max</code> avec <code>filter (where ...)</code> et <code>group by</code>.</li>
 <li>Lignes imbriquées par <code>array(select ...) as nom</code> ; total par ligne par <code>(select count(*) from ... where x.parent_id = p.id) as nom</code>.</li>
-<li>Refusés : <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, le fenêtrage, la division.</li>
-<li>Arithmétique : <code>+</code>, <code>-</code> et <code>*</code> sur les <code>int</code> ; <code>date + int</code> et <code>date - int</code> décalent une date en jours, <code>date - date</code> rend un nombre de jours. Un débordement n'enroule jamais : la requête échoue avec le code <code>overflow</code>. Une valeur calculée comme <code>today() - 7</code> peut borner un index.</li>
+<li>Refusés : <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, le fenêtrage.</li>
+<li>Durées : <code>interval '90 minutes'</code>, <code>timestamp ± interval</code>, <code>extract(hour from x)</code>, <code>date(x)</code>, dans le fuseau de l'application.</li>
+<li>Arithmétique : <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> et <code>%</code> sur les <code>int</code> ; <code>date + int</code> et <code>date - int</code> décalent une date en jours, <code>date - date</code> rend un nombre de jours. Un débordement n'enroule jamais : la requête échoue avec le code <code>overflow</code>. Une valeur calculée comme <code>today() - 7</code> peut borner un index.</li>
 </ul>
 <div class="callout"><p><strong>Jamais de parcours complet.</strong> Chaque table doit être atteinte par une égalité sur un paramètre, sur <code>session.user_id</code> ou sur une colonne de jointure. Une vue qui lirait toute une table ne compile pas. <code>lingot explain</code> montre le plan retenu.</p></div>
 

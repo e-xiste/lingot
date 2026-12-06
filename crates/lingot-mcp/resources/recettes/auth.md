@@ -31,7 +31,9 @@ page "/login" ()  render "login.html" layout "base.html";
 <main>{{> content}}</main>
 ```
 
-- `auth_signup` et `auth_login` ouvrent la session. Codes : `email_invalid`, `email_taken`, `password_too_short`, `invalid_credentials`, `rate_limited` (10 essais par minute et par adresse).
+- `auth_signup` et `auth_login` ouvrent la session. Codes : `email_invalid`, `email_taken`, `password_too_short`, `invalid_credentials`, `rate_limited`.
+- `rate_limited` : après 10 échecs dans la minute pour une adresse e-mail et un client, même le bon mot de passe est refusé jusqu'à la minute suivante. Réglage : `[auth] login_attempts_per_minute`.
+- Derrière un mandataire, écris `[server] proxies = 1` (le nombre de mandataires, 0 à 4), sinon tous les visiteurs comptent pour un seul client. Sans mandataire, laisse 0 : sinon un client lève la limite en forgeant `X-Forwarded-For`.
 - Les actions `auth_*` n'ont pas de `policy` : n'en écris pas.
 - Une page dont les vues exigent un utilisateur renvoie l'anonyme vers `login_page`. Une page sans `load` se protège par `authenticated`.
 - Dans la source : `session.user_id`. Pour l'adresse d'un utilisateur, joindre `auth_user u on u.id = m.user_id` et projeter `u.email`.

@@ -268,3 +268,16 @@ Deux défauts relevés par le POC et par la démonstration en ligne.
 Déjà couverts : rôles par table de profils et prédicats, cloisonnement, concurrence (un seul écrivain), pagination par curseur, fichiers statiques, import CSV.
 
 Points du sujet à reprendre avant d'écrire sa suite de tests : statuts laissés au choix (403 ou 404, `form-error` ou 413), test de l'exécution automatique en horloge réelle (fragile), lien de réinitialisation en `http://localhost:8080`.
+
+## Calcul, seconde tranche ; durcissement de `static/` (6 décembre 2026)
+
+Premier des neuf manques du sujet Réservations. Règles dans `docs/02-langage-v0.md`.
+
+- **`/` et `%`** entre `int`, sémantique de PostgreSQL (troncature vers zéro, signe du dividende). Division par zéro : code `division_by_zero`. L'arrondi au plus proche s'écrit `(p * :pct + 50) / 100` : pas de fonction d'arrondi, une seule manière.
+- **Durées** : `interval '<n> <unité>'` (seconde à jour ; ni mois ni forme composée, dont la longueur dépend du calendrier). Type d'expression seulement : jamais colonne, paramètre ni résultat. En interne un `int` de microsecondes typé à la compilation.
+- **`date ± interval`** rend un instant compté depuis minuit local. `:d + interval '1 day'` vaut minuit plus 24 heures ; le minuit suivant s'écrit `:d + 1 + interval '0 seconds'`, exact les jours de changement d'heure.
+- **`extract`** et **`date(ts)`** lisent l'heure locale de l'application (`timezone`).
+- Une égalité avec un littéral seul (`status = 'pending'`) ne borne toujours pas une table (E0401). La tâche planifiée du sujet (toutes les réservations en attente, sans utilisateur) demandera donc une règle propre aux tâches : à trancher avec le manque n° 3.
+- Tests qui affirmaient un refus devenu faux, changés au minimum : sources E0110 passées de `/` à `interval '1 week'` ou `'1 month'`, `now() - s.seen_at` devenu `now() + s.seen_at`.
+
+**`static/`** (rapport n° 4 du testeur) : un lien symbolique y était suivi (un lien vers `/etc/passwd` était servi) et un tube ou `/dev/zero` bloquait `check`. Lingot n'y lit plus que des fichiers ordinaires, sans suivre les liens, avec une lecture bornée ; le reste est une E0108. Restent ouverts, de gravité moindre : `dev` ne voit pas un fichier déplacé ; `srcset` et `/./static/` échappent à E0509 ; fenêtre fixe de la limite de connexion ; `X-Forwarded-Proto` cru sans mandataire déclaré ; `If-None-Match` faible.

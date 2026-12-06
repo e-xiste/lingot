@@ -239,12 +239,14 @@ impl CmpOp {
     }
 }
 
-/// Opérateur arithmétique. Ni division ni modulo.
+/// Opérateur arithmétique. `/` et `%` ne s'appliquent qu'aux `int`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArithOp {
     Add,
     Sub,
     Mul,
+    Div,
+    Mod,
 }
 
 impl ArithOp {
@@ -253,13 +255,15 @@ impl ArithOp {
             ArithOp::Add => "+",
             ArithOp::Sub => "-",
             ArithOp::Mul => "*",
+            ArithOp::Div => "/",
+            ArithOp::Mod => "%",
         }
     }
 
-    /// Priorité : `*` lie plus fort que `+` et `-`.
+    /// Priorité : `*`, `/` et `%` lient plus fort que `+` et `-`.
     pub fn prec(self) -> u8 {
         match self {
-            ArithOp::Mul => 2,
+            ArithOp::Mul | ArithOp::Div | ArithOp::Mod => 2,
             ArithOp::Add | ArithOp::Sub => 1,
         }
     }
@@ -289,8 +293,18 @@ pub enum ExprKind {
     And(Box<Expr>, Box<Expr>),
     Or(Box<Expr>, Box<Expr>),
     Cmp(CmpOp, Box<Expr>, Box<Expr>),
-    /// `a + b`, `a - b`, `a * b`.
+    /// `a + b`, `a - b`, `a * b`, `a / b`, `a % b`.
     Arith(ArithOp, Box<Expr>, Box<Expr>),
+    /// `interval '<n> <unité>'` : la durée en microsecondes, et son texte.
+    Interval {
+        micros: i64,
+        text: String,
+    },
+    /// `extract(<champ> from <expr>)`.
+    Extract {
+        field: Ident,
+        expr: Box<Expr>,
+    },
     /// Moins unaire devant autre chose qu'un littéral.
     Neg(Box<Expr>),
     Between(Box<Expr>, Box<Expr>, Box<Expr>),

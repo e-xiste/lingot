@@ -281,16 +281,8 @@ fn e0110_out_of_subset() {
         ),
         ("view v() as select t.id from t t limit 10 offset 5;", "page n"),
         (
-            "view v() as select t.a / 2 as x from t t limit 1;",
-            "division and modulo",
-        ),
-        (
-            "view v() as select t.a % 2 as x from t t limit 1;",
-            "division and modulo",
-        ),
-        (
-            "view v() as select t.id from t t where t.at > now() - interval '7 days' limit 1;",
-            "today() - 7",
+            "view v() as select t.id from t t where t.at > now() - interval '1 month' limit 1;",
+            "interval '<n> <unit>'",
         ),
         (
             "view v() as select t.id from t t where t.name like 'a%' limit 1;",
@@ -391,16 +383,14 @@ fn arithmetic_precedence_and_associativity() {
 
 #[test]
 fn arithmetic_limits() {
-    // Ni division ni modulo, où qu'ils soient.
+    // Division et modulo s'analysent partout (seconde tranche).
     for src in [
         "view v() as select t.a / 2 as x from t t limit 1;",
         "view v() as select t.a * 2 % 3 as x from t t limit 1;",
         "view v() as select t.id from t t where t.a = 4 / 2 limit 1;",
         "action a() as begin update t set a = a / 2 where id = 1; end;",
     ] {
-        let e = err(src);
-        assert_eq!(e.code, "E0110", "{src} -> {e:?}");
-        assert!(e.fix.contains("`+`, `-` and `*`"), "{e:?}");
+        ok(src);
     }
     // Une chaîne démesurée est refusée avant d'épuiser la pile.
     let e = err(&format!(
@@ -416,6 +406,161 @@ fn arithmetic_limits() {
     // Un défaut reste un littéral.
     let e = err("table t (id id primary key, d date default today() + 7);");
     assert_eq!(e.code, "E0101", "{e:?}");
+}
+
+// ---- Seconde tranche du calcul : division, modulo, durées, extract ----
+
+#[test]
+fn division_and_modulo_bind_like_multiplication() {
+    for (src, want) in [
+        ("t.a / 2", "(a / 2)"),
+        ("t.a % 2", "(a % 2)"),
+        ("t.a + t.b / 2", "(a + (b / 2))"),
+        ("t.a - t.b % 2", "(a - (b % 2))"),
+        ("t.a / t.b + 2", "((a / b) + 2)"),
+        // Même priorité que `*`, de gauche à droite.
+        ("t.a / t.b * t.c", "((a / b) * c)"),
+        ("t.a * t.b / t.c", "((a * b) / c)"),
+        ("t.a / t.b / t.c", "((a / b) / c)"),
+        ("t.a % t.b % t.c", "((a % b) % c)"),
+        ("t.a * t.b % t.c / 2", "(((a * b) % c) / 2)"),
+        ("t.a / (t.b / t.c)", "(a / (b / c))"),
+        ("(t.a + t.b) % 2", "((a + b) % 2)"),
+        ("-t.a / 2", "(neg(a) / 2)"),
+        ("t.a / -2", "(a / -2)"),
+        ("t.a * :n / 100 > t.b % 15", "((a * :n) / 100) > (b % 15)"),
+    ] {
+        assert_eq!(selected(src), want, "{src}");
+    }
+    // Comptés dans le plafond d'opérateurs, comme `+`.
+    let e = err(&format!(
+        "view v() as select t.a{} as x from t t limit 1;",
+        " / 1".repeat(1200)
+    ));
+    assert_eq!(e.code, "E0106", "{e:?}");
+}
+
+fn selected_expr(expr: &str) -> Expr {
+    let d = ok(&format!("view v(n int) as select {expr} as x from t t limit 1;"));
+    let Decl::View(v) = &d[0] else { panic!() };
+    v.select.items[0].expr.clone()
+}
+
+#[test]
+fn interval_literals() {
+    const S: i64 = 1_000_000;
+    for (text, micros) in [
+        ("0 seconds", 0),
+        ("1 second", S),
+        ("30 seconds", 30 * S),
+        ("1 minute", 60 * S),
+        ("90 minutes", 5400 * S),
+        ("1 hour", 3600 * S),
+        ("24 hours", 86_400 * S),
+        ("1 day", 86_400 * S),
+        ("7 days", 7 * 86_400 * S),
+        // Le pluriel ne dépend pas du nombre.
+        ("1 days", 86_400 * S),
+        ("2 hour", 7200 * S),
+        ("007 minutes", 420 * S),
+    ] {
+        let e = selected_expr(&format!("interval '{text}'"));
+        assert_eq!(
+            e.kind,
+            ExprKind::Interval {
+                micros,
+                text: text.to_string()
+            },
+            "{text}"
+        );
+    }
+    // Toute autre forme est refusée, et le `fix` dit quoi écrire.
+    for text in [
+        "1 month",
+        "1 year",
+        "1 week",
+        "1 hour 30 minutes",
+        "1.5 hours",
+        "-1 hour",
+        "+1 hour",
+        "hour",
+        "1",
+        "",
+        "1hour",
+        "1 Hour",
+        "1 h",
+        "1  hour",
+        " 1 hour",
+        "1 hour ",
+        "one hour",
+        "01:30:00",
+        "106751992 days",
+        "999999999999999999999 seconds",
+    ] {
+        let e = err(&format!(
+            "view v() as select t.id from t t where t.at > now() - interval '{text}' limit 1;"
+        ));
+        assert_eq!(e.code, "E0110", "{text} -> {e:?}");
+        assert!(e.message.contains(&format!("interval '{text}'")), "{e:?}");
+        assert!(
+            e.fix.contains("interval '<n> <unit>'") && e.fix.contains(":n * interval '1 minute'"),
+            "{e:?}"
+        );
+        assert!(e.line == 1 && e.column > 1, "{e:?}");
+    }
+    // La plus longue durée qui tient dans 64 bits.
+    selected_expr("interval '106751991 days'");
+    // Dans un calcul : `interval` lie comme une valeur.
+    let e = selected_expr("t.at + t.n * interval '1 minute'");
+    let ExprKind::Arith(ArithOp::Add, _, r) = &e.kind else {
+        panic!("{e:?}")
+    };
+    assert!(
+        matches!(&r.kind, ExprKind::Arith(ArithOp::Mul, _, i) if matches!(i.kind, ExprKind::Interval { micros: 60_000_000, .. })),
+        "{r:?}"
+    );
+    // Sans chaîne derrière, `interval` reste un nom ordinaire.
+    ok("view v() as select t.interval from t t limit 1;");
+}
+
+#[test]
+fn extract_and_date() {
+    let e = selected_expr("extract(hour from t.at)");
+    let ExprKind::Extract { field, expr } = &e.kind else {
+        panic!("{e:?}")
+    };
+    assert_eq!(field.name, "hour");
+    assert!(matches!(&expr.kind, ExprKind::Column { name, .. } if name == "at"));
+    // L'argument est une expression entière ; `extract` est une valeur comme une autre.
+    let e = selected_expr("extract(epoch from now() - t.at) / 60 % 15");
+    let ExprKind::Arith(ArithOp::Mod, l, _) = &e.kind else {
+        panic!("{e:?}")
+    };
+    let ExprKind::Arith(ArithOp::Div, x, _) = &l.kind else {
+        panic!("{l:?}")
+    };
+    assert!(
+        matches!(&x.kind, ExprKind::Extract { field, expr } if field.name == "epoch" && matches!(expr.kind, ExprKind::Arith(ArithOp::Sub, ..)))
+    );
+    // `date(...)` est un appel ordinaire.
+    let e = selected_expr("date(t.at)");
+    assert!(matches!(&e.kind, ExprKind::Call { name, args, .. } if name == "date" && args.len() == 1));
+    ok("action a(at timestamp) as begin
+          check extract(minute from :at) % 15 = 0 and extract(hour from :at) between 9 and 17 else 'slot';
+          update t set day = date(:at), fin = :at + n * interval '1 minute' where id = 1;
+        end;");
+    // Formes fautives : la correction montre la forme attendue.
+    for src in [
+        "view v() as select extract(t.at) as x from t t limit 1;",
+        "view v() as select extract(hour, t.at) as x from t t limit 1;",
+        "view v() as select extract('hour' from t.at) as x from t t limit 1;",
+        "view v() as select extract(hour from t.at as x from t t limit 1;",
+    ] {
+        let e = err(src);
+        assert_eq!(e.code, "E0101", "{src} -> {e:?}");
+    }
+    let e = err("view v() as select extract(hour, t.at) as x from t t limit 1;");
+    assert!(e.fix.contains("extract(<field> from <value>)"), "{e:?}");
 }
 
 // ---- Gabarits ----

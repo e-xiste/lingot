@@ -1,7 +1,8 @@
-//! Fuseau horaire de l'application : sert à `today()`. Lit les fichiers
-//! TZif du système (`/usr/share/zoneinfo`), sans dépendance.
+//! Fuseau horaire de l'application : sert à `today()`, à `extract`, à
+//! `date(...)` et au passage d'une date à un instant. Lit les fichiers TZif
+//! du système (`/usr/share/zoneinfo`), sans dépendance.
 
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 const ZONEINFO: &str = "/usr/share/zoneinfo";
 
@@ -25,7 +26,9 @@ pub struct Tz {
     rule: Option<(i32, i32, Rule, Rule)>,
 }
 
-static CURRENT: RwLock<Option<Tz>> = RwLock::new(None);
+/// `None` : UTC. Le fuseau est partagé, jamais copié : une exécution le
+/// prend une fois (`current`) et le lit ensuite sans verrou.
+static CURRENT: RwLock<Option<Arc<Tz>>> = RwLock::new(None);
 
 fn be32(b: &[u8]) -> i32 {
     i32::from_be_bytes([b[0], b[1], b[2], b[3]])
@@ -230,10 +233,19 @@ impl Tz {
 
 /// Fixe le fuseau du processus.
 pub fn set(tz: Tz) {
-    let tz = (tz != Tz::default()).then_some(tz);
+    let tz = (tz != Tz::default()).then(|| Arc::new(tz));
     match CURRENT.write() {
         Ok(mut c) => *c = tz,
         Err(p) => *p.into_inner() = tz,
+    }
+}
+
+/// Fuseau du processus ; `None` pour UTC. Un seul verrou, pris ici : les
+/// fonctions ci-dessous lisent ensuite ce fuseau autant de fois qu'il faut.
+pub fn current() -> Option<Arc<Tz>> {
+    match CURRENT.read() {
+        Ok(c) => c.clone(),
+        Err(_) => None,
     }
 }
 
@@ -242,6 +254,45 @@ pub fn offset_at(secs: i64) -> i32 {
     match CURRENT.read() {
         Ok(c) => c.as_ref().map_or(0, |t| t.offset_at(secs)),
         Err(_) => 0,
+    }
+}
+
+/// Seconde locale (comptée comme si le fuseau était UTC) d'un instant en
+/// microsecondes. `tz` absent : UTC.
+pub fn local_secs(tz: Option<&Tz>, micros: i64) -> i64 {
+    let secs = micros.div_euclid(1_000_000);
+    secs + tz.map_or(0, |t| i64::from(t.offset_at(secs)))
+}
+
+/// Jour d'un instant dans le fuseau `tz`.
+pub fn day_of(tz: Option<&Tz>, micros: i64) -> i32 {
+    local_secs(tz, micros).div_euclid(86_400) as i32
+}
+
+/// Instant, en secondes, où commence le jour `day` dans le fuseau `tz` :
+/// minuit local. Si minuit existe deux fois (recul d'heure), le premier ; s'il
+/// n'existe pas (avance d'heure à minuit), l'instant du changement.
+pub fn day_start(tz: Option<&Tz>, day: i32) -> i64 {
+    let local = i64::from(day) * 86_400;
+    let Some(tz) = tz else { return local };
+    // Décalages en vigueur la veille et le lendemain : un changement d'heure
+    // au plus les sépare.
+    let before = local - i64::from(tz.offset_at(local - 86_400));
+    let after = local - i64::from(tz.offset_at(local + 86_400));
+    let exact = |u: i64| u + i64::from(tz.offset_at(u)) == local;
+    if exact(before) || !exact(after) { before } else { after }
+}
+
+impl Tz {
+    /// Fuseau décrit par une chaîne POSIX seule (`CET-1CEST,M3.5.0,M10.5.0/3`),
+    /// sans fichier : la règle vaut pour toutes les années.
+    pub fn from_posix(s: &str) -> Option<Tz> {
+        let (std, dst, rules) = posix(s)?;
+        Some(Tz {
+            transitions: Vec::new(),
+            first: std,
+            rule: rules.map(|(a, b)| (std, dst, a, b)),
+        })
     }
 }
 
@@ -296,5 +347,39 @@ mod tests {
         if let Ok(tz) = Tz::load("Asia/Tokyo") {
             assert_eq!(tz.offset_at(ts(2026, 7, 1, 12)), 32_400);
         }
+    }
+
+    #[test]
+    fn days_start_at_local_midnight() {
+        let day = |y, m, d| days_from_civil(y, m, d) as i32;
+        // UTC : minuit.
+        assert_eq!(day_start(None, day(2026, 3, 29)), ts(2026, 3, 29, 0));
+        let paris = Tz::from_posix("CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+        let tz = Some(&paris);
+        // Hiver : UTC+1 ; été : UTC+2. Le 29 mars 2026 dure 23 heures, le
+        // 25 octobre 25 heures.
+        assert_eq!(day_start(tz, day(2026, 3, 29)), ts(2026, 3, 28, 23));
+        assert_eq!(day_start(tz, day(2026, 3, 30)), ts(2026, 3, 29, 22));
+        assert_eq!(day_start(tz, day(2026, 10, 25)), ts(2026, 10, 24, 22));
+        assert_eq!(day_start(tz, day(2026, 10, 26)), ts(2026, 10, 25, 23));
+        assert_eq!(day_start(tz, day(2026, 7, 1)), ts(2026, 6, 30, 22));
+        // Aller et retour : le début d'un jour est dans ce jour, la seconde
+        // d'avant dans le précédent.
+        for d in day(2026, 1, 1)..day(2027, 1, 2) {
+            let start = day_start(tz, d);
+            assert_eq!(day_of(tz, start * 1_000_000), d);
+            assert_eq!(day_of(tz, start * 1_000_000 - 1), d - 1);
+        }
+        // Avance d'heure à minuit (pas de 00:00 ce jour-là) : le jour commence
+        // à l'instant du changement. Recul à minuit : au premier des deux minuits.
+        let gap = Tz::from_posix("<-03>3<-02>,M9.1.0/0,M4.1.0/0").unwrap();
+        let tz = Some(&gap);
+        for d in day(2026, 1, 1)..day(2027, 1, 2) {
+            let start = day_start(tz, d);
+            assert_eq!(day_of(tz, start * 1_000_000), d, "{d}");
+            assert_eq!(day_of(tz, start * 1_000_000 - 1), d - 1, "{d}");
+        }
+        assert_eq!(day_start(tz, day(2026, 9, 6)), ts(2026, 9, 6, 3));
+        assert_eq!(local_secs(tz, ts(2026, 9, 6, 3) * 1_000_000), ts(2026, 9, 6, 1));
     }
 }

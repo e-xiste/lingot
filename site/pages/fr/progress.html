@@ -28,7 +28,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Fichiers statiques : feuilles de style, images, polices.</li>
 <li><span class="tag tag-done">Fait</span>Adresse du client derrière un mandataire, limite de connexion réglable.</li>
 <li><span class="tag tag-done">Fait</span>Arithmétique : <code>+</code>, <code>-</code>, <code>*</code>, dates relatives, total d'un produit.</li>
-<li><span class="tag tag-now">Ensuite</span>Calcul, suite : division et montants, fonctions de dates, recherche de texte.</li>
+<li><span class="tag tag-done">Fait</span>Division, durées, <code>extract</code>, dates en heure locale.</li>
+<li><span class="tag tag-now">Ensuite</span>E-mails par boîte d'envoi, tâche planifiée, horloge de test.</li>
+<li><span class="tag tag-todo">À faire</span>Recherche de texte, mise en forme des montants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-todo">À faire</span>Effets externes : e-mail, appels HTTP sortants, tâches planifiées, fichiers téléversés.</li>
 <li><span class="tag tag-todo">À faire</span>Comptes complets : mot de passe oublié, vérification d'adresse, rôles.</li>
@@ -73,6 +75,9 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
+<dt>6 décembre 2026</dt>
+<dd><p><strong>Division, durées, dates.</strong> <code>/</code> et <code>%</code> entre entiers, durées (<code>now() - interval '2 hours'</code>, <code>start + n * interval '1 minute'</code>), <code>extract</code> et <code>date()</code> en heure locale. C'est le premier des neuf manques relevés par le second cahier des charges.</p></dd>
+<dd><p><strong>Sécurité de <code>static/</code>.</strong> Notre agent testeur a montré qu'un lien symbolique posé dans <code>static/</code> était suivi et servi. Lingot n'y lit plus que des fichiers ordinaires.</p></dd>
 <dt>6 décembre 2026</dt>
 <dd><p><strong>Second cahier des charges.</strong> Une application de réservation de créneaux, avec montants, e-mails, fichiers téléversés, tâche planifiée et rôles : <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">le sujet</a> du prochain banc d'essai. Il a été écrit par un agent qui ne connaît pas Lingot. Lingot ne sait pas encore le livrer : le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> liste les neuf manques, qui ordonnent la suite.</p></dd>
 <dt>6 décembre 2026</dt>

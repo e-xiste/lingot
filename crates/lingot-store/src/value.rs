@@ -13,6 +13,10 @@ pub enum ColType {
     Timestamp,
     /// Indice de l'énumération dans le schéma.
     Enum(u16),
+    /// Durée : type d'expression seulement, que le compilateur ne donne
+    /// jamais à une colonne ni à un paramètre. À l'exécution, c'est un
+    /// `Value::Int` en microsecondes, l'unité des `timestamp`.
+    Interval,
 }
 
 /// Une valeur à l'exécution.
@@ -111,6 +115,10 @@ fn digits(b: &[u8]) -> Option<u32> {
 /// `9999-12-31`, ce que la forme `AAAA-MM-JJ` sait écrire.
 pub const DATE_MIN: i32 = -719_528;
 pub const DATE_MAX: i32 = 2_932_896;
+
+/// Bornes d'un instant, en microsecondes : les mêmes années que les dates.
+pub const TS_MIN: i64 = DATE_MIN as i64 * 86_400_000_000;
+pub const TS_MAX: i64 = (DATE_MAX as i64 + 1) * 86_400_000_000 - 1;
 
 /// Lit `AAAA-MM-JJ`.
 pub fn parse_date(s: &str) -> Option<i32> {
@@ -265,6 +273,8 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
         ColType::Text => Value::text(s),
         ColType::Date => Value::Date(parse_date(s)?),
         ColType::Timestamp => Value::Ts(parse_timestamp(s)?),
+        // Une durée n'a pas de forme texte : elle n'entre ni ne sort.
+        ColType::Interval => return None,
         ColType::Enum(e) => {
             let rank = enums.get(e as usize)?.iter().position(|v| v == s)?;
             Value::Enum(rank as u8)

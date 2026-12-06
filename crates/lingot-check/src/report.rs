@@ -49,6 +49,8 @@ pub fn fmt_expr(e: &Expr) -> String {
             };
             format!("{} {} {}", side(a, false), op.symbol(), side(b, true))
         }
+        ExprKind::Interval { text, .. } => format!("interval '{text}'"),
+        ExprKind::Extract { field, expr } => format!("extract({} from {})", field.name, fmt_expr(expr)),
         ExprKind::Neg(a) => match &a.kind {
             ExprKind::Arith(..) | ExprKind::Neg(_) => format!("-({})", fmt_expr(a)),
             _ => format!("-{}", fmt_expr(a)),
@@ -265,12 +267,25 @@ fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
     }
 }
 
+/// Écrit une durée comme un littéral, dans la plus grande unité exacte.
+fn fmt_interval(micros: i64) -> String {
+    let units = [(86_400_000_000, "day"), (3_600_000_000, "hour"), (60_000_000, "minute")];
+    let (n, unit) = units
+        .iter()
+        .find(|(per, _)| micros != 0 && micros % per == 0)
+        .map_or((micros / 1_000_000, "second"), |(per, unit)| (micros / per, *unit));
+    format!("interval '{n} {unit}{}'", if n == 1 { "" } else { "s" })
+}
+
 fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
     match e {
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => collect_slots(query, slots),
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-            collect_expr_slots(a, slots)
-        }
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _) => collect_expr_slots(a, slots),
         CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Arith(_, a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
@@ -306,6 +321,11 @@ impl Ex<'_> {
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
             CExpr::Coalesce(a, b) => format!("coalesce({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::Interval(micros) => fmt_interval(*micros),
+            // Le passage d'une date à un instant ne s'écrit pas dans la source.
+            CExpr::Unary(UnOp::DayStart, a) => self.expr(a, params),
+            CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),
+            CExpr::Unary(UnOp::Extract(part), a) => format!("extract({} from {})", part.name(), self.expr(a, params)),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {
                     CExpr::Arith(o, ..) if o.prec() < op.prec() || (right && o.prec() == op.prec()) => {
@@ -351,9 +371,12 @@ impl Ex<'_> {
                 self.line(depth, "Aggregate, one sub-plan per row".to_string());
                 self.query(query, params, depth + 1);
             }
-            CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-                self.sub(a, params, depth)
-            }
+            CExpr::Lower(a)
+            | CExpr::Length(a)
+            | CExpr::Unary(_, a)
+            | CExpr::Not(a)
+            | CExpr::IsNull(a, _)
+            | CExpr::InList(a, _) => self.sub(a, params, depth),
             CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);

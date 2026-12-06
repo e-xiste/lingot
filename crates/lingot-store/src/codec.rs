@@ -12,7 +12,9 @@ use crate::value::{ColType, Value};
 
 fn fixed_size(ty: ColType) -> Option<usize> {
     match ty {
-        ColType::Id | ColType::Int | ColType::Timestamp => Some(8),
+        // Une durée n'est jamais une colonne ; l'arme existe pour que le
+        // `match` reste exhaustif, et la range comme un `int`.
+        ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => Some(8),
         ColType::Date => Some(4),
         ColType::Bool | ColType::Enum(_) => Some(1),
         ColType::Text => None,
@@ -146,7 +148,7 @@ impl RowLayout {
                 };
                 match self.types[col] {
                     ColType::Id => Value::Id(u64::from_le_bytes(b8(off))),
-                    ColType::Int => Value::Int(i64::from_le_bytes(b8(off))),
+                    ColType::Int | ColType::Interval => Value::Int(i64::from_le_bytes(b8(off))),
                     ColType::Timestamp => Value::Ts(i64::from_le_bytes(b8(off))),
                     ColType::Date => {
                         Value::Date(i32::from_le_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]]))
@@ -235,7 +237,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             }
         }
         let width = match spec.ty {
-            ColType::Id | ColType::Int | ColType::Timestamp => 8,
+            ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => 8,
             ColType::Date => 4,
             ColType::Bool | ColType::Enum(_) => 1,
             ColType::Text => return false,
@@ -252,7 +254,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
         }
         vals[spec.col] = match spec.ty {
             ColType::Id => Value::Id(n),
-            ColType::Int => Value::Int((n ^ (1 << 63)) as i64),
+            ColType::Int | ColType::Interval => Value::Int((n ^ (1 << 63)) as i64),
             ColType::Timestamp => Value::Ts((n ^ (1 << 63)) as i64),
             ColType::Date => Value::Date(((n as u32) ^ (1 << 31)) as i32),
             ColType::Bool => Value::Bool(n != 0),
@@ -303,7 +305,7 @@ mod tests {
                 1 => u64::MAX - rng.next() % 3,
                 _ => rng.next(),
             }),
-            ColType::Int => Value::Int(match rng.next() % 4 {
+            ColType::Int | ColType::Interval => Value::Int(match rng.next() % 4 {
                 0 => (rng.next() % 5) as i64 - 2,
                 1 => i64::MIN + (rng.next() % 3) as i64,
                 2 => i64::MAX - (rng.next() % 3) as i64,

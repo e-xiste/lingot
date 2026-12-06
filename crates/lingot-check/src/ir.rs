@@ -61,9 +61,17 @@ pub enum CExpr {
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
     Coalesce(Box<CExpr>, Box<CExpr>),
-    /// `int op int`, `date ± int`, `int + date`, `date - date`. Un opérande
-    /// nul donne nul ; un débordement arrête l'exécution (`overflow`).
+    /// Calcul. Entiers : `+ - * / %`. Dates : `date ± int`, `int + date`,
+    /// `date - date`. Durées (des `Value::Int` en microsecondes) :
+    /// `int * durée`, `durée ± durée`, `instant ± durée`, `instant - instant`.
+    /// Un opérande nul donne nul ; un débordement ou une division par zéro
+    /// arrête l'exécution (`overflow`, `division_by_zero`).
     Arith(ArithOp, Box<CExpr>, Box<CExpr>),
+    /// Littéral `interval '...'`, en microsecondes. Vaut un `Value::Int` ;
+    /// distinct de `Const` pour que le plan l'affiche comme une durée.
+    Interval(i64),
+    /// Fonction du temps à un argument ; un argument nul donne nul.
+    Unary(UnOp, Box<CExpr>),
     Not(Box<CExpr>),
     And(Vec<CExpr>),
     Or(Vec<CExpr>),
@@ -82,6 +90,58 @@ pub enum CExpr {
     Agg(usize),
     /// Clé de groupe, dans une requête groupée.
     GroupKey(usize),
+}
+
+/// Champ lu par `extract`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Year,
+    Month,
+    Day,
+    Hour,
+    Minute,
+    Second,
+    /// Jour de la semaine, 0 = dimanche.
+    Dow,
+    /// Secondes entières : depuis 1970 UTC pour un instant, d'une durée sinon.
+    Epoch,
+}
+
+impl Part {
+    pub const ALL: [Part; 8] = [
+        Part::Year,
+        Part::Month,
+        Part::Day,
+        Part::Hour,
+        Part::Minute,
+        Part::Second,
+        Part::Dow,
+        Part::Epoch,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Part::Year => "year",
+            Part::Month => "month",
+            Part::Day => "day",
+            Part::Hour => "hour",
+            Part::Minute => "minute",
+            Part::Second => "second",
+            Part::Dow => "dow",
+            Part::Epoch => "epoch",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnOp {
+    /// Date vers instant : minuit de ce jour dans le fuseau de l'application.
+    /// C'est l'opérande gauche de `date ± interval`.
+    DayStart,
+    /// `date(timestamp)` : le jour de l'instant dans le fuseau de l'application.
+    DateOf,
+    /// `extract(<champ> from x)`, x étant un instant, une date ou une durée.
+    Extract(Part),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

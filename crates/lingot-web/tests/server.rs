@@ -742,3 +742,91 @@ async fn arithmetic_overflow_is_a_400() {
     let ok = send(port, "GET", "/api/counters/1/calc?a=1", &[], "").await;
     assert!(ok.body.starts_with("{\"r\":8,"), "{}", ok.body);
 }
+
+/// Une division par zéro suit la voie du débordement : 400 de code
+/// `division_by_zero`, par l'API comme par une page, et rien n'est écrit.
+/// Les durées et `extract` passent par le serveur comme tout autre calcul.
+#[tokio::test(flavor = "multi_thread")]
+async fn division_by_zero_is_a_400() {
+    let port = start_source(
+        "division",
+        "table prices (id id primary key, cents int not null, at timestamp not null);
+         action open(cents int, at timestamp) as begin
+           let id = insert into prices (cents, at) values (:cents, :at) returning id;
+           return :id as id;
+         end;
+         policy open: public;
+         action share(id id, parts int) as begin
+           update prices set cents = cents + 1 where id = :id;
+           update prices set cents = cents / :parts where id = :id;
+           return 100 % :parts as rest;
+         end;
+         policy share: public;
+         view calc(id id, pct int, per int) returns one as
+           select (p.cents * :pct + 50) / :per as discount, p.cents % :per as rest,
+                  p.at + :pct * interval '1 minute' as fin, extract(epoch from p.at + interval '1 hour' - p.at) as seconds,
+                  extract(hour from p.at) as hour, date(p.at) as day
+           from prices p where p.id = :id;
+         policy calc: public;
+         expose action open as post \"/api/prices\";
+         expose action share as post \"/api/prices/{id}/share\";
+         expose view calc as get \"/api/prices/{id}/calc\";
+         page \"/login\" () render \"login.html\";
+         page \"/calc/{id}\" (id id, pct int, per int) load c = calc(id => :id, pct => :pct, per => :per) render \"calc.html\";",
+        &[
+            ("login.html", "<p>login</p>"),
+            ("calc.html", "<p>d={{c.discount}} fin={{c.fin}}</p>"),
+        ],
+    )
+    .await;
+    let json = ("content-type", "application/json");
+    let made = send(
+        port,
+        "POST",
+        "/api/prices",
+        &[json],
+        "{\"cents\": 1999, \"at\": \"2026-12-07T09:15:00Z\"}",
+    )
+    .await;
+    assert_eq!((made.status, made.body.as_str()), (200, "{\"id\":1}"), "{}", made.head);
+    // arrondi(1999 × 15 / 100) = 300 ; 1999 % 100 = 99 ; 15 minutes plus tard.
+    let ok = send(port, "GET", "/api/prices/1/calc?pct=15&per=100", &[], "").await;
+    assert_eq!(
+        (ok.status, ok.body.as_str()),
+        (
+            200,
+            "{\"discount\":300,\"rest\":99,\"fin\":\"2026-12-07T09:30:00Z\",\"seconds\":3600,\"hour\":9,\"day\":\"2026-12-07\"}"
+        )
+    );
+    let page = send(port, "GET", "/calc/1?pct=15&per=100", &[], "").await;
+    assert_eq!(page.status, 200);
+    assert!(
+        page.body.contains("<p>d=300 fin=2026-12-07T09:30:00Z</p>"),
+        "{}",
+        page.body
+    );
+    // Vue : diviseur nul.
+    let r = send(port, "GET", "/api/prices/1/calc?pct=15&per=0", &[], "").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"division_by_zero\"}}")
+    );
+    let page = send(port, "GET", "/calc/1?pct=15&per=0", &[], "").await;
+    assert_eq!(
+        (page.status, page.header("x-lingot-error")),
+        (400, Some("division_by_zero"))
+    );
+    // Action : la première mise à jour est défaite avec la division fautive.
+    let r = send(port, "POST", "/api/prices/1/share", &[json], "{\"parts\": 0}").await;
+    assert_eq!(
+        (r.status, r.body.as_str()),
+        (400, "{\"error\":{\"code\":\"division_by_zero\"}}")
+    );
+    let ok = send(port, "GET", "/api/prices/1/calc?pct=0&per=1", &[], "").await;
+    assert!(ok.body.starts_with("{\"discount\":50,\"rest\":0,"), "{}", ok.body);
+    let r = send(port, "POST", "/api/prices/1/share", &[json], "{\"parts\": 3}").await;
+    assert_eq!((r.status, r.body.as_str()), (200, "{\"rest\":1}"));
+    // (1999 + 1) / 3 = 666, tronqué.
+    let ok = send(port, "GET", "/api/prices/1/calc?pct=0&per=1000", &[], "").await;
+    assert!(ok.body.starts_with("{\"discount\":0,\"rest\":666,"), "{}", ok.body);
+}

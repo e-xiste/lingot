@@ -81,20 +81,31 @@ impl SourceSet {
                     .file_name()
                     .map(|n| n.to_string_lossy().to_string())
                     .unwrap_or_default();
-                // Un sous-dossier ou un fichier trop gros est gardé vide : `check` le refuse (E0108).
-                let too_big = path.metadata().is_ok_and(|m| m.len() > ir::STATIC_MAX_BYTES as u64);
-                if path.is_dir() || too_big {
-                    let marker = if too_big {
-                        vec![0; ir::STATIC_MAX_BYTES + 1]
-                    } else {
-                        Vec::new()
-                    };
-                    set.statics
-                        .push((if too_big { name } else { format!("{name}/") }, marker));
+                // Jamais de lien suivi ni de fichier spécial lu : un lien
+                // symbolique servirait un fichier hors de l'application, un
+                // tube ou un périphérique bloquerait la lecture. Le type se
+                // lit sans suivre le lien ; `check` refuse ces entrées (E0108).
+                let Ok(meta) = std::fs::symlink_metadata(&path) else {
+                    set.unreadable
+                        .push((format!("static/{name}"), "cannot read file metadata".into()));
+                    continue;
+                };
+                if meta.is_dir() {
+                    set.statics.push((format!("{name}/"), Vec::new()));
                     continue;
                 }
-                match std::fs::read(&path) {
-                    Ok(body) => set.statics.push((name, body)),
+                if !meta.is_file() {
+                    set.statics.push((format!("{name}@"), Vec::new()));
+                    continue;
+                }
+                // Lecture bornée : la taille annoncée peut mentir ou changer.
+                let mut body = Vec::new();
+                let read = std::fs::File::open(&path).and_then(|f| {
+                    use std::io::Read;
+                    f.take(ir::STATIC_MAX_BYTES as u64 + 1).read_to_end(&mut body)
+                });
+                match read {
+                    Ok(_) => set.statics.push((name, body)),
                     Err(e) => set.unreadable.push((format!("static/{name}"), e.to_string())),
                 }
             }
@@ -110,9 +121,9 @@ pub struct Checked {
     pub errors: Vec<Diagnostic>,
 }
 
-const BUILTIN_TYPES: [&str; 6] = ["id", "int", "bool", "text", "date", "timestamp"];
-const BUILTIN_FUNCS: [&str; 9] = [
-    "now", "today", "lower", "length", "coalesce", "count", "sum", "min", "max",
+const BUILTIN_TYPES: [&str; 7] = ["id", "int", "bool", "text", "date", "timestamp", "interval"];
+const BUILTIN_FUNCS: [&str; 11] = [
+    "now", "today", "date", "extract", "lower", "length", "coalesce", "count", "sum", "min", "max",
 ];
 
 struct Decls<'a> {
@@ -166,6 +177,15 @@ fn static_files(src: &SourceSet, errs: &mut Vec<Diagnostic>) -> Vec<ir::StaticFi
                 name,
                 format!("`static/{name}` is a folder"),
                 "`static/` is flat: move the files up and name them `static/<file>`".to_string(),
+            );
+            continue;
+        }
+        if let Some(real) = name.strip_suffix('@') {
+            refuse(
+                real,
+                format!("`static/{real}` is a symbolic link or a special file"),
+                "copy the file itself into `static/`: Lingot serves regular files only and never follows a link"
+                    .to_string(),
             );
             continue;
         }
@@ -1269,6 +1289,9 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Po
     codes.insert(0, "invalid_param".to_string());
     if unit.arith {
         codes.push("overflow".to_string());
+    }
+    if unit.div {
+        codes.push("division_by_zero".to_string());
     }
     // Une écriture doit être bornée par ce que la règle contrôle : la
     // session, un paramètre que la règle lit, ou une ligne créée par l'action.
