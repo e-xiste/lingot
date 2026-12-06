@@ -427,3 +427,7 @@ Dernier manque de langage du sujet Réservations, hors e-mails. Règles dans `do
 Rapport n° 9 du testeur : la recette des créneaux écrivait `:day + interval '9 hours'` pour « 9 h ce jour-là » et obtenait 10 h le 29 mars, 8 h le 25 octobre, parce que la règle était « minuit local plus la durée ». Tout agent écrira cette expression avec cette intention : la règle change plutôt que la recette. `date ± interval` est désormais l'instant dont l'heure locale est minuit décalé de la durée (heure inexistante : décalée d'autant ; heure double : la première). `timestamp ± interval` reste exact.
 
 Trois attentes de `crates/lingot-exec/tests/durations.rs`, qui affirmaient l'ancienne règle les deux jours de changement d'heure (`date + interval '1 day'` = minuit + 24 h), sont alignées. Aucune application du dépôt n'utilise `date ± interval`.
+
+## Erreur de suivi : commits partiels pendant le travail d'un agent (6 décembre 2026)
+
+Les commits b31cdb7 et b0a5be7 ont cassé l'intégration continue : chacun embarquait un morceau du travail inachevé d'un agent qui éditait le même arbre. Les commits suivants (c01ddcf, 445d3c0) sont verts. Règle retenue : un agent qui modifie le code travaille dans un arbre séparé, ou l'on attend son retour avant de committer un fichier qu'il peut toucher.
