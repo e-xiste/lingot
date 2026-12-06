@@ -564,3 +564,27 @@ Non fait : une clé unique non primaire (`profiles.user_id`) n'est pas reconnue 
 107 vues rejouées par HTTP (les 32 du n° 14, 58 des n° 15 et n° 16, 17 nouvelles) : **aucun `user` à tort**. Avis du testeur : la ligne `scope` peut être donnée à un relecteur comme fiable dans le sens « `user` = vrai ». Ses trois limites sont inscrites dans `docs/02-langage-v0.md`. Bruit : sur 15 formes légitimes, 11 dites `user`, 4 décrites autrement, la raison lisible en une ligne.
 
 Bilan de l'épisode : quatre versions en une soirée, les deux premières rassuraient à tort. Sans le testeur, la première serait restée. Règle pour la suite : un constat de sécurité produit par l'outil n'est livré qu'après avoir été attaqué.
+
+## Second jet indépendant de Réservations : 311 tests sur 312 du premier coup (6 décembre 2026)
+
+Un agent neuf a écrit l'application avec la seule documentation servie aux agents (spec, recettes, fiches d'erreur, exemple `notes`, binaire), sans voir la référence, les tests ni le code du framework. Sa livraison, jamais corrigée, a passé la suite au premier lancement.
+
+| | Premier jet (matin) | Second jet (soir) |
+|---|---|---|
+| Tests passés | 250 / 312 | **311 / 312** |
+| Appels à `lingot check` | 12, dont 6 en erreur | 4, dont 1 en erreur |
+| Lignes de source `.lingot` | 724 | 800 |
+| Durée de l'agent | non relevée | 13 min 41 s |
+
+Le seul échec (F10, recherche de 101 caractères non refusée) est un oubli de l'application. Limites de la mesure : un seul essai par jet ; le second agent a servi l'application et l'a essayée par curl, ce qui a pu l'aider ; même modèle et même auteur de la consigne que le reste du projet ; livraison dans `essais/reservations-jet2/`, hors dépôt.
+
+Ce qui lui a coûté, par ordre, et reste à traiter :
+
+1. L'utilisateur courant dans le gabarit commun : pas de recette ; chaque page répète un `load`, et une vue `returns one` répond 404 à un anonyme.
+2. Un défaut de paramètre tiré des données (« le premier membre du personnel »).
+3. Montrer dans la page l'erreur d'un paramètre (le `check` de vue rend une page nue).
+4. `now()` à la microseconde, sans moyen simple de tronquer à la seconde.
+5. Pas d'expression nommée : la mise en forme d'un montant recopiée douze fois.
+6. Pas de contrôle de caractères d'un texte (`A-Z`, `0-9`).
+7. Petits manques de la documentation : colonne de la ligne écrite dans un `exists` d'un `delete`, énumération nulle dans `||`, import (champ vide, booléen, durée du hachage), plafond de 1 000 lignes, formulaire sans fichier posté en `multipart`.
+8. Réglages relevés pour passer : `max_rows_read` à 5 000 000 (recherche sans résultat sur le grand jeu), limite de connexion à 1 000 par minute.

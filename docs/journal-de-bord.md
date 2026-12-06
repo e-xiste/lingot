@@ -311,3 +311,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 346 tests cargo ; rapport n° 17 : 107 vues rejouées par HTTP, zéro `user` à tort.
 - **Écarts** : les deux premières versions annonçaient cloisonnées des vues qui ne l'étaient pas ; restées en ligne environ trois heures.
 - **Questions ouvertes** : clé unique non primaire reconnue comme référence ; paramètres des actions, colonnes rendues et détail des écritures `unscoped` dans le rapport ; suites d'acceptation non relancées depuis le commit 7fd0676 (seul le rapport a changé depuis).
+
+## Second jet indépendant de Réservations (6 décembre 2026)
+
+- **Fait** : un agent neuf réécrit Réservations avec la seule documentation servie aux agents.
+- **Mesures** : 311/312 au premier lancement de la suite (250/312 pour le premier jet du matin) ; 4 appels à `lingot check` dont 1 en erreur (12 dont 6) ; 800 lignes de source, 375 de gabarits ; 13 min 41 s.
+- **Écarts** : aucun.
+- **Questions ouvertes** : les huit points de coût relevés par l'agent (`docs/08-decisions.md`), en tête l'utilisateur courant dans le gabarit commun et la troncature de `now()` à la seconde ; répéter l'essai pour connaître la variance ; même sujet sur une pile classique pour comparer.
