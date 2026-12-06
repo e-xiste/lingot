@@ -523,3 +523,16 @@ Rien de grave sur la tranche : le `or` de vues ne rend jamais les lignes de la v
 Corrigé ensuite : un `case` dans une règle dépend de l'utilisateur quand chacune de ses branches en dépend (un `else` absent ou `false` refuse tout le monde et ne retire rien) ; E0304 ne le refuse plus à tort.
 
 Non corrigés : un refus sur requête valide passe encore par la transaction d'écriture (3,9 ms contre 0,25 ms) ; `_x` accepté ailleurs que dans les paramètres de vue, d'action et de page.
+
+## `lingot access` : le rapport de relecture (6 décembre 2026)
+
+Demandé par les rapports n° 11 et n° 12 du testeur : la commande ne suffisait pas à un relecteur. Elle montre désormais, en texte et en JSON :
+
+- pour chaque vue, son **filtre par utilisateur** (`scope`) : égalité directe avec `session.user_id`, par `exists`, conditionnelle (branche d'un `or`, rôle), ou aucune. Classé sur la requête compilée ; dans le doute, « conditionnel » ;
+- le **corps des prédicats** ;
+- les **routes** : pages, `download`, formulaires, `expose`, `schedule`, fichiers statiques, avec la règle effective ; chaque action dit si elle a une route de formulaire, d'API, les deux ou aucune. Le calcul des routes de formulaire passe dans `Program::form_routes()`, partagé avec le routeur ;
+- les **réglages de sécurité** de `lingot.toml` qui s'écartent du défaut.
+
+Forme du JSON : le tableau de premier niveau est gardé et aucune clé existante ne disparaît ; prédicats, routes et réglages s'ajoutent comme éléments d'autres `kind`. Un lecteur qui ne filtre pas sur `kind` doit le faire. Cinq assertions (`access_reports_account_calls`, `a_catalogue_declares_its_scan_and_reads_a_deduced_index`, `unscoped_exempts_named_tables_and_shows_in_access`) épinglaient l'accolade fermante d'une entrée : elles nomment maintenant la clé suivante.
+
+Écrit par un sous-agent en arbre séparé, fusionné puis recontrôlé : 344 tests, suite gelée 95/95, Réservations 312/312. Non traités : le `where` et les `check` des écritures `unscoped`, `[api.errors]`, les colonnes rendues par une vue.
