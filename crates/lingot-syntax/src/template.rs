@@ -127,6 +127,9 @@ struct P<'a> {
     statics: Vec<(String, Span)>,
     open_form: Option<usize>,
     depth: usize,
+    /// Zone `lingot-live` ouverte : nom de son élément et nombre
+    /// d'éléments de ce nom encore ouverts.
+    live: Option<(String, usize)>,
 }
 
 /// Imbrication maximale des blocs, et taille maximale d'une condition.
@@ -156,6 +159,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         statics: Vec::new(),
         open_form: None,
         depth: 0,
+        live: None,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -445,15 +449,28 @@ impl<'a> P<'a> {
             if name == "form" {
                 self.open_form = None;
             }
+            if let Some((zone, open)) = &mut self.live
+                && *zone == name
+            {
+                *open -= 1;
+                if *open == 0 {
+                    self.live = None;
+                }
+            }
             out.push(TNode::Text(text));
             return Ok(());
+        }
+        if let Some((zone, open)) = &mut self.live
+            && *zone == name
+        {
+            *open += 1;
         }
         if name == "script" {
             return self.fail(
                 "E0501",
                 tag_span,
-                "`<script>` is not allowed: Lingot v0 sends no JavaScript to the browser",
-                "remove the `<script>` element; use forms with `lingot-action` and links for interactions",
+                "`<script>` is not allowed: an application writes no JavaScript",
+                "remove the `<script>` element; use forms with `lingot-action`, links, and `lingot-live` on an element to keep it up to date",
             );
         }
         // Attributs. `parts` reçoit le texte de la balise et ses sorties.
@@ -622,12 +639,36 @@ impl<'a> P<'a> {
                 return self.fail(
                     "E0501",
                     attr_span,
-                    format!("event attribute `{attr}` is not allowed: Lingot v0 sends no JavaScript"),
+                    format!("event attribute `{attr}` is not allowed: an application writes no JavaScript"),
                     "remove the attribute; use a form with `lingot-action` or a link",
                 );
             }
             if URL_ATTRS.contains(&attr.as_str()) && has_value && !(name == "form" && attr == "action") {
                 self.check_url(&attr, &value, attr_span)?;
+            }
+            if attr == "lingot-live" {
+                let fault = if has_value {
+                    Some((
+                        "`lingot-live` takes no value",
+                        "write the bare attribute: `<ul lingot-live>`",
+                    ))
+                } else if self.depth > 1 {
+                    Some((
+                        "`lingot-live` inside `{{#if}}` or `{{#each}}`",
+                        "a page has the same live zones whatever its data: put `lingot-live` on an element outside the block, around it",
+                    ))
+                } else if self.live.is_some() {
+                    Some((
+                        "`lingot-live` inside another live zone",
+                        "keep the outer zone only: it already refreshes everything it contains",
+                    ))
+                } else {
+                    None
+                };
+                if let Some((msg, fix)) = fault {
+                    return self.fail("E0512", attr_span, msg, fix);
+                }
+                self.live = Some((name.clone(), 1));
             }
             match attr.as_str() {
                 "lingot-action" => {

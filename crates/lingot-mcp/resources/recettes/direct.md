@@ -16,10 +16,11 @@ Marque la zone à tenir à jour ; rien d'autre à écrire :
 Dès qu'une action écrit (formulaire, API, travail planifié, d'un autre visiteur ou du même), la zone affiche les nouvelles lignes, sans recharger la page.
 
 - Comment : Lingot ajoute à la page son propre script, le seul qu'il sert. Le serveur signale « quelque chose a changé », le navigateur relit la page courante et remplace le contenu de chaque zone. Tu n'écris pas de JavaScript ; `<script>` reste refusé.
-- Sécurité : la relecture est une requête ordinaire de la page, sous ses règles d'accès et avec les `load` de ce visiteur. Le signal ne porte aucune donnée.
-- `lingot-live` est un attribut nu, sur l'élément qui entoure ce qui change : une liste, un tableau, un compteur. Plusieurs zones par page ; ne les imbrique pas ; leur nombre ne dépend pas des données (pas de zone dans un `{{#each}}`).
-- Une zone où le visiteur est en train de saisir (champ, liste déroulante) attend qu'il en sorte : laisse plutôt le formulaire hors de la zone.
-- Délai : une seconde au plus entre deux relectures ; les écritures rapprochées n'en font qu'une.
-- Coût : chaque visiteur d'une page en direct la relit après une écriture, quelle que soit la table écrite. Réserve `lingot-live` aux pages qui en ont besoin et garde leurs vues bornées.
-- Sans JavaScript dans le navigateur, la page reste lisible, sans mise à jour.
-- Le gabarit commun peut porter une zone (un compteur dans l'en-tête).
+- Sécurité : la relecture est une requête ordinaire de la page, sous ses règles d'accès. Le signal ne porte aucune donnée ; il est public et dit seulement qu'une écriture a eu lieu.
+- `lingot-live` est un attribut nu, sur l'élément qui entoure ce qui change (liste, tableau, compteur). Plusieurs zones par page ; jamais dans un `{{#if}}`, un `{{#each}}` ou une autre zone (E0512) : entoure le bloc.
+- Hors de la zone : les formulaires (une saisie en cours retarde la mise à jour, puis est remplacée) et les messages d'une action (`request.error`, `request.result` sont vides à la relecture).
+- Ce qui déclenche : une action qui écrit au moins une ligne, une inscription. Pas une action refusée ou sans effet, ni une connexion.
+- Si la page n'est plus accessible (session fermée, accès retiré), elle se recharge : connexion ou page d'erreur.
+- Délai : une seconde au plus entre deux relectures. Un onglet caché attend d'être affiché.
+- Coût : chaque visiteur d'une page en direct la relit après une écriture, quelle que soit la table. Réserve `lingot-live` aux pages qui en ont besoin, vues bornées.
+- Limites : 10 000 visiteurs en direct, 64 par adresse ; au-delà la page reste lisible, sans mise à jour, et réessaie.

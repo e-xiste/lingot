@@ -403,6 +403,12 @@ layout "login.html" load me = who();
 view who() returns one as select u.email from auth_user u where u.id = session.user_id;
 policy who: public;
 layout "login.html" load me = who();
+# E0512 Zone `lingot-live` invalide
+`lingot-live` est un attribut nu sur l'élément qui entoure ce qui change. Une page a les mêmes zones quelles que soient ses données : jamais dans un `{{#if}}` ni un `{{#each}}` (mets l'attribut sur l'élément qui entoure le bloc), jamais dans une autre zone. `lingot://recettes/direct`.
+--- bad home
+{{#each notes.rows as n}}<p lingot-live>{{n.title}}</p>{{/each}}
+--- good home
+<div lingot-live>{{#each notes.rows as n}}<p>{{n.title}}</p>{{/each}}</div>
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

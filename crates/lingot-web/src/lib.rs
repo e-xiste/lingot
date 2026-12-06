@@ -229,6 +229,8 @@ pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
         operator_token(&program)
     };
     app.set_live(Live::with_operator(program, token));
+    // Les pages en direct relisent la nouvelle version.
+    app.changes.send_modify(|n| *n += 1);
     Ok(summary)
 }
 
@@ -298,7 +300,7 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
             let service = service_fn(move |req| {
                 let app = app.clone();
                 async move {
-                    let resp = match live::route(&app, &req) {
+                    let resp = match live::route(&app, &req, peer.ip()) {
                         Some(r) => r,
                         None => live::full(app.handle(req, peer.ip()).await),
                     };

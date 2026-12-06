@@ -11,6 +11,7 @@ use http_body_util::Full;
 use hyper::body::{Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -75,40 +76,68 @@ fn plain(status: StatusCode, content_type: &'static str, body: &'static str) -> 
     r
 }
 
+/// Flux ouverts en même temps par une adresse de client.
+pub const MAX_STREAMS_PER_CLIENT: u32 = 64;
+
 /// Compte un flux ouvert, et le rend à sa fermeture.
-struct Slot(Arc<App>);
+struct Slot(Arc<App>, IpAddr);
 
 impl Drop for Slot {
     fn drop(&mut self) {
         self.0.live_streams.fetch_sub(1, Ordering::Relaxed);
+        if let Ok(mut clients) = self.0.live_clients.lock() {
+            match clients.get_mut(&self.1) {
+                Some(n) if *n > 1 => *n -= 1,
+                _ => {
+                    clients.remove(&self.1);
+                }
+            }
+        }
     }
+}
+
+fn busy() -> Response<Body> {
+    let mut r = plain(StatusCode::SERVICE_UNAVAILABLE, "text/plain; charset=utf-8", "busy\n");
+    r.headers_mut()
+        .insert(header::RETRY_AFTER, HeaderValue::from_static("10"));
+    r
 }
 
 /// Les deux routes du direct, servies seulement si un gabarit de
 /// l'application porte `lingot-live`. `None` : la requête suit son cours.
-pub fn route(app: &Arc<App>, req: &Request<Incoming>) -> Option<Response<Body>> {
+pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Response<Body>> {
     let path = req.uri().path();
     if !(path == "/_lingot/live" || path == "/_lingot/live.js") || !app.live().program.live {
         return None;
     }
-    if req.method() != Method::GET {
+    let script = path == "/_lingot/live.js";
+    if !(req.method() == Method::GET || script && req.method() == Method::HEAD) {
         return None;
     }
-    if path == "/_lingot/live.js" {
+    if script {
         let mut r = plain(StatusCode::OK, "text/javascript; charset=utf-8", SCRIPT);
         r.headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
         return Some(r);
     }
-    if app.live_streams.fetch_add(1, Ordering::Relaxed) >= MAX_STREAMS {
-        app.live_streams.fetch_sub(1, Ordering::Relaxed);
-        return Some(plain(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "text/plain; charset=utf-8",
-            "busy\n",
-        ));
+    // Un client ne prend pas toutes les places.
+    let client = crate::app::client_addr(app.live().program.config.proxies, req.headers(), peer);
+    {
+        let Ok(mut clients) = app.live_clients.lock() else {
+            return Some(busy());
+        };
+        let n = clients.entry(client).or_insert(0);
+        if *n >= MAX_STREAMS_PER_CLIENT {
+            return Some(busy());
+        }
+        *n += 1;
     }
-    let slot = Slot(app.clone());
+    app.live_streams.fetch_add(1, Ordering::Relaxed);
+    // À partir d'ici, la place est rendue quand `slot` est lâché.
+    let slot = Slot(app.clone(), client);
+    if app.live_streams.load(Ordering::Relaxed) > MAX_STREAMS {
+        return Some(busy());
+    }
     let mut changes = app.changes.subscribe();
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     tokio::spawn(async move {

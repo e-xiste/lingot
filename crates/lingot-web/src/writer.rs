@@ -61,6 +61,10 @@ pub struct Written {
     pub token: Option<String>,
     /// Travail planifié non exécuté : l'horloge est figée.
     pub skipped: bool,
+    /// L'écriture a touché des lignes que la source peut lire : les pages
+    /// en direct sont prévenues. Faux pour une action sans effet, une
+    /// session ou un jeton.
+    pub changed: bool,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -93,7 +97,9 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             auth: prepared,
         } => {
             let a = &program.actions[action];
+            let before = w.mark();
             let done = run_action_with(schema, w, a, params, user, operator, now, real, &prepared)?;
+            let changed = w.mark() != before;
             // `auth_signup` ou `auth_login` réussi : la session s'ouvre dans
             // la même transaction, et expire à l'heure réelle.
             let session = match done.session_for {
@@ -103,6 +109,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written {
                 values: done.values,
                 session,
+                changed,
                 ..Default::default()
             }
         }
@@ -115,8 +122,11 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 });
             }
             let params = a.params.iter().map(|p| p.default.clone()).collect();
+            let before = w.mark();
+            let values = run_action_operator(schema, w, a, params, now, real)?;
             Written {
-                values: run_action_operator(schema, w, a, params, now, real)?,
+                values,
+                changed: w.mark() != before,
                 ..Default::default()
             }
         }
@@ -128,6 +138,8 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                     Value::Ts(at.unwrap_or(real.div_euclid(1_000_000) * 1_000_000)),
                     Value::Bool(at.is_some()),
                 ],
+                // L'heure de la source change : ce qui en dépend aussi.
+                changed: true,
                 ..Default::default()
             }
         }
@@ -137,6 +149,8 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             let user = auth::create_user(w, schema, &email, &hash, now)?;
             Written {
                 session: Some(auth::create_session(w, user, real)?),
+                // `auth_user` se lit depuis la source.
+                changed: true,
                 ..Default::default()
             }
         }
@@ -158,7 +172,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
     /// validation réussie.
-    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn() + Send + 'static) -> Writer {
+    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn(bool) + Send + 'static) -> Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -185,7 +199,7 @@ impl Writer {
                 });
                 match committed {
                     Ok(()) => {
-                        on_commit();
+                        on_commit(replies.iter().any(|(_, r)| r.as_ref().is_ok_and(|w| w.changed)));
                         for (reply, res) in replies {
                             let _ = reply.send(res);
                         }

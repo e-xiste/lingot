@@ -218,6 +218,8 @@ pub struct App {
     pub changes: tokio::sync::watch::Sender<u64>,
     /// Flux `lingot-live` ouverts.
     pub live_streams: std::sync::atomic::AtomicUsize,
+    /// Flux `lingot-live` ouverts par adresse de client.
+    pub live_clients: Mutex<HashMap<IpAddr, u32>>,
     pub live: RwLock<Arc<Live>>,
     pub writer: Writer,
     secret: [u8; 32],
@@ -282,7 +284,7 @@ fn mark(mut r: Resp, why: &str) -> Resp {
 /// `X-Forwarded-For` en partant de la fin : celle qu'a écrite le mandataire
 /// de confiance le plus éloigné. Les entrées plus à gauche viennent du client
 /// et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
-fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
+pub(crate) fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
     if proxies == 0 {
         return peer;
     }
@@ -714,15 +716,18 @@ impl App {
         let clock = Arc::new(Clock::new());
         let (changes, _) = tokio::sync::watch::channel(0u64);
         let notify = changes.clone();
-        let writer = Writer::start(store.clone(), clock.clone(), move || {
+        let writer = Writer::start(store.clone(), clock.clone(), move |changed| {
             g.fetch_add(1, Ordering::Release);
-            notify.send_modify(|n| *n += 1);
+            if changed {
+                notify.send_modify(|n| *n += 1);
+            }
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Arc::new(App {
             store,
             changes,
             live_streams: std::sync::atomic::AtomicUsize::new(0),
+            live_clients: Mutex::new(HashMap::new()),
             live: RwLock::new(Arc::new(Live::with_operator(program, operator_token))),
             writer,
             secret,

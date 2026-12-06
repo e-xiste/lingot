@@ -500,6 +500,24 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0512",
+            "",
+            "{{#each notes.rows as n}}<p lingot-live>{{n.title}}</p>{{/each}}",
+            TOML,
+        ),
+        (
+            "E0512",
+            "",
+            "<div lingot-live><div><span lingot-live>x</span></div></div>{{#each notes.rows as n}}{{n.title}}{{/each}}",
+            TOML,
+        ),
+        (
+            "E0512",
+            "",
+            "<div lingot-live=\"x\">{{#each notes.rows as n}}{{n.title}}{{/each}}</div>",
+            TOML,
+        ),
+        (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",
             HOME,

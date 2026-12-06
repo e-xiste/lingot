@@ -2,23 +2,29 @@
   "use strict";
   function zones(doc) { return doc.querySelectorAll("[lingot-live]"); }
   if (!zones(document).length || !window.EventSource || !window.fetch) return;
-  var busy = false, again = false;
+  var busy = false, again = false, waiting = false;
   function typing(el) {
     var a = document.activeElement;
     return a && el.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName);
   }
   function refresh() {
-    if (busy) { again = true; return; }
+    if (document.hidden || busy) { again = true; return; }
     busy = true;
     fetch(location.href, { credentials: "same-origin", headers: { "X-Lingot-Live": "1" } })
-      .then(function (r) { if (!r.ok) throw 0; return r.text(); })
+      .then(function (r) {
+        // La page n'est plus la même (connexion demandée, accès refusé) :
+        // on la recharge plutôt que de garder d'anciennes données à l'écran.
+        if (r.redirected || !r.ok) { location.reload(); throw 0; }
+        return r.text();
+      })
       .then(function (text) {
         var next = zones(new DOMParser().parseFromString(text, "text/html"));
         var now = zones(document);
-        if (next.length !== now.length) return;
+        if (next.length !== now.length) { location.reload(); return; }
         for (var i = 0; i < now.length; i++) {
           if (now[i].innerHTML === next[i].innerHTML) continue;
-          if (typing(now[i])) { again = true; continue; }
+          // Une zone en cours de saisie attend que le visiteur en sorte.
+          if (typing(now[i])) { waiting = true; continue; }
           now[i].innerHTML = next[i].innerHTML;
         }
       })
@@ -30,8 +36,21 @@
         }, 1000);
       });
   }
+  document.addEventListener("focusout", function () {
+    if (waiting) { waiting = false; setTimeout(refresh, 0); }
+  });
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden && again) { again = false; refresh(); }
+  });
   var opened = false;
-  var source = new EventSource("/_lingot/live");
-  source.onmessage = refresh;
-  source.onopen = function () { if (opened) refresh(); opened = true; };
+  function listen() {
+    var source = new EventSource("/_lingot/live");
+    source.onmessage = refresh;
+    source.onopen = function () { if (opened) refresh(); opened = true; };
+    source.onerror = function () {
+      // Refus du serveur (trop de flux) : le navigateur ne réessaie pas seul.
+      if (source.readyState === 2) { opened = true; setTimeout(listen, 10000); }
+    };
+  }
+  listen();
 })();

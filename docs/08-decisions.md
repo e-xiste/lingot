@@ -634,3 +634,14 @@ Vérifié : test de bout en bout du flux (`a_live_zone_is_told_when_something_is
 ### Troisième jet indépendant de Réservations (6 décembre 2026)
 
 Même exercice que le second jet, avec la documentation à jour et le binaire `9f73443` : **311/312** au premier lancement (même échec : recherche de 101 caractères non refusée sur la page), 3 appels à `lingot check` dont 1 en erreur (4 dont 1 au second jet), 767 lignes de source (800), 11 min 22 s (13 min 41 s). L'agent a utilisé `function`, `only` et `layout ... load` et dit que la documentation lui a suffi pour chacun. Ses premiers points de coût : la colonne de la ligne écrite dans un `exists` d'un `delete` (E0210, deux jets de suite), la nullité de `||`, le plafond de 1 000 lignes, le défaut tiré des données. Écart de protocole signalé par lui : un `git status` lui a montré des noms de fichiers modifiés, sans leur contenu.
+
+### Rapport n° 19 du testeur sur le direct (6 décembre 2026)
+
+Aucune donnée d'un autre compte ne passe par `lingot-live`. Quatre défauts moyens, corrigés :
+
+- **Un client prenait les 10 000 places** : 64 flux au plus par adresse de client (derrière `proxies`, l'adresse transmise) ; refus 503 avec `Retry-After`, et le script réessaie après 10 secondes.
+- **Signal à chaque validation**, même pour une connexion, un jeton, une action refusée ou sans effet : le signal ne part plus que si une action a écrit une ligne lisible par la source (ou pour une inscription, un changement d'horloge, un rechargement en mode `dev`). Le flux public ne montre donc plus le moment où quelqu'un se connecte.
+- **Zones que la recette interdisait mais que le compilateur acceptait** (dans un bloc, imbriquées, avec une valeur) : E0512.
+- **Contenu figé** quand la page n'est plus accessible ou que le nombre de zones change : le script recharge la page. Une zone en cours de saisie n'est plus relue chaque seconde, elle attend la sortie du champ ; un onglet caché attend d'être affiché.
+
+Vérifié à la main sur le binaire : action refusée, aucun événement ; écriture, un événement ; 70 flux d'une même adresse, 64 admis et 6 refusés ; places rendues à la fermeture. Non vérifié : le nouveau script dans un navigateur (seule la première version y a été essayée). Ouverts : signal par table ; une écriture entre le rendu de la page et l'ouverture du flux n'est pas signalée ; 64 flux par adresse est bas pour un grand site derrière une adresse partagée (à rendre réglable) ; mémoire gardée après fermeture de nombreux flux.
