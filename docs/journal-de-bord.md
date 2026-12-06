@@ -304,3 +304,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 344 tests cargo ; suite gelée 95/95 ; Réservations 312/312 ; le rapport d'accès de Réservations fait 307 lignes.
 - **Écart corrigé** : la ligne `scope` de `lingot access` annonçait cloisonnées des vues qui ne l'étaient pas (rapport n° 14) ; constat refait table par table, 345 tests.
 - **Questions ouvertes** : page HTML qui répond 400 avant la règle ; refus sur requête valide par la transaction d'écriture ; limite de débit ; relecture ligne à ligne des deux tranches écrites par sous-agents ; répétition du POC sur le second sujet.
+
+## `lingot access` : le constat de cloisonnement, quatre versions (6 décembre 2026)
+
+- **Fait** : la ligne `scope` refaite trois fois après les rapports n° 14, n° 15 et n° 16 du testeur ; résumé `review first` ; lignes `chosen` et `filters`.
+- **Mesures** : 346 tests cargo ; rapport n° 17 : 107 vues rejouées par HTTP, zéro `user` à tort.
+- **Écarts** : les deux premières versions annonçaient cloisonnées des vues qui ne l'étaient pas ; restées en ligne environ trois heures.
+- **Questions ouvertes** : clé unique non primaire reconnue comme référence ; paramètres des actions, colonnes rendues et détail des écritures `unscoped` dans le rapport ; suites d'acceptation non relancées depuis le commit 7fd0676 (seul le rapport a changé depuis).

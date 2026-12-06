@@ -1057,7 +1057,14 @@ Le rapport suffit à relire la sécurité d'une application sans ouvrir toute la
 | `scope: not scoped by user in every case: <conditions>` | `conditional` | `session.user_id` figure dans les conditions sans borner aucune table : branche d'un `or`, rôle, `exists`, colonne qui ne porte pas un compte |
 | `scope: not scoped by user (all rows the rule admits)` | `none` | La requête ne dépend pas de l'appelant : seule la règle décide |
 
-Le constat ne classe `user` que le cas sûr et décrit le reste ; il préfère un `partial` de trop à un `user` à tort. Lignes qui suivent : `chosen: bookings.id = :id (the rule does not read :id)` quand un paramètre choisit la ligne par une clé, avec ce que la règle n'en lit pas ; `filters: an `exists` reads items` quand une condition lit une table (la présence d'une ligne se devine). En JSON : `scope.children`, `references`, `free`, `filters`, `chosen`, `unruled`. Le rapport texte commence par `review first` : unités `public`, vues ouvertes à tout compte et non bornées, bornes partielles ou conditionnelles, paramètre que la règle ne lit pas, écritures `unscoped`, `scan` déclarés, réglages écartés.
+Le constat ne classe `user` que le cas sûr et décrit le reste ; il préfère un `partial` de trop à un `user` à tort.
+
+Trois limites à connaître pour lire cette ligne (formulées par l'agent testeur après 107 vues rejouées par HTTP, rapport n° 17) :
+
+1. `user` dit « liée à l'appelant par la colonne nommée », pas « appartient à l'appelant ». Lire la colonne : `reviewer_id` rend les lignes des autres dont l'appelant est relecteur, et une table peut avoir plusieurs colonnes de compte.
+2. `user` parle des lignes rendues, pas de ce que les conditions lisent ni de qui écrit les lignes. Un `exists` sur une table libre laisse deviner (ligne `filters`). Si une action laisse quiconque rattacher un enfant à ma ligne ou m'inscrire dans une colonne de compte, la vue le montrera : c'est la règle de cette action qu'il faut relire.
+3. Tout autre mot n'est pas un verdict. `partial`, `references`, `conditional` et `none` veulent dire « non prouvé par la forme de la requête » : l'appartenance par une table de membres, la table de référence jointe par un paramètre et la clé unique non primaire y tombent alors qu'elles sont saines.
+ Lignes qui suivent : `chosen: bookings.id = :id (the rule does not read :id)` quand un paramètre choisit la ligne par une clé, avec ce que la règle n'en lit pas ; `filters: an `exists` reads items` quand une condition lit une table (la présence d'une ligne se devine). En JSON : `scope.children`, `references`, `free`, `filters`, `chosen`, `unruled`. Le rapport texte commence par `review first` : unités `public`, vues ouvertes à tout compte et non bornées, bornes partielles ou conditionnelles, paramètre que la règle ne lit pas, écritures `unscoped`, `scan` déclarés, réglages écartés.
 
   Le rapport n'affirme `user` ou `exists` que si la forme de la requête compilée le prouve ; dans le doute il dit `conditional`. Une vue `where b.id = :id` sous la règle `can_see_booking(:id)` est `none` : c'est la règle qui cloisonne, et son prédicat est déplié plus bas.
 

@@ -558,3 +558,9 @@ Leçon consignée : en deux versions, chaque règle qui élargissait `user` a pr
 23 des 26 mensonges n'étaient plus `user`. Restait l'enfant direct qui porte son propre compte : la ligne de B rattachée par `parent_id` à une ligne de A était dite bornée par A. Corrigé : un enfant n'est borné par son parent que s'il ne porte pas de colonne de compte ; sinon `partial`, « child rows carry their own owner ». Aussi : deux colonnes de compte égales bornent quand l'une est celle comparée à `session.user_id` ; l'enfant et la référence sont nommés avec la colonne suivie ; une table à colonne de compte lue par référence rend la vue `partial` et figure à part dans le résumé ; `filters` ne cite que les `exists` qui ne regardent pas l'appelant, repris dans le résumé.
 
 Non fait : une clé unique non primaire (`profiles.user_id`) n'est pas reconnue comme référence, d'où deux `partial` de trop sur Réservations.
+
+### Rapport n° 17 du testeur : le constat tient (6 décembre 2026)
+
+107 vues rejouées par HTTP (les 32 du n° 14, 58 des n° 15 et n° 16, 17 nouvelles) : **aucun `user` à tort**. Avis du testeur : la ligne `scope` peut être donnée à un relecteur comme fiable dans le sens « `user` = vrai ». Ses trois limites sont inscrites dans `docs/02-langage-v0.md`. Bruit : sur 15 formes légitimes, 11 dites `user`, 4 décrites autrement, la raison lisible en une ligne.
+
+Bilan de l'épisode : quatre versions en une soirée, les deux premières rassuraient à tort. Sans le testeur, la première serait restée. Règle pour la suite : un constat de sécurité produit par l'outil n'est livré qu'après avoir été attaqué.
