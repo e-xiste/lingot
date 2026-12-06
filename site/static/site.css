@@ -148,8 +148,9 @@ tbody th { font-weight: 600; }
 .road { list-style: none; padding: 0; }
 .road li { padding: 0.55rem 0; border-bottom: 1px solid var(--rule); }
 .log { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 1.25rem 1.5rem; margin: 0 0 2rem; }
-.log dt { font-weight: 600; font-variant-numeric: tabular-nums; }
-.log dd { margin: 0; }
+.log dt { grid-column: 1; font-weight: 600; font-variant-numeric: tabular-nums; padding-top: 1.25rem; border-top: 2px solid var(--ink); }
+.log dd { grid-column: 2; margin: 0; }
+.log dt + dd { padding-top: 1.25rem; border-top: 2px solid var(--ink); }
 .log dd p:last-child { margin-bottom: 0; }
 
 /* Documentation */
@@ -209,7 +210,9 @@ tbody th { font-weight: 600; }
   .docnav { position: static; }
   .bars-row { grid-template-columns: minmax(0, 1fr); }
   .log { grid-template-columns: minmax(0, 1fr); gap: 0.3rem; }
-  .log dd { margin-bottom: 1.25rem; }
+  .log dt, .log dd { grid-column: 1; }
+  .log dt + dd { padding-top: 0; border-top: 0; }
+  .log dd { margin-bottom: 1rem; }
   .rail nav a { padding: 0.55rem 0.4rem; }
   .bars-row > span { grid-row: auto; }
   .hero .code { box-shadow: 0.5rem 0.5rem 0 var(--gold); }

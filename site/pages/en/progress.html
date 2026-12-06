@@ -27,16 +27,17 @@ description: What is done, what is in progress and what remains before a complet
 <ul class="road">
 <li><span class="tag tag-done">Done</span>Static files: stylesheets, images, fonts.</li>
 <li><span class="tag tag-done">Done</span>Client address behind a proxy, configurable login limit.</li>
-<li><span class="tag tag-done">Done</span>Arithmetic: <code>+</code>, <code>-</code>, <code>*</code>, relative dates, totals of a product.</li>
-<li><span class="tag tag-done">Done</span>Division, durations, <code>extract</code>, dates in local time.</li>
-<li><span class="tag tag-done">Done</span><code>operator</code> rule, test clock, scheduled job.</li>
-<li><span class="tag tag-now">Next</span>Accounts (forgotten password, attributes), uploaded files, shape of API responses.</li>
+<li><span class="tag tag-done">Done</span>Computation: arithmetic, division, durations, dates in local time.</li>
 <li><span class="tag tag-done">Done</span>Computed text, reading a value inside an action.</li>
-<li><span class="tag tag-todo">To do</span>Text search.</li>
+<li><span class="tag tag-done">Done</span><code>operator</code> rule, test clock, scheduled job.</li>
+<li><span class="tag tag-now">Next</span>Write check: redesign after the reports of our tester agent.</li>
+<li><span class="tag tag-now">Next</span>Accounts: signup with a profile, forgotten password, redirect by role.</li>
+<li><span class="tag tag-todo">To do</span>Uploaded files.</li>
+<li><span class="tag tag-todo">To do</span>Text search; sorting and grouping by a computed value.</li>
+<li><span class="tag tag-todo">To do</span>Shape of API responses: nested objects.</li>
+<li><span class="tag tag-todo">To do</span>Actual email sending, outgoing HTTP calls.</li>
 <li><span class="tag tag-todo">To do</span>Schema migrations without importing the data again.</li>
-<li><span class="tag tag-todo">To do</span>External effects: email, outgoing HTTP calls, scheduled jobs, file uploads.</li>
-<li><span class="tag tag-todo">To do</span>Complete accounts: forgotten password, address verification, roles.</li>
-<li><span class="tag tag-todo">To do</span>Defects found by the POC: capacity limits, faulty field readable in a template, 403 page inside the layout.</li>
+<li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
 </ul>
 
 <h3>3. Make operations possible</h3>
@@ -80,23 +81,15 @@ description: What is done, what is in progress and what remains before a complet
 <dt>6 December 2026</dt>
 <dd><p><strong>A flaw fixed in the write check.</strong> Lingot rejects at compile time an action that would modify a row its access rule does not control. Our tester agent showed three ways to fool that check, two of which dated from the first version: mentioning the session without restricting anything (<code>and session.user_id is not null</code>) was enough. From now on only a real equality between a column and a controlled value counts. The reference application and the POC delivery compile unchanged.</p></dd>
 <dd><p><strong>The operator.</strong> An <code>operator</code> rule reserves endpoints for whoever holds an environment secret; without it they answer 404. They can freeze the application clock, to test reminders and expirations. <code>schedule expire every interval '60 seconds';</code> declares a scheduled job. An email outbox is written as a table filled inside the transaction; actual sending is still to do.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Text, and reading inside an action.</strong> Concatenation <code>||</code>, <code>upper</code>, <code>trim</code>, <code>lpad</code>: enough to write an amount such as <code>14,92 €</code> or the body of a message. An action can read a value before it writes: <code>let n = select count(*) from ...</code>, then <code>check :n &lt; 3</code>.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Division, durations, dates.</strong> <code>/</code> and <code>%</code> on integers, durations (<code>now() - interval '2 hours'</code>, <code>start + n * interval '1 minute'</code>), <code>extract</code> and <code>date()</code> in local time. This is the first of the nine gaps found by the second set of requirements.</p></dd>
 <dd><p><strong>Hardening <code>static/</code>.</strong> Our tester agent showed that a symbolic link placed in <code>static/</code> was followed and served. Lingot now reads regular files only.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Second set of requirements.</strong> A slot booking application, with amounts, emails, uploaded files, a scheduled job and roles: <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">the subject</a> (in French) of the next benchmark. It was written by an agent that does not know Lingot. Lingot cannot deliver it yet: the <a href="{{github}}/blob/main/docs/08-decisions.md">decision log</a> lists the nine gaps, which set the order of what comes next.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Arithmetic.</strong> <code>+</code>, <code>-</code> and <code>*</code> on integers and dates: <code>due &gt;= today() - 7</code>, <code>set qty = qty + 1</code>, <code>sum(qty * price)</code>. A computed value bounds an index like a parameter does, so there is still never a full scan. An overflow makes the request fail with the code <code>overflow</code>, and never wraps. See <a href="/docs/language/#views">the language</a>.</p></dd>
 <dd><p><strong>Continuous integration.</strong> Formatting, clippy, tests and the site build run on every push to GitHub.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Proxy and login limit.</strong> <code>[server] proxies = 1</code> tells Lingot that one proxy sits in front of it: it then reads the real client address, without trusting what the client writes itself. The login limit now counts failures only and can be configured. Two defects found by the POC. See <a href="/docs/commands/">commands and production</a>.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Static files.</strong> An application's <code>static/</code> folder is served under <code>/static/</code>. A stylesheet or an image named by a template must exist, otherwise nothing compiles. Neither HTML nor JavaScript is allowed there. See <a href="/docs/language/">the language</a>.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>Both POC applications online.</strong> The Lingot and Symfony deliveries can be <a href="/poc/">used from the POC page</a>, and their code is in the repository.</p></dd>
-<dt>6 December 2026</dt>
 <dd><p><strong>lingot.run opens</strong>, in French and English.</p></dd>
 <dt>5 December 2026</dt>
 <dd><p><strong>First POC.</strong> Two agents, the same requirements: the Lingot application passes the 95 tests in the first round, in 8 minutes 27. <a href="/poc/">Results and limitations</a>.</p></dd>

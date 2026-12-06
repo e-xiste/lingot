@@ -27,16 +27,17 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <ul class="road">
 <li><span class="tag tag-done">Fait</span>Fichiers statiques : feuilles de style, images, polices.</li>
 <li><span class="tag tag-done">Fait</span>Adresse du client derrière un mandataire, limite de connexion réglable.</li>
-<li><span class="tag tag-done">Fait</span>Arithmétique : <code>+</code>, <code>-</code>, <code>*</code>, dates relatives, total d'un produit.</li>
-<li><span class="tag tag-done">Fait</span>Division, durées, <code>extract</code>, dates en heure locale.</li>
-<li><span class="tag tag-done">Fait</span>Règle <code>operator</code>, horloge de test, travail planifié.</li>
-<li><span class="tag tag-now">Ensuite</span>Comptes (mot de passe oublié, attributs), fichiers téléversés, forme des réponses de l'API.</li>
+<li><span class="tag tag-done">Fait</span>Calcul : arithmétique, division, durées, dates en heure locale.</li>
 <li><span class="tag tag-done">Fait</span>Texte calculé, lecture d'une valeur dans une action.</li>
-<li><span class="tag tag-todo">À faire</span>Recherche de texte.</li>
+<li><span class="tag tag-done">Fait</span>Règle <code>operator</code>, horloge de test, travail planifié.</li>
+<li><span class="tag tag-now">Ensuite</span>Contrôle des écritures : refonte après les rapports de notre agent testeur.</li>
+<li><span class="tag tag-now">Ensuite</span>Comptes : inscription avec profil, mot de passe oublié, redirection selon le rôle.</li>
+<li><span class="tag tag-todo">À faire</span>Fichiers téléversés.</li>
+<li><span class="tag tag-todo">À faire</span>Recherche de texte ; tri et regroupement par une valeur calculée.</li>
+<li><span class="tag tag-todo">À faire</span>Forme des réponses de l'API : objets imbriqués.</li>
+<li><span class="tag tag-todo">À faire</span>Envoi réel des e-mails, appels HTTP sortants.</li>
 <li><span class="tag tag-todo">À faire</span>Migrations de schéma sans réimporter les données.</li>
-<li><span class="tag tag-todo">À faire</span>Effets externes : e-mail, appels HTTP sortants, tâches planifiées, fichiers téléversés.</li>
-<li><span class="tag tag-todo">À faire</span>Comptes complets : mot de passe oublié, vérification d'adresse, rôles.</li>
-<li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : limites de capacité, champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
+<li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
 </ul>
 
 <h3>3. Rendre l'exploitation possible</h3>
@@ -80,23 +81,15 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <dt>6 décembre 2026</dt>
 <dd><p><strong>Faille corrigée dans le contrôle des écritures.</strong> Lingot refuse à la compilation une action qui modifierait une ligne que sa règle d'accès ne contrôle pas. Notre agent testeur a montré trois façons de tromper ce contrôle, dont deux dataient de la première version : citer la session sans rien restreindre (<code>and session.user_id is not null</code>) suffisait. Désormais seule une égalité réelle entre une colonne et une valeur contrôlée compte. L'application de référence et la livraison du POC compilent sans changement.</p></dd>
 <dd><p><strong>L'opérateur.</strong> Une règle <code>operator</code> réserve des points d'accès à qui détient un secret d'environnement ; sans lui, ils répondent 404. Ils peuvent figer l'horloge de l'application, pour tester rappels et expirations. <code>schedule expire every interval '60 seconds';</code> déclare un travail planifié. Une boîte d'envoi d'e-mails s'écrit comme une table remplie dans la transaction ; l'envoi réel reste à faire.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Texte, et lecture dans une action.</strong> Concaténation <code>||</code>, <code>upper</code>, <code>trim</code>, <code>lpad</code> : de quoi écrire un montant <code>14,92 €</code> ou le corps d'un message. Une action peut lire une valeur avant d'écrire : <code>let n = select count(*) from ...</code>, puis <code>check :n &lt; 3</code>.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Division, durées, dates.</strong> <code>/</code> et <code>%</code> entre entiers, durées (<code>now() - interval '2 hours'</code>, <code>start + n * interval '1 minute'</code>), <code>extract</code> et <code>date()</code> en heure locale. C'est le premier des neuf manques relevés par le second cahier des charges.</p></dd>
 <dd><p><strong>Sécurité de <code>static/</code>.</strong> Notre agent testeur a montré qu'un lien symbolique posé dans <code>static/</code> était suivi et servi. Lingot n'y lit plus que des fichiers ordinaires.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Second cahier des charges.</strong> Une application de réservation de créneaux, avec montants, e-mails, fichiers téléversés, tâche planifiée et rôles : <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">le sujet</a> du prochain banc d'essai. Il a été écrit par un agent qui ne connaît pas Lingot. Lingot ne sait pas encore le livrer : le <a href="{{github}}/blob/main/docs/08-decisions.md">registre des décisions</a> liste les neuf manques, qui ordonnent la suite.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Arithmétique.</strong> <code>+</code>, <code>-</code> et <code>*</code> sur les entiers et sur les dates : <code>due &gt;= today() - 7</code>, <code>set qty = qty + 1</code>, <code>sum(qty * price)</code>. Une valeur calculée borne un index comme un paramètre, donc toujours aucun parcours complet. Un débordement fait échouer la requête avec le code <code>overflow</code>, sans jamais enrouler. Voir <a href="/docs/language/#views">le langage</a>.</p></dd>
 <dd><p><strong>Intégration continue.</strong> Format, clippy, tests et assemblage du site tournent à chaque envoi sur GitHub.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Mandataire et limite de connexion.</strong> <code>[server] proxies = 1</code> dit à Lingot qu'un mandataire le précède : il lit alors l'adresse réelle du client, sans croire ce que le client écrit lui-même. La limite de connexion ne compte plus que les échecs et se règle. Deux défauts relevés par le POC. Voir <a href="/docs/commands/">commandes et production</a>.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Fichiers statiques.</strong> Le dossier <code>static/</code> d'une application est servi sous <code>/static/</code>. Une feuille de style ou une image nommée par un gabarit doit exister, sinon rien ne compile. Ni HTML ni JavaScript n'y sont admis. Voir <a href="/docs/language/">le langage</a>.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Les deux applications du POC en ligne.</strong> Les livraisons Lingot et Symfony sont <a href="/poc/">utilisables depuis la page du POC</a>, et leur code est dans le dépôt.</p></dd>
-<dt>6 décembre 2026</dt>
 <dd><p><strong>Ouverture de lingot.run</strong>, en français et en anglais.</p></dd>
 <dt>5 décembre 2026</dt>
 <dd><p><strong>Premier POC.</strong> Deux agents, le même cahier des charges : l'application Lingot passe les 95 tests au premier tour, en 8 minutes 27. <a href="/poc/">Résultats et limites</a>.</p></dd>
