@@ -611,3 +611,9 @@ Aucun contrôle de sécurité ne cède : une égalité de session ou une clé ca
 - **`auth_user.created_at`** gardait les microsecondes : tronqué à la seconde, comme `now()`.
 
 La recette `gabarit-commun` teste désormais `session.user_id` pour « connecté ? » et ne prétend plus que le filtre par utilisateur est contrôlé : seule `public` l'est. Ouverts, consignés : `euros(-150)` rend « -1,-50 € » (l'exemple ne vaut que pour un montant positif) ; une fonction ne rend ni énumération ni `null` ; plusieurs messages d'erreur disent encore « predicate » pour une fonction ; `only` compare par point de code.
+
+### JavaScript : la piste inscrite à la feuille de route (6 décembre 2026)
+
+L'utilisateur a relevé que la page Avancement ne disait rien du JavaScript. La feuille de route portait « flux temps réel » mais pas l'interactivité, alors que « aucun JavaScript » figure parmi les limites de la page d'accueil.
+
+Piste inscrite, non commencée : l'agent déclare ce qui se met à jour sans rechargement (fragment de page, formulaire, liste) ; Lingot fournit le script, un seul, identique pour toutes les applications, servi par le binaire. L'agent n'écrit pas de JavaScript et `<script>` reste refusé dans un gabarit. Raisons : garder la règle de sécurité (aucune source de script venue de l'application), garder une seule façon de faire, et ne pas faire écrire à l'agent un second langage que le vérificateur ne contrôle pas. Le temps réel passera par le même mécanisme. Ce choix lève la décision D10 (« zéro JavaScript ») le jour où il est livré ; d'ici là elle tient.
