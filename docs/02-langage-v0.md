@@ -1513,3 +1513,11 @@ Précisions après le contre-essai du rapport n° 28 (7 décembre 2026) :
 
 - Une demande de hachage (connexion, inscription, changement de mot de passe) prend d'abord une des places de son client (IPv4, ou /64 en IPv6) : au plus 10 à la fois, en attente ou en cours ; au-delà, `rate_limited` tout de suite. Elle prend ensuite une place dans la file globale ; file pleine, elle attend au plus une seconde, dans l'ordre d'arrivée, puis `rate_limited`. L'attente ne tient ni verrou ni place de hachage ; une requête abandonnée rend sa place de client.
 - L'inscription compte avant tout contrôle dans `[auth] signups_per_minute` (300 par défaut). Une tentative refusée pour la limite n'est pas comptée ; une tentative comptée n'est jamais rendue.
+
+Précisions après le second contre-essai du rapport n° 28 (7 décembre 2026) :
+
+- En IPv6, une demande de hachage prend une place de son client (le /64) et une place de son /48, les deux ou aucune : un même /48 tient au plus 20 places à la fois, tous ses /64 ensemble ; au-delà, `rate_limited` tout de suite. L'IPv4 (y compris `::ffff:a.b.c.d`) n'a pas de /48.
+- `[auth] signups_per_minute` compte aussi par /48 en IPv6, avec la même limite ; une inscription doit passer les deux bornes, et une tentative refusée par l'une n'est comptée dans aucune.
+- Une inscription n'est comptée qu'une fois sa place dans la file obtenue : un refus faute de place ou parce que la file reste pleine ne compte pas. Ensuite elle compte avant tout contrôle (une adresse prise compte).
+- Les échecs de connexion restent comptés par couple (adresse, client), le client étant le /64.
+- Limite connue : une quarantaine de clients distincts gardant chacun dix hachages en vol font attendre un visiteur plus d'une seconde, qui reçoit alors `rate_limited`. Une attaque répartie sur beaucoup d'adresses se bloque en amont (mandataire, pare-feu).
