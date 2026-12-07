@@ -505,6 +505,9 @@ pub enum ExprKind {
     Null,
     Bool(bool),
     Int(i64),
+    /// Littéral décimal : la valeur sans la virgule et le nombre de
+    /// décimales écrites (`12.50` : 1250 et 2). De 1 à 9 décimales.
+    Dec(i64, u8),
     Str(String),
     Param(String),
     SessionUserId,

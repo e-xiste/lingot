@@ -128,7 +128,7 @@ policy v: authenticated;
 view v() as select n.id, n.title from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
 # E0208 Type inconnu
-Types : `id`, `int`, `bool`, `text`, `date`, `timestamp`, ou une énumération déclarée. Pas de `varchar`, `integer`, `float`. `interval` n'est ni colonne ni paramètre : passe un `int` et écris `:n * interval '1 minute'`.
+Types : `id`, `int`, `decimal(s)` (exact, `s` décimales, 1 à 9), `bool`, `text`, `date`, `timestamp`, `file`, ou une énumération déclarée. Pas de `varchar`, `integer`, `float`, `numeric`. `interval` n'est ni colonne ni paramètre : passe un `int` et écris `:n * interval '1 minute'`.
 --- bad lingot
 table drafts (id id primary key, body varchar);
 --- good lingot

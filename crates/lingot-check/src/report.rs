@@ -15,6 +15,11 @@ pub fn fmt_expr(e: &Expr) -> String {
         ExprKind::Null => "null".into(),
         ExprKind::Bool(b) => b.to_string(),
         ExprKind::Int(n) => n.to_string(),
+        ExprKind::Dec(n, k) => {
+            let mut out = String::new();
+            lingot_store::value::format_decimal(*n, *k, &mut out);
+            out
+        }
         ExprKind::Str(s) => format!("'{}'", s.replace('\'', "''")),
         ExprKind::Param(p) => format!(":{p}"),
         ExprKind::SessionUserId => "session.user_id".into(),
@@ -220,6 +225,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -311,6 +317,7 @@ fn mentions_user(e: &Expr, preds: &HashMap<String, &PredicateDecl>, depth: usize
         ExprKind::Null
         | ExprKind::Bool(_)
         | ExprKind::Int(_)
+        | ExprKind::Dec(..)
         | ExprKind::Str(_)
         | ExprKind::Param(_)
         | ExprKind::Column { .. }
@@ -1588,6 +1595,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -1648,6 +1656,21 @@ impl Ex<'_> {
                 out
             }
             CExpr::Interval(micros) => fmt_interval(*micros),
+            CExpr::Decimal(n, scale) => {
+                let mut out = String::new();
+                lingot_store::value::format_decimal(*n, *scale, &mut out);
+                out
+            }
+            // La promotion d'un `int` ne s'écrit pas dans la source ; vers
+            // plus de décimales, `round` est exact et ne change pas la valeur.
+            CExpr::Unary(UnOp::Scale(_), a) => self.expr(a, params),
+            CExpr::Unary(UnOp::Round { to, .. }, a) => format!("round({}, {to})", self.expr(a, params)),
+            CExpr::Round(RoundOp::Mul { to, .. }, a, b) => {
+                format!("round({} * {}, {to})", self.expr(a, params), self.expr(b, params))
+            }
+            CExpr::Round(RoundOp::Div { to, .. }, a, b) => {
+                format!("round({} / {}, {to})", self.expr(a, params), self.expr(b, params))
+            }
             // Le passage d'une date à un instant ne s'écrit pas dans la source.
             CExpr::Unary(UnOp::DayLocal | UnOp::FromLocal, a) => self.expr(a, params),
             CExpr::Unary(UnOp::DateOf, a) => format!("date({})", self.expr(a, params)),

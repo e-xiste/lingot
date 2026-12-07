@@ -15,6 +15,8 @@ pub enum Tok {
     /// Chaîne entre guillemets doubles (chemins et gabarits).
     DStr(String),
     Int(String),
+    /// Littéral décimal `12.50` : des chiffres, un point, des chiffres.
+    Dec(String),
     /// Paramètre `:nom`.
     Param(String),
     LParen,
@@ -46,7 +48,7 @@ impl Tok {
             Tok::Word { text, .. } => format!("`{text}`"),
             Tok::Str(s) => format!("string '{s}'"),
             Tok::DStr(s) => format!("string \"{s}\""),
-            Tok::Int(s) => format!("number {s}"),
+            Tok::Int(s) | Tok::Dec(s) => format!("number {s}"),
             Tok::Param(s) => format!("`:{s}`"),
             Tok::LParen => "`(`".into(),
             Tok::RParen => "`)`".into(),
@@ -145,21 +147,52 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                 while i < b.len() && b[i].is_ascii_digit() {
                     i += 1;
                 }
-                if i < b.len() && b[i] == b'.' && b.get(i + 1).is_some_and(|x| x.is_ascii_digit()) {
+                // Un littéral décimal : des chiffres de part et d'autre du
+                // point. `3.` et `.5` n'en sont pas.
+                let mut decimal = false;
+                if i < b.len() && b[i] == b'.' {
+                    if b.get(i + 1).is_some_and(|x| x.is_ascii_digit()) {
+                        decimal = true;
+                        i += 1;
+                        while i < b.len() && b[i].is_ascii_digit() {
+                            i += 1;
+                        }
+                    } else {
+                        errs.push(Diagnostic::new(
+                            "E0105",
+                            file_name,
+                            sp,
+                            format!("number `{}.` has no digit after the decimal point", &src[s..i]),
+                            format!("write `{0}.0` for a decimal value, or `{0}` for an `int`", &src[s..i]),
+                        ));
+                        // Le point est lu avec le nombre : une seule erreur.
+                        let text = src[s..i].to_string();
+                        i += 1;
+                        col += (i - s) as u32;
+                        push!(Tok::Int(text), sp);
+                        continue;
+                    }
+                }
+                // Fin des chiffres : un exposant fautif n'entre pas dans le nombre.
+                let digits_end = i;
+                if matches!(b.get(i), Some(b'e' | b'E'))
+                    && b.get(i + 1)
+                        .is_some_and(|x| x.is_ascii_digit() || matches!(x, b'-' | b'+'))
+                {
                     errs.push(Diagnostic::new(
                         "E0110",
                         file_name,
                         sp,
                         "floating-point numbers are not part of Lingot",
-                        "use an `int` (store cents or thousandths instead of a decimal value)",
+                        "write every digit: an `int` (`1000`) or an exact decimal (`0.001`, for a `decimal(3)` column); there is no exponent",
                     ));
-                    i += 1;
-                    while i < b.len() && b[i].is_ascii_digit() {
+                    while i < b.len() && (b[i].is_ascii_alphanumeric() || matches!(b[i], b'-' | b'+')) {
                         i += 1;
                     }
                 }
                 col += (i - s) as u32;
-                push!(Tok::Int(src[s..i].to_string()), sp);
+                let text = src[s..digits_end].to_string();
+                push!(if decimal { Tok::Dec(text) } else { Tok::Int(text) }, sp);
             }
             b'\'' | b'"' => {
                 let quote = c;
@@ -252,6 +285,23 @@ pub fn lex(file: u32, file_name: &str, src: &str) -> (Vec<Token>, Vec<Diagnostic
                         b')' => (Tok::RParen, 1),
                         b',' => (Tok::Comma, 1),
                         b';' => (Tok::Semi, 1),
+                        b'.' if b.get(i + 1).is_some_and(u8::is_ascii_digit)
+                            && !(i > 0 && (b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_')) =>
+                        {
+                            let mut j = i + 1;
+                            while j < b.len() && b[j].is_ascii_digit() {
+                                j += 1;
+                            }
+                            errs.push(Diagnostic::new(
+                                "E0105",
+                                file_name,
+                                sp,
+                                format!("number `{}` has no digit before the decimal point", &src[i..j]),
+                                format!("write the leading zero: `0{}`", &src[i..j]),
+                            ));
+                            // Lu comme le nombre voulu : une seule erreur.
+                            (Tok::Dec(format!("0{}", &src[i..j])), j - i)
+                        }
                         b'.' => (Tok::Dot, 1),
                         b'=' => (Tok::Eq, 1),
                         b'<' => (Tok::Lt, 1),

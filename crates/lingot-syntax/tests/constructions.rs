@@ -321,7 +321,7 @@ fn e0110_out_of_subset() {
         ("view v() as select t.id from (select 1) t limit 1;", "exists"),
         ("table t (id id primary key, name varchar(20));", "`text`"),
         ("table t (id id primary key, x int check (x > 0));", "actions"),
-        ("table t (id id primary key, x float default 1.5);", "`int`"),
+        ("table t (id id primary key, x float default 1.5e3);", "`int`"),
         ("action a() as begin select 1; end;", "check exists"),
         ("action a() as begin if true then end;", "check"),
         (
@@ -1314,4 +1314,86 @@ fn perform_statement() {
     }
     // `effect` et `perform` ne sont pas réservés : une colonne peut s'appeler ainsi.
     ok("table t (id id primary key, effect text, perform int);");
+}
+
+// ---- Décimaux ----
+
+/// `12.50` est un littéral décimal, `decimal(2)` un type ; ni `3.`, ni `.5`,
+/// ni un exposant ne sont des nombres.
+#[test]
+fn decimal_literals_and_types() {
+    use lingot_syntax::lexer::{Tok, lex};
+    let toks = |src: &str| -> (Vec<Tok>, Vec<&'static str>) {
+        let (t, e) = lex(0, "app.lingot", src);
+        (
+            t.into_iter().map(|t| t.tok).filter(|t| *t != Tok::Eof).collect(),
+            e.iter().map(|e| e.code).collect(),
+        )
+    };
+    let dec = |s: &str| Tok::Dec(s.to_string());
+    let int = |s: &str| Tok::Int(s.to_string());
+    assert_eq!(toks("12.50"), (vec![dec("12.50")], vec![]));
+    assert_eq!(toks("0.05 7"), (vec![dec("0.05"), int("7")], vec![]));
+    assert_eq!(toks("-0.5"), (vec![Tok::Minus, dec("0.5")], vec![]));
+    assert_eq!(toks("1.5.2").0[..2], [dec("1.5"), Tok::Dot]);
+    // Un alias suivi d'une colonne reste un chemin.
+    assert_eq!(toks("t1.x").1, Vec::<&str>::new());
+    assert_eq!(toks("t.c1").1, Vec::<&str>::new());
+    // Une seule erreur chacun, et le nombre voulu pour la suite de l'analyse.
+    assert_eq!(toks("3."), (vec![int("3")], vec!["E0105"]));
+    assert_eq!(toks(".5"), (vec![dec("0.5")], vec!["E0105"]));
+    assert_eq!(toks("1e3"), (vec![int("1")], vec!["E0110"]));
+    assert_eq!(toks("1.5e-3"), (vec![dec("1.5")], vec!["E0110"]));
+    assert_eq!(toks("2E+6"), (vec![int("2")], vec!["E0110"]));
+    // Un mot qui commence par `e` après un nombre n'est pas un exposant.
+    assert_eq!(toks("limit 5 else").1, Vec::<&str>::new());
+
+    // Le type, dans une table et dans une liste de paramètres.
+    let src = "table t (id id primary key, price decimal(2) not null default 9.99, rate decimal(9) default -0.5);
+view v(lo decimal(2) = 0.5, hi decimal(4) = -1) as select t.id from t t where t.price between :lo and :hi limit 1;";
+    let text = format!("{:?}", ok(src));
+    for part in [
+        "name: \"decimal(2)\"",
+        "name: \"decimal(9)\"",
+        "name: \"decimal(4)\"",
+        "Dec(999, 2)",
+        "Dec(-5, 1)",
+        "Dec(5, 1)",
+        "Int(-1)",
+    ] {
+        assert!(text.contains(part), "{part} not in {text}");
+    }
+    // Refusés : une échelle hors de 1 à 9, une précision, trop de chiffres.
+    for (src, code, fix) in [
+        ("table t (id id primary key, x decimal(0));", "E0101", "from 1 to 9"),
+        ("table t (id id primary key, x decimal(10));", "E0101", "from 1 to 9"),
+        ("table t (id id primary key, x decimal(x));", "E0101", "from 1 to 9"),
+        ("table t (id id primary key, x decimal(8, 2));", "E0101", "no precision"),
+        (
+            "table t (id id primary key, x decimal(2 not null);",
+            "E0101",
+            "from 1 to 9",
+        ),
+        ("table t (id id primary key, x numeric(8, 2));", "E0110", "`decimal(s)`"),
+        (
+            "view v(x decimal(12)) as select t.id from t t limit 1;",
+            "E0101",
+            "from 1 to 9",
+        ),
+        (
+            "view v() as select t.id from t t where t.x = 0.1234567891 limit 1;",
+            "E0101",
+            "at most 9 digits",
+        ),
+        (
+            "view v() as select t.id from t t where t.x = 99999999999999999999.5 limit 1;",
+            "E0101",
+            "fewer digits",
+        ),
+        ("view v() as select t.id from t t limit 2.5;", "E0101", ""),
+    ] {
+        let e = err(src);
+        assert_eq!(e.code, code, "{src} -> {e:?}");
+        assert!(!e.fix.is_empty() && e.fix.contains(fix), "{src} -> {e:?}");
+    }
 }

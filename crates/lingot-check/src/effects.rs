@@ -480,7 +480,7 @@ fn call_args(
             },
             ExprKind::Param(p) => param_index(c, e, params, p, value.span)
                 .map(|pi| (EffectArg::Param(pi), Some(params[pi].ty), params[pi].nullable)),
-            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => {
+            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_) => {
                 c.literal(value, Some(want.ty)).and_then(|t| match t.e {
                     CExpr::Const(v) => Some((EffectArg::Const(v), t.ty, t.nullable)),
                     _ => None,

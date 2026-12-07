@@ -22,6 +22,87 @@ pub enum ColType {
     /// comparaison : le compilateur ne le laisse lire que par `file_name`,
     /// `file_size` et `file_type`.
     File,
+    /// `decimal(s)` : nombre à virgule fixe, `s` chiffres après la virgule
+    /// (1 à `DECIMAL_MAX_SCALE`). À l'exécution, c'est un `Value::Int` mis à
+    /// l'échelle (`12.50` en `decimal(2)` vaut 1250) : même rangement, même
+    /// clé d'index et même ordre qu'un `int`. Seul le type dit où est la
+    /// virgule ; jamais de flottant.
+    Decimal(u8),
+}
+
+/// Plus grande échelle d'un `decimal(s)`.
+pub const DECIMAL_MAX_SCALE: u8 = 9;
+
+/// `10^k`, pour `k` jusqu'à 18.
+pub const fn pow10(k: u8) -> i64 {
+    10i64.pow(k as u32)
+}
+
+/// Lit un décimal d'échelle `scale` : `-?[0-9]+(\.[0-9]{1,scale})?`. Ni
+/// exposant, ni espace, ni virgule, ni signe `+`, ni séparateur ; plus de
+/// `scale` décimales est refusé, jamais arrondi. `None` aussi quand la valeur
+/// ne tient pas sur 64 bits.
+pub fn parse_decimal(s: &str, scale: u8) -> Option<i64> {
+    let (neg, body) = match s.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, s),
+    };
+    let (int, frac) = match body.split_once('.') {
+        Some((i, f)) => (i, Some(f)),
+        None => (body, None),
+    };
+    let all_digits = |t: &str| !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit());
+    if !all_digits(int) {
+        return None;
+    }
+    let frac = match frac {
+        Some(f) if !all_digits(f) || f.len() > usize::from(scale) => return None,
+        Some(f) => f,
+        None => "",
+    };
+    // Accumulé en négatif : `i64::MIN` se lit sans débordement.
+    let mut n = 0i64;
+    for c in int.bytes().chain(frac.bytes()) {
+        n = n.checked_mul(10)?.checked_sub(i64::from(c - b'0'))?;
+    }
+    for _ in frac.len()..usize::from(scale) {
+        n = n.checked_mul(10)?;
+    }
+    if neg { Some(n) } else { n.checked_neg() }
+}
+
+/// Écrit un décimal : toujours `scale` décimales, point décimal (`12.50`,
+/// `0.05`, `-3.00`).
+pub fn format_decimal(n: i64, scale: u8, out: &mut String) {
+    if n < 0 {
+        out.push('-');
+    }
+    let abs = n.unsigned_abs();
+    let unit = 10u64.pow(u32::from(scale));
+    push_num(out, abs / unit, 1);
+    if scale > 0 {
+        out.push('.');
+        push_num(out, abs % unit, usize::from(scale));
+    }
+}
+
+/// Quotient arrondi au plus proche, la moitié loin de zéro (`0.5` donne 1,
+/// `-0.5` donne -1, `2.5` donne 3). `None` : diviseur nul, ou résultat hors
+/// des 64 bits.
+pub fn round_div(num: i128, den: i128) -> Option<i64> {
+    if den == 0 {
+        return None;
+    }
+    let (q, r) = (num / den, num % den);
+    // `|r| * 2 >= |den|` sans débordement : les opérandes viennent de
+    // produits de deux `i64` au plus.
+    let away = r.unsigned_abs() * 2 >= den.unsigned_abs();
+    let q = if away {
+        if (num < 0) == (den < 0) { q + 1 } else { q - 1 }
+    } else {
+        q
+    };
+    i64::try_from(q).ok()
 }
 
 /// Type reconnu au début du contenu d'un fichier, jamais à son nom.
@@ -406,20 +487,25 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
             let rank = enums.get(e as usize)?.iter().position(|v| v == s)?;
             Value::Enum(rank as u8)
         }
+        ColType::Decimal(scale) => Value::Int(parse_decimal(s, scale)?),
     })
 }
 
 /// Écrit la forme texte d'une valeur scalaire. Rien pour `null` et les listes.
+/// Un `Value::Int` de type `decimal(s)` s'écrit avec sa virgule.
 pub fn write_text(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) {
     match v {
         Value::Null | Value::List(_) | Value::File(_) => {}
         Value::Id(n) => push_num(out, *n, 1),
-        Value::Int(n) => {
-            if *n < 0 {
-                out.push('-');
+        Value::Int(n) => match ty {
+            ColType::Decimal(scale) => format_decimal(*n, scale, out),
+            _ => {
+                if *n < 0 {
+                    out.push('-');
+                }
+                push_num(out, n.unsigned_abs(), 1);
             }
-            push_num(out, n.unsigned_abs(), 1);
-        }
+        },
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
         Value::Text(s) => out.push_str(s),
         Value::Date(d) => format_date(*d, out),
@@ -562,5 +648,140 @@ mod tests {
         write_text(&Value::Int(-12), ColType::Int, &enums, &mut out);
         write_text(&Value::Id(0), ColType::Id, &enums, &mut out);
         assert_eq!(out, "high-120");
+    }
+
+    #[test]
+    fn decimals_parse_strictly() {
+        for (s, scale, n) in [
+            ("12.50", 2, 1250),
+            ("12.5", 2, 1250),
+            ("12", 2, 1200),
+            ("0.05", 2, 5),
+            ("-0.5", 2, -50),
+            ("-3", 2, -300),
+            ("-0.00", 2, 0),
+            ("007.10", 2, 710),
+            ("1.2345", 4, 12345),
+            ("0.000000001", 9, 1),
+            ("92233720368547758.07", 2, i64::MAX),
+            ("-92233720368547758.08", 2, i64::MIN),
+            ("9223372036.854775807", 9, i64::MAX),
+            ("-9223372036.854775808", 9, i64::MIN),
+        ] {
+            assert_eq!(parse_decimal(s, scale), Some(n), "{s}");
+            assert_eq!(parse_text(ColType::Decimal(scale), s, &[]), Some(Value::Int(n)), "{s}");
+        }
+        for bad in [
+            "",
+            "-",
+            ".",
+            ".5",
+            "3.",
+            "-.5",
+            "+1.5",
+            "1.234",
+            "1.2.3",
+            "1,5",
+            "1 000",
+            "1_000",
+            "1e2",
+            "1.5e1",
+            "1E2",
+            " 1.5",
+            "1.5 ",
+            "1.5\n",
+            "--1",
+            "1-",
+            "0x10",
+            "NaN",
+            "inf",
+            "١.٥",
+            "1.٥",
+            "12.50€",
+            "1'000.00",
+            "1.-5",
+            "92233720368547758.08",
+            "-92233720368547758.09",
+            "99999999999999999999",
+            "1.000",
+        ] {
+            assert_eq!(parse_decimal(bad, 2), None, "{bad:?}");
+            assert_eq!(parse_text(ColType::Decimal(2), bad, &[]), None, "{bad:?}");
+        }
+        // Plus de décimales que l'échelle : refusé, même quand ce sont des zéros.
+        assert_eq!(parse_decimal("1.50", 1), None);
+        assert_eq!(parse_decimal("1.5", 1), Some(15));
+    }
+
+    #[test]
+    fn decimals_print_every_digit() {
+        for (n, scale, s) in [
+            (1250, 2, "12.50"),
+            (5, 2, "0.05"),
+            (-300, 2, "-3.00"),
+            (-5, 2, "-0.05"),
+            (0, 2, "0.00"),
+            (12345, 4, "1.2345"),
+            (1, 9, "0.000000001"),
+            (i64::MAX, 2, "92233720368547758.07"),
+            (i64::MIN, 2, "-92233720368547758.08"),
+            (i64::MIN, 9, "-9223372036.854775808"),
+        ] {
+            let mut out = String::new();
+            write_text(&Value::Int(n), ColType::Decimal(scale), &[], &mut out);
+            assert_eq!(out, s);
+            // Ce qui est écrit se relit à l'identique.
+            assert_eq!(parse_decimal(&out, scale), Some(n));
+        }
+        // Un `int` garde sa forme.
+        let mut out = String::new();
+        write_text(&Value::Int(1250), ColType::Int, &[], &mut out);
+        assert_eq!(out, "1250");
+    }
+
+    #[test]
+    fn round_div_rounds_half_away_from_zero() {
+        // 0.5, -0.5, 2.5, 2.4999 et leurs voisins, comme quotients.
+        for (num, den, q) in [
+            (5i128, 10i128, 1i64),
+            (-5, 10, -1),
+            (25, 10, 3),
+            (-25, 10, -3),
+            (24_999, 10_000, 2),
+            (-24_999, 10_000, -2),
+            (4, 10, 0),
+            (-4, 10, 0),
+            (15, 10, 2),
+            (14, 10, 1),
+            (0, 7, 0),
+            (1, 3, 0),
+            (2, 3, 1),
+            (-2, 3, -1),
+            (2, -3, -1),
+            (-2, -3, 1),
+            (1, 2, 1),
+            (-1, 2, -1),
+            (1, -2, -1),
+            (7, 1, 7),
+        ] {
+            assert_eq!(round_div(num, den), Some(q), "{num} / {den}");
+        }
+        assert_eq!(round_div(1, 0), None);
+        // Bornes de `i64`.
+        let (max, min) = (i128::from(i64::MAX), i128::from(i64::MIN));
+        assert_eq!(round_div(max, 1), Some(i64::MAX));
+        assert_eq!(round_div(min, 1), Some(i64::MIN));
+        assert_eq!(round_div(max + 1, 1), None);
+        assert_eq!(round_div(min - 1, 1), None);
+        assert_eq!(round_div(max * 10 + 4, 10), Some(i64::MAX));
+        assert_eq!(round_div(max * 10 + 5, 10), None);
+        assert_eq!(round_div(min * 10 - 4, 10), Some(i64::MIN));
+        assert_eq!(round_div(min * 10 - 5, 10), None);
+        assert_eq!(round_div(max, 10), Some(922_337_203_685_477_581));
+        assert_eq!(round_div(min, 10), Some(-922_337_203_685_477_581));
+        assert_eq!(round_div(max, 2), Some(4_611_686_018_427_387_904));
+        assert_eq!(round_div(min, -1), None);
+        assert_eq!(pow10(0), 1);
+        assert_eq!(pow10(18), 1_000_000_000_000_000_000);
     }
 }

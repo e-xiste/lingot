@@ -75,6 +75,9 @@ pub enum Stored {
     Date(i32),
     Ts(i64),
     Enum(String),
+    /// Décimal : la valeur mise à l'échelle et son échelle, pour refuser un
+    /// travail dont le paramètre a changé d'échelle depuis.
+    Dec(i64, u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +145,7 @@ impl Cursor<'_> {
             5 => Stored::Date(i32::try_from(self.i64()?).ok()?),
             6 => Stored::Ts(self.i64()?),
             7 => Stored::Enum(self.text()?),
+            8 => Stored::Dec(self.i64()?, self.u8()?),
             _ => return None,
         })
     }
@@ -179,6 +183,11 @@ pub(crate) fn put_stored(out: &mut Vec<u8>, p: &Stored) {
         Stored::Enum(s) => {
             out.push(7);
             put_text(out, s);
+        }
+        Stored::Dec(n, scale) => {
+            out.push(8);
+            out.extend_from_slice(&n.to_le_bytes());
+            out.push(*scale);
         }
     }
 }
@@ -273,6 +282,7 @@ impl Job {
                 (Stored::Null, _) if def.nullable => Value::Null,
                 (Stored::Bool(b), ColType::Bool) => Value::Bool(*b),
                 (Stored::Int(n), ColType::Int) => Value::Int(*n),
+                (Stored::Dec(n, s), ColType::Decimal(d)) if *s == d => Value::Int(*n),
                 (Stored::Id(n), ColType::Id) => Value::Id(*n),
                 (Stored::Text(s), ColType::Text) => Value::text(s),
                 (Stored::Date(d), ColType::Date) => Value::Date(*d),
@@ -293,7 +303,10 @@ pub fn stored(v: &Value, ty: ColType, enums: &[Vec<String>]) -> Option<Stored> {
     Some(match v {
         Value::Null => Stored::Null,
         Value::Bool(b) => Stored::Bool(*b),
-        Value::Int(n) => Stored::Int(*n),
+        Value::Int(n) => match ty {
+            ColType::Decimal(s) => Stored::Dec(*n, s),
+            _ => Stored::Int(*n),
+        },
         Value::Id(n) => Stored::Id(*n),
         Value::Text(s) => Stored::Text(s.to_string()),
         Value::Date(d) => Stored::Date(*d),
