@@ -13,7 +13,22 @@ pub const TREE_AUTH_TOKENS: usize = 4;
 /// valeur = les octets. Hors des lignes : lire une ligne ne charge aucun
 /// contenu.
 pub const TREE_FILES: usize = 5;
-pub const SYS_TREES: [&str; 6] = ["meta", "journal", "auth/pw", "auth/sessions", "auth/tokens", "files"];
+/// File des appels sortants (`perform`) : clé = identifiant du travail
+/// (8 octets, gros-boutiste), valeur = le travail encodé.
+pub const TREE_JOBS: usize = 6;
+/// Échéancier des travaux en attente : clé = instant de la prochaine
+/// tentative puis identifiant, valeur vide. Le livreur ne lit que lui.
+pub const TREE_JOBS_DUE: usize = 7;
+pub const SYS_TREES: [&str; 8] = [
+    "meta",
+    "journal",
+    "auth/pw",
+    "auth/sessions",
+    "auth/tokens",
+    "files",
+    "jobs",
+    "jobs/due",
+];
 
 /// Indice de la table intégrée `auth_user`.
 pub const TABLE_AUTH_USER: usize = 0;

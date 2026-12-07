@@ -9,6 +9,7 @@
 pub mod catalog;
 pub mod compile;
 pub mod config;
+pub(crate) mod effects;
 pub mod ir;
 pub mod pages;
 pub mod report;
@@ -124,7 +125,7 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 20] = [
+const BUILTIN_FUNCS: [&str; 21] = [
     "contains",
     "only",
     "file_name",
@@ -145,6 +146,7 @@ const BUILTIN_FUNCS: [&str; 20] = [
     "min",
     "max",
     "random_token",
+    "secret",
 ];
 
 struct Decls<'a> {
@@ -160,6 +162,7 @@ struct Decls<'a> {
     downloads: Vec<&'a ast::DownloadDecl>,
     layouts: Vec<&'a ast::LayoutDecl>,
     migrations: Vec<&'a ast::MigrateDecl>,
+    effects: Vec<&'a ast::EffectDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -327,6 +330,7 @@ pub fn check(src: &SourceSet) -> Checked {
         downloads: Vec::new(),
         layouts: Vec::new(),
         migrations: Vec::new(),
+        effects: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -342,6 +346,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Download(x) => d.downloads.push(x),
             Decl::Layout(x) => d.layouts.push(x),
             Decl::Migrate(x) => d.migrations.push(x),
+            Decl::Effect(x) => d.effects.push(x),
         }
     }
 
@@ -361,9 +366,12 @@ pub fn check(src: &SourceSet) -> Checked {
         file_view: false,
         view_scan: compile::ViewScan::No,
         paged_view: false,
+        effects: Vec::new(),
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
+    // Les signatures des effets précèdent les actions, qui les lancent.
+    c.effects = effects::signatures(&mut c, &d.effects);
 
     // Première passe : relève les index nécessaires.
     let (views, actions) = compile_units(&mut c, &d);
@@ -406,6 +414,8 @@ pub fn check(src: &SourceSet) -> Checked {
 
     let schedules = compile_schedules(&mut c, &d.schedules, &views, &actions);
     let migrations = compile_migrations(&mut c, &d.migrations);
+    let sigs = std::mem::take(&mut c.effects);
+    let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let mut errors = c.errs;
     // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
@@ -417,6 +427,7 @@ pub fn check(src: &SourceSet) -> Checked {
         ("view", &["E0303", "E0211"]),
         ("action", &["E0303", "E0211"]),
         ("policy", &["E0301"]),
+        ("effect", &["E0802"]),
     ];
     for (kind, codes) in consequences {
         if broken_kind(kind) {
@@ -441,6 +452,7 @@ pub fn check(src: &SourceSet) -> Checked {
             statics,
             schedules,
             migrations,
+            effects,
             downloads,
             predicates: d
                 .predicates
@@ -467,7 +479,7 @@ pub fn check_dir(dir: &Path) -> std::io::Result<Checked> {
     Ok(check(&SourceSet::load(dir)?))
 }
 
-fn reserved_prefix(c: &mut Compiler, id: &ast::Ident, what: &str) -> bool {
+pub(crate) fn reserved_prefix(c: &mut Compiler, id: &ast::Ident, what: &str) -> bool {
     if id.name.starts_with("auth_") {
         c.err(
             "E0104",
@@ -1923,6 +1935,7 @@ fn secret_leaks(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Poli
             }
             Stmt::Delete { cond, .. } => cond.iter().for_each(|v| u.expr(v, false)),
             Stmt::Return { items, .. } => items.iter().for_each(|i| u.expr(&i.expr, false)),
+            Stmt::Perform { args, .. } => args.iter().for_each(|(_, v)| u.expr(v, false)),
         }
     }
     let mut leak = false;
@@ -2178,6 +2191,134 @@ fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Dire
     out
 }
 
+/// Les mots d'un contrôle d'action lancée sans utilisateur : par un
+/// `schedule`, ou par le `then` ou le `else` d'un effet.
+pub(crate) struct Unattended {
+    pub code: &'static str,
+    /// « scheduled action », « effect target ».
+    pub subject: &'static str,
+    /// « a schedule », « an effect ».
+    pub runner: &'static str,
+    /// « schedule », « call ».
+    pub verb: &'static str,
+    /// « scheduled », « called by an effect ».
+    pub done: &'static str,
+}
+
+const SCHEDULE_RULES: Unattended = Unattended {
+    code: "E0604",
+    subject: "scheduled action",
+    runner: "a schedule",
+    verb: "schedule",
+    done: "scheduled",
+};
+
+/// Une action que le serveur lance seul : déclarée par l'application, de
+/// règle `operator`, sans appel `auth_*` ni paramètre `file`. Rend son indice,
+/// et faux si un contrôle a échoué ; `None` si elle n'est pas utilisable du
+/// tout (inconnue, intégrée, ou prenant un fichier).
+pub(crate) fn unattended_action(
+    c: &mut Compiler,
+    w: &Unattended,
+    id: &ast::Ident,
+    views: &[Option<View>],
+    actions: &[Option<Action>],
+) -> Option<(usize, bool)> {
+    let name = &id.name;
+    let mut ok = true;
+    let Some(ai) = actions.iter().position(|a| a.as_ref().is_some_and(|a| a.name == *name)) else {
+        if views.iter().flatten().any(|v| v.name == *name) {
+            c.err(
+                w.code,
+                id.span,
+                format!("`{name}` is a view: {} runs an action", w.runner),
+                format!("{} an action whose policy is `operator`", w.verb),
+            );
+        } else if CLOCK_ACTIONS.contains(&name.as_str()) {
+            c.err(
+                w.code,
+                id.span,
+                format!("built-in action `{name}` cannot be {}", w.done),
+                format!("{} an action declared by the application", w.verb),
+            );
+        } else if !actions.iter().any(|a| a.is_none()) {
+            let mut names: Vec<&str> = actions
+                .iter()
+                .flatten()
+                .filter(|a| a.builtin.is_none())
+                .map(|a| a.name.as_str())
+                .collect();
+            names.sort();
+            c.err(
+                "E0211",
+                id.span,
+                format!("unknown action `{name}`"),
+                if names.is_empty() {
+                    "declare the action first".to_string()
+                } else {
+                    format!("declared actions: {}", names.join(", "))
+                },
+            );
+        }
+        return None;
+    };
+    let action = actions[ai].as_ref()?;
+    if action.builtin.is_some() {
+        c.err(
+            w.code,
+            id.span,
+            format!("built-in action `{name}` cannot be {}", w.done),
+            format!("{} an action declared by the application", w.verb),
+        );
+        return None;
+    }
+    if !action.auth.is_empty() {
+        c.err(
+            w.code,
+            id.span,
+            format!(
+                "{} `{name}` calls `{}`: {} has no password to give",
+                w.subject,
+                action.auth.names().join("`, `"),
+                w.runner
+            ),
+            format!(
+                "{} an action without `auth_*` calls; accounts and passwords change in actions that a form or a route calls",
+                w.verb
+            ),
+        );
+        ok = false;
+    }
+    if action.policy != Policy::Operator {
+        c.err(
+            w.code,
+            id.span,
+            format!(
+                "{} `{name}` has the policy `{}`: {} runs without a user",
+                w.subject, action.policy_text, w.runner
+            ),
+            format!("write `policy {name}: operator;`"),
+        );
+        ok = false;
+    }
+    if action.file_params() > 0 {
+        c.err(
+            w.code,
+            id.span,
+            format!(
+                "{} `{name}` takes a `file`: {} has no file to send",
+                w.subject, w.runner
+            ),
+            format!(
+                "{} an action without a `file` parameter; a file only comes from a `lingot-action` form",
+                w.verb
+            ),
+        );
+        return None;
+    }
+    Some((ai, ok))
+}
+
 /// Vérifie les déclarations `schedule` : une action `operator` de
 /// l'application, sans paramètre obligatoire, planifiée une seule fois, à un
 /// intervalle d'une seconde à un jour.
@@ -2200,85 +2341,11 @@ fn compile_schedules(
             );
             ok = false;
         }
-        let Some(ai) = actions.iter().position(|a| a.as_ref().is_some_and(|a| a.name == *name)) else {
-            if views.iter().flatten().any(|v| v.name == *name) {
-                c.err(
-                    "E0604",
-                    s.action.span,
-                    format!("`{name}` is a view: a schedule runs an action"),
-                    "schedule an action whose policy is `operator`",
-                );
-            } else if CLOCK_ACTIONS.contains(&name.as_str()) {
-                c.err(
-                    "E0604",
-                    s.action.span,
-                    format!("built-in action `{name}` cannot be scheduled"),
-                    "schedule an action declared by the application",
-                );
-            } else if !actions.iter().any(|a| a.is_none()) {
-                let mut names: Vec<&str> = actions
-                    .iter()
-                    .flatten()
-                    .filter(|a| a.builtin.is_none())
-                    .map(|a| a.name.as_str())
-                    .collect();
-                names.sort();
-                c.err(
-                    "E0211",
-                    s.action.span,
-                    format!("unknown action `{name}`"),
-                    if names.is_empty() {
-                        "declare the action first".to_string()
-                    } else {
-                        format!("declared actions: {}", names.join(", "))
-                    },
-                );
-            }
+        let Some((ai, fit)) = unattended_action(c, &SCHEDULE_RULES, &s.action, views, actions) else {
             continue;
         };
+        ok &= fit;
         let Some(action) = actions[ai].as_ref() else { continue };
-        if action.builtin.is_some() {
-            c.err(
-                "E0604",
-                s.action.span,
-                format!("built-in action `{name}` cannot be scheduled"),
-                "schedule an action declared by the application",
-            );
-            continue;
-        }
-        if !action.auth.is_empty() {
-            c.err(
-                "E0604",
-                s.action.span,
-                format!(
-                    "scheduled action `{name}` calls `{}`: a schedule has no password to give",
-                    action.auth.names().join("`, `")
-                ),
-                "schedule an action without `auth_*` calls; accounts and passwords change in actions that a form or a route calls",
-            );
-            ok = false;
-        }
-        if action.policy != Policy::Operator {
-            c.err(
-                "E0604",
-                s.action.span,
-                format!(
-                    "scheduled action `{name}` has the policy `{}`: a schedule runs without a user",
-                    action.policy_text
-                ),
-                format!("write `policy {name}: operator;`"),
-            );
-            ok = false;
-        }
-        if action.file_params() > 0 {
-            c.err(
-                "E0604",
-                s.action.span,
-                format!("scheduled action `{name}` takes a `file`: a schedule has no file to send"),
-                "schedule an action without a `file` parameter; a file only comes from a `lingot-action` form",
-            );
-            continue;
-        }
         if let Some(p) = action.params.iter().find(|p| p.required) {
             c.err(
                 "E0604",

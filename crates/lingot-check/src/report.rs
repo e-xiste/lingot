@@ -611,7 +611,8 @@ pub struct Route {
     pub method: &'static str,
     /// Chemin ; pour un `schedule`, sa période (`every 1 minute`).
     pub path: String,
-    /// `page`, `form`, `expose`, `download`, `schedule`, `static`, `health`.
+    /// `page`, `form`, `expose`, `download`, `schedule`, `effect`, `static`,
+    /// `health`.
     pub via: &'static str,
     /// Règle qui garde la route : `public` ou `authenticated` pour une page
     /// (chaque `load` garde en plus sa règle), celle de la cible sinon.
@@ -726,6 +727,21 @@ pub fn routes(p: &Program) -> Vec<Route> {
             targets: vec![action_target(p, s.action)],
         });
     }
+    // L'action `then` ou `else` d'un effet : lancée par le serveur après
+    // l'appel sortant, sans utilisateur.
+    for e in &p.effects {
+        for (when, call) in [("then", &e.then), ("else", &e.els)] {
+            if let Some(call) = call {
+                out.push(Route {
+                    method: "",
+                    path: format!("{when} of effect {}", e.name),
+                    via: "effect",
+                    policy: p.actions[call.action].policy_text.clone(),
+                    targets: vec![action_target(p, call.action)],
+                });
+            }
+        }
+    }
     if !p.statics.is_empty() {
         out.push(Route {
             method: "get",
@@ -798,6 +814,7 @@ fn entry_routes(routes: &[Route], kind: &str, name: &str) -> Vec<String> {
                 ("expose", "response") => format!("response of {}", r.name()),
                 ("expose", _) => format!("api {}", r.name()),
                 ("schedule", _) => format!("schedule {}", r.path),
+                ("effect", _) => r.path.clone(),
                 (via, _) => format!("{via} {}", r.name()),
             };
             if !out.contains(&line) {
@@ -968,6 +985,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 CStmt::Return { items } => items.iter().for_each(|(_, e, _)| expr_tables(e, &mut reads)),
                 CStmt::Let { expr, .. } => expr_tables(expr, &mut reads),
                 CStmt::LetToken { .. } => {}
+                CStmt::Perform { args, .. } => args.iter().for_each(|e| expr_tables(e, &mut reads)),
                 // Les comptes vivent dans `auth_user` (table 0).
                 CStmt::Signup { .. } | CStmt::SetPassword { .. } => {
                     writes.insert(0);

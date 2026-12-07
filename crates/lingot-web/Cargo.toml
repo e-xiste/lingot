@@ -13,9 +13,11 @@ lingot-syntax = { path = "../lingot-syntax" }
 lingot-check = { path = "../lingot-check" }
 lingot-store = { path = "../lingot-store" }
 lingot-exec = { path = "../lingot-exec" }
-hyper = { version = "1.13", features = ["http1", "server"] }
+hyper = { version = "1.13", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1.0.12"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time", "macros"] }
 
 [dev-dependencies]

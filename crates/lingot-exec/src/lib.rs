@@ -4,7 +4,9 @@
 pub mod action;
 pub mod auth;
 pub mod bind;
+pub mod effects;
 pub mod eval;
+pub mod jobs;
 
 pub use action::{AuthInput, Done, run_action, run_action_at, run_action_operator, run_action_with, valid_redirect};
 pub use eval::{

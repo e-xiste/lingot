@@ -6,7 +6,8 @@
 
 use crate::clock::Clock;
 use lingot_check::ir::{Policy, Program, Value};
-use lingot_exec::{AuthInput, ExecError, auth, run_action_operator, run_action_with};
+use lingot_exec::jobs::{self, State};
+use lingot_exec::{AuthInput, ExecError, auth, effects, run_action_with};
 use lingot_store::value::now_micros;
 use lingot_store::{Store, StoreError, WriteTx};
 use std::sync::Arc;
@@ -50,6 +51,38 @@ pub enum Write {
         user: u64,
         label: String,
     },
+    /// Suite d'un appel sortant, écrite par le livreur.
+    Job(JobWrite),
+}
+
+/// Ce que le livreur écrit dans la file après une tentative.
+pub enum JobWrite {
+    /// Tentative manquée, il en reste : le travail attend `delay_micros`.
+    Retry {
+        id: u64,
+        attempts: u32,
+        status: u16,
+        delay_micros: i64,
+    },
+    /// Fin du travail. `ok` : réponse 2xx, l'action `then` s'exécute ; sinon
+    /// l'action `else`. Le travail et l'action partagent la transaction : il
+    /// ne passe à `done` que si `then` a été validée.
+    Settle {
+        id: u64,
+        /// L'effet dans le programme joint ; `None` : plus déclaré, ou ses
+        /// paramètres ne se lisent plus (aucune action n'est lancée).
+        effect: Option<usize>,
+        /// Paramètres du travail, pour les arguments de l'action.
+        values: Vec<Value>,
+        attempts: u32,
+        status: u16,
+        body: String,
+        ok: bool,
+    },
+    /// Entrée de l'échéancier sans travail lisible : retirée.
+    Forget { id: u64, at: i64 },
+    /// Supprime les travaux terminés depuis plus de sept jours.
+    Purge,
 }
 
 #[derive(Debug, Default)]
@@ -65,6 +98,12 @@ pub struct Written {
     /// en direct sont prévenues. Faux pour une action sans effet, une
     /// session ou un jeton.
     pub changed: bool,
+    /// La file des appels sortants a bougé (travail inscrit, horloge
+    /// changée) : le livreur est réveillé après la validation.
+    pub wake: bool,
+    /// L'action `then` ou `else` d'un travail a échoué avec ce code : le
+    /// travail est `failed`.
+    pub job_error: Option<String>,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -110,6 +149,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 values: done.values,
                 session,
                 changed,
+                wake: done.performed > 0,
                 ..Default::default()
             }
         }
@@ -123,10 +163,11 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             }
             let params = a.params.iter().map(|p| p.default.clone()).collect();
             let before = w.mark();
-            let values = run_action_operator(schema, w, a, params, now, real)?;
+            let done = run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default())?;
             Written {
-                values,
+                values: done.values,
                 changed: w.mark() != before,
+                wake: done.performed > 0,
                 ..Default::default()
             }
         }
@@ -138,8 +179,10 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                     Value::Ts(at.unwrap_or(real.div_euclid(1_000_000) * 1_000_000)),
                     Value::Bool(at.is_some()),
                 ],
-                // L'heure de la source change : ce qui en dépend aussi.
+                // L'heure de la source change : ce qui en dépend aussi, dont
+                // les instants de reprise des appels sortants.
                 changed: true,
+                wake: true,
                 ..Default::default()
             }
         }
@@ -166,13 +209,82 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             token: Some(auth::create_token(w, user, &label)?),
             ..Default::default()
         },
+        Write::Job(JobWrite::Retry {
+            id,
+            attempts,
+            status,
+            delay_micros,
+        }) => {
+            // Un travail déjà terminé (livré deux fois) ne bouge plus.
+            if let Some(old) = jobs::load(w, id)?.filter(|j| j.state == State::Pending) {
+                let mut new = old.clone();
+                new.attempts = attempts;
+                new.last_status = status;
+                new.next_at = now.saturating_add(delay_micros);
+                jobs::save(w, Some(&old), &new)?;
+            }
+            Written::default()
+        }
+        Write::Job(JobWrite::Settle {
+            id,
+            effect,
+            values,
+            attempts,
+            status,
+            body,
+            ok,
+        }) => {
+            let Some(old) = jobs::load(w, id)?.filter(|j| j.state == State::Pending) else {
+                return Ok(Written::default());
+            };
+            let mut new = old.clone();
+            new.attempts = attempts;
+            new.last_status = status;
+            new.finished_at = now;
+            new.state = if ok { State::Done } else { State::Failed };
+            let call = effect
+                .and_then(|ei| program.effects.get(ei))
+                .and_then(|e| if ok { e.then.as_ref() } else { e.els.as_ref() });
+            let mut out = Written::default();
+            if let Some(call) = call {
+                let a = &program.actions[call.action];
+                let params = effects::call_params(call, a, &values, status, &body);
+                let before = w.mark();
+                // Sans utilisateur, comme un travail planifié. En échec,
+                // l'action défait ses propres écritures.
+                match run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default()) {
+                    Ok(done) => {
+                        out.changed = w.mark() != before;
+                        out.wake = done.performed > 0;
+                    }
+                    // La base elle-même a failli : rien n'est écrit, le
+                    // travail reste en attente.
+                    Err(ExecError::Store(e)) => return Err(ExecError::Store(e)),
+                    Err(e) => {
+                        new.state = State::Failed;
+                        out.job_error = Some(format!("action `{}` failed: {}", a.name, crate::app::exec_code(&e)));
+                    }
+                }
+            }
+            jobs::save(w, Some(&old), &new)?;
+            out
+        }
+        Write::Job(JobWrite::Forget { id, at }) => {
+            jobs::forget(w, id, at)?;
+            Written::default()
+        }
+        Write::Job(JobWrite::Purge) => {
+            jobs::purge(w, now)?;
+            Written::default()
+        }
     })
 }
 
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
-    /// validation réussie.
-    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn(bool) + Send + 'static) -> Writer {
+    /// validation réussie, avec deux signaux : une écriture que la source
+    /// peut lire, et un mouvement de la file des appels sortants.
+    pub fn start(store: Arc<Store>, clock: Arc<Clock>, on_commit: impl Fn(bool, bool) + Send + 'static) -> Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             while let Ok(first) = rx.recv() {
@@ -199,7 +311,8 @@ impl Writer {
                 });
                 match committed {
                     Ok(()) => {
-                        on_commit(replies.iter().any(|(_, r)| r.as_ref().is_ok_and(|w| w.changed)));
+                        let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r)| r.as_ref().is_ok_and(f));
+                        on_commit(any(|w| w.changed), any(|w| w.wake));
                         for (reply, res) in replies {
                             let _ = reply.send(res);
                         }

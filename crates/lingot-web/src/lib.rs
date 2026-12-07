@@ -2,7 +2,9 @@
 //! gabarits, passerelle JSON, modes `serve` et `dev`.
 
 pub mod app;
+pub mod client;
 pub mod clock;
+mod effects;
 pub mod live;
 pub mod multipart;
 pub mod render;
@@ -166,6 +168,35 @@ pub fn operator_token(program: &Program) -> Option<String> {
     std::env::var(&op.token_env).ok().filter(|t| !t.is_empty())
 }
 
+/// Les secrets des effets du programme : pour chaque `secret('NOM')`, la
+/// valeur de la variable d'environnement `LINGOT_SECRET_<NOM>`. Seul endroit
+/// où elles sont lues. Rend (nom, valeur) pour ceux qui sont définis, et les
+/// noms de ceux qui manquent : variable absente, vide, ou dont la valeur ne
+/// tient pas dans un en-tête (retour à la ligne, caractère de contrôle).
+pub fn effect_secrets(program: &Program) -> (Vec<(String, String)>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut missing = Vec::new();
+    for name in program.secret_names() {
+        let var = format!("{}{name}", lingot_check::ir::SECRET_ENV_PREFIX);
+        match std::env::var(&var) {
+            Ok(v) if !v.is_empty() && lingot_exec::effects::header_value_ok(&v) => found.push((name.to_string(), v)),
+            _ => missing.push(name.to_string()),
+        }
+    }
+    (found, missing)
+}
+
+fn missing_secrets(missing: &[String]) -> String {
+    let vars: Vec<String> = missing
+        .iter()
+        .map(|n| format!("`{}{n}`", lingot_check::ir::SECRET_ENV_PREFIX))
+        .collect();
+    format!(
+        "missing secret(s) for the effects: set the environment variable(s) {} (one line, no control character)",
+        vars.join(", ")
+    )
+}
+
 /// Recharge la source. En cas d'échec, la version servie reste en place.
 pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     let program = load_program(app_dir)?;
@@ -197,7 +228,21 @@ pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     } else {
         operator_token(&program)
     };
-    app.set_live(Live::with_operator(program, token));
+    // Les secrets déjà connus sont gardés ; l'environnement donne les nouveaux.
+    let (read, _) = effect_secrets(&program);
+    let mut secrets: Vec<(String, String)> = Vec::new();
+    for name in program.secret_names() {
+        let known = live.secrets().get(name).cloned();
+        if let Some(v) = known.or_else(|| read.iter().find(|s| s.0 == name).map(|s| s.1.clone())) {
+            secrets.push((name.to_string(), v));
+        } else {
+            eprintln!(
+                "lingot: {}; the effects that read them will fail",
+                missing_secrets(&[name.to_string()])
+            );
+        }
+    }
+    app.set_live(Live::with_secrets(program, token, secrets));
     // Les pages en direct relisent la nouvelle version.
     app.changes.send_modify(|n| *n += 1);
     Ok(summary)
@@ -246,13 +291,26 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
         (Mode::Dev, _) => None,
     };
     let token = operator_token(&program);
-    App::with_operator(store, program, log, mode == Mode::Dev, token)
+    // Un effet sans son secret ne peut qu'échouer : `serve` ne démarre pas,
+    // `dev` prévient et laisse échouer le travail.
+    let (secrets, missing) = effect_secrets(&program);
+    if !missing.is_empty() {
+        if mode == Mode::Serve {
+            return Err(format!("lingot: {}", missing_secrets(&missing)));
+        }
+        eprintln!(
+            "lingot: {}; the effects that read them will fail",
+            missing_secrets(&missing)
+        );
+    }
+    App::with_secrets(store, program, log, mode == Mode::Dev, token, secrets)
 }
 
 /// Sert l'application sur `listener` jusqu'à l'arrêt du processus. Les
 /// travaux planifiés vivent le temps de cet appel : ils s'arrêtent avec lui.
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
     let _schedules = schedule::start(app.clone());
+    let _effects = effects::start(app.clone());
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(s) => s,
