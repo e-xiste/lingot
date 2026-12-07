@@ -26,9 +26,11 @@ pub const TREE_JOBS_BY_EFFECT: usize = 8;
 /// Travaux par lots (`in batches`) : clé = identifiant du travail (8 octets,
 /// gros-boutiste), valeur = le travail encodé, curseur compris.
 pub const TREE_BATCHES: usize = 9;
-/// File des travaux par lots en attente : clé = identifiant de l'exécution
-/// d'action qui les a inscrits, puis identifiant du travail ; valeur vide.
-/// Le premier travail de chaque exécution est le seul à pouvoir avancer.
+/// File des travaux par lots en attente : clé = compte de l'exécution (0 :
+/// sans compte), identifiant de l'exécution d'action qui les a inscrits,
+/// identifiant du travail ; valeur vide. Le premier travail de chaque
+/// exécution est le seul à pouvoir avancer. (Avant le 7 décembre 2026 : sans
+/// le compte ; `lingot-exec` récrit ces clés à sa première écriture.)
 pub const TREE_BATCHES_QUEUE: usize = 10;
 pub const SYS_TREES: [&str; 11] = [
     "meta",
