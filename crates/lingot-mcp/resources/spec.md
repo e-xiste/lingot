@@ -28,7 +28,7 @@ invalid_param = "invalid"
 
 ## Lexique et types
 
-Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`from date`, `:from`, `from => :from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
+Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`:from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
 Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), `json` (`lingot://recettes/json`), énumérations. `null` possible sauf `not null`.
 
@@ -94,7 +94,7 @@ view note_detail(note_id id) returns one as
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
+Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sinon : `limit`, qui borne le résultat. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -124,9 +124,9 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'`or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`. Un rôle qu'une règle éprouve (`m.role = 'owner'`) s'écrit sous un rôle au moins égal, à la création, ou sans droit.
+Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`. Un rôle éprouvé (`m.role = 'owner'`) s'écrit sous un rôle au moins égal, à la création, ou sans droit. Une règle lit les membres, pas une table remplie grâce à eux (sauf `references members(id) on delete cascade`).
 
-Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
+Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 ```sql
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)

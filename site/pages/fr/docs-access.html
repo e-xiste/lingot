@@ -118,7 +118,7 @@ policy join_notebook: authenticated;
 <li>Le calcul porte sur toute l'application : ajouter une action peut faire refuser la règle d'une autre.</li>
 <li><code>lingot access</code> a une section <code>authority</code> : <code>trusted: ...</code>, puis une ligne <code>not trusted: &lt;table&gt;.&lt;colonne&gt;: &lt;écriture&gt;</code> par colonne écartée.</li>
 <li>Les colonnes de rôle sont suivies à part : voir <a href="#roles">colonnes de rôle</a>.</li>
-<li>Limite : un droit tiré d'un contenu survit au retrait du membre qui l'a créé. Appuyez une règle sur la table qui porte l'autorité, pas sur un contenu.</li>
+<li>Un droit tiré d'un contenu ne survit pas au retrait du membre qui l'a créé : voir <a href="#derives">droits dérivés</a>.</li>
 </ul>
 
 <h2 id="depot">Insérer dans un conteneur gardé</h2>
@@ -146,6 +146,23 @@ policy join_notebook: authenticated;
 <p>Un rôle sans autre attache que le compte (<code>profiles.role</code>, testé par <code>p.user_id = session.user_id and p.role = 'admin'</code>) vaut pour toute ligne : seul un administrateur le donne. Le rôle d'un autre carnet ne compte pas : <code>owns(:mine) and can_read(:other)</code> ne permet pas de se promouvoir dans <code>:other</code>.</p>
 <p>Sinon la colonne n'est pas de confiance, et <strong>toute règle qui la teste est refusée</strong> (E0305), vue comme action. L'erreur nomme l'écriture fautive, son fichier et sa ligne, les valeurs qu'elle peut écrire et les tests qu'elles passent. La correction ajoute à la règle de l'action fautive une règle de l'application qui exige un rôle suffisant, paramètre renommé (<code>policy set_my_role: can_read(:notebook_id) and owns(:notebook_id);</code>), ou borne le paramètre aux valeurs sans droit. Appliquée telle quelle, elle compile.</p>
 <p><code>lingot access</code> ajoute à la section <code>authority</code> la ligne <code>roles trusted: members.role</code>, et une ligne <code>role under `unscoped`</code> pour une colonne qui ne tient que par une dérogation. Une colonne de rôle écartée fait échouer <code>lingot check</code>.</p>
+
+<h2 id="derives">Droits dérivés</h2>
+<p>Une colonne de confiance dit que chaque valeur était contrôlée quand elle a été écrite, pas qu'elle l'est encore. Une table <code>pins (owner, notebook_id)</code> remplie par <code>pin</code> sous <code>can_read(:notebook_id)</code> a une colonne <code>pins.notebook_id</code> de confiance. Si une règle s'appuyait sur l'épingle (<code>exists (select 1 from pins p where p.notebook_id = :notebook_id and p.owner = session.user_id)</code>), l'ancienne membre garderait lecture et écriture après son retrait de <code>members</code>, tant que l'épingle reste.</p>
+<p>Une table sert de <strong>preuve</strong> quand une règle y atteint une ligne depuis l'utilisateur et que cette ligne désigne une autre ligne par une référence (<code>m.notebook_id = :notebook_id</code>, <code>p.notebook_id = :notebook_id</code>). Chaque écriture de cette référence doit tenir son droit de la table elle-même ou de la propriété :</p>
+<ul>
+<li>la ligne créatrice, à côté de la clé d'une ligne que l'action vient de créer ;</li>
+<li>une règle qui lit la même table : un membre, ou le propriétaire par son rôle, en invite un autre ;</li>
+<li>une règle qui prouve la propriété du carnet, ou d'un de ses ancêtres, par sa colonne de compte (<code>x.id = :notebook_id and x.owner = session.user_id</code>), ou une valeur recopiée d'une ligne écrite ainsi.</li>
+</ul>
+<p>Une écriture qui ne tient que par une <strong>autre</strong> table de preuve est <strong>dérivée</strong> : l'épingle posée sous <code>can_read</code>, qui lit <code>members</code> ; une ligne de membre recréée depuis une épingle. Toute règle qui s'appuie sur une table dérivée est refusée (E0305), vue comme action. L'erreur nomme la table, l'écriture, son fichier et sa ligne, et la table dont elle tire son droit.</p>
+<p>Deux corrections, dans cet ordre :</p>
+<ul>
+<li>Lire la table qui porte l'autorité : la règle de l'action qui remplit la table, paramètre renommé (<code>policy pinned_notes: can_read(:notebook_id);</code>). Appliquée telle quelle, elle compile. La vue peut toujours lire les épingles.</li>
+<li>Garder la table et lier chaque ligne à la ligne de membre dont elle vient : une colonne <code>member_id id not null references members(id) on delete cascade</code>, remplie dans la même instruction depuis la ligne de l'utilisateur, <code>insert into pins (member_id, notebook_id) select m.id, m.notebook_id from members m where m.notebook_id = :notebook_id and m.user_id = session.user_id</code>. Retirer le membre retire l'épingle. La colonne doit être en <code>on delete cascade</code>, ses autres références doivent venir de la même ligne, et aucune action ne doit la réécrire.</li>
+</ul>
+<p><code>lingot access</code> ajoute à la section <code>authority</code> une ligne <code>derived kept: pins (by `pins.member_id`)</code> par table dérivée retenue. Une table dérivée écartée fait échouer <code>lingot check</code>.</p>
+<p>Limites : seul le retrait par <code>delete</code> est suivi, pas un rôle rétrogradé ; une ligne de membre donnée par un membre reste quand celui-ci est retiré ; une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance.</p>
 
 <h2 id="comptes">Inscription et connexion dans une action</h2>
 <p>Les formulaires <code>auth_signup</code> et <code>auth_login</code> suffisent pour un compte nu. Pour créer un profil avec le compte, ou choisir la page qui suit la connexion, une action les appelle :</p>
