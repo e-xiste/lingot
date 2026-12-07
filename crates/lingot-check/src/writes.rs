@@ -417,8 +417,9 @@ fn param_covers(
 /// - (C) ou (D) `:p`, comme l'égalité `colonne = :p` d'un `update` ;
 /// - (E) sous `insert ... select` (`q`), la colonne `x.c` d'une étape `x` du
 ///   `select` : soit `x.c` désigne la même ligne que la colonne (même
-///   domaine, `x.id` pour une clé étrangère) et l'étape `x` est liée à
-///   l'utilisateur (au sens de `user_linked`, celui de `json_id`) ; soit
+///   domaine, `x.id` seulement) et l'étape `x` est à l'utilisateur par
+///   elle-même (`ingest::own_tied`, celui d'E0409 : pas de chaîne de
+///   jointures, rapport n° 32) ; soit
 ///   `x.c` est un compte que le `select` égale à `session.user_id` au
 ///   premier niveau, et la colonne porte un compte.
 ///
@@ -450,7 +451,13 @@ pub fn upsert_covered(
         if let (Some(q), CExpr::Col { slot, col: c2 }) = (q, rhs)
             && let Some(step) = q.steps.iter().find(|s| s.slot == *slot)
         {
-            if same_row(schema, (table, col), (step.table, *c2)) && user_linked(schema, q, *slot) {
+            // Lien direct seulement (rapport n° 32, M2) : la clé `x.id` d'une
+            // étape à l'utilisateur par elle-même, jamais une chaîne de
+            // jointures ni une clé étrangère que l'utilisateur a écrite.
+            if *c2 == 0
+                && same_row(schema, (table, col), (step.table, *c2))
+                && crate::ingest::own_tied(schema, q, *slot, step.table)
+            {
                 return Ok(());
             }
             let account = TopEq {
@@ -529,38 +536,6 @@ pub fn json_id_steps(q: &Query) -> Vec<(usize, usize)> {
         })
         .map(|s| (s.slot, s.table))
         .collect()
-}
-
-/// Vrai si l'étape `slot` est liée à l'utilisateur (même définition que pour
-/// une écriture : égalité de premier niveau avec `session.user_id`, `exists`
-/// corrélé), ou reliée à une étape qui l'est par des égalités de premier
-/// niveau entre colonnes identifiantes (la jointure qui remplace l'`exists`).
-pub fn user_linked(schema: &Schema, q: &Query, slot: usize) -> bool {
-    let eqs = top_eqs(q);
-    let user = user_steps(schema, q, &eqs);
-    linked(schema, q, &eqs, &[slot], &user)
-}
-
-/// Correction proposée pour une ligne désignée par `json_id` sans lien avec
-/// l'utilisateur (E0409).
-pub fn json_id_fix(schema: &Schema, action: &str, table: usize, public: bool) -> String {
-    let tn = &schema.tables[table].name;
-    let tie = match owner_col(schema, table) {
-        Some(o) => format!(
-            "keep only the user's rows of `{tn}`: add `where x.{o} = session.user_id` (`x` being the alias joined by `json_id`)"
-        ),
-        None => format!(
-            "keep only the rows of `{tn}` the user may use: add `where exists (select 1 from <members> m where m.<{tn}_id> = x.id and m.<user_id> = session.user_id)` (`x` being the alias joined by `json_id`), or join the table that holds the owner and compare it to `session.user_id`"
-        ),
-    };
-    let start = if public {
-        format!("a `public` action has no user: write `policy {action}: authenticated;` (or a rule), then ")
-    } else {
-        String::new()
-    };
-    format!(
-        "{start}{tie}; an element naming another user's row then gives no row. A feed trusted to name any row is read by an `operator` action: `policy {action}: operator;`"
-    )
 }
 
 /// Colonne de `table` qui porte un compte : `references auth_user(id)` ou

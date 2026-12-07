@@ -924,6 +924,9 @@ pub struct Action {
     /// Tables nommées par `unscoped (...)` dans la règle : leurs écritures
     /// ne sont pas soumises au contrôle E0305. Affichées par `lingot access`.
     pub unscoped: Vec<usize>,
+    /// Alias de chaque table lue : (emplacement, alias). `lingot explain` et
+    /// `lingot access` les citent quand une table est lue deux fois.
+    pub aliases: Vec<(usize, String)>,
 }
 
 impl Action {

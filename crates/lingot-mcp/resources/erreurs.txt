@@ -359,8 +359,8 @@ policy v: public;
 --- good lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
 policy a: authenticated;
-# E0409 Ligne désignée par `json_id` sans lien avec l'utilisateur
-`json_id` (un `id`) ne sert qu'à joindre sous `json_each` : `join t x on x.id = json_id(e.value, '/p')`, puis `x.id`. Hors `operator`, le `where` lie `x` à l'utilisateur (`x.owner = session.user_id` ou `exists` corrélé). Ailleurs : E0223. `lingot://recettes/flux`.
+# E0409 Table lue par un flux sans lien avec l'utilisateur
+Hors `operator`, chaque table lue sous `json_each` porte elle-même `x.<compte> = session.user_id`, ou un `exists` de membres corrélé sur `x.id`. Pas de chaîne de jointures. Être membre ne donne pas le droit d'écrire : `and m.role in (...)`. `lingot://recettes/flux`.
 --- bad lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
 policy a: authenticated;

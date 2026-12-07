@@ -78,6 +78,9 @@ pub struct Unit {
     /// où une énumération est attendue, la variable se convertit comme le
     /// ferait chacun de ses littéraux.
     pub text_lets: Vec<(usize, Vec<String>)>,
+    /// Alias de chaque table lue par l'unité : (emplacement, alias). Pour
+    /// les messages et `lingot explain` quand une table est lue deux fois.
+    pub slot_names: Vec<(usize, String)>,
 }
 
 /// Ce qu'on fait de chaque expression d'un parcours.
@@ -183,6 +186,9 @@ pub struct Compiler<'a> {
     /// table jointe sous `json_each` (voir `json_id_joins`). Tout autre appel
     /// est refusé (E0223).
     pub json_id_at: Vec<Span>,
+    /// Table de l'`insert ... select` en cours : la correction d'un
+    /// `json_id` mal placé la cite.
+    pub insert_target: Option<usize>,
 }
 
 /// Clé de tri demandée par `order by`.
@@ -249,9 +255,6 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 
 /// Ce qu'on fait d'un `json` : le ranger, le passer, le rendre, ou le lire
 /// par une fonction `json_*`.
-/// Correction proposée pour un `json_id` hors de sa seule place.
-pub const JSON_ID_FIX: &str = "read an `id` from a stream only to name an existing row, by a join under `json_each`, and write that row's `id`: `insert into items (parent_id, title) select x.id, json_text(e.value, '/title') from json_each(:doc, '/items') e join parents x on x.id = json_id(e.value, '/parent_id') where x.owner = session.user_id;` (an element whose row is absent or not the user's gives no row); a value, a `where`, a view, a `let` or an effect never takes `json_id`";
-
 pub const JSON_FIX: &str = "a `json` value is stored, passed and returned as is; read a part of it with a literal JSON Pointer (RFC 6901): `json_text(j, '/a/0/b')` (a `text`), `json_int(j, '/n')` (an `int`), `json_decimal(j, '/price', 2)` (a `decimal(2)`), `json_bool(j, '/ok')` (a `bool`), `json_get(j, '/items')` (a `json`); each gives `null` when the path is absent, holds JSON `null` or a value of another type, and the value it gives is compared, sorted or grouped like any other";
 
 /// Ce qu'on fait d'un fichier, et rien d'autre.
@@ -1635,7 +1638,7 @@ impl<'a> Compiler<'a> {
                 "E0223",
                 e.span,
                 "`json_id` is only allowed as `x.id = json_id(e.value, '/path')` in the `on` of a table joined under `json_each`",
-                JSON_ID_FIX,
+                crate::ingest::json_id_fix(&self.schema, self.insert_target),
             );
             return None;
         }
@@ -2428,6 +2431,7 @@ impl<'a> Compiler<'a> {
                 continue;
             }
             let slot = unit.slot();
+            unit.slot_names.push((slot, tr.alias.name.clone()));
             scope.aliases.push(Alias {
                 name: tr.alias.name.clone(),
                 table,
@@ -2739,10 +2743,15 @@ impl<'a> Compiler<'a> {
         for (i, j) in sel.joins.iter().enumerate() {
             ok &= add_conjs(self, unit, scopes, &j.on, Some(i + first_join), &mut conjs);
         }
-        // Dans `where` et la projection, une table jointe à gauche peut être nulle.
+        // Dans `where` et la projection, une table jointe à gauche peut être
+        // nulle. Appariement par emplacement : l'alias d'une suite
+        // (`generate_series`, `json_each`) n'est pas une source, et un
+        // appariement par rang décalerait la nullabilité d'un alias.
         if let Some(sc) = scopes.last_mut() {
-            for (a, s) in sc.aliases.iter_mut().zip(sources) {
-                a.nullable = s.left;
+            for a in sc.aliases.iter_mut() {
+                if let Some(s) = sources.iter().find(|s| s.slot == a.slot && !a.series) {
+                    a.nullable = s.left;
+                }
             }
         }
         if let Some(w) = &sel.where_ {
@@ -3897,6 +3906,85 @@ impl<'a> Compiler<'a> {
         true
     }
 
+    /// Une clé d'une table écrite dans une colonne qui en référence une
+    /// autre (E0205) : `x.id` d'une ligne de `lists` dans `notes.book_id
+    /// references books`. Les clés sont numérotées par table : la liste 1 et
+    /// le carnet 1 ont le même numéro. `slots` : (emplacement, table) des
+    /// colonnes lisibles ; `out` : instructions déjà compilées de l'action,
+    /// d'où viennent les variables dont la ligne est connue.
+    fn same_domain(
+        &mut self,
+        out: &[CStmt],
+        slots: &[(usize, usize)],
+        ti: usize,
+        c: usize,
+        e: &CExpr,
+        span: Span,
+    ) -> bool {
+        let dom = |t: usize, col: usize| -> Option<usize> {
+            if col == 0 {
+                Some(t)
+            } else {
+                self.schema.tables[t].cols[col].references.map(|r| r.0)
+            }
+        };
+        let Some(want) = dom(ti, c) else {
+            return true;
+        };
+        let vars = crate::ingest::var_domains(&self.schema, out);
+        let mut found: Vec<usize> = Vec::new();
+        let mut stack = vec![e];
+        while let Some(x) = stack.pop() {
+            match x {
+                CExpr::Col { slot, col } => {
+                    if let Some(d) = slots.iter().find(|s| s.0 == *slot).and_then(|s| dom(s.1, *col)) {
+                        found.push(d);
+                    }
+                }
+                CExpr::Param(p) => {
+                    if let Some(v) = vars.iter().find(|v| v.0 == *p) {
+                        found.push(v.1);
+                    }
+                }
+                CExpr::SessionUser => found.push(lingot_store::schema::TABLE_AUTH_USER),
+                CExpr::Coalesce(a, b) => {
+                    stack.push(a);
+                    stack.push(b);
+                }
+                CExpr::Case(arms, other) => {
+                    arms.iter().for_each(|(_, v)| stack.push(v));
+                    stack.push(other);
+                }
+                _ => {}
+            }
+        }
+        let Some(got) = found.into_iter().find(|d| *d != want) else {
+            return true;
+        };
+        let tn = self.schema.tables[ti].name.clone();
+        let cn = self.schema.tables[ti].cols[c].name.clone();
+        let (wn, gn) = (
+            self.schema.tables[want].name.clone(),
+            self.schema.tables[got].name.clone(),
+        );
+        let fix = if want == lingot_store::schema::TABLE_AUTH_USER {
+            format!(
+                "write `session.user_id` (the user's own account) or the `id` of a row of `{wn}`, never the key of a row of `{gn}`"
+            )
+        } else {
+            format!(
+                "write the `id` of a row of `{wn}`: join it, for example `join {wn} y on y.id = ...`, and select `y.id`; keys are numbered per table, so the key of a row of `{gn}` names an unrelated row of `{wn}`"
+            )
+        };
+        self.err(
+            "E0205",
+            span,
+            format!("value for `{tn}.{cn}` is the key of a row of `{gn}`, but the column references `{wn}`"),
+            fix,
+        );
+        false
+    }
+
     /// `let nom = select <expr> from ... where ...` : une valeur lue dans la
     /// transaction. Soit un agrégat seul (toujours une ligne), soit une
     /// expression d'une ligne désignée par `id` ou par une contrainte `unique`
@@ -4970,7 +5058,10 @@ impl<'a> Compiler<'a> {
                                 let t = self.expr(unit, &mut scopes, &PEnv::Unit, v, Some(hint), &mut none);
                                 self.file_ok = false;
                                 match t {
-                                    Some(t) if self.assignable(ti, c, &t, v.span) => {
+                                    Some(t)
+                                        if self.assignable(ti, c, &t, v.span)
+                                            && self.same_domain(&out, &[], ti, c, &t.e, v.span) =>
+                                    {
                                         values[c] = Some(InsertValue::Expr(t.e))
                                     }
                                     // La valeur est fautive : la colonne
@@ -5000,7 +5091,11 @@ impl<'a> Compiler<'a> {
                             let hints: Vec<ColType> =
                                 targets.iter().map(|&c| self.schema.tables[ti].cols[c].ty).collect();
                             let mut scopes = Vec::new();
-                            match self.select(unit, &mut scopes, &PEnv::Unit, sel, SelMode::InsertSelect, &hints) {
+                            self.insert_target = Some(ti);
+                            let planned =
+                                self.select(unit, &mut scopes, &PEnv::Unit, sel, SelMode::InsertSelect, &hints);
+                            self.insert_target = None;
+                            match planned {
                                 Some(p) => {
                                     for (i, &c) in targets.iter().enumerate() {
                                         let (ty, nullable) = p.cols[i];
@@ -5009,9 +5104,20 @@ impl<'a> Compiler<'a> {
                                             ty,
                                             nullable,
                                         };
-                                        if self.assignable(ti, c, &t, sel.items[i].expr.span) {
+                                        let span = sel.items[i].expr.span;
+                                        let slots: Vec<(usize, usize)> =
+                                            p.query.steps.iter().map(|s| (s.slot, s.table)).collect();
+                                        if self.assignable(ti, c, &t, span)
+                                            && p.query
+                                                .project
+                                                .get(i)
+                                                .is_none_or(|e| self.same_domain(&out, &slots, ti, c, e, span))
+                                        {
                                             values[c] = Some(InsertValue::FromSelect(i));
                                         } else {
+                                            // La valeur est fautive : la
+                                            // colonne n'est pas « sans valeur ».
+                                            values[c] = Some(InsertValue::FromSelect(i));
                                             stmt_ok = false;
                                         }
                                     }
@@ -5270,7 +5376,12 @@ impl<'a> Compiler<'a> {
                         let t = self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none);
                         self.file_ok = false;
                         match t {
-                            Some(t) if self.assignable(ti, c, &t, e.span) => csets.push((c, t.e)),
+                            Some(t)
+                                if self.assignable(ti, c, &t, e.span)
+                                    && self.same_domain(&out, &[(slot, ti)], ti, c, &t.e, e.span) =>
+                            {
+                                csets.push((c, t.e))
+                            }
                             _ => ok = false,
                         }
                     }
