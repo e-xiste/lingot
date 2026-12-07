@@ -8,7 +8,9 @@
 //! aucun secret ne circule, aucun port n'est écouté pour cela.
 //!
 //! Protocole : le client envoie la ligne `lingot-backup 1` ; le serveur
-//! répond une ligne, `ok <nom du fichier>` ou `err <code>`, puis ferme. La
+//! répond une ligne, `ok <nom du fichier>` ou `err <code>`, puis ferme ;
+//! pendant la copie, il envoie `wait` toutes les dix secondes (rapport
+//! n° 35 : le client s'arrête après 30 s sans un octet). La
 //! demande est bornée (64 octets, 5 s). Le fichier est écrit dans
 //! `[data] backup_dir`, sous un nom que le serveur choisit
 //! (`<nom>-<instant>-<aléa>.redb`) ; la demande ne donne aucun chemin. Une
@@ -218,21 +220,45 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
             let config = &live.program.config;
             (PathBuf::from(&config.backup_dir), config.name.clone())
         };
-        match tokio::task::spawn_blocking(move || run(&store, &dir, &name)).await {
-            Ok(Ok(file)) => format!("ok {file}\n"),
-            Ok(Err(code)) => format!("err {code}\n"),
-            Err(_) => "err backup_failed\n".to_string(),
+        let mut job = tokio::task::spawn_blocking(move || run(&store, &dir, &name));
+        // Pendant la copie, une ligne `wait` toutes les `KEEPALIVE` : la
+        // commande n'attend jamais plus de 30 s sans un octet (rapport
+        // n° 35), même pour une grosse base. Un client parti n'arrête pas
+        // la copie : le fichier reste dans `backup_dir`.
+        let mut tick = tokio::time::interval(KEEPALIVE);
+        tick.tick().await;
+        let mut listening = true;
+        loop {
+            tokio::select! {
+                done = &mut job => break match done {
+                    Ok(Ok(file)) => format!("ok {file}\n"),
+                    Ok(Err(code)) => format!("err {code}\n"),
+                    Err(_) => "err backup_failed\n".to_string(),
+                },
+                _ = tick.tick(), if listening => listening = send(&stream, b"wait\n").await,
+            }
         }
     };
-    let mut rest = line.as_bytes();
+    send(&stream, line.as_bytes()).await;
+}
+
+/// Intervalle des lignes `wait` pendant une sauvegarde.
+#[cfg(unix)]
+const KEEPALIVE: Duration = Duration::from_secs(10);
+
+/// Écrit `bytes` sur la socket ; faux si le client est parti.
+#[cfg(unix)]
+async fn send(stream: &tokio::net::UnixStream, bytes: &[u8]) -> bool {
+    let mut rest = bytes;
     while !rest.is_empty() {
         if stream.writable().await.is_err() {
-            return;
+            return false;
         }
         match stream.try_write(rest) {
             Ok(n) => rest = &rest[n..],
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-            Err(_) => return,
+            Err(_) => return false,
         }
     }
+    true
 }

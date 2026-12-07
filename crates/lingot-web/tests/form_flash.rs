@@ -124,12 +124,18 @@ impl Drop for Served {
 }
 
 async fn start(name: &str) -> Served {
+    start_with(name, TEMPLATES[2].1).await
+}
+
+/// Comme `start`, avec un autre gabarit pour `/`.
+async fn start_with(name: &str, pin: &str) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-web-form-flash-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
     std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
     for (file, html) in TEMPLATES {
+        let html = if file == "pin.html" { pin } else { html };
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
     let program = lingot_web::load_program(&dir).unwrap_or_else(|e| panic!("{e}"));
@@ -258,6 +264,21 @@ async fn a_password_field_of_any_name_never_enters_the_cookie() {
     let page = read(s.port, &anon, &r.cookie("lingot_flash").unwrap()).await;
     assert!(!page.body.contains("SecretCode"));
     assert_eq!(page.value_of("label").as_deref(), Some("toolong"));
+}
+
+/// Rapport n° 35, B3 : `type="&#112;assword"` est un champ masqué pour le
+/// navigateur ; Lingot le lit de même, et sa valeur n'entre pas dans le cookie.
+#[tokio::test]
+async fn an_encoded_password_type_is_still_a_password() {
+    let pin = TEMPLATES[2].1.replace("type=\"password\"", "type=\"&#112;assword\"");
+    assert!(pin.contains("&#112;assword"));
+    let s = start_with("encoded", &pin).await;
+    let (r, anon) = post(s.port, "label=toolong&code=CODE-SECRET-1234").await;
+    let p = payload(&r);
+    assert!(p.contains("label_length"), "{p}");
+    assert!(!p.contains("CODE-SECRET"), "le code est dans le cookie : {p}");
+    let page = read(s.port, &anon, &r.cookie("lingot_flash").unwrap()).await;
+    assert!(!page.body.contains("CODE-SECRET"), "{}", page.body);
 }
 
 #[tokio::test]

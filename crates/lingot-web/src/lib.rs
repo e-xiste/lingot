@@ -796,6 +796,13 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
                 for name in lingot_store::backup::sweep_orphans(Path::new(&backup_dir)) {
                     eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
                 }
+                // Comme pour une base lisible par d'autres : signalé, pas
+                // changé (rapport n° 35).
+                if let Some(mode) = lingot_store::backup::open_dir_mode(Path::new(&backup_dir)) {
+                    eprintln!(
+                        "lingot: warning: other users of this system can add, rename or remove files in `{backup_dir}` (mode {mode:o}); they could replace a backup the server has just written: run `chmod 700 {backup_dir}`"
+                    );
+                }
                 let _socket = backup::listen(&app)?;
                 eprintln!(
                     "lingot: serving `{}` on http://localhost:{port} ({})",

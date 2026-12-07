@@ -238,6 +238,26 @@ pub fn shared_mode(path: &Path) -> Option<u32> {
     }
 }
 
+/// Dossier existant où d'autres comptes que son propriétaire peuvent créer,
+/// renommer ou retirer des fichiers (`0777`, `0775`...) : son mode ; `None`
+/// sinon, s'il n'existe pas, ou hors Unix (après le rapport n° 35 : dans un
+/// `backup_dir` ainsi ouvert, un autre compte peut remplacer une sauvegarde
+/// que le serveur vient d'écrire).
+pub fn open_dir_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = std::fs::metadata(path).ok()?;
+        let mode = meta.permissions().mode() & 0o7777;
+        (meta.is_dir() && mode & 0o022 != 0).then_some(mode & 0o777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Copie `src` dans un fichier neuf `dest`, en `0600` dès sa création, et
 /// synchronisé.
 fn copy_private(src: &Path, dest: &Path) -> Result<u64, BackupError> {
@@ -1173,6 +1193,29 @@ mod tests {
         }
         // Un arbre de table vide qu'une migration a laissé : admis.
         restore(&empty_extra, &data, &bare_schema()).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_open_to_other_accounts_is_recognised() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = dir("opendir");
+        let sub = d.join("b");
+        std::fs::create_dir(&sub).unwrap();
+        for (m, open) in [
+            (0o777, true),
+            (0o1777, true),
+            (0o730, true),
+            (0o702, true),
+            (0o755, false),
+            (0o700, false),
+        ] {
+            std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(m)).unwrap();
+            assert_eq!(open_dir_mode(&sub).is_some(), open, "{m:o}");
+        }
+        assert_eq!(open_dir_mode(&d.join("absent")), None);
+        std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o700)).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 

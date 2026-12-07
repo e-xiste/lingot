@@ -44,11 +44,12 @@ fn a_password_field_makes_its_parameter_secret_whatever_its_name() {
     // Champ ordinaire : réécrit.
     let ok = form("<input name=\"code\" value=\"{{request.input.code}}\">", "");
     assert_eq!(errors(TOML, &ok), []);
-    // `type="password"`, quelle que soit la casse, ou un `type` calculé : secret.
+    // `type="password"`, quelle que soit la casse : secret. (Le `type`
+    // calculé, secret jusqu'au rapport n° 35, est désormais refusé par
+    // E0507 : voir `a_field_type_is_read_as_the_browser_reads_it`.)
     for field in [
         "<input type=\"password\" name=\"code\" value=\"{{request.input.code}}\">",
         "<input type=\"PassWord\" name=\"code\" value=\"{{request.input.code}}\">",
-        "<input type=\"{{request.error}}\" name=\"code\" value=\"{{request.input.code}}\">",
     ] {
         let errs = errors(TOML, &form(field, ""));
         assert_eq!(errs.len(), 1, "{field}: {errs:?}");
@@ -64,6 +65,51 @@ fn a_password_field_makes_its_parameter_secret_whatever_its_name() {
     );
     let errs = errors(TOML, &two);
     assert_eq!(errs.iter().map(|e| e.0).collect::<Vec<_>>(), ["E0505"], "{errs:?}");
+}
+
+/// Rapport n° 35, B3 : le navigateur décode les références HTML et garde le
+/// premier `type` ; Lingot lit la valeur de même, et refuse un `type` en
+/// double ou calculé sur un `<input>`.
+#[test]
+fn a_field_type_is_read_as_the_browser_reads_it() {
+    // Références décodées, casse ignorée, référence inconnue : secret.
+    for ty in [
+        "&#112;assword",
+        "&#x50;ASSWORD",
+        "&#X70;assword",
+        "pass&shy;word",
+        " password ",
+    ] {
+        let field = format!("<input type=\"{ty}\" name=\"code\" value=\"{{{{request.input.code}}}}\">");
+        let errs = errors(TOML, &form(&field, ""));
+        assert_eq!(
+            errs.iter().map(|e| e.0).collect::<Vec<_>>(),
+            ["E0505"],
+            "{ty}: {errs:?}"
+        );
+        assert!(errs[0].1.contains("request.input.code"), "{errs:?}");
+    }
+    // Une référence qui ne donne pas `password` : champ ordinaire.
+    let field = "<input type=\"&#116;ext\" name=\"code\" value=\"{{request.input.code}}\">";
+    assert_eq!(errors(TOML, &form(field, "")), []);
+    // Deux `type`, quel que soit l'ordre ou la casse ; `type` calculé : E0507.
+    for field in [
+        "<input type=\"password\" type=\"text\" name=\"code\">",
+        "<input TYPE=\"text\" type=\"password\" name=\"code\">",
+        "<input type=\"text\" Type=\"text\" name=\"code\">",
+        "<input type=\"{{request.error}}\" name=\"code\" value=\"{{request.input.code}}\">",
+    ] {
+        let errs = errors(TOML, &form(field, ""));
+        assert_eq!(errs.len(), 1, "{field}: {errs:?}");
+        assert_eq!(errs[0].0, "E0507", "{field}: {errs:?}");
+        assert!(errs[0].2.contains("type"), "{errs:?}");
+    }
+    // Un `type` sur un autre élément n'est pas concerné.
+    let ok = form(
+        "<input name=\"code\">",
+        "<button type=\"submit\" type=\"submit\">x</button>",
+    );
+    assert_eq!(errors(TOML, &ok), []);
 }
 
 #[test]
