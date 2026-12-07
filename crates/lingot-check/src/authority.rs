@@ -26,31 +26,44 @@
 //! - un `:p` que la règle de l'action contrôle pour `D` (au sens de
 //!   `writes.rs`, avec les colonnes de confiance du moment) ;
 //! - `session.user_id`, si `D` est `auth_user` ;
-//! - une colonne `x.c` d'une ligne que l'utilisateur atteint dans la requête
-//!   de l'instruction (`writes::reach`), `c` étant `id` ou une colonne de
-//!   confiance ; dans un `update` ou un `do update`, une colonne de confiance
-//!   (ou `id`) de la ligne écrite elle-même ; `excluded.c`, la valeur
-//!   proposée ;
+//! - `x.id` (`x` étant une ligne de `D`), ou une colonne de confiance `x.c`
+//!   de domaine `D` (`references D(id)`), d'une ligne `x` **atteinte** dans
+//!   la requête de l'instruction (`Ctx::reach_of`) ; dans un `update` ou un
+//!   `do update`, de même pour la ligne écrite ; `excluded.c`, la valeur
+//!   proposée. Une colonne `id` sans `references` n'a pas de domaine : elle
+//!   n'est jamais sûre (rapport n° 36, HA) ;
 //! - `coalesce` ou `case` dont chaque valeur est sûre ;
 //!
 //! ou bien l'action est `operator` **et seul le jeton de l'opérateur
-//! l'appelle** (`lingot import` aussi : il ne passe par aucune action). Une
-//! action `operator` que le code lance (suite `then`/`else` d'un effet,
+//! l'appelle** (`lingot import` aussi : il ne passe par aucune action).
+//!
+//! **Ligne atteinte** (une seule notion, rapport n° 36) : désignée par une
+//! égalité de premier niveau `x.id = :p` ou `x.fk = :p`, `:p` sûr pour ce
+//! domaine (autre qu'`auth_user`) ; avec un utilisateur, aussi liée à
+//! `session.user_id` par une colonne de compte de confiance ; puis, de
+//! proche en proche, par des égalités entre colonnes de même domaine dont
+//! le côté atteint est de confiance (`writes::grow`).
+//!
+//! Une action `operator` que le code lance (suite `then`/`else` d'un effet,
 //! action planifiée) n'est pas l'opérateur (rapport n° 35, H1) : ses valeurs
-//! viennent des utilisateurs. Elle n'atteint aucune ligne ; une colonne lue
-//! n'y est sûre que de confiance (ou `id`), un paramètre d'une suite que si
+//! viennent des utilisateurs, et elle n'a pas d'utilisateur. Ses racines sont
+//! ses clés créées et ses paramètres de suite sûrs : un paramètre l'est si
 //! **chaque** `perform` de l'effet lui passe une valeur sûre dans l'action
-//! qui l'inscrit (suivie à travers les suites, `MAX_DEPTH` étapes), un
-//! paramètre d'une action planifiée jamais. Appelée aussi par le jeton : la
-//! règle stricte vaut. **Colonne de compte** (`D = auth_user`) : une autre valeur
-//! (`:other`) est admise si l'instruction est *ancrée* : dans un `insert`
-//! (ou la clé d'un `do update`), une autre colonne identifiante de la même
-//! ligne, de domaine autre qu'`auth_user`, reçoit une valeur sûre non nulle
-//! (le propriétaire du carnet ajoute un membre : `insert into members
-//! (notebook_id, user_id) values (:nb, :other)`, `:nb` contrôlé) ; dans un
-//! `update`, la ligne écrite est désignée par `colonne = :p` sur une colonne
-//! de domaine autre qu'`auth_user`, `:p` contrôlé ou créé, ou liée par un
-//! `exists` (B).
+//! qui l'inscrit (suivie à travers les suites, `MAX_DEPTH` étapes, mémoïsé) ;
+//! un paramètre d'une action planifiée jamais. Une ligne choisie librement
+//! (`from requests r`, `join lists l on l.id = r.list_id` avec `r.list_id`
+//! écrit librement, `json_id` d'une réponse) n'y est pas atteinte (rapport
+//! n° 36, H1 contourné). Appelée aussi par le jeton : la règle stricte vaut.
+//!
+//! **Colonne de compte** (`D = auth_user`) : dans un `insert`, une autre
+//! valeur (`:other`) est admise si l'instruction est *ancrée* : une autre
+//! colonne identifiante de la même ligne, de domaine autre qu'`auth_user`,
+//! reçoit une valeur sûre non nulle (le propriétaire du carnet ajoute un
+//! membre : `insert into members (notebook_id, user_id) values (:nb,
+//! :other)`, `:nb` contrôlé). Un `update` ou un `do update` qui l'écrit
+//! réattribue une ligne existante : seuls `session.user_id` (ou un `:p` que
+//! la règle lui égale, ou le compte créé) et `null` y sont sûrs (rapport
+//! n° 36, MA).
 //!
 //! Une écriture faite dans une action qui porte `unscoped (M)` n'est jamais
 //! sûre : l'auteur a renoncé au contrôle de `M`.
@@ -80,10 +93,11 @@
 //! admise sans condition : on n'y affirme rien d'une autre ligne.
 
 use crate::ir::*;
-use crate::writes::{created, domain, policy_controls, reach, tied_steps, top_eqs};
+use crate::writes::{created, domain, grow, policy_controls, reach, top_eqs};
 use lingot_store::schema::{DefaultKind, TABLE_AUTH_USER};
 use lingot_syntax::Span;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 /// Une écriture qui écarte une colonne, lisible.
 struct Bad {
@@ -112,7 +126,13 @@ pub struct Trust {
     /// Colonnes consultées et trouvées hors de confiance, pour nommer la
     /// cause d'un refus.
     missed: RefCell<Vec<(usize, usize)>>,
+    /// Suivi des suites déjà fait (rapport n° 36, BB) : (action, paramètre,
+    /// domaine, profondeur) → (sûr, colonnes écartées consultées). Vidé à
+    /// chaque tour du point fixe : le suivi reste linéaire.
+    memo: Memo,
 }
+
+type Memo = RefCell<HashMap<(usize, usize, usize, u8), (bool, Vec<(usize, usize)>)>>;
 
 /// Comment une action `operator` est lancée par le code, sans le jeton de
 /// l'opérateur (rapport n° 35, H1). Elle n'est alors pas neutre : ses
@@ -183,6 +203,7 @@ impl Trust {
                 .collect(),
             bad: Vec::new(),
             missed: RefCell::new(Vec::new()),
+            memo: RefCell::new(HashMap::new()),
         }
     }
 
@@ -418,14 +439,33 @@ impl<'a> Val<'a> {
 
 /// Profondeur au-delà de laquelle on ne suit plus une valeur d'une suite
 /// d'effet à l'action qui a lancé l'effet (une suite peut elle-même lancer un
-/// effet) : non sûre.
-const MAX_DEPTH: u8 = 8;
+/// effet) : non sûre, et l'erreur le dit.
+pub const MAX_DEPTH: u8 = 8;
+
+/// Les `perform` de l'application, par effet : (action, noms des paramètres
+/// de l'effet, valeurs passées). Calculé une fois (rapport n° 36, BB).
+type Performs<'a> = HashMap<&'a str, Vec<(usize, &'a [String], &'a [CExpr])>>;
+
+fn index_performs<'a>(sites: &'a [Site<'a>]) -> Performs<'a> {
+    let mut out: Performs<'a> = HashMap::new();
+    for (j, s) in sites.iter().enumerate() {
+        for st in &s.action.stmts {
+            if let CStmt::Perform { name, names, args, .. } = st {
+                out.entry(name.as_str())
+                    .or_default()
+                    .push((j, names.as_slice(), args.as_slice()));
+            }
+        }
+    }
+    out
+}
 
 /// Ce qu'on sait de l'instruction qui écrit.
 struct Ctx<'a> {
     schema: &'a Schema,
     trust: &'a Trust,
     sites: &'a [Site<'a>],
+    perf: &'a Performs<'a>,
     /// L'action qui écrit (indice dans `sites`).
     site: usize,
     depth: u8,
@@ -433,7 +473,7 @@ struct Ctx<'a> {
     created: Vec<(usize, usize)>,
     table: usize,
     query: Option<&'a Query>,
-    /// Étapes de `query` que l'utilisateur atteint.
+    /// Étapes de `query` atteintes depuis une racine sûre (`reach_of`).
     reached: Vec<usize>,
     /// Emplacement de la ligne écrite (`update`, ligne présente d'un `do
     /// update`).
@@ -443,23 +483,15 @@ struct Ctx<'a> {
     inserted: Vec<Val<'a>>,
 }
 
-/// Les `perform <effect>(...)` de l'application et la valeur que chacun passe
-/// au paramètre `param` de l'effet : (action, valeur).
-fn performs<'a>(
-    sites: &'a [Site<'a>],
-    effect: &'a str,
-    param: &'a str,
-) -> impl Iterator<Item = (usize, &'a CExpr)> + 'a {
-    sites.iter().enumerate().flat_map(move |(j, s)| {
-        s.action.stmts.iter().filter_map(move |st| match st {
-            CStmt::Perform { name, names, args, .. } if name == effect => names
-                .iter()
-                .position(|n| n == param)
-                .and_then(|i| args.get(i))
-                .map(|e| (j, e)),
-            _ => None,
-        })
-    })
+/// Domaine désigné par une colonne lue : la table elle-même pour `id`, la
+/// cible de `references` (ou `auth_user` pour une colonne de compte) ;
+/// aucun pour une colonne `id` sans `references` (rapport n° 36, HA).
+fn read_domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+    if col == 0 {
+        Some(table)
+    } else {
+        id_domain(schema, table, col)
+    }
 }
 
 impl<'a> Ctx<'a> {
@@ -471,6 +503,7 @@ impl<'a> Ctx<'a> {
             schema: self.schema,
             trust: self.trust,
             sites: self.sites,
+            perf: self.perf,
             site: j,
             depth: self.depth + 1,
             policy: &s.action.policy,
@@ -495,12 +528,53 @@ impl<'a> Ctx<'a> {
         self.policy == &Policy::Operator && !self.launched()
     }
 
+    /// Les `perform <effect>(...)` de l'application et la valeur que chacun
+    /// passe au paramètre `param` de l'effet : (action, valeur).
+    fn performs(&self, effect: &str, param: &str) -> Vec<(usize, &'a CExpr)> {
+        self.perf
+            .get(effect)
+            .into_iter()
+            .flatten()
+            .filter_map(|(j, names, args)| {
+                names
+                    .iter()
+                    .position(|n| n == param)
+                    .and_then(|i| args.get(i))
+                    .map(|e| (*j, e))
+            })
+            .collect()
+    }
+
     /// Le paramètre `p` d'une action lancée par le code est-il sûr pour
     /// `d` ? Seulement si chaque voie qui la lance lui passe une valeur sûre :
     /// une planification n'en passe aucune (le défaut) ; une suite d'effet,
     /// `null` ou un paramètre de l'effet que **chaque** `perform` remplit
-    /// d'une valeur sûre dans l'action qui l'inscrit.
+    /// d'une valeur sûre dans l'action qui l'inscrit. Mémoïsé par tour du
+    /// point fixe (rapport n° 36, BB) : sans mémo, chaque niveau d'une chaîne
+    /// de suites refaisait tout le suivi des niveaux suivants.
     fn launched_param_safe(&self, p: usize, d: usize) -> bool {
+        let key = (self.site, p, d, self.depth);
+        let hit = self.trust.memo.borrow().get(&key).cloned();
+        if let Some((ok, seen)) = hit {
+            self.trust.missed.borrow_mut().extend_from_slice(&seen);
+            return ok;
+        }
+        let start = self.trust.missed.borrow().len();
+        let ok = self.launched_param_safe_now(p, d);
+        let mut seen = self
+            .trust
+            .missed
+            .borrow()
+            .get(start..)
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        seen.sort_unstable();
+        seen.dedup();
+        self.trust.memo.borrow_mut().insert(key, (ok, seen));
+        ok
+    }
+
+    fn launched_param_safe_now(&self, p: usize, d: usize) -> bool {
         let s = &self.sites[self.site];
         let Some(name) = s.action.params.get(p).map(|x| x.name.as_str()) else {
             return false;
@@ -508,16 +582,25 @@ impl<'a> Ctx<'a> {
         if self.depth >= MAX_DEPTH {
             return false;
         }
-        s.launches.iter().all(|l| match l {
+        s.launches.iter().all(|l| self.launch_safe(l, name, d))
+    }
+
+    /// La voie `l` passe-t-elle au paramètre `name` une valeur sûre pour `d` ?
+    fn launch_safe(&self, l: &Launch, name: &str, d: usize) -> bool {
+        if self.depth >= MAX_DEPTH {
+            return false;
+        }
+        match l {
             Launch::Schedule => false,
             Launch::Suite { effect, args, .. } => match args.iter().find(|a| a.0 == name).map(|a| &a.1) {
                 Some(SuiteArg::Null) => true,
-                Some(SuiteArg::Effect(ep)) => {
-                    performs(self.sites, effect, ep).all(|(j, e)| self.performer(j).safe_expr(e, d))
-                }
+                Some(SuiteArg::Effect(ep)) => self
+                    .performs(effect, ep)
+                    .into_iter()
+                    .all(|(j, e)| self.performer(j).safe_expr(e, d)),
                 _ => false,
             },
-        })
+        }
     }
 
     fn safe(&self, v: Val, d: usize) -> bool {
@@ -557,18 +640,54 @@ impl<'a> Ctx<'a> {
                         _ => false,
                     };
                 }
+                // Une valeur n'est sûre pour `d` que si elle désigne une
+                // ligne de `d` : la clé de `d`, ou une colonne `references
+                // d(id)`. Une colonne `id` sans `references` ne désigne rien
+                // (rapport n° 36, HA).
                 if Some(*slot) == self.cur {
-                    return *col == 0 || self.trust.trusted(self.table, *col);
+                    // Sans utilisateur, la ligne écrite elle-même n'est sûre
+                    // que si une racine sûre la désigne.
+                    return read_domain(self.schema, self.table, *col) == Some(d)
+                        && (!self.launched() || self.reached.contains(slot))
+                        && (*col == 0 || self.trust.trusted(self.table, *col));
                 }
                 let Some(step) = self.query.and_then(|q| q.steps.iter().find(|s| s.slot == *slot)) else {
                     return false;
                 };
-                // Sans utilisateur (action lancée par le code), aucune ligne
-                // n'est « atteinte » : seule une colonne de confiance (ou la
-                // clé, que Lingot attribue) se recopie.
-                (self.launched() || self.reached.contains(slot)) && (*col == 0 || self.trust.trusted(step.table, *col))
+                read_domain(self.schema, step.table, *col) == Some(d)
+                    && self.reached.contains(slot)
+                    && (*col == 0 || self.trust.trusted(step.table, *col))
             }
             _ => false,
+        }
+    }
+
+    /// Étapes de la requête atteintes depuis une racine sûre (rapport
+    /// n° 36, une seule notion pour toutes les actions) : une égalité de
+    /// premier niveau `x.id = :p` ou `x.fk = :p` (domaine autre
+    /// qu'`auth_user`), `:p` sûr pour ce domaine (paramètre que la règle
+    /// contrôle, clé créée, paramètre de suite suivi jusqu'à un `perform`
+    /// contrôlé) ; avec un utilisateur, aussi les étapes liées à
+    /// `session.user_id` ; puis de proche en proche par des colonnes de
+    /// confiance (`writes::grow`). Sans utilisateur (action lancée par le
+    /// code), une ligne choisie librement (`from requests r`, `join lists l
+    /// on l.id = r.list_id` avec `r.list_id` écrit librement, une ligne
+    /// désignée par `json_id`) n'est pas atteinte.
+    fn reach_of(&self, q: &Query) -> Vec<usize> {
+        let eqs = top_eqs(q);
+        let seeds: Vec<usize> = eqs
+            .iter()
+            .filter(|e| {
+                matches!(e.rhs, CExpr::Param(_))
+                    && domain(self.schema, e.table, e.col)
+                        .is_some_and(|d| d != TABLE_AUTH_USER && self.safe_expr(e.rhs, d))
+            })
+            .map(|e| e.slot)
+            .collect();
+        if self.launched() {
+            grow(self.schema, q, &eqs, self.trust, seeds)
+        } else {
+            reach(self.schema, q, &eqs, self.trust, &seeds)
         }
     }
 
@@ -582,35 +701,33 @@ impl<'a> Ctx<'a> {
         })
     }
 
-    /// La ligne d'un `update` est désignée par `colonne = :p`, colonne de
-    /// domaine autre qu'`auth_user`, `:p` contrôlé ou créé ; ou liée par un
-    /// `exists` (B). Sans utilisateur (action lancée par le code), seul le
-    /// premier cas.
-    fn anchored_update(&self, q: &Query) -> bool {
-        let slot = q.steps[0].slot;
-        let eqs = top_eqs(q);
-        // Par un `exists` seulement : `compte = session.user_id` sur la ligne
-        // écrite elle-même ne dit rien de la référence (un membre qui cède
-        // sa place à un autre compte).
-        let by_exists: Vec<_> = top_eqs(q)
-            .into_iter()
-            .filter(|e| !(e.slot == slot && crate::writes::is_session_eq(self.schema, e)))
-            .collect();
-        if !self.launched() && tied_steps(self.schema, q, &by_exists, self.trust, false).contains(&slot) {
-            return true;
+    /// Une colonne de compte écrite par un `update` ou un `do update`
+    /// (rapport n° 36, MA) : réattribuer une ligne existante n'est jamais une
+    /// preuve. Seuls `session.user_id` (ou un `:p` que la règle égale à
+    /// `session.user_id`, ou le compte créé par l'action) et `null` sont
+    /// sûrs ; l'ancrage par une autre colonne ne vaut que pour un `insert`.
+    fn reassign_safe(&self, v: Val) -> bool {
+        match v {
+            Val::Session => true,
+            Val::Clock => false,
+            Val::E(e) => match e {
+                CExpr::SessionUser | CExpr::Const(lingot_store::Value::Null) => true,
+                CExpr::Param(p) => {
+                    self.created.contains(&(*p, TABLE_AUTH_USER))
+                        || (!self.launched()
+                            && policy_controls(self.schema, self.policy, *p, self.trust)
+                                .iter()
+                                .any(|c| c.domain == TABLE_AUTH_USER))
+                }
+                _ => false,
+            },
         }
-        eqs.iter().any(|e| {
-            e.slot == slot
-                && matches!(e.rhs, CExpr::Param(_))
-                && id_domain(self.schema, e.table, e.col)
-                    .or((e.col == 0).then_some(e.table))
-                    .is_some_and(|d| d != TABLE_AUTH_USER && self.safe_expr(e.rhs, d))
-        })
     }
 
     /// Comment l'action est lancée sans le jeton et, pour son paramètre `p`
-    /// (domaine `d`), la première action qui lui passe une valeur non sûre :
-    /// (texte, correction).
+    /// (domaine `d`), l'action qui fait le premier `perform` avec une valeur
+    /// non sûre, en redescendant les suites jusqu'à elle (rapport n° 36,
+    /// MB) : (texte, correction). La correction vise cette action.
     fn launch_story(&self, p: Option<usize>, d: usize) -> (String, Option<String>) {
         let s = &self.sites[self.site];
         let an = &s.action.name;
@@ -622,11 +739,16 @@ impl<'a> Ctx<'a> {
             match l {
                 Launch::Schedule => {
                     texts.push(format!(
-                        "action `{an}` runs on its `schedule`, without the operator token, so it vouches for nothing (only `null`, the `id` of a row it creates or a trusted column is safe there)"
+                        "action `{an}` runs on its `schedule`, without the operator token and without a user, so it vouches for nothing{}",
+                        if pname.is_some() {
+                            " (its parameters take their defaults)"
+                        } else {
+                            ""
+                        }
                     ));
                     fix.get_or_insert_with(|| {
                         format!(
-                            "in action `{an}` (scheduled), write there only `null`, the `id` of a row it creates or a trusted column"
+                            "in action `{an}` (scheduled), do not write a value that designates a row of `{dn}`: without a user, only `null`, the `id` of a row it creates, or a trusted column of a row designated by that `id`, is safe there; let the user's own action write it, where its policy controls the value"
                         )
                     });
                 }
@@ -638,37 +760,10 @@ impl<'a> Ctx<'a> {
                     if let Some(pn) = pname {
                         match args.iter().find(|a| a.0 == pn).map(|a| &a.1) {
                             Some(SuiteArg::Effect(ep)) => {
-                                let bad = performs(self.sites, effect, ep)
-                                    .find(|(j, e)| !self.performer(*j).safe_expr(e, d));
-                                if let Some((j, e)) = bad {
-                                    let pa = &self.sites[j].action;
-                                    let pnames: Vec<&str> =
-                                        pa.params.iter().chain(&pa.lets).map(|x| x.name.as_str()).collect();
-                                    let v = match e {
-                                        CExpr::Param(q) => pnames.get(*q).map(|n| format!(":{n}")),
-                                        _ => None,
-                                    };
-                                    t.push_str(&format!(
-                                        ": `:{pn}` is `{ep}` of the effect, and action `{}` performs `{effect}` with `{ep} => {}`, a value its policy `{}` does not control for `{dn}`",
-                                        pa.name,
-                                        v.clone().unwrap_or_else(|| "...".to_string()),
-                                        pa.policy_text
-                                    ));
-                                    let owner = crate::writes::owner_col(self.schema, d);
-                                    let example = match (v, owner, d == TABLE_AUTH_USER) {
-                                        (Some(_), _, true) => "for example pass `session.user_id`".to_string(),
-                                        (Some(v), Some(o), false) => format!(
-                                            "for example `policy {}: exists (select 1 from {dn} x where x.id = {v} and x.{o} = session.user_id);`",
-                                            pa.name
-                                        ),
-                                        _ => format!("pass a value its policy controls for `{dn}`"),
-                                    };
-                                    fix.get_or_insert_with(|| {
-                                        format!(
-                                            "in action `{}`, check the value it passes to `{effect}` as `{ep}`: {example}; or do not write it in action `{an}`",
-                                            pa.name
-                                        )
-                                    });
+                                let (more, f) = self.trace(effect, ep, d);
+                                t.push_str(&format!(": `:{pn}` is `{ep}` of the effect{more}"));
+                                if let Some(f) = f {
+                                    fix.get_or_insert(f);
                                 }
                             }
                             Some(SuiteArg::Null) => {}
@@ -679,7 +774,7 @@ impl<'a> Ctx<'a> {
                     }
                     fix.get_or_insert_with(|| {
                         format!(
-                            "in action `{an}` (the `{kw}` of `{effect}`), write there only `null`, the `id` of a row it creates, a trusted column, or a parameter of the effect that every `perform {effect}` fills with a value its policy controls"
+                            "in action `{an}` (the `{kw}` of `{effect}`), write there only `null`, the `id` of a row it creates, a parameter of the effect that every `perform {effect}` fills with a value its policy controls, or a trusted column of a row designated by such a value (`where x.id = :p`)"
                         )
                     });
                     texts.push(t);
@@ -687,6 +782,113 @@ impl<'a> Ctx<'a> {
             }
         }
         (texts.join("; "), fix)
+    }
+
+    /// Suit vers l'amont le paramètre `ep` de l'effet `effect` qui lance
+    /// cette action : l'action qui fait le premier `perform` avec une valeur
+    /// non sûre, en traversant les suites qui la passent telle quelle, jusqu'à
+    /// l'action qui l'a choisie (rapport n° 36, MB), ou jusqu'à la profondeur
+    /// maximale. (suite du texte, correction visant cette action).
+    fn trace(&self, effect: &str, ep: &str, d: usize) -> (String, Option<String>) {
+        let dn = &self.schema.tables[d].name;
+        if self.depth >= MAX_DEPTH {
+            return (
+                format!(
+                    ", which comes through more than {MAX_DEPTH} effects that launch one another: Lingot follows a value through {MAX_DEPTH} at most, so it is not safe"
+                ),
+                Some(format!(
+                    "pass the value through at most {MAX_DEPTH} effects from the action whose policy controls it (shorten the chain of `then`), or write it in an action nearer to that one"
+                )),
+            );
+        }
+        let Some((j, e)) = self
+            .performs(effect, ep)
+            .into_iter()
+            .find(|(j, e)| !self.performer(*j).safe_expr(e, d))
+        else {
+            return (String::new(), None);
+        };
+        let pc = self.performer(j);
+        let pa = &self.sites[j].action;
+        let pnames: Vec<&str> = pa.params.iter().chain(&pa.lets).map(|x| x.name.as_str()).collect();
+        let v = match e {
+            CExpr::Param(q) => pnames.get(*q).map(|n| format!(":{n}")),
+            _ => None,
+        };
+        let shown = v.clone().unwrap_or_else(|| "...".to_string());
+        if pc.launched() {
+            // Une suite qui passe un de ses paramètres : on remonte à la voie
+            // qui le lui donne non sûr.
+            if let CExpr::Param(q) = e
+                && let Some(qn) = pa.params.get(*q).map(|x| x.name.as_str())
+                && !pc.created.iter().any(|c| c.0 == *q)
+            {
+                for l in &self.sites[j].launches {
+                    if pc.launch_safe(l, qn, d) {
+                        continue;
+                    }
+                    let hop = format!(", passed on by action `{}`", pa.name);
+                    return match l {
+                        Launch::Schedule => (
+                            format!("{hop}, which runs on its `schedule`, so `:{qn}` takes its default"),
+                            Some(format!(
+                                "in action `{}` (scheduled), do not pass `:{qn}` to `{effect}`: a scheduled action has no user",
+                                pa.name
+                            )),
+                        ),
+                        Launch::Suite {
+                            effect: e2, then, args, ..
+                        } => {
+                            let kw = if *then { "then" } else { "else" };
+                            match args.iter().find(|a| a.0 == qn).map(|a| &a.1) {
+                                Some(SuiteArg::Effect(ep2)) => {
+                                    let (more, f) = pc.trace(e2, ep2, d);
+                                    (format!("{hop}{more}"), f)
+                                }
+                                _ => (
+                                    format!(
+                                        "{hop}, the `{kw}` of effect `{e2}`, where `:{qn}` receives a literal, a part of the response or its default, which designates no row of the user"
+                                    ),
+                                    Some(format!(
+                                        "in action `{}`, pass as `{ep}` only `null`, the `id` of a row it creates, or a parameter it receives from an action whose policy controls it",
+                                        pa.name
+                                    )),
+                                ),
+                            }
+                        }
+                    };
+                }
+            }
+            return (
+                format!(
+                    ", and action `{}` performs `{effect}` with `{ep} => {shown}`, a value it does not vouch for (it is launched by the code)",
+                    pa.name
+                ),
+                Some(format!(
+                    "in action `{}`, pass as `{ep}` only `null`, the `id` of a row it creates, or a parameter it receives from an action whose policy controls it",
+                    pa.name
+                )),
+            );
+        }
+        let owner = crate::writes::owner_col(self.schema, d);
+        let example = match (v, owner, d == TABLE_AUTH_USER) {
+            (Some(_), _, true) => "for example pass `session.user_id`".to_string(),
+            (Some(v), Some(o), false) => format!(
+                "for example `policy {}: exists (select 1 from {dn} x where x.id = {v} and x.{o} = session.user_id);`",
+                pa.name
+            ),
+            _ => format!("pass a value its policy controls for `{dn}`"),
+        };
+        (
+            format!(
+                ", and action `{}` performs `{effect}` with `{ep} => {shown}`, a value its policy `{}` does not control for `{dn}`",
+                pa.name, pa.policy_text
+            ),
+            Some(format!(
+                "in action `{}`, check the value it passes to `{effect}` as `{ep}`: {example}; or do not write it in the action the effect launches",
+                pa.name
+            )),
+        )
     }
 }
 
@@ -709,6 +911,12 @@ struct Unsafe<'a> {
     value: Option<&'a CExpr>,
     /// Sous `unscoped`.
     unscoped: bool,
+    /// Un `update` ou un `do update` qui réattribue une ligne à un autre
+    /// compte (rapport n° 36, MA).
+    reassign: bool,
+    /// La colonne lue que l'écriture recopie : (table, colonne, la ligne est
+    /// atteinte).
+    read: Option<(usize, usize, bool)>,
     /// Colonnes écartées consultées pour la juger.
     deps: Vec<(usize, usize)>,
     /// Pour une action lancée par le code : comment, et la correction.
@@ -717,7 +925,13 @@ struct Unsafe<'a> {
 
 /// Écritures de l'action `sites[i]` qui ne sont pas sûres avec les colonnes
 /// de confiance `trust`.
-fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust: &'a Trust) -> Vec<Unsafe<'a>> {
+fn unsafe_writes<'a>(
+    schema: &'a Schema,
+    sites: &'a [Site<'a>],
+    perf: &'a Performs<'a>,
+    i: usize,
+    trust: &'a Trust,
+) -> Vec<Unsafe<'a>> {
     let mut out = Vec::new();
     let act = sites[i].action;
     // L'opérateur, appelé par son jeton, écrit ce qu'il veut. Une action
@@ -781,6 +995,8 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
                     nth: k,
                     value: None,
                     unscoped: true,
+                    reassign: false,
+                    read: None,
                     deps: Vec::new(),
                     story: None,
                 });
@@ -789,58 +1005,38 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
                 continue;
             }
         }
-        let reached = query
-            .map(|q| {
-                let eqs = top_eqs(q);
-                // Une étape que la règle contrôle (`t.id = :task_id`, ou une
-                // clé étrangère égale à un paramètre contrôlé) est atteinte,
-                // comme une ligne de l'utilisateur.
-                let seeds: Vec<usize> = eqs
-                    .iter()
-                    .filter(|e| {
-                        let d = if e.col == 0 {
-                            Some(e.table)
-                        } else {
-                            domain(schema, e.table, e.col)
-                        };
-                        matches!(e.rhs, CExpr::Param(_))
-                            && d.is_some_and(|d| {
-                                d != TABLE_AUTH_USER
-                                    && match e.rhs {
-                                        CExpr::Param(p) => {
-                                            made.contains(&(*p, d))
-                                                || policy_controls(schema, &act.policy, *p, trust)
-                                                    .iter()
-                                                    .any(|c| c.domain == d)
-                                        }
-                                        _ => false,
-                                    }
-                            })
-                    })
-                    .map(|e| e.slot)
-                    .collect();
-                reach(schema, q, &eqs, trust, &seeds)
-            })
-            .unwrap_or_default();
         let mut ctx = Ctx {
             schema,
             trust,
             sites,
+            perf,
             site: i,
             depth: 0,
             policy: &act.policy,
             created: made.clone(),
             table,
             query,
-            reached,
+            reached: Vec::new(),
             cur: None,
             excluded: None,
             inserted: values.clone().unwrap_or_default(),
         };
-        let mut judge = |ctx: &Ctx, col: usize, v: Val<'a>, anchored: &dyn Fn(&Ctx) -> bool| {
+        if let Some(q) = query {
+            ctx.reached = ctx.reach_of(q);
+        }
+        // `others` : pour un `insert`, les autres colonnes identifiantes (un
+        // compte y est admis ancré par l'une d'elles) ; `None` pour une ligne
+        // existante réécrite (`update`, `do update`).
+        let mut judge = |ctx: &Ctx, col: usize, v: Val<'a>, others: Option<&[usize]>| {
             let Some(d) = id_domain(schema, table, col) else { return };
             trust.missed.borrow_mut().clear();
-            if ctx.safe(v, d) || (d == TABLE_AUTH_USER && anchored(ctx)) {
+            let reassign = others.is_none() && d == TABLE_AUTH_USER;
+            let ok = if reassign {
+                ctx.reassign_safe(v)
+            } else {
+                ctx.safe(v, d) || (d == TABLE_AUTH_USER && others.is_some_and(|o| ctx.anchored_insert(o)))
+            };
+            if ok {
                 return;
             }
             let mut deps = trust.missed.borrow().clone();
@@ -848,6 +1044,19 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
             deps.dedup();
             let value = match v {
                 Val::E(e) => Some(e),
+                _ => None,
+            };
+            let read = match value {
+                Some(CExpr::Col { slot, col: c }) if Some(*slot) != ctx.excluded => {
+                    let t = if Some(*slot) == ctx.cur {
+                        Some(table)
+                    } else {
+                        ctx.query
+                            .and_then(|q| q.steps.iter().find(|s| s.slot == *slot))
+                            .map(|s| s.table)
+                    };
+                    t.map(|t| (t, *c, ctx.reached.contains(slot)))
+                }
                 _ => None,
             };
             let story = sites[i].launched().then(|| {
@@ -863,6 +1072,8 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
                 nth: k,
                 value,
                 unscoped: false,
+                reassign,
+                read,
                 deps,
                 story,
             });
@@ -871,7 +1082,7 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
             (Some(vals), _) => {
                 for &col in &idcols {
                     let others: Vec<usize> = idcols.iter().copied().filter(|c| *c != col).collect();
-                    judge(&ctx, col, vals[col], &|cx: &Ctx| cx.anchored_insert(&others));
+                    judge(&ctx, col, vals[col], Some(&others));
                 }
                 if let Some(u) = upsert {
                     let key: Vec<usize> = schema.tables[table].indexes[u.index]
@@ -882,15 +1093,21 @@ fn unsafe_writes<'a>(schema: &'a Schema, sites: &'a [Site<'a>], i: usize, trust:
                     ctx.cur = Some(u.cur);
                     ctx.excluded = Some(u.excluded);
                     for (col, e) in &u.sets {
-                        let others: Vec<usize> = key.iter().copied().filter(|c| c != col).collect();
-                        judge(&ctx, *col, Val::E(e), &|cx: &Ctx| cx.anchored_insert(&others));
+                        // `set c = excluded.c`, `c` dans la clé : la valeur
+                        // ne change pas.
+                        if key.contains(col)
+                            && matches!(e, CExpr::Col { slot, col: c } if Some(*slot) == ctx.excluded && c == col)
+                        {
+                            continue;
+                        }
+                        judge(&ctx, *col, Val::E(e), None);
                     }
                 }
             }
             (None, Some(q)) => {
                 ctx.cur = Some(q.steps[0].slot);
                 for (col, e) in sets {
-                    judge(&ctx, *col, Val::E(e), &|cx: &Ctx| cx.anchored_update(q));
+                    judge(&ctx, *col, Val::E(e), None);
                 }
             }
             (None, None) => {}
@@ -910,6 +1127,7 @@ type FirstSeen = (WriteKey, usize, Vec<(usize, usize)>);
 /// fixe), et pour chaque colonne écartée les écritures qui l'écartent.
 pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String]) -> Trust {
     let mut trust = Trust::with(schema, true);
+    let perf = index_performs(sites);
     // Pour chaque écriture non sûre, le tour où elle l'est devenue et les
     // colonnes écartées qu'on a consultées à ce tour-là : seules celles des
     // tours précédents peuvent y figurer, ce qui donne la chaîne des causes
@@ -920,7 +1138,7 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String]) 
     loop {
         let mut next = trust.ok.clone();
         for i in 0..sites.len() {
-            for u in unsafe_writes(schema, sites, i, &trust) {
+            for u in unsafe_writes(schema, sites, &perf, i, &trust) {
                 next[u.table][u.col] = false;
                 let key = (i, u.nth, u.table, u.col);
                 if !first.iter().any(|f| f.0 == key) {
@@ -934,12 +1152,13 @@ pub fn compute<'a>(schema: &'a Schema, sites: &'a [Site<'a>], files: &[String]) 
             break;
         }
         trust.ok = next;
+        trust.memo.borrow_mut().clear();
     }
     let mut bad: Vec<Bad> = Vec::new();
     for (i, s) in sites.iter().enumerate() {
         let act = s.action;
         let names: Vec<&str> = act.params.iter().chain(&act.lets).map(|p| p.name.as_str()).collect();
-        for u in unsafe_writes(schema, sites, i, &trust) {
+        for u in unsafe_writes(schema, sites, &perf, i, &trust) {
             let key = (i, u.nth, u.table, u.col);
             let (root, deps) = first
                 .iter()
@@ -974,17 +1193,16 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
     let dn = &schema.tables[d].name;
     let an = &act.name;
     // La colonne lue que l'instruction recopie, nommée.
-    let col_name = |e: &CExpr| -> Option<String> {
-        let CExpr::Col { slot, col } = e else { return None };
-        let t = act.stmts.iter().find_map(|st| match st {
-            CStmt::InsertSelect { query, .. } | CStmt::Update { query, .. } => {
-                query.steps.iter().find(|x| x.slot == *slot).map(|x| x.table)
-            }
-            _ => None,
-        })?;
-        let t = &schema.tables[t];
-        Some(format!("`{}.{}`", t.name, t.cols.get(*col)?.name))
-    };
+    let read = u.read.map(|(t, c, reached)| {
+        let tb = &schema.tables[t];
+        (
+            t,
+            c,
+            tb.name.as_str(),
+            tb.cols.get(c).map_or("?", |x| x.name.as_str()),
+            reached,
+        )
+    });
     let (text, fix) = if u.unscoped {
         (
             format!(
@@ -997,21 +1215,52 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
             Some(CExpr::Param(p)) => names.get(*p).copied(),
             _ => None,
         };
-        let v = match (p, u.value) {
-            (Some(p), _) => format!("`:{p}`"),
-            (None, Some(e @ CExpr::Col { .. })) => match col_name(e) {
-                Some(c) => format!("the value of {c}"),
-                None => "a value read by the statement".to_string(),
-            },
-            (None, Some(_)) => "a computed value".to_string(),
-            (None, None) => "a default".to_string(),
+        let v = match (p, u.value, read) {
+            (Some(p), _, _) => format!("`:{p}`"),
+            (None, _, Some((_, _, rt, rc, _))) => format!("the value of `{rt}.{rc}`"),
+            (None, Some(CExpr::Col { .. }), None) => "a value read by the statement".to_string(),
+            (None, Some(_), None) => "a computed value".to_string(),
+            (None, None, None) => "a default".to_string(),
         };
-        match &u.story {
+        // Pourquoi une colonne lue ne vaut rien ici (rapport n° 36).
+        let read_why = match read {
+            // HA : une colonne `id` sans `references` ne désigne aucune ligne.
+            Some((t, c, rt, rc, _)) if c != 0 && id_domain(schema, t, c).is_none() => Some((
+                format!(
+                    "`{rt}.{rc}` has no `references`, so it designates no row of `{dn}` and Lingot does not follow its writes"
+                ),
+                format!(
+                    "declare `{rc} id references {dn}(id) on delete cascade` in `table {rt}` (each write of it is then checked), and control the value written there"
+                ),
+            )),
+            Some((_, _, rt, _, false)) if s.launched() => Some((
+                format!(
+                    "the row of `{rt}` it reads is chosen freely: without a user, a row counts only when `x.id = :p` (or a foreign key `= :p`) designates it, `:p` being the key of a row the action creates or a parameter of the effect that every `perform` fills with a value its policy controls, and then only through trusted columns"
+                ),
+                String::new(),
+            )),
+            Some((_, _, rt, _, false)) => Some((
+                format!(
+                    "the row of `{rt}` it reads is not reached from the user (by `session.user_id` or a parameter the policy controls, then through trusted columns)"
+                ),
+                String::new(),
+            )),
+            _ => None,
+        };
+        let (text, fix) = match &u.story {
             Some((story, fix)) => (
                 format!("action `{an}`{at} writes {v} into `{tn}.{cn}`: {story}"),
                 fix.clone().unwrap_or_else(|| {
                     format!("in action `{an}`, write only a value safe for `{dn}` into `{tn}.{cn}`")
                 }),
+            ),
+            None if u.reassign => (
+                format!(
+                    "action `{an}`{at} writes {v} into `{tn}.{cn}` of a row that exists: an `update` that gives a row to another account proves nothing, only `session.user_id` may be written there"
+                ),
+                format!(
+                    "in action `{an}`, do not reassign the row: write only `session.user_id` into `{tn}.{cn}`; to give access to another account, insert a new row from an action whose policy controls the other reference of the row (the owner adds a member)"
+                ),
             ),
             None => {
                 let example = match (p, d == TABLE_AUTH_USER, crate::writes::owner_col(schema, d)) {
@@ -1036,6 +1285,11 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
                     format!("in action `{an}`, check the value written into `{tn}.{cn}`: {example}"),
                 )
             }
+        };
+        match read_why {
+            Some((why, f)) if f.is_empty() => (format!("{text} ({why})"), fix),
+            Some((why, f)) => (format!("{text} ({why})"), format!("in action `{an}`, {f}; or {fix}")),
+            None => (text, fix),
         }
     };
     Bad {

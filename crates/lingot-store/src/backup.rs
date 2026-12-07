@@ -249,7 +249,8 @@ pub fn open_dir_mode(path: &Path) -> Option<u32> {
         use std::os::unix::fs::PermissionsExt;
         let meta = std::fs::metadata(path).ok()?;
         let mode = meta.permissions().mode() & 0o7777;
-        (meta.is_dir() && mode & 0o022 != 0).then_some(mode & 0o777)
+        // Le mode entier, bit collant compris (`1777` s'affiche tel quel).
+        (meta.is_dir() && mode & 0o022 != 0).then_some(mode)
     }
     #[cfg(not(unix))]
     {

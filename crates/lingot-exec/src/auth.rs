@@ -248,15 +248,96 @@ pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i
 /// arbre de `S` sessions prend au plus `S / 4` connexions ; à rythme
 /// constant, l'arbre ne dépasse donc pas quarante jours de connexions
 /// (trente de validité, dix pour le tour), quel que soit ce rythme.
+///
+/// Un compte a au plus `MAX_SESSIONS_PER_USER` sessions ouvertes : au-delà,
+/// la plus ancienne est fermée (rapport n° 36, BA).
 pub fn create_session(w: &WriteTx, user: u64, now: i64) -> Result<String, ExecError> {
     let id: [u8; 32] = random_bytes();
     let token = b64_encode(&id);
+    let hash = sha256(token.as_bytes());
     let mut val = [0u8; 16];
     val[..8].copy_from_slice(&user.to_be_bytes());
     val[8..].copy_from_slice(&now.to_be_bytes());
-    w.put(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()), &val)?;
+    w.put(TREE_AUTH_SESSIONS, &hash, &val)?;
+    w.put(TREE_META, &by_user_key(user, now, &hash), &[])?;
+    bound_sessions(w, user, now)?;
     sweep_sessions(w, now, SWEEP_AT_LOGIN)?;
     Ok(token)
+}
+
+/// Sessions ouvertes au plus par compte (rapport n° 36, BA). Au-delà, la
+/// plus ancienne est fermée. Un compte ne peut donc pas, seul, ouvrir des
+/// centaines de milliers de sessions (la limite de connexion ne compte que
+/// les échecs) ; cinquante couvrent les navigateurs et appareils d'une
+/// personne.
+pub const MAX_SESSIONS_PER_USER: usize = 50;
+
+/// Index des sessions par compte, dans `meta` (pas d'arbre de plus) : clé
+/// `auth:su:` + compte + création + empreinte du jeton, valeur vide. Rangé
+/// par compte puis par date : la plus ancienne vient la première.
+const BY_USER: &[u8] = b"auth:su:";
+
+fn by_user_key(user: u64, created: i64, hash: &[u8]) -> Vec<u8> {
+    let mut k = Vec::with_capacity(BY_USER.len() + 16 + hash.len());
+    k.extend_from_slice(BY_USER);
+    k.extend_from_slice(&user.to_be_bytes());
+    k.extend_from_slice(&created.to_be_bytes());
+    k.extend_from_slice(hash);
+    k
+}
+
+/// L'entrée d'index d'une session, d'après sa valeur (compte, création).
+fn index_of(hash: &[u8], v: &[u8]) -> Option<Vec<u8>> {
+    let user = u64::from_be_bytes(v.get(..8)?.try_into().ok()?);
+    let created = i64::from_be_bytes(v.get(8..16)?.try_into().ok()?);
+    (v.len() == 16).then(|| by_user_key(user, created, hash))
+}
+
+/// Les entrées d'index du compte `user`, de la plus ancienne à la plus
+/// récente.
+fn user_index(w: &WriteTx, user: u64) -> Result<Vec<Vec<u8>>, StoreError> {
+    let mut lo = BY_USER.to_vec();
+    lo.extend_from_slice(&user.to_be_bytes());
+    let mut hi = BY_USER.to_vec();
+    hi.extend_from_slice(&user.wrapping_add(1).to_be_bytes());
+    let hi_bound = if user == u64::MAX {
+        std::ops::Bound::Unbounded
+    } else {
+        std::ops::Bound::Excluded(hi.as_slice())
+    };
+    let mut keys = Vec::new();
+    w.scan(
+        TREE_META,
+        std::ops::Bound::Included(lo.as_slice()),
+        hi_bound,
+        &mut |k, _| {
+            keys.push(k.to_vec());
+            Ok(true)
+        },
+    )?;
+    Ok(keys)
+}
+
+/// Ferme les plus anciennes sessions du compte au-delà de
+/// `MAX_SESSIONS_PER_USER`, et retire de l'index les entrées dont la session
+/// n'existe plus (fermée, expirée, balayée).
+fn bound_sessions(w: &WriteTx, user: u64, now: i64) -> Result<(), StoreError> {
+    let mut live: Vec<(Vec<u8>, Vec<u8>)> = Vec::new();
+    let mut buf = Vec::new();
+    for k in user_index(w, user)? {
+        let hash = k[BY_USER.len() + 16..].to_vec();
+        if w.get(TREE_AUTH_SESSIONS, &hash, &mut buf)? && !session_expired(&buf, now) {
+            live.push((k, hash));
+        } else {
+            w.del(TREE_META, &k)?;
+        }
+    }
+    let over = live.len().saturating_sub(MAX_SESSIONS_PER_USER);
+    for (k, hash) in live.into_iter().take(over) {
+        w.del(TREE_AUTH_SESSIONS, &hash)?;
+        w.del(TREE_META, &k)?;
+    }
+    Ok(())
 }
 
 /// Sessions examinées par le balayage à chaque session ouverte.
@@ -303,11 +384,13 @@ pub fn sweep_sessions(w: &WriteTx, now: i64, budget: usize) -> Result<Sweep, Sto
     };
     let mut done = Sweep::default();
     let mut gone: Vec<Vec<u8>> = Vec::new();
+    let mut index: Vec<Vec<u8>> = Vec::new();
     let mut last = Vec::new();
     w.scan(TREE_AUTH_SESSIONS, lo, std::ops::Bound::Unbounded, &mut |k, v| {
         done.examined += 1;
         if session_expired(v, now) {
             gone.push(k.to_vec());
+            index.extend(index_of(k, v));
         }
         last.clear();
         last.extend_from_slice(k);
@@ -315,6 +398,9 @@ pub fn sweep_sessions(w: &WriteTx, now: i64, budget: usize) -> Result<Sweep, Sto
     })?;
     for k in &gone {
         w.del(TREE_AUTH_SESSIONS, k)?;
+    }
+    for k in &index {
+        w.del(TREE_META, k)?;
     }
     done.removed = gone.len();
     if done.examined < budget {
@@ -346,7 +432,14 @@ pub fn session_user(r: &impl Reader, token: &str, now: i64) -> Result<Option<u64
 }
 
 pub fn delete_session(w: &WriteTx, token: &str) -> Result<(), ExecError> {
-    w.del(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()))?;
+    let hash = sha256(token.as_bytes());
+    let mut v = Vec::new();
+    if w.get(TREE_AUTH_SESSIONS, &hash, &mut v)?
+        && let Some(k) = index_of(&hash, &v)
+    {
+        w.del(TREE_META, &k)?;
+    }
+    w.del(TREE_AUTH_SESSIONS, &hash)?;
     Ok(())
 }
 
@@ -369,6 +462,9 @@ pub fn close_sessions(w: &WriteTx, user: u64) -> Result<u64, ExecError> {
     )?;
     for k in &keys {
         w.del(TREE_AUTH_SESSIONS, k)?;
+    }
+    for k in user_index(w, user)? {
+        w.del(TREE_META, &k)?;
     }
     Ok(keys.len() as u64)
 }
@@ -675,6 +771,54 @@ mod tests {
         // Une microseconde plus tard, les sessions « à la limite » ont expiré.
         let later = store.write(true, |w| sweep_sessions(w, NOW + 1, 1000)).unwrap();
         assert_eq!(later.removed, 100);
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_account_keeps_at_most_fifty_sessions_and_loses_the_oldest() {
+        let (store, dir) = store("bound");
+        let open = |user: u64, at: i64| {
+            store
+                .write(true, |w| -> Result<String, ExecError> { create_session(w, user, at) })
+                .unwrap()
+        };
+        let mut tokens = Vec::new();
+        for i in 0..(MAX_SESSIONS_PER_USER as i64 + 20) {
+            tokens.push(open(5, NOW + i));
+        }
+        // Un autre compte n'est pas touché.
+        let other = open(6, NOW);
+        let r = store.read().unwrap();
+        let alive: Vec<bool> = tokens
+            .iter()
+            .map(|t| session_user(&r, t, NOW + 100).unwrap() == Some(5))
+            .collect();
+        assert_eq!(alive.iter().filter(|a| **a).count(), MAX_SESSIONS_PER_USER);
+        // Les vingt plus anciennes sont fermées, les cinquante récentes restent.
+        assert!(alive[..20].iter().all(|a| !a), "{alive:?}");
+        assert!(alive[20..].iter().all(|a| *a), "{alive:?}");
+        assert_eq!(session_user(&r, &other, NOW + 100).unwrap(), Some(6));
+        drop(r);
+        // Une session fermée par déconnexion libère sa place : rien d'autre
+        // n'est fermé à la suivante.
+        store
+            .write(true, |w| -> Result<(), ExecError> { delete_session(w, &tokens[69]) })
+            .unwrap();
+        let next = open(5, NOW + 200);
+        let r = store.read().unwrap();
+        assert_eq!(session_user(&r, &tokens[20], NOW + 300).unwrap(), Some(5));
+        assert_eq!(session_user(&r, &next, NOW + 300).unwrap(), Some(5));
+        drop(r);
+        // Fermer toutes les sessions du compte vide aussi son index.
+        store
+            .write(true, |w| -> Result<u64, ExecError> { close_sessions(w, 5) })
+            .unwrap();
+        let w_count = store
+            .write(true, |w| -> Result<usize, StoreError> { Ok(user_index(w, 5)?.len()) })
+            .unwrap();
+        assert_eq!(w_count, 0);
+        assert_eq!(sessions(&store).len(), 1);
         store.close().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }

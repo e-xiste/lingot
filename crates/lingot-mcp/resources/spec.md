@@ -124,7 +124,7 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'un `or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une colonne qui relie dans un `exists` ne compte que si chaque écriture (suites d'effet, `schedule`) y met une valeur contrôlée (`lingot access`).
+Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`.
 
 Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
@@ -155,7 +155,7 @@ Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` re
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue dont la règle admet l'appelant répond, sinon le dernier refus ; deux à quatre vues, mêmes colonnes, même forme, mêmes paramètres pour `expose` (E0607).
 
-Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une vue ou une action à un en-tête secret (`[operator]`), parcours complet sans `scan` ; horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`. Milliers de lignes écrites (`in batches`) : `lingot://recettes/lots`.
+Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une vue ou une action à un en-tête secret (`[operator]`) ; horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`. Milliers de lignes écrites (`in batches`) : `lingot://recettes/lots`.
 
 ## Gabarits
 

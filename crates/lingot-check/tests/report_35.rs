@@ -11,7 +11,6 @@
 //! contrecoup, et sa correction, appliquée telle quelle, compile sans casser
 //! l'invitation par le propriétaire.
 
-use lingot_check::report::access_text;
 use lingot_check::{SourceSet, check};
 
 const TOML: &str = "name = \"r35\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/a.redb\"\n[operator]\ntoken_env = \"OP_TOKEN\"\nheader = \"X-Op-Token\"\n";
@@ -257,30 +256,32 @@ schedule accept_all every interval '1 seconds';";
 
 #[test]
 fn a_scheduled_action_copies_only_a_trusted_column() {
+    // Changement de règle délibéré du 7 décembre 2026 (rapport n° 36, H1
+    // contourné) : sans utilisateur, une ligne choisie librement (`from
+    // requests r`) n'est pas atteinte, quelle que soit la confiance de ses
+    // colonnes. L'action planifiée est elle-même la cause : avant, l'erreur
+    // nommait `ask`, et une colonne de confiance d'une ligne quelconque se
+    // recopiait.
     let e = refused(&ASK.replace("POLICY", "authenticated"));
     for part in [
         "action `accept_all` (app.lingot:",
         "writes the value of `requests.team_id` into `seats.team_id`",
         "runs on its `schedule`, without the operator token",
-        "action `ask` (app.lingot:",
-        "writes `:team_id` into `requests.team_id`, a value its policy `authenticated` does not control for `teams`",
+        "the row of `requests` it reads is chosen freely",
     ] {
         assert!(e.message.contains(part), "{part}\n{e:?}");
     }
     assert!(e.fix.contains("in action `accept_all` (scheduled)"), "{e:?}");
-    assert!(
-        e.fix
-            .contains("in action `ask`, check the value written into `requests.team_id`"),
-        "{e:?}"
-    );
-    // La colonne source de confiance : la recopie est sûre.
-    let p = ok(&ASK.replace(
+    // La colonne source de confiance ne suffit plus : la ligne `r` n'est
+    // désignée par rien de sûr.
+    let e = refused(&ASK.replace(
         "POLICY",
         "exists (select 1 from teams x where x.id = :team_id and x.owner = session.user_id)",
     ));
-    let text = access_text(&p);
-    assert!(text.contains("seats.team_id, seats.user_id"), "{text}");
-    assert!(!text.contains("not trusted: seats"), "{text}");
+    assert!(
+        e.message.contains("the row of `requests` it reads is chosen freely"),
+        "{e:?}"
+    );
     // Sans planification, appelée par le jeton seul : neutre, comme avant.
     let token = ASK.replace("POLICY", "authenticated").replace(
         "schedule accept_all every interval '1 seconds';",

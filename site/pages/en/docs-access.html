@@ -86,10 +86,11 @@ policy buy: authenticated unscoped (stock);
 <li><code>null</code>, or the <code>id</code> of a row the action just created;</li>
 <li>a parameter the action's rule controls for the same table;</li>
 <li><code>session.user_id</code>, for an account column;</li>
-<li>the key (or a trusted column) of a row the statement reaches and that belongs to the user;</li>
+<li>the key of a row the statement reaches, or one of its trusted columns that references the same table. An <code>id</code> column without <code>references</code> designates no row: it is never safe;</li>
 <li>a <code>coalesce</code> or a <code>case</code> whose every value is safe.</li>
 </ul>
-<p>An account column may receive another user if the same row is anchored by another controlled reference: a notebook's owner adds a member.</p>
+<p>A row is <strong>reached</strong> when <code>session.user_id</code> (through a trusted account column) or a parameter the rule controls designates it (<code>x.id = :p</code>, or a foreign key <code>= :p</code>), then step by step, through equalities on trusted columns. A row picked from anywhere in a table proves nothing.</p>
+<p>In an <code>insert</code>, an account column may receive another user if the same row is anchored by another controlled reference: a notebook's owner adds a member. An <code>update</code> does not hand an existing row over: it writes only <code>session.user_id</code> (or <code>null</code>) into an account column. Otherwise the column is no longer trusted.</p>
 ```lingot
 action share(notebook_id id, user_id id) as
 begin
@@ -112,6 +113,7 @@ policy join_notebook: authenticated;
 <ul>
 <li>The error (E0305, or E0409 for an ingestion) names the column and the write that excludes it: the added action, its file and line. The fix starts by controlling that write.</li>
 <li>In an action that carries <code>unscoped (t)</code>, the identifying columns of <code>t</code> written by an <code>update</code> are not safe.</li>
+<li>An action launched by the code (the <code>then</code> or <code>else</code> of an effect, a scheduled action) has no user. It reaches only rows designated by the key of a row it creates, or by a parameter that every <code>perform</code> fills with a controlled value: see <a href="/docs/runtime/#effects">external effects</a>. When the value goes through several effects, the error names the action that made the first <code>perform</code>.</li>
 <li>The computation covers the whole application: adding an action can get another action's rule rejected.</li>
 <li><code>lingot access</code> has an <code>authority</code> section: <code>trusted: ...</code>, then one <code>not trusted: &lt;table&gt;.&lt;column&gt;: &lt;write&gt;</code> line per excluded column.</li>
 <li>Limits: only identifying columns are followed, not a role column (a member who rewrites their own role goes through); a right drawn from some content survives the removal of the member who created it. Base a rule on the table that carries the authority, not on content.</li>
@@ -198,6 +200,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <h2 id="sessions">Sessions and login limits</h2>
 <ul>
 <li>A session lasts thirty days from login. Expired sessions are purged as the server runs.</li>
+<li>An account has at most 50 open sessions: at the fifty-first login, the oldest is closed. Logging out frees its place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 by default) counts failures per email address and per client over the last sixty seconds; beyond that, <code>rate_limited</code>. A success resets nothing.</li>
 <li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>
 <li>Password hashing goes through a bounded queue, with at most 10 requests at a time per client (the IPv4 address, or the /64 prefix in IPv6): a burst gets <code>rate_limited</code> instead of holding the server.</li>

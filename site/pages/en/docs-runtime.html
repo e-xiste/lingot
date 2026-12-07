@@ -73,6 +73,7 @@ expose action clock_read as get "/_ops/clock";
 <li><code>lingot serve</code> and <code>lingot dev</code> run it at its interval, the first time one interval after startup, through the same write thread as requests.</li>
 <li>A failure is written to standard error (<code>lingot: schedule `purge_outbox` failed: &lt;code&gt;</code>) and stops nothing. A run that takes too long skips the next deadline.</li>
 <li>While the clock is frozen, no automatic run; the exposed action can still be called by hand.</li>
+<li>A scheduled action has no user, and its parameters take their defaults. Into a column an access rule reads (an <a href="/docs/access/#authority">authority table</a>, such as <code>members.notebook_id</code>), it writes only <code>null</code> or the key of a row it creates: never a value read from a row it picks itself (<code>from requests r</code>). Adding a member remains the job of the user's action, under its rule.</li>
 </ul>
 
 <h2 id="effects">External effects</h2>
@@ -112,6 +113,7 @@ policy mail_failed: operator;
 <li>Delivery: 8 concurrent calls and 10 seconds per call (<code>[effects] concurrency</code>, <code>timeout_seconds</code>). A 2xx response: <code>then</code>. A 4xx (except 408 and 429) or a redirect: <code>else</code>, without retry. Otherwise, retries after 10 s, 1 min, 5 min, 30 min then 2 h, up to <code>retry</code> attempts, then <code>else</code>.</li>
 <li>Delivered at least once, with an <code>Idempotency-Key</code> header: the remote service can deduplicate.</li>
 <li><code>then</code> and <code>else</code> name <code>operator</code> actions, which receive parameters of the effect, literals, <code>response.status</code>, <code>response.body</code> or <code>response.json</code>. If they fail, the job is closed as failed, without retry.</li>
+<li>These actions have no user. Into a column an access rule reads, they write only a value followed back to its <code>perform</code>: a parameter of the effect that every <code>perform</code> fills with a value the action's rule controls, the key of a row designated by such a value (<code>select x.id, :uid from notebooks x where x.id = :notebook_id</code>), <code>null</code> or the key of a row they create. A row designated by the service's response or picked from a table does not count. A value is followed through at most eight chained effects.</li>
 <li>At most 100 <code>perform</code> per run (<code>too_many_effects</code>). A job's parameters stay 7 days in the database: never pass a password.</li>
 </ul>
 
@@ -135,6 +137,7 @@ policy publish: authenticated;
 <li>The first batch (1,000 rows or 20 ms) is written in the action. The rest follows after commit, batch by batch, with other writes passing in between; it resumes after a server stop.</li>
 <li>Batches keep the parameters, the <code>let</code> values, <code>session.user_id</code> and the time of the action. They only process rows that existed when the statement started.</li>
 <li>The query is walked like a <code>page</code> view: no <code>limit</code>, aggregate or ordering outside an index (E0902). An <code>update</code> does not modify the column it walks (E0903). Into a table with <code>unique</code>: <code>on conflict do nothing</code> (E0904).</li>
+<li>The action's access rule is judged again before each batch, for the account that started it: if it no longer holds (member removed, row deleted), the job stops without writing that batch (<code>failed: forbidden</code>); batches already done stay.</li>
 <li>A row refused after the response stops the job; batches already done stay. 100 pending jobs per account, 10,000 in total: beyond that, <code>batches_backlog</code>.</li>
 <li>To delete a row with many dependents: delete each dependent table first <code>in batches</code>, then the row.</li>
 </ul>

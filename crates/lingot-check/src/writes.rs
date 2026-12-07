@@ -259,9 +259,16 @@ pub(crate) fn tied_steps(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trus
 /// contenu). `seeds` : étapes déjà atteintes par ailleurs (une ligne que la
 /// règle contrôle, pour `authority.rs`).
 pub(crate) fn reach(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, seeds: &[usize]) -> Vec<usize> {
+    let mut start = tied_steps(schema, q, eqs, trust, false);
+    start.extend_from_slice(seeds);
+    grow(schema, q, eqs, trust, start)
+}
+
+/// Étend les étapes atteintes `reached` de proche en proche (voir `reach`).
+/// Sans utilisateur (action lancée par le code, rapport n° 36), on part des
+/// seules étapes désignées par une valeur sûre, sans `tied_steps`.
+pub(crate) fn grow(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, mut reached: Vec<usize>) -> Vec<usize> {
     let table_of = |slot: usize| q.steps.iter().find(|s| s.slot == slot).map(|s| s.table);
-    let mut reached = tied_steps(schema, q, eqs, trust, false);
-    reached.extend_from_slice(seeds);
     let mut grown = true;
     while grown {
         grown = false;

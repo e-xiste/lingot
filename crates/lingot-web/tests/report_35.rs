@@ -4,9 +4,9 @@
 //! H1 : une suite d'effet ou une action planifiée (`operator`, lancée par le
 //! code) ne blanchit plus une valeur choisie par l'utilisateur dans une
 //! table d'autorité. Les deux formes du testeur ne compilent pas ; servies,
-//! les formes correctes laissent le propriétaire ajouter un membre par la
-//! suite d'un effet ou par une action planifiée, et Mallory n'entre nulle
-//! part.
+//! la forme correcte laisse le propriétaire ajouter un membre par la suite
+//! d'un effet, et Mallory n'entre nulle part (par une action planifiée :
+//! refusé depuis le rapport n° 36, voir plus bas).
 //!
 //! M3 : la correction proposée pour l'inscription publique qui écrit
 //! librement la table de membres, appliquée telle quelle, compile, et
@@ -454,50 +454,29 @@ async fn the_owner_adds_a_member_through_an_effect_and_mallory_cannot() {
     );
 }
 
-#[tokio::test]
-async fn the_owner_adds_a_member_through_a_scheduled_action_and_mallory_cannot() {
-    let s = start("schedule", &format!("{BASE}\n{}", scheduled(OWNED))).await;
-    let port = s.port;
-    let (bob, _) = account(port, "bob").await;
-    let (mallory, mallory_id) = account(port, "mallory").await;
-    let (carol, carol_id) = account(port, "carol").await;
-    let team = id_of(&post(port, &bob, "/api/teams", "{\"name\":\"B\"}").await.body);
-    let r = post(
-        port,
-        &mallory,
-        "/api/propose",
-        &format!("{{\"team_id\":{team},\"who\":{mallory_id}}}"),
-    )
-    .await;
-    assert_eq!(r.status, 403, "{}", r.body);
-    let r = post(
-        port,
-        &bob,
-        "/api/propose",
-        &format!("{{\"team_id\":{team},\"who\":{carol_id}}}"),
-    )
-    .await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    until(port, "/_test/seats", &format!("\"user_id\":{carol_id}")).await;
-    let r = post(
-        port,
-        &carol,
-        "/api/edit",
-        &format!("{{\"team_id\":{team},\"title\":\"carol\"}}"),
-    )
-    .await;
-    assert_eq!(r.status, 200, "{}", r.body);
-    tokio::time::sleep(Duration::from_millis(1200)).await;
-    let r = post(
-        port,
-        &mallory,
-        "/api/edit",
-        &format!("{{\"team_id\":{team},\"title\":\"mallory\"}}"),
-    )
-    .await;
-    assert_eq!(r.status, 403, "{}", r.body);
-    let seats = seen(port, "/_test/seats").await;
-    assert!(!seats.contains(&format!("\"user_id\":{mallory_id}}}")), "{seats}");
+/// Changement de règle délibéré du 7 décembre 2026 (rapport n° 36, H1
+/// contourné) : une action planifiée n'a pas d'utilisateur, et la ligne
+/// `r` qu'elle lit n'est désignée par rien de sûr. Avant, la demande écrite
+/// sous la règle du propriétaire se recopiait ; servie, Bob ajoutait Carol.
+/// Désormais la forme ne compile plus, même contrôlée : le propriétaire
+/// ajoute un membre par sa propre action (`invite`) ou par une suite d'effet
+/// dont la valeur est suivie jusqu'à son `perform`.
+#[test]
+fn a_scheduled_action_cannot_copy_a_request_even_a_controlled_one() {
+    for policy in ["authenticated", OWNED] {
+        let res = lingot_check::check(&source_set(&format!("{BASE}\n{}", scheduled(policy))));
+        assert!(res.program.is_none(), "{policy}");
+        let e = res
+            .errors
+            .iter()
+            .find(|e| e.code == "E0305" && e.message.contains("action `edit`"))
+            .unwrap_or_else(|| panic!("{:#?}", res.errors));
+        assert!(
+            e.message.contains("action `accept_all` (app.lingot:")
+                && e.message.contains("the row of `requests` it reads is chosen freely"),
+            "{e:?}"
+        );
+    }
 }
 
 /// M3 : l'inscription publique qui écrit librement `seats.team_id`.
