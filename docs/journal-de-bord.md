@@ -381,3 +381,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 601 tests cargo ; suites Todo et Réservations (312/312) ; connexion à 27,1 ms avec 100 000 sessions en base ; reconstruction de 100 000 jetons en 107 ms.
 - **Écarts** : aucun.
 - **Questions ouvertes** : perte des travaux par lots en attente au second saut entre binaires publiés (limite connue) ; limite de connexion par minute d'horloge (vingt essais possibles à cheval sur deux minutes) ; la session du testeur `lingot-c4` a disparu, les tests adverses passent par des sous-agents.
+
+## Limite de connexion, JSON, flux et démos en ligne (7 décembre 2026)
+
+- **Fait** : limite de connexion sur fenêtre glissante, réservée avant hachage, file de hachage par client et par /48, inscriptions limitées (rapport n° 28 et deux contre-essais) ; type `json` et lectures `json_*` ; `json_each` pour ingérer une liste dans un `insert ... select` ; corrections des rapports n° 29 (json) et n° 30 (json_each) : refus d'un `json` dans un en-tête, un chemin ou une `query` d'effet, lectures sans réanalyse, lecture invariante calculée une fois, `null` unique par tous les canaux ; démos en ligne de Réservations, Fil et Notes sur `*.lingot.run` (page Démos du site), avec comptes de démonstration publics remis à zéro chaque nuit.
+- **Mesures** : 678 tests cargo ; suites Todo et Réservations (312/312) ; vue de 300 documents de 64 Kio : 3 s → 10 ms ; ingestion piégée de 10 000 éléments : 24,6 s → 99 ms ; 10 000 éléments ingérés en 85 à 93 ms ; un visiteur passe 32 fois sur 32 sous 70 connexions d'une même adresse.
+- **Écarts** : deux tests modifiés pour un changement délibéré de règle (document `null`, clé étrangère sur `json`), consignés dans `docs/08-decisions.md`.
+- **Questions ouvertes** : désigner une ligne existante depuis un élément de flux (`json_id`, en cours) ; mise à jour depuis un flux (`on conflict do update`) ; plafond de 64 Kio pour `response.json` ; déni de service réparti sur la connexion (une quarantaine de clients) ; deux tests sensibles au temps sous forte charge (`batches`, `login_limit`).
