@@ -81,6 +81,13 @@
 //! du côté de l'utilisateur (`reach`). Une table que chacun remplit
 //! librement (une liste dont on choisit le `parent`, une table où l'on
 //! s'inscrit soi-même) ne relie plus rien. (A) reste sans condition.
+//!
+//! **Ligne déposée dans un conteneur gardé** (rapport n° 37, `lib.rs`,
+//! `authority::guards`) : un `insert` qui met une valeur non sûre pour `D`
+//! dans une colonne identifiante `M.c` est refusé quand une lecture (vue,
+//! règle d'accès, `select` d'une action) range les lignes de `M` par `c`
+//! derrière une règle ; `D` autre qu'`auth_user`, ou colonne de compte
+//! `default session.user_id`. Seule issue : `unscoped (D)`.
 
 use crate::authority::Trust;
 use crate::ir::*;

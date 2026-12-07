@@ -311,23 +311,35 @@ policy requests_of: owns(:list_id);",
 
 #[test]
 fn only_the_first_cause_is_named() {
-    // Mallory s'inscrit dans toute liste : la cause. `share` et `add_entry`
-    // n'en sont que les conséquences (`members.list_id` écartée) : aucune
-    // erreur ne les nomme comme fautives.
+    // Mallory s'inscrit dans toute liste : la cause (une ligne de membre est
+    // à l'utilisateur par son compte : `members` n'est pas un conteneur
+    // gardé, c'est une table d'autorité). L'invitation `share` n'est jamais
+    // nommée ; `add_entry`, conséquence, l'est avec la cause, et chaque
+    // correction vise `join_any`.
     let res = check(&app("action join_any(l id) as begin insert into members (list_id, user_id, role) values (:l, session.user_id, 'editor'); end;
 policy join_any: authenticated;"));
     assert!(res.program.is_none());
-    assert!(
-        res.errors
-            .iter()
-            .any(|e| e.code == "E0305" && e.message.starts_with("action `join_any`")),
-        "{:#?}",
-        res.errors
-    );
+    assert!(!res.errors.is_empty());
     for e in &res.errors {
-        assert!(
-            !e.message.starts_with("action `share`") && !e.message.starts_with("action `add_entry`"),
-            "{e:?}"
-        );
+        assert!(!e.message.starts_with("action `share`"), "{e:?}");
+        assert!(e.fix.contains("in action `join_any`"), "{e:?}");
+        assert!(!e.fix.contains("policy add_entry: is_member"), "{e:?}");
     }
+}
+
+#[test]
+fn a_consequence_of_a_refused_deposit_is_not_named() {
+    // `pin` dépose librement dans `pins`, que `pins_of` garde : refusée.
+    // `add_via_pin` n'est non sûre que par conséquence : seule la cause est
+    // nommée.
+    let res = check(&app("table pins (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, list_id id not null references lists(id) on delete cascade);
+action pin(l id) as begin insert into pins (list_id) values (:l); end;
+policy pin: authenticated;
+view pins_of(list_id id) as select p.id from pins p where p.list_id = :list_id order by p.id limit 100;
+policy pins_of: is_member(:list_id);
+action add_via_pin(l id, t text) as begin insert into entries (list_id, title) values (:l, :t); end;
+policy add_via_pin: exists (select 1 from pins p where p.list_id = :l and p.owner = session.user_id);"));
+    assert!(res.program.is_none());
+    assert_eq!(res.errors.len(), 1, "{:#?}", res.errors);
+    assert!(res.errors[0].message.starts_with("action `pin`"), "{:#?}", res.errors);
 }

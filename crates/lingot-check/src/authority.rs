@@ -1450,13 +1450,18 @@ pub fn policy_reads(e: &CExpr) -> Vec<&Query> {
     out
 }
 
-/// Les colonnes gardées de l'application (rapport n° 37). On juge
-/// l'intention de l'auteur, pas l'état des colonnes de confiance : le calcul
-/// suppose toutes les colonnes de confiance (sinon une table de membres
-/// écrite librement ferait disparaître la garde même qu'elle devait
-/// porter). Une règle `public` ou `operator` ne garde rien.
-pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
+/// Les colonnes gardées de l'application (rapport n° 37). Le contrôle d'un
+/// paramètre par la règle de la lecture se juge sur l'intention de l'auteur,
+/// toutes colonnes de confiance (sinon une table de membres écrite
+/// librement ferait disparaître la garde même qu'elle devait porter). Une
+/// chaîne d'égalités, elle, ne passe que par des colonnes de confiance (ou
+/// des clés) : un conteneur atteint par une colonne que chacun écrit
+/// librement (`b.service_id` d'une réservation à soi) est choisi librement,
+/// il ne garde rien. Une règle `public` ou `operator` ne garde rien.
+pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
     let all = Trust::all(schema);
+    // Une colonne de confiance, sans la noter parmi les colonnes consultées.
+    let sure = |t: usize, c: usize| c == 0 || trust.ok.get(t).and_then(|x| x.get(c)).copied().unwrap_or(true);
     let mut out: Vec<Guard> = Vec::new();
     for r in reads {
         if !matches!(r.policy, Policy::Expr(_) | Policy::Authenticated) {
@@ -1495,7 +1500,7 @@ pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
             .collect();
         // Racines : une ligne désignée par un paramètre que la règle
         // contrôle, ou une colonne de compte égale à `session.user_id`.
-        let roots: Vec<usize> = eqs
+        let roots: Vec<(usize, usize)> = eqs
             .iter()
             .filter(|e| match e.rhs {
                 CExpr::Param(p) => {
@@ -1504,20 +1509,30 @@ pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
                 CExpr::SessionUser => crate::writes::is_session_eq(schema, e),
                 _ => false,
             })
-            .map(|e| e.slot)
+            .map(|e| (e.slot, e.col))
             .collect();
-        // Lignes atteintes sans passer par l'étape `skip`.
-        let reached_without = |skip: usize| {
-            let mut reached: Vec<usize> = roots.iter().copied().filter(|s| *s != skip).collect();
+        // Lignes atteintes sans passer par l'étape `skip` ni par la colonne
+        // `cut` (emplacement, colonne).
+        let reach = |skip: Option<usize>, cut: Option<(usize, usize)>| {
+            let mut reached: Vec<usize> = roots
+                .iter()
+                .filter(|r| Some(r.0) != skip && Some(**r) != cut)
+                .map(|r| r.0)
+                .collect();
             let mut grown = true;
             while grown {
                 grown = false;
                 for (a, b) in &pairs {
-                    if a.0 == skip || b.0 == skip || !crate::writes::same_row(schema, (a.1, a.2), (b.1, b.2)) {
+                    if Some(a.0) == skip
+                        || Some(b.0) == skip
+                        || Some((a.0, a.2)) == cut
+                        || Some((b.0, b.2)) == cut
+                        || !crate::writes::same_row(schema, (a.1, a.2), (b.1, b.2))
+                    {
                         continue;
                     }
-                    for (x, y) in [(a.0, b.0), (b.0, a.0)] {
-                        if reached.contains(&x) && !reached.contains(&y) {
+                    for (x, xc, y) in [(a.0, (a.1, a.2), b.0), (b.0, (b.1, b.2), a.0)] {
+                        if reached.contains(&x) && !reached.contains(&y) && sure(xc.0, xc.1) {
                             reached.push(y);
                             grown = true;
                         }
@@ -1526,6 +1541,9 @@ pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
             }
             reached
         };
+        // La ligne de `M` n'est atteinte que par `c` : sinon `c` ne la range
+        // pas (une ligne déjà à l'utilisateur par son propre compte).
+        let only_by = |slot: usize, col: usize| !reach(None, Some((slot, col))).contains(&slot);
         let mut add = |table: usize, col: usize, param: Option<String>| {
             if !out.iter().any(|g| g.table == table && g.col == col) {
                 out.push(Guard {
@@ -1542,6 +1560,9 @@ pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
             let Some(d) = guarded_domain(schema, e.table, e.col) else {
                 continue;
             };
+            if !only_by(e.slot, e.col) {
+                continue;
+            }
             match e.rhs {
                 CExpr::Param(p) if controlled(*p, d) => add(e.table, e.col, r.names.get(*p).map(|n| n.to_string())),
                 CExpr::SessionUser if d == TABLE_AUTH_USER => add(e.table, e.col, None),
@@ -1556,7 +1577,9 @@ pub fn guards(schema: &Schema, reads: &[Read]) -> Vec<Guard> {
                 if d != TABLE_AUTH_USER
                     && m.0 != u.0
                     && read_domain(schema, u.1, u.2) == Some(d)
-                    && reached_without(m.0).contains(&u.0)
+                    && sure(u.1, u.2)
+                    && reach(Some(m.0), None).contains(&u.0)
+                    && only_by(m.0, m.2)
                 {
                     add(m.1, m.2, None);
                 }

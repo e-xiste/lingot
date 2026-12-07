@@ -1425,7 +1425,7 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
                 }
             }
         }
-        authority::guards(&c.schema, &reads)
+        authority::guards(&c.schema, &reads, &trust)
     };
     for (i, a, p) in &pending {
         let ok = match &actions[*i] {
@@ -2227,8 +2227,7 @@ fn check_writes(
     }
     // Une ingestion `json_each` ne rattache rien à une ligne d'autrui et ne
     // lit rien d'une ligne d'autrui (E0409) : chaque table qu'elle lit est à
-    // l'utilisateur par elle-même (`ingest.rs`). Un `insert` n'est pas soumis
-    // à E0305. `operator` en est dispensé.
+    // l'utilisateur par elle-même (`ingest.rs`). `operator` en est dispensé.
     if act.policy != Policy::Operator {
         // Les `insert ... select` menés par `json_each`, dans l'ordre de la
         // source : pour la position, l'alias et la forme du `where`.
@@ -2373,10 +2372,10 @@ fn check_writes(
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, and no `json_each` feed that reads rows of `{tn}` not tied to the user",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, no `json_each` feed that reads rows of `{tn}` not tied to the user, and no `insert` that puts a value of `{tn}` its policy does not control into a column that a view or a policy keeps behind its rule",
                         a.name.name
                     ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, or for a shared table read by a feed; an `insert` that creates a row is never checked",
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, for a shared table read by a feed, or for rows any user may put into a container kept behind a rule; an `insert` whose values the policy controls is never refused",
                 );
                 covered = false;
             }
