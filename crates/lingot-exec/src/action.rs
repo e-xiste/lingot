@@ -7,7 +7,7 @@ use lingot_store::schema::{TREE_JOURNAL, TREE_META};
 use lingot_store::value::{day_of, write_text};
 use lingot_store::{Reader, WriteError, WriteTx, delete_row, insert_row, update_row};
 
-fn write_error(e: WriteError) -> ExecError {
+pub(crate) fn write_error(e: WriteError) -> ExecError {
     match e {
         WriteError::Unique(..) => ExecError::Failed("unique_violation".into()),
         WriteError::ForeignKey(..) => ExecError::Failed("foreign_key_violation".into()),
@@ -42,6 +42,121 @@ pub struct Done {
     /// Travaux inscrits par `perform` : le serveur réveille leur livraison
     /// après la validation.
     pub performed: usize,
+    /// Travaux inscrits par des instructions `in batches` : le serveur les
+    /// exécute après la validation.
+    pub batched: usize,
+}
+
+/// Valeur d'une colonne d'un `insert` : expression, défaut dynamique, ou
+/// colonne `row[i]` du `select`.
+fn insert_value(v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[Value]) -> Result<Value, ExecError> {
+    Ok(match v {
+        InsertValue::Expr(e) => ex.eval(e, s)?,
+        InsertValue::Now => Value::Ts(ex.now.div_euclid(1_000_000) * 1_000_000),
+        InsertValue::Today => Value::Date(day_of(ex.now)),
+        InsertValue::SessionUser => ex.user.map_or(Value::Null, Value::Id),
+        InsertValue::FromSelect(i) => row[*i].clone(),
+    })
+}
+
+/// Insère les lignes lues par le `select` d'un `insert`. Rend le nombre de
+/// lignes créées (une ligne ignorée par `on conflict do nothing` ne compte
+/// pas).
+pub(crate) fn insert_rows(
+    ex: &Exec<'_, WriteTx>,
+    s: &mut Slots,
+    table: usize,
+    defaults: &[InsertValue],
+    rows: Vec<Vec<Value>>,
+    on_conflict_nothing: bool,
+) -> Result<u64, ExecError> {
+    let mut created = 0;
+    for row in rows {
+        let mut vals = Vec::with_capacity(defaults.len());
+        for v in defaults {
+            vals.push(insert_value(v, ex, s, &row)?);
+        }
+        let id = insert_row(ex.r, ex.schema, table, &mut vals, on_conflict_nothing).map_err(write_error)?;
+        created += u64::from(id.is_some());
+    }
+    Ok(created)
+}
+
+/// Applique les `set` d'un `update` aux lignes `ids`, liées à `slot`. Rend
+/// le nombre de lignes qui existaient encore.
+pub(crate) fn update_ids(
+    ex: &Exec<'_, WriteTx>,
+    s: &mut Slots,
+    table: usize,
+    slot: usize,
+    sets: &[(usize, CExpr)],
+    ids: Vec<u64>,
+) -> Result<u64, ExecError> {
+    let t = &ex.schema.tables[table];
+    let mut buf = Vec::new();
+    let mut touched = 0;
+    for id in ids {
+        if !ex.r.get(t.tree, &id_key(id), &mut buf)? {
+            continue;
+        }
+        touched += 1;
+        let old = t.layout.decode(&buf, id);
+        s.bind(slot, table, id, &buf);
+        let mut new = old.clone();
+        for (c, e) in sets {
+            new[*c] = ex.eval(e, s)?;
+        }
+        update_row(ex.r, ex.schema, table, id, &old, &new).map_err(write_error)?;
+    }
+    Ok(touched)
+}
+
+/// Supprime les lignes `ids`. Lignes de cette table seulement : les
+/// suppressions en cascade ne comptent pas.
+pub(crate) fn delete_ids(ex: &Exec<'_, WriteTx>, table: usize, ids: Vec<u64>) -> Result<u64, ExecError> {
+    let mut touched = 0;
+    for id in ids {
+        touched += u64::from(delete_row(ex.r, ex.schema, table, id).map_err(write_error)?);
+    }
+    Ok(touched)
+}
+
+/// Une instruction d'écriture exécutée en entier : toutes ses lignes lues,
+/// puis écrites. Rend le nombre de lignes écrites ; `None` pour une
+/// instruction qui n'est ni un `insert ... select`, ni un `update`, ni un
+/// `delete`.
+pub(crate) fn write_whole(ex: &Exec<'_, WriteTx>, s: &mut Slots, stmt: &CStmt) -> Result<Option<u64>, ExecError> {
+    Ok(Some(match stmt {
+        CStmt::InsertSelect {
+            table,
+            defaults,
+            query,
+            on_conflict_nothing,
+            ..
+        } => {
+            let rows = ex.query_sized(query, s, None, None)?.rows;
+            insert_rows(ex, s, *table, defaults, rows, *on_conflict_nothing)?
+        }
+        CStmt::Update { table, query, sets, .. } => {
+            let slot = query.steps[0].slot;
+            let mut ids = Vec::new();
+            ex.for_each(query, s, &mut |s| {
+                ids.push(s.id(slot));
+                true
+            })?;
+            update_ids(ex, s, *table, slot, sets, ids)?
+        }
+        CStmt::Delete { table, query, .. } => {
+            let slot = query.steps[0].slot;
+            let mut ids = Vec::new();
+            ex.for_each(query, s, &mut |s| {
+                ids.push(s.id(slot));
+                true
+            })?;
+            delete_ids(ex, *table, ids)?
+        }
+        _ => return Ok(None),
+    }))
 }
 
 /// Une valeur `redirect` admise : un chemin local (`/...`, ni `//` ni `/\`),
@@ -205,20 +320,22 @@ fn run_body(
     let mut out = Vec::new();
     let mut session_for = None;
     let mut performed = 0usize;
-    for stmt in &action.stmts {
+    let mut batched = 0usize;
+    // Exécution à laquelle appartiennent les travaux par lots de l'action :
+    // l'identifiant du premier.
+    let mut run = None;
+    for (si, stmt) in action.stmts.iter().enumerate() {
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
             .sharing(&spent);
-        let dynamic =
-            |v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[Value]| -> Result<Value, ExecError> {
-                Ok(match v {
-                    InsertValue::Expr(e) => ex.eval(e, s)?,
-                    InsertValue::Now => Value::Ts(now.div_euclid(1_000_000) * 1_000_000),
-                    InsertValue::Today => Value::Date(day_of(now)),
-                    InsertValue::SessionUser => user.map_or(Value::Null, Value::Id),
-                    InsertValue::FromSelect(i) => row[*i].clone(),
-                })
-            };
+        // `in batches` : rien n'est écrit ici. Le travail vit dans la
+        // transaction : une action défaite n'en laisse aucun.
+        if let Some(batch) = stmt.batch() {
+            let id = crate::batches::enqueue(w, schema, action, si, batch, params, user, operator, now, run)?;
+            run.get_or_insert(id);
+            batched += 1;
+            continue;
+        }
         match stmt {
             CStmt::Check { cond, code } => {
                 if !matches!(ex.eval(cond, &mut s)?, Value::Bool(true)) {
@@ -233,7 +350,7 @@ fn run_body(
             } => {
                 let mut vals = Vec::with_capacity(values.len());
                 for v in values {
-                    vals.push(dynamic(v, &ex, &mut s, &[])?);
+                    vals.push(insert_value(v, &ex, &mut s, &[])?);
                 }
                 insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
                 if let Some((pi, col)) = let_param {
@@ -253,73 +370,13 @@ fn run_body(
                     .unwrap_or(Value::Null);
                 params[*param] = v;
             }
-            CStmt::InsertSelect {
-                table,
-                defaults,
-                query,
-                on_conflict_nothing,
-                ..
-            } => {
-                let rows = ex.query(query, &mut s, None)?.rows;
-                for row in rows {
-                    let mut vals = Vec::with_capacity(defaults.len());
-                    for v in defaults {
-                        vals.push(dynamic(v, &ex, &mut s, &row)?);
-                    }
-                    insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
-                }
+            CStmt::InsertSelect { .. } => {
+                write_whole(&ex, &mut s, stmt)?;
             }
-            CStmt::Update {
-                table,
-                query,
-                sets,
-                let_param,
-            } => {
-                let slot = query.steps[0].slot;
-                let mut ids = Vec::new();
-                ex.for_each(query, &mut s, &mut |s| {
-                    ids.push(s.id(slot));
-                    true
-                })?;
-                let t = &schema.tables[*table];
-                let mut buf = Vec::new();
-                let mut touched = 0i64;
-                for id in ids {
-                    if !w.get(t.tree, &id_key(id), &mut buf)? {
-                        continue;
-                    }
-                    touched += 1;
-                    let old = t.layout.decode(&buf, id);
-                    s.bind(slot, *table, id, &buf);
-                    let mut new = old.clone();
-                    for (c, e) in sets {
-                        new[*c] = ex.eval(e, &mut s)?;
-                    }
-                    update_row(w, schema, *table, id, &old, &new).map_err(write_error)?;
-                }
+            CStmt::Update { let_param, .. } | CStmt::Delete { let_param, .. } => {
+                let touched = write_whole(&ex, &mut s, stmt)?.unwrap_or(0);
                 if let Some(pi) = let_param {
-                    params[*pi] = Value::Int(touched);
-                }
-            }
-            CStmt::Delete {
-                table,
-                query,
-                let_param,
-            } => {
-                let slot = query.steps[0].slot;
-                let mut ids = Vec::new();
-                ex.for_each(query, &mut s, &mut |s| {
-                    ids.push(s.id(slot));
-                    true
-                })?;
-                // Lignes de cette table seulement : les suppressions en
-                // cascade ne comptent pas.
-                let mut touched = 0i64;
-                for id in ids {
-                    touched += i64::from(delete_row(w, schema, *table, id).map_err(write_error)?);
-                }
-                if let Some(pi) = let_param {
-                    params[*pi] = Value::Int(touched);
+                    params[*pi] = Value::Int(touched as i64);
                 }
             }
             CStmt::Return { items } => {
@@ -394,6 +451,7 @@ fn run_body(
         values: out,
         session_for,
         performed,
+        batched,
     })
 }
 

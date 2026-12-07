@@ -2,6 +2,7 @@
 //! gabarits, passerelle JSON, modes `serve` et `dev`.
 
 pub mod app;
+mod batches;
 pub mod client;
 pub mod clock;
 mod effects;
@@ -320,6 +321,7 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
     let _schedules = schedule::start(app.clone());
     let _effects = effects::start(app.clone());
+    let _batches = batches::start(app.clone());
     loop {
         let (stream, peer) = match listener.accept().await {
             Ok(s) => s,

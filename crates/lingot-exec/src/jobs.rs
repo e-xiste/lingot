@@ -36,11 +36,20 @@ impl State {
         }
     }
 
-    fn code(self) -> u8 {
+    pub(crate) fn code(self) -> u8 {
         match self {
             State::Pending => 0,
             State::Done => 1,
             State::Failed => 2,
+        }
+    }
+
+    pub(crate) fn from_code(code: u8) -> Option<State> {
+        match code {
+            0 => Some(State::Pending),
+            1 => Some(State::Done),
+            2 => Some(State::Failed),
+            _ => None,
         }
     }
 
@@ -90,10 +99,10 @@ pub struct Job {
 
 const VERSION: u8 = 2;
 
-struct Cursor<'a>(&'a [u8]);
+pub(crate) struct Cursor<'a>(pub(crate) &'a [u8]);
 
 impl Cursor<'_> {
-    fn take(&mut self, n: usize) -> Option<&[u8]> {
+    pub(crate) fn take(&mut self, n: usize) -> Option<&[u8]> {
         if self.0.len() < n {
             return None;
         }
@@ -101,27 +110,71 @@ impl Cursor<'_> {
         self.0 = rest;
         Some(head)
     }
-    fn u8(&mut self) -> Option<u8> {
+    pub(crate) fn u8(&mut self) -> Option<u8> {
         self.take(1).map(|b| b[0])
     }
-    fn u16(&mut self) -> Option<u16> {
+    pub(crate) fn u16(&mut self) -> Option<u16> {
         Some(u16::from_le_bytes(self.take(2)?.try_into().ok()?))
     }
-    fn u32(&mut self) -> Option<u32> {
+    pub(crate) fn u32(&mut self) -> Option<u32> {
         Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
     }
-    fn i64(&mut self) -> Option<i64> {
+    pub(crate) fn i64(&mut self) -> Option<i64> {
         Some(i64::from_le_bytes(self.take(8)?.try_into().ok()?))
     }
-    fn text(&mut self) -> Option<String> {
+    pub(crate) fn text(&mut self) -> Option<String> {
         let n = self.u32()? as usize;
         String::from_utf8(self.take(n)?.to_vec()).ok()
     }
+    pub(crate) fn stored(&mut self) -> Option<Stored> {
+        Some(match self.u8()? {
+            0 => Stored::Null,
+            1 => Stored::Bool(self.u8()? != 0),
+            2 => Stored::Int(self.i64()?),
+            3 => Stored::Id(self.i64()? as u64),
+            4 => Stored::Text(self.text()?),
+            5 => Stored::Date(i32::try_from(self.i64()?).ok()?),
+            6 => Stored::Ts(self.i64()?),
+            7 => Stored::Enum(self.text()?),
+            _ => return None,
+        })
+    }
 }
 
-fn put_text(out: &mut Vec<u8>, s: &str) {
+pub(crate) fn put_text(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(&(s.len() as u32).to_le_bytes());
     out.extend_from_slice(s.as_bytes());
+}
+
+pub(crate) fn put_stored(out: &mut Vec<u8>, p: &Stored) {
+    match p {
+        Stored::Null => out.push(0),
+        Stored::Bool(b) => out.extend_from_slice(&[1, u8::from(*b)]),
+        Stored::Int(n) => {
+            out.push(2);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Stored::Id(n) => {
+            out.push(3);
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        Stored::Text(s) => {
+            out.push(4);
+            put_text(out, s);
+        }
+        Stored::Date(d) => {
+            out.push(5);
+            out.extend_from_slice(&i64::from(*d).to_le_bytes());
+        }
+        Stored::Ts(t) => {
+            out.push(6);
+            out.extend_from_slice(&t.to_le_bytes());
+        }
+        Stored::Enum(s) => {
+            out.push(7);
+            put_text(out, s);
+        }
+    }
 }
 
 impl Job {
@@ -135,34 +188,7 @@ impl Job {
         put_text(&mut out, &self.effect);
         out.extend_from_slice(&(self.params.len() as u16).to_le_bytes());
         for p in &self.params {
-            match p {
-                Stored::Null => out.push(0),
-                Stored::Bool(b) => out.extend_from_slice(&[1, u8::from(*b)]),
-                Stored::Int(n) => {
-                    out.push(2);
-                    out.extend_from_slice(&n.to_le_bytes());
-                }
-                Stored::Id(n) => {
-                    out.push(3);
-                    out.extend_from_slice(&n.to_le_bytes());
-                }
-                Stored::Text(s) => {
-                    out.push(4);
-                    put_text(&mut out, s);
-                }
-                Stored::Date(d) => {
-                    out.push(5);
-                    out.extend_from_slice(&i64::from(*d).to_le_bytes());
-                }
-                Stored::Ts(t) => {
-                    out.push(6);
-                    out.extend_from_slice(&t.to_le_bytes());
-                }
-                Stored::Enum(s) => {
-                    out.push(7);
-                    put_text(&mut out, s);
-                }
-            }
+            put_stored(&mut out, p);
         }
         out.extend_from_slice(&(self.names.len() as u16).to_le_bytes());
         for n in &self.names {
@@ -193,17 +219,7 @@ impl Job {
         let n = c.u16()? as usize;
         let mut params = Vec::with_capacity(n);
         for _ in 0..n {
-            params.push(match c.u8()? {
-                0 => Stored::Null,
-                1 => Stored::Bool(c.u8()? != 0),
-                2 => Stored::Int(c.i64()?),
-                3 => Stored::Id(c.i64()? as u64),
-                4 => Stored::Text(c.text()?),
-                5 => Stored::Date(i32::try_from(c.i64()?).ok()?),
-                6 => Stored::Ts(c.i64()?),
-                7 => Stored::Enum(c.text()?),
-                _ => return None,
-            });
+            params.push(c.stored()?);
         }
         let mut names = Vec::new();
         if version >= 2 {
@@ -289,7 +305,7 @@ fn due_key(at: i64, id: u64) -> [u8; 16] {
     k
 }
 
-fn read_u64(r: &impl Reader, key: &[u8]) -> Result<u64, StoreError> {
+pub(crate) fn read_u64(r: &impl Reader, key: &[u8]) -> Result<u64, StoreError> {
     let mut buf = Vec::new();
     Ok(match r.get(TREE_META, key, &mut buf)? {
         true => <[u8; 8]>::try_from(buf.as_slice()).map_or(0, u64::from_le_bytes),

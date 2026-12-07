@@ -77,6 +77,9 @@ pub struct Unit {
     pub text_lets: Vec<(usize, Vec<String>)>,
 }
 
+/// Ce qu'on fait de chaque expression d'un parcours.
+type Visit<'a> = &'a mut dyn FnMut(&CExpr);
+
 impl Unit {
     fn slot(&mut self) -> usize {
         self.nslots += 1;
@@ -3645,6 +3648,116 @@ impl<'a> Compiler<'a> {
         })
     }
 
+    /// `let n = update ... in batches` : refusé, le compte n'existe qu'après
+    /// l'action.
+    fn batch_unread(&mut self, span: Span, let_name: Option<&Ident>, what: &str) -> bool {
+        let Some(name) = let_name else { return true };
+        self.err(
+            "E0901",
+            span,
+            format!("`let {}` cannot count the rows of {what} `in batches`: it runs after the action", name.name),
+            format!("remove `let {} =` (the rows written are listed by `GET /_lingot/jobs`), or remove `in batches` to count them inside the action", name.name),
+        );
+        false
+    }
+
+    /// Contrôle une instruction `in batches` et règle sa requête : parcourue
+    /// par curseur comme une vue `page`, dans l'ordre de l'index de sa table
+    /// menante. `sel` : le `select` d'un `insert`. `extra` visite les
+    /// expressions de l'instruction hors de sa requête. Rend la liste des
+    /// paramètres et variables que le travail doit garder.
+    fn batch(
+        &mut self,
+        unit: &Unit,
+        span: Span,
+        q: &mut Query,
+        sel: Option<&Select>,
+        extra: &mut dyn FnMut(Visit<'_>),
+    ) -> Option<Batch> {
+        let walk = "its rows are walked in the order of one index, a batch at a time, like a view with `page`";
+        if let Some((_, lspan)) = sel.and_then(|s| s.limit) {
+            self.err(
+                "E0902",
+                lspan,
+                "`limit` cannot bound a statement `in batches`",
+                "remove `limit`: every row the `where` selects is written, a batch at a time; or remove `in batches` to write a bounded list inside the action",
+            );
+            return None;
+        }
+        let refused = if q.grouped {
+            Some((
+                "aggregates",
+                "remove the aggregate or `group by`: read the value first with `let n = select count(*) ...;`, or remove `in batches`",
+            ))
+        } else if q.series.is_some() {
+            Some((
+                "reads `generate_series`, which no index orders",
+                "a series gives at most 1000 rows: remove `in batches`",
+            ))
+        } else if !q.sort.is_empty() {
+            Some((
+                "sorts in memory",
+                "remove `order by`, or order by plain columns of the first table only (`order by x.created_at, x.id`), so that an index serves the order",
+            ))
+        } else {
+            let li = q.lead();
+            let lead = &q.steps[li];
+            if lead.single() {
+                // Une ligne au plus : un seul lot, sans curseur.
+                None
+            } else if lead.left {
+                Some((
+                    "starts from a `left join`",
+                    "write the table whose rows are walked after `from`, and join the others from it",
+                ))
+            } else if !q.steps[li + 1..].iter().all(Step::single) {
+                Some((
+                    "joins a table that can return several rows per row",
+                    "join only by `id` or by all the columns of a `unique` constraint; test other rows with `exists (...)`",
+                ))
+            } else {
+                q.page = Some(BATCH_ROWS);
+                None
+            }
+        };
+        if let Some((what, fix)) = refused {
+            self.err(
+                "E0902",
+                span,
+                format!("this statement cannot run `in batches`: it {what}"),
+                format!("{fix} ({walk})"),
+            );
+            return None;
+        }
+        let mut reads: Vec<usize> = Vec::new();
+        let mut note = |e: &CExpr| {
+            if let CExpr::Param(i) = e
+                && !reads.contains(i)
+            {
+                reads.push(*i);
+            }
+        };
+        visit_query(q, &mut note);
+        extra(&mut note);
+        reads.sort_unstable();
+        // Le travail garde des valeurs, pas un contenu : un fichier
+        // n'existe que le temps de la requête qui l'a envoyé.
+        if let Some(p) = reads
+            .iter()
+            .filter_map(|i| unit.params.get(*i))
+            .find(|p| p.ty == ColType::File)
+        {
+            self.err(
+                "E0901",
+                span,
+                format!("a statement `in batches` cannot read the file `:{}`", p.name),
+                format!("a file lives for the request that sent it: store it first with a plain statement, or remove `in batches`; {FILE_FIX}"),
+            );
+            return None;
+        }
+        Some(Batch { reads, print: 0 })
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -3942,6 +4055,66 @@ impl<'a> Compiler<'a> {
                         ok = false;
                         continue;
                     }
+                    // `in batches` : un `insert ... select`, jamais capturé.
+                    let mut batch = None;
+                    if let Some(bspan) = ins.batches {
+                        let fix = "`in batches` ends an `insert ... select`, an `update` or a `delete`, and its result is not read by the action; an `insert ... values` writes one row: remove `in batches`";
+                        let refused = if ins.let_name.is_some() {
+                            Some("`let` cannot read an `insert ... in batches`: it runs after the action")
+                        } else if sel_query.is_none() {
+                            Some("`in batches` cannot end an `insert ... values`: it writes one row")
+                        } else {
+                            None
+                        };
+                        if let Some(msg) = refused {
+                            self.err("E0901", bspan, msg, fix);
+                            ok = false;
+                            continue;
+                        }
+                        let (Some(q), InsertSource::Select(sel)) = (&mut sel_query, &ins.source) else {
+                            continue;
+                        };
+                        let tn = self.schema.tables[ti].name.clone();
+                        let mut read = BTreeSet::new();
+                        query_tables(q, &mut read);
+                        if read.contains(&ti) {
+                            self.err(
+                                "E0902",
+                                bspan,
+                                format!("`insert into {tn} ... in batches` reads `{tn}`, the table it writes"),
+                                format!("each batch would read the rows of the batches before it: select from another table, or remove `in batches` (the statement then reads `{tn}` once, before it writes)"),
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        if !ins.on_conflict_nothing && self.schema.tables[ti].indexes.iter().any(|ix| ix.unique) {
+                            self.err(
+                                "E0904",
+                                bspan,
+                                format!("`insert into {tn} ... in batches` may break a `unique` constraint of `{tn}` after the action has committed"),
+                                "write `on conflict do nothing in batches`: a row that already exists is skipped; without it, one duplicate would stop the work halfway, with the batches before it already written",
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        let full_ref = &full;
+                        match self.batch(unit, bspan, q, Some(sel), &mut |f| {
+                            for v in full_ref {
+                                if let InsertValue::Expr(e) = v {
+                                    visit_expr(e, f);
+                                }
+                            }
+                        }) {
+                            Some(b) => {
+                                Self::add_codes(&mut codes, &["batches_backlog"]);
+                                batch = Some(b);
+                            }
+                            None => {
+                                ok = false;
+                                continue;
+                            }
+                        }
+                    }
                     for c in ["unique_violation", "foreign_key_violation"] {
                         if !codes.iter().any(|x| x == c) {
                             codes.push(c.to_string());
@@ -3954,6 +4127,7 @@ impl<'a> Compiler<'a> {
                             defaults: full,
                             query,
                             on_conflict_nothing: ins.on_conflict_nothing,
+                            batch,
                         },
                         None => CStmt::InsertValues {
                             table: ti,
@@ -3968,9 +4142,10 @@ impl<'a> Compiler<'a> {
                     sets,
                     cond,
                     let_name,
+                    batches,
                     ..
                 } => {
-                    let Some((ti, query)) = self.mutation(unit, table, cond.as_ref()) else {
+                    let Some((ti, mut query)) = self.mutation(unit, table, cond.as_ref()) else {
                         ok = false;
                         continue;
                     };
@@ -4031,26 +4206,93 @@ impl<'a> Compiler<'a> {
                     }
                     let let_param = self.count_let(unit, let_name.as_ref());
                     ok &= let_param.is_some();
+                    let mut batch = None;
+                    if let Some(bspan) = *batches {
+                        if !self.batch_unread(bspan, let_name.as_ref(), "an update") {
+                            ok = false;
+                            continue;
+                        }
+                        // La colonne que le curseur suit ne bouge pas : la
+                        // ligne repasserait devant lui. Connu une fois les
+                        // index figés.
+                        let moved = match &query.steps[0].access {
+                            Access::Range { index, eq, .. } if self.frozen => self.schema.tables[ti].indexes[*index]
+                                .cols
+                                .iter()
+                                .skip(eq.len())
+                                .find(|k| csets.iter().any(|(c, _)| *c == k.col))
+                                .map(|k| k.col),
+                            _ => None,
+                        };
+                        if let Some(col) = moved {
+                            let t = &self.schema.tables[ti];
+                            let (tn, cn) = (t.name.clone(), t.cols[col].name.clone());
+                            self.err(
+                                "E0903",
+                                bspan,
+                                format!("`update {tn} ... in batches` sets `{cn}`, the column its batches follow"),
+                                format!("the batches walk `{tn}` in the order of `{cn}` (the `where` bounds it with `<`, `>`, `between` or `starts_with`): a row whose `{cn}` changes would move ahead and be updated twice. Select the rows by an equality instead (`where {cn} = <value>`, or another column), or remove `in batches`"),
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        let sets_ref = &csets;
+                        match self.batch(unit, bspan, &mut query, None, &mut |f| {
+                            sets_ref.iter().for_each(|(_, e)| visit_expr(e, f))
+                        }) {
+                            Some(b) => {
+                                Self::add_codes(&mut codes, &["batches_backlog"]);
+                                batch = Some(b);
+                            }
+                            None => {
+                                ok = false;
+                                continue;
+                            }
+                        }
+                    }
                     out.push(CStmt::Update {
                         table: ti,
                         query,
                         sets: csets,
                         let_param: let_param.flatten(),
+                        batch,
                     });
                 }
                 Stmt::Delete {
-                    table, cond, let_name, ..
+                    table,
+                    cond,
+                    let_name,
+                    batches,
+                    ..
                 } => match self.mutation(unit, table, cond.as_ref()) {
-                    Some((ti, query)) => {
+                    Some((ti, mut query)) => {
                         if !codes.iter().any(|x| x == "foreign_key_violation") {
                             codes.push("foreign_key_violation".to_string());
                         }
                         let let_param = self.count_let(unit, let_name.as_ref());
                         ok &= let_param.is_some();
+                        let mut batch = None;
+                        if let Some(bspan) = *batches {
+                            if !self.batch_unread(bspan, let_name.as_ref(), "a delete") {
+                                ok = false;
+                                continue;
+                            }
+                            match self.batch(unit, bspan, &mut query, None, &mut |_| {}) {
+                                Some(b) => {
+                                    Self::add_codes(&mut codes, &["batches_backlog"]);
+                                    batch = Some(b);
+                                }
+                                None => {
+                                    ok = false;
+                                    continue;
+                                }
+                            }
+                        }
                         out.push(CStmt::Delete {
                             table: ti,
                             query,
                             let_param: let_param.flatten(),
+                            batch,
                         });
                     }
                     None => ok = false,
