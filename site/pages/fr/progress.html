@@ -61,7 +61,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <ul class="road">
 <li><span class="tag tag-todo">Repoussé</span>Vues maintenues à l'écriture : le réseau social d'essai s'en passe, la copie à l'écriture suffit.</li>
 <li><span class="tag tag-done">Fait</span>Pages mises à jour en direct : une zone marquée <code>lingot-live</code> affiche les nouvelles données sans rechargement, dès qu'une écriture est validée. L'agent n'écrit pas de JavaScript ; Lingot sert son propre script, le même pour toutes les applications.</li>
-<li><span class="tag tag-todo">À faire</span>Direct plus fin : un signal par table lue, et des formulaires qui répondent sans recharger la page.</li>
+<li><span class="tag tag-done">Fait</span>Direct ciblé : une page ouverte n'est prévenue que si une table qu'elle lit est écrite.</li>
+<li><span class="tag tag-todo">À faire</span>Des formulaires qui répondent sans recharger la page.</li>
 <li><span class="tag tag-todo">À faire</span>Génération de Rust spécialisé par application.</li>
 </ul>
 
@@ -88,6 +89,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>7 décembre 2026</dt>
+<dd><p><strong>Direct ciblé.</strong> Une page ouverte ne se relit plus à chaque écriture, mais seulement quand une table qu'elle lit a changé. Essayé dans un navigateur sur le réseau social : un message publié ailleurs apparaît sans rechargement. Pas encore attaqué par le testeur.</p></dd>
 <dd><p><strong>Arrêt propre.</strong> Le serveur s'arrête sur un signal en laissant finir les requêtes en cours et en fermant la base. Sur une base de 7 Go, il redémarre en 0,2 s au lieu de 13 à 24 s.</p></dd>
 <dd><p><strong>Écritures par lots.</strong> <code>in batches</code> à la fin d'un <code>insert … select</code>, d'un <code>update</code> ou d'un <code>delete</code> : les 1 000 premières lignes s'écrivent dans l'action, le reste suit par lots qui laissent passer les autres écritures et reprennent après un arrêt. Sur le réseau social d'essai, un message atteint 50 000 abonnés en 4 à 5 s au lieu de 25, et les autres écritures restent sous 0,1 s au 99e centile. Le testeur confirme l'exactitude, y compris après douze arrêts brutaux, et a trouvé deux défauts graves, corrigés depuis : un seul compte pouvait occuper toute la file des travaux (plafond et tour de rôle par compte), et deux actions qui s'alimentaient l'une l'autre formaient un travail sans fin (un travail ne traite plus que les lignes qui existaient à son départ, et l'opérateur peut le clore). Corrections pas encore revérifiées par le testeur.</p><p><strong>Corrigé d'après le testeur.</strong> Une suppression en cascade sur une longue chaîne de lignes arrêtait le serveur ; elle est réécrite et plafonnée à 100 000 lignes dépendantes. Un curseur de page trop long coupait une liste.</p></dd>
 <dd><p><strong>Trois ajouts tirés du réseau social.</strong> Une page adressée par un identifiant lisible (<code>/u/{handle}</code>) se pagine sans recopier cet identifiant dans chaque ligne ; <code>on delete set null</code> ; <code>starts_with</code>, borné par l'index. Les plans des applications existantes n'ont pas changé d'un octet. Pas encore attaqués par le testeur.</p></dd>

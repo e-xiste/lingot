@@ -1408,3 +1408,14 @@ insert into feed (owner_id, post_id)
 - Un `update ... in batches` suit un index qui ne porte, après les colonnes que son `where` fixe ou borne, aucune colonne qu'il modifie ; Lingot en déduit un au besoin. E0903 seulement si le `where` borne une colonne modifiée. Un index né sur une table touchée clôt les travaux en attente.
 - Opérateur : `DELETE /_lingot/jobs/batches/{id}` clôt le travail et les suivants de son exécution (`failed: cancelled by the operator`, lots faits gardés), `DELETE /_lingot/jobs/batches?user={id}` (ou `none`) ceux d'un compte ; réponse `{"cancelled": N}`. `GET /_lingot/jobs?state=pending|done|failed&user={id}|none` ; chaque travail porte `user`, la section `batches` porte `accounts`.
 - `lingot migrate` (et `--dry-run`) annonce les travaux en attente qu'il clora ; `serve` et `dev` l'écrivent au démarrage et au rechargement.
+
+## Direct ciblé par table (7 décembre 2026)
+
+Remplace « le signal est global » de la section `lingot-live`.
+
+- Le flux s'ouvre pour une page : `GET /_lingot/live?page=<chemin>`. Après chaque validation, le serveur émet `data: 1` sur un flux si la transaction a écrit au moins une ligne d'une table que la page lit.
+- Écrit : lignes insérées, modifiées ou supprimées, cascade et `set null` compris, quelle que soit l'origine (action, action intégrée, lot, suite d'effet, action planifiée). Ne comptent pas : une écriture défaite, un `on conflict do nothing` qui ignore, un `update` ou `delete` sans ligne, une session ouverte ou fermée, un jeton, un mot de passe changé.
+- Lu par une page : les tables des vues de ses `load` (ceux du `layout` et toutes les vues d'un `or` compris), avec leurs sous-requêtes, leurs `check` et leur règle d'accès ; plus `auth_user` si le rendu dépend de l'appelant. C'est le calcul de `lingot access`.
+- Un changement d'horloge et un rechargement en `dev` préviennent tous les flux. Un flux sans `page`, ou dont le chemin n'est pas une page, reçoit toute écriture.
+- Rythme inchangé : un événement par seconde au plus par flux, le dernier jamais perdu.
+- Une page peut manquer un signal dans ces cas connus : écriture entre le rendu et l'ouverture du flux ; connexion ou déconnexion dans un autre onglet ; temps qui passe (`now()`, session expirée).

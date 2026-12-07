@@ -827,3 +827,13 @@ Limites consignées : la file change de forme (clé par compte), sans retour ver
 Test aligné : une chaîne exacte de `crates/lingot-web/tests/batches.rs` gagne `,"accounts":[]`.
 
 Contre-essai n° 23 (binaire ad0654b) : les cinq défauts sont corrigés ; les travaux sans fin essayés finissent tous, le plafond par compte tient après `kill -9`, une base écrite par c2c5903 avec des travaux en attente les reprend exactement. Arrêt propre : six arrêts sous 12 écrivains, 15 907 écritures acquittées toutes présentes, 0,02 s, code 0. Restes trouvés, en cours de correction : les travaux par lots inscrits par la suite d'un effet échappent au plafond par compte ; cent comptes créés par l'inscription publique remplissent le plafond global ; un client qui envoie sa requête un octet par seconde retient l'arrêt 10 s et le fait sortir en code 1, base pourtant fermée. Laissé : des insertions continues d'un autre compte dans le groupe parcouru ralentissent un travail (16,9 s au lieu de 0,8 s) sans l'empêcher de finir. Non vérifié par le testeur : la garde sur le nombre de lignes parcourues, jamais déclenchée par ses essais.
+
+### Direct ciblé par table (7 décembre 2026)
+
+Une page ouverte n'est prévenue que si la transaction a écrit une table qu'elle lit. Écrit par un sous-agent ; les tables écrites sont relevées dans le journal d'annulation de la transaction (exact après annulation), les tables lues par le calcul de `lingot access`. Deux corrections de mon constat de départ : la borne d'un signal par seconde existait déjà (une diffusion en 76 lots donnait 3 ou 4 relectures, pas 76) ; et toute action réussie, même sans ligne touchée, prévenait tout le monde, contrairement à ce que disait la spécification.
+
+Vérifié par moi dans Chrome sur le réseau social (7,3 Go) : le flux s'ouvre sur `/_lingot/live?page=%2F`, un message publié par un autre compte apparaît sans rechargement, quatre relectures pour une diffusion à 50 000 abonnés. Mesure du sous-agent : 200 flux sur une page qui ne lit pas la table écrite recevaient 200 signaux par seconde, aucun désormais ; débit d'écriture inchangé.
+
+Recul assumé : une action qui n'écrit aucune ligne (par exemple une connexion enveloppée) ne prévient plus personne. Ouvert, à donner au testeur : le flux est public et accepte n'importe quel chemin, donc un anonyme observe le rythme des écritures des tables d'une page qu'il ne peut pas lire. Non mesuré : 10 000 flux.
+
+Test aligné : `suites.rs` affirmait l'URL exacte du flux, qui porte maintenant `?page=`.

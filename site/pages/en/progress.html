@@ -61,7 +61,8 @@ description: What is done, what is in progress and what remains before a complet
 <ul class="road">
 <li><span class="tag tag-todo">Postponed</span>Views maintained on write: the trial social network does without them, copying on write is enough.</li>
 <li><span class="tag tag-done">Done</span>Pages updated live: a zone marked <code>lingot-live</code> shows new data without a reload, as soon as a write is committed. The agent writes no JavaScript; Lingot serves its own script, the same for every application.</li>
-<li><span class="tag tag-todo">To do</span>Finer live updates: one signal per table read, and forms that answer without reloading the page.</li>
+<li><span class="tag tag-done">Done</span>Targeted live updates: an open page is only told when a table it reads is written.</li>
+<li><span class="tag tag-todo">To do</span>Forms that answer without reloading the page.</li>
 <li><span class="tag tag-todo">To do</span>Generation of specialized Rust per application.</li>
 </ul>
 
@@ -88,6 +89,7 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>7 December 2026</dt>
+<dd><p><strong>Targeted live updates.</strong> An open page no longer re-reads on every write, only when a table it reads has changed. Tried in a browser on the social network: a post published elsewhere appears without a reload. Not yet attacked by the tester.</p></dd>
 <dd><p><strong>Clean shutdown.</strong> The server stops on a signal, lets requests in progress finish and closes the data file. On a 7 GB data file it restarts in 0.2 s instead of 13 to 24 s.</p></dd>
 <dd><p><strong>Batched writes.</strong> <code>in batches</code> at the end of an <code>insert … select</code>, an <code>update</code> or a <code>delete</code>: the first 1,000 rows are written in the action, the rest follows in batches that let other writes through and resume after a stop. On the trial social network, a post reaches 50,000 followers in 4 to 5 s instead of 25, and other writes stay under 0.1 s at the 99th percentile. The tester confirms exactness, including after twelve hard kills, and found two serious flaws, fixed since: a single account could fill the whole job queue (per-account cap and round-robin), and two actions that fed each other formed a job that never ended (a job now only processes the rows that existed when it started, and the operator can close it). Fixes not yet re-checked by the tester.</p><p><strong>Fixed after the tester.</strong> A cascading delete over a long chain of rows stopped the server; it is rewritten and capped at 100,000 dependent rows. An overlong page cursor cut a list short.</p></dd>
 <dd><p><strong>Three additions drawn from the social network.</strong> A page addressed by a readable identifier (<code>/u/{handle}</code>) paginates without copying that identifier into every row; <code>on delete set null</code>; <code>starts_with</code>, bounded by the index. The plans of the existing applications did not change by a byte. Not yet attacked by the tester.</p></dd>
