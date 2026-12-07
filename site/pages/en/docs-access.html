@@ -1,0 +1,213 @@
+path: /docs/access/
+section: docs
+title: Access, writes and accounts in Lingot
+h1: Access and accounts
+description: Access rules, write control, authority tables, sign-up and login inside an action, passwords, API tokens and login limits.
+---
+<p class="lede">Lingot denies by default: a view or an action without a rule does not compile, and an action only modifies rows its rule controls. This page says what the compiler checks, and how to write accounts.</p>
+
+<h2 id="rules">Access rules</h2>
+```lingot
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy catalogue:      public;
+```
+<ul>
+<li>Form: <code>policy &lt;view or action&gt;: public | authenticated | operator | &lt;condition&gt; [unscoped (t1, ...)];</code>. Exactly one per view and per action.</li>
+<li>A condition reads parameters, <code>session.user_id</code>, predicates and <code>exists (...)</code>. It must depend on the user: <code>policy v: :a = :a;</code> is rejected (E0304). A condition implies <code>authenticated</code>.</li>
+<li>The rule is judged before anything else, inside the action's transaction: a refused caller learns nothing (401 or 403, never the code of a <code>check</code>). A refused write answers 403, whether the row exists or not.</li>
+<li><code>operator</code> reserves a unit for whoever runs the application, who shows a secret header: see <a href="/docs/runtime/#operator">the operator</a>.</li>
+</ul>
+
+<h2 id="writes">Write control</h2>
+<p>The promise: an action only modifies (<code>update</code>, <code>delete</code>, update on conflict, password change) rows its rule controls. Otherwise <code>lingot check</code> returns E0305, with a fix that names the table and the column. A <code>public</code> action follows the same rule.</p>
+<p>A write is covered when its <code>where</code> carries, joined by <code>and</code>, one of these equalities on the written row:</p>
+<ul>
+<li><strong>The row belongs to the user</strong>: <code>owner = session.user_id</code>, on an account column (<code>references auth_user(id)</code> or <code>default session.user_id</code>).</li>
+<li><strong>The rule controls the parameter</strong>: <code>notebook_id = :notebook_id</code>, when the rule checks <code>:notebook_id</code> for the same table (here <code>notebooks</code>). The right on the container covers its content.</li>
+<li><strong>An <code>exists</code> ties the row to the user</strong>: <code>and can_edit(notebook_id)</code>, correlated with the row through a foreign key.</li>
+<li><strong>The row was just created</strong>: <code>id = :x</code>, where <code>:x</code> comes from a <code>let x = insert ... returning id</code> in the same action.</li>
+</ul>
+```lingot
+action clear_pinned(notebook_id id) as
+begin
+  update notes set pinned = false where notebook_id = :notebook_id;
+end;
+policy clear_pinned: can_edit(:notebook_id);
+
+action rename_note(id id, title text) as
+begin
+  update notes set title = :title where id = :id and can_edit(notebook_id);
+end;
+policy rename_note: authenticated;
+
+action delete_my_note(id id) as
+begin
+  delete from notes where id = :id and author_id = session.user_id;
+end;
+policy delete_my_note: authenticated;
+```
+<ul>
+<li>A parameter designates one table: a rule that controls <code>:id</code> for <code>items</code> does not cover <code>delete from orders where id = :id</code>. The message says so, naming both tables.</li>
+<li>In a rule with <code>or</code>, every branch controls the parameter, or is a role check (<code>is_owner(:id) or is_admin()</code> controls <code>:id</code>). <code>... or session.user_id is not null</code> controls nothing.</li>
+<li>These cover nothing: <code>is not null</code>, <code>&lt;&gt;</code>, an <code>or</code> in the <code>where</code>, a computation, a <code>case</code>, a value read by <code>let ... = select</code> or computed by <code>let name = expr</code>, an <code>id</code> without <code>references</code>.</li>
+<li>The written value is not checked: giving your row to someone else (<code>set owner = :other</code>) remains possible. <code>insert</code> is not checked by this rule, but <a href="#authority">authority tables</a> take it into account.</li>
+</ul>
+
+<h2 id="unscoped">The <code>unscoped</code> exemption</h2>
+```lingot
+action buy(item_id id) as
+begin
+  update stock set qty = qty - 1 where item_id = :item_id and qty > 0;
+  insert into orders (item_id) values (:item_id);
+end;
+policy buy: authenticated unscoped (stock);
+```
+<p>A row that belongs to nobody (a seller's stock, a shared counter, a reset token, an administrator's action) is declared after the rule: <code>unscoped (t1, t2)</code>. The action's <code>update</code> and <code>delete</code> on those tables are no longer checked; the author answers for them.</p>
+<ul>
+<li>No precautionary exemption: a table the action does not write, already covered or named twice is rejected, with the fix "remove it from <code>unscoped</code>". Also rejected on a view and on an <code>operator</code> rule.</li>
+<li>To change the password of an account other than the current one: <code>unscoped (auth_user)</code>.</li>
+<li><code>lingot access</code> lists every exemption at the top of its report, under <code>review first</code>.</li>
+</ul>
+
+<h2 id="authority">Authority tables</h2>
+<p>A rule often relies on a membership table: <code>can_edit</code> reads <code>members</code>. That table only proves something if nobody can write into it freely. If an action lets anyone join any notebook, <code>can_edit(:notebook_id)</code> no longer controls anything.</p>
+<p>So Lingot follows every <strong>identifying column</strong> (a <code>references T(id)</code> column, or an account column <code>default session.user_id</code>). It is <strong>trusted</strong> if every write of that column, anywhere in the application, puts a safe value in it:</p>
+<ul>
+<li><code>null</code>, or the <code>id</code> of a row the action just created;</li>
+<li>a parameter the action's rule controls for the same table;</li>
+<li><code>session.user_id</code>, for an account column;</li>
+<li>the key (or a trusted column) of a row the statement reaches and that belongs to the user;</li>
+<li>a <code>coalesce</code> or a <code>case</code> whose every value is safe.</li>
+</ul>
+<p>An account column may receive another user if the same row is anchored by another controlled reference: a notebook's owner adds a member.</p>
+```lingot
+action share(notebook_id id, user_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, :user_id, 'reader');
+end;
+policy share: can_edit(:notebook_id);
+```
+<p>A rule, an <code>exists</code> in a <code>where</code> and a <code>json_each</code> ingestion only rely on trusted columns. Add an action that writes the reference freely, and whatever relied on it is rejected:</p>
+```lingot
+-- Anyone can join any notebook:
+-- members.notebook_id is no longer trusted, and can_edit no longer covers anything.
+action join_notebook(notebook_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, session.user_id, 'reader');
+end;
+policy join_notebook: authenticated;
+```
+<ul>
+<li>The error (E0305, or E0409 for an ingestion) names the column and the write that excludes it: the added action, its file and line. The fix starts by controlling that write.</li>
+<li>In an action that carries <code>unscoped (t)</code>, the identifying columns of <code>t</code> written by an <code>update</code> are not safe.</li>
+<li>The computation covers the whole application: adding an action can get another action's rule rejected.</li>
+<li><code>lingot access</code> has an <code>authority</code> section: <code>trusted: ...</code>, then one <code>not trusted: &lt;table&gt;.&lt;column&gt;: &lt;write&gt;</code> line per excluded column.</li>
+<li>Limits: only identifying columns are followed, not a role column (a member who rewrites their own role goes through); a right drawn from some content survives the removal of the member who created it. Base a rule on the table that carries the authority, not on content.</li>
+</ul>
+
+<h2 id="accounts">Sign-up and login inside an action</h2>
+<p>The <code>auth_signup</code> and <code>auth_login</code> forms are enough for a bare account. To create a profile with the account, or to pick the page after login, an action calls them:</p>
+```lingot
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/welcome' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'staff' then '/staff' else '/account' end as redirect;
+end;
+policy sign_in: public;
+```
+<ul>
+<li>Account and profile: both or neither. The session opens if the whole action succeeds. Same checks and codes as the provided actions: <code>email_invalid</code>, <code>email_taken</code>, <code>password_too_short</code>, <code>invalid_credentials</code>, <code>rate_limited</code>.</li>
+<li>During the action, <code>session.user_id</code> keeps its value from before the call: use <code>:uid</code>.</li>
+<li>Fixed forms: the address and the password are parameters passed as is; one <code>auth_signup</code> or <code>auth_login</code> per action.</li>
+<li><strong>The password never leaves</strong> (E0218): no <code>return</code>, no write, no comparison, no log. The only read allowed: <code>check length(:password) &gt;= 12 else 'weak';</code>.</li>
+<li>The <code>:uid</code> of <code>auth_signup</code> designates a row the action created; the one of <code>auth_login</code> designates nothing.</li>
+<li>Such an action is not exposed in the API (the session lives in a cookie) and is not scheduled.</li>
+</ul>
+
+<h2 id="passwords">Forgotten or changed password</h2>
+```lingot
+action forgot_password(email text) as
+begin
+  let token = random_token();
+  insert into password_resets (user_id, token, expires_at)
+    select u.id, :token, now() + interval '30 minutes'
+    from auth_user u where u.email = lower(trim(:email));
+  insert into outbox (recipient, body)
+    select u.email, '/reset?token=' || :token
+    from auth_user u where u.email = lower(trim(:email));
+end;
+policy forgot_password: public;
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r
+            where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token' status 404;
+  delete from password_resets where user_id = :uid;
+  auth_set_password(:uid, :password);
+  return '/login' as redirect;
+end;
+policy reset_password: public unscoped (password_resets, auth_user);
+```
+<ul>
+<li><code>let t = random_token();</code> returns 43 unpredictable characters (32 bytes from the system generator). That is its only form. A token stored in a table is stored in clear: give it a short expiry and delete it once used.</li>
+<li><code>auth_set_password(&lt;account&gt;, :password);</code> replaces the password and closes every session of the account. The account is <code>session.user_id</code>, a parameter the rule controls, the account the action created, or any account under <code>unscoped (auth_user)</code>. Missing account: <code>not_found</code>.</li>
+<li>An unknown address writes nothing and answers the same. Sending <code>outbox</code> is left to a program run by the <a href="/docs/runtime/#operator">operator</a>, or to an <a href="/docs/runtime/#effects">external effect</a>.</li>
+</ul>
+
+<h2 id="tokens">API tokens</h2>
+```lingot
+action change_password(password text) as
+begin
+  auth_set_password(session.user_id, :password);
+  auth_revoke_tokens(session.user_id, null);
+  return '/login' as redirect;
+end;
+policy change_password: authenticated;
+
+expose action auth_revoke_tokens as delete "/api/tokens";
+```
+<ul>
+<li>A user creates a token through an <code>auth_create_token</code> form (field <code>label</code>); the next page reads it once in <code>request.result.token</code>. It is then sent in <code>Authorization: Bearer ...</code>.</li>
+<li><code>auth_revoke_tokens</code> deletes the current account's tokens that carry this label, all of them if the label is empty. Through a form, through the API (<code>DELETE /api/tokens?label=ci</code>, the only <code>auth_*</code> action that can be exposed) or inside an action, under the same checks as <code>auth_set_password</code>.</li>
+<li>A password change closes the sessions but keeps the tokens: revoke them in the same action if needed.</li>
+</ul>
+
+<h2 id="sessions">Sessions and login limits</h2>
+<ul>
+<li>A session lasts thirty days from login. Expired sessions are purged as the server runs.</li>
+<li><code>[auth] login_attempts_per_minute</code> (10 by default) counts failures per email address and per client over the last sixty seconds; beyond that, <code>rate_limited</code>. A success resets nothing.</li>
+<li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>
+<li>Password hashing goes through a bounded queue, with at most 10 requests at a time per client (the IPv4 address, or the /64 prefix in IPv6): a burst gets <code>rate_limited</code> instead of holding the server.</li>
+<li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address.</li>
+</ul>
+
+<h2 id="review">Reviewing security</h2>
+<p><code>lingot access app</code> returns a report that is enough to review security without opening the whole source. It starts with <code>review first</code>: <code>public</code> units, views open to every account and unbounded, <code>unscoped</code> writes, declared scans, columns a rule cannot rely on, settings changed from their default.</p>
+<ul>
+<li>For every view and action: its rule, the tables read and written, its routes (page, API, form, <code>schedule</code>), its exemptions, and for a view the <code>scope</code> line, which says what ties the returned rows to the caller.</li>
+<li><code>scope</code> is <code>user</code> (bounded by an account column), <code>references</code>, <code>partial</code>, <code>conditional</code> or <code>none</code>. Only <code>user</code> is a finding; the others mean "not proven by the shape of the query" and call for reading the rule.</li>
+<li>Then the predicates, every route with its rules, the <code>authority</code> section and the security settings of <code>lingot.toml</code>. <code>--json</code> returns the same as an array.</li>
+</ul>

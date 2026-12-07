@@ -1,0 +1,237 @@
+path: /docs/data/
+section: docs
+title: Data and JSON APIs with Lingot
+h1: Data and API
+description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict and budgets.
+---
+<p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
+
+<h2 id="queries">Advanced queries</h2>
+```lingot
+-- Public catalog: the index (active, name, id) serves the filter and the order.
+view catalogue() as
+  select s.id, s.name, s.price from services s
+  where s.active = true
+  order by s.name, s.id limit 200 scan (services);
+policy catalogue: public;
+
+-- Paginated admin list, with search.
+view all_bookings(q text = null) as
+  select b.id, b.client, s.name as service, b.start
+  from bookings b join services s on s.id = b.service_id
+  where (:q is null or contains(lower(b.client), lower(:q))
+                    or contains(lower(s.name), lower(:q)))
+  order by b.start desc, b.id page 20 scan (bookings);
+policy all_bookings: is_staff();
+
+-- Total per day, highest first.
+view revenue(staff_id id) as
+  select date(b.start) as day, sum(b.price) as total, count(*) as n
+  from bookings b where b.staff_id = :staff_id
+  group by date(b.start) order by total desc, day limit 100;
+policy revenue: is_staff();
+```
+<ul>
+<li><strong>Declared scan.</strong> A view that must read its whole first table declares it last: <code>scan (&lt;table&gt;)</code>. Lingot picks the index that serves equalities with literals, then the order; a <code>page</code> view stays cursor-paginated. Joined tables and subqueries are still reached through an equality. No precautionary <code>scan</code>: a table already bounded is rejected (E0406).</li>
+<li><strong>Ordering and grouping by expression.</strong> <code>group by date(b.start)</code>, <code>order by total desc</code>, <code>order by b.price * b.qty desc</code>. An order no index serves is sorted in memory: the view carries <code>limit</code>, never <code>page</code>, and <code>limit</code> bounds the result, not the read.</li>
+<li><strong>Joined table pinned by a unique key.</strong> <code>from posts p join profiles a on a.user_id = p.author_id where a.handle = :handle</code> first reads the <code>profiles</code> row, then paginates <code>posts</code> as if under <code>p.author_id = ...</code>.</li>
+<li><strong>Search.</strong> <code>contains</code> is a filter after reading, never a bound: a search with no result reads the whole range. <code>starts_with(x.w, :q)</code> on an indexed column is a range, like a pair of inequalities.</li>
+</ul>
+
+<h3 id="series">Series: <code>generate_series</code></h3>
+```lingot
+view free_slots(staff_id id, day date) as
+  select :day + interval '9 hours' + g.value * interval '30 minutes' as start
+  from generate_series(0, 17) g
+  where not exists (select 1 from bookings b
+    where b.staff_id = :staff_id
+      and b.start = :day + interval '9 hours' + g.value * interval '30 minutes')
+  order by g.value limit 18;
+policy free_slots: public;
+```
+<ul>
+<li><code>generate_series(a, b[, step])</code>, as the first source, with an alias: one column <code>g.value</code> (<code>int</code>), bounds included. Bounds and step are constants of the query, never null.</li>
+<li>More than 1,000 values, or a zero or negative step: the query fails with <code>overflow</code>.</li>
+<li>At the head of a <code>limit</code> view, an <code>array(select ...)</code>, an <code>insert ... select</code> or a <code>let</code>. Never inside an <code>exists</code>, a rule or a <code>check</code>. Tables are tied to <code>g.value</code> by an equality, or by computed bounds as here.</li>
+</ul>
+
+<h2 id="api">Exposing an API</h2>
+```lingot
+expose view my_notebooks as get "/api/notebooks";
+expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
+expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
+expose action rename_note as put "/api/notes/{id}";
+expose action delete_note as delete "/api/notes/{id}";
+expose view all_bookings or my_bookings as get "/api/bookings";
+```
+<ul>
+<li>A view is exposed with <code>get</code>, an action with <code>post</code>, <code>put</code> or <code>delete</code>, under its rule. The path starts with <code>/api/</code>.</li>
+<li>Parameters: path segments, then the query string (<code>get</code>, <code>delete</code>) or the JSON body (<code>post</code>, <code>put</code>, with <code>Content-Type: application/json</code>; an empty body counts as <code>{}</code>). An unknown or repeated parameter is rejected. A <code>delete</code> route refuses a body (415).</li>
+<li>Authentication: <code>Authorization: Bearer &lt;token&gt;</code>; cookies are ignored. On a route that is not <code>public</code>, a call without a token gets 401 before any validation.</li>
+<li>Responses: <code>{"rows": [...], "next_cursor": ...}</code> for a list, an object for <code>returns one</code> and for an action's <code>return</code> (<code>{}</code> without <code>return</code>). <code>expose view v as get "..." rows only;</code> returns <code>{"rows": [...]}</code> for a <code>limit</code> view.</li>
+<li><code>or</code>: the first view whose rule admits the caller answers (staff see everything, a client their own). Two to four views, same columns, same shape, same parameters.</li>
+<li>JSON types: number for <code>id</code> and <code>int</code>, boolean, string for <code>text</code>, <code>date</code>, <code>timestamp</code>, <code>decimal</code> and enumerations, the document as is for <code>json</code>.</li>
+</ul>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Status</th><th>Code</th><th>Cause</th></tr></thead>
+<tbody>
+<tr><th>400</th><td><code>invalid_param</code></td><td>missing, unknown or malformed parameter; the response carries <code>param</code> and <code>expected</code></td></tr>
+<tr><th>400</th><td>the code of the <code>check</code></td><td>an action or view <code>check</code> failed (or its <code>status</code>: 403, 404, 409, 422)</td></tr>
+<tr><th>400</th><td><code>invalid_json</code>, <code>invalid_cursor</code>, <code>too_costly</code></td><td>unreadable body, cursor from another query, budget exceeded</td></tr>
+<tr><th>401</th><td><code>unauthenticated</code></td><td>missing or invalid token</td></tr>
+<tr><th>403</th><td><code>forbidden</code></td><td>rule refused</td></tr>
+<tr><th>404</th><td><code>not_found</code></td><td><code>returns one</code> view without a row, or unknown route</td></tr>
+<tr><th>405, 413, 415</th><td><code>method_not_allowed</code>, <code>body_too_large</code>, <code>unsupported_media_type</code></td><td>wrong method (with <code>Allow</code>), body over 64 KiB, non-JSON body</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="shape">Response shape</h2>
+<p>When a JSON contract is written in advance, these constructs give the expected shape without changing existing responses.</p>
+```lingot
+view staff_bookings(staff_id id, since date = null) as
+  check :since is null or :since >= today() - 365 else 'too_far_back' status 422
+  select b.id, b.start, s.id as service.id, s.name as service.name,
+         c.name as client.name
+  from bookings b join services s on s.id = b.service_id
+    left join clients c on c.id = b.client_id
+  where b.staff_id = :staff_id
+    and (:since is null or b.start >= :since + interval '0 seconds')
+  order by b.start, b.id page 50 max 100;
+
+view booking(id id) returns one as
+  select b.id, b.start, s.name as service.name
+  from bookings b join services s on s.id = b.service_id
+  where b.id = :id and b.client_id = session.user_id;
+
+expose view staff_bookings as get "/api/staff/{staff_id}/bookings";
+expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
+```
+<ul>
+<li><strong>Nested objects.</strong> <code>s.name as service.name</code> returns <code>{"id": 41, "service": {"id": 3, "name": "Haircut"}, "client": {"name": null}}</code>. One level only; the object takes the place of its first key. After a <code>left join</code> without a row, the object stays and its values are <code>null</code>. Template: <code>{{b.service.name}}</code>.</li>
+<li><strong>Caller-chosen page size.</strong> <code>page 50 max 100</code>: the caller passes <code>?limit=20</code> (1 to 100, otherwise <code>invalid_param</code>). A page forwards it with <code>limit int = null</code> and <code>limit =&gt; :limit</code>. The cursor stays valid from one size to another.</li>
+<li><strong>Input conditions.</strong> Up to eight <code>check ... else '&lt;code&gt;' [status n]</code> between <code>as</code> and <code>select</code>, without <code>;</code>. They are judged after the rule and answer a code instead of an empty list. A page that loads the view shows the error page of the status.</li>
+<li><strong>Response through a view.</strong> <code>returns booking(id =&gt; id)</code>: once the action is committed, the body is that of <code>GET</code> on this <code>returns one</code> view, read under its own rule. <code>id</code> (without <code>:</code>) is a value of the <code>return</code> or a parameter of the action. If the view refuses or finds nothing, its error answers, but the action did happen.</li>
+<li><strong>Computed lists.</strong> <code>array(select ... from generate_series(0, 35) g where ... order by g.value limit 36) as slots</code> returns a list inside the object. A single expression without an alias returns a list of values (<code>["...", "..."]</code>).</li>
+</ul>
+<p>A contract that names the server's codes differently renames them in <code>lingot.toml</code>. The codes of <code>check</code>, written by the author, are never renamed. The status does not change, and the <code>X-Lingot-Error</code> header and the log keep the original code.</p>
+```toml
+[api.errors]
+invalid_param = "invalid"
+unauthenticated = "unauthorized"
+```
+
+<h2 id="decimals">Decimal numbers</h2>
+```lingot
+table articles (
+  id    id primary key,
+  name  text not null,
+  price decimal(2) not null,
+  rate  decimal(4) not null default 0.2,
+  stock int not null default 1
+);
+
+view by_price(lo decimal(2) = 0, hi decimal(2) = 1000000) as
+  select a.id, a.name, a.price,
+         round(a.price * a.rate, 2) as tax,
+         a.price * a.stock as value
+  from articles a
+  where a.price between :lo and :hi
+  order by a.price, a.id page 20 scan (articles);
+policy by_price: public;
+```
+<ul>
+<li><code>decimal(s)</code>, <code>s</code> from 1 to 9: an exact number, never a float. It sorts, indexes and paginates like an integer.</li>
+<li>Input: <code>12.5</code>, <code>-0.05</code>; no exponent, comma or space. More than <code>s</code> decimals: <code>invalid_param</code>, never rounded. Output: always <code>s</code> decimals (<code>12.50</code>), a string in JSON.</li>
+<li><code>+</code>, <code>-</code> and comparisons between decimals of the same scale, or with an <code>int</code>. <code>decimal * int</code> keeps the scale; <code>decimal * decimal</code> adds the scales. <code>round(x, n)</code> changes the scale (to nearest, half away from zero).</li>
+<li>Division: only <code>round(a / b, n)</code>. <code>sum</code>, <code>min</code>, <code>max</code> keep the scale and only overflow on the final total.</li>
+</ul>
+
+<h2 id="json">JSON documents</h2>
+```lingot
+table offers (
+  id    id primary key,
+  ref   text not null,
+  title text,
+  raw   json not null,
+  unique (ref)
+);
+
+action save_offer(ref text, doc json = null) as
+begin
+  check :doc is not null else 'not_json';
+  insert into offers (ref, title, raw)
+  values (:ref, json_text(:doc, '/title'), :doc);
+end;
+policy save_offer: operator;
+
+view offer(id id) returns one as
+  select o.id, o.title, o.raw, json_int(o.raw, '/stock') as stock
+  from offers o where o.id = :id;
+policy offer: public;
+```
+<ul>
+<li><code>json</code> is a column and parameter type: a valid document, 64 KiB and 33 levels at most, duplicate keys rejected. The API receives and returns it as is; a template shows it as escaped text.</li>
+<li>Reading a part through a literal JSON pointer: <code>json_text</code>, <code>json_int</code>, <code>json_decimal(j, '/p', 2)</code>, <code>json_bool</code>, <code>json_get</code> (a <code>json</code>), <code>json_id</code> (a key, see below). Missing, <code>null</code> or of another type: <code>null</code>.</li>
+<li>The value read can be compared and sorted; the document itself never (E0223): no comparison, ordering, index or <code>||</code>.</li>
+<li>The <code>null</code> document is the null value. The response of an <a href="/docs/runtime/#effects">external effect</a> arrives in <code>response.json</code>.</li>
+</ul>
+
+<h2 id="ingest">Ingesting a feed: <code>json_each</code></h2>
+```lingot
+action import_items(doc json) as
+begin
+  insert into items (list_id, title, pos)
+    select x.id, coalesce(json_text(e.value, '/title'), ''), e.index
+    from json_each(:doc, '/items') e
+    join lists x on x.id = json_id(e.value, '/list_id')
+    where x.owner = session.user_id;
+end;
+policy import_items: authenticated;
+```
+<ul>
+<li><code>from json_each(j, '/p') e</code>: one row per element of the array, <code>e.value</code> (<code>json</code>) and <code>e.index</code> (from 0). Only at the head of the <code>select</code> of an action's <code>insert ... select</code> (E0408).</li>
+<li>More than 10,000 elements: 400 <code>too_costly</code>, nothing is written. Every element counts in the read budget.</li>
+<li><code>json_id(e.value, '/p')</code> has a single place: the <code>on</code> condition of a joined table, <code>x.id = json_id(...)</code>. You then write <code>x.id</code>, never the value read. An element that names someone else's row, a missing row or an invalid id yields no row, without error.</li>
+<li><strong>E0409.</strong> Outside <code>operator</code>, every table the ingestion reads belongs to the user by itself: <code>x.owner = session.user_id</code>, or an <code>exists</code> on its key from an <a href="/docs/access/#authority">authority table</a>. A shared table without an account column is declared (<code>unscoped (t)</code>), and the author then answers for the check. A <code>public</code> action ingests nothing.</li>
+</ul>
+
+<h2 id="upsert">Update on conflict</h2>
+```lingot
+table prices (
+  id    id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  ref   text not null,
+  price decimal(2),
+  seen  int not null default 0,
+  unique (owner, ref)
+);
+
+action sync(doc json = null) as
+begin
+  insert into prices (ref, price)
+  select coalesce(json_text(e.value, '/ref'), ''), json_decimal(e.value, '/price', 2)
+  from json_each(:doc, '/items') e
+  where json_text(e.value, '/ref') is not null
+  on conflict (owner, ref) do update
+    set price = coalesce(excluded.price, prices.price), seen = prices.seen + 1;
+end;
+policy sync: authenticated;
+```
+<ul>
+<li>The target <code>(owner, ref)</code> is exactly one <code>unique</code> constraint of the table, never <code>id</code>. Without a target, only <code>on conflict do nothing</code> exists.</li>
+<li><code>set</code> reads <code>excluded.c</code> (the proposed row, defaults included), <code>prices.c</code> (the existing row), parameters and variables; no subquery, nor the key, nor a <code>file</code>. An optional <code>where</code> after <code>set</code> leaves the row unchanged when false.</li>
+<li>Two rows with the same key in one statement: <code>unique_violation</code>, the whole action is undone.</li>
+<li>The update follows <a href="/docs/access/#writes">write control</a>: a key column receives <code>session.user_id</code> (here through its default), a parameter the rule controls, the <code>id</code> the action created or the key of a joined table that belongs to the user. Otherwise an account would overwrite someone else's row.</li>
+</ul>
+
+<h2 id="budgets">Budgets</h2>
+<p>Compile-time rules say how a query reads; these bounds say how much. Going over stops the view or the action with 400 <code>too_costly</code>, and an action is rolled back.</p>
+<ul>
+<li><strong>Rows read</strong>: 200,000 per view or action (<code>[server] max_rows_read</code>, from 1,000 to 100,000,000). The rules and views of an <code>or</code> share the request's budget. An in-memory sort only keeps its <code>limit</code> best rows.</li>
+<li><strong>JSON bytes walked</strong>: 64 MiB per request, not configurable.</li>
+<li><strong>Deletion</strong>: at most 100,000 dependent rows (<code>cascade</code> and <code>set null</code>).</li>
+<li><strong>Series</strong>: 1,000 values; <strong>feeds</strong>: 10,000 elements; <strong>computations</strong>: <code>overflow</code> beyond 64 bits, and for a produced text over 64 KiB.</li>
+<li><code>operator</code> units have no row budget. To write many rows without holding everything, see <a href="/docs/runtime/#batches"><code>in batches</code></a>.</li>
+</ul>
