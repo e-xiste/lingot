@@ -582,6 +582,17 @@ impl<'a, R: Reader> Exec<'a, R> {
         self
     }
 
+    /// Les paramètres viennent d'un tiers (la suite `then` ou `else` d'un
+    /// effet reçoit la réponse d'un partenaire) : le budget d'octets JSON
+    /// vaut même pour l'opérateur. Le secret vérifié n'est pas l'auteur du
+    /// document (rapport n° 33, M2).
+    pub fn foreign_json(mut self, foreign: bool) -> Self {
+        if foreign {
+            self.json_budget = JSON_BYTES_BUDGET;
+        }
+        self
+    }
+
     /// Compte une ligne lue. Le budget borne le coût d'une exécution quelle
     /// que soit la requête : une jointure peu sélective, un parcours déclaré
     /// filtré, un agrégat sur une grande plage s'arrêtent ici au lieu de

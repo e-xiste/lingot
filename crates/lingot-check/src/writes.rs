@@ -418,8 +418,9 @@ fn param_covers(
 /// - (E) sous `insert ... select` (`q`), la colonne `x.c` d'une étape `x` du
 ///   `select` : soit `x.c` désigne la même ligne que la colonne (même
 ///   domaine, `x.id` seulement) et l'étape `x` est à l'utilisateur par
-///   elle-même (`ingest::own_tied`, celui d'E0409 : pas de chaîne de
-///   jointures, rapport n° 32) ; soit
+///   elle-même (`ingest::own_tied`, celui d'E0409 : sa propre colonne
+///   de compte, ni chaîne de jointures ni `exists`, rapports n° 32 et 33) ;
+///   soit
 ///   `x.c` est un compte que le `select` égale à `session.user_id` au
 ///   premier niveau, et la colonne porte un compte.
 ///
@@ -456,7 +457,7 @@ pub fn upsert_covered(
             // jointures ni une clé étrangère que l'utilisateur a écrite.
             if *c2 == 0
                 && same_row(schema, (table, col), (step.table, *c2))
-                && crate::ingest::own_tied(schema, q, *slot, step.table)
+                && crate::ingest::own_tied(schema, q, *slot)
             {
                 return Ok(());
             }
@@ -495,11 +496,11 @@ pub fn upsert_fix(schema: &Schema, action: &str, rule: &str, unscoped: &[usize],
             "insert `session.user_id` into `{tn}.{o}`: the row found is then the user's"
         )),
         None => ways.push(format!(
-            "put in the key of `{tn}` a column that names the user's row: a column `references auth_user(id)` that receives `session.user_id`, or a column whose value is a parameter the policy controls, or `x.id` of a row of the user joined in the `select`"
+            "put in the key of `{tn}` a column that names the user's row: a column `references auth_user(id)` that receives `session.user_id`, or a column whose value is a parameter the policy controls, or `x.id` of a row joined in the `select` whose own account column is compared to `session.user_id` (an `exists` on a table of members does not tie it)"
         )),
     }
     ways.push(format!(
-        "if the rows of `{tn}` are shared (a catalogue fed by everyone), say so: `policy {action}: {};` (the exemption is listed by `lingot access`)",
+        "if the rows of `{tn}` are shared (a catalogue fed by everyone), say so: `policy {action}: {};` (listed first by `lingot access`, under `review first`): you then answer yourself for who may overwrite them",
         unscoped_with(schema, rule, unscoped, table)
     ));
     format!(

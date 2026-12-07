@@ -9,26 +9,26 @@
 //! par une de ses sous-requêtes, doit être **à l'utilisateur par
 //! elle-même** :
 //!
-//! - elle porte, au premier niveau des conditions (`where`, ou `on` d'une
-//!   jointure interne), une égalité entre une de ses colonnes qui porte un
-//!   compte (`references auth_user(id)`, ou `id` remplie par `default
-//!   session.user_id`) et `session.user_id` ;
-//! - ou un `exists (...)` non nié de premier niveau est corrélé sur sa
-//!   propre clé (`m.list_id = x.id`, la colonne `m.list_id` référençant la
-//!   table de `x`), et la table corrélée de cet `exists` porte elle-même
-//!   `colonne = session.user_id` : une table d'appartenance.
+//! elle porte, au premier niveau des conditions (`where`, ou `on` d'une
+//! jointure interne), une égalité entre une de ses colonnes qui porte un
+//! compte (`references auth_user(id)`, ou `id` remplie par `default
+//! session.user_id` ; `id` pour `auth_user`) et `session.user_id`.
 //!
 //! Plus stricte que le lien d'E0305 (`writes.rs`) : aucune chaîne de
-//! jointures, aucune corrélation par une autre colonne que la clé. Une
-//! chaîne passe par une colonne que l'utilisateur écrit lui-même (`insert`
-//! n'est pas contrôlé) : `mine.parent = x.id`, où `mine` est la liste de
-//! l'utilisateur et `parent` une clé qu'il a choisie, désignerait la liste
-//! d'un autre (rapport n° 32, M2). Un paramètre que la règle contrôle ne lie
-//! pas non plus.
+//! jointures, aucun `exists`. Une chaîne passe par une colonne que
+//! l'utilisateur écrit lui-même (`insert` n'est pas contrôlé) :
+//! `mine.parent = x.id`, où `mine` est la liste de l'utilisateur et `parent`
+//! une clé qu'il a choisie, désignerait la liste d'un autre (rapport n° 32,
+//! M2). Un `exists` sur une « table d'appartenance » ne vaut pas mieux :
+//! Lingot ne sait pas quelle table porte une autorité, et une table que
+//! l'utilisateur remplit lui-même (des favoris, la table écrite) suffirait
+//! (rapport n° 33, H1). Un paramètre que la règle contrôle ne lie pas non
+//! plus. Une table partagée, sans colonne de compte, se lit sous `operator`
+//! ou se déclare par `unscoped (t)` (`lib.rs`).
 
 use crate::compile::visit_query;
 use crate::ir::*;
-use crate::writes::{is_session_eq, owner_col, top_eqs, top_terms};
+use crate::writes::{is_session_eq, owner_col, top_eqs, unscoped_with};
 use lingot_store::schema::TABLE_AUTH_USER;
 
 fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
@@ -47,28 +47,13 @@ pub struct Untied {
     pub sub: bool,
 }
 
-/// Vrai si l'étape `slot` (table `table`) de `q` est à l'utilisateur par
-/// elle-même, au sens de l'en-tête.
-pub(crate) fn own_tied(schema: &Schema, q: &Query, slot: usize, table: usize) -> bool {
-    let eqs = top_eqs(q);
-    if eqs.iter().any(|e| e.slot == slot && is_session_eq(schema, e)) {
-        return true;
-    }
-    top_terms(q).into_iter().any(|t| {
-        let CExpr::Exists {
-            query: sub,
-            negated: false,
-        } = t
-        else {
-            return false;
-        };
-        let sub_eqs = top_eqs(sub);
-        sub_eqs.iter().any(|e| {
-            matches!(*e.rhs, CExpr::Col { slot: s, col: 0 } if s == slot)
-                && domain(schema, e.table, e.col) == Some(table)
-                && sub_eqs.iter().any(|u| u.slot == e.slot && is_session_eq(schema, u))
-        })
-    })
+/// Vrai si l'étape `slot` de `q` est à l'utilisateur par elle-même : elle
+/// porte, au premier niveau, `colonne de compte = session.user_id`. Aucun
+/// `exists` ne lie (rapport n° 33, H1) : Lingot ne sait pas quelle table
+/// d'appartenance porte une autorité, et une table que l'utilisateur remplit
+/// lui-même suffirait à « lier » la ligne d'un autre.
+pub(crate) fn own_tied(schema: &Schema, q: &Query, slot: usize) -> bool {
+    top_eqs(q).iter().any(|e| e.slot == slot && is_session_eq(schema, e))
 }
 
 /// Tables d'une ingestion `json_each` qui ne sont pas à l'utilisateur : vide
@@ -81,7 +66,7 @@ pub fn untied(schema: &Schema, q: &Query, public: bool) -> Vec<Untied> {
     let mut out = Vec::new();
     let mut check = |sub: &Query, nested: bool| {
         for s in &sub.steps {
-            if public || !own_tied(schema, sub, s.slot, s.table) {
+            if public || !own_tied(schema, sub, s.slot) {
                 out.push(Untied {
                     slot: s.slot,
                     table: s.table,
@@ -99,32 +84,6 @@ pub fn untied(schema: &Schema, q: &Query, public: bool) -> Vec<Untied> {
     out
 }
 
-/// Table d'appartenance de `table` : une autre table qui a une colonne vers
-/// `table` et une colonne vers `auth_user`. (table, colonne vers `table`,
-/// colonne de compte, colonne de rôle : la première énumération).
-fn membership(schema: &Schema, table: usize) -> Option<(usize, usize, usize, Option<usize>)> {
-    schema.tables.iter().enumerate().find_map(|(mi, m)| {
-        if mi == table || mi == TABLE_AUTH_USER {
-            return None;
-        }
-        let to = (1..m.cols.len()).find(|&c| m.cols[c].references.map(|r| r.0) == Some(table))?;
-        let user = (1..m.cols.len()).find(|&c| m.cols[c].references.map(|r| r.0) == Some(TABLE_AUTH_USER))?;
-        let role = (1..m.cols.len()).find(|&c| matches!(m.cols[c].ty, ColType::Enum(_)));
-        Some((mi, to, user, role))
-    })
-}
-
-/// Un alias libre : `base`, sinon `base2`, `base3`...
-fn free_alias(base: &str, used: &[&str]) -> String {
-    if !used.contains(&base) {
-        return base.to_string();
-    }
-    (2..)
-        .map(|n| format!("{base}{n}"))
-        .find(|a| !used.contains(&a.as_str()))
-        .unwrap_or_default()
-}
-
 /// Ce qu'on sait d'une table refusée, pour écrire la correction d'E0409.
 pub struct FixCtx<'a> {
     pub action: &'a str,
@@ -134,52 +93,50 @@ pub struct FixCtx<'a> {
     /// `None` : une sous-requête, dont on ne connaît pas la forme.
     pub has_where: Option<bool>,
     pub public: bool,
-    /// Alias déjà employés par l'action.
-    pub used: &'a [&'a str],
+    /// Texte de la règle de l'action, sans dérogation.
+    pub rule: &'a str,
+    /// Tables déjà nommées par `unscoped (...)`.
+    pub unscoped: &'a [usize],
 }
 
 /// Condition qui lie `alias` à l'utilisateur, citée avec les vraies
-/// colonnes de l'application ; `None` si la table n'a ni colonne de compte ni
-/// table d'appartenance. Le second terme dit si une colonne de rôle existe.
-pub fn tie(schema: &Schema, table: usize, alias: &str, used: &[&str]) -> Option<(String, bool)> {
-    if let Some(o) = owner_col(schema, table) {
-        return Some((format!("{alias}.{o} = session.user_id"), false));
+/// colonnes de l'application : sa colonne de compte, ou sa clé pour
+/// `auth_user`. `None` si la table n'a pas de colonne de compte : aucune
+/// autre table ne la lie (rapport n° 33, H1), une table de membres pas plus
+/// qu'une autre.
+pub fn tie(schema: &Schema, table: usize, alias: &str) -> Option<String> {
+    if table == TABLE_AUTH_USER {
+        return Some(format!("{alias}.id = session.user_id"));
     }
-    let (mi, to, user, role) = membership(schema, table)?;
-    let m = &schema.tables[mi];
-    let first: String = m.name.chars().take(1).collect();
-    let ma = free_alias(&first, used);
-    let role_txt = role
-        .and_then(|r| match m.cols[r].ty {
-            ColType::Enum(e) => Some((r, e)),
-            _ => None,
-        })
-        .map(|(r, e)| {
-            let vals: Vec<String> = schema.enums[e as usize].1.iter().map(|v| format!("'{v}'")).collect();
-            format!(" and {ma}.{} in ({})", m.cols[r].name, vals.join(", "))
-        })
-        .unwrap_or_default();
-    Some((
-        format!(
-            "exists (select 1 from {} {ma} where {ma}.{} = {alias}.id and {ma}.{} = session.user_id{role_txt})",
-            m.name, m.cols[to].name, m.cols[user].name
-        ),
-        role.is_some(),
-    ))
+    owner_col(schema, table).map(|o| format!("{alias}.{o} = session.user_id"))
+}
+
+/// Les deux voies d'une table partagée, sans colonne de compte : un flux de
+/// confiance (`operator`), ou la dérogation déclarée `unscoped (t)`.
+pub fn shared_ways(schema: &Schema, action: &str, rule: &str, unscoped: &[usize], table: usize) -> String {
+    let tn = &schema.tables[table].name;
+    format!(
+        "read the feed in an `operator` action if it is trusted to name any row (`policy {action}: operator;`), or, if the rows of `{tn}` are shared and any user may name them, say so: `policy {action}: {};` (listed first by `lingot access`, under `review first`): you then answer yourself for who may write there, Lingot checks nothing on `{tn}`",
+        unscoped_with(schema, rule, unscoped, table)
+    )
 }
 
 /// Correction proposée d'E0409. Elle nomme l'alias fautif, cite les vraies
-/// colonnes, et ne contient aucun emplacement à remplir.
+/// colonnes, et ne contient aucun emplacement à remplir. Elle ne propose
+/// jamais d'`exists` sur une table d'appartenance.
 pub fn fix(schema: &Schema, f: &FixCtx) -> String {
     let tn = &schema.tables[f.table].name;
     let a = f.alias;
-    let start = if f.public {
-        format!(
-            "a `public` action has no user: write `policy {}: authenticated;` (or a rule), then ",
-            f.action
+    let (start, rule) = if f.public {
+        (
+            format!(
+                "a `public` action has no user: write `policy {}: authenticated;` (or a rule), then ",
+                f.action
+            ),
+            "authenticated",
         )
     } else {
-        String::new()
+        (String::new(), f.rule)
     };
     let place = |cond: &str| match f.has_where {
         Some(true) => format!("add `and {cond}` to the `where`"),
@@ -188,55 +145,100 @@ pub fn fix(schema: &Schema, f: &FixCtx) -> String {
             "add `{cond}` to the conditions of the subquery that reads `{a}` (`where`, or `and` after its `where`)"
         ),
     };
-    let tie_txt = match tie(schema, f.table, a, f.used) {
-        Some((cond, role)) if cond.starts_with("exists") => {
-            let role_note = if role {
-                "; membership alone says nothing of the right to write: keep in `in (...)` only the roles allowed to add rows"
-            } else {
-                "; membership alone says nothing of the right to write: if the members have a role, filter it in the same `exists`"
-            };
-            format!(
-                "`{tn}` has no column that holds an account: tie `{a}` through its members, {}{role_note}",
-                place(&cond)
-            )
-        }
-        Some((cond, _)) => format!("keep only the user's rows of `{tn}` through `{a}`: {}", place(&cond)),
+    let tie_txt = match tie(schema, f.table, a) {
+        Some(cond) => format!(
+            "keep only the user's rows of `{tn}` through `{a}`: {} (a feed trusted to name any row is read by an `operator` action: `policy {}: operator;`)",
+            place(&cond),
+            f.action
+        ),
         None => format!(
-            "`{tn}` has no column that holds an account and no table of members refers to it: give it one (`owner id not null references auth_user(id)`) and compare it to `session.user_id` through `{a}`, or add a table of members whose columns reference `{tn}(id)` and `auth_user(id)` and tie `{a}` by an `exists` on it"
+            "`{tn}` has no column that holds an account, and no other table can tie it to the user (a table of members or of favourites is filled by the users themselves): give it one (`owner id not null references auth_user(id)`) and compare it to `session.user_id` through `{a}`; or {}",
+            shared_ways(schema, f.action, rule, f.unscoped, f.table)
         ),
     };
     format!(
-        "{start}{tie_txt}. Only a condition on `{a}` itself counts: not a chain of joins, a column another row points to, or a parameter checked by the policy. An element naming another user's row then gives no row. A feed trusted to name any row is read by an `operator` action: `policy {}: operator;`",
-        f.action
+        "{start}{tie_txt}. Only a column of `{a}` that holds an account, compared to `session.user_id`, counts: not a chain of joins, an `exists` on another table, a column another row points to, or a parameter checked by the policy. An element naming another user's row then gives no row"
     )
+}
+
+/// Domaines des clés que peut rendre la valeur `e` : une colonne
+/// identifiante d'un emplacement de `slots` (emplacement, table), une
+/// variable de `vars` dont la ligne est connue, `session.user_id`, et les
+/// mêmes sous `coalesce`, `case` et `min`/`max` (`aggs` : agrégats de la
+/// requête de `e`). Rapport n° 33, B2 : un agrégat ou un calcul ne perd pas
+/// le domaine.
+pub(crate) fn value_domains(
+    schema: &Schema,
+    e: &CExpr,
+    slots: &[(usize, usize)],
+    aggs: &[AggSpec],
+    vars: &[(usize, usize)],
+) -> Vec<usize> {
+    let mut found: Vec<usize> = Vec::new();
+    let mut stack = vec![e];
+    while let Some(x) = stack.pop() {
+        match x {
+            CExpr::Col { slot, col } => {
+                if let Some(d) = slots
+                    .iter()
+                    .find(|s| s.0 == *slot)
+                    .and_then(|s| domain(schema, s.1, *col))
+                {
+                    found.push(d);
+                }
+            }
+            CExpr::Param(p) => found.extend(vars.iter().filter(|v| v.0 == *p).map(|v| v.1)),
+            CExpr::SessionUser => found.push(TABLE_AUTH_USER),
+            CExpr::Coalesce(a, b) => {
+                stack.push(a);
+                stack.push(b);
+            }
+            CExpr::Case(arms, other) => {
+                arms.iter().for_each(|(_, v)| stack.push(v));
+                stack.push(other);
+            }
+            CExpr::Agg(i) => {
+                if let Some(AggSpec {
+                    func: AggFunc::Min | AggFunc::Max,
+                    arg: Some(arg),
+                    ..
+                }) = aggs.get(*i)
+                {
+                    stack.push(arg);
+                }
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Variables dont la ligne est connue : (variable, domaine). La clé d'une
 /// ligne créée par `let x = insert ... returning <colonne>`, le compte créé
 /// par `auth_signup` ou ouvert par `auth_login`, et la colonne lue par `let
-/// x = select t.<colonne> ...`.
+/// x = select ...`, aussi sous `coalesce`, `case`, `min` ou `max` (une
+/// variable peut avoir plusieurs domaines).
 pub fn var_domains(schema: &Schema, stmts: &[CStmt]) -> Vec<(usize, usize)> {
-    stmts
-        .iter()
-        .filter_map(|st| match st {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for st in stmts {
+        match st {
             CStmt::InsertValues {
                 table,
                 let_param: Some((param, col)),
                 ..
-            } => domain(schema, *table, *col).map(|d| (*param, d)),
-            CStmt::Signup { param } | CStmt::Login { param } => Some((*param, TABLE_AUTH_USER)),
-            CStmt::LetSelect { param, query } => match query.project.first() {
-                Some(CExpr::Col { slot, col }) => query
-                    .steps
-                    .iter()
-                    .find(|s| s.slot == *slot)
-                    .and_then(|s| domain(schema, s.table, *col))
-                    .map(|d| (*param, d)),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
+            } => out.extend(domain(schema, *table, *col).map(|d| (*param, d))),
+            CStmt::Signup { param } | CStmt::Login { param } => out.push((*param, TABLE_AUTH_USER)),
+            CStmt::LetSelect { param, query } => {
+                if let Some(e) = query.project.first() {
+                    let slots: Vec<(usize, usize)> = query.steps.iter().map(|s| (s.slot, s.table)).collect();
+                    let ds = value_domains(schema, e, &slots, &query.aggs, &out);
+                    out.extend(ds.into_iter().map(|d| (*param, d)));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Correction proposée d'E0223 pour un `json_id` hors de sa seule place :
@@ -266,7 +268,7 @@ pub fn json_id_fix(schema: &Schema, target: Option<usize>) -> String {
     }
     let pick = cands
         .iter()
-        .find(|(_, _, p)| tie(schema, *p, "x", &[]).is_some())
+        .find(|(_, _, p)| tie(schema, *p, "x").is_some())
         .or(cands.first());
     let Some(&(t, c, p)) = pick else {
         return format!(
@@ -296,12 +298,14 @@ pub fn json_id_fix(schema: &Schema, target: Option<usize>) -> String {
         vals.push(v);
     }
     let (pn, tn) = (&schema.tables[p].name, &tt.name);
-    let cond = match tie(schema, p, "x", &[]) {
-        Some((cond, _)) => format!(" where {cond}"),
+    let cond = match tie(schema, p, "x") {
+        Some(cond) => format!(" where {cond}"),
         None => String::new(),
     };
     let unowned = if cond.is_empty() {
-        format!(" (`{pn}` cannot be tied to a user: such a feed is read by an `operator` action)")
+        format!(
+            " (`{pn}` has no column that holds an account, so nothing ties `x` to the user: such a feed is read by an `operator` action, or the action declares the shared table after its rule, `unscoped ({pn})`, and its author then answers for who may write there)"
+        )
     } else {
         String::new()
     };
