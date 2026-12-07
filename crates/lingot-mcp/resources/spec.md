@@ -39,7 +39,7 @@ enum role ('owner', 'editor', 'reader');
 
 table notes (
   id id primary key, -- en premier, attribuée par Lingot
-  notebook_id id not null references notebooks(id) on delete cascade, -- ou restrict : suppression refusée, foreign_key_violation
+  notebook_id id not null references notebooks(id) on delete cascade, -- ou set null ; restrict (défaut) : refus, foreign_key_violation
   title text not null,
   pinned bool not null default false,
   remind_on date,
@@ -79,10 +79,10 @@ view note_detail(note_id id) returns one as
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`. Ils se combinent : `(2 * sum(n.x) + count(*)) / (2 * count(*))`.
 - `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
-- Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)` (Unicode, accents gardés), `trim(t)`, `length(t)` (caractères), `coalesce(a, b)`, `only(t, 'ABC123')` (tout caractère de `t` est dans la liste).
+- Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `length(t)`, `coalesce(a, b)`, `only(t, 'ABC123')` (tout caractère de `t` est dans la liste), `starts_with(t, p)` (préfixe, borné par l'index comme une inégalité).
 - Recherche : `contains(t, motif)`, vrai si `motif` est une sous-chaîne de `t`, octet pour octet (`%`, `_` littéraux ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Filtre après lecture, jamais une borne d'index.
-- Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses, sans colonne. `a > b` : aucune ligne ; plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
-- Parcours déclaré : une vue sans égalité sur sa première table (catalogue, liste d'administration) finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. Refusé si une égalité borne déjà la table ou sur une table jointe. `lingot://recettes/listes`.
+- Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses. Plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
+- Parcours déclaré : une vue sans égalité sur sa première table finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. `lingot://recettes/listes`.
 - `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux (`case when :d <> 0 then :n / :d else 0 end`).
 - Calcul entre `int` : `+ - * / %` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `/` tronque : arrondi `(p * :pct + 50) / 100`. `date ± int` (jours), `date - date`. `null` donne `null` ; erreurs `overflow`, `division_by_zero`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
 - Durée : `interval '90 minutes'` (`second minute hour day` ; `:n * interval '1 minute'`), jamais colonne, paramètre ni résultat. `timestamp ± interval` ; `timestamp - timestamp` se compare à une durée ; `date ± interval` : l'instant à cette heure locale (`:d + interval '9 hours'` ; le jour : `n.at >= :d + interval '0 seconds' and n.at < :d + interval '1 day'`).
@@ -92,9 +92,9 @@ view note_detail(note_id id) returns one as
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100), dans la projection d'une vue : une liste d'objets (`[{"v": 1}]`) ; une seule expression sans alias rend des valeurs (`["a", "b"]`, gabarit `{{#each x.slots as s}}{{s}}{{/each}}`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`.
 - Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. `lingot://recettes/api-contrat`.
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, dans la projection d'une vue, y compris `page` et `returns one`. Une seule valeur faite d'agrégats (calcul, `coalesce`, `case` : `coalesce((100 * sum(b.min) + 270) / 540, 0)`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
-- Refusés : `distinct`, `union`, `with`, `having`, `like` (écris `contains`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
+- Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Le tri d'une vue `page` suit les colonnes de la table filtrée ; un tri sur une table jointe ou une expression demande `limit`, qui borne le résultat, pas la lecture. À l'exécution, une vue ou une action qui lit plus de 200 000 lignes (`[server] max_rows_read`) s'arrête : 400 `too_costly`.
+Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) arrête la vue ou l'action : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -106,9 +106,9 @@ begin
 end;
 ```
 
-Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` ou `let nom = <expr>;` sans requête (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null` possible ; un `let` fait de littéraux d'une énumération s'écrit dans sa colonne. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
+Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `insert into t (cols) select ...` (`order by`, `limit` admis), avec `on conflict do nothing` facultatif · `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` ou `let nom = <expr>;` sans requête (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null` possible. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
 
-Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`, `rate_limited`), `auth_logout()`, `auth_create_token(label)` qui rend `token`, lisible une seule fois. Dans une action, `auth_signup`, `auth_login`, `auth_set_password`, `random_token()` : `lingot://recettes/comptes`, `lingot://recettes/mot-de-passe`.
+Actions intégrées : `auth_signup(email, password)` (codes `email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`, `rate_limited`), `auth_logout()`, `auth_create_token(label)` qui rend `token`. Dans une action, `auth_signup`, `auth_login`, `auth_set_password`, `random_token()` : `lingot://recettes/comptes`, `lingot://recettes/mot-de-passe`.
 
 ```sql
 policy notebook_notes: can_read(:notebook_id);
@@ -124,7 +124,7 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si la règle contrôle `:p` : un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (`policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id`). Dans une règle à `or`, chaque branche doit contrôler `:p` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une écriture qui ne dépend pas de l'utilisateur (stock, jeton, administration) se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
+Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 ```sql
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)

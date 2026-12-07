@@ -744,3 +744,13 @@ Publier depuis le compte aux 50 000 abonnés : réponse en 5 à 12 ms ; pendant 
 6. Documentation : `id` exigé à l'import, `serve` qui refuse après un changement d'index, `127.0.0.1` admis (corrigés) ; `limit` dans `insert ... select`, `unscoped` (à faire).
 
 Limites de cette mesure : un seul jet, un seul agent ; `ab` sur la même machine que le serveur ; fil lu pour deux comptes seulement ; pas de mélange lectures et écritures ; la recopie d'un identifiant dans les messages (contournement du manque n° 4) avantage les lectures de profil.
+
+### Trois manques du réseau social comblés (7 décembre 2026)
+
+Les trois contournements les plus coûteux du premier jet deviennent des constructions : vue paginée atteinte par la clé unique d'une table jointe (`/u/{handle}` sans recopier l'identifiant dans chaque message), `on delete set null` (E0222 si la colonne est `not null`), `starts_with` borné par l'index. Écrits par un sous-agent dans une copie isolée ; non relus ligne à ligne par moi. Vérifié par lui : les plans (`lingot explain`) et les rapports d'accès des quatre applications sont identiques octet pour octet avant et après ; 447 tests.
+
+Tests alignés par lui, pour des changements de type seulement : `crates/lingot-store/tests/store.rs` et un test interne de `migrate.rs` (`cascade: bool` devient une énumération à trois valeurs), `crates/lingot-check/tests/queries.rs` (un motif reçoit le champ `prefix`).
+
+Spécification : pour loger ces trois règles et `order by`, `limit` dans `insert ... select`, coupés « un `let` fait de littéraux d'une énumération », « lisible une seule fois », trois exemples entre parenthèses, « Unicode, accents gardés », « caractères », et la phrase sur le refus de `scan` (le vérificateur le dit).
+
+Ouverts, trouvés au passage : **une suppression en cascade n'est bornée par aucun budget de lignes, et une ligne qui se référence elle-même en `cascade` (ou un cycle) fait boucler la suppression sans fin** ; antérieur à cette tranche, à corriger avec les travaux par lots. Un curseur rejoué après disparition de la ligne unique rend une liste vide plutôt que `invalid_cursor`.

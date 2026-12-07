@@ -1339,3 +1339,28 @@ effect send_mail(to text, subject text) as
 - Livraison : après validation, 8 appels de front (`[effects] concurrency`), 10 secondes par appel (`[effects] timeout_seconds`). 2xx : `then`. 4xx sauf 408 et 429, 3xx : `else` sans reprise. Sinon reprise après 10 s, 1 min, 5 min, 30 min, puis 2 h, jusqu'à `retry` tentatives, puis `else`. Au moins une fois ; en-tête `Idempotency-Key`.
 - `then` et `else` nomment une action `operator` (mêmes contraintes qu'une action planifiée) ; arguments : paramètres de l'effet, littéraux, `response.status`, `response.body` (65 536 octets au plus). La clôture du travail et l'action sont une seule transaction.
 - `GET /_lingot/jobs` (opérateur) : compteurs et cent derniers travaux, sans leurs paramètres.
+
+## Trois ajouts tirés du réseau social d'essai (7 décembre 2026)
+
+### Table jointe fixée à une ligne par une clé unique
+
+La table qui mène une requête (tri servi par l'index, `page`, curseur) est la première qui peut rendre plusieurs lignes. Les tables lues avant elle rendent chacune une ligne au plus (`id`, ou égalités sur toutes les colonnes d'un `unique`, avec des paramètres, des littéraux ou `session.user_id`) et sont lues une fois ; leur valeur de jointure vaut une égalité connue sur la table menante.
+
+```lingot
+view user_posts(handle text) as
+  select p.id, p.body, p.created_at
+  from posts p join profiles a on a.user_id = p.author_id
+  where a.handle = :handle
+  order by p.created_at desc, p.id
+  page 20;
+```
+
+Ligne unique absente : liste vide. Restent refusés : colonne non unique ou partie d'une contrainte (E0403), jointure à gauche en tête. E0403 nomme la table réellement parcourue.
+
+### `on delete set null`
+
+`references t(id) on delete set null` : à la suppression de la ligne référencée, la colonne des lignes enfants passe à `null`, index compris ; rien ne se propage au-delà. La colonne doit accepter `null` (E0222). Changer de comportement (`cascade`, `set null`, refus) ne réécrit aucune ligne.
+
+### `starts_with(t, p)`
+
+Vrai si `t` commence par `p`, octet pour octet ; `null` si l'un est `null` ; vrai pour tout texte non nul si `p` est vide. Dans un `where`, sur une colonne, c'est un intervalle sur cette colonne : même plan et mêmes index qu'une paire d'inégalités, et comme elles il ne borne pas la table à lui seul.
