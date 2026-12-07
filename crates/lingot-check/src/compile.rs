@@ -100,6 +100,10 @@ pub struct IndexReq {
     pub eq: Vec<usize>,
     /// (colonne, desc, nulls_first)
     pub tail: Vec<(usize, bool, bool)>,
+    /// Colonnes que l'index ne doit pas porter après celles demandées : un
+    /// `update ... in batches` les modifie, et une ligne modifiée ne doit pas
+    /// changer de place dans l'index que ses lots suivent. Triées.
+    pub avoid: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -142,6 +146,9 @@ pub struct Compiler<'a> {
     pub reqs: BTreeSet<IndexReq>,
     /// Seconde passe : les index sont figés, les accès les désignent.
     pub frozen: bool,
+    /// `update ... in batches` en cours de compilation : l'emplacement de sa
+    /// table et les colonnes qu'il modifie (voir `IndexReq::avoid`).
+    pub moving: Option<(usize, Vec<usize>)>,
     /// La règle `operator` est admise : `lingot.toml` a une section
     /// `[operator]`.
     pub operator: bool,
@@ -1756,6 +1763,7 @@ impl<'a> Compiler<'a> {
         table: usize,
         eq: &[usize],
         tail: &[(usize, bool, bool)],
+        avoid: &[usize],
     ) -> (Option<usize>, Vec<usize>) {
         let mut eq_sorted = eq.to_vec();
         eq_sorted.sort();
@@ -1768,6 +1776,7 @@ impl<'a> Compiler<'a> {
             table,
             eq: eq_sorted.clone(),
             tail,
+            avoid: avoid.to_vec(),
         };
         let found = find_index(&self.schema, &req);
         if !self.frozen {
@@ -2338,7 +2347,11 @@ impl<'a> Compiler<'a> {
                     });
                     continue;
                 }
-                let (index, eq_order) = self.request_index(src.table, &eq_set, &tail);
+                let avoid = match &self.moving {
+                    Some((slot, cols)) if *slot == src.slot => cols.clone(),
+                    _ => Vec::new(),
+                };
+                let (index, eq_order) = self.request_index(src.table, &eq_set, &tail, &avoid);
                 let mut eq_exprs = Vec::new();
                 let mut eq_cols = Vec::new();
                 for col in &eq_order {
@@ -3018,7 +3031,15 @@ impl<'a> Compiler<'a> {
 
     /// Planifie l'accès d'un `update` ou d'un `delete` : une table, sans alias.
     /// Sans `where`, toutes les lignes : une unité `operator` seulement.
-    pub fn mutation(&mut self, unit: &mut Unit, table: &Ident, cond: Option<&Expr>) -> Option<(usize, Query)> {
+    /// `moving` : les colonnes qu'un `update ... in batches` modifie ; vide
+    /// pour toute autre écriture.
+    pub fn mutation(
+        &mut self,
+        unit: &mut Unit,
+        table: &Ident,
+        cond: Option<&Expr>,
+        moving: &[usize],
+    ) -> Option<(usize, Query)> {
         let ti = self.table_idx(table)?;
         if cond.is_none() && !unit.operator {
             self.err(
@@ -3070,6 +3091,7 @@ impl<'a> Compiler<'a> {
             limit: None,
             span: cond.map_or(table.span, |c| c.span),
         };
+        self.moving = (!moving.is_empty()).then(|| (slot, moving.to_vec()));
         let p = self.select_in_scope(
             unit,
             &mut scopes,
@@ -3080,8 +3102,9 @@ impl<'a> Compiler<'a> {
             &sources,
             &[slot],
             None,
-        )?;
-        Some((ti, p.query))
+        );
+        self.moving = None;
+        Some((ti, p?.query))
     }
 
     // ---- Actions ----
@@ -4145,7 +4168,18 @@ impl<'a> Compiler<'a> {
                     batches,
                     ..
                 } => {
-                    let Some((ti, mut query)) = self.mutation(unit, table, cond.as_ref()) else {
+                    // Par lots : l'index suivi ne porte aucune colonne
+                    // modifiée après celles que le `where` fixe ou borne.
+                    let mut moving: Vec<usize> = match (batches, self.schema.table(&table.name)) {
+                        (Some(_), Some(ti)) => sets
+                            .iter()
+                            .filter_map(|(col, _)| self.schema.tables[ti].col(&col.name))
+                            .collect(),
+                        _ => Vec::new(),
+                    };
+                    moving.sort_unstable();
+                    moving.dedup();
+                    let Some((ti, mut query)) = self.mutation(unit, table, cond.as_ref(), &moving) else {
                         ok = false;
                         continue;
                     };
@@ -4214,7 +4248,9 @@ impl<'a> Compiler<'a> {
                         }
                         // La colonne que le curseur suit ne bouge pas : la
                         // ligne repasserait devant lui. Connu une fois les
-                        // index figés.
+                        // index figés. L'index a été demandé sans colonne
+                        // modifiée après celles du `where` (`moving`) : il
+                        // n'en reste une que si le `where` lui-même la borne.
                         let moved = match &query.steps[0].access {
                             Access::Range { index, eq, .. } if self.frozen => self.schema.tables[ti].indexes[*index]
                                 .cols
@@ -4264,7 +4300,7 @@ impl<'a> Compiler<'a> {
                     let_name,
                     batches,
                     ..
-                } => match self.mutation(unit, table, cond.as_ref()) {
+                } => match self.mutation(unit, table, cond.as_ref(), &[]) {
                     Some((ti, mut query)) => {
                         if !codes.iter().any(|x| x == "foreign_key_violation") {
                             codes.push("foreign_key_violation".to_string());
@@ -4741,6 +4777,9 @@ fn serves(t: &lingot_store::TableDef, ix: &IndexDef, req: &IndexReq) -> bool {
         if kc.col != col || kc.desc != desc || (kc.nullable && kc.nulls_first != nf) {
             return false;
         }
+    }
+    if rest[tail.len()..].iter().any(|kc| req.avoid.contains(&kc.col)) {
+        return false;
     }
     !ends_with_id || rest.len() == tail.len()
 }

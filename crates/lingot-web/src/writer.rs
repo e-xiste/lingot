@@ -63,15 +63,25 @@ pub enum Write {
     Batch {
         id: u64,
     },
-    /// Un lot de chaque exécution en attente, à tour de rôle après `after`,
-    /// tant que le total tient dans les bornes d'un lot. Seule dans sa
-    /// transaction, comme `Batch`.
+    /// Un lot par tour (un compte après l'autre, puis une exécution après
+    /// l'autre) à partir de `turn`, tant que le total tient dans les bornes
+    /// d'un lot. Seule dans sa transaction, comme `Batch`.
     Batches {
-        after: u64,
+        turn: lingot_exec::batches::Turn,
     },
+    /// L'opérateur clôt des travaux par lots en attente : le travail `id` et
+    /// les suivants de son exécution, ou tous ceux d'un compte.
+    CancelBatches(Cancel),
     /// N'écrit rien : une validation ordinaire, donc durable, qui rend
     /// durables les lots validés avant elle.
     Sync,
+}
+
+/// Les travaux par lots que l'opérateur clôt.
+pub enum Cancel {
+    Job(u64),
+    /// `None` : ceux des exécutions sans compte.
+    User(Option<u64>),
 }
 
 /// Ce que le livreur écrit dans la file après une tentative.
@@ -130,6 +140,9 @@ pub struct Written {
     pub batch: Option<lingot_exec::batches::Progress>,
     /// Ce qu'ont fait les lots d'un `Write::Batches`.
     pub group: Option<lingot_exec::batches::Group>,
+    /// Travaux clos par un `Write::CancelBatches` ; `None` : le travail
+    /// nommé n'existe pas.
+    pub cancelled: Option<u64>,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -308,8 +321,15 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written::default()
         }
         Write::Sync => Written::default(),
-        Write::Batches { after } => {
-            let group = lingot_exec::batches::run_group(w, program, after, Default::default(), now)?;
+        Write::CancelBatches(which) => Written {
+            cancelled: match which {
+                Cancel::Job(id) => lingot_exec::batches::cancel(w, id, now)?,
+                Cancel::User(user) => Some(lingot_exec::batches::cancel_user(w, user, now)?),
+            },
+            ..Default::default()
+        },
+        Write::Batches { turn } => {
+            let group = lingot_exec::batches::run_group(w, program, turn, Default::default(), now)?;
             Written {
                 changed: group.done.iter().any(|(_, p)| p.changed),
                 group: Some(group),
