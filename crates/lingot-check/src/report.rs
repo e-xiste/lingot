@@ -1149,6 +1149,7 @@ fn ingests(p: &Program, a: &Action) -> Vec<String> {
         lines: Vec::new(),
         indexes: BTreeSet::new(),
         scan_note: "",
+        aliases: Vec::new(),
     };
     let names: Vec<ParamDef> = a.params.iter().chain(&a.lets).cloned().collect();
     a.stmts
@@ -1156,15 +1157,40 @@ fn ingests(p: &Program, a: &Action) -> Vec<String> {
         .filter_map(|st| match st {
             CStmt::InsertSelect { table, query, .. } => {
                 let each = query.series.as_ref()?.each.as_ref()?;
-                // Les tables dont un élément désigne une ligne par `json_id`.
-                let named: Vec<&str> = crate::writes::json_id_steps(query)
+                // Les tables dont un élément désigne une ligne : par
+                // `json_id`, ou par les colonnes comparées à une lecture de
+                // l'élément (une clé `unique`). L'alias suit le nom quand la
+                // table est lue deux fois.
+                let by_id = crate::writes::json_id_steps(query);
+                let named: Vec<String> = query
+                    .steps
                     .iter()
-                    .map(|(_, t)| p.schema.tables[*t].name.as_str())
+                    .filter_map(|s| {
+                        let t = &p.schema.tables[s.table];
+                        let by = if by_id.iter().any(|(slot, _)| *slot == s.slot) {
+                            "json_id".to_string()
+                        } else {
+                            let cols = crate::ingest::element_cols(s);
+                            if cols.is_empty() {
+                                return None;
+                            }
+                            cols.iter()
+                                .map(|c| t.cols[*c].name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        };
+                        let twice = query.steps.iter().filter(|o| o.table == s.table).count() > 1;
+                        let alias = a.aliases.iter().find(|(slot, _)| *slot == s.slot).filter(|_| twice);
+                        Some(match alias {
+                            Some((_, n)) => format!("{} ({n}) by {by}", t.name),
+                            None => format!("{} by {by}", t.name),
+                        })
+                    })
                     .collect();
                 let named = if named.is_empty() {
                     String::new()
                 } else {
-                    format!(", each element naming a row of {} by json_id", named.join(", "))
+                    format!(", each element naming a row of {}", named.join(", "))
                 };
                 Some(format!(
                     "json_each over {} at '{}', at most {JSON_EACH_MAX_ROWS} rows, into {}{named}",
@@ -1660,6 +1686,9 @@ struct Ex<'a> {
     indexes: BTreeSet<String>,
     /// Ce qu'on dit d'un accès sans égalité bornante.
     scan_note: &'static str,
+    /// Alias d'un emplacement dont la table est lue deux fois ou plus par
+    /// l'unité : `mine.parent = x.id` plutôt que `lists.parent = lists.id`.
+    aliases: Vec<Option<String>>,
 }
 
 fn collect_slots(q: &Query, slots: &mut Vec<Option<usize>>) {
@@ -1723,6 +1752,20 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
 }
 
 impl Ex<'_> {
+    fn alias(&self, slot: usize) -> Option<&str> {
+        self.aliases.get(slot).and_then(|a| a.as_deref())
+    }
+
+    /// Nom d'une table dans une ligne d'étape, suivi de son alias quand la
+    /// table est lue deux fois.
+    fn step_name(&self, s: &Step) -> String {
+        let t = &self.p.schema.tables[s.table].name;
+        match self.alias(s.slot) {
+            Some(a) => format!("{t} {a}"),
+            None => t.clone(),
+        }
+    }
+
     fn expr(&self, e: &CExpr, params: &[ParamDef]) -> String {
         match e {
             CExpr::Const(v) => match v {
@@ -1737,6 +1780,11 @@ impl Ex<'_> {
             CExpr::Param(i) => format!(":{}", params.get(*i).map(|p| p.name.as_str()).unwrap_or("?")),
             CExpr::SessionUser => "session.user_id".into(),
             CExpr::Col { slot, col } => match self.slots.get(*slot).copied().flatten() {
+                Some(t) if self.alias(*slot).is_some() => format!(
+                    "{}.{}",
+                    self.alias(*slot).unwrap_or_default(),
+                    self.p.schema.tables[t].cols[*col].name
+                ),
                 Some(t) => format!(
                     "{}.{}",
                     self.p.schema.tables[t].name, self.p.schema.tables[t].cols[*col].name
@@ -1924,8 +1972,12 @@ impl Ex<'_> {
             // Dit en clair ce qu'une unité ordinaire n'aurait pas le droit de faire.
             let note = if s.unbounded { self.scan_note } else { "" };
             let line = match &s.access {
-                Access::Point { id } => format!("{prefix}PointGet {} where id = {}", t.name, self.expr(id, params)),
-                Access::Scan => format!("{prefix}FullScan {} in primary key order{note}", t.name),
+                Access::Point { id } => format!(
+                    "{prefix}PointGet {} where id = {}",
+                    self.step_name(s),
+                    self.expr(id, params)
+                ),
+                Access::Scan => format!("{prefix}FullScan {} in primary key order{note}", self.step_name(s)),
                 Access::Range {
                     index,
                     eq,
@@ -1968,7 +2020,7 @@ impl Ex<'_> {
                     format!(
                         "{prefix}{} {} using {tree}{}{}{}{note}",
                         if s.index_only { "IndexOnlyRange" } else { "IndexRange" },
-                        t.name,
+                        self.step_name(s),
                         if conds.is_empty() { "" } else { " where " },
                         conds.join(" and "),
                         if *at_most_one { " (at most one row)" } else { "" }
@@ -2116,6 +2168,7 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         } else {
             " (declared scan)"
         },
+        aliases: Vec::new(),
     };
     // Une route ou une page essaie cette vue avec d'autres : le plan est
     // celui de cette branche seule.
@@ -2178,7 +2231,20 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
         lines: Vec::new(),
         indexes: BTreeSet::new(),
         scan_note: " (full scan, operator only)",
+        aliases: Vec::new(),
     };
+    // Une table lue deux fois : chaque emplacement est nommé par son alias.
+    for (slot, name) in &a.aliases {
+        let Some(Some(t)) = ex.slots.get(*slot).copied() else {
+            continue;
+        };
+        if ex.slots.iter().filter(|x| **x == Some(t)).count() > 1 {
+            if ex.aliases.len() <= *slot {
+                ex.aliases.resize(*slot + 1, None);
+            }
+            ex.aliases[*slot] = Some(name.clone());
+        }
+    }
     // Paramètres, puis variables `let` : le rang d'un `:nom` compilé.
     let names: Vec<ParamDef> = a.params.iter().chain(&a.lets).cloned().collect();
     match &a.policy {

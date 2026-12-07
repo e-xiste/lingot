@@ -11,6 +11,7 @@ pub mod catalog;
 pub mod compile;
 pub mod config;
 pub(crate) mod effects;
+mod ingest;
 pub mod ir;
 pub mod pages;
 pub mod report;
@@ -392,6 +393,7 @@ pub fn check(src: &SourceSet) -> Checked {
         paged_view: false,
         effects: Vec::new(),
         json_id_at: Vec::new(),
+        insert_target: None,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -2027,33 +2029,86 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             }
         }
     }
-    // Une ligne désignée par `json_id` est une ligne de l'utilisateur
-    // (E0409) : un `insert` n'est pas soumis à E0305, et un flux ne rattache
-    // rien au parent d'un autre. `operator` en est dispensé.
+    // Une ingestion `json_each` ne rattache rien à une ligne d'autrui et ne
+    // lit rien d'une ligne d'autrui (E0409) : chaque table qu'elle lit est à
+    // l'utilisateur par elle-même (`ingest.rs`). Un `insert` n'est pas soumis
+    // à E0305. `operator` en est dispensé.
     if policy != Policy::Operator {
-        for st in &stmts {
-            let CStmt::InsertSelect { query, .. } = st else {
-                continue;
-            };
-            for (slot, table) in writes::json_id_steps(query) {
-                let public = policy == Policy::Public;
-                if !public && writes::user_linked(&c.schema, query, slot) {
-                    continue;
-                }
-                let tn = c.schema.tables[table].name.clone();
+        // Les `insert ... select` menés par `json_each`, dans l'ordre de la
+        // source : pour la position, l'alias et la forme du `where`.
+        let sources: Vec<&ast::Select> = a
+            .body
+            .iter()
+            .filter_map(|st| match st {
+                ast::Stmt::Insert(ast::Insert {
+                    source: ast::InsertSource::Select(sel),
+                    ..
+                }) if sel.series.is_some() && sel.from.table.name == "json_each" => Some(&**sel),
+                _ => None,
+            })
+            .collect();
+        let used: Vec<&str> = unit.slot_names.iter().map(|(_, n)| n.as_str()).collect();
+        let ingests = stmts.iter().filter_map(|st| match st {
+            CStmt::InsertSelect { query, .. } if query.series.as_ref().is_some_and(|g| g.each.is_some()) => Some(query),
+            _ => None,
+        });
+        let public = policy == Policy::Public;
+        for (k, query) in ingests.enumerate() {
+            let sel = sources.get(k).copied();
+            for u in ingest::untied(&c.schema, query, public) {
+                let tn = c.schema.tables[u.table].name.clone();
+                let alias = unit
+                    .slot_names
+                    .iter()
+                    .find(|(s, _)| *s == u.slot)
+                    .map_or(tn.as_str(), |(_, n)| n.as_str())
+                    .to_string();
+                let span = sel
+                    .and_then(|s| s.joins.iter().find(|j| j.table.alias.name == alias))
+                    .filter(|_| !u.sub)
+                    .map_or(a.name.span, |j| j.table.alias.span);
+                // Comment la table est atteinte : par `json_id`, par les
+                // colonnes comparées à l'élément, par une jointure, ou par une
+                // sous-requête.
+                let step = query.steps.iter().find(|s| s.slot == u.slot);
+                let by_id = writes::json_id_steps(query).iter().any(|(s, _)| *s == u.slot);
+                let cols = step.map(ingest::element_cols).unwrap_or_default();
+                let what = if u.sub {
+                    format!("reads rows of `{tn}` in a subquery")
+                } else if by_id {
+                    format!("names rows of `{tn}` by `json_id`")
+                } else if !cols.is_empty() {
+                    let names: Vec<&str> = cols
+                        .iter()
+                        .map(|k| c.schema.tables[u.table].cols[*k].name.as_str())
+                        .collect();
+                    format!("names rows of `{tn}` by `{}`", names.join("`, `"))
+                } else {
+                    format!("joins rows of `{tn}`")
+                };
                 let msg = if public {
                     format!(
-                        "action `{}` is `public`: the rows of `{tn}` it names by `json_id` cannot be tied to a user",
+                        "action `{}` is `public`: it {what} (alias `{alias}`), which cannot be tied to a user",
                         a.name.name
                     )
                 } else {
                     format!(
-                        "action `{}` names rows of `{tn}` by `json_id` that are not tied to the user",
+                        "action `{}` {what} that are not tied to the user (alias `{alias}`)",
                         a.name.name
                     )
                 };
-                let fix = writes::json_id_fix(&c.schema, &a.name.name, table, public);
-                c.err("E0409", a.name.span, msg, fix);
+                let fix = ingest::fix(
+                    &c.schema,
+                    &ingest::FixCtx {
+                        action: &a.name.name,
+                        table: u.table,
+                        alias: &alias,
+                        has_where: if u.sub { None } else { sel.map(|s| s.where_.is_some()) },
+                        public,
+                        used: &used,
+                    },
+                );
+                c.err("E0409", span, msg, fix);
                 covered = false;
             }
         }
@@ -2084,6 +2139,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         auth: unit.auth,
         secrets,
         unscoped,
+        aliases: unit.slot_names,
     })
 }
 
@@ -2209,6 +2265,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         auth: AuthCalls::default(),
         secrets: Vec::new(),
         unscoped: Vec::new(),
+        aliases: Vec::new(),
     };
     let mut out = vec![
         mk(

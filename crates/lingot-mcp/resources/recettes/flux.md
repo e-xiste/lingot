@@ -1,7 +1,5 @@
 # Recette : ingérer un flux (`json_each`)
 
-Une ligne par élément d'un tableau JSON reçu d'un partenaire.
-
 ```sql
 table offers (
   id id primary key,
@@ -31,10 +29,11 @@ policy ingest: operator;
 
 - `json_each(j, '/p') e` (sans `as`) : première source d'un `insert ... select` d'action seulement (E0408). `j` : paramètre, variable ou calcul sur eux. `e.value` (`json`), `e.index` (`int`, depuis 0).
 - Pas un tableau : zéro ligne. Plus de 10 000 éléments : 400 `too_costly`, rien d'écrit ; chaque élément compte dans `max_rows_read`.
-- Jointure par égalité sur un `id` ou un `unique` ; `exists (...)` permis ; pas de `in batches`.
-- Rattacher à une ligne existante : `join lists x on x.id = json_id(e.value, '/list_id') where x.owner = session.user_id`, puis `x.id` dans les valeurs. `json_id` n'a pas d'autre place (E0223) ; hors `operator`, la ligne est à l'utilisateur (E0409). Un `id` d'autrui ou invalide : aucune ligne.
-- Colonne `not null` : ajoute `coalesce`.
-- `check :doc is not null` : une réponse non JSON ou de plus de 65 536 octets donne `response.json` nul. Flux long : par pages.
-- Si `ingest` échoue (`check`, `too_costly`), le travail passe `failed` sans `else` ni reprise.
-- Une ingestion écrit ~150 000 lignes/s : réserve-la à `operator` ou à un compte, jamais `public`.
+- Jointure par égalité sur `id` ou `unique` ; pas de `in batches`.
+- Rattacher : `join lists x on x.id = json_id(e.value, '/list_id') where x.owner = session.user_id`, puis `x.id`. `json_id` n'a pas d'autre place (E0223). Un `id` d'autrui ou invalide : aucune ligne.
+- Hors `operator`, chaque table jointe ou lue (`json_id`, `unique`, `exists`) est à l'utilisateur par elle-même (E0409) : sa colonne de compte, ou un `exists` sur une table de membres corrélé sur `x.id`. Pas de chaîne de jointures. L'appartenance seule ne dit rien du droit d'écrire : filtre le rôle.
+- Colonne `not null` : `coalesce`.
+- `check :doc is not null` : réponse non JSON ou de plus de 65 536 octets : `response.json` nul. Flux long : par pages.
+- `ingest` qui échoue (`check`, `too_costly`) : travail `failed`, sans reprise.
+- ~150 000 lignes/s : réserve l'ingestion à `operator` ou à un compte, jamais `public`.
 - Mettre à jour la ligne déjà présente : `lingot://recettes/upsert`.
