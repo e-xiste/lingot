@@ -253,6 +253,7 @@ pub fn run_action(
         user,
         user,
         false,
+        false,
         now,
         now,
         &AuthInput::default(),
@@ -280,6 +281,7 @@ pub fn run_action_operator(
         None,
         None,
         true,
+        false,
         now,
         real_now,
         &AuthInput::default(),
@@ -305,6 +307,7 @@ pub fn run_action_at(
         params,
         user,
         user,
+        false,
         false,
         now,
         real_now,
@@ -336,6 +339,7 @@ pub fn run_action_with(
         if operator { None } else { user },
         if operator { None } else { user },
         operator,
+        false,
         now,
         real_now,
         auth,
@@ -365,6 +369,7 @@ pub fn run_followup(
         None,
         account,
         true,
+        true,
         now,
         real_now,
         &AuthInput::default(),
@@ -373,7 +378,9 @@ pub fn run_followup(
 
 /// `user` : ce que vaut `session.user_id`. `account` : le compte auquel
 /// sont rattachés les travaux que l'action inscrit ; le même, sauf pour la
-/// suite d'un effet (voir `run_followup`).
+/// suite d'un effet (voir `run_followup`). `foreign` : la suite d'un effet,
+/// dont les paramètres viennent d'un tiers ; le budget d'octets JSON vaut
+/// alors même pour l'opérateur (rapport n° 33, M2).
 #[allow(clippy::too_many_arguments)]
 fn action_as(
     schema: &Schema,
@@ -383,13 +390,25 @@ fn action_as(
     user: Option<u64>,
     account: Option<u64>,
     operator: bool,
+    foreign: bool,
     now: i64,
     real_now: i64,
     auth: &AuthInput,
 ) -> Result<Done, ExecError> {
     let mark = w.mark();
     params.resize(action.params.len() + action.nlets, Value::Null);
-    match run_body(schema, w, action, &mut params, user, account, operator, now, auth) {
+    match run_body(
+        schema,
+        w,
+        action,
+        &mut params,
+        user,
+        account,
+        operator,
+        foreign,
+        now,
+        auth,
+    ) {
         Ok(out) => {
             journal(schema, w, action, &params, user, real_now)?;
             Ok(out)
@@ -418,6 +437,7 @@ fn run_body(
     user: Option<u64>,
     account: Option<u64>,
     operator: bool,
+    foreign: bool,
     now: i64,
     auth: &AuthInput,
 ) -> Result<Done, ExecError> {
@@ -427,6 +447,7 @@ fn run_body(
     check_policy(
         &Exec::new(schema, w, params, user, now)
             .as_operator(operator)
+            .foreign_json(foreign)
             .sharing(&spent),
         &action.policy,
         &mut s,
@@ -442,6 +463,7 @@ fn run_body(
     for (si, stmt) in action.stmts.iter().enumerate() {
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
+            .foreign_json(foreign)
             .sharing(&spent);
         // `in batches` : le premier lot s'exécute ici, dans la transaction
         // et le budget de l'action ; une ligne refusée fait échouer l'action

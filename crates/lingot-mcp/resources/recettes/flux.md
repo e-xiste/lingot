@@ -31,9 +31,9 @@ policy ingest: operator;
 - Pas un tableau : zéro ligne. Plus de 10 000 éléments : 400 `too_costly`, rien d'écrit ; chaque élément compte dans `max_rows_read`.
 - Jointure par égalité sur `id` ou `unique` ; pas de `in batches`.
 - Rattacher : `join lists x on x.id = json_id(e.value, '/list_id') where x.owner = session.user_id`, puis `x.id`. `json_id` n'a pas d'autre place (E0223). Un `id` d'autrui ou invalide : aucune ligne.
-- Hors `operator`, chaque table jointe ou lue (`json_id`, `unique`, `exists`) est à l'utilisateur par elle-même (E0409) : sa colonne de compte, ou un `exists` sur une table de membres corrélé sur `x.id`. Pas de chaîne de jointures. L'appartenance seule ne dit rien du droit d'écrire : filtre le rôle.
+- Hors `operator`, chaque table jointe ou lue porte elle-même `x.<compte> = session.user_id` (E0409). Ni chaîne de jointures ni `exists` de membres. Table partagée : `operator`, ou `unscoped (t)` après la règle ; tu réponds alors du contrôle.
 - Colonne `not null` : `coalesce`.
 - `check :doc is not null` : réponse non JSON ou de plus de 65 536 octets : `response.json` nul. Flux long : par pages.
-- `ingest` qui échoue (`check`, `too_costly`) : travail `failed`, sans reprise.
+- `ingest` qui échoue (`check`, `too_costly`) : travail `failed`, sans reprise. Une suite `then` a le budget JSON, même `operator`.
 - ~150 000 lignes/s : réserve l'ingestion à `operator` ou à un compte, jamais `public`.
 - Mettre à jour la ligne déjà présente : `lingot://recettes/upsert`.

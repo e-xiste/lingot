@@ -107,11 +107,18 @@ fn json_id_names_a_row_of_the_user_by_a_join() {
         "authenticated",
         "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on json_id(e.value, '/l') = x.id and x.name <> '' where x.owner = session.user_id;",
     ));
-    // Liée par un `exists` corrélé (membre de la liste).
-    ok(&action(
-        "authenticated",
-        "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') where exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id);",
-    ));
+    // Rapport n° 33, H1 (changement de règle délibéré, 7 décembre 2026) :
+    // un `exists` sur une table d'appartenance ne lie plus. Lingot ne sait
+    // pas quelle table porte une autorité ; l'utilisateur remplit lui-même
+    // `members` (ou des favoris, ou la table écrite).
+    refused(
+        &action(
+            "authenticated",
+            "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') where exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id);",
+        ),
+        "E0409",
+        "rows of `lists`",
+    );
     // Deux tables désignées par l'élément, chacune liée par elle-même
     // (rapport n° 32, M2 : `members` porte son propre `user_id`).
     let p = ok(&action(
@@ -167,7 +174,9 @@ fn json_id_names_only_rows_tied_to_the_user() {
         "E0409",
         "not tied to the user",
     );
-    // Une table sans propriétaire : la correction passe par un `exists`.
+    // Une table sans propriétaire : la correction propose `operator` ou la
+    // dérogation déclarée, jamais un `exists` (rapport n° 33, H1, changement
+    // de règle délibéré du 7 décembre 2026 ; avant : un `exists`).
     let e = refused(
         &format!(
             "table notes (id id primary key, tag id references tags(id) on delete set null, body text not null);\n{}",
@@ -179,12 +188,17 @@ fn json_id_names_only_rows_tied_to_the_user() {
         "E0409",
         "rows of `tags`",
     );
-    assert!(e.fix.contains("exists"), "{e:?}");
+    assert!(!e.fix.contains("exists ("), "{e:?}");
+    assert!(
+        e.fix.contains("`policy ingest: authenticated unscoped (tags);`"),
+        "{e:?}"
+    );
+    assert!(e.fix.contains("`policy ingest: operator;`"), "{e:?}");
     // Une action `public` n'a pas d'utilisateur.
     let e = refused(&action("public", ATTACH), "E0409", "is `public`");
     assert!(e.fix.contains("authenticated"), "{e:?}");
-    // Une dérogation `unscoped` ne vise que les écritures : elle ne couvre
-    // pas une ligne désignée.
+    // Une dérogation `unscoped` ne couvre pas une table qui a une colonne de
+    // compte (rapport n° 33 : elle ne vaut que pour une table partagée).
     let res = check(&app(&action(
         "authenticated unscoped (lists)",
         "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l');",
@@ -487,18 +501,24 @@ fn a_chain_of_joins_no_longer_covers_an_update_on_conflict() {
 #[test]
 fn the_fixes_of_e0409_compile_as_they_are() {
     // M3 : une table sans propriétaire, avec une table de membres à rôle.
+    // Rapport n° 33, H1 (changement de règle délibéré, 7 décembre 2026) : la
+    // correction ne propose plus l'`exists` sur `board_members` (une lectrice
+    // y passait, et toute table remplie par l'utilisateur « liait ») ; elle
+    // propose `operator` ou la dérogation déclarée `unscoped (boards)`.
     let stmt = "insert into cards (board_id, title) select x.id, 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b');";
     let e = refused(&more("authenticated", stmt), "E0409", "rows of `boards`");
-    assert!(
-        e.fix.contains("exists (select 1 from board_members b where b.board_id = x.id and b.user_id = session.user_id and b.role in ('reader', 'editor'))"),
-        "{e:?}"
-    );
-    assert!(
-        e.fix.contains("membership alone says nothing of the right to write"),
-        "{e:?}"
-    );
+    assert!(!e.fix.contains("exists ("), "{e:?}");
     assert!(!e.fix.contains('<'), "{e:?}");
-    ok(&more("authenticated", &apply(stmt, &e.fix)));
+    assert!(
+        e.fix.contains("`policy ingest: authenticated unscoped (boards);`"),
+        "{e:?}"
+    );
+    let shared = format!("{MORE}\n{}", action("authenticated unscoped (boards)", stmt));
+    let p = ok(&shared);
+    assert!(access_text(&p).starts_with("review first\n"), "{}", access_text(&p));
+    // L'`exists` d'appartenance, écrit à la main, ne lie pas non plus.
+    let member = "insert into cards (board_id, title) select x.id, 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b') where exists (select 1 from board_members b where b.board_id = x.id and b.user_id = session.user_id and b.role in ('editor'));";
+    refused(&more("authenticated", member), "E0409", "rows of `boards`");
     // La jointure de la table de membres ne remplace pas l'`exists`.
     let joined = "insert into cards (board_id, title) select x.id, 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b') join board_members m on m.board_id = x.id and m.user_id = session.user_id;";
     refused(&more("authenticated", joined), "E0409", "rows of `boards`");
@@ -522,13 +542,15 @@ fn the_fixes_of_e0409_compile_as_they_are() {
         .unwrap();
     let at = e.fix.find("`insert into cards").expect("the written table") + 1;
     let stmt = &e.fix[at..at + e.fix[at..].find('`').unwrap()];
+    // Rapport n° 33 : sans `exists` d'appartenance ; `boards` n'a pas de
+    // colonne de compte, la correction dit `operator` ou `unscoped (boards)`.
     assert!(
-        stmt.contains(
-            "join boards x on x.id = json_id(e.value, '/board_id') where exists (select 1 from board_members"
-        ),
+        stmt.ends_with("join boards x on x.id = json_id(e.value, '/board_id');"),
         "{stmt}"
     );
-    ok(&more("authenticated", stmt));
+    assert!(e.fix.contains("`unscoped (boards)`"), "{e:?}");
+    ok(&more("authenticated unscoped (boards)", stmt));
+    ok(&more("operator", stmt));
 }
 
 #[test]

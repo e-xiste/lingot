@@ -280,7 +280,10 @@ begin
     join boards x on x.id = json_id(e.value, '/board_id')
     where exists (select 1 from board_members b where b.board_id = x.id and b.user_id = session.user_id and b.role in ('editor'));
 end;
-policy by_member: authenticated;
+-- Rapport n° 33, H1 (changement de règle délibéré, 7 décembre 2026) : l'`exists`
+-- d'appartenance ne lie plus ; `boards` n'a pas de colonne de compte, l'action
+-- déclare la table partagée et répond elle-même du filtre de rôle.
+policy by_member: authenticated unscoped (boards);
 expose action by_member as post \"/api/by_member\";
 
 action cross(doc json) as

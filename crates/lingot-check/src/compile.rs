@@ -3912,10 +3912,12 @@ impl<'a> Compiler<'a> {
     /// le carnet 1 ont le même numéro. `slots` : (emplacement, table) des
     /// colonnes lisibles ; `out` : instructions déjà compilées de l'action,
     /// d'où viennent les variables dont la ligne est connue.
+    #[allow(clippy::too_many_arguments)]
     fn same_domain(
         &mut self,
         out: &[CStmt],
         slots: &[(usize, usize)],
+        aggs: &[AggSpec],
         ti: usize,
         c: usize,
         e: &CExpr,
@@ -3932,32 +3934,7 @@ impl<'a> Compiler<'a> {
             return true;
         };
         let vars = crate::ingest::var_domains(&self.schema, out);
-        let mut found: Vec<usize> = Vec::new();
-        let mut stack = vec![e];
-        while let Some(x) = stack.pop() {
-            match x {
-                CExpr::Col { slot, col } => {
-                    if let Some(d) = slots.iter().find(|s| s.0 == *slot).and_then(|s| dom(s.1, *col)) {
-                        found.push(d);
-                    }
-                }
-                CExpr::Param(p) => {
-                    if let Some(v) = vars.iter().find(|v| v.0 == *p) {
-                        found.push(v.1);
-                    }
-                }
-                CExpr::SessionUser => found.push(lingot_store::schema::TABLE_AUTH_USER),
-                CExpr::Coalesce(a, b) => {
-                    stack.push(a);
-                    stack.push(b);
-                }
-                CExpr::Case(arms, other) => {
-                    arms.iter().for_each(|(_, v)| stack.push(v));
-                    stack.push(other);
-                }
-                _ => {}
-            }
-        }
+        let found = crate::ingest::value_domains(&self.schema, e, slots, aggs, &vars);
         let Some(got) = found.into_iter().find(|d| *d != want) else {
             return true;
         };
@@ -4663,7 +4640,7 @@ impl<'a> Compiler<'a> {
     /// de la cible, ni un `file` ; les valeurs ne lisent que la ligne
     /// présente (`<table>.col`), la ligne proposée (`excluded.col`), les
     /// paramètres et les variables, sans sous-requête.
-    fn upsert(&mut self, unit: &mut Unit, ti: usize, up: &ast::Upsert) -> Option<Upsert> {
+    fn upsert(&mut self, unit: &mut Unit, out: &[CStmt], ti: usize, up: &ast::Upsert) -> Option<Upsert> {
         let t = self.schema.tables[ti].clone();
         let tn = t.name.clone();
         let uniques: Vec<String> = t
@@ -4828,8 +4805,19 @@ impl<'a> Compiler<'a> {
             }
             let hint = t.cols[c].ty;
             let mut scopes = vec![scope()];
+            // Clé d'une autre table (E0205), comme pour `update ... set` :
+            // `excluded.c` et `<table>.c` ont le domaine de leur colonne
+            // (rapport n° 33, M1).
+            // `excluded.id` passe d'abord : son E0216 (plus bas) dit la vraie
+            // cause, avant le type ou le domaine (rapport n° 33, B7).
             match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none) {
-                Some(v) if self.assignable(ti, c, &v, e.span) => {
+                Some(v) if any_expr(&v.e, &|x| matches!(x, CExpr::Col { slot, col: 0 } if *slot == excluded)) => {
+                    exprs.push((e.span, v.e));
+                }
+                Some(v)
+                    if self.assignable(ti, c, &v, e.span)
+                        && self.same_domain(out, &[(cur, ti), (excluded, ti)], &[], ti, c, &v.e, e.span) =>
+                {
                     exprs.push((e.span, v.e.clone()));
                     sets.push((c, v.e));
                 }
@@ -5060,7 +5048,7 @@ impl<'a> Compiler<'a> {
                                 match t {
                                     Some(t)
                                         if self.assignable(ti, c, &t, v.span)
-                                            && self.same_domain(&out, &[], ti, c, &t.e, v.span) =>
+                                            && self.same_domain(&out, &[], &[], ti, c, &t.e, v.span) =>
                                     {
                                         values[c] = Some(InsertValue::Expr(t.e))
                                     }
@@ -5108,10 +5096,9 @@ impl<'a> Compiler<'a> {
                                         let slots: Vec<(usize, usize)> =
                                             p.query.steps.iter().map(|s| (s.slot, s.table)).collect();
                                         if self.assignable(ti, c, &t, span)
-                                            && p.query
-                                                .project
-                                                .get(i)
-                                                .is_none_or(|e| self.same_domain(&out, &slots, ti, c, e, span))
+                                            && p.query.project.get(i).is_none_or(|e| {
+                                                self.same_domain(&out, &slots, &p.query.aggs, ti, c, e, span)
+                                            })
                                         {
                                             values[c] = Some(InsertValue::FromSelect(i));
                                         } else {
@@ -5199,7 +5186,7 @@ impl<'a> Compiler<'a> {
                         }
                     }
                     let upsert = match &ins.upsert {
-                        Some(up) => match self.upsert(unit, ti, up) {
+                        Some(up) => match self.upsert(unit, &out, ti, up) {
                             Some(u) => Some(Box::new(u)),
                             None => {
                                 stmt_ok = false;
@@ -5378,7 +5365,7 @@ impl<'a> Compiler<'a> {
                         match t {
                             Some(t)
                                 if self.assignable(ti, c, &t, e.span)
-                                    && self.same_domain(&out, &[(slot, ti)], ti, c, &t.e, e.span) =>
+                                    && self.same_domain(&out, &[(slot, ti)], &[], ti, c, &t.e, e.span) =>
                             {
                                 csets.push((c, t.e))
                             }

@@ -1878,6 +1878,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         let names: Vec<&str> = unscoped.iter().map(|t| c.schema.tables[*t].name.as_str()).collect();
         policy_text = format!("{policy_text} unscoped ({})", names.join(", "));
     }
+    let mut used = vec![false; exempt.len()];
     if policy == Policy::Operator {
         if let Some(e) = exempt.first() {
             c.err(
@@ -1893,7 +1894,6 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         }
     } else {
         let created = writes::created(&stmts);
-        let mut used = vec![false; exempt.len()];
         for st in &stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
@@ -2021,23 +2021,6 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             );
             covered = false;
         }
-        // Pas de dérogation de précaution : chacune répond à une écriture
-        // que la règle ne couvre pas.
-        for (e, used) in exempt.iter().zip(used) {
-            if !used {
-                let tn = c.schema.tables[e.0].name.clone();
-                c.err(
-                    "E0305",
-                    e.1,
-                    format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled",
-                        a.name.name
-                    ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` that creates a row is never checked",
-                );
-                covered = false;
-            }
-        }
     }
     // Une ingestion `json_each` ne rattache rien à une ligne d'autrui et ne
     // lit rien d'une ligne d'autrui (E0409) : chaque table qu'elle lit est à
@@ -2057,7 +2040,6 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 _ => None,
             })
             .collect();
-        let used: Vec<&str> = unit.slot_names.iter().map(|(_, n)| n.as_str()).collect();
         let ingests = stmts.iter().filter_map(|st| match st {
             CStmt::InsertSelect { query, .. } if query.series.as_ref().is_some_and(|g| g.each.is_some()) => Some(query),
             _ => None,
@@ -2066,6 +2048,18 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         for (k, query) in ingests.enumerate() {
             let sel = sources.get(k).copied();
             for u in ingest::untied(&c.schema, query, public) {
+                // Une table partagée, déclarée par `unscoped (t)` : l'auteur
+                // répond lui-même du contrôle (rapport n° 33, H1). La
+                // dérogation ne couvre qu'une table sans colonne de compte
+                // (sinon la correction est de la comparer), et jamais une
+                // action `public`, qui n'a pas d'utilisateur ; elle compte
+                // alors comme employée, l'E0409 dit quoi faire.
+                if let Some(i) = unscoped.iter().position(|t| *t == u.table) {
+                    used[i] = true;
+                    if !public && ingest::tie(&c.schema, u.table, "x").is_none() {
+                        continue;
+                    }
+                }
                 let tn = c.schema.tables[u.table].name.clone();
                 let alias = unit
                     .slot_names
@@ -2115,10 +2109,30 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                         alias: &alias,
                         has_where: if u.sub { None } else { sel.map(|s| s.where_.is_some()) },
                         public,
-                        used: &used,
+                        rule: &rule_text,
+                        unscoped: &unscoped,
                     },
                 );
                 c.err("E0409", span, msg, fix);
+                covered = false;
+            }
+        }
+    }
+    if policy != Policy::Operator {
+        // Pas de dérogation de précaution : chacune répond à une écriture
+        // que la règle ne couvre pas.
+        for (e, used) in exempt.iter().zip(used) {
+            if !used {
+                let tn = c.schema.tables[e.0].name.clone();
+                c.err(
+                    "E0305",
+                    e.1,
+                    format!(
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, and no `json_each` feed that reads rows of `{tn}` not tied to the user",
+                        a.name.name
+                    ),
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, or for a shared table read by a feed; an `insert` that creates a row is never checked",
+                );
                 covered = false;
             }
         }

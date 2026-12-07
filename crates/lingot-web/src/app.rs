@@ -643,6 +643,7 @@ fn refuses<R: Reader>(
     params: &[Option<Value>],
     user: Option<u64>,
     now: i64,
+    spent: &std::cell::Cell<u64>,
 ) -> Option<ExecError> {
     if user.is_none() || !matches!(policy, Policy::Expr(_)) {
         return None;
@@ -655,7 +656,9 @@ fn refuses<R: Reader>(
     }
     let mut vals: Vec<Value> = params.iter().map(|v| v.clone().unwrap_or(Value::Null)).collect();
     vals.resize(nvals.max(vals.len()), Value::Null);
-    let ex = Exec::new(schema, r, &vals, user, now);
+    // `spent` : le budget de la requête, partagé par les règles d'un `or` de
+    // vues (rapport n° 33, B1).
+    let ex = Exec::new(schema, r, &vals, user, now).sharing(spent);
     check_policy(&ex, policy, &mut Slots::new(nslots)).err()
 }
 
@@ -2319,6 +2322,7 @@ impl App {
                 &vals,
                 client.user,
                 self.clock.now(),
+                &std::cell::Cell::new(0),
             )?;
             Some(match e {
                 ExecError::Failed(code) => fail(&code, None, ""),
@@ -2657,17 +2661,34 @@ impl App {
             if !api.operator
                 && let Ok(r) = self.read(program)
             {
+                // Un seul budget pour la requête, quel que soit le nombre de
+                // vues de l'`or` jugées.
+                let spent = std::cell::Cell::new(0);
                 let judge = |policy: &Policy, nvals: usize, nslots: usize| {
-                    refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now)
+                    refuses(&program.schema, &r, policy, nvals, nslots, &params, user, now, &spent)
                 };
                 let refusal = if api.is_view {
-                    // `or` : refusé si toutes les vues refusent.
-                    let mut views = std::iter::once(api.target)
+                    // `or` : refusé si toutes les vues refusent ; le budget
+                    // épuisé en chemin se dit `too_costly`, comme sur la
+                    // voie ordinaire.
+                    let views = std::iter::once(api.target)
                         .chain(api.alts.iter().copied())
                         .map(|v| &program.views[v]);
-                    views
-                        .all(|v| matches!(judge(&v.policy, v.params.len(), v.nslots), Some(ExecError::Forbidden)))
-                        .then_some(ExecError::Forbidden)
+                    let mut verdict = Some(ExecError::Forbidden);
+                    for v in views {
+                        match judge(&v.policy, v.params.len(), v.nslots) {
+                            Some(ExecError::Forbidden) => {}
+                            Some(e @ ExecError::Failed(_)) if exec_code(&e) == "too_costly" => {
+                                verdict = Some(e);
+                                break;
+                            }
+                            _ => {
+                                verdict = None;
+                                break;
+                            }
+                        }
+                    }
+                    verdict
                 } else {
                     let a = &program.actions[api.target];
                     if a.builtin.is_none() {
