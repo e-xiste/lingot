@@ -888,3 +888,86 @@ async fn a_hot_migration_under_writes_leaves_no_old_row() {
         )]
     );
 }
+
+/// Une colonne `decimal(s)` s'ajoute comme toute autre, avec son défaut
+/// écrit à son échelle ; changer d'échelle, ou passer d'`int` à `decimal`,
+/// est un changement de type : refusé, sans conversion.
+#[tokio::test(flavor = "multi_thread")]
+async fn decimal_columns_are_added_but_never_converted() {
+    let c = Case::new("decimal");
+    c.seed();
+    let tables = swap(
+        TABLES,
+        "  ref_id id\n",
+        "  ref_id id,\n  price decimal(2) not null default 9.5,\n  rate decimal(4),\n  qty int not null default 2\n",
+    );
+    let b = app(&tables, "notes", "title", ", n.price, n.rate, n.qty", "");
+    let plan = [
+        "add column notes.price decimal(2) not null default 9.50 (3 rows)",
+        "add column notes.rate decimal(4) (3 rows)",
+        "add column notes.qty int not null default 2 (3 rows)",
+    ];
+    assert_eq!(c.migrate(&b, SchemaMode::DryRun).unwrap().plan, plan);
+    assert_eq!(c.applied(&b), plan);
+    assert_eq!(
+        c.read(&b, "/_test/notes").await,
+        "{\"rows\":[{\"id\":1,\"title\":\"a\",\"price\":\"9.50\",\"rate\":null,\"qty\":2},{\"id\":2,\"title\":\"b\",\"price\":\"9.50\",\"rate\":null,\"qty\":2},{\"id\":3,\"title\":\"c\",\"price\":\"9.50\",\"rate\":null,\"qty\":2}]}"
+    );
+    // Le modèle gardé dans la base nomme l'échelle.
+    let again = c.migrate(&b, SchemaMode::Apply).unwrap();
+    assert_eq!((again.plan.len(), again.applied), (0, false));
+
+    // Autre échelle.
+    let rescaled = app(
+        &swap(
+            &tables,
+            "price decimal(2) not null default 9.5",
+            "price decimal(3) not null default 9.5",
+        ),
+        "notes",
+        "title",
+        ", n.price, n.rate, n.qty",
+        "",
+    );
+    let e = c.refused(&rescaled);
+    assert!(
+        e.message.contains(
+            "column `notes.price` changes type from `decimal(2)` to `decimal(3)`: a migration does not convert values"
+        ),
+        "{e}"
+    );
+    assert!(e.fix.contains("keep `price decimal(2)`"), "{e}");
+    // `int` vers `decimal`, et retour.
+    let widened = app(
+        &swap(
+            &tables,
+            "qty int not null default 2",
+            "qty decimal(2) not null default 2",
+        ),
+        "notes",
+        "title",
+        ", n.price, n.rate, n.qty",
+        "",
+    );
+    let e = c.refused(&widened);
+    assert!(
+        e.message
+            .contains("column `notes.qty` changes type from `int` to `decimal(2)`"),
+        "{e}"
+    );
+    let narrowed = app(
+        &swap(&tables, "rate decimal(4),", "rate int,"),
+        "notes",
+        "title",
+        ", n.price, n.rate, n.qty",
+        "",
+    );
+    let e = c.refused(&narrowed);
+    assert!(
+        e.message
+            .contains("column `notes.rate` changes type from `decimal(4)` to `int`"),
+        "{e}"
+    );
+    // Rien n'a bougé : la source d'avant sert toujours la base.
+    assert!(c.read(&b, "/_test/notes").await.contains("\"price\":\"9.50\""));
+}
