@@ -14,8 +14,14 @@
 //! compte (`references auth_user(id)`, ou `id` remplie par `default
 //! session.user_id` ; `id` pour `auth_user`) et `session.user_id`.
 //!
+//! ou bien (tables d'autorité, 7 décembre 2026) un `exists` non nié de
+//! premier niveau corrélé sur sa clé (`m.list_id = x.id`), sur une table dont
+//! les colonnes de la corrélation et du compte sont de confiance
+//! (`authority.rs`) : une table d'appartenance que seuls ceux qui contrôlent
+//! la ligne remplissent.
+//!
 //! Plus stricte que le lien d'E0305 (`writes.rs`) : aucune chaîne de
-//! jointures, aucun `exists`. Une chaîne passe par une colonne que
+//! jointures. Une chaîne passe par une colonne que
 //! l'utilisateur écrit lui-même (`insert` n'est pas contrôlé) :
 //! `mine.parent = x.id`, où `mine` est la liste de l'utilisateur et `parent`
 //! une clé qu'il a choisie, désignerait la liste d'un autre (rapport n° 32,
@@ -26,9 +32,10 @@
 //! plus. Une table partagée, sans colonne de compte, se lit sous `operator`
 //! ou se déclare par `unscoped (t)` (`lib.rs`).
 
+use crate::authority::Trust;
 use crate::compile::visit_query;
 use crate::ir::*;
-use crate::writes::{is_session_eq, owner_col, top_eqs, unscoped_with};
+use crate::writes::{is_session_eq, owner_col, tied_steps, top_eqs, unscoped_with};
 use lingot_store::schema::TABLE_AUTH_USER;
 
 fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
@@ -48,25 +55,27 @@ pub struct Untied {
 }
 
 /// Vrai si l'étape `slot` de `q` est à l'utilisateur par elle-même : elle
-/// porte, au premier niveau, `colonne de compte = session.user_id`. Aucun
-/// `exists` ne lie (rapport n° 33, H1) : Lingot ne sait pas quelle table
-/// d'appartenance porte une autorité, et une table que l'utilisateur remplit
-/// lui-même suffirait à « lier » la ligne d'un autre.
-pub(crate) fn own_tied(schema: &Schema, q: &Query, slot: usize) -> bool {
-    top_eqs(q).iter().any(|e| e.slot == slot && is_session_eq(schema, e))
+/// porte, au premier niveau, `colonne de compte = session.user_id`, ou un
+/// `exists` la désigne par sa clé depuis une table d'autorité (colonnes de
+/// confiance, `authority.rs`). Une table que l'utilisateur remplit lui-même
+/// ne lie rien (rapport n° 33, H1).
+pub(crate) fn own_tied(schema: &Schema, q: &Query, slot: usize, trust: &Trust) -> bool {
+    let eqs = top_eqs(q);
+    eqs.iter().any(|e| e.slot == slot && is_session_eq(schema, e))
+        || tied_steps(schema, q, &eqs, trust, true).contains(&slot)
 }
 
 /// Tables d'une ingestion `json_each` qui ne sont pas à l'utilisateur : vide
 /// si la requête n'est pas menée par `json_each`. Une action `public` n'a
 /// pas d'utilisateur : toutes ses tables le sont.
-pub fn untied(schema: &Schema, q: &Query, public: bool) -> Vec<Untied> {
+pub fn untied(schema: &Schema, q: &Query, public: bool, trust: &Trust) -> Vec<Untied> {
     if q.series.as_ref().is_none_or(|g| g.each.is_none()) {
         return Vec::new();
     }
     let mut out = Vec::new();
     let mut check = |sub: &Query, nested: bool| {
         for s in &sub.steps {
-            if public || !own_tied(schema, sub, s.slot) {
+            if public || !own_tied(schema, sub, s.slot, trust) {
                 out.push(Untied {
                     slot: s.slot,
                     table: s.table,
@@ -152,12 +161,12 @@ pub fn fix(schema: &Schema, f: &FixCtx) -> String {
             f.action
         ),
         None => format!(
-            "`{tn}` has no column that holds an account, and no other table can tie it to the user (a table of members or of favourites is filled by the users themselves): give it one (`owner id not null references auth_user(id)`) and compare it to `session.user_id` through `{a}`; or {}",
+            "`{tn}` has no column that holds an account: give it one (`owner id not null references auth_user(id)`) and compare it to `session.user_id` through `{a}`; or tie `{a}` by an `exists` on a table of members correlated on `{a}.id`, whose columns are trusted (written only by actions whose policies control them: see `authority` in `lingot access`; a table each user fills for himself ties nothing); or {}",
             shared_ways(schema, f.action, rule, f.unscoped, f.table)
         ),
     };
     format!(
-        "{start}{tie_txt}. Only a column of `{a}` that holds an account, compared to `session.user_id`, counts: not a chain of joins, an `exists` on another table, a column another row points to, or a parameter checked by the policy. An element naming another user's row then gives no row"
+        "{start}{tie_txt}. Only a column of `{a}` that holds an account, compared to `session.user_id`, or a trusted table of members, counts: not a chain of joins, a column any user writes, or a parameter checked by the policy. An element naming another user's row then gives no row"
     )
 }
 

@@ -107,17 +107,24 @@ fn json_id_names_a_row_of_the_user_by_a_join() {
         "authenticated",
         "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on json_id(e.value, '/l') = x.id and x.name <> '' where x.owner = session.user_id;",
     ));
-    // Rapport n° 33, H1 (changement de règle délibéré, 7 décembre 2026) :
-    // un `exists` sur une table d'appartenance ne lie plus. Lingot ne sait
-    // pas quelle table porte une autorité ; l'utilisateur remplit lui-même
-    // `members` (ou des favoris, ou la table écrite).
-    refused(
-        &action(
-            "authenticated",
-            "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') where exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id);",
-        ),
-        "E0409",
-        "rows of `lists`",
+    // Rapport n° 33, H1, puis tables d'autorité (changements de règle
+    // délibérés, 7 décembre 2026) : un `exists` sur une table d'appartenance
+    // ne lie que si ses colonnes sont de confiance. Ici chacun s'inscrit
+    // lui-même dans `members` (`join_list`) : refusé.
+    let by_member = action(
+        "authenticated",
+        "insert into items (list_id, title) select x.id, 'a' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') where exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id);",
+    );
+    let free = "action join_list(list_id id) as\nbegin\n  insert into members (list_id, user_id) values (:list_id, session.user_id);\nend;\npolicy join_list: authenticated;";
+    refused(&format!("{by_member}\n{free}"), "E0409", "rows of `lists`");
+    // Le propriétaire seul y ajoute un membre : `members` est une table
+    // d'autorité, l'`exists` lie.
+    let owner = "action invite(list_id id, who id) as\nbegin\n  insert into members (list_id, user_id) values (:list_id, :who);\nend;\npolicy invite: exists (select 1 from lists l where l.id = :list_id and l.owner = session.user_id);";
+    let p = ok(&format!("{by_member}\n{owner}"));
+    let text = access_text(&p);
+    assert!(
+        text.contains("trusted: lists.owner, members.list_id, members.user_id"),
+        "{text}"
     );
     // Deux tables désignées par l'élément, chacune liée par elle-même
     // (rapport n° 32, M2 : `members` porte son propre `user_id`).
@@ -516,9 +523,17 @@ fn the_fixes_of_e0409_compile_as_they_are() {
     let shared = format!("{MORE}\n{}", action("authenticated unscoped (boards)", stmt));
     let p = ok(&shared);
     assert!(access_text(&p).starts_with("review first\n"), "{}", access_text(&p));
-    // L'`exists` d'appartenance, écrit à la main, ne lie pas non plus.
+    // L'`exists` d'appartenance, écrit à la main, ne lie pas non plus quand
+    // chacun s'inscrit lui-même dans `board_members` (tables d'autorité,
+    // changement de règle délibéré du 7 décembre 2026 : sans écriture libre,
+    // la table serait de confiance et l'`exists` lierait).
     let member = "insert into cards (board_id, title) select x.id, 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b') where exists (select 1 from board_members b where b.board_id = x.id and b.user_id = session.user_id and b.role in ('editor'));";
-    refused(&more("authenticated", member), "E0409", "rows of `boards`");
+    let free = "action join_board(board_id id) as\nbegin\n  insert into board_members (board_id, user_id, role) values (:board_id, session.user_id, 'editor');\nend;\npolicy join_board: authenticated;";
+    refused(
+        &format!("{}\n{free}", more("authenticated", member)),
+        "E0409",
+        "rows of `boards`",
+    );
     // La jointure de la table de membres ne remplace pas l'`exists`.
     let joined = "insert into cards (board_id, title) select x.id, 't' from json_each(:doc, '') e join boards x on x.id = json_id(e.value, '/b') join board_members m on m.board_id = x.id and m.user_id = session.user_id;";
     refused(&more("authenticated", joined), "E0409", "rows of `boards`");

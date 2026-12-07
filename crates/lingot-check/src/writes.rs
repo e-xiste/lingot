@@ -74,11 +74,15 @@
 //! autre issue est la dérogation écrite `unscoped (t1, t2)` de la règle,
 //! visible dans `lingot access`.
 //!
-//! Limite connue : rien ne distingue une table de membres d'une table que
-//! l'utilisateur remplit lui-même (`insert` n'est pas contrôlé). La règle
-//! attrape l'écriture dont la ligne n'est liée à personne, pas l'application
-//! qui laisse chacun s'inscrire où il veut.
+//! **Tables d'autorité** (7 décembre 2026, `authority.rs`) : dans le bras
+//! `exists` de la règle et dans (B), une égalité qui relie, `colonne = :p` et
+//! `colonne de compte = session.user_id` ne comptent que sur des colonnes de
+//! confiance (chaque écriture de l'application y met une valeur contrôlée),
+//! du côté de l'utilisateur (`reach`). Une table que chacun remplit
+//! librement (une liste dont on choisit le `parent`, une table où l'on
+//! s'inscrit soi-même) ne relie plus rien. (A) reste sans condition.
 
+use crate::authority::Trust;
 use crate::ir::*;
 use lingot_store::schema::{DefaultKind, TABLE_AUTH_USER};
 
@@ -93,8 +97,8 @@ pub(crate) struct TopEq<'a> {
 
 /// Ce que la règle compare à un paramètre : la colonne et son domaine.
 #[derive(Clone, Copy)]
-struct Control {
-    domain: usize,
+pub(crate) struct Control {
+    pub domain: usize,
     table: usize,
     col: usize,
 }
@@ -113,7 +117,7 @@ pub struct Uncovered {
     pub created_other: Option<(usize, usize)>,
 }
 
-fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+pub(crate) fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
     if col == 0 {
         Some(table)
     } else {
@@ -124,7 +128,7 @@ fn domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
 /// Deux colonnes qui désignent la même ligne : même domaine, connu, et qui
 /// n'est pas `auth_user`. `o.qty = orders.qty` ne relie rien, `o.buyer =
 /// orders.buyer` non plus.
-fn same_row(schema: &Schema, a: (usize, usize), b: (usize, usize)) -> bool {
+pub(crate) fn same_row(schema: &Schema, a: (usize, usize), b: (usize, usize)) -> bool {
     match (domain(schema, a.0, a.1), domain(schema, b.0, b.1)) {
         (Some(x), Some(y)) => x == y && x != TABLE_AUTH_USER,
         _ => false,
@@ -204,41 +208,19 @@ pub(crate) fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
             || (e.col != 0 && c.references.is_none() && c.ty == ColType::Id && c.default == DefaultKind::SessionUser))
 }
 
-/// Vrai si une étape de `from` est une étape de `to`, ou lui est reliée par
-/// des égalités de premier niveau entre colonnes identifiantes de la requête.
-fn linked(schema: &Schema, q: &Query, eqs: &[TopEq], from: &[usize], to: &[usize]) -> bool {
-    let table_of = |slot: usize| q.steps.iter().find(|s| s.slot == slot).map(|s| s.table);
-    let mut reach = from.to_vec();
-    let mut grown = true;
-    while grown {
-        grown = false;
-        for e in eqs {
-            let CExpr::Col { slot, col } = *e.rhs else { continue };
-            let Some(t) = table_of(slot) else { continue };
-            if !same_row(schema, (e.table, e.col), (t, col)) {
-                continue;
-            }
-            for (a, b) in [(e.slot, slot), (slot, e.slot)] {
-                if reach.contains(&a) && !reach.contains(&b) {
-                    reach.push(b);
-                    grown = true;
-                }
-            }
-        }
-    }
-    reach.iter().any(|s| to.contains(s))
-}
-
-/// Étapes de la requête *liées à l'utilisateur* : celles qui portent une
-/// égalité de premier niveau avec `session.user_id`, et celles qu'un `exists`
-/// non nié de premier niveau désigne par une corrélation sur une colonne
-/// identifiante, quand l'étape corrélée de cet `exists` est elle-même reliée
-/// à une étape liée à l'utilisateur. Un `exists` imbriqué et corrélé dit la
-/// même chose que la jointure correspondante.
-fn user_steps(schema: &Schema, q: &Query, eqs: &[TopEq]) -> Vec<usize> {
+/// Étapes *liées à l'utilisateur* d'une requête, au sens strict des tables
+/// d'autorité : celles qui portent `colonne de compte = session.user_id` au
+/// premier niveau, la colonne étant de confiance, et celles qu'un `exists`
+/// non nié de premier niveau désigne par une corrélation, quand l'étape
+/// corrélée de cet `exists` est atteinte depuis l'utilisateur (`reach`) et
+/// que sa colonne de corrélation est de confiance. `key_only` : la
+/// corrélation porte sur la clé de l'étape désignée (`m.list_id = x.id`),
+/// pas sur une de ses clés étrangères : l'étape est alors une ligne de
+/// l'utilisateur, pas seulement un contenu d'une de ses lignes.
+pub(crate) fn tied_steps(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, key_only: bool) -> Vec<usize> {
     let mut out: Vec<usize> = eqs
         .iter()
-        .filter(|e| is_session_eq(schema, e))
+        .filter(|e| is_session_eq(schema, e) && trust.trusted(e.table, e.col))
         .map(|e| e.slot)
         .collect();
     for t in top_terms(q) {
@@ -250,12 +232,14 @@ fn user_steps(schema: &Schema, q: &Query, eqs: &[TopEq]) -> Vec<usize> {
             continue;
         };
         let sub_eqs = top_eqs(sub);
-        let sub_user = user_steps(schema, sub, &sub_eqs);
+        let sub_reach = reach(schema, sub, &sub_eqs, trust, &[]);
         for e in &sub_eqs {
             if let CExpr::Col { slot, col } = *e.rhs
                 && let Some(outer) = q.steps.iter().find(|s| s.slot == slot)
+                && (!key_only || col == 0)
                 && same_row(schema, (e.table, e.col), (outer.table, col))
-                && linked(schema, sub, &sub_eqs, &[e.slot], &sub_user)
+                && sub_reach.contains(&e.slot)
+                && trust.trusted(e.table, e.col)
             {
                 out.push(slot);
             }
@@ -264,16 +248,50 @@ fn user_steps(schema: &Schema, q: &Query, eqs: &[TopEq]) -> Vec<usize> {
     out
 }
 
+/// Étapes d'une requête que l'utilisateur atteint : les étapes liées
+/// (`tied_steps`), puis, de proche en proche, par une égalité de premier
+/// niveau `u.a = v.b` entre colonnes de même domaine (autre qu'`auth_user`).
+/// On passe de `u`, atteinte, à `v` si `u.a` est de confiance : `u.a` est ce
+/// que la ligne de l'utilisateur affirme désigner (`mine.parent`,
+/// `m.list_id`), et une colonne que chacun écrit librement n'affirme rien.
+/// Une clé (`id`) est toujours de confiance : `v` dont la clé étrangère
+/// désigne `u` est un contenu de `u` (le droit sur le conteneur vaut pour le
+/// contenu). `seeds` : étapes déjà atteintes par ailleurs (une ligne que la
+/// règle contrôle, pour `authority.rs`).
+pub(crate) fn reach(schema: &Schema, q: &Query, eqs: &[TopEq], trust: &Trust, seeds: &[usize]) -> Vec<usize> {
+    let table_of = |slot: usize| q.steps.iter().find(|s| s.slot == slot).map(|s| s.table);
+    let mut reached = tied_steps(schema, q, eqs, trust, false);
+    reached.extend_from_slice(seeds);
+    let mut grown = true;
+    while grown {
+        grown = false;
+        for e in eqs {
+            let CExpr::Col { slot, col } = *e.rhs else { continue };
+            let Some(t) = table_of(slot) else { continue };
+            if !same_row(schema, (e.table, e.col), (t, col)) {
+                continue;
+            }
+            for (a, ac, b) in [(e.slot, (e.table, e.col), slot), (slot, (t, col), e.slot)] {
+                if reached.contains(&a) && !reached.contains(&b) && trust.trusted(ac.0, ac.1) {
+                    reached.push(b);
+                    grown = true;
+                }
+            }
+        }
+    }
+    reached
+}
+
 /// Colonnes par lesquelles la règle `e` contrôle le paramètre `p` : vide si
 /// elle ne le contrôle pas.
-fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
+fn controls(schema: &Schema, e: &CExpr, p: usize, trust: &Trust) -> Vec<Control> {
     let is_p = |x: &CExpr| matches!(x, CExpr::Param(i) if *i == p);
     match e {
-        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p)).collect(),
+        CExpr::And(v) => v.iter().flat_map(|x| controls(schema, x, p, trust)).collect(),
         CExpr::Or(v) => {
             let mut all: Option<Vec<Control>> = None;
             for branch in v {
-                let c = controls(schema, branch, p);
+                let c = controls(schema, branch, p, trust);
                 if c.is_empty() {
                     return Vec::new();
                 }
@@ -289,9 +307,12 @@ fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
         }
         CExpr::Exists { query, negated: false } => {
             let eqs = top_eqs(query);
-            let user = user_steps(schema, query, &eqs);
+            let reached = reach(schema, query, &eqs, trust, &[]);
+            // `colonne = :p` sur une étape atteinte, la colonne étant de
+            // confiance : `mine.parent = :p` ne dit rien si chacun écrit
+            // `parent` librement.
             eqs.iter()
-                .filter(|e| is_p(e.rhs) && linked(schema, query, &eqs, &[e.slot], &user))
+                .filter(|e| is_p(e.rhs) && reached.contains(&e.slot) && trust.trusted(e.table, e.col))
                 .filter_map(|e| {
                     // Un compte ne se contrôle que par l'identité.
                     domain(schema, e.table, e.col)
@@ -317,9 +338,9 @@ fn controls(schema: &Schema, e: &CExpr, p: usize) -> Vec<Control> {
     }
 }
 
-fn policy_controls(schema: &Schema, policy: &Policy, p: usize) -> Vec<Control> {
+pub(crate) fn policy_controls(schema: &Schema, policy: &Policy, p: usize, trust: &Trust) -> Vec<Control> {
     match policy {
-        Policy::Expr(e) => controls(schema, e, p),
+        Policy::Expr(e) => controls(schema, e, p, trust),
         _ => Vec::new(),
     }
 }
@@ -351,16 +372,21 @@ pub fn write_covered(
     created: &[(usize, usize)],
     nparams: usize,
     q: &Query,
+    trust: &Trust,
 ) -> Result<(), Uncovered> {
     let slot = q.steps[0].slot;
     let eqs = top_eqs(q);
-    // (A) et (B) : la ligne écrite est liée à l'utilisateur.
-    if user_steps(schema, q, &eqs).contains(&slot) {
+    // (A) : la ligne écrite porte elle-même `compte = session.user_id`.
+    // (B) : un `exists` la relie à une ligne de l'utilisateur, par des
+    // colonnes de confiance.
+    if eqs.iter().any(|e| e.slot == slot && is_session_eq(schema, e))
+        || tied_steps(schema, q, &eqs, trust, false).contains(&slot)
+    {
         return Ok(());
     }
     let mut why = Uncovered::default();
     for e in eqs.iter().filter(|e| e.slot == slot) {
-        if param_covers(schema, policy, created, nparams, e, &mut why) {
+        if param_covers(schema, policy, created, nparams, e, &mut why, trust) {
             return Ok(());
         }
     }
@@ -376,6 +402,7 @@ fn param_covers(
     nparams: usize,
     e: &TopEq,
     why: &mut Uncovered,
+    trust: &Trust,
 ) -> bool {
     let (CExpr::Param(p), Some(d)) = (e.rhs, domain(schema, e.table, e.col)) else {
         return false;
@@ -389,7 +416,7 @@ fn param_covers(
         return false;
     }
     // (C)
-    let ctl = policy_controls(schema, policy, *p);
+    let ctl = policy_controls(schema, policy, *p, trust);
     if ctl.iter().any(|c| c.domain == d) {
         return true;
     }
@@ -426,6 +453,7 @@ fn param_covers(
 ///
 /// Un calcul, une constante, une valeur lue de l'élément d'un flux ne
 /// couvrent rien : le flux nommerait la ligne d'un autre.
+#[allow(clippy::too_many_arguments)]
 pub fn upsert_covered(
     schema: &Schema,
     policy: &Policy,
@@ -434,6 +462,7 @@ pub fn upsert_covered(
     table: usize,
     key: &[(usize, Option<&CExpr>)],
     q: Option<&Query>,
+    trust: &Trust,
 ) -> Result<(), Uncovered> {
     let mut why = Uncovered::default();
     for &(col, value) in key {
@@ -445,7 +474,7 @@ pub fn upsert_covered(
             rhs,
         };
         // (A)
-        if is_session_eq(schema, &e) || param_covers(schema, policy, created, nparams, &e, &mut why) {
+        if is_session_eq(schema, &e) || param_covers(schema, policy, created, nparams, &e, &mut why, trust) {
             return Ok(());
         }
         // (E)
@@ -457,7 +486,7 @@ pub fn upsert_covered(
             // jointures ni une clé étrangère que l'utilisateur a écrite.
             if *c2 == 0
                 && same_row(schema, (table, col), (step.table, *c2))
-                && crate::ingest::own_tied(schema, q, *slot)
+                && crate::ingest::own_tied(schema, q, *slot, trust)
             {
                 return Ok(());
             }
@@ -511,12 +540,18 @@ pub fn upsert_fix(schema: &Schema, action: &str, rule: &str, unscoped: &[usize],
 
 /// Applique la règle au compte visé par `auth_set_password` ou
 /// `auth_revoke_tokens`.
-pub fn account_covered(schema: &Schema, policy: &Policy, created: &[(usize, usize)], user: &CExpr) -> bool {
+pub fn account_covered(
+    schema: &Schema,
+    policy: &Policy,
+    created: &[(usize, usize)],
+    user: &CExpr,
+    trust: &Trust,
+) -> bool {
     match user {
         CExpr::SessionUser => true,
         CExpr::Param(p) => {
             created.contains(&(*p, TABLE_AUTH_USER))
-                || policy_controls(schema, policy, *p)
+                || policy_controls(schema, policy, *p, trust)
                     .iter()
                     .any(|c| c.domain == TABLE_AUTH_USER)
         }

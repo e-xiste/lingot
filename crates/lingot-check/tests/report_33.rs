@@ -113,6 +113,31 @@ fn action(policy: &str, stmt: &str) -> String {
     format!("action a(doc json = null) as\nbegin\n  {stmt}\nend;\npolicy a: {policy};")
 }
 
+/// Écritures libres (tables d'autorité, 7 décembre 2026) : chacun choisit le
+/// parent de sa liste, la liste d'une entrée, le tableau d'une épingle. Sans
+/// elles, aucune action n'écrirait ces colonnes, qui seraient de confiance.
+const FREE: &str = "
+action new_list(parent id = null) as
+begin
+  insert into lists (owner, name, parent) values (session.user_id, 'n', :parent);
+end;
+policy new_list: authenticated;
+action put_entry(list_id id) as
+begin
+  insert into entries (list_id, ref) values (:list_id, 'r');
+end;
+policy put_entry: authenticated;
+action pin(board_id id) as
+begin
+  insert into pins (board_id) values (:board_id);
+end;
+policy pin: authenticated;
+";
+
+fn free(policy: &str, stmt: &str) -> String {
+    format!("{}\n{FREE}", action(policy, stmt))
+}
+
 #[test]
 fn an_exists_on_a_table_the_user_fills_ties_nothing() {
     // Forme 1 (`s5.py`) : la chaîne `parent` du rapport n° 32, dans un
@@ -121,19 +146,32 @@ fn an_exists_on_a_table_the_user_fills_ties_nothing() {
     let ing = format!(
         "insert into items (list_id, title) select x.id, 't' from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') {parent};"
     );
-    has(&errors(&action("authenticated", &ing)), "E0409", "rows of `lists`");
+    has(&errors(&free("authenticated", &ing)), "E0409", "rows of `lists`");
     let ups = format!(
         "insert into entries (list_id, ref, val) select x.id, coalesce(json_text(e.value, '/r'), ''), json_text(e.value, '/v') from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') {parent} on conflict (list_id, ref) do update set val = excluded.val;"
     );
-    let errs = errors(&action("authenticated", &ups));
+    let errs = errors(&free("authenticated", &ups));
     has(&errs, "E0409", "rows of `lists`");
     let e = has(&errs, "E0305", "updates on conflict rows of `entries`");
-    assert!(!e.fix.contains("exists ("), "{e:?}");
+    // Tables d'autorité (changement délibéré, 7 décembre 2026) : la
+    // correction nomme l'écriture libre de `lists.parent` (`new_list`) et
+    // propose d'en contrôler la valeur par le propriétaire de la liste ;
+    // jamais d'`exists` sur la chaîne `parent` ni sur une table de membres.
+    assert!(
+        e.message.contains("`lists.parent`") && e.message.contains("`new_list`"),
+        "{e:?}"
+    );
+    assert!(!e.fix.contains("mine.parent") && !e.fix.contains("members"), "{e:?}");
+    assert!(
+        e.fix
+            .contains("exists (select 1 from lists x where x.id = :parent and x.owner = session.user_id)"),
+        "{e:?}"
+    );
 
     // Forme 3 : la table écrite elle-même (une entrée qu'on a insérée dans
     // la liste d'un autre).
     let selfm = "insert into entries (list_id, ref, val) select x.id, coalesce(json_text(e.value, '/r'), ''), json_text(e.value, '/v') from json_each(:doc, '') e join lists x on x.id = json_id(e.value, '/l') where exists (select 1 from entries z where z.list_id = x.id and z.owner = session.user_id) on conflict (list_id, ref) do update set val = excluded.val;";
-    let errs = errors(&action("authenticated", selfm));
+    let errs = errors(&free("authenticated", selfm));
     has(&errs, "E0409", "rows of `lists`");
     has(&errs, "E0305", "`entries`");
 
@@ -166,12 +204,12 @@ fn a_table_without_an_account_is_operator_or_declared_unscoped() {
         ");",
         ") where exists (select 1 from pins p where p.board_id = x.id and p.user_id = session.user_id);",
     );
-    has(&errors(&action("authenticated", &pinned)), "E0409", "rows of `boards`");
+    has(&errors(&free("authenticated", &pinned)), "E0409", "rows of `boards`");
     let ups = pinned.replace(
         ";",
         " on conflict (board_id, ref) do update set title = excluded.title;",
     );
-    let errs = errors(&action("authenticated", &ups));
+    let errs = errors(&free("authenticated", &ups));
     has(&errs, "E0409", "rows of `boards`");
     has(&errs, "E0305", "`cards`");
 
@@ -188,11 +226,23 @@ fn a_table_without_an_account_is_operator_or_declared_unscoped() {
     );
     has(&errors(&action("authenticated", &ups)), "E0305", "`cards`");
     ok(&action("authenticated unscoped (boards, cards)", &ups));
-    // Un filtre de rôle reste permis, sous la responsabilité de l'auteur.
-    ok(&action(
-        "authenticated unscoped (boards)",
-        &bare.replace(");", ") where exists (select 1 from board_members m where m.board_id = x.id and m.user_id = session.user_id and m.role in ('editor'));"),
+    // Un filtre de rôle reste permis, sous la responsabilité de l'auteur,
+    // quand chacun s'inscrit lui-même dans `board_members`.
+    let by_role = bare.replace(");", ") where exists (select 1 from board_members m where m.board_id = x.id and m.user_id = session.user_id and m.role in ('editor'));");
+    let join = "action join_board(board_id id) as\nbegin\n  insert into board_members (board_id, user_id, role) values (:board_id, session.user_id, 'editor');\nend;\npolicy join_board: authenticated;";
+    ok(&format!(
+        "{}\n{join}",
+        action("authenticated unscoped (boards)", &by_role)
     ));
+    // Tables d'autorité (changement de règle délibéré, 7 décembre 2026) :
+    // aucune action n'écrit `board_members` librement, la table est de
+    // confiance et l'`exists` lie ; la dérogation devient inutile.
+    ok(&action("authenticated", &by_role));
+    has(
+        &errors(&action("authenticated unscoped (boards)", &by_role)),
+        "E0305",
+        "`unscoped` names `boards`",
+    );
 }
 
 #[test]

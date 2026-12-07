@@ -6,6 +6,7 @@
 //! les vues et les actions ont besoin, la seconde produit les plans sur les
 //! index figés.
 
+mod authority;
 pub mod batches;
 pub mod catalog;
 pub mod compile;
@@ -394,6 +395,7 @@ pub fn check(src: &SourceSet) -> Checked {
         effects: Vec::new(),
         json_id_at: Vec::new(),
         insert_target: None,
+        authority: Vec::new(),
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -444,6 +446,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let sigs = std::mem::take(&mut c.effects);
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
+    let authority = std::mem::take(&mut c.authority);
     let mut errors = c.errs;
     // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
     // est rendue.
@@ -495,6 +498,7 @@ pub fn check(src: &SourceSet) -> Checked {
             schedules,
             migrations,
             effects,
+            authority,
             downloads,
             predicates: d
                 .predicates
@@ -1344,9 +1348,40 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         views.push(compile_view(c, v, policies.get(v.name.name.as_str()).copied()));
     }
     let mut actions: Vec<Option<Action>> = builtin_actions(c.operator).into_iter().map(Some).collect();
+    let mut pending: Vec<(usize, &ast::ActionDecl, Pending)> = Vec::new();
     for a in &d.actions {
-        actions.push(compile_action(c, a, policies.get(a.name.name.as_str()).copied()));
+        match compile_action(c, a, policies.get(a.name.name.as_str()).copied()) {
+            Some((act, p)) => {
+                pending.push((actions.len(), a, p));
+                actions.push(Some(act));
+            }
+            None => actions.push(None),
+        }
     }
+    // Les colonnes de confiance se calculent sur toute l'application, avant
+    // le contrôle des écritures de chaque action (`authority.rs`).
+    let trust = {
+        let sites: Vec<authority::Site> = pending
+            .iter()
+            .filter_map(|(i, a, _)| {
+                actions[*i].as_ref().map(|act| authority::Site {
+                    action: act,
+                    spans: write_spans(a),
+                })
+            })
+            .collect();
+        authority::compute(&c.schema, &sites, c.files)
+    };
+    for (i, a, p) in &pending {
+        let ok = match &actions[*i] {
+            Some(act) => check_writes(c, a, act, p, &trust),
+            None => true,
+        };
+        if !ok {
+            actions[*i] = None;
+        }
+    }
+    c.authority = trust.columns(&c.schema);
     (views, actions)
 }
 
@@ -1796,7 +1831,7 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
     true
 }
 
-fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<Action> {
+fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::PolicyDecl>) -> Option<(Action, Pending)> {
     let prm = params(c, &a.params, &[]);
     no_else_params(c, &a.params, "action");
     let mut unit = Unit {
@@ -1878,8 +1913,82 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         let names: Vec<&str> = unscoped.iter().map(|t| c.schema.tables[*t].name.as_str()).collect();
         policy_text = format!("{policy_text} unscoped ({})", names.join(", "));
     }
+    let pending = Pending { rule_text, exempt };
+    if !covered {
+        return None;
+    }
+    let mut secrets: Vec<usize> = unit
+        .secrets
+        .iter()
+        .filter_map(|n| prm.iter().position(|p| p.name == *n))
+        .collect();
+    secrets.sort_unstable();
+    secrets.dedup();
+    let fields = error_fields(&c.schema, &stmts, &unit.auth, prm.len());
+    Some(Action {
+        name: a.name.name.clone(),
+        params: prm,
+        nlets: unit.params.len() - nparams,
+        lets: unit.params[nparams..].to_vec(),
+        policy,
+        policy_text,
+        stmts,
+        returns,
+        builtin: None,
+        nslots: unit.nslots,
+        error_codes: codes,
+        statuses: unit.statuses.into_iter().filter(|s| s.1 != 400).collect(),
+        auth: unit.auth,
+        secrets,
+        unscoped,
+        aliases: unit.slot_names,
+        fields,
+    })
+    .map(|act| (act, pending))
+}
+
+/// Position de chaque écriture d'une action (`insert`, `update`, `delete`),
+/// dans l'ordre de la source : celui des instructions compilées.
+fn write_spans(a: &ast::ActionDecl) -> Vec<Span> {
+    a.body
+        .iter()
+        .filter_map(|st| match st {
+            ast::Stmt::Insert(i) => Some(i.span),
+            ast::Stmt::Update { span, .. } | ast::Stmt::Delete { span, .. } => Some(*span),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Ce que le contrôle des écritures d'une action garde pour la fin : la
+/// règle sans dérogation et les tables nommées par `unscoped`. Le contrôle
+/// attend que toutes les actions soient compilées : les tables d'autorité se
+/// calculent sur toute l'application (`authority.rs`).
+struct Pending {
+    rule_text: String,
+    exempt: Vec<(usize, Span)>,
+}
+
+/// Contrôle des écritures (E0305) et des ingestions (E0409) d'une action
+/// compilée, une fois les colonnes de confiance connues. Rend faux si une
+/// erreur a été signalée.
+fn check_writes(
+    c: &mut Compiler,
+    a: &ast::ActionDecl,
+    act: &Action,
+    pending: &Pending,
+    trust: &authority::Trust,
+) -> bool {
+    let stmts = &act.stmts;
+    let nparams = act.params.len();
+    let all_params: Vec<ParamDef> = act.params.iter().chain(&act.lets).cloned().collect();
+    let policy_text = &act.policy_text;
+    let unscoped = &act.unscoped;
+    let rule_text = &pending.rule_text;
+    let exempt = &pending.exempt;
+    let mut covered = true;
     let mut used = vec![false; exempt.len()];
-    if policy == Policy::Operator {
+    if act.policy == Policy::Operator {
         if let Some(e) = exempt.first() {
             c.err(
                 "E0305",
@@ -1893,14 +2002,14 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             covered = false;
         }
     } else {
-        let created = writes::created(&stmts);
-        for st in &stmts {
+        let created = writes::created(stmts);
+        for st in stmts {
             let (verb, table, query) = match st {
                 CStmt::Update { table, query, .. } => ("updates", *table, query),
                 CStmt::Delete { table, query, .. } => ("deletes", *table, query),
                 _ => continue,
             };
-            let Err(why) = writes::write_covered(&c.schema, &policy, &created, nparams, query) else {
+            let Err(why) = writes::write_covered(&c.schema, &act.policy, &created, nparams, query, trust) else {
                 continue;
             };
             if let Some(i) = unscoped.iter().position(|t| *t == table) {
@@ -1908,26 +2017,22 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 continue;
             }
             let tn = c.schema.tables[table].name.clone();
+            let culprits = trust.culprits(&c.schema, |t| {
+                writes::write_covered(&c.schema, &act.policy, &created, nparams, query, t).is_ok()
+            });
+            let (note, first) = trust.note(&c.schema, &culprits).unwrap_or_default();
             let msg = format!(
-                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}",
+                "action `{}` {verb} rows of `{tn}` that its policy `{policy_text}` does not control{}{note}",
                 a.name.name,
-                writes::detail(&c.schema, table, &why, &unit.params)
+                writes::detail(&c.schema, table, &why, &all_params)
             );
-            let fix = writes::fix(
-                &c.schema,
-                &a.name.name,
-                &rule_text,
-                &unscoped,
-                table,
-                &why,
-                &unit.params,
-            );
-            c.err("E0305", a.name.span, msg, fix);
+            let fix = writes::fix(&c.schema, &a.name.name, rule_text, unscoped, table, &why, &all_params);
+            c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
             covered = false;
         }
         // Une mise à jour sur conflit écrit une ligne existante : celle dont
         // la clé `unique` vaut la clé proposée (`writes::upsert_covered`).
-        for st in &stmts {
+        for st in stmts {
             let (table, values, upsert, query) = match st {
                 CStmt::InsertValues {
                     table,
@@ -1958,9 +2063,15 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     (k.col, v)
                 })
                 .collect();
-            if writes::upsert_covered(&c.schema, &policy, &created, nparams, table, &key, query).is_ok() {
+            let pass = |t: &authority::Trust| {
+                writes::upsert_covered(&c.schema, &act.policy, &created, nparams, table, &key, query, t).is_ok()
+            };
+            if pass(trust) {
                 continue;
             }
+            let (note, first) = trust
+                .note(&c.schema, &trust.culprits(&c.schema, pass))
+                .unwrap_or_default();
             if let Some(i) = unscoped.iter().position(|t| *t == table) {
                 used[i] = true;
                 continue;
@@ -1972,18 +2083,18 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 .map(|k| t.cols[k.col].name.as_str())
                 .collect();
             let msg = format!(
-                "action `{}` updates on conflict rows of `{}` found by `({})`, which its policy `{policy_text}` does not control",
+                "action `{}` updates on conflict rows of `{}` found by `({})`, which its policy `{policy_text}` does not control{note}",
                 a.name.name,
                 t.name,
                 cols.join(", ")
             );
-            let fix = writes::upsert_fix(&c.schema, &a.name.name, &rule_text, &unscoped, table, upsert.index);
-            c.err("E0305", a.name.span, msg, fix);
+            let fix = writes::upsert_fix(&c.schema, &a.name.name, rule_text, unscoped, table, upsert.index);
+            c.err("E0305", a.name.span, msg, format!("{first}{fix}"));
             covered = false;
         }
         // Même règle pour le compte dont l'action change le mot de passe ou
         // révoque les jetons.
-        for st in &stmts {
+        for st in stmts {
             let (user, does, call, other) = match st {
                 CStmt::SetPassword { user } => (
                     user,
@@ -1999,7 +2110,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 ),
                 _ => continue,
             };
-            if writes::account_covered(&c.schema, &policy, &created, user) {
+            if writes::account_covered(&c.schema, &act.policy, &created, user, trust) {
                 continue;
             }
             if let Some(i) = unscoped.iter().position(|t| *t == TABLE_AUTH_USER) {
@@ -2016,7 +2127,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 format!(
                     "write `{call}`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`); an account is only designated by the user's own identity. If the account is another one ({other}), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
                     a.name.name,
-                    writes::unscoped_with(&c.schema, &rule_text, &unscoped, TABLE_AUTH_USER)
+                    writes::unscoped_with(&c.schema, rule_text, unscoped, TABLE_AUTH_USER)
                 ),
             );
             covered = false;
@@ -2026,7 +2137,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     // lit rien d'une ligne d'autrui (E0409) : chaque table qu'elle lit est à
     // l'utilisateur par elle-même (`ingest.rs`). Un `insert` n'est pas soumis
     // à E0305. `operator` en est dispensé.
-    if policy != Policy::Operator {
+    if act.policy != Policy::Operator {
         // Les `insert ... select` menés par `json_each`, dans l'ordre de la
         // source : pour la position, l'alias et la forme du `where`.
         let sources: Vec<&ast::Select> = a
@@ -2044,10 +2155,10 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             CStmt::InsertSelect { query, .. } if query.series.as_ref().is_some_and(|g| g.each.is_some()) => Some(query),
             _ => None,
         });
-        let public = policy == Policy::Public;
+        let public = act.policy == Policy::Public;
         for (k, query) in ingests.enumerate() {
             let sel = sources.get(k).copied();
-            for u in ingest::untied(&c.schema, query, public) {
+            for u in ingest::untied(&c.schema, query, public, trust) {
                 // Une table partagée, déclarée par `unscoped (t)` : l'auteur
                 // répond lui-même du contrôle (rapport n° 33, H1). La
                 // dérogation ne couvre qu'une table sans colonne de compte
@@ -2061,8 +2172,8 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     }
                 }
                 let tn = c.schema.tables[u.table].name.clone();
-                let alias = unit
-                    .slot_names
+                let alias = act
+                    .aliases
                     .iter()
                     .find(|(s, _)| *s == u.slot)
                     .map_or(tn.as_str(), |(_, n)| n.as_str())
@@ -2101,6 +2212,19 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                         a.name.name
                     )
                 };
+                // Un `exists` sur une table d'appartenance dont une colonne
+                // n'est pas de confiance : nommer l'écriture qui l'écarte.
+                let (note, first) = if public {
+                    (String::new(), String::new())
+                } else {
+                    let culprits = trust.culprits(&c.schema, |t| {
+                        !ingest::untied(&c.schema, query, false, t)
+                            .iter()
+                            .any(|v| v.slot == u.slot && v.sub == u.sub)
+                    });
+                    trust.note(&c.schema, &culprits).unwrap_or_default()
+                };
+                let msg = format!("{msg}{note}");
                 let fix = ingest::fix(
                     &c.schema,
                     &ingest::FixCtx {
@@ -2109,16 +2233,16 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                         alias: &alias,
                         has_where: if u.sub { None } else { sel.map(|s| s.where_.is_some()) },
                         public,
-                        rule: &rule_text,
-                        unscoped: &unscoped,
+                        rule: rule_text,
+                        unscoped,
                     },
                 );
-                c.err("E0409", span, msg, fix);
+                c.err("E0409", span, msg, format!("{first}{fix}"));
                 covered = false;
             }
         }
     }
-    if policy != Policy::Operator {
+    if act.policy != Policy::Operator {
         // Pas de dérogation de précaution : chacune répond à une écriture
         // que la règle ne couvre pas.
         for (e, used) in exempt.iter().zip(used) {
@@ -2137,36 +2261,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             }
         }
     }
-    if !covered {
-        return None;
-    }
-    let mut secrets: Vec<usize> = unit
-        .secrets
-        .iter()
-        .filter_map(|n| prm.iter().position(|p| p.name == *n))
-        .collect();
-    secrets.sort_unstable();
-    secrets.dedup();
-    let fields = error_fields(&c.schema, &stmts, &unit.auth, prm.len());
-    Some(Action {
-        name: a.name.name.clone(),
-        params: prm,
-        nlets: unit.params.len() - nparams,
-        lets: unit.params[nparams..].to_vec(),
-        policy,
-        policy_text,
-        stmts,
-        returns,
-        builtin: None,
-        nslots: unit.nslots,
-        error_codes: codes,
-        statuses: unit.statuses.into_iter().filter(|s| s.1 != 400).collect(),
-        auth: unit.auth,
-        secrets,
-        unscoped,
-        aliases: unit.slot_names,
-        fields,
-    })
+    covered
 }
 
 /// Le champ fautif de chaque code d'erreur d'une action (`Action::fields`) :

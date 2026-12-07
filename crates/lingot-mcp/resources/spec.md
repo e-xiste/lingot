@@ -94,7 +94,7 @@ view note_detail(note_id id) returns one as
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
+Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as
@@ -121,10 +121,12 @@ policy my_notebooks: authenticated;
 
 - `<colonne de compte> = session.user_id` (colonne `references auth_user(id)` ou `default session.user_id`) ;
 - un `exists` relié à la ligne par une clé étrangère de même cible, et qui porte cette égalité : `and can_read(notebook_id)` ;
-- `<id ou clé étrangère> = :p`, si la règle contrôle `:p` : un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (`policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id`). Dans une règle à `or`, chaque branche doit contrôler `:p` ;
+- `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'un `or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);` (ou `authenticated unscoped (...)`). Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
+Une colonne qui relie dans un `exists` ne compte que si la règle de chaque action qui l'écrit contrôle la valeur (`lingot access`).
+
+Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
 ```sql
 page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
