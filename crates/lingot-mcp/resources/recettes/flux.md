@@ -37,4 +37,4 @@ policy ingest: operator;
 - `check :doc is not null` : une réponse non JSON ou de plus de 65 536 octets donne `response.json` nul. Flux long : par pages.
 - Si `ingest` échoue (`check`, `too_costly`), le travail passe `failed` sans `else` ni reprise.
 - Une ingestion écrit ~150 000 lignes/s : réserve-la à `operator` ou à un compte, jamais `public`.
-- Seul `on conflict do nothing`.
+- Mettre à jour la ligne déjà présente : `lingot://recettes/upsert`.

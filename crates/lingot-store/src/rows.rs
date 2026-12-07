@@ -229,6 +229,40 @@ pub fn insert_row(
     Ok(Some(id))
 }
 
+/// La ligne qui porte déjà, dans la contrainte `unique` `index`, la clé des
+/// valeurs `vals` : son identifiant, ou `None` (aucune, ou une colonne de la
+/// clé est nulle : une clé nulle n'entre jamais en conflit).
+pub fn conflict_id(
+    r: &impl Reader,
+    s: &Schema,
+    ti: usize,
+    index: usize,
+    vals: &[Value],
+) -> Result<Option<u64>, StoreError> {
+    let idx = &s.tables[ti].indexes[index];
+    let mut key = Vec::new();
+    if !idx.unique || !index_key(idx, vals, 0, &mut key) {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    if !r.get(idx.tree, &key, &mut buf)? {
+        return Ok(None);
+    }
+    Ok(<[u8; 8]>::try_from(buf.get(..8).unwrap_or_default())
+        .ok()
+        .map(u64::from_be_bytes))
+}
+
+/// Contrôle une ligne proposée sans l'écrire : `not null` et clés
+/// étrangères, comme `insert_row` avant toute écriture.
+pub fn check_row(w: &WriteTx, s: &Schema, ti: usize, vals: &[Value]) -> Result<(), WriteError> {
+    check_not_null(&s.tables[ti], ti, vals)?;
+    for (c, v) in vals.iter().enumerate().skip(1) {
+        check_fk(w, s, ti, c, v)?;
+    }
+    Ok(())
+}
+
 /// Remplace une ligne. `old` et `new` sont les valeurs décodées, `id` compris.
 pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], new: &[Value]) -> Result<(), WriteError> {
     let t = &s.tables[ti];

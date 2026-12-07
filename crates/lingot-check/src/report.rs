@@ -156,6 +156,9 @@ pub struct AccessEntry {
     /// Lignes qu'une action tire d'un document par `json_each` : `json_each
     /// over :doc at '/offers', at most 10000 rows, into offers`.
     pub ingests: Vec<String>,
+    /// Mises à jour sur conflit d'une action : `offers on conflict (owner,
+    /// ref) do update set price, title`. La table figure aussi dans `writes`.
+    pub upserts: Vec<String>,
     /// Routes et pages qui lient cette vue à d'autres par `or` : `get
     /// /api/bookings: all_bookings or my_bookings`.
     pub or_routes: Vec<String>,
@@ -1010,6 +1013,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             unscoped: Vec::new(),
             batched: Vec::new(),
             ingests: Vec::new(),
+            upserts: Vec::new(),
             or_routes: or_routes(p, vi),
             scope: Some(view_scope(p, v)),
             routes: entry_routes(&all_routes, "view", &v.name),
@@ -1126,6 +1130,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 names(p, &tables)
             },
             ingests: ingests(p, a),
+            upserts: upserts(p, a),
             or_routes: Vec::new(),
             scope: None,
             routes: entry_routes(&all_routes, "action", &a.name),
@@ -1171,6 +1176,40 @@ fn ingests(p: &Program, a: &Action) -> Vec<String> {
             _ => None,
         })
         .collect()
+}
+
+/// Les mises à jour sur conflit d'une action, en clair : `offers on
+/// conflict (owner, ref) do update set price, title [where ...]`.
+fn upserts(p: &Program, a: &Action) -> Vec<String> {
+    a.stmts
+        .iter()
+        .filter_map(|st| match st {
+            CStmt::InsertValues {
+                table, upsert: Some(u), ..
+            }
+            | CStmt::InsertSelect {
+                table, upsert: Some(u), ..
+            } => Some(upsert_text(p, *table, u)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn upsert_text(p: &Program, table: usize, u: &Upsert) -> String {
+    let t = &p.schema.tables[table];
+    let key: Vec<&str> = t.indexes[u.index]
+        .cols
+        .iter()
+        .map(|k| t.cols[k.col].name.as_str())
+        .collect();
+    let sets: Vec<&str> = u.sets.iter().map(|(c, _)| t.cols[*c].name.as_str()).collect();
+    format!(
+        "{} on conflict ({}) do update set {}{}",
+        t.name,
+        key.join(", "),
+        sets.join(", "),
+        if u.cond.is_some() { " where ..." } else { "" }
+    )
 }
 
 fn json_list(items: &[String]) -> String {
@@ -1224,6 +1263,12 @@ pub fn access_json(p: &Program) -> String {
                 unscoped
             } else {
                 format!("{unscoped},\"ingests\":{}", json_list(&e.ingests))
+            };
+            // `upserts` n'apparaît que pour une action qui met à jour sur conflit.
+            let unscoped = if e.upserts.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"upserts\":{}", json_list(&e.upserts))
             };
             // `or` n'apparaît que pour une vue liée à d'autres sur une route.
             let unscoped = if e.or_routes.is_empty() {
@@ -1473,6 +1518,11 @@ pub fn access_text(p: &Program) -> String {
         }
         for i in &e.ingests {
             out.push_str(&format!("  ingests: {i}\n"));
+        }
+        for u in &e.upserts {
+            out.push_str(&format!(
+                "  upserts: {u} (a row with the same key is updated instead of inserted)\n"
+            ));
         }
         for r in &e.or_routes {
             out.push_str(&format!(
@@ -2022,7 +2072,7 @@ fn ingest_bound(a: &Action) -> Option<u64> {
     let mut total = 0u64;
     for st in &a.stmts {
         match st {
-            CStmt::InsertSelect { query: q, .. } => {
+            CStmt::InsertSelect { query: q, upsert, .. } => {
                 q.series.as_ref()?.each.as_ref()?;
                 let simple = q.pre.iter().chain(q.series_exprs()).all(|e| !reads(e))
                     && q.steps
@@ -2032,8 +2082,10 @@ fn ingest_bound(a: &Action) -> Option<u64> {
                 if !simple {
                     return None;
                 }
-                total += JSON_EACH_MAX_ROWS as u64 * (1 + q.steps.len() as u64);
+                // Une mise à jour sur conflit lit la ligne de la clé.
+                total += JSON_EACH_MAX_ROWS as u64 * (1 + q.steps.len() as u64 + u64::from(upsert.is_some()));
             }
+            CStmt::InsertValues { upsert: Some(_), .. } => total += 1,
             CStmt::LetSelect { .. } | CStmt::Update { .. } | CStmt::Delete { .. } => return None,
             CStmt::Check { cond: e, .. } | CStmt::Let { expr: e, .. } if reads(e) => return None,
             _ => {}
@@ -2165,13 +2217,26 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                 ex.line(0, format!("Check {text} else '{code}'"));
                 ex.sub(cond, &names, 1);
             }
-            CStmt::InsertValues { table: t, .. } => ex.line(0, format!("Insert into {} (one row)", table(*t))),
+            CStmt::InsertValues { table: t, upsert, .. } => {
+                ex.line(0, format!("Insert into {} (one row)", table(*t)));
+                if let Some(u) = upsert {
+                    ex.line(1, format!("Upsert {}", upsert_text(p, *t, u)));
+                }
+            }
             CStmt::LetSelect { param, query } => {
                 ex.line(0, format!("Let {} = select", let_name(*param)));
                 ex.query(query, &names, 1);
             }
-            CStmt::InsertSelect { table: t, query, .. } => {
+            CStmt::InsertSelect {
+                table: t,
+                query,
+                upsert,
+                ..
+            } => {
                 ex.line(0, format!("Insert into {} from select{batched}", table(*t)));
+                if let Some(u) = upsert {
+                    ex.line(1, format!("Upsert {}", upsert_text(p, *t, u)));
+                }
                 ex.query(
                     &Query {
                         page: None,

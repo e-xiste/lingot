@@ -837,7 +837,7 @@ fn run_batch(
                 })?;
                 (
                     read,
-                    crate::action::insert_rows(ex, s, *table, defaults, rows, *on_conflict_nothing)?,
+                    crate::action::insert_rows(ex, s, *table, defaults, rows, *on_conflict_nothing, None)?,
                 )
             }
             CStmt::Update { table, sets, .. } => {

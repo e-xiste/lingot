@@ -1079,22 +1079,57 @@ impl<'a> Parser<'a> {
             return self.unexpected("`values` or `select`", "write `values (...)` or `select ...`");
         };
         let mut on_conflict_nothing = false;
+        let mut upsert = None;
         if self.is_kw("on") {
-            self.bump();
-            let fix = "the only form is `on conflict do nothing`";
+            let span = self.bump().span;
+            let fix = "write `on conflict do nothing`, or `on conflict (a, b) do update set c = excluded.c` naming the columns of a `unique` constraint";
             self.expect_kw("conflict", fix)?;
-            if matches!(self.peek(), Tok::LParen) {
-                return self.unsupported("a conflict target", fix);
+            let mut target = Vec::new();
+            if self.eat(&Tok::LParen) {
+                loop {
+                    target.push(self.ident("a column name")?);
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                self.expect(Tok::RParen, "close the conflict target with `)`")?;
             }
             self.expect_kw("do", fix)?;
             if self.is_kw("update") {
-                return self.unsupported(
-                    "`on conflict do update`",
-                    "use `on conflict do nothing` followed by an `update` statement",
-                );
+                if target.is_empty() {
+                    return self.unsupported(
+                        "`on conflict do update` without a conflict target",
+                        "name the columns of a `unique` constraint: `on conflict (a, b) do update set c = excluded.c`; or write `on conflict do nothing` to skip the row",
+                    );
+                }
+                self.bump();
+                self.expect_kw("set", "write `on conflict (a) do update set c = excluded.c`")?;
+                let mut sets = Vec::new();
+                loop {
+                    let col = self.ident("a column name")?;
+                    self.expect(Tok::Eq, "write `col = excluded.col`")?;
+                    sets.push((col, self.expr()?));
+                    if !self.eat(&Tok::Comma) {
+                        break;
+                    }
+                }
+                let cond = if self.eat_kw("where") { Some(self.expr()?) } else { None };
+                upsert = Some(Upsert {
+                    target,
+                    sets,
+                    cond,
+                    span,
+                });
+            } else {
+                if !target.is_empty() {
+                    return self.unsupported(
+                        "a conflict target with `do nothing`",
+                        "write `on conflict do nothing`: a conflict on any `unique` constraint skips the row",
+                    );
+                }
+                self.expect_kw("nothing", fix)?;
+                on_conflict_nothing = true;
             }
-            self.expect_kw("nothing", fix)?;
-            on_conflict_nothing = true;
         }
         let mut batches = self.in_batches()?;
         let returning = if self.eat_kw("returning") {
@@ -1110,6 +1145,7 @@ impl<'a> Parser<'a> {
             columns,
             source,
             on_conflict_nothing,
+            upsert,
             let_name: None,
             returning,
             batches,

@@ -198,12 +198,24 @@ pub struct Insert {
     pub columns: Vec<Ident>,
     pub source: InsertSource,
     pub on_conflict_nothing: bool,
+    /// `on conflict (a, b) do update set c = excluded.c [where ...]`.
+    pub upsert: Option<Upsert>,
     /// `let nom = insert ... returning col`
     pub let_name: Option<Ident>,
     pub returning: Option<Ident>,
     /// `in batches` : l'instruction s'exécute après la validation de
     /// l'action, par lots.
     pub batches: Option<Span>,
+    pub span: Span,
+}
+
+/// `on conflict (cible) do update set col = expr, ... [where cond]` : la
+/// ligne déjà présente sous la même clé `unique` est mise à jour.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Upsert {
+    pub target: Vec<Ident>,
+    pub sets: Vec<(Ident, Expr)>,
+    pub cond: Option<Expr>,
     pub span: Span,
 }
 

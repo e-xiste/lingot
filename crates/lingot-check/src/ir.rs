@@ -690,6 +690,22 @@ impl Builtin {
 /// Noms des actions de l'horloge : réservés, avec ou sans `[operator]`.
 pub const CLOCK_ACTIONS: [&str; 2] = ["clock_set", "clock_read"];
 
+/// `on conflict (cible) do update set ... [where ...]` d'un `insert`. Une
+/// ligne proposée dont la clé `index` existe déjà met à jour cette ligne au
+/// lieu d'être insérée : `cur` est lié à la ligne présente (le nom de la
+/// table), `excluded` à la ligne proposée, défauts appliqués. Les autres
+/// contraintes `unique` restent des erreurs (`unique_violation`), et une
+/// même instruction ne touche pas deux fois la même ligne.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Upsert {
+    /// Index de la contrainte `unique` nommée par la cible.
+    pub index: usize,
+    pub cur: usize,
+    pub excluded: usize,
+    pub sets: Vec<(usize, CExpr)>,
+    pub cond: Option<CExpr>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum CStmt {
     Check {
@@ -702,6 +718,9 @@ pub enum CStmt {
         table: usize,
         values: Vec<InsertValue>,
         on_conflict_nothing: bool,
+        /// `on conflict (...) do update` : la ligne déjà présente est mise
+        /// à jour.
+        upsert: Option<Box<Upsert>>,
         let_param: Option<(usize, usize)>,
     },
     /// `let nom = select <expr> from ...` : la requête rend une ligne au plus
@@ -718,6 +737,7 @@ pub enum CStmt {
         defaults: Vec<InsertValue>,
         query: Query,
         on_conflict_nothing: bool,
+        upsert: Option<Box<Upsert>>,
         batch: Option<Batch>,
     },
     /// `let_param` : variable qui reçoit le nombre de lignes touchées.

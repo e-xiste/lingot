@@ -2,10 +2,11 @@
 
 use crate::eval::{Exec, ExecError, Slots, check_policy};
 use lingot_check::ir::*;
-use lingot_store::rows::id_key;
+use lingot_store::rows::{check_row, conflict_id, id_key};
 use lingot_store::schema::{TREE_JOURNAL, TREE_META};
 use lingot_store::value::{day_of, write_text};
 use lingot_store::{Reader, WriteError, WriteTx, delete_row, insert_row, update_row};
+use std::collections::HashSet;
 
 pub(crate) fn write_error(e: WriteError) -> ExecError {
     match e {
@@ -65,7 +66,7 @@ fn insert_value(v: &InsertValue, ex: &Exec<'_, WriteTx>, s: &mut Slots, row: &[V
 
 /// Insère les lignes lues par le `select` d'un `insert`. Rend le nombre de
 /// lignes créées (une ligne ignorée par `on conflict do nothing` ne compte
-/// pas).
+/// pas) ou mises à jour (`on conflict ... do update`).
 pub(crate) fn insert_rows(
     ex: &Exec<'_, WriteTx>,
     s: &mut Slots,
@@ -73,17 +74,76 @@ pub(crate) fn insert_rows(
     defaults: &[InsertValue],
     rows: Vec<Vec<Value>>,
     on_conflict_nothing: bool,
+    upsert: Option<&Upsert>,
 ) -> Result<u64, ExecError> {
     let mut created = 0;
+    let mut seen = HashSet::new();
     for row in rows {
         let mut vals = Vec::with_capacity(defaults.len());
         for v in defaults {
             vals.push(insert_value(v, ex, s, &row)?);
         }
+        if let Some(up) = upsert {
+            created += u64::from(upsert_row(ex, s, table, up, &mut vals, &mut seen)?);
+            continue;
+        }
         let id = insert_row(ex.r, ex.schema, table, &mut vals, on_conflict_nothing).map_err(write_error)?;
         created += u64::from(id.is_some());
     }
     Ok(created)
+}
+
+/// `on conflict (k) do update` : insère la ligne proposée `vals`, ou met à
+/// jour la ligne qui porte déjà sa clé `unique` (une lecture, comptée dans
+/// le budget). La ligne proposée est contrôlée comme une insertion
+/// (`not null`, clés étrangères) ; la mise à jour comme un `update` (index,
+/// autres contraintes `unique`, clés étrangères modifiées). `seen` : lignes
+/// que l'instruction a déjà créées ou mises à jour ; en toucher une seconde
+/// fois (deux éléments d'un flux de même clé) est une `unique_violation`,
+/// qui défait toute l'action. Rend vrai si une ligne a été écrite.
+fn upsert_row(
+    ex: &Exec<'_, WriteTx>,
+    s: &mut Slots,
+    table: usize,
+    up: &Upsert,
+    vals: &mut [Value],
+    seen: &mut HashSet<u64>,
+) -> Result<bool, ExecError> {
+    ex.read_one()?;
+    let Some(id) = conflict_id(ex.r, ex.schema, table, up.index, vals)? else {
+        if let Some(id) = insert_row(ex.r, ex.schema, table, vals, false).map_err(write_error)? {
+            seen.insert(id);
+        }
+        return Ok(true);
+    };
+    if !seen.insert(id) {
+        return Err(ExecError::Failed("unique_violation".into()));
+    }
+    check_row(ex.r, ex.schema, table, vals).map_err(write_error)?;
+    let t = &ex.schema.tables[table];
+    let mut buf = Vec::new();
+    if !ex.r.get(t.tree, &id_key(id), &mut buf)? {
+        return Err(ExecError::Store(lingot_store::StoreError(format!(
+            "unique index of `{}` names a missing row",
+            t.name
+        ))));
+    }
+    let old = t.layout.decode(&buf, id);
+    s.bind(up.cur, table, id, &buf);
+    let mut proposed = Vec::new();
+    t.layout.encode(vals, &mut proposed);
+    s.bind(up.excluded, table, 0, &proposed);
+    if let Some(cond) = &up.cond
+        && !matches!(ex.eval(cond, s)?, Value::Bool(true))
+    {
+        return Ok(false);
+    }
+    let mut new = old.clone();
+    for (c, e) in &up.sets {
+        new[*c] = ex.eval(e, s)?;
+    }
+    update_row(ex.r, ex.schema, table, id, &old, &new).map_err(write_error)?;
+    Ok(true)
 }
 
 /// Applique les `set` d'un `update` aux lignes `ids`, liées à `slot`. Rend
@@ -136,10 +196,11 @@ pub(crate) fn write_whole(ex: &Exec<'_, WriteTx>, s: &mut Slots, stmt: &CStmt) -
             defaults,
             query,
             on_conflict_nothing,
+            upsert,
             ..
         } => {
             let rows = ex.query_sized(query, s, None, None)?.rows;
-            insert_rows(ex, s, *table, defaults, rows, *on_conflict_nothing)?
+            insert_rows(ex, s, *table, defaults, rows, *on_conflict_nothing, upsert.as_deref())?
         }
         CStmt::Update { table, query, sets, .. } => {
             let slot = query.steps[0].slot;
@@ -437,13 +498,21 @@ fn run_body(
                 table,
                 values,
                 on_conflict_nothing,
+                upsert,
                 let_param,
             } => {
                 let mut vals = Vec::with_capacity(values.len());
                 for v in values {
                     vals.push(insert_value(v, &ex, &mut s, &[])?);
                 }
-                insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
+                match upsert {
+                    Some(up) => {
+                        upsert_row(&ex, &mut s, *table, up, &mut vals, &mut HashSet::new())?;
+                    }
+                    None => {
+                        insert_row(w, schema, *table, &mut vals, *on_conflict_nothing).map_err(write_error)?;
+                    }
+                }
                 if let Some((pi, col)) = let_param {
                     let v = std::mem::replace(&mut vals[*col], Value::Null);
                     params[*pi] = v;

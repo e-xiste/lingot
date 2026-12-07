@@ -278,7 +278,7 @@ Le corps est une transaction : tout réussit, ou rien n'est écrit. Instructions
 | Instruction | Forme |
 |---|---|
 | `check` | `check <expression booléenne> else '<code>' [status <n>];` Échec : l'action s'arrête avec ce code (`status` : section « Comptes et suites d'une action ») |
-| `insert` | `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` facultatif |
+| `insert` | `insert into t (cols) values (...)` ou `insert into t (cols) select ...`, avec `on conflict do nothing` ou `on conflict (k) do update set ...` facultatif (section « Mettre à jour sur conflit », 7 décembre 2026) |
 | `let` | `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` (ajout du 6 décembre 2026, ci-dessous), ou `let nom = <expr>;`, `let nom = random_token();`, `let nom = auth_signup(...)`, `let nom = auth_login(...)` (section « Comptes et suites d'une action »). La valeur se lit ensuite par `:nom` |
 | `auth_set_password` | `auth_set_password(<compte>, :password);` (même section) |
 | `update` | `update t set col = expr, ... where <condition>;` Le `where` est obligatoire |
@@ -1191,7 +1191,7 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 - E0304 : une règle écrite comme expression dépend de `session.user_id`, directement, par un prédicat ou par `exists (...)`. `policy v: :a = :a;` est refusée.
 - E0409 : dans une action qui n'est pas `operator`, une ligne désignée par `json_id` est liée à l'utilisateur (section « `json_id` », 7 décembre 2026).
-- E0305 : dans une action qui n'est pas `operator`, chaque `update`, chaque `delete` et chaque `auth_set_password` vise une ligne que la règle contrôle, ou une table nommée par `unscoped (...)`. La règle complète est la section « Contrôle des écritures (6 décembre 2026) ». Une valeur lue par `let ... = select`, calculée par `let nom = <expr>` ou rendue par `auth_login` ne désigne rien. Une dérogation `unscoped` inutile, ou posée sur une vue ou une unité `operator`, est refusée par le même code.
+- E0305 : dans une action qui n'est pas `operator`, chaque `update`, chaque `delete`, chaque mise à jour sur conflit (`on conflict (k) do update`) et chaque `auth_set_password` vise une ligne que la règle contrôle, ou une table nommée par `unscoped (...)`. La règle complète est la section « Contrôle des écritures (6 décembre 2026) ». Une valeur lue par `let ... = select`, calculée par `let nom = <expr>` ou rendue par `auth_login` ne désigne rien. Une dérogation `unscoped` inutile, ou posée sur une vue ou une unité `operator`, est refusée par le même code.
 
 ## 8. Hors v0
 
@@ -1558,7 +1558,7 @@ Précisions après le second contre-essai du rapport n° 28 (7 décembre 2026) :
 - `from json_each(j, '/p') e` (alias sans `as`) n'est admis qu'en première source du `select` d'un `insert ... select` d'action ; ailleurs (vue, `let`, `exists`, `array`, règle, `check`) : E0408. `j` est un `json` constant pour l'instruction (paramètre, variable ou calcul sur eux, jamais une colonne : E0408), lu une fois ; le pointeur suit la règle de `json_text` (E0223), `''` désigne le document entier.
 - Colonnes : `e.value` (`json`, jamais nul ; un élément `null` donne le document `null`) et `e.index` (`int`, depuis 0) ; toute autre : E0202. `j` nul ou pointeur qui ne désigne pas un tableau : aucune ligne.
 - Plus de 10 000 éléments : 400 `too_costly` avant toute lecture, rien n'est écrit ; chaque élément compte dans `max_rows_read`. La borne vaut par source.
-- `where` sur `e`, `exists (...)`, `order by e.index` (ordre de la source, sans tri) ; jointure seulement par égalité sur `id` (lu de l'élément par `json_id`, voir la section suivante) ou sur toutes les colonnes d'un `unique` (sinon E0408) ; `in batches` refusé (E0902) ; seul `on conflict do nothing`.
+- `where` sur `e`, `exists (...)`, `order by e.index` (ordre de la source, sans tri) ; jointure seulement par égalité sur `id` (lu de l'élément par `json_id`, voir la section suivante) ou sur toutes les colonnes d'un `unique` (sinon E0408) ; `in batches` refusé (E0902) ; `on conflict do nothing`, ou `on conflict (k) do update` (section « Mettre à jour sur conflit »).
 - `explain` : `JsonEach over :doc at '/offers', at most 10000 rows` ; `lingot access` : `ingests: json_each over :doc at '/offers', at most 10000 rows, into offers` (clé `ingests`). `json_each` n'est pas un nom de table (E0209).
 
 ### `json_id` : désigner une ligne existante depuis un flux (7 décembre 2026, après le rapport n° 30)
@@ -1584,3 +1584,51 @@ policy attach: authenticated;
 - `lingot access` : `ingests: json_each over :doc at '/items', at most 10000 rows, into items, each element naming a row of lists by json_id`.
 - `lingot explain` d'une action dont chaque requête est un `insert ... select` mené par `json_each`, aux tables jointes une ligne au plus et sans `exists`, affiche la borne : `rows read at most: 20000` (10 000 éléments, plus une ligne par table jointe et par élément). Sinon, comme avant, `data dependent`.
 - La correction proposée d'E0408 montre `join t x on x.id = json_id(e.value, '/t_id') where x.<compte> = session.user_id` quand la table a une colonne de compte, et compile telle quelle.
+
+## Mettre à jour sur conflit : `on conflict (k) do update` (7 décembre 2026)
+
+Jusqu'ici un `insert` ne pouvait qu'ignorer une ligne déjà présente (`on conflict do nothing`) : une ingestion ne pouvait pas rafraîchir un prix, et une action devait écrire un `insert` puis un `update`.
+
+```lingot
+table offers (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  ref text not null,
+  price decimal(2),
+  seen int not null default 0,
+  unique (owner, ref)
+);
+
+action sync(doc json = null) as
+begin
+  insert into offers (ref, price)
+  select coalesce(json_text(e.value, '/ref'), ''), json_decimal(e.value, '/price', 2)
+  from json_each(:doc, '/items') e
+  where json_text(e.value, '/ref') is not null
+  on conflict (owner, ref) do update
+    set price = coalesce(excluded.price, offers.price), seen = offers.seen + 1;
+end;
+policy sync: authenticated;
+```
+
+Forme : `insert ... on conflict (c1, c2, ...) do update set c = <expr>, ... [where <condition>]`, après `values (...)` ou le `select`, avant `returning` et `;`.
+
+- **Cible** : exactement l'ensemble des colonnes d'une contrainte `unique` de la table, dans un ordre quelconque, chacune une fois. Sinon E0216, dont la correction liste les contraintes `unique` de la table (ou dit qu'elle n'en a pas). `(id)` est refusé (E0216) : `id` est attribué par Lingot, une ligne nouvelle n'entre jamais en conflit sur lui. `on conflict do update` sans cible reste E0110 ; une cible avec `do nothing` aussi (`on conflict do nothing` ignore la ligne quelle que soit la contrainte).
+- **Conflit** : la ligne proposée (valeurs écrites et défauts appliqués) a la même clé qu'une ligne présente dans cette contrainte. Une clé dont une colonne est nulle n'entre jamais en conflit (la ligne n'est pas dans l'index `unique`) : la ligne est insérée. Un conflit sur une **autre** contrainte `unique`, à l'insertion comme à la mise à jour, reste `unique_violation`.
+- **`set`** : des colonnes de la table, chacune une fois (E0207) ; ni `id`, ni une colonne de la cible (E0216 : la ligne garde sa clé), ni une colonne `file` (E0219 : un fichier se remplace par un `update`). Valeurs : `excluded.c` (la ligne proposée, défauts compris ; `excluded.id` n'existe pas, E0216), `<table>.c` (la ligne présente, désignée par le nom de la table), paramètres, variables `let`, constantes, `session.user_id`, et tout calcul sur eux (`coalesce`, `case`, arithmétique). Une colonne s'écrit toujours qualifiée. Aucune sous-requête (`exists`, `array`, agrégat par ligne : E0216) : une autre ligne se lit d'abord par `let`.
+- **`where`** facultatif, mêmes valeurs : faux ou nul, la ligne présente reste telle quelle et rien n'est écrit.
+- **Une même instruction ne touche pas deux fois la même ligne** : deux éléments d'un `json_each` (ou deux lignes d'un `select`) de même clé, ou une ligne créée puis retrouvée par l'instruction, donnent `unique_violation`, et toute l'action est défaite. Option la plus stricte (celle de PostgreSQL) plutôt que « le dernier gagne » : un flux qui répète une clé est un flux douteux, et l'ordre du `select` n'est pas toujours celui que l'auteur croit.
+- **Exécution** : une lecture de l'index `unique` par ligne proposée, comptée dans `max_rows_read`. La ligne proposée est contrôlée comme une insertion (`not null`, clés étrangères), la mise à jour comme un `update` (index, autres `unique`, clés étrangères modifiées). Tout se fait dans la transaction de l'action : un échec plus loin défait la mise à jour. Les pages en direct et les vues voient la table écrite, comme pour un `update` ; un `where` faux n'écrit rien et ne prévient personne.
+- Refusés : `let x = insert ... on conflict ... do update ... returning ...` (E0216 : l'instruction ne crée pas toujours une ligne) ; `in batches` (E0902).
+
+**Contrôle des écritures (E0305).** La mise à jour écrit une ligne existante ; elle suit la promesse de « Contrôle des écritures ». Elle est jugée comme `update T set ... where k1 = v1 and k2 = v2 ...`, où `vi` est la valeur insérée dans la colonne `ki` de la clé. Hors `operator`, elle est couverte si une colonne de la clé reçoit :
+
+- **(A)** `session.user_id` (écrit, ou par `default session.user_id`), la colonne portant un compte ;
+- **(C)** un paramètre `:p` que la règle contrôle pour le domaine de la colonne ;
+- **(D)** `:x` d'un `let x = insert into D ... returning id` de l'action, la colonne ayant le domaine `D` ;
+- **(E)** sous `insert ... select`, la colonne `x.c` d'une table jointe `x` du `select` : soit `x.c` désigne la même ligne que la colonne de la clé (même domaine, en pratique `x.id` sous une clé étrangère vers la table de `x`) et `x` est liée à l'utilisateur (même calcul qu'E0409 : égalité de premier niveau avec `session.user_id`, `exists` corrélé, chaîne de jointures) ; soit `x.c` est un compte que le `select` égale à `session.user_id` au premier niveau.
+
+Une constante, un calcul, une valeur lue de l'élément d'un flux (`json_text(e.value, ...)`) ou par `let ... = select` ne couvrent rien : sans cette règle, un utilisateur écraserait la ligne d'un autre en insérant une ligne de même clé. La correction proposée d'E0305 propose de mettre le compte dans la clé (`unique (owner, ref)`, en y insérant `session.user_id`) ou la dérogation `unscoped (<table>)` pour une ligne partagée (un catalogue que tous alimentent). `unscoped` suit sa règle habituelle : refusé s'il ne couvre aucune écriture non couverte. La règle vit dans `writes.rs` (`upsert_covered`), avec celle des `update`.
+
+- `lingot access` : ligne `upserts: offers on conflict (owner, ref) do update set price, seen (a row with the same key is updated instead of inserted)`, clé `"upserts"` en JSON (absente sinon). `lingot explain` : ligne `Upsert ...` sous l'`insert` ; la borne `rows read at most` d'une ingestion compte une lecture de plus par élément.
+- Aucun code nouveau : E0110, E0202, E0207, E0216, E0219, E0305, E0902.
