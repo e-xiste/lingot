@@ -124,7 +124,7 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'un `or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une colonne qui relie dans un `exists` ne compte que si la règle de chaque action qui l'écrit contrôle la valeur (`lingot access`).
+Une colonne qui relie dans un `exists` ne compte que si chaque écriture (suites d'effet, `schedule`) y met une valeur contrôlée (`lingot access`).
 
 Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 

@@ -271,7 +271,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'un `update` ou `delete` porte en `and` : `colonne = session.user_id` ; un `exists` relié à la ligne, avec cette égalité ; `id = :p` (ou clé étrangère) si un `exists` de la règle compare `:p` à une colonne de même cible, idem (chaque branche d'un `or`) ; ou `id = :x` d'un `let x = insert ... returning id`. Un compte : `session.user_id` seul. Une colonne d'`exists` écrite librement ne relie rien (`lingot access`). Admin, stock : `policy a: is_admin() unscoped (notes);`.
+Hors `operator`, le `where` d'un `update` ou `delete` porte en `and` : `colonne = session.user_id` ; un `exists` relié à la ligne avec cette égalité ; `id = :p` (ou clé étrangère) si un `exists` de la règle compare `:p` à une colonne de même cible, idem (chaque branche d'`or`) ; ou `id = :x` d'un `let x = insert ... returning id`. Un compte : `session.user_id` seul. Une colonne d'`exists` écrite librement (dont `then`, `schedule`) ne relie rien. Admin, stock : `policy a: is_admin() unscoped (notes);`.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;
@@ -404,7 +404,7 @@ page "/all" () load notes = my_notes() render "all.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0507 Formulaire invalide
-`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté.
+`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté. Un `<input>` porte au plus un `type`, littéral.
 --- bad home
 <form lingot-action="remove_note"><button>x</button></form>
 --- good home
