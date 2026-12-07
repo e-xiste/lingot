@@ -417,11 +417,14 @@ pub type DueJob = (u64, i64, String);
 /// Les travaux dus à `now`, pris à tour de rôle entre les effets : `free` au
 /// plus en tout, et pour chaque effet `cap_each` moins ceux que `busy` dit
 /// déjà en cours. `skip` écarte les appels en cours. Rend aussi l'instant du
-/// premier travail qui n'est pas encore dû.
+/// premier travail qui n'est pas encore dû. `reserve` places libres ne vont
+/// qu'à un effet qui n'a aucun appel en cours : plusieurs effets engorgés ne
+/// prennent pas tout à eux seuls.
 pub fn due_fair(
     r: &impl Reader,
     now: i64,
     free: usize,
+    reserve: usize,
     cap_each: usize,
     busy: &dyn Fn(&str) -> usize,
     skip: &dyn Fn(u64) -> bool,
@@ -446,12 +449,13 @@ pub fn due_fair(
         effects.push(name);
     }
     let mut later: Option<i64> = None;
-    let mut queues: Vec<Vec<DueJob>> = Vec::new();
+    let mut queues: Vec<(bool, Vec<DueJob>)> = Vec::new();
     for name in &effects {
         let Ok(effect) = std::str::from_utf8(name) else {
             continue;
         };
-        let room = cap_each.saturating_sub(busy(effect)).min(free);
+        let already = busy(effect);
+        let room = cap_each.saturating_sub(already).min(free);
         let (mut lo, mut hi) = (name.clone(), name.clone());
         lo.push(0);
         hi.push(1);
@@ -484,16 +488,21 @@ pub fn due_fair(
             },
         )?;
         queue.reverse();
-        queues.push(queue);
+        queues.push((already > 0, queue));
     }
     let mut out = Vec::new();
     while out.len() < free {
         let before = out.len();
-        for q in &mut queues {
-            if out.len() < free
+        for (running, q) in &mut queues {
+            let open = match *running {
+                true => free.saturating_sub(reserve),
+                false => free,
+            };
+            if out.len() < open
                 && let Some(j) = q.pop()
             {
                 out.push(j);
+                *running = true;
             }
         }
         if out.len() == before {

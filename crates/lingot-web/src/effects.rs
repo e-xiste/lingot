@@ -77,6 +77,7 @@ async fn run(app: Arc<App>) {
                     &r,
                     now,
                     limit - in_flight.len(),
+                    usize::from(cap_each < limit),
                     cap_each,
                     &|effect| in_flight.values().filter(|e| e.as_str() == effect).count(),
                     &|id| in_flight.contains_key(&id),
