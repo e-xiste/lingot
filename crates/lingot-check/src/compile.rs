@@ -613,6 +613,17 @@ impl<'a> Compiler<'a> {
             // Un document écrit en littéral là où un `json` est attendu :
             // vérifié et rangé compact dès la compilation.
             (ExprKind::Str(s), Some(ColType::Json)) => match lingot_syntax::json::canonical(s) {
+                // Le document `null` est la valeur nulle à toutes les entrées
+                // (rapport n° 29, M3) : le littéral le dit en clair.
+                Some(c) if c == "null" => {
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("'{s}' is the JSON document `null`, which a `json` holds as the null value"),
+                        "write `null` without quotes; a JSON `null` inside a document stays: `'{\"a\": null}'`, `'[null]'`",
+                    );
+                    return None;
+                }
                 Some(c) => (Value::Text(c.into()), ColType::Json),
                 None => {
                     self.err(
@@ -3320,6 +3331,8 @@ impl<'a> Compiler<'a> {
         // Groupement.
         let grouped = !aggs.is_empty() || !sel.group_by.is_empty();
         let mut group_by = Vec::new();
+        // Une clé de groupe refusée : les colonnes qui la répètent ne sont
+        // pas signalées une seconde fois (rapport n° 29, B5).
         for g in &sel.group_by {
             let fix = "group by a column or an expression of the rows read, without aggregate or subquery: `group by t.col`, `group by date(t.created_at)`";
             if has_aggregate(g) || matches!(g.kind, ExprKind::Array(_) | ExprKind::Scalar(_)) {
@@ -3375,7 +3388,7 @@ impl<'a> Compiler<'a> {
                 ok = false;
             }
             // Une seule erreur pour la requête, sur la première colonne fautive.
-            let mut reported = false;
+            let mut reported = group_by.len() < sel.group_by.len();
             for (p, item) in project.iter_mut().zip(&sel.items) {
                 match regroup(p, &group_by) {
                     Some(e) => *p = e,

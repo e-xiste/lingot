@@ -266,7 +266,31 @@ fn text_inputs_are_parsed_and_stored_compact() {
         Ok(Value::text(r#"{"a":[1,2.50]}"#))
     );
     assert_eq!(param_from_text(&d, Some("\"s\""), &[], true), Ok(Value::text("\"s\"")));
-    assert_eq!(param_from_text(&d, Some("null"), &[], true), Ok(Value::text("null")));
+    // Rapport n° 29, M3 : le document `null` est la valeur nulle, comme
+    // `{"data": null}` par l'API (il donnait le document `null`) : refusé
+    // s'il est requis, le défaut sinon.
+    assert!(param_from_text(&d, Some("null"), &[], true).is_err());
+    assert!(param_from_json(&d, Some(&json::Json::Null), &[]).is_err());
+    let optional = ParamDef {
+        default: Value::text("{}"),
+        ..def(false)
+    };
+    for raw in ["null", " null "] {
+        assert_eq!(param_from_text(&def(false), Some(raw), &[], true), Ok(Value::Null));
+        assert_eq!(param_from_text(&optional, Some(raw), &[], false), Ok(Value::text("{}")));
+    }
+    assert_eq!(
+        param_from_json(&optional, Some(&json::Json::Null), &[]),
+        Ok(Value::text("{}"))
+    );
+    assert_eq!(
+        param_from_text(&d, Some("[null]"), &[], true),
+        Ok(Value::text("[null]"))
+    );
+    assert_eq!(
+        param_from_text(&d, Some("\"null\""), &[], true),
+        Ok(Value::text("\"null\""))
+    );
     let too_long = format!("\"{}\"", "a".repeat(json::DOC_MAX_BYTES - 1));
     for bad in [
         "",

@@ -462,7 +462,9 @@ pub fn day_of(micros: i64) -> i32 {
 }
 
 /// Lit la forme texte d'une valeur de type `ty`. `enums[i]` liste les valeurs
-/// de l'énumération `i`.
+/// de l'énumération `i`. Le document `null` d'un `json` donne `Value::Null`,
+/// comme le `null` de l'API (rapport n° 29, M3) : l'appelant le traite comme
+/// une valeur absente.
 pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> {
     Some(match ty {
         ColType::Id => {
@@ -495,7 +497,10 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
         }
         ColType::Decimal(scale) => Value::Int(parse_decimal(s, scale)?),
         // Le texte d'un document : analysé, rangé sous forme compacte.
-        ColType::Json => Value::Text(lingot_syntax::json::canonical(s)?.into()),
+        ColType::Json => match lingot_syntax::json::canonical(s)? {
+            doc if doc == "null" => Value::Null,
+            doc => Value::Text(doc.into()),
+        },
     })
 }
 
@@ -759,6 +764,19 @@ mod tests {
             assert_eq!(parse_text(ColType::Json, bad, &[]), None, "{bad}");
         }
         assert_eq!(parse_text(ColType::Json, "\"\"", &[]), Some(Value::text("\"\"")));
+    }
+
+    /// Le document `null` est la valeur nulle, quel que soit le canal
+    /// (rapport n° 29, M3) ; la chaîne `"null"` reste un document.
+    #[test]
+    fn the_null_document_is_the_null_value() {
+        assert_eq!(parse_text(ColType::Json, "null", &[]), Some(Value::Null));
+        assert_eq!(parse_text(ColType::Json, " null\n", &[]), Some(Value::Null));
+        assert_eq!(
+            parse_text(ColType::Json, "\"null\"", &[]),
+            Some(Value::text("\"null\""))
+        );
+        assert_eq!(parse_text(ColType::Json, "[null]", &[]), Some(Value::text("[null]")));
     }
 
     #[test]

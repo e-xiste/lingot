@@ -6,7 +6,7 @@ use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
 use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, pow10, round_div, write_text};
 use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::ops::Bound;
@@ -125,6 +125,23 @@ pub struct Exec<'a, R: Reader> {
     /// Parcours par morceaux (`chunk`) : lignes que la table menante peut
     /// encore rendre. `None` : sans limite.
     pace: Cell<Option<u64>>,
+    /// Lectures `json_*` d'un document qui ne dépend d'aucune ligne (un
+    /// paramètre, une variable, un littéral) : calculées une fois par
+    /// exécution, rangées sous l'adresse de leur nœud. Les paramètres ne
+    /// changent pas pendant une exécution (rapport n° 30, H1 : une
+    /// projection sur `json_each` relisait `:doc` pour chaque élément).
+    json_memo: RefCell<Vec<(usize, Value)>>,
+}
+
+/// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
+/// toute l'exécution.
+fn row_free(e: &CExpr) -> bool {
+    match e {
+        CExpr::Const(_) | CExpr::Param(_) => true,
+        CExpr::Json(_, a) => row_free(a),
+        CExpr::Coalesce(a, b) => row_free(a) && row_free(b),
+        _ => false,
+    }
 }
 
 /// Budget de lecture d'une exécution quand la configuration n'en dit rien.
@@ -356,33 +373,40 @@ fn round(op: RoundOp, x: Value, y: Value) -> Result<Value, ExecError> {
 /// Lecture `json_*` dans un document rangé (forme compacte). Ne fait jamais
 /// échouer l'exécution : chemin absent, `null` JSON, autre type, nombre
 /// hors des bornes ou trop fin donnent `null`.
+///
+/// Le document n'est pas analysé : la cible est trouvée dans le texte rangé
+/// (déjà vérifié à l'entrée) en sautant ce qui la précède, sans allocation ;
+/// seule une chaîne visée est décodée (rapport n° 29, M2). `json_get` rend
+/// le texte de la cible tel quel : la sous-partie d'une forme compacte est
+/// compacte.
 fn json_read(read: &JsonRead, doc: &str) -> Value {
     use lingot_syntax::json::{self, Json};
-    let Some(root) = json::parse(doc.as_bytes()) else {
+    let Some(at) = json::at_text(doc, &read.tokens) else {
         return Value::Null;
     };
-    let Some(at) = root.at(&read.tokens) else {
+    let Some(&first) = at.as_bytes().first() else {
         return Value::Null;
     };
-    match (read.kind, at) {
-        (_, Json::Null) => Value::Null,
-        (JsonKind::Text, Json::Str(s)) => Value::text(s),
-        (JsonKind::Bool, Json::Bool(b)) => Value::Bool(*b),
+    let number = first == b'-' || first.is_ascii_digit();
+    match (read.kind, first) {
+        (_, b'n') => Value::Null,
+        (JsonKind::Text, b'"') => match json::parse(at.as_bytes()) {
+            Some(Json::Str(s)) => Value::text(&s),
+            _ => Value::Null,
+        },
+        (JsonKind::Bool, b't') => Value::Bool(true),
+        (JsonKind::Bool, b'f') => Value::Bool(false),
         // Un entier s'écrit sans point ni exposant : `1.0` et `1e2` n'en sont
-        // pas. La forme JSON est déjà vérifiée par l'analyse.
-        (JsonKind::Int, Json::Num(n)) if !n.contains(['.', 'e', 'E']) => {
-            n.parse::<i64>().map_or(Value::Null, Value::Int)
+        // pas. La forme JSON est déjà vérifiée à l'entrée.
+        (JsonKind::Int, _) if number && !at.contains(['.', 'e', 'E']) => {
+            at.parse::<i64>().map_or(Value::Null, Value::Int)
         }
         // Lu sur son texte, jamais par un flottant ; ni exposant, ni plus de
         // `s` décimales, ni arrondi.
-        (JsonKind::Decimal(s), Json::Num(n)) => {
-            lingot_store::value::parse_decimal(n, s).map_or(Value::Null, Value::Int)
+        (JsonKind::Decimal(s), _) if number => {
+            lingot_store::value::parse_decimal(at, s).map_or(Value::Null, Value::Int)
         }
-        (JsonKind::Get, j) => {
-            let mut out = String::new();
-            j.write(&mut out);
-            Value::Text(out.into())
-        }
+        (JsonKind::Get, _) => Value::text(at),
         _ => Value::Null,
     }
 }
@@ -472,6 +496,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
             shared: None,
             pace: Cell::new(None),
+            json_memo: RefCell::new(Vec::new()),
         }
     }
 
@@ -600,6 +625,18 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
             CExpr::Interval(micros) => Value::Int(*micros),
             CExpr::Decimal(n, _) => Value::Int(*n),
+            CExpr::Json(read, a) if row_free(a) => {
+                let key = e as *const CExpr as usize;
+                if let Some((_, v)) = self.json_memo.borrow().iter().find(|(k, _)| *k == key) {
+                    return Ok(v.clone());
+                }
+                let v = match self.eval(a, s)? {
+                    Value::Text(doc) => json_read(read, &doc),
+                    _ => Value::Null,
+                };
+                self.json_memo.borrow_mut().push((key, v.clone()));
+                v
+            }
             CExpr::Json(read, a) => match self.eval(a, s)? {
                 Value::Text(doc) => json_read(read, &doc),
                 _ => Value::Null,

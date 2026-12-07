@@ -112,6 +112,16 @@ end;
 policy push: public;
 expose action push as post \"/api/push\";
 
+action meta(doc json) as
+begin
+  insert into offers (ref, title, pos)
+    select 'm' || e.index, coalesce(json_text(:doc, '/src'), '?'), e.index
+    from json_each(:doc, '/items') e
+    on conflict do nothing;
+end;
+policy meta: public;
+expose action meta as post \"/api/meta\";
+
 view offers_all() as
   select o.ref, o.title, o.price, o.pos from offers o order by o.id limit 100;
 policy offers_all: operator;
@@ -425,5 +435,37 @@ async fn an_exposed_action_ingests_at_most_ten_thousand_elements() {
     let r = send(port, "POST", "/api/push", &[JSON], r#"{"doc":{"0": 1}}"#).await;
     assert_eq!(r.status, 200, "{}", r.body);
     assert_eq!(count(port).await, r#"{"n":10001}"#);
+    s.stop().await;
+}
+
+/// Rapport n° 30, H1 : une lecture de `:doc` dans la projection d'un
+/// `json_each` ne relit pas le document à chaque élément. 10 000 éléments
+/// dans un document de près de 64 Kio, le champ lu placé tout au bout :
+/// 24,6 s avant la correction, bien moins d'une seconde après.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn reading_the_envelope_in_the_projection_is_done_once() {
+    let dir = case_dir("meta", 9);
+    let s = serve(&dir).await;
+    let port = s.port;
+    let items = vec!["1"; 10_000].join(",");
+    let head = format!("{{\"doc\":{{\"items\":[{items}],\"pad\":[");
+    let tail = "],\"src\":\"feed\"}}";
+    let pads = (65_536 - head.len() - tail.len()) / 2;
+    let body = format!("{head}{}{tail}", vec!["1"; pads].join(","));
+    assert!(body.len() > 65_000 && body.len() <= 65_536, "{}", body.len());
+
+    let started = Instant::now();
+    let r = send(port, "POST", "/api/meta", &[JSON], &body).await;
+    let took = started.elapsed();
+    assert_eq!(r.status, 200, "{}", r.body);
+    eprintln!(
+        "json_each: 10000 elements, envelope read per row ({} bytes) in {} ms",
+        body.len(),
+        took.as_millis()
+    );
+    assert_eq!(count(port).await, r#"{"n":10000}"#);
+    let rows = get(port, "/_test/offers").await;
+    assert!(rows.contains(r#""title":"feed""#), "{rows}");
+    assert!(took < Duration::from_secs(1), "{took:?}");
     s.stop().await;
 }

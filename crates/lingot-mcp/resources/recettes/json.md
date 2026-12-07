@@ -33,7 +33,7 @@ policy offer: public;
 ```
 
 - Lire une partie, par un pointeur JSON littéral (RFC 6901, `~1` pour `/`) : `json_text(j, '/a/0/b')` (`text`), `json_int` (`int`), `json_decimal(j, '/p', 2)` (`decimal(2)`, sans arrondi), `json_bool`, `json_get` (un `json`). Absent, `null` ou d'un autre type : `null`.
-- La valeur lue se compare, se trie, s'indexe comme une autre ; le `json` lui-même jamais (E0223) : ni `=`, `order by`, `group by`, `||`, index, `unique`, ni dans un `where` hors des fonctions `json_*`.
-- Entrées : par l'API, la valeur JSON telle quelle ; par formulaire, chaîne de requête ou import, le texte est analysé ; invalide : `invalid_param`.
+- La valeur lue se compare, se trie, s'indexe comme une autre ; le `json` lui-même jamais (E0223) : ni `=`, `order by`, `group by`, `||`, index, `unique`, ni dans un `where` hors des fonctions `json_*`, ni en en-tête, chemin ou `query` d'un effet (son corps `json (...)`, oui).
+- Entrées : par l'API, la valeur JSON telle quelle ; par formulaire, chaîne de requête ou import, le texte est analysé ; invalide : `invalid_param`. Le document `null` est la valeur nulle partout.
 - Gabarit : `{{ o.raw }}` affiche le texte compact, échappé.
 - `response.json` (effet) : le corps analysé, ou `null` s'il n'est pas du JSON valide ou dépasse 65 536 octets ; seulement vers un paramètre `json = null`. Une ligne par élément d'un tableau : `lingot://recettes/flux`.
