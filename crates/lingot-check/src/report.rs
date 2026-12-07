@@ -1376,7 +1376,13 @@ pub fn access_json(p: &Program) -> String {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"{}\",\"trusted\":{}{}}}",
             json_str(&format!("{}.{}", a.table, a.column)),
-            if a.role { "role" } else { "authority" },
+            if a.derived {
+                "derived"
+            } else if a.role {
+                "role"
+            } else {
+                "authority"
+            },
             a.trusted,
             a.why
                 .as_ref()
@@ -1512,11 +1518,13 @@ fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[Authorit
 /// étrangères, colonnes de compte), celles sur lesquelles une règle peut
 /// s'appuyer et celles qu'une écriture libre écarte (`authority.rs`) ; puis
 /// les colonnes de rôle, retenues et écartées (`roles.rs`).
-fn authority_text(cols: &[AuthorityCol]) -> String {
-    if cols.is_empty() {
+fn authority_text(all: &[AuthorityCol]) -> String {
+    if all.is_empty() {
         return String::new();
     }
     let mut out = "authority (columns a policy may tie a row to the user through)\n".to_string();
+    let plain: Vec<AuthorityCol> = all.iter().filter(|a| !a.derived).cloned().collect();
+    let cols = &plain[..];
     for role in [false, true] {
         let trusted: Vec<String> = cols
             .iter()
@@ -1545,6 +1553,16 @@ fn authority_text(cols: &[AuthorityCol]) -> String {
                 a.why.as_deref().unwrap_or("written freely")
             ));
         }
+    }
+    // Les tables de preuve dérivées (`derived.rs`) : retenues par leur
+    // colonne en cascade, ou écartées par leur écriture dérivée.
+    for a in all.iter().filter(|a| a.derived) {
+        let (label, what) = if a.trusted {
+            ("derived kept", format!("{} (by `{}.{}`)", a.table, a.table, a.column))
+        } else {
+            ("derived not kept", format!("{}.{}", a.table, a.column))
+        };
+        out.push_str(&format!("  {label}: {what}: {}\n", a.why.as_deref().unwrap_or("")));
     }
     out
 }

@@ -1258,6 +1258,10 @@ pub struct AuthorityCol {
     /// Une colonne de rôle (`roles.rs`) : une règle compare sa valeur sur
     /// la ligne de l'utilisateur, plutôt qu'une colonne qui désigne une ligne.
     pub role: bool,
+    /// Une table de preuve dérivée (`derived.rs`) : `column` est sa colonne
+    /// en cascade si elle est retenue, la colonne remplie par l'écriture
+    /// dérivée sinon.
+    pub derived: bool,
 }
 
 /// `effect <nom>(...) as <méthode> "<url>" ...` : un appel HTTP sortant. Le

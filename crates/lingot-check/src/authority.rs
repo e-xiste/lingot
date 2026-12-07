@@ -400,6 +400,24 @@ impl Trust {
         if single.is_empty() { seen } else { single }
     }
 
+    /// Les colonnes de confiance `self` (celles qui ne tiennent que de la
+    /// propriété, `owned`), plus les colonnes identifiantes de `keep` telles
+    /// que `full` les juge : une règle qui lit `keep` elle-même, ou la
+    /// propriété d'une ligne, justifie l'écriture ; l'appartenance à une
+    /// autre table non (droits dérivés, `derived.rs`).
+    pub(crate) fn with_table(&self, schema: &Schema, full: &Trust, keep: usize) -> Trust {
+        let mut t = Trust::with(schema, true);
+        t.ok = self.ok.clone();
+        t.ok[keep] = full.ok[keep].clone();
+        t
+    }
+
+    /// La colonne est-elle de confiance, sans la noter parmi les colonnes
+    /// consultées ?
+    pub(crate) fn is_ok(&self, table: usize, col: usize) -> bool {
+        col == 0 || self.ok.get(table).and_then(|t| t.get(col)).copied().unwrap_or(true)
+    }
+
     /// Les colonnes identifiantes, pour `lingot access`.
     pub fn columns(&self, schema: &Schema) -> Vec<AuthorityCol> {
         let mut out = Vec::new();
@@ -417,6 +435,7 @@ impl Trust {
                     trusted: self.ok[t][c],
                     why: self.why(t, c),
                     role: false,
+                    derived: false,
                 });
             }
         }
@@ -1140,6 +1159,68 @@ fn unsafe_writes<'a>(
         }
     }
     out
+}
+
+/// Les écritures de `table` qui ne sont pas sûres avec les colonnes de
+/// confiance `trust` : (action, rang de l'écriture, colonne). Sert aux
+/// droits dérivés (`derived.rs`), avec `Trust::only_from`.
+pub(crate) fn unsafe_of(schema: &Schema, sites: &[Site], table: usize, trust: &Trust) -> Vec<(usize, usize, usize)> {
+    let perf = index_performs(sites);
+    let mut out = Vec::new();
+    for i in 0..sites.len() {
+        for u in unsafe_writes(schema, sites, &perf, i, trust) {
+            if u.table == table && !out.contains(&(i, u.nth, u.col)) {
+                out.push((i, u.nth, u.col));
+            }
+        }
+    }
+    out
+}
+
+/// Les colonnes identifiantes qui ne tiennent que de la **propriété** :
+/// le plus petit point fixe, en partant d'aucune référence de confiance
+/// (hors clé et colonnes de compte), puis en ajoutant à chaque tour celles
+/// dont chaque écriture est sûre avec les colonnes déjà retenues. Les
+/// références des tables de preuve `proofs` (une ligne qui lie un compte à
+/// un conteneur, et qu'on retire) n'y entrent jamais, ni ce qui est écrit
+/// grâce à elles ; une référence écrite sous la propriété du conteneur
+/// (`x.owner = session.user_id`) ou par la ligne créatrice, oui (droits
+/// dérivés, `derived.rs`).
+pub(crate) fn owned(schema: &Schema, sites: &[Site], trust: &Trust, proofs: &[usize]) -> Trust {
+    let link = |t: usize, c: usize| id_domain(schema, t, c).is_some_and(|d| d != TABLE_AUTH_USER);
+    let mut o = Trust::with(schema, true);
+    o.ok = trust.ok.clone();
+    for (t, cols) in o.ok.iter_mut().enumerate() {
+        for (c, ok) in cols.iter_mut().enumerate() {
+            if link(t, c) {
+                *ok = false;
+            }
+        }
+    }
+    let perf = index_performs(sites);
+    loop {
+        let mut bad: Vec<(usize, usize)> = Vec::new();
+        for i in 0..sites.len() {
+            for u in unsafe_writes(schema, sites, &perf, i, &o) {
+                bad.push((u.table, u.col));
+            }
+        }
+        let mut next = o.ok.clone();
+        for (t, cols) in next.iter_mut().enumerate() {
+            for (c, ok) in cols.iter_mut().enumerate() {
+                if link(t, c) && trust.ok[t][c] && !proofs.contains(&t) && !bad.contains(&(t, c)) {
+                    *ok = true;
+                }
+            }
+        }
+        // On ne fait qu'ajouter : la suite croît et s'arrête.
+        if next == o.ok {
+            break;
+        }
+        o.ok = next;
+        o.memo.borrow_mut().clear();
+    }
+    o
 }
 
 /// Une écriture : (action, rang de l'écriture, table, colonne).

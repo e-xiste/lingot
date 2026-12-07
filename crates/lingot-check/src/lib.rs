@@ -11,6 +11,7 @@ pub mod batches;
 pub mod catalog;
 pub mod compile;
 pub mod config;
+mod derived;
 pub(crate) mod effects;
 mod ingest;
 pub mod ir;
@@ -1407,6 +1408,16 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         .iter()
         .map(|u| roles.refusal(&c.schema, u).unwrap_or_default())
         .collect();
+    // Droits dérivés (`derived.rs`) : une règle ne s'appuie pas sur une
+    // table remplie grâce à l'autorité d'une autre, sauf si chacune de ses
+    // lignes suit, par cascade, la ligne dont elle vient.
+    let derived = derived::compute(&c.schema, &role_units, &sites, c.files, &trust);
+    let drefused: Vec<(String, String)> = role_units
+        .iter()
+        .enumerate()
+        .map(|(k, u)| derived.refusal(&c.schema, k, u).unwrap_or_default())
+        .collect();
+    let derived_cols = derived.columns(&c.schema);
     let role_cols = roles.columns();
     let role_unscoped: Vec<(usize, Vec<usize>)> = site_of
         .iter()
@@ -1480,7 +1491,7 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     }
     // Les règles qui éprouvent une colonne de rôle hors de confiance, dans
     // l'ordre des unités : vues, puis actions.
-    let mut refused = refused.into_iter();
+    let mut refused = refused.into_iter().zip(drefused);
     let view_at: Vec<(usize, Span)> = d
         .views
         .iter()
@@ -1490,7 +1501,8 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         .map(|(k, (a, _))| (k, a.name.span))
         .collect();
     for (k, span) in view_at {
-        if let Some((msg, fix)) = refused.next().filter(|r| !r.0.is_empty()) {
+        let Some((r, d)) = refused.next() else { continue };
+        for (msg, fix) in [r, d].into_iter().filter(|r| !r.0.is_empty()) {
             c.err("E0305", span, msg, fix);
             views[k] = None;
         }
@@ -1499,7 +1511,8 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         let Some((_, a, _)) = pending.iter().find(|p| p.0 == i) else {
             continue;
         };
-        if let Some((msg, fix)) = refused.next().filter(|r| !r.0.is_empty()) {
+        let Some((r, d)) = refused.next() else { continue };
+        for (msg, fix) in [r, d].into_iter().filter(|r| !r.0.is_empty()) {
             c.err("E0305", a.name.span, msg, fix);
             actions[i] = None;
         }
@@ -1513,8 +1526,10 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             trusted: r.trusted,
             why: r.why,
             role: true,
+            derived: false,
         });
     }
+    c.authority.extend(derived_cols);
     (views, actions)
 }
 

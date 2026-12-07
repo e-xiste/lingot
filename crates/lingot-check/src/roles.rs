@@ -147,13 +147,13 @@ fn universe(schema: &Schema, ty: ColType) -> Option<Vec<Value>> {
 
 /// Une requête d'`exists` et ses `exists` non niés de premier niveau, de
 /// proche en proche (un prédicat appelé dans un `exists`).
-struct Cluster<'q> {
-    steps: Vec<(usize, usize)>,
-    eqs: Vec<TopEq<'q>>,
+pub(crate) struct Cluster<'q> {
+    pub(crate) steps: Vec<(usize, usize)>,
+    pub(crate) eqs: Vec<TopEq<'q>>,
     terms: Vec<&'q CExpr>,
 }
 
-fn cluster(q: &Query) -> Cluster<'_> {
+pub(crate) fn cluster(q: &Query) -> Cluster<'_> {
     let mut out = Cluster {
         steps: Vec::new(),
         eqs: Vec::new(),
@@ -174,7 +174,7 @@ fn cluster(q: &Query) -> Cluster<'_> {
 }
 
 impl Cluster<'_> {
-    fn table_of(&self, slot: usize) -> Option<usize> {
+    pub(crate) fn table_of(&self, slot: usize) -> Option<usize> {
         self.steps.iter().find(|s| s.0 == slot).map(|s| s.1)
     }
 
