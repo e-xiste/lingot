@@ -69,6 +69,9 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0607", "invalid `or` between views"),
     ("E0608", "`rows only` on a route without a plain list"),
     ("E0701", "invalid `migrate` declaration"),
+    ("E0801", "invalid `effect` declaration"),
+    ("E0802", "invalid `perform`"),
+    ("E0803", "`secret(...)` outside an effect header"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

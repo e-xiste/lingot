@@ -113,6 +113,9 @@ pub struct Live {
     statics: Vec<Bytes>,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
     gate: Option<Gate>,
+    /// Valeurs des `secret('NOM')` des effets, par nom. Jamais écrites,
+    /// jamais rendues : elles ne servent qu'à bâtir un en-tête sortant.
+    secrets: HashMap<String, String>,
 }
 
 /// L'en-tête où l'opérateur présente son secret, et le secret attendu.
@@ -141,6 +144,12 @@ impl Live {
     /// `[operator] token_env`, lue par l'appelant. C'est le point d'injection
     /// des tests : rien ici ne lit l'environnement.
     pub fn with_operator(program: Program, token: Option<String>) -> Live {
+        Live::with_secrets(program, token, Vec::new())
+    }
+
+    /// Comme `with_operator`, avec les secrets des effets : (nom, valeur),
+    /// lus par l'appelant dans les variables `LINGOT_SECRET_<NOM>`.
+    pub fn with_secrets(program: Program, token: Option<String>, secrets: Vec<(String, String)>) -> Live {
         let gate = program.config.operator.as_ref().and_then(|op| {
             Some(Gate {
                 header: header::HeaderName::from_bytes(op.header.as_bytes()).ok()?,
@@ -192,7 +201,18 @@ impl Live {
             page_session,
             statics,
             gate,
+            secrets: secrets.into_iter().collect(),
         }
+    }
+
+    /// La valeur d'un secret, pour l'en-tête d'un appel sortant.
+    pub(crate) fn secret(&self, name: &str) -> Option<String> {
+        self.secrets.get(name).cloned()
+    }
+
+    /// Les secrets connus, pour les reporter d'un rechargement à l'autre.
+    pub(crate) fn secrets(&self) -> &HashMap<String, String> {
+        &self.secrets
     }
 
     /// Le secret de l'opérateur, pour le reporter d'un rechargement à l'autre.
@@ -255,6 +275,9 @@ pub struct App {
     /// Exécutions automatiques réussies et échouées des travaux planifiés.
     pub schedule_runs: AtomicU64,
     pub schedule_failures: AtomicU64,
+    /// Réveille le livreur des appels sortants après une validation qui
+    /// touche sa file.
+    pub(crate) effects_wake: Arc<tokio::sync::Notify>,
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -703,6 +726,19 @@ impl App {
         dev: bool,
         operator_token: Option<String>,
     ) -> Result<Arc<App>, String> {
+        App::with_secrets(store, program, log, dev, operator_token, Vec::new())
+    }
+
+    /// Comme `with_operator`, avec les secrets des effets : (nom, valeur),
+    /// lus une fois par l'appelant (`prepare`) dans l'environnement.
+    pub fn with_secrets(
+        store: Arc<Store>,
+        program: Program,
+        log: Option<mpsc::Sender<LogLine>>,
+        dev: bool,
+        operator_token: Option<String>,
+        secrets: Vec<(String, String)>,
+    ) -> Result<Arc<App>, String> {
         let secret = store
             .write(true, |w| -> Result<[u8; 32], lingot_store::StoreError> {
                 let mut buf = Vec::new();
@@ -721,12 +757,17 @@ impl App {
         let clock = Arc::new(Clock::new());
         let (changes, _) = tokio::sync::watch::channel(0u64);
         let notify = changes.clone();
-        let live = Arc::new(Live::with_operator(program, operator_token));
+        let live = Arc::new(Live::with_secrets(program, operator_token, secrets));
         let base = Arc::new(RwLock::new(live.program.clone()));
-        let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |changed| {
+        let effects_wake = Arc::new(tokio::sync::Notify::new());
+        let wake = effects_wake.clone();
+        let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |changed, effects| {
             g.fetch_add(1, Ordering::Release);
             if changed {
                 notify.send_modify(|n| *n += 1);
+            }
+            if effects {
+                wake.notify_one();
             }
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
@@ -753,6 +794,7 @@ impl App {
             live_changed: tokio::sync::Notify::new(),
             schedule_runs: AtomicU64::new(0),
             schedule_failures: AtomicU64::new(0),
+            effects_wake,
         }))
     }
 
@@ -785,8 +827,10 @@ impl App {
             Ok(mut l) => *l = live,
             Err(p) => *p.into_inner() = live,
         }
-        // Les travaux planifiés sont ceux du nouveau programme.
+        // Les travaux planifiés sont ceux du nouveau programme, les effets
+        // aussi.
         self.live_changed.notify_one();
+        self.effects_wake.notify_one();
     }
 
     /// La requête porte-t-elle le secret de l'opérateur ? Vrai si et
@@ -908,6 +952,17 @@ impl App {
                 no_route()
             }
             Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
+            // Sans le secret de l'opérateur : la réponse d'une route inconnue.
+            Found::Hit(Target::Jobs, _) => {
+                if !self.operator(&live, req.headers()) {
+                    no_route()
+                } else {
+                    match crate::effects::report(self) {
+                        Ok(body) => json(StatusCode::OK, body),
+                        Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                    }
+                }
+            }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {

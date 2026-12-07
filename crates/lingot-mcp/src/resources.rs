@@ -23,6 +23,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/migrations.md"),
     ),
     (
+        "effets",
+        "Appeler un service extérieur (e-mail, API) : effect, perform, reprises, secrets",
+        include_str!("../resources/recettes/effets.md"),
+    ),
+    (
         "pagination",
         "Vue paginée, lien « page suivante », filtres conservés",
         include_str!("../resources/recettes/pagination.md"),

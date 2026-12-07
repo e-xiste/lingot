@@ -1319,3 +1319,23 @@ migrate rename column notes.title to name;
 - `lingot migrate <app> [--dry-run]` applique le plan en une transaction, ou le déroule sans rien garder. `lingot serve` ne migre jamais et refuse en affichant le plan ; `lingot dev` l'applique seul.
 
 Limites : la migration se fait serveur arrêté ; pas d'expression de remplissage ; une base écrite avant cette version doit être servie une fois avec son ancienne source pour que le modèle soit enregistré.
+
+## Effets externes (7 décembre 2026)
+
+```lingot
+effect send_mail(to text, subject text) as
+  post "https://api.mail.example/v1/messages"
+  header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
+  json (to => :to, subject => :subject)
+  retry 5
+  then mail_done(to => :to, status => response.status)
+  else mail_failed(to => :to, status => response.status);
+```
+
+- Clauses dans cet ordre, chacune au plus une fois sauf `header` : `query (...)`, `header "Nom" = <texte>`, `json (...)`, `retry n` (1 à 20, défaut 5), `then`, `else`. Méthodes : `get`, `post`, `put`, `delete` ; pas de corps pour `get` et `delete`.
+- L'URL est un littéral : `https://`, ou `http://` vers la boucle locale ; `{param}` dans le chemin, encodé. Une valeur de `query` ou de `json` est un paramètre ou un littéral.
+- `secret('NOM')` n'existe que dans un `header` d'effet (E0803 ailleurs) ; valeur lue dans `LINGOT_SECRET_NOM`.
+- `perform effet(p => expr, ...);` dans une action inscrit le travail dans sa transaction ; 100 au plus par exécution (`too_many_effects`).
+- Livraison : après validation, 8 appels de front (`[effects] concurrency`), 10 secondes par appel (`[effects] timeout_seconds`). 2xx : `then`. 4xx sauf 408 et 429, 3xx : `else` sans reprise. Sinon reprise après 10 s, 1 min, 5 min, 30 min, puis 2 h, jusqu'à `retry` tentatives, puis `else`. Au moins une fois ; en-tête `Idempotency-Key`.
+- `then` et `else` nomment une action `operator` (mêmes contraintes qu'une action planifiée) ; arguments : paramètres de l'effet, littéraux, `response.status`, `response.body` (65 536 octets au plus). La clôture du travail et l'action sont une seule transaction.
+- `GET /_lingot/jobs` (opérateur) : compteurs et cent derniers travaux, sans leurs paramètres.

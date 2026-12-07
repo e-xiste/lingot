@@ -339,3 +339,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 375 tests cargo ; Réservations 312/312, y compris sur une base migrée ; Todo 95/95 ; spec 19 499 octets, 21 ressources MCP ; nouveau script du direct vu dans Chrome (mise à jour en 20 ms, aucune relecture après une action refusée).
 - **Écarts** : un commit poussé avec un test en échec (budget d'une recette), corrigé au commit suivant.
 - **Questions ouvertes** : attaque des migrations par le testeur ; forme du point d'extension pour le code métier ; façon de fournir une interface riche.
+
+## Rapport n° 20 et effets externes (7 décembre 2026)
+
+- **Fait** : migration à chaud sûre sous écritures et renommages en chaîne (rapport n° 20 et son contre-essai) ; effets externes (`effect`, `perform`, file durable, client HTTPS, `/_lingot/jobs`, recette `effets`).
+- **Mesures** : 425 tests cargo ; binaire 5,5 Mo (3,8 avant TLS) ; spec 19 499 octets, 22 ressources MCP ; un appel `https://` réel et un certificat expiré refusé, essayés à la main.
+- **Écarts** : trois dépendances ajoutées pour TLS.
+- **Questions ouvertes** : nom supprimé puis réutilisé sur une base en retard (migrations) ; lecture du JSON d'une réponse ; attaque des effets par le testeur.

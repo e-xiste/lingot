@@ -16,6 +16,8 @@ pub enum Target {
     Health,
     /// Mode `dev` : état du dernier rechargement.
     DevStatus,
+    /// File des appels sortants, pour l'opérateur : `GET /_lingot/jobs`.
+    Jobs,
 }
 
 #[derive(Default)]
@@ -126,6 +128,8 @@ impl Router {
             false,
             Target::DevStatus,
         );
+        // Réservée à l'opérateur : sans le secret, la route n'existe pas.
+        r.add(&[Some("_lingot"), Some("jobs")], Method::Get, true, Target::Jobs);
         r
     }
 

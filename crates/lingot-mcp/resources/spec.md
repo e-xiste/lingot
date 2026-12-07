@@ -153,7 +153,7 @@ Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` re
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue dont la règle admet l'appelant répond, sinon le dernier refus ; deux à quatre vues, mêmes colonnes, même forme, mêmes paramètres pour `expose` (E0607).
 
-Opérateur (`lingot://recettes/operateur`) : avec `[operator]` dans `lingot.toml`, `policy x: operator;` réserve une vue ou une action à un en-tête secret (sinon 404) et y permet le parcours complet sans `scan` ; plus une horloge réglable et `schedule <action> every interval '60 seconds';`.
+Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une vue ou une action à un en-tête secret (`[operator]`), parcours complet sans `scan` ; horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`.
 
 ## Gabarits
 

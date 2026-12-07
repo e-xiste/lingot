@@ -159,6 +159,9 @@ pub struct Compiler<'a> {
     /// La vue en cours de compilation est paginée (`page n`) : son tri vient
     /// de l'index de sa première table. Consommé par la requête de la vue.
     pub paged_view: bool,
+    /// Signatures des effets déclarés : l'indice est celui que `perform`
+    /// désigne.
+    pub effects: Vec<crate::effects::Sig>,
 }
 
 /// Clé de tri demandée par `order by`.
@@ -1332,6 +1335,10 @@ impl<'a> Compiler<'a> {
             }
         };
         match name {
+            "secret" => {
+                crate::effects::misplaced_secret(self, e.span);
+                None
+            }
             "now" => arity(self, 0, "now()").then_some(Typed {
                 e: CExpr::Now,
                 ty: Some(ColType::Timestamp),
@@ -3467,6 +3474,125 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// `perform <effet>(<param> => <expr>, ...);` : chaque argument a le type
+    /// du paramètre qu'il nomme ; un paramètre sans défaut est obligatoire.
+    fn perform(&mut self, unit: &mut Unit, effect: &Ident, args: &[(Ident, Expr)]) -> Option<CStmt> {
+        let Some(ei) = self.effects.iter().position(|s| s.name == effect.name) else {
+            let names: Vec<String> = self.effects.iter().map(|s| format!("`{}`", s.name)).collect();
+            self.err(
+                "E0802",
+                effect.span,
+                format!("unknown effect `{}`", effect.name),
+                if names.is_empty() {
+                    format!(
+                        "declare it first: `effect {}(to text) as post \"https://api.example.com/v1/messages\" json (to => :to);`",
+                        effect.name
+                    )
+                } else {
+                    format!("declared effects: {}", names.join(", "))
+                },
+            );
+            return None;
+        };
+        // Paramètres fautifs : leur erreur est déjà émise.
+        let params = self.effects[ei].params.clone()?;
+        let mut given: Vec<Option<CExpr>> = vec![None; params.len()];
+        // Arguments fautifs : déjà signalés, pas « manquants » en plus.
+        let mut faulty = vec![false; params.len()];
+        let mut ok = true;
+        for (name, value) in args {
+            let Some(pi) = params.iter().position(|p| p.name == name.name) else {
+                let known: Vec<String> = params.iter().map(|p| format!("`{}`", p.name)).collect();
+                self.err(
+                    "E0802",
+                    name.span,
+                    format!("effect `{}` has no parameter `{}`", effect.name, name.name),
+                    if known.is_empty() {
+                        format!("write `perform {}();`", effect.name)
+                    } else {
+                        format!("its parameters are {}", known.join(", "))
+                    },
+                );
+                ok = false;
+                continue;
+            };
+            if given[pi].is_some() {
+                self.err(
+                    "E0802",
+                    name.span,
+                    format!("argument `{}` is given twice", name.name),
+                    "keep one",
+                );
+                ok = false;
+                continue;
+            }
+            let want = &params[pi];
+            let mut scopes = Vec::new();
+            faulty[pi] = true;
+            let Some(t) = self.expr(unit, &mut scopes, &PEnv::Unit, value, Some(want.ty), &mut None) else {
+                ok = false;
+                continue;
+            };
+            let wn = self.tname(want.ty);
+            if let Some(ty) = t.ty
+                && ty != want.ty
+            {
+                let gn = self.tname(ty);
+                self.err(
+                    "E0802",
+                    value.span,
+                    format!(
+                        "argument `{}` of effect `{}`: expected `{wn}`, found `{gn}`",
+                        name.name, effect.name
+                    ),
+                    format!("pass a value of type `{wn}`; types never convert implicitly"),
+                );
+                ok = false;
+                continue;
+            }
+            if t.nullable && !want.nullable {
+                self.err(
+                    "E0802",
+                    value.span,
+                    format!(
+                        "argument `{}` of effect `{}` may be null, but the parameter is not",
+                        name.name, effect.name
+                    ),
+                    format!(
+                        "pass a value that is never null (`coalesce(value, <fallback>)`, or `check ... is not null else 'code';` first), or declare the parameter `{} {wn} = null`",
+                        name.name
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            given[pi] = Some(t.e);
+        }
+        let mut out = Vec::with_capacity(params.len());
+        for ((p, g), faulty) in params.iter().zip(given).zip(faulty) {
+            match g {
+                Some(e) => out.push(e),
+                None if faulty => {}
+                None if p.required => {
+                    self.err(
+                        "E0802",
+                        effect.span,
+                        format!("`perform {}` lacks the argument `{}`", effect.name, p.name),
+                        format!("add `{} => <value>`; arguments are named", p.name),
+                    );
+                    ok = false;
+                }
+                None => out.push(CExpr::Const(p.default.clone())),
+            }
+        }
+        ok.then(|| CStmt::Perform {
+            effect: ei,
+            name: effect.name.clone(),
+            types: params.iter().map(|p| p.ty).collect(),
+            args: out,
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -3502,6 +3628,13 @@ impl<'a> Compiler<'a> {
                 },
                 Stmt::Call { name, args, span } => match self.auth_stmt(unit, name, args, *span, nparams, &mut codes) {
                     Some(st) => out.push(st),
+                    None => ok = false,
+                },
+                Stmt::Perform { effect, args, .. } => match self.perform(unit, effect, args) {
+                    Some(st) => {
+                        Self::add_codes(&mut codes, &["too_many_effects"]);
+                        out.push(st);
+                    }
                     None => ok = false,
                 },
                 Stmt::Check {

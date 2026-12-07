@@ -27,6 +27,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "schedule",
     "download",
     "migrate",
+    "effect",
     "create",
 ];
 
@@ -327,6 +328,7 @@ impl<'a> Parser<'a> {
             "schedule" => self.schedule_decl().map(Decl::Schedule),
             "download" => self.download_decl().map(Decl::Download),
             "migrate" => self.migrate_decl().map(Decl::Migrate),
+            "effect" => self.effect_decl().map(Decl::Effect),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -348,7 +350,7 @@ impl<'a> Parser<'a> {
                     ),
                     _ => (
                         "`create` is not part of Lingot".to_string(),
-                        "declarations start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule` or `download`".to_string(),
+                        "declarations start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule`, `download`, `effect` or `migrate`".to_string(),
                     ),
                 };
                 self.fail("E0102", span, msg, fix)
@@ -367,7 +369,7 @@ impl<'a> Parser<'a> {
             ),
             _ => self.unexpected(
                 "a declaration",
-                "start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule` or `download`",
+                "start with `enum`, `table`, `predicate`, `function`, `view`, `action`, `policy`, `page`, `layout`, `expose`, `schedule`, `download`, `effect` or `migrate`",
             ),
         }
     }
@@ -818,6 +820,13 @@ impl<'a> Parser<'a> {
                 }
                 Stmt::Return { items, span }
             }
+            "perform" => {
+                self.bump();
+                let fix = "write `perform effect_name(param => value, ...);`: arguments are always named";
+                let effect = self.ident("an effect name")?;
+                let args = self.named_exprs(fix)?;
+                Stmt::Perform { effect, args, span }
+            }
             "select" => {
                 return self.unsupported(
                     "a bare `select` statement in an action",
@@ -852,7 +861,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return self.unexpected(
                     "an action statement",
-                    "statements are `check`, `let`, `insert`, `update`, `delete`, `auth_set_password(...)`, `return`; close the body with `end;`",
+                    "statements are `check`, `let`, `insert`, `update`, `delete`, `perform`, `auth_set_password(...)`, `return`; close the body with `end;`",
                 );
             }
         };
@@ -1054,6 +1063,138 @@ impl<'a> Parser<'a> {
             self.expect(Tok::RParen, "close the argument list with `)`")?;
         }
         Ok(args)
+    }
+
+    /// `(param => expression, ...)` : les arguments nommés d'un `perform`,
+    /// chacun une expression complète.
+    fn named_exprs(&mut self, fix: &str) -> PResult<Vec<(Ident, Expr)>> {
+        self.expect(Tok::LParen, fix)?;
+        let mut args = Vec::new();
+        if !self.eat(&Tok::RParen) {
+            loop {
+                if !matches!(self.peek_at(1), Tok::Arrow) {
+                    return self.unexpected("a named argument", fix);
+                }
+                let arg = self.param_name("an argument name")?;
+                self.bump();
+                args.push((arg, self.expr()?));
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, "close the argument list with `)`")?;
+        }
+        Ok(args)
+    }
+
+    /// `(clé => valeur, ...)` après `query` ou `json` : la clé est un nom nu
+    /// ou une chaîne entre guillemets doubles.
+    fn effect_pairs(&mut self, fix: &str) -> PResult<Vec<EffectPair>> {
+        self.expect(Tok::LParen, fix)?;
+        let mut out = Vec::new();
+        loop {
+            let span = self.span();
+            let key = match self.peek().clone() {
+                Tok::DStr(s) => {
+                    self.bump();
+                    s
+                }
+                Tok::Word { .. } => self.param_name("a key")?.name,
+                _ => return self.unexpected("a key", fix),
+            };
+            self.expect(Tok::Arrow, fix)?;
+            let value = self.primary()?;
+            out.push(EffectPair { key, span, value });
+            if !self.eat(&Tok::Comma) {
+                break;
+            }
+        }
+        self.expect(Tok::RParen, "separate the pairs with `,` and close the list with `)`")?;
+        Ok(out)
+    }
+
+    /// `then <action>(...)` ou `else <action>(...)` d'un effet.
+    fn effect_call(&mut self, kw: &str) -> PResult<Option<EffectCall>> {
+        if !self.eat_kw(kw) {
+            return Ok(None);
+        }
+        let action = self.ident("an action name")?;
+        let args = self.named_args(
+            "write `then action_name(param => :param, status => response.status, body => response.body)`",
+        )?;
+        Ok(Some(EffectCall { action, args }))
+    }
+
+    /// `effect <nom>(<params>) as <méthode> "<url>" ...;` : les clauses
+    /// viennent dans un seul ordre.
+    fn effect_decl(&mut self) -> PResult<EffectDecl> {
+        self.bump();
+        let fix = "write `effect name(params) as post \"https://host/path\" [query (k => :p)] [header \"Name\" = <text>] [json (k => :p)] [retry 5] [then action(p => :p)] [else action(p => :p)];`, clauses in this order";
+        let name = self.ident("an effect name")?;
+        let params = self.params()?;
+        self.expect_kw("as", fix)?;
+        let Some(method) = Method::ALL.into_iter().find(|m| self.is_kw(m.word())) else {
+            return self.unexpected("`get`, `post`, `put` or `delete`", fix);
+        };
+        self.bump();
+        let url = match self.peek() {
+            Tok::DStr(_) => self.dstring("an URL")?,
+            _ => {
+                return self.unexpected(
+                    "an URL in double quotes",
+                    "the URL of an effect is a literal: write `post \"https://api.example.com/v1/items/{id}\"`; a value only fills a `{param}` of the path or a `query (key => :param)`",
+                );
+            }
+        };
+        let query = if self.eat_kw("query") {
+            self.effect_pairs("write `query (key => :param, \"other-key\" => 'literal')`")?
+        } else {
+            Vec::new()
+        };
+        let mut headers = Vec::new();
+        while self.is_kw("header") {
+            self.bump();
+            let (name, span) = self.dstring("a header name")?;
+            self.expect(
+                Tok::Eq,
+                "write `header \"Authorization\" = 'Bearer ' || secret('API_KEY')`",
+            )?;
+            let value = self.expr()?;
+            headers.push(EffectHeader { name, span, value });
+        }
+        let json = if self.is_kw("json") {
+            let span = self.bump().span;
+            Some((
+                self.effect_pairs("write `json (key => :param, \"otherKey\" => 'literal')`: one flat object")?,
+                span,
+            ))
+        } else {
+            None
+        };
+        let retry = if self.eat_kw("retry") {
+            Some(self.uint("a number of attempts")?)
+        } else {
+            None
+        };
+        let then = self.effect_call("then")?;
+        let els = self.effect_call("else")?;
+        if matches!(self.peek(), Tok::Word { text, .. } if ["query", "header", "json", "retry", "then"].contains(&text.as_str()))
+        {
+            return self.unexpected("`;`", fix);
+        }
+        self.end_decl("effect")?;
+        Ok(EffectDecl {
+            name,
+            params,
+            method,
+            url,
+            query,
+            headers,
+            json,
+            retry,
+            then,
+            els,
+        })
     }
 
     /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);`

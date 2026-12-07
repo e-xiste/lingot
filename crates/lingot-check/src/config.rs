@@ -31,6 +31,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
         api_errors: Vec::new(),
+        effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
+        effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
     };
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)
     let mut token_env: Option<String> = None;
@@ -59,7 +61,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
             if !matches!(
                 section.as_str(),
-                "server" | "auth" | "data" | "operator" | "uploads" | "api.errors"
+                "server" | "auth" | "data" | "operator" | "uploads" | "effects" | "api.errors"
             ) {
                 fail(
                     ln,
@@ -67,7 +69,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     if section == "api" {
                         "the only section of the API is `[api.errors]`, with one `server_code = \"new_name\"` per line"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]` and `[api.errors]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]` and `[api.errors]`"
                     },
                 );
                 ok = false;
@@ -258,6 +260,34 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "effects.concurrency" => match val.parse::<usize>() {
+                Ok(n) if (1..=crate::ir::EFFECTS_CONCURRENCY_MAX).contains(&n) => cfg.effects_concurrency = n,
+                _ => {
+                    fail(
+                        ln,
+                        format!(
+                            "`concurrency` must be a number between 1 and {}",
+                            crate::ir::EFFECTS_CONCURRENCY_MAX
+                        ),
+                        "write `concurrency = 8` (the default): the number of outgoing calls in flight at once",
+                    );
+                    ok = false;
+                }
+            },
+            "effects.timeout_seconds" => match val.parse::<u64>() {
+                Ok(n) if (1..=crate::ir::EFFECTS_TIMEOUT_MAX).contains(&n) => cfg.effects_timeout_seconds = n,
+                _ => {
+                    fail(
+                        ln,
+                        format!(
+                            "`timeout_seconds` must be a number of seconds between 1 and {}",
+                            crate::ir::EFFECTS_TIMEOUT_MAX
+                        ),
+                        "write `timeout_seconds = 10` (the default): the time one outgoing call may take, connection and answer included",
+                    );
+                    ok = false;
+                }
+            },
             "operator.token_env" => match as_str(val) {
                 Some(s)
                     if s.starts_with(|c: char| c.is_ascii_uppercase())
@@ -298,7 +328,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
                 );
                 ok = false;
             }

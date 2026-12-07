@@ -56,6 +56,9 @@ Versions relevées sur crates.io le 4 décembre 2026.
 | hyper-util | 0.1.21 (`tokio`) | lingot-web | Adaptateur d'entrées-sorties entre tokio et hyper 1.x ; hyper n'en fournit plus |
 | http-body-util | 0.1.5 | lingot-web | Lecture bornée des corps de requête et corps de réponse (`Full`) ; hyper 1.x n'a plus de type de corps |
 | tokio | 1.54 (`rt-multi-thread`, `net`, `sync`, `time`, `macros`) | lingot-web | Exécuteur asynchrone de hyper |
+| hyper (`client` en plus) | 1.13 | lingot-web | Client HTTP/1.1 des appels sortants (7 décembre 2026) |
+| tokio-rustls | 0.26.6 (`ring`, `tls12`, sans défauts) | lingot-web | TLS des appels sortants. Fournisseur `ring` : un compilateur C suffit, là où aws-lc-rs exige cmake ; rustls le marque déprécié faute d'échange de clés post-quantique, à revoir |
+| webpki-roots | 1.0.12 | lingot-web | Racines de confiance embarquées : le binaire ne dépend pas du magasin du système |
 | argon2 | 0.6 (sans fonctions par défaut, `alloc`) | lingot-exec | Argon2id (RustCrypto). On n'utilise que `hash_password_into` ; le format de stockage est écrit à la main, ce qui évite `password-hash` |
 | sha2 | 0.11 | lingot-exec | SHA-256 : empreintes des sessions et des jetons, HMAC du jeton CSRF |
 | getrandom | 0.4 | lingot-exec | Aléa du système pour les identifiants de session, les jetons et les sels |
@@ -678,3 +681,17 @@ Ouverts : en mode `dev`, une requête servie pendant la migration peut lire une 
 Laissés ouverts : une ligne illisible arrête le serveur entier (`panic = "abort"`), à traiter avec le décodage ; le plan n'affiche pas les `references` perdus par la suppression d'une table, ni un `unique` ajouté qui passe ; une déclaration `migrate` au nom mal écrit compile et reste sans effet (la base n'est pas connue du compilateur) ; `--dry-run` change les octets du fichier sans en changer le contenu ; l'échange de deux noms en une migration reste impossible.
 
 Contre-essai du même jour (binaire c74fe34) : les deux corrections tiennent (trois passes en `dev`, jusqu'à 8 écrivains, 13 sources enchaînées, 18 098 écritures acquittées toutes relues justes, aucun blocage ; chaînes de renommages identiques depuis chaque base intermédiaire). **Limite de fond trouvée, laissée ouverte et documentée dans la recette** : sans historique, une base ne se distingue que par ses noms. Si un nom supprimé est redonné à une nouvelle table ou colonne, puis renommé, une base restée avant la suppression fait revenir les anciennes lignes sous le nouveau nom, et deux déploiements de la même source divergent sans message. La correction propre demande que la base enregistre les déclarations qu'elle a reçues et que la source garde les siennes dans l'ordre ; à faire avant tout usage à plusieurs bases. Aussi ouverts : une requête refusée pendant un rechargement répond 500 `internal` au lieu d'un 503 explicite ; cycles et échanges de noms refusés.
+
+### Effets externes : `effect`, `perform`, file durable (7 décembre 2026)
+
+Deuxième chantier de l'ordre fixé ce jour. La plus petite construction sûre pour parler à l'extérieur : un appel HTTP **déclaré** (`effect`, URL littérale : schéma et hôte ne viennent jamais d'une donnée), **mis en file dans la transaction de l'action** (`perform` : si l'action échoue, rien ne part), livré après validation par une file durable (arbres `jobs`, `jobs/due`), repris selon un calendrier fixe, et dont l'issue lance une action `operator` (`then`, `else`) dans la même transaction que la clôture du travail. Les secrets ne se lisent que dans un en-tête d'effet, depuis `LINGOT_SECRET_<NOM>` ; `serve` refuse de démarrer s'il en manque un. Suivi : `GET /_lingot/jobs` sous l'en-tête de l'opérateur, sans paramètre ni en-tête. Codes E0801 à E0803, recette `effets`.
+
+L'envoi réel d'e-mails passe par l'API HTTP d'un prestataire ; pas de SMTP. Écrit par un sous-agent dans une copie isolée sur une conception que j'ai fixée ; j'ai relu le client et la livraison, pas l'analyseur ni les 39 tests. Ses choix, gardés : ordre fixe des clauses ; valeurs de `query`, `json`, `then`, `else` limitées à un paramètre ou un littéral ; boucle effet → action → `perform` → effet refusée à la compilation ; en-têtes réservés refusés ; pas de redirection suivie ; une connexion par appel.
+
+Coût : le binaire passe de 3,8 à 5,5 Mo, la compilation à froid de 36 à 48 s. Trois dépendances directes, inscrites au tableau.
+
+Vérifié par moi sur le binaire : un appel `https://` réel aboutit (200, corps remis à `then`) ; un certificat expiré est refusé (`tls handshake failed`, `else` appelé avec le statut 0) ; `/_lingot/jobs` répond 404 sans l'en-tête ; le secret n'est pas dans le fichier de données. 425 tests.
+
+Test modifié : `crates/lingot-mcp/tests/mcp.rs` attend 22 ressources. La spécification a perdu « avec `[operator]` dans `lingot.toml` » et « sinon 404 » pour loger le renvoi.
+
+Ouverts : les paramètres d'un travail restent en clair 7 jours dans la base, et `response.body` entre dans le journal des actions ; pas de lecture du JSON d'une réponse dans le langage (il la faudra pour ingérer un flux) ; `Retry-After` en date ignoré ; pas de réutilisation de connexion ; `created_at` d'un travail garde ses microsecondes ; une horloge de test figée loin dans le futur bloque des travaux ; aucune attaque du testeur encore.

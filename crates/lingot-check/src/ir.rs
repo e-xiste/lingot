@@ -29,7 +29,26 @@ pub struct Config {
     /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
     /// des routes `expose`). Vide sans la section.
     pub api_errors: Vec<(String, String)>,
+    /// `[effects] concurrency` : appels sortants en cours au plus.
+    pub effects_concurrency: usize,
+    /// `[effects] timeout_seconds` : délai d'un appel sortant, tout compris.
+    pub effects_timeout_seconds: u64,
 }
+
+/// Défauts et bornes de la section `[effects]`.
+pub const EFFECTS_CONCURRENCY_DEFAULT: usize = 8;
+pub const EFFECTS_CONCURRENCY_MAX: usize = 64;
+pub const EFFECTS_TIMEOUT_DEFAULT: u64 = 10;
+pub const EFFECTS_TIMEOUT_MAX: u64 = 120;
+/// `perform` exécutés au plus par une action ; au-delà, `too_many_effects`.
+pub const EFFECTS_PER_ACTION: usize = 100;
+/// Tentatives d'un effet : défaut et plafond de `retry n`.
+pub const EFFECT_RETRY_DEFAULT: u32 = 5;
+pub const EFFECT_RETRY_MAX: u32 = 20;
+/// Octets du corps de réponse lus et rendus par `response.body`.
+pub const EFFECT_BODY_MAX: usize = 65_536;
+/// Préfixe de la variable d'environnement d'un `secret('NOM')`.
+pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
 
 /// Codes d'erreur que le serveur produit lui-même dans les réponses JSON des
 /// routes `expose` : les seuls que `[api.errors]` renomme. Les codes des
@@ -551,6 +570,14 @@ pub enum CStmt {
     SetPassword {
         user: CExpr,
     },
+    /// `perform <effet>(...);` : inscrit un travail dans la transaction.
+    /// `args` et `types` ont un élément par paramètre de l'effet.
+    Perform {
+        effect: usize,
+        name: String,
+        types: Vec<ColType>,
+        args: Vec<CExpr>,
+    },
 }
 
 /// Appels d'authentification d'une action. Chacun figure une fois au plus :
@@ -867,6 +894,80 @@ pub struct Program {
     pub downloads: Vec<Download>,
     /// Prédicats déclarés, dans l'ordre de la source, pour `lingot access`.
     pub predicates: Vec<PredicateText>,
+    /// Appels sortants déclarés par `effect`.
+    pub effects: Vec<Effect>,
+}
+
+/// `effect <nom>(...) as <méthode> "<url>" ...` : un appel HTTP sortant. Le
+/// schéma, l'hôte et le port sont fixés à la compilation ; les valeurs ne
+/// remplissent que des segments du chemin, la requête, les en-têtes et le
+/// corps, chacun encodé pour sa place.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    pub name: String,
+    pub params: Vec<ParamDef>,
+    pub method: Method,
+    pub https: bool,
+    /// Hôte en minuscules ; `::1` sans crochets.
+    pub host: String,
+    pub port: u16,
+    /// Le chemin, `/` compris : littéraux tels quels, paramètres encodés.
+    pub path: Vec<EffectSeg>,
+    pub query: Vec<(String, EffectValue)>,
+    /// (nom, morceaux de la valeur)
+    pub headers: Vec<(String, Vec<EffectText>)>,
+    /// `json (...)` : un objet plat.
+    pub json: Option<Vec<(String, EffectValue)>>,
+    /// Nombre total de tentatives.
+    pub retry: u32,
+    pub then: Option<EffectCall>,
+    pub els: Option<EffectCall>,
+    /// Noms des secrets lus par les en-têtes (`secret('NOM')`).
+    pub secrets: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EffectSeg {
+    Lit(String),
+    /// Indice du paramètre, encodé en pourcentage.
+    Param(usize),
+}
+
+/// Valeur d'une paire de `query (...)` ou de `json (...)`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EffectValue {
+    /// Littéral : `null`, booléen, entier ou texte.
+    Const(Value),
+    Param(usize),
+}
+
+/// Morceau de la valeur d'un en-tête.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum EffectText {
+    Lit(String),
+    Param(usize),
+    /// Indice dans `Effect::secrets`.
+    Secret(usize),
+}
+
+/// Action lancée après la réponse (`then`) ou l'échec définitif (`else`) :
+/// une action `operator`, exécutée sans utilisateur. `args` a un élément par
+/// paramètre de l'action.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectCall {
+    pub action: usize,
+    pub args: Vec<EffectArg>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum EffectArg {
+    Const(Value),
+    /// Paramètre de l'effet.
+    Param(usize),
+    /// `response.status` : 0 sans réponse.
+    Status,
+    /// `response.body` : texte, tronqué à `EFFECT_BODY_MAX` octets.
+    Body,
 }
 
 /// Texte d'un prédicat : son nom, ses paramètres (`id id, day date`) et son
@@ -968,6 +1069,18 @@ impl Program {
                 .loads
                 .iter()
                 .any(|l| l.calls().all(|c| self.views[c.0].policy != Policy::Public))
+    }
+
+    /// Noms des secrets que lisent les effets, sans doublon, triés.
+    pub fn secret_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .effects
+            .iter()
+            .flat_map(|e| e.secrets.iter().map(String::as_str))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// Nombre d'actions déclarées par l'application (sans les intégrées).

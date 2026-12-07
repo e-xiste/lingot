@@ -38,6 +38,9 @@ pub struct Done {
     pub values: Vec<Value>,
     /// Compte dont le serveur ouvre la session (`auth_signup`, `auth_login`).
     pub session_for: Option<u64>,
+    /// Travaux inscrits par `perform` : le serveur réveille leur livraison
+    /// après la validation.
+    pub performed: usize,
 }
 
 /// Une valeur `redirect` admise : un chemin local (`/...`, ni `//` ni `/\`),
@@ -200,6 +203,7 @@ fn run_body(
     )?;
     let mut out = Vec::new();
     let mut session_for = None;
+    let mut performed = 0usize;
     for stmt in &action.stmts {
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
@@ -359,11 +363,30 @@ fn run_body(
                     _ => return Err(ExecError::Failed("not_found".into())),
                 }
             }
+            CStmt::Perform { name, types, args, .. } => {
+                // Le travail vit dans la transaction : une action défaite
+                // n'envoie rien.
+                performed += 1;
+                if performed > EFFECTS_PER_ACTION {
+                    return Err(ExecError::Failed("too_many_effects".into()));
+                }
+                let enums = schema.enum_values();
+                let mut stored = Vec::with_capacity(args.len());
+                for (e, ty) in args.iter().zip(types) {
+                    let v = ex.eval(e, &mut s)?;
+                    stored.push(
+                        crate::jobs::stored(&v, *ty, &enums)
+                            .ok_or_else(|| ExecError::Failed("invalid_param".into()))?,
+                    );
+                }
+                crate::jobs::enqueue(w, name, stored, now)?;
+            }
         }
     }
     Ok(Done {
         values: out,
         session_for,
+        performed,
     })
 }
 

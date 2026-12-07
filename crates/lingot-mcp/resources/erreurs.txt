@@ -476,3 +476,25 @@ expose view recent as get "/api/recent" rows only;
 migrate drop table notes;
 --- good lingot
 migrate drop table drafts;
+# E0801 Déclaration `effect` invalide
+`effect nom(params) as <get|post|put|delete> "<url>" [query (k => :p)] [header "Nom" = <texte>]... [json (k => :p)] [retry n] [then action(...)] [else action(...)];`, dans cet ordre. URL littérale en `https://` (`http://` : `localhost` seul), `{param}` dans le chemin. Pas de `json` sur `get` ni `delete`. `retry` : 1 à 20. `then` et `else` visent une action `operator` ; arguments : `:param`, littéral, `response.status`, `response.body`. Ni `Host` ni `Content-Type` en `header`. Pas de boucle effet-action.
+--- bad lingot
+effect ping() as get "http://example.com/ping";
+--- good lingot
+effect ping(id id) as get "https://example.com/ping/{id}";
+# E0802 `perform` invalide
+`perform effet(param => valeur, ...);`, dans une action, inscrit l'appel dans sa transaction : il part après la validation, jamais si l'action échoue. L'effet est déclaré ; chaque paramètre sans défaut reçoit un argument nommé, du même type, non nul.
+--- bad lingot
+action nudge() as begin perform ping(); end;
+policy nudge: authenticated;
+--- good lingot
+effect ping(title text) as post "https://example.com/ping" json (title => :title);
+action nudge(title text) as begin perform ping(title => :title); end;
+policy nudge: authenticated;
+# E0803 `secret(...)` hors d'un en-tête d'effet
+`secret('NOM')` ne se lit que dans un `header` d'un `effect`. Sa valeur vient de la variable d'environnement `LINGOT_SECRET_NOM` ; elle n'entre ni dans la base, ni dans une page, ni dans un journal.
+--- bad lingot
+view keys() as select n.id, secret('API_KEY') as k from notes n where n.owner = session.user_id limit 1;
+policy keys: authenticated;
+--- good lingot
+effect ping() as get "https://example.com/ping" header "Authorization" = 'Bearer ' || secret('API_KEY');

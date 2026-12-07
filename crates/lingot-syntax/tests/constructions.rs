@@ -1207,3 +1207,111 @@ fn migrate_declarations() {
         assert!(e.code == "E0101" && e.fix.contains("migrate"), "{src} -> {e:?}");
     }
 }
+
+#[test]
+fn effect_declaration() {
+    let d = ok("effect send_mail(to text, subject text, body text) as
+        post \"https://api.mail.example/v1/messages/{to}\"
+        query (lang => 'fr', \"api-version\" => 2)
+        header \"Authorization\" = 'Bearer ' || secret('MAIL_KEY')
+        header \"X-To\" = :to
+        json (to => :to, \"htmlContent\" => :body, from => 'noreply')
+        retry 5
+        then mail_sent(to => :to, status => response.status, body => response.body)
+        else mail_failed(to => :to, status => response.status);");
+    let Decl::Effect(e) = &d[0] else { panic!() };
+    assert_eq!(e.name.name, "send_mail");
+    assert_eq!(e.params.len(), 3);
+    assert_eq!(e.method, Method::Post);
+    assert_eq!(e.url.0, "https://api.mail.example/v1/messages/{to}");
+    assert_eq!(
+        e.query.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+        ["lang", "api-version"]
+    );
+    assert_eq!(e.headers.len(), 2);
+    assert_eq!(e.headers[0].name, "Authorization");
+    assert!(matches!(e.headers[0].value.kind, ExprKind::Concat(..)));
+    let (json, _) = e.json.as_ref().unwrap();
+    // Une clé est un nom nu (même réservé) ou une chaîne entre guillemets.
+    assert_eq!(
+        json.iter().map(|p| p.key.as_str()).collect::<Vec<_>>(),
+        ["to", "htmlContent", "from"]
+    );
+    assert_eq!(e.retry.map(|r| r.0), Some(5));
+    let then = e.then.as_ref().unwrap();
+    assert_eq!(then.action.name, "mail_sent");
+    assert_eq!(
+        then.args[1].1.kind,
+        ExprKind::Column {
+            table: Some("response".into()),
+            name: "status".into()
+        }
+    );
+    assert_eq!(e.els.as_ref().unwrap().action.name, "mail_failed");
+
+    // La forme la plus courte.
+    let d = ok("effect ping() as get \"https://example.com/\";");
+    let Decl::Effect(e) = &d[0] else { panic!() };
+    assert!(e.query.is_empty() && e.headers.is_empty() && e.json.is_none());
+    assert!(e.retry.is_none() && e.then.is_none() && e.els.is_none());
+    for (method, m) in [("get", Method::Get), ("put", Method::Put), ("delete", Method::Delete)] {
+        let d = ok(&format!("effect e() as {method} \"https://example.com/\";"));
+        let Decl::Effect(e) = &d[0] else { panic!() };
+        assert_eq!(e.method, m);
+    }
+}
+
+#[test]
+fn effect_syntax_errors() {
+    for src in [
+        // L'URL est un littéral entre guillemets doubles.
+        "effect e(u text) as get :u;",
+        "effect e() as get 'https://example.com/';",
+        "effect e() as get \"https://example.com/\" || 'x';",
+        "effect e() as patch \"https://example.com/\";",
+        "effect e() \"https://example.com/\";",
+        // Les clauses viennent dans un seul ordre, une fois.
+        "effect e() as post \"https://example.com/\" json (a => 1) header \"X\" = 'y';",
+        "effect e() as post \"https://example.com/\" retry 2 json (a => 1);",
+        "effect e() as post \"https://example.com/\" else a() then b();",
+        "effect e() as post \"https://example.com/\" json (a => 1) json (b => 2);",
+        "effect e() as post \"https://example.com/\" retry;",
+        "effect e() as post \"https://example.com/\" json ();",
+        "effect e() as post \"https://example.com/\" json (a = 1);",
+        "effect e() as post \"https://example.com/\" header X = 'y';",
+        "effect e() as post \"https://example.com/\" then a(1);",
+        "effect e() as post \"https://example.com/\"",
+    ] {
+        let e = err(src);
+        assert!(e.code == "E0101" || e.code == "E0110", "{src}: {e:?}");
+    }
+}
+
+#[test]
+fn perform_statement() {
+    let d = ok("action a(email text) as begin
+        perform send_mail(to => :email, subject => 'Hello ' || :email, from => 'x');
+        perform ping();
+    end;");
+    let Decl::Action(a) = &d[0] else { panic!() };
+    let Stmt::Perform { effect, args, .. } = &a.body[0] else {
+        panic!()
+    };
+    assert_eq!(effect.name, "send_mail");
+    assert_eq!(
+        args.iter().map(|a| a.0.name.as_str()).collect::<Vec<_>>(),
+        ["to", "subject", "from"]
+    );
+    assert!(matches!(args[1].1.kind, ExprKind::Concat(..)));
+    assert!(matches!(&a.body[1], Stmt::Perform { args, .. } if args.is_empty()));
+    for src in [
+        "action a() as begin perform send_mail(:email); end;",
+        "action a() as begin perform send_mail(to => :email) end;",
+        "action a() as begin perform (to => :email); end;",
+        "action a() as begin perform send_mail; end;",
+    ] {
+        assert_eq!(err(src).code, "E0101", "{src}");
+    }
+    // `effect` et `perform` ne sont pas réservés : une colonne peut s'appeler ainsi.
+    ok("table t (id id primary key, effect text, perform int);");
+}

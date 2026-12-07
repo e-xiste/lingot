@@ -23,6 +23,7 @@ pub enum Decl {
     Download(DownloadDecl),
     Layout(LayoutDecl),
     Migrate(MigrateDecl),
+    Effect(EffectDecl),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -173,6 +174,13 @@ pub enum Stmt {
     },
     Return {
         items: Vec<SelectItem>,
+        span: Span,
+    },
+    /// `perform <effet>(<param> => <expr>, ...);` : inscrit un appel sortant
+    /// dans la transaction de l'action.
+    Perform {
+        effect: Ident,
+        args: Vec<(Ident, Expr)>,
         span: Span,
     },
 }
@@ -329,6 +337,51 @@ pub enum MigrateOp {
     RenameTable(Ident, Ident),
     /// Table (son nom dans la source courante), ancien nom, nouveau nom.
     RenameColumn(Ident, Ident, Ident),
+}
+
+/// `effect <nom>(<params>) as <méthode> "<url>" [query (...)] [header "N" =
+/// <expr>]... [json (...)] [retry n] [then <action>(...)] [else <action>(...)];`
+/// : un appel HTTP sortant, mis en file par `perform`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectDecl {
+    pub name: Ident,
+    pub params: Vec<Param>,
+    pub method: Method,
+    /// L'URL, toujours un littéral ; le chemin peut porter des `{param}`.
+    pub url: (String, Span),
+    /// `query (clé => valeur, ...)`.
+    pub query: Vec<EffectPair>,
+    pub headers: Vec<EffectHeader>,
+    /// `json (clé => valeur, ...)` et la position du mot `json`.
+    pub json: Option<(Vec<EffectPair>, Span)>,
+    /// `retry n` : nombre total de tentatives.
+    pub retry: Option<(u64, Span)>,
+    pub then: Option<EffectCall>,
+    pub els: Option<EffectCall>,
+}
+
+/// Une paire `clé => valeur` de `query (...)` ou de `json (...)`. La clé est
+/// un nom nu ou une chaîne entre guillemets doubles (`"api-version"`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectPair {
+    pub key: String,
+    pub span: Span,
+    pub value: Expr,
+}
+
+/// `header "<Nom>" = <expression texte>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectHeader {
+    pub name: String,
+    pub span: Span,
+    pub value: Expr,
+}
+
+/// `then <action>(<param> => <valeur>, ...)` ou `else ...`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectCall {
+    pub action: Ident,
+    pub args: Vec<(Ident, Expr)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -542,6 +542,19 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         ("E0701", "migrate drop table notes;", HOME, TOML),
+        ("E0801", "effect ping() as get \"http://example.com/ping\";", HOME, TOML),
+        (
+            "E0802",
+            "action nudge() as begin perform ping(); end; policy nudge: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0803",
+            "view keys() as select n.id, secret('API_KEY') as k from notes n where n.owner = session.user_id limit 1; policy keys: authenticated;",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

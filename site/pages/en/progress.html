@@ -38,7 +38,8 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-done">Done</span>Read budget per request.</li>
 <li><span class="tag tag-done">Done</span>Bookings application written in Lingot: 312 tests out of 312.</li>
 <li><span class="tag tag-done">Done</span>Schema migrations without importing the data again.</li>
-<li><span class="tag tag-todo">To do</span>External effects: outgoing HTTP calls, real email delivery, object storage, with a durable job queue and its retries.</li>
+<li><span class="tag tag-done">Done</span>Outgoing HTTP calls, with a durable job queue and its retries; real email delivery goes through a provider's API.</li>
+<li><span class="tag tag-todo">To do</span>Object storage, reading the JSON of a response, feed ingestion.</li>
 <li><span class="tag tag-todo">To do</span>Missing types: decimal, JSON, per-row history with its author.</li>
 <li><span class="tag tag-todo">To do</span>An extension point for business code a declaration cannot describe: feed connectors, calculation engines.</li>
 <li><span class="tag tag-todo">To do</span>Full-text and geographic search.</li>
@@ -87,6 +88,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>7 December 2026</dt>
+<dd><p><strong>Calls to the outside.</strong> An application declares an HTTP call (<code>effect</code>) and an action queues it (<code>perform</code>): it leaves only if the action commits, it is retried on failure, and its response can run an action. Secrets come from the environment and are never written to the database. Not yet attacked by the tester.</p></dd>
+<dd><p><strong>Migrations put to the test.</strong> The tester found that in development a write arriving during a migration damaged the database: fixed, and replayed by a test. Known limit: do not reuse the name of a dropped table until every database has received the drop.</p></dd>
 <dd><p><strong>Schema migrations.</strong> The source stays the truth, with no migration files: Lingot compares the database to the source and applies what is safe on its own. A removal or a rename is declared (<code>migrate drop column notes.body;</code>). <code>lingot migrate</code> applies the plan in one transaction, <code>--dry-run</code> shows it, and <code>lingot serve</code> never migrates. No type change and no zero-downtime migration yet.</p></dd>
 <dd><p><strong>A higher target.</strong> Three large applications now set the roadmap: a listings portal, an assessment workbench with a rich interface, a social network. None can be written in Lingot yet.</p></dd>
 <dt>6 December 2026</dt>
