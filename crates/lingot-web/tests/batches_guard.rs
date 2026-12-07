@@ -791,3 +791,36 @@ async fn jobs_queued_by_the_previous_version_resume_bounded_and_counted() {
     // Chaque ligne une fois par travail.
     assert_eq!((totals(&app, 1).await.2, totals(&app, 2).await.2), (6000, 3000));
 }
+
+/// Contre-essai n° 25, C.1 : un binaire d'avant les lots vide leurs arbres en
+/// ouvrant la base et laisse les compteurs dans `meta`. À l'ouverture
+/// suivante ils sont recomptés depuis la file : aucune place n'est retenue
+/// par un travail disparu.
+#[tokio::test(flavor = "multi_thread")]
+async fn counters_follow_the_queue_after_an_older_binary_emptied_it() {
+    let dir = write_app("phantoms", &source());
+    let app = open(&dir).await;
+    seed(&app, 1, 3).await;
+    seed(&app, 2, 3).await;
+    for _ in 0..5 {
+        call(&app, Some(1), "walk", vec![]).await;
+    }
+    call(&app, Some(2), "walk", vec![]).await;
+    assert_eq!((pending(&app), pending_of(&app, 1), pending_of(&app, 2)), (6, 5, 1));
+    // Le passage de l'ancien binaire : les deux arbres vidés, `meta` intact.
+    app.store
+        .write(true, |w| -> Result<(), lingot_store::StoreError> {
+            w.clear(TREE_BATCHES)?;
+            w.clear(TREE_BATCHES_QUEUE)
+        })
+        .unwrap();
+    assert_eq!((pending(&app), pending_of(&app, 1)), (6, 5));
+    drop(app);
+    let app = open(&dir).await;
+    assert_eq!((pending(&app), pending_of(&app, 1), pending_of(&app, 2)), (0, 0, 0));
+    // Et une file intacte garde ses comptes à l'ouverture.
+    call(&app, Some(1), "walk", vec![]).await;
+    drop(app);
+    let app = open(&dir).await;
+    assert_eq!((pending(&app), pending_of(&app, 1)), (1, 1));
+}

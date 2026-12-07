@@ -1455,3 +1455,20 @@ Précisions après le rapport n° 25 (7 décembre 2026) :
 - Une route `delete` ne lit que la chaîne de requête (`DELETE /api/tokens?label=ci`). Un corps y est refusé, 415 `unsupported_media_type`, au lieu d'être ignoré : la phrase ci-dessus sur `"label": ""` vaut pour une route `post` ou `put`.
 - La marque de l'index des jetons vit dans l'index lui-même. Un binaire d'avant l'index, en ouvrant la base, vide cet arbre qu'il ne connaît pas ; au retour, l'index est refait à la première écriture de jeton, jetons de l'ancien binaire compris.
 - À l'ouverture d'un flux, la place est prise avant les lectures du jugement : un flux refusé par un plafond (503) ne coûte aucune lecture.
+
+### Type `decimal(s)` (7 décembre 2026)
+
+- **Type.** `decimal(s)`, `s` de 1 à 9 : nombre exact à `s` chiffres après la virgule, sur 64 bits, jamais un flottant. Il se trie, s'indexe, se borne et pagine comme un `int`. À l'exécution c'est un entier mis à l'échelle ; seul le type porte l'échelle.
+- **Littéraux.** `12.50`, `-0.5` ; `3.`, `.5`, `1e3` refusés. Un littéral prend l'échelle attendue s'il a au plus autant de décimales (`default 0`, `default 9.99`, `price + 1`) ; seul, il a l'échelle de son écriture.
+- **Entrées** (chemin, requête, formulaire, JSON, CSV) : chiffres, puis au besoin un point et 1 à `s` chiffres, signe `-` admis ; ni exposant, ni espace, ni virgule, ni `+`, ni séparateur. Plus de `s` décimales ou hors des 64 bits : `invalid_param`, jamais d'arrondi. JSON : chaîne `"12.50"` ou nombre `12.5`, lu sur son texte, jamais par un flottant.
+- **Sorties.** Toujours `s` décimales (`12.50`, `0.05`, `-3.00`) ; en JSON une chaîne ; dans un gabarit le même texte. Aucun filtre de mise en forme locale.
+- **Calcul.** `+`, `-`, comparaisons, `between`, `in` : même échelle, un `int` est promu (partout où un `decimal(s)` est attendu : `coalesce`, `case`, arguments). `decimal * int` garde l'échelle ; `decimal * decimal` additionne les échelles, 9 au plus (E0205). `round(x, n)`, `n` littéral de 0 à 9 : exact vers plus de décimales, au plus proche et moitié loin de zéro vers moins ; `round(x, 0)` est un `int`. Division : seulement `round(a / b, n)` (décimaux ou `int`, produit intermédiaire sur 128 bits) ; `/` nu et `%` refusés. `sum`, `min`, `max` gardent l'échelle. Débordement : `overflow` ; division par zéro : `division_by_zero`.
+- **Écriture.** Une colonne `decimal(s)` reçoit un décimal de même échelle ou un `int` ; autre échelle : `round`.
+- **Migration.** Ajouter une colonne décimale est admis ; changer d'échelle ou passer d'`int` à `decimal` est refusé.
+- **Codes.** Aucun nouveau : E0205 (échelles, division nue, produit trop fin, littéral, affectation ; le `fix` nomme `round`), E0204, E0208 (`float`, `numeric`, `money`, `decimal` sans échelle), E0101, E0105, E0110, E0207 (`decimal` et `round` réservés), E0215, E0505.
+
+### Compteurs des travaux par lots recomptés à l'ouverture (7 décembre 2026)
+
+À chaque ouverture de la base, les compteurs de travaux par lots en attente (total et par compte) sont recomptés depuis la file. Un binaire d'avant les lots vide leurs arbres sans toucher aux compteurs : sans ce recompte, des places restaient prises par des travaux disparus.
+
+Une route `delete` refuse un corps annoncé (415) ; un client qui joint toujours `{}` à ses `DELETE` est refusé, y compris sur une route à paramètre de chemin. Des octets envoyés sans longueur annoncée ne sont pas un corps.

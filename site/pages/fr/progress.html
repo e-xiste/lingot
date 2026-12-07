@@ -40,7 +40,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Migrations de schéma sans réimporter les données.</li>
 <li><span class="tag tag-done">Fait</span>Appels HTTP sortants, avec une file de travaux durable et ses reprises ; l'envoi réel des e-mails passe par l'API d'un prestataire.</li>
 <li><span class="tag tag-todo">À faire</span>Stockage d'objets, lecture du JSON d'une réponse, ingestion de flux.</li>
-<li><span class="tag tag-todo">À faire</span>Types manquants : décimal, JSON, historique par ligne avec son auteur.</li>
+<li><span class="tag tag-done">Fait</span>Nombres décimaux exacts : <code>decimal(2)</code>, à virgule fixe, avec <code>round</code> pour arrondir et diviser.</li>
+<li><span class="tag tag-todo">À faire</span>Types manquants : JSON, historique par ligne avec son auteur.</li>
 <li><span class="tag tag-todo">À faire</span>Un point d'extension pour le code métier qu'une déclaration ne décrit pas : connecteurs de flux, moteurs de calcul.</li>
 <li><span class="tag tag-todo">À faire</span>Recherche plein texte et géographique.</li>
 <li><span class="tag tag-todo">À faire</span>Connexion par un fournisseur d'identité (OIDC), traductions, exports de documents.</li>
@@ -89,6 +90,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>7 décembre 2026</dt>
+<dd><p><strong>Nombres décimaux exacts.</strong> Le type <code>decimal(2)</code> sert aux prix, taux et mesures : virgule fixe, jamais de flottant, arrondi seulement quand on l'écrit avec <code>round</code>. Une saisie qui a trop de décimales est refusée, pas arrondie. Pas encore attaqué par le testeur.</p></dd>
 <dd><p><strong>Jetons d'API révocables.</strong> Un jeton volé restait valable pour toujours : l'action intégrée <code>auth_revoke_tokens</code> supprime ceux d'un compte, par libellé ou tous. Le signal d'une page en direct ne s'ouvre plus qu'à qui peut lire la page, règle de rôle comprise. Le testeur a trouvé un défaut grave, corrigé : après un retour à un binaire plus ancien, la révocation répondait « réussi » sans rien révoquer. Sa contre-vérification est en cours. Il n'existe pas de liste des jetons d'un compte.</p></dd>
 <dd><p><strong>Réseau social, second jet.</strong> Un agent neuf a réécrit le même sujet avec la documentation du jour : 9 min 30 s et 365 lignes, contre 30 min et 489 lignes au premier jet, et aucune construction déclarée impossible (huit contournements la première fois). Mesuré sur le million de messages : mêmes temps de lecture, et un message atteint 50 000 abonnés en 3,5 s au lieu de 25. C'est un seul essai par version, sans suite d'acceptation ; durées et lignes sont déclarées par les agents.</p></dd>
 <dd><p><strong>Direct ciblé.</strong> Une page ouverte ne se relit plus à chaque écriture, mais seulement quand une table qu'elle lit a changé. Essayé dans un navigateur sur le réseau social : un message publié ailleurs apparaît sans rechargement. Le testeur n'a trouvé aucun signal manquant ; d'après son rapport, le signal d'une page réservée exige maintenant une session, et une inscription ne fait plus relire les pages des autres visiteurs.</p></dd>

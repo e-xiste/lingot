@@ -30,7 +30,7 @@ invalid_param = "invalid"
 
 Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`from date`, `:from`, `from => :from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Utilisateur courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
-Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), et les énumérations. Pas de flottants. Tout est `null` possible sauf `not null`.
+Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), énumérations. `null` possible sauf `not null`.
 
 ## Déclarations
 

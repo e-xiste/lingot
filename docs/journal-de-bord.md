@@ -367,3 +367,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 528 tests cargo ; arrêt en 0,05 s et redémarrage en 0,2 s sur 7,3 Go ; second jet écrit en 9 min 30 s et 365 lignes (30 min et 489) ; diffusion à 50 000 abonnés en 3,5 s (25 s).
 - **Écarts** : aucun nouveau.
 - **Questions ouvertes** : corrections du rapport n° 24 en cours (direct : inscription, flux anonyme) ; chargement d'une vue sous condition ; import qui calcule ; test d'arrêt instable.
+
+## Jetons révocables, flux jugé comme la page, type décimal (7 décembre 2026)
+
+- **Fait** : corrections du rapport n° 24 et de son contre-essai (flux jugé comme la page, E0512 par inclusion) ; `auth_revoke_tokens` ; corrections du rapport n° 25 et de son contre-essai (index des jetons et compteurs de lots après un retour arrière, corps refusé sur `delete`) ; type `decimal(s)`.
+- **Mesures** : 582 tests cargo ; suites Todo et Réservations (312/312) passées ; révocation de 10 000 jetons en 21 ms.
+- **Écarts** : aucun.
+- **Questions ouvertes** : retour arrière de binaire à refuser proprement ; sessions expirées jamais purgées ; liste des jetons d'un compte ; décimal pas encore attaqué par le testeur.

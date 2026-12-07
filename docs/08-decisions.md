@@ -898,3 +898,17 @@ Le flux jugé comme la page tient (62 chemins par 3 appelants, 186 comparaisons 
 - **Laissés** : sessions expirées jamais purgées (88 octets par connexion) ; aucun plafond de jetons par compte ; un formulaire de révocation à libellé vide révoque tout (écrit dans la recette) ; `public unscoped (auth_user)` avec une révocation compile.
 
 Tests ajoutés : `an_index_emptied_by_an_older_binary_is_rebuilt`, `a_delete_route_refuses_a_body`. Aligné délibérément : l'assistant de test `index_state` lit la marque à son nouvel emplacement. 553 tests, deux suites d'acceptation passées.
+
+### Type décimal (7 décembre 2026)
+
+Ajout au langage, décidé parce que les applications cibles manipulent prix, surfaces, doses et taux, et qu'un agent écrivait des centimes dans un `int` en formatant à la main. Virgule fixe, jamais de flottant : résultat exact et déterministe. Sous-agent en worktree ; règles dans `docs/02-langage-v0.md`. Recette MCP `decimaux` (24 ressources) ; la spécification ne fait que nommer le type.
+
+Écarts du sous-agent à ma conception, acceptés : promotion d'un `int` partout où un décimal est attendu (exacte, évite des `round` inutiles) ; produit sur 128 bits avant arrondi ; `round(int / int, n)` admis ; `decimal` et `round` deviennent réservés (aucune des applications ne les utilisait). Test aligné délibérément : `constructions.rs`, `x float default 1.5` attendu en E0110 devient `1.5e3`, puisque `1.5` est désormais un littéral valide. Non fait : fiche E0205 non complétée (au ras de son budget) ; effet à paramètre décimal non testé à la compilation ; aucune vraie base antérieure ouverte (les suites existantes passent sans modification). Pas encore attaqué par le testeur.
+
+### Contre-essai n° 25 (7 décembre 2026, binaire aeae3ef)
+
+Les trois corrections tiennent : seize suites de retour arrière, aucun jeton resté valable ; 10 000 jetons reconstruits en 15 ms ; `kill -9` à six instants de la reconstruction, tout révoqué ensuite ; 23 formes de corps sur `DELETE` ; aucune place de flux ne fuit.
+
+- **Moyen, corrigé** : un retour arrière par un binaire qui connaît les effets mais pas les lots vide les travaux par lots et laisse leurs compteurs ; le compte gardait jusqu'à 100 places fantômes, sans moyen pour l'opérateur de les effacer. Les compteurs sont maintenant recomptés depuis la file à chaque ouverture (`batches::recount_pending`, la file tient 20 000 travaux au plus). Test `counters_follow_the_queue_after_an_older_binary_emptied_it`.
+- **Bas, écrit dans la spécification** : sur `DELETE`, des octets envoyés sans longueur annoncée ne sont pas un corps ; un client qui joint `{}` reçoit 415.
+- Le retour arrière d'un binaire reste non pris en charge : à refuser proprement par une version de format dans la base (feuille de route).

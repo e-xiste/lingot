@@ -259,6 +259,45 @@ pub fn pending_by_user(r: &impl Reader, n: usize) -> Result<Vec<(u64, u64)>, Sto
     Ok(out)
 }
 
+/// Recompte les travaux en attente depuis la file, à l'ouverture de la base.
+/// Les compteurs vivent dans `meta`, les travaux dans leurs arbres : un
+/// binaire d'avant les lots vide ces arbres qu'il ne connaît pas et laisse
+/// les compteurs, qui retenaient ensuite des places pour des travaux
+/// disparus (contre-essai n° 25, C.1). La file ne tient que les travaux en
+/// attente (20 000 au plus) : le parcours est court. N'écrit que ce qui
+/// diffère.
+pub fn recount_pending(w: &WriteTx) -> Result<(), StoreError> {
+    let mut total = 0u64;
+    let mut users: std::collections::BTreeMap<u64, u64> = std::collections::BTreeMap::new();
+    w.scan(TREE_BATCHES_QUEUE, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+        if let Some(Ok(user)) = k.get(..8).map(<[u8; 8]>::try_from) {
+            total += 1;
+            let user = u64::from_be_bytes(user);
+            if user != 0 {
+                *users.entry(user).or_insert(0) += 1;
+            }
+        }
+        Ok(true)
+    })?;
+    if pending(w)? != total {
+        w.put(TREE_META, counter(State::Pending), &total.to_le_bytes())?;
+    }
+    // Tous les comptes : les travaux d'une file vidée n'ont plus de borne.
+    for (user, held) in pending_by_user(w, usize::MAX)? {
+        match users.remove(&user) {
+            Some(n) if n == held => {}
+            Some(n) => w.put(TREE_META, &user_key(user), &n.to_le_bytes())?,
+            None => {
+                w.del(TREE_META, &user_key(user))?;
+            }
+        }
+    }
+    for (user, n) in users {
+        w.put(TREE_META, &user_key(user), &n.to_le_bytes())?;
+    }
+    Ok(())
+}
+
 /// Clé de la file : le compte (0 : sans compte), l'exécution, le travail.
 /// Le tour passe d'un compte au suivant, puis, au sein d'un compte, d'une
 /// exécution à la suivante.

@@ -28,6 +28,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/effets.md"),
     ),
     (
+        "decimaux",
+        "Prix, taux, mesures : le type exact decimal(s), round, division",
+        include_str!("../resources/recettes/decimaux.md"),
+    ),
+    (
         "lots",
         "Écrire ou supprimer des milliers de lignes sans retenir les autres écritures : in batches",
         include_str!("../resources/recettes/lots.md"),

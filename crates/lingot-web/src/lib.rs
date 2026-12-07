@@ -111,6 +111,11 @@ pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<()
             eprintln!("  {line}");
         }
     }
+    // Les compteurs des travaux par lots suivent la file, même après le
+    // passage d'un binaire qui l'a vidée.
+    store
+        .write(true, lingot_exec::batches::recount_pending)
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 
