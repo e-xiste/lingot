@@ -1099,14 +1099,6 @@ pub fn sync(store: &Store, schema: &Schema, directives: &[Directive], mode: Mode
     sync_gated(store, schema, directives, mode, &|| ())
 }
 
-/// Vrai si le dernier binaire qui a enregistré le modèle de cette base est
-/// d'avant `DATA_FORMAT` (modèle de forme 1). Ce binaire a pu écrire sans
-/// tenir les structures dérivées qu'il ne connaît pas (index des jetons par
-/// compte) : à relire avant `sync`, qui réécrit le modèle.
-pub fn written_by_older_binary(r: &impl crate::db::Reader) -> Result<bool, StoreError> {
-    Ok(meta(r, KEY_MODEL)?.is_some_and(|m| m.starts_with("lingot-model 1\n")))
-}
-
 /// Comme `sync`. `gate` est appelé une fois, dans la transaction, juste avant
 /// la validation qui écrit : jusqu'à son retour rien n'est écrit, et il peut
 /// ne pas rendre la main (commande interrompue). Il n'est pas appelé quand
@@ -1167,7 +1159,7 @@ pub fn sync_gated(
     if !unknown.is_empty() {
         return Err(Refusal::new(
             format!(
-                "the data file holds system tree(s) {} that this lingot binary (data format {}) does not know: a newer lingot binary wrote this data file, and this one would empty them; nothing was written",
+                "the data file holds system tree(s) {} that this lingot binary (data format {}) does not know: a newer lingot binary wrote this data file, and this one would empty them; no data was changed",
                 unknown.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", "),
                 format::DATA_FORMAT
             ),
@@ -1850,7 +1842,7 @@ mod tests {
         );
         assert!(
             e.0.contains(&format!(
-                "use a lingot binary of format {newer} or newer; nothing was written"
+                "use a lingot binary of format {newer} or newer; no data was changed"
             )),
             "{e}"
         );
@@ -1943,7 +1935,7 @@ mod tests {
         for mode in [Mode::Refuse, Mode::Apply, Mode::DryRun] {
             let e = sync(&b.store, &s, &[], mode).unwrap_err();
             assert!(e.message.contains("`auth/future`"), "{e}");
-            assert!(e.message.contains("nothing was written"), "{e}");
+            assert!(e.message.contains("no data was changed"), "{e}");
             assert!(e.fix.contains("newer"), "{e}");
         }
         reopen(&b, &newer);

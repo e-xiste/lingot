@@ -4,7 +4,7 @@
 
 use lingot_exec::auth;
 use lingot_store::Store;
-use lingot_store::schema::{TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER, TREE_META};
+use lingot_store::schema::{TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER};
 use lingot_web::app::App;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -605,38 +605,41 @@ async fn a_delete_route_refuses_a_body() {
     assert_eq!((valid(port, &ci).await, valid(port, &laptop).await), (401, 200));
 }
 
-/// Rejeu du 7 décembre 2026 : depuis le format de données, un binaire plus
-/// ancien ne vide plus l'index des jetons (il ne relit pas le modèle de
-/// forme 2), mais il crée encore des jetons sans entrée d'index et réécrit
-/// le modèle en forme 1. À l'ouverture suivante, le modèle de forme 1 fait
-/// refaire l'index : tout se révoque.
+/// Rapport n° 27 : un binaire plus ancien crée des jetons sans entrée
+/// d'index, et selon le chemin (migration, binaire qui n'écrit pas de modèle,
+/// arrêt brutal) rien ne le signale. L'index se juge à ses comptes : un jeton
+/// de plus que d'entrées le fait refaire, et tout se révoque.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_token_written_by_an_older_binary_beside_a_kept_index_is_revoked() {
-    let dir = write_app("older-writer");
-    let (s, app) = serve(dir.clone()).await;
+    let (s, app) = start("older-writer").await;
     let port = s.port;
     let ana = signup(port, "ana").await;
+    let bob = signup(port, "bob").await;
     let n0 = token(port, &ana, "ci").await;
-    assert_eq!(index_state(&app), (1, true));
-    // Ce que laisse l'ancien binaire : l'index intact avec sa marque, un
-    // jeton sans entrée, le modèle réécrit en forme 1.
-    let o1 = app
+    let b0 = token(port, &bob, "ci").await;
+    assert_eq!(index_state(&app), (2, true));
+    // Ce que laisse l'ancien binaire : l'index intact avec sa marque, et des
+    // jetons sans entrée ; aucune autre trace.
+    let (o1, o2) = app
         .store
-        .write(true, |w| -> Result<String, lingot_store::StoreError> {
-            let mut model = Vec::new();
-            assert!(lingot_store::Reader::get(w, TREE_META, b"schema:model", &mut model)?);
-            let text = String::from_utf8(model).unwrap();
-            let v1 = text.replacen("lingot-model 2\n", "lingot-model 1\n", 1);
-            assert_ne!(text, v1);
-            w.put(TREE_META, b"schema:model", v1.as_bytes())?;
-            Ok(old_token(w, 1, "old", 'o'))
+        .write(true, |w| -> Result<(String, String), lingot_store::StoreError> {
+            Ok((old_token(w, 1, "old", 'o'), old_token(w, 1, "ci", 'p')))
         })
         .unwrap();
-    // L'ouverture suivante : ce que `sync_schema` fait au démarrage.
-    let program = lingot_web::load_program(&dir).unwrap();
-    lingot_web::sync_schema(&app.store, &program, false).unwrap();
-    assert_eq!(index_state(&app), (1, false));
-    assert_eq!(revoke(port, &n0, "").await, revoked(2));
-    assert_eq!((valid(port, &n0).await, valid(port, &o1).await), (401, 401));
-    drop(s);
+    assert_eq!(index_state(&app), (2, true));
+    // Par libellé d'abord : le jeton de l'ancien binaire de ce libellé tombe
+    // avec celui du nouveau.
+    assert_eq!(revoke(port, &n0, "?label=ci").await, revoked(2));
+    assert_eq!(
+        (
+            valid(port, &n0).await,
+            valid(port, &o2).await,
+            valid(port, &o1).await,
+            valid(port, &b0).await
+        ),
+        (401, 401, 200, 200)
+    );
+    assert_eq!(index_state(&app), (2, true));
+    assert_eq!(revoke(port, &o1, "").await, revoked(1));
+    assert_eq!((valid(port, &o1).await, valid(port, &b0).await), (401, 200));
 }

@@ -161,7 +161,7 @@ fn a_data_file_of_a_newer_format_is_refused_by_every_command_and_left_as_it_was(
         );
         assert!(
             err.contains(&format!(
-                "use a lingot binary of format {newer} or newer; nothing was written"
+                "use a lingot binary of format {newer} or newer; no data was changed"
             )),
             "lingot {}: {err}",
             args.join(" ")
@@ -242,7 +242,7 @@ fn an_unknown_system_tree_in_the_recorded_schema_is_refused_and_kept() {
         let err = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "lingot {}: {err}", args.join(" "));
         assert!(err.contains("system tree(s) `auth/future`"), "{err}");
-        assert!(err.contains("nothing was written"), "{err}");
+        assert!(err.contains("no data was changed"), "{err}");
     }
     let store = app.open();
     assert_eq!(dump(&store, &trees), before);

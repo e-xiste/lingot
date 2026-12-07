@@ -1477,7 +1477,7 @@ Une route `delete` refuse un corps annoncé (415) ; un client qui joint toujours
 
 - Toute base porte dans `meta` son format de données (`data:format`, entier ; format actuel : 1). Un binaire n'ouvre pas une base d'un format plus grand que le sien : `serve`, `dev`, `migrate` (même `--dry-run`) et `import` refusent avant toute écriture, code de sortie 1, avec un message qui donne les deux formats et dit « nothing was written ». Une base sans format compte pour 0 et reçoit le format courant à sa première ouverture qui écrit. Le format ne descend jamais. Tout ajout d'arbre système ou changement de forme stockée l'augmente.
 - Un arbre système (nom qui ne commence ni par `t/`, ni par `u/`, ni par `i/`) présent dans le schéma enregistré et inconnu du binaire fait refuser l'ouverture. Seuls les arbres de table ou d'index que la source a retirés sont vidés par une migration.
-- Les binaires publiés avant cette règle ne lisent pas le format. Pour qu'ils ne vident rien, le modèle enregistré s'écrit `lingot-model 2` : ils ne le relisent pas et ne vident donc aucun arbre qu'ils ne connaissent pas. Ils réécrivent le modèle en forme 1 ; à l'ouverture suivante, un modèle de forme 1 fait refaire l'index des jetons par compte, et les compteurs de lots sont recomptés.
+- Les binaires publiés avant cette règle ne lisent pas le format. Pour qu'ils ne vident rien, le modèle enregistré s'écrit `lingot-model 2` : ils ne le relisent pas et ne vident donc aucun arbre qu'ils ne connaissent pas. Cette protection ne vaut qu'au premier saut : un binaire publié réécrit le modèle en forme 1, et un second binaire plus ancien, qui ne connaît pas les lots, vide alors leurs travaux en attente (limite connue, rapport n° 27). Les compteurs de lots sont recomptés à chaque ouverture.
 - Sessions expirées : retirées par un balayage par tranches qui reprend où le précédent s'est arrêté (curseur `auth:sessions:sweep` dans `meta`) : 4 sessions examinées à chaque ouverture de session, 10 000 à chaque purge périodique (toutes les 10 minutes). Seule une session plus vieille que trente jours est retirée.
 
 Précisions sur `decimal(s)` après le rapport n° 26 (7 décembre 2026) :
@@ -1490,3 +1490,9 @@ Précisions sur `decimal(s)` après le rapport n° 26 (7 décembre 2026) :
 - Gabarit : un entier comparé à un décimal doit tenir sur 64 bits à son échelle (E0505).
 - Un nombre JSON suit la RFC 8259 (ni zéro en tête, ni point sans chiffre) : sinon `invalid_json`, pour `int` comme pour `decimal`. La forme chaîne suit la règle des entrées texte.
 - `||` convertit un `decimal(s)` en texte avec ses `s` décimales (`12.50`) ; `lpad` le refuse.
+
+Précisions après le rapport n° 27 (7 décembre 2026) :
+
+- L'index des jetons par compte se juge à ses comptes : il est tenu pour juste quand il porte sa marque et a autant d'entrées que l'arbre des jetons (plus la marque), deux nombres que redb garde sans parcours. Sinon il est vidé et refait à la première écriture de jeton. Aucune marque extérieure (modèle, `meta`) n'intervient : un binaire plus ancien qui crée un jeton sans entrée change toujours les comptes.
+- Un refus d'ouverture dit « no data was changed » : redb peut réécrire l'en-tête du fichier, aucune donnée n'est touchée.
+- Ne revenez pas à un binaire plus ancien : depuis le format 1 il refuse la base, et les binaires publiés avant lui peuvent encore perdre des travaux par lots en attente s'ils se succèdent.

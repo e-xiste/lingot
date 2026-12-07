@@ -51,14 +51,14 @@ pub fn raise(w: &WriteTx) -> Result<bool, StoreError> {
 /// Refus d'une base d'un format plus grand que celui du binaire.
 pub fn too_new(found: u64) -> String {
     format!(
-        "this data file has data format {found}, newer than the data format of this lingot binary ({DATA_FORMAT}); an older binary would lose what the newer one stored: use a lingot binary of format {found} or newer; nothing was written"
+        "this data file has data format {found}, newer than the data format of this lingot binary ({DATA_FORMAT}); an older binary would lose what the newer one stored: use a lingot binary of format {found} or newer; no data was changed"
     )
 }
 
 /// Refus d'une base dont le format ne se lit pas.
 pub fn unreadable() -> String {
     format!(
-        "the data format recorded in this data file (`meta`, key `data:format`) is unreadable; this lingot binary (data format {DATA_FORMAT}) does not open it. Use the lingot binary that wrote this data file, or restore a backup; nothing was written"
+        "the data format recorded in this data file (`meta`, key `data:format`) is unreadable; this lingot binary (data format {DATA_FORMAT}) does not open it. Use the lingot binary that wrote this data file, or restore a backup; no data was changed"
     )
 }
 

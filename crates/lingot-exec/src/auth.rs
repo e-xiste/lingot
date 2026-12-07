@@ -407,23 +407,29 @@ pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecE
     Ok(token)
 }
 
-/// Marque que l'index des jetons par compte est tenu. Elle vit dans l'index
-/// lui-même, sous une clé plus courte que toute entrée (huit octets de compte
-/// et trente-deux d'empreinte) : un binaire d'avant l'index vide cet arbre
-/// qu'il ne connaît pas en ouvrant la base, et emporte la marque avec lui.
-/// Rangée dans `meta`, elle survivait à un index vidé, et la révocation
-/// répondait zéro (rapport n° 25).
+/// Marque que l'index des jetons par compte a été bâti par ce binaire. Elle
+/// vit dans l'index lui-même, sous une clé plus courte que toute entrée (huit
+/// octets de compte et trente-deux d'empreinte).
 const TOKENS_INDEX_MARK: &[u8] = b"format";
 const TOKENS_FORMAT: u8 = 1;
 
 /// Tient l'index des jetons par compte (`auth/tokens/by-user` : le compte,
-/// puis l'empreinte du jeton). Sans la marque (base créée avant l'index, ou
-/// repassée par un binaire plus ancien), l'arbre des jetons est parcouru une
-/// fois, ici, et chacun est inscrit sous son compte. Ensuite ce n'est plus
-/// qu'une lecture.
+/// puis l'empreinte du jeton). Il est juste quand il porte sa marque et
+/// autant d'entrées que l'arbre des jetons (plus la marque) : deux comptes
+/// immédiats, sans parcours. Sinon il est refait : base d'avant l'index, ou
+/// binaire plus ancien passé depuis, qui a pu vider l'index ou créer des
+/// jetons sans entrée. Aucun binaire ne retire un jeton sans retirer son
+/// entrée, de sorte qu'un jeton ajouté à l'insu de l'index change toujours
+/// les comptes. Ne repose sur aucune marque extérieure (modèle, `meta`) :
+/// une marque se laisse tromper par une migration, un arrêt brutal entre
+/// deux transactions ou un binaire qui n'écrit pas de modèle (rapport
+/// n° 27).
 fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
     let mut buf = Vec::new();
-    if w.get(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK, &mut buf)? && buf == [TOKENS_FORMAT] {
+    if w.get(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK, &mut buf)?
+        && buf == [TOKENS_FORMAT]
+        && w.len(TREE_AUTH_TOKENS_BY_USER)? == w.len(TREE_AUTH_TOKENS)? + 1
+    {
         return Ok(());
     }
     let mut keys: Vec<Vec<u8>> = Vec::new();
@@ -438,21 +444,16 @@ fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
             Ok(true)
         },
     )?;
-    // Hors du journal d'annulation : ces entrées disent ce que la base
-    // contient déjà, que l'écriture en cours aboutisse ou soit défaite.
+    // Hors du journal d'annulation : l'index est refait d'après ce que la
+    // base contient déjà, que l'écriture en cours aboutisse ou soit défaite.
+    // Vidé d'abord : une entrée dont le jeton n'existe plus fausserait les
+    // comptes.
+    w.clear(TREE_AUTH_TOKENS_BY_USER)?;
     for k in &keys {
         w.put_raw(TREE_AUTH_TOKENS_BY_USER, k, &[])?;
     }
     w.put_raw(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK, &[TOKENS_FORMAT])?;
     Ok(())
-}
-
-/// Oublie que l'index des jetons par compte est tenu : il sera refait à la
-/// prochaine écriture de jeton. Appelé à l'ouverture d'une base qu'un binaire
-/// d'avant le format de données a écrite en dernier : il a pu créer des
-/// jetons sans entrée d'index sans vider l'index (rejeu du 7 décembre 2026).
-pub fn forget_token_index(w: &WriteTx) -> Result<(), StoreError> {
-    w.del(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK).map(|_| ())
 }
 
 /// Révoque les jetons d'API d'un compte : ceux dont le libellé est `label`,

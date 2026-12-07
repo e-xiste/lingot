@@ -6,8 +6,8 @@
 //! aux autres.
 
 use redb::{
-    Database, Durability, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, Table, TableDefinition,
-    WriteTransaction,
+    Database, Durability, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
+    Table, TableDefinition, WriteTransaction,
 };
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Bound;
@@ -433,6 +433,15 @@ impl<'t> WriteTx<'t> {
         let trees = (0..dirty.len()).filter(|&t| dirty[t]).collect();
         dirty.iter_mut().for_each(|d| *d = false);
         trees
+    }
+
+    /// Nombre d'entrées d'un arbre. Immédiat : redb le garde dans la racine
+    /// de l'arbre (`BtreeHeader::length`), il ne parcourt rien.
+    pub fn len(&self, tree: usize) -> Result<u64, StoreError> {
+        self.ensure(tree)?;
+        let cell = self.tables[tree].borrow();
+        let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
+        Ok(t.len()?)
     }
 
     /// Vide un arbre.
