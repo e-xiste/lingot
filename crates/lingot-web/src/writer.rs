@@ -119,7 +119,8 @@ pub enum JobWrite {
     },
     /// Entrée de l'échéancier sans travail lisible : retirée.
     Forget { id: u64, at: i64, effect: String },
-    /// Supprime les travaux terminés depuis plus de sept jours.
+    /// Supprime les travaux terminés depuis plus de sept jours, et balaie
+    /// une tranche des sessions (`auth::sweep_sessions`).
     Purge,
 }
 
@@ -366,6 +367,8 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         Write::Job(JobWrite::Purge) => {
             jobs::purge(w, now)?;
             lingot_exec::batches::purge(w, now)?;
+            // Les sessions expirent à l'heure réelle, comme elles naissent.
+            auth::sweep_sessions(w, real, auth::SWEEP_PASS)?;
             Written::default()
         }
         Write::Sync => Written::default(),
