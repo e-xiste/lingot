@@ -39,7 +39,7 @@ action join_as(name text, role role) as
 begin
   insert into profiles (user_id, name, role) values (session.user_id, :name, :role);
 end;
-policy join_as: authenticated;
+policy join_as: authenticated unscoped (profiles);
 action add_service(name text, duration_min int) as
 begin
   let id = insert into services (name, duration_min) values (:name, :duration_min) returning id;

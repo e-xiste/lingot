@@ -184,14 +184,14 @@ pub struct Site<'a> {
 impl Site<'_> {
     /// Une action `operator` que le code lance (suite d'effet, action
     /// planifiée). Si le jeton l'appelle aussi, la règle stricte vaut.
-    fn launched(&self) -> bool {
+    pub(crate) fn launched(&self) -> bool {
         self.action.policy == Policy::Operator && !self.launches.is_empty()
     }
 }
 
 /// Domaine d'une colonne identifiante : celui de sa référence, ou
 /// `auth_user` pour une colonne `id` remplie par `default session.user_id`.
-fn id_domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+pub(crate) fn id_domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
     if col == 0 {
         return None;
     }
@@ -416,6 +416,7 @@ impl Trust {
                     column: col.name.clone(),
                     trusted: self.ok[t][c],
                     why: self.why(t, c),
+                    role: false,
                 });
             }
         }

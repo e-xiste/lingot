@@ -16,6 +16,7 @@ mod ingest;
 pub mod ir;
 pub mod pages;
 pub mod report;
+mod roles;
 mod writes;
 
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
@@ -1361,19 +1362,59 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
     }
     // Les colonnes de confiance se calculent sur toute l'application, avant
     // le contrôle des écritures de chaque action (`authority.rs`).
-    let trust = {
-        let sites: Vec<authority::Site> = pending
-            .iter()
-            .filter_map(|(i, a, _)| {
-                actions[*i].as_ref().map(|act| authority::Site {
-                    action: act,
-                    spans: write_spans(a),
-                    launches: launches(d, &a.name.name),
-                })
+    let site_of: Vec<usize> = pending
+        .iter()
+        .filter(|(i, _, _)| actions[*i].is_some())
+        .map(|(i, _, _)| *i)
+        .collect();
+    let sites: Vec<authority::Site> = pending
+        .iter()
+        .filter_map(|(i, a, _)| {
+            actions[*i].as_ref().map(|act| authority::Site {
+                action: act,
+                spans: write_spans(a),
+                launches: launches(d, &a.name.name),
             })
-            .collect();
-        authority::compute(&c.schema, &sites, c.files)
+        })
+        .collect();
+    let trust = authority::compute(&c.schema, &sites, c.files);
+    // Colonnes de rôle (`roles.rs`) : une règle qui éprouve le rôle de
+    // l'utilisateur ne vaut que si chacun ne peut pas s'écrire le rôle qu'il
+    // veut.
+    let role_units: Vec<roles::Unit> = {
+        let mut units = Vec::new();
+        for v in views.iter().flatten() {
+            units.push(roles::Unit {
+                policy: &v.policy,
+                rule: &v.policy_text,
+                names: v.params.iter().map(|p| p.name.as_str()).collect(),
+                by: format!("view `{}`", v.name),
+            });
+        }
+        for (i, _, p) in &pending {
+            let Some(act) = &actions[*i] else { continue };
+            units.push(roles::Unit {
+                policy: &act.policy,
+                rule: &p.rule_text,
+                names: act.params.iter().chain(&act.lets).map(|p| p.name.as_str()).collect(),
+                by: format!("action `{}`", act.name),
+            });
+        }
+        units
     };
+    let roles = roles::compute(&c.schema, &role_units, &sites, c.files, &trust);
+    let refused: Vec<(String, String)> = role_units
+        .iter()
+        .map(|u| roles.refusal(&c.schema, u).unwrap_or_default())
+        .collect();
+    let role_cols = roles.columns();
+    let role_unscoped: Vec<(usize, Vec<usize>)> = site_of
+        .iter()
+        .enumerate()
+        .map(|(k, i)| (*i, roles.unscoped_used(k)))
+        .collect();
+    drop(role_units);
+    drop(sites);
     // Les colonnes qui rangent les lignes de leur table derrière une règle
     // (rapport n° 37) : un `insert` n'y dépose qu'une valeur contrôlée.
     let guards = {
@@ -1428,15 +1469,52 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         authority::guards(&c.schema, &reads, &trust)
     };
     for (i, a, p) in &pending {
+        let used: &[usize] = role_unscoped.iter().find(|r| r.0 == *i).map_or(&[], |r| r.1.as_slice());
         let ok = match &actions[*i] {
-            Some(act) => check_writes(c, a, act, p, &trust, &guards),
+            Some(act) => check_writes(c, a, act, p, &trust, &guards, used),
             None => true,
         };
         if !ok {
             actions[*i] = None;
         }
     }
+    // Les règles qui éprouvent une colonne de rôle hors de confiance, dans
+    // l'ordre des unités : vues, puis actions.
+    let mut refused = refused.into_iter();
+    let view_at: Vec<(usize, Span)> = d
+        .views
+        .iter()
+        .zip(&views)
+        .enumerate()
+        .filter(|(_, (_, v))| v.is_some())
+        .map(|(k, (a, _))| (k, a.name.span))
+        .collect();
+    for (k, span) in view_at {
+        if let Some((msg, fix)) = refused.next().filter(|r| !r.0.is_empty()) {
+            c.err("E0305", span, msg, fix);
+            views[k] = None;
+        }
+    }
+    for i in site_of {
+        let Some((_, a, _)) = pending.iter().find(|p| p.0 == i) else {
+            continue;
+        };
+        if let Some((msg, fix)) = refused.next().filter(|r| !r.0.is_empty()) {
+            c.err("E0305", a.name.span, msg, fix);
+            actions[i] = None;
+        }
+    }
     c.authority = trust.columns(&c.schema);
+    for r in role_cols {
+        let tb = &c.schema.tables[r.table];
+        c.authority.push(AuthorityCol {
+            table: tb.name.clone(),
+            column: tb.cols[r.col].name.clone(),
+            trusted: r.trusted,
+            why: r.why,
+            role: true,
+        });
+    }
     (views, actions)
 }
 
@@ -2070,6 +2148,7 @@ fn check_writes(
     pending: &Pending,
     trust: &authority::Trust,
     guards: &[authority::Guard],
+    role_unscoped: &[usize],
 ) -> bool {
     let stmts = &act.stmts;
     let nparams = act.params.len();
@@ -2079,7 +2158,9 @@ fn check_writes(
     let rule_text = &pending.rule_text;
     let exempt = &pending.exempt;
     let mut covered = true;
-    let mut used = vec![false; exempt.len()];
+    // Une dérogation qui seule rend sûre une écriture de colonne de rôle
+    // (`roles.rs`) sert.
+    let mut used: Vec<bool> = exempt.iter().map(|e| role_unscoped.contains(&e.0)).collect();
     if act.policy == Policy::Operator {
         if let Some(e) = exempt.first() {
             c.err(
@@ -2494,7 +2575,7 @@ fn deposit_error(
 }
 
 /// Le texte d'une règle où le paramètre `:from` devient `:to`.
-fn rename_param(rule: &str, from: &str, to: &str) -> String {
+pub(crate) fn rename_param(rule: &str, from: &str, to: &str) -> String {
     let pat = format!(":{from}");
     let mut out = String::new();
     let mut rest = rule;
