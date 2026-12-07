@@ -188,6 +188,7 @@ fn perform_becomes_a_statement_with_one_argument_per_parameter() {
         name,
         types,
         args,
+        ..
     } = performs[1]
     else {
         panic!()

@@ -19,7 +19,11 @@ pub const TREE_JOBS: usize = 6;
 /// Échéancier des travaux en attente : clé = instant de la prochaine
 /// tentative puis identifiant, valeur vide. Le livreur ne lit que lui.
 pub const TREE_JOBS_DUE: usize = 7;
-pub const SYS_TREES: [&str; 8] = [
+/// Le même échéancier rangé par effet : clé = nom de l'effet, un octet nul,
+/// l'instant, l'identifiant. Le livreur y prend son tour à chaque effet :
+/// un effet engorgé ne retarde pas les autres.
+pub const TREE_JOBS_BY_EFFECT: usize = 8;
+pub const SYS_TREES: [&str; 9] = [
     "meta",
     "journal",
     "auth/pw",
@@ -28,6 +32,7 @@ pub const SYS_TREES: [&str; 8] = [
     "files",
     "jobs",
     "jobs/due",
+    "jobs/by-effect",
 ];
 
 /// Indice de la table intégrée `auth_user`.

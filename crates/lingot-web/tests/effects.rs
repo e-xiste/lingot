@@ -891,3 +891,44 @@ fn serve_refuses_to_start_without_a_secret() {
     assert!(found.is_empty());
     assert_eq!(missing, ["KEY_THAT_NO_ONE_SETS_7C1E"]);
 }
+
+/// Rapport n° 21 : un effet engorgé (cible lente, file remplie par un
+/// appelant) ne retarde pas les autres effets, et sa file a un plafond.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flooded_effect_neither_starves_the_others_nor_grows_without_bound() {
+    let stub = Stub::start().await;
+    let mute = Stub::start().await;
+    let mut slow = reply(200, "late");
+    slow.delay = Duration::from_secs(30);
+    mute.plan(vec![slow; 64]);
+    let src = format!(
+        "{}
+effect stuck(n int) as get \"http://127.0.0.1:{}/stuck\" query (n => :n) retry 1;
+action flood(n int) as begin {} end;
+policy flood: public;
+expose action flood as post \"/api/flood\";
+",
+        source(stub.port),
+        mute.port,
+        "perform stuck(n => :n);\n".repeat(100)
+    );
+    let s = serve(write_app("fair", &src, ""), Some(MAIL_KEY)).await;
+    // Cent requêtes anonymes : dix mille travaux vers une cible qui ne répond pas.
+    for _ in 0..100 {
+        let r = send(s.port, "POST", "/api/flood", &[JSON], "{\"n\":1}").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+    }
+    // La file de cet effet est pleine : l'action suivante échoue en entier.
+    let r = send(s.port, "POST", "/api/flood", &[JSON], "{\"n\":1}").await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    assert!(r.body.contains("effects_backlog"), "{}", r.body);
+    assert_eq!(queue(s.port).await.pending, 10_000);
+    // Un autre effet passe tout de suite : la moitié des places lui reste.
+    let began = std::time::Instant::now();
+    assert_eq!(signup(s.port, "ann@x.io").await.status, 200);
+    eventually!(stub.count() == 1, "the other effect waits behind the flooded one");
+    assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+    eventually!(logs(s.port).await.contains("ann@x.io"), "`then` did not run");
+    // L'effet engorgé n'a pris que la moitié des huit places.
+    assert_eq!(mute.count(), 4);
+}

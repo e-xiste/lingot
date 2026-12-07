@@ -11,7 +11,7 @@
 
 use crate::eval::ExecError;
 use lingot_check::ir::{ColType, ParamDef, Value};
-use lingot_store::schema::{TREE_JOBS, TREE_JOBS_DUE, TREE_META};
+use lingot_store::schema::{TREE_JOBS, TREE_JOBS_BY_EFFECT, TREE_JOBS_DUE, TREE_META};
 use lingot_store::{Reader, StoreError, WriteTx};
 use std::ops::Bound;
 
@@ -73,6 +73,9 @@ pub struct Job {
     pub id: u64,
     pub effect: String,
     pub params: Vec<Stored>,
+    /// Noms des paramètres, dans l'ordre de `params`. Vide pour un travail
+    /// inscrit avant qu'ils ne soient gardés : il est alors lu par position.
+    pub names: Vec<String>,
     /// Tentatives faites.
     pub attempts: u32,
     /// Instant de la prochaine tentative (horloge de la source).
@@ -85,7 +88,7 @@ pub struct Job {
     pub finished_at: i64,
 }
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 struct Cursor<'a>(&'a [u8]);
 
@@ -161,13 +164,18 @@ impl Job {
                 }
             }
         }
+        out.extend_from_slice(&(self.names.len() as u16).to_le_bytes());
+        for n in &self.names {
+            put_text(&mut out, n);
+        }
         out
     }
 
     /// `None` si les octets ne sont pas un travail de cette version.
     pub fn decode(id: u64, bytes: &[u8]) -> Option<Job> {
         let mut c = Cursor(bytes);
-        if c.u8()? != VERSION {
+        let version = c.u8()?;
+        if version != 1 && version != VERSION {
             return None;
         }
         let state = match c.u8()? {
@@ -197,10 +205,17 @@ impl Job {
                 _ => return None,
             });
         }
+        let mut names = Vec::new();
+        if version >= 2 {
+            for _ in 0..c.u16()? {
+                names.push(c.text()?);
+            }
+        }
         c.0.is_empty().then_some(Job {
             id,
             effect,
             params,
+            names,
             attempts,
             next_at,
             state,
@@ -214,11 +229,16 @@ impl Job {
     /// si elle a changé : autre nombre de paramètres, autre type, valeur
     /// d'énumération disparue, `null` là où il n'est plus admis.
     pub fn values(&self, params: &[ParamDef], enums: &[Vec<String>]) -> Option<Vec<Value>> {
-        if params.len() != self.params.len() {
+        if params.len() != self.params.len() || (!self.names.is_empty() && self.names.len() != self.params.len()) {
             return None;
         }
         let mut out = Vec::with_capacity(params.len());
-        for (def, v) in params.iter().zip(&self.params) {
+        for (i, def) in params.iter().enumerate() {
+            // Par nom : des paramètres réordonnés gardent chacun sa valeur.
+            let v = match self.names.is_empty() {
+                true => &self.params[i],
+                false => &self.params[self.names.iter().position(|n| *n == def.name)?],
+            };
             out.push(match (v, def.ty) {
                 (Stored::Null, _) if def.nullable => Value::Null,
                 (Stored::Bool(b), ColType::Bool) => Value::Bool(*b),
@@ -282,8 +302,45 @@ fn bump(w: &WriteTx, state: State, by: i64) -> Result<(), StoreError> {
     w.put(TREE_META, state.counter(), &n.saturating_add_signed(by).to_le_bytes())
 }
 
+/// Clé de l'échéancier par effet.
+fn fair_key(effect: &str, at: i64, id: u64) -> Vec<u8> {
+    let mut k = Vec::with_capacity(effect.len() + 17);
+    k.extend_from_slice(effect.as_bytes());
+    k.push(0);
+    k.extend_from_slice(&due_key(at, id));
+    k
+}
+
+fn pending_key(effect: &str) -> Vec<u8> {
+    format!("jobs:pending:{effect}").into_bytes()
+}
+
+/// Travaux en attente d'un effet.
+pub fn pending_of(r: &impl Reader, effect: &str) -> Result<u64, StoreError> {
+    read_u64(r, &pending_key(effect))
+}
+
+fn bump_effect(w: &WriteTx, effect: &str, by: i64) -> Result<(), StoreError> {
+    let key = pending_key(effect);
+    let n = read_u64(w, &key)?.saturating_add_signed(by);
+    match n {
+        0 => w.del(TREE_META, &key).map(|_| ()),
+        _ => w.put(TREE_META, &key, &n.to_le_bytes()),
+    }
+}
+
 /// Écrit un travail. `old` : son état précédent, `None` pour un nouveau.
 pub fn save(w: &WriteTx, old: Option<&Job>, new: &Job) -> Result<(), StoreError> {
+    if let Some(old) = old
+        && old.state == State::Pending
+    {
+        w.del(TREE_JOBS_BY_EFFECT, &fair_key(&old.effect, old.next_at, old.id))?;
+        bump_effect(w, &old.effect, -1)?;
+    }
+    if new.state == State::Pending {
+        w.put(TREE_JOBS_BY_EFFECT, &fair_key(&new.effect, new.next_at, new.id), &[])?;
+        bump_effect(w, &new.effect, 1)?;
+    }
     if let Some(old) = old {
         if old.state == State::Pending {
             w.del(TREE_JOBS_DUE, &due_key(old.next_at, old.id))?;
@@ -301,14 +358,34 @@ pub fn save(w: &WriteTx, old: Option<&Job>, new: &Job) -> Result<(), StoreError>
     w.put(TREE_JOBS, &job_key(new.id), &new.encode())
 }
 
+/// Travaux en attente au plus par effet. Au-delà, `perform` fait échouer
+/// l'action (`effects_backlog`) : une file ne grossit pas sans borne quand le
+/// service d'en face ne répond plus, ou qu'un appelant la remplit.
+pub const PENDING_MAX: u64 = 10_000;
+
 /// Inscrit un travail, dû tout de suite. Rend son identifiant.
 pub fn enqueue(w: &WriteTx, effect: &str, params: Vec<Stored>, now: i64) -> Result<u64, ExecError> {
+    enqueue_named(w, effect, Vec::new(), params, now)
+}
+
+/// Comme `enqueue`, avec le nom de chaque paramètre.
+pub fn enqueue_named(
+    w: &WriteTx,
+    effect: &str,
+    names: Vec<String>,
+    params: Vec<Stored>,
+    now: i64,
+) -> Result<u64, ExecError> {
+    if pending_of(w, effect)? >= PENDING_MAX {
+        return Err(ExecError::Failed("effects_backlog".into()));
+    }
     let id = read_u64(w, b"seq:jobs")?.max(1);
     w.put(TREE_META, b"seq:jobs", &(id + 1).to_le_bytes())?;
     let job = Job {
         id,
         effect: effect.to_string(),
         params,
+        names,
         attempts: 0,
         next_at: now,
         state: State::Pending,
@@ -324,6 +401,106 @@ pub fn enqueue(w: &WriteTx, effect: &str, params: Vec<Stored>, now: i64) -> Resu
 /// plus : le livreur ne la reverra pas.
 pub fn forget(w: &WriteTx, id: u64, at: i64) -> Result<(), StoreError> {
     w.del(TREE_JOBS_DUE, &due_key(at, id)).map(|_| ())
+}
+
+/// Comme `forget`, pour une entrée lue dans l'échéancier par effet.
+pub fn forget_fair(w: &WriteTx, effect: &str, id: u64, at: i64) -> Result<(), StoreError> {
+    if w.del(TREE_JOBS_BY_EFFECT, &fair_key(effect, at, id))? {
+        bump_effect(w, effect, -1)?;
+    }
+    forget(w, id, at)
+}
+
+/// Un travail dû : identifiant, échéance, effet.
+pub type DueJob = (u64, i64, String);
+
+/// Les travaux dus à `now`, pris à tour de rôle entre les effets : `free` au
+/// plus en tout, et pour chaque effet `cap_each` moins ceux que `busy` dit
+/// déjà en cours. `skip` écarte les appels en cours. Rend aussi l'instant du
+/// premier travail qui n'est pas encore dû.
+pub fn due_fair(
+    r: &impl Reader,
+    now: i64,
+    free: usize,
+    cap_each: usize,
+    busy: &dyn Fn(&str) -> usize,
+    skip: &dyn Fn(u64) -> bool,
+) -> Result<(Vec<DueJob>, Option<i64>), StoreError> {
+    // Les effets qui ont une entrée : on saute d'un nom au suivant.
+    let mut effects: Vec<Vec<u8>> = Vec::new();
+    let mut from: Option<Vec<u8>> = None;
+    loop {
+        let mut found: Option<Vec<u8>> = None;
+        let lo = match &from {
+            Some(k) => Bound::Included(k.as_slice()),
+            None => Bound::Unbounded,
+        };
+        r.scan(TREE_JOBS_BY_EFFECT, lo, Bound::Unbounded, &mut |k, _| {
+            found = k.iter().position(|b| *b == 0).map(|i| k[..i].to_vec());
+            Ok(false)
+        })?;
+        let Some(name) = found else { break };
+        let mut next = name.clone();
+        next.push(1);
+        from = Some(next);
+        effects.push(name);
+    }
+    let mut later: Option<i64> = None;
+    let mut queues: Vec<Vec<DueJob>> = Vec::new();
+    for name in &effects {
+        let Ok(effect) = std::str::from_utf8(name) else {
+            continue;
+        };
+        let room = cap_each.saturating_sub(busy(effect)).min(free);
+        let (mut lo, mut hi) = (name.clone(), name.clone());
+        lo.push(0);
+        hi.push(1);
+        let mut queue = Vec::new();
+        r.scan(
+            TREE_JOBS_BY_EFFECT,
+            Bound::Included(lo.as_slice()),
+            Bound::Excluded(hi.as_slice()),
+            &mut |k, _| {
+                let tail = &k[name.len() + 1..];
+                let (Some(at), Some(id)) = (
+                    tail.get(..8).and_then(|b| <[u8; 8]>::try_from(b).ok()),
+                    tail.get(8..16).and_then(|b| <[u8; 8]>::try_from(b).ok()),
+                ) else {
+                    return Ok(true);
+                };
+                let at = (u64::from_be_bytes(at) ^ (1 << 63)) as i64;
+                let id = u64::from_be_bytes(id);
+                if at > now {
+                    later = Some(later.map_or(at, |l| l.min(at)));
+                    return Ok(false);
+                }
+                if queue.len() >= room {
+                    return Ok(false);
+                }
+                if !skip(id) {
+                    queue.push((id, at, effect.to_string()));
+                }
+                Ok(true)
+            },
+        )?;
+        queue.reverse();
+        queues.push(queue);
+    }
+    let mut out = Vec::new();
+    while out.len() < free {
+        let before = out.len();
+        for q in &mut queues {
+            if out.len() < free
+                && let Some(j) = q.pop()
+            {
+                out.push(j);
+            }
+        }
+        if out.len() == before {
+            break;
+        }
+    }
+    Ok((out, later))
 }
 
 pub fn load(r: &impl Reader, id: u64) -> Result<Option<Job>, StoreError> {
@@ -447,6 +624,7 @@ mod tests {
                 Stored::Ts(1_700_000_000_000_000),
                 Stored::Enum("blue".into()),
             ],
+            names: Vec::new(),
             attempts: 3,
             next_at: -12,
             state: State::Failed,
@@ -469,7 +647,7 @@ mod tests {
         longer.push(0);
         assert_eq!(Job::decode(7, &longer), None);
         let mut other = bytes;
-        other[0] = 2;
+        other[0] = 9;
         assert_eq!(Job::decode(7, &other), None);
     }
 
@@ -535,6 +713,40 @@ mod tests {
                 due_key(5, 2),
                 due_key(i64::MAX, 0)
             ]
+        );
+    }
+
+    fn def(name: &str, ty: ColType) -> ParamDef {
+        ParamDef {
+            name: name.into(),
+            ty,
+            required: true,
+            nullable: false,
+            default: Value::Null,
+        }
+    }
+
+    /// Rapport n° 21 : des paramètres réordonnés gardent chacun sa valeur.
+    #[test]
+    fn parameters_are_read_by_name() {
+        let mut j = job();
+        j.params = vec![Stored::Text("alice@x.test".into()), Stored::Text("Bonjour".into())];
+        j.names = vec!["to".into(), "subject".into()];
+        let back = Job::decode(7, &j.encode()).unwrap();
+        assert_eq!(back, j);
+        let swapped = [def("subject", ColType::Text), def("to", ColType::Text)];
+        assert_eq!(
+            back.values(&swapped, &[]),
+            Some(vec![Value::text("Bonjour"), Value::text("alice@x.test")])
+        );
+        // Un paramètre renommé ne se devine pas.
+        let renamed = [def("to", ColType::Text), def("title", ColType::Text)];
+        assert_eq!(back.values(&renamed, &[]), None);
+        // Un travail d'avant les noms se lit par position.
+        j.names.clear();
+        assert_eq!(
+            j.values(&swapped, &[]),
+            Some(vec![Value::text("alice@x.test"), Value::text("Bonjour")])
         );
     }
 }

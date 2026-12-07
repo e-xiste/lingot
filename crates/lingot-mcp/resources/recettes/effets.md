@@ -1,6 +1,6 @@
 # Recette : appeler un service extérieur
 
-Un appel HTTP sortant se déclare (`effect`) ; une action le met en file (`perform`). Il part après la validation de l'action : si elle échoue, rien ne part.
+`effect` déclare un appel HTTP sortant ; une action le met en file par `perform`. Il part après la validation de l'action : si elle échoue, rien ne part.
 
 ```lingot
 effect send_mail(to text, subject text) as
@@ -11,19 +11,15 @@ effect send_mail(to text, subject text) as
   then mail_done(to => :to, status => response.status)
   else mail_failed(to => :to, status => response.status);
 
-action mail_done(to text, status int) as
-begin
-  update invites set sent = true where email = :to;
-end;
-policy mail_done: operator;
+policy mail_done: operator; -- comme mail_failed
 ```
 
-Dans une action : `perform send_mail(to => :email, subject => 'Bienvenue');` (100 au plus par action).
+Dans une action : `perform send_mail(to => :email, subject => 'Bienvenue');`, 100 au plus par action (`too_many_effects`), 10 000 en attente par effet (`effects_backlog`).
 
-- Clauses dans cet ordre : `query (k => v)`, `header` (plusieurs), `json (k => v)`, `retry n` (1 à 20), `then`, `else`. Méthodes `get`, `post`, `put`, `delete`.
-- L'URL est un littéral `https://` (`http://` vers `localhost` seulement) ; `{param}` dans le chemin. Une valeur de `query`, `json`, `then`, `else` est un paramètre ou un littéral, sans calcul : prépare le texte dans l'action.
-- `secret('NOM')` : seulement dans un `header`, lu dans la variable d'environnement `LINGOT_SECRET_NOM`. Jamais de jeton en littéral.
-- `then` : après une réponse 2xx ; `else` : échec définitif (4xx, redirection, tentatives épuisées). Arguments : paramètres, littéraux, `response.status` (0 sans réponse), `response.body` (texte, 65 536 octets au plus). L'action a la règle `operator`.
-- Reprises sur 5xx, 408, 429 ou sans réponse : 10 s, 1 min, 5 min, 30 min, puis 2 h. Livré au moins une fois, avec l'en-tête `Idempotency-Key`.
-- Les paramètres d'un travail restent 7 jours dans la base : n'y passe pas un mot de passe.
-- Suivi : `GET /_lingot/jobs` avec l'en-tête de l'opérateur. Erreurs : E0801 à E0803.
+- Clauses dans cet ordre : `query (k => v)`, `header` (plusieurs), `json (k => v)` (objet plat), `retry n` (1 à 20), `then`, `else`. Aussi `get`, `put`, `delete`.
+- URL littérale `https://` (`http://` vers `localhost`, `127.0.0.1` seulement) ; `{param}` dans le chemin. Valeur de `query`, `json`, `then`, `else` : un paramètre ou un littéral, sans calcul.
+- `secret('NOM')` : dans un `header` seulement, lu dans la variable d'environnement `LINGOT_SECRET_NOM` ; absente, `lingot serve` ne démarre pas. Jamais de jeton en littéral.
+- `then` : après une réponse 2xx ; `else` : échec définitif (4xx, redirection, tentatives épuisées). Arguments : paramètres, littéraux, `response.status` (0 sans réponse), `response.body` (texte, 65 536 octets au plus ; écrit par le service distant). Actions `operator`. Si `then` échoue, rien n'est repris : pas de `check` qui refuse.
+- Reprises (5xx, 408, 429, sans réponse) : 10 s, 1 min, 5 min, 30 min, puis 2 h. Livré au moins une fois, en-tête `Idempotency-Key`.
+- Les paramètres d'un travail restent 7 jours dans la base : pas de mot de passe.
+- Suivi : `GET /_lingot/jobs` (en-tête de l'opérateur). Erreurs : E0801 à E0803.

@@ -363,7 +363,13 @@ fn run_body(
                     _ => return Err(ExecError::Failed("not_found".into())),
                 }
             }
-            CStmt::Perform { name, types, args, .. } => {
+            CStmt::Perform {
+                name,
+                names,
+                types,
+                args,
+                ..
+            } => {
                 // Le travail vit dans la transaction : une action défaite
                 // n'envoie rien.
                 performed += 1;
@@ -379,7 +385,7 @@ fn run_body(
                             .ok_or_else(|| ExecError::Failed("invalid_param".into()))?,
                     );
                 }
-                crate::jobs::enqueue(w, name, stored, now)?;
+                crate::jobs::enqueue_named(w, name, names.clone(), stored, now)?;
             }
         }
     }

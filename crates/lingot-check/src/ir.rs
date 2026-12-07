@@ -575,6 +575,8 @@ pub enum CStmt {
     Perform {
         effect: usize,
         name: String,
+        /// Noms des paramètres de l'effet, gardés avec le travail.
+        names: Vec<String>,
         types: Vec<ColType>,
         args: Vec<CExpr>,
     },

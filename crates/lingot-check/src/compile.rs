@@ -3588,6 +3588,7 @@ impl<'a> Compiler<'a> {
         ok.then(|| CStmt::Perform {
             effect: ei,
             name: effect.name.clone(),
+            names: params.iter().map(|p| p.name.clone()).collect(),
             types: params.iter().map(|p| p.ty).collect(),
             args: out,
         })
@@ -3632,7 +3633,7 @@ impl<'a> Compiler<'a> {
                 },
                 Stmt::Perform { effect, args, .. } => match self.perform(unit, effect, args) {
                     Some(st) => {
-                        Self::add_codes(&mut codes, &["too_many_effects"]);
+                        Self::add_codes(&mut codes, &["too_many_effects", "effects_backlog"]);
                         out.push(st);
                     }
                     None => ok = false,

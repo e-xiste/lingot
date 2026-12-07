@@ -80,7 +80,7 @@ pub enum JobWrite {
         ok: bool,
     },
     /// Entrée de l'échéancier sans travail lisible : retirée.
-    Forget { id: u64, at: i64 },
+    Forget { id: u64, at: i64, effect: String },
     /// Supprime les travaux terminés depuis plus de sept jours.
     Purge,
 }
@@ -269,8 +269,8 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             jobs::save(w, Some(&old), &new)?;
             out
         }
-        Write::Job(JobWrite::Forget { id, at }) => {
-            jobs::forget(w, id, at)?;
+        Write::Job(JobWrite::Forget { id, at, effect }) => {
+            jobs::forget_fair(w, &effect, id, at)?;
             Written::default()
         }
         Write::Job(JobWrite::Purge) => {

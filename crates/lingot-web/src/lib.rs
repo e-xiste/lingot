@@ -305,7 +305,7 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
     let (secrets, missing) = effect_secrets(&program);
     if !missing.is_empty() {
         if mode == Mode::Serve {
-            return Err(format!("lingot: {}", missing_secrets(&missing)));
+            return Err(missing_secrets(&missing));
         }
         eprintln!(
             "lingot: {}; the effects that read them will fail",

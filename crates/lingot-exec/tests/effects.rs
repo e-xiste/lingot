@@ -88,6 +88,7 @@ fn perform_enqueues_inside_the_action_transaction() {
                 Stored::Date(lingot_store::value::day_of(now())),
                 Stored::Null,
             ],
+            names: ["who", "kind", "n", "day", "note"].map(String::from).to_vec(),
             attempts: 0,
             next_at: now(),
             state: State::Pending,

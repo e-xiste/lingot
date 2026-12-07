@@ -22,7 +22,7 @@ use lingot_exec::effects::{Verdict, body_text, build, classify, retry_delay};
 use lingot_exec::jobs::{self, Job, State};
 use lingot_store::value::{ColType, Value, write_text};
 use lingot_syntax::diag::json_str;
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -51,7 +51,7 @@ async fn run(app: Arc<App>) {
     // Abandonné avec cette tâche : les appels en cours le sont aussi, et
     // leurs travaux restent en attente.
     let mut running: JoinSet<u64> = JoinSet::new();
-    let mut in_flight: HashSet<u64> = HashSet::new();
+    let mut in_flight: HashMap<u64, String> = HashMap::new();
     let mut purge_at = Instant::now();
     loop {
         let live = app.live();
@@ -65,16 +65,29 @@ async fn run(app: Arc<App>) {
         let now = app.clock.now();
         let mut later = None;
         if in_flight.len() < limit {
-            let due = app
-                .store
-                .read()
-                .and_then(|r| jobs::due(&r, now, limit - in_flight.len(), &|id| in_flight.contains(&id)));
+            // Un effet ne prend pas plus de la moitié des places dès que la
+            // source en déclare plusieurs : un service en panne, ou une file
+            // remplie, ne retarde pas les autres effets.
+            let cap_each = match live.program.effects.len() {
+                0 | 1 => limit,
+                _ => limit.div_ceil(2),
+            };
+            let due = app.store.read().and_then(|r| {
+                jobs::due_fair(
+                    &r,
+                    now,
+                    limit - in_flight.len(),
+                    cap_each,
+                    &|effect| in_flight.values().filter(|e| e.as_str() == effect).count(),
+                    &|id| in_flight.contains_key(&id),
+                )
+            });
             match due {
                 Ok((ids, next)) => {
                     later = next;
-                    for (id, at) in ids {
-                        in_flight.insert(id);
-                        running.spawn(deliver(app.clone(), live.clone(), client.clone(), id, at));
+                    for (id, at, effect) in ids {
+                        in_flight.insert(id, effect.clone());
+                        running.spawn(deliver(app.clone(), live.clone(), client.clone(), id, at, effect));
                     }
                 }
                 Err(e) => eprintln!("lingot: effects: cannot read the queue: {e}"),
@@ -107,13 +120,18 @@ fn log(effect: &str, id: u64, what: &str) {
 }
 
 /// Une tentative du travail `id`, et son écriture. Rend `id`.
-async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, at: i64) -> u64 {
+async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, at: i64, queued_as: String) -> u64 {
     let program = live.program.clone();
     let write = |w: JobWrite| app.writer.send(program.clone(), Write::Job(w));
     let job = match app.store.read().and_then(|r| jobs::load(&r, id)) {
         Ok(Some(job)) if job.state == State::Pending => job,
         Ok(_) => {
-            let _ = write(JobWrite::Forget { id, at }).await;
+            let _ = write(JobWrite::Forget {
+                id,
+                at,
+                effect: queued_as,
+            })
+            .await;
             return id;
         }
         Err(e) => {
