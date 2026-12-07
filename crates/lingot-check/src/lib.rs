@@ -2084,7 +2084,13 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
             Policy::Public,
             Builtin::Signup,
             vec![],
-            &["invalid_param", "email_invalid", "email_taken", "password_too_short"],
+            &[
+                "invalid_param",
+                "email_invalid",
+                "email_taken",
+                "password_too_short",
+                "rate_limited",
+            ],
         ),
         mk(
             "auth_login",

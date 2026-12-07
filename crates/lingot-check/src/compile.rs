@@ -3747,7 +3747,10 @@ impl<'a> Compiler<'a> {
                 unit.secrets.push(unit.params[password].name.clone());
                 return Some(if f == "auth_signup" {
                     unit.auth.signup = Some((email, password));
-                    Self::add_codes(codes, &["email_invalid", "email_taken", "password_too_short"]);
+                    Self::add_codes(
+                        codes,
+                        &["email_invalid", "email_taken", "password_too_short", "rate_limited"],
+                    );
                     CStmt::Signup { param }
                 } else {
                     unit.auth.login = Some((email, password));
@@ -3858,7 +3861,7 @@ impl<'a> Compiler<'a> {
                 }
                 unit.auth.set_password = Some(password);
                 unit.secrets.push(unit.params[password].name.clone());
-                Self::add_codes(codes, &["password_too_short", "not_found"]);
+                Self::add_codes(codes, &["password_too_short", "not_found", "rate_limited"]);
                 Some(CStmt::SetPassword { user: t.e })
             }
             "auth_revoke_tokens" => {

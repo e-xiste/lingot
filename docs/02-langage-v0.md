@@ -1500,3 +1500,10 @@ Précisions après le rapport n° 27 (7 décembre 2026) :
 ### Limite de connexion en fenêtre glissante (7 décembre 2026)
 
 `[auth] login_attempts_per_minute` (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes, et non plus par minute d'horloge : la connexion est refusée (`rate_limited`) tant que le `n`-ième échec le plus récent date de moins d'une minute. Une connexion réussie ne remet rien à zéro.
+
+Précisions après le rapport n° 28 (7 décembre 2026) :
+
+- Une tentative de connexion prend d'abord une place dans la file des hachages de mots de passe (8 places par cœur de hachage, 64 au moins) ; file pleine : `rate_limited` tout de suite, sans hachage. Puis, sous un seul verrou, si les échecs de la fenêtre et les tentatives en cours atteignent la limite pour le couple (adresse, client) : `rate_limited` ; sinon la tentative est réservée comme un échec, puis le mot de passe est haché. Une réussite rend sa propre réservation et rien d'autre ; un échec, ou une requête abandonnée en route, la garde.
+- La file vaut aussi pour l'inscription et le changement de mot de passe, qui peuvent donc rendre `rate_limited`.
+- La clé du limiteur est l'empreinte SHA-256 de l'adresse normalisée et le client. Une adresse de plus de 254 octets reçoit `invalid_credentials` sans hachage.
+- Le client est l'adresse IPv4, ou le préfixe /64 en IPv6 (`::ffff:a.b.c.d` compte comme IPv4). `X-Forwarded-For` lit `ip`, `ip:port`, `[v6]` et `[v6]:port` ; une entrée illisible donne l'adresse du mandataire.
