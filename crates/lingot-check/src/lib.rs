@@ -1368,6 +1368,7 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
                 actions[*i].as_ref().map(|act| authority::Site {
                     action: act,
                     spans: write_spans(a),
+                    launches: launches(d, &a.name.name),
                 })
             })
             .collect();
@@ -1950,6 +1951,42 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
 
 /// Position de chaque écriture d'une action (`insert`, `update`, `delete`),
 /// dans l'ordre de la source : celui des instructions compilées.
+/// Les voies par lesquelles le code lance l'action, sans le jeton de
+/// l'opérateur : `schedule`, suite `then` ou `else` d'un effet (rapport
+/// n° 35, H1). Lues dans la source : les effets et les planifications se
+/// compilent après les actions.
+fn launches(d: &Decls, action: &str) -> Vec<authority::Launch> {
+    let mut out = Vec::new();
+    if d.schedules.iter().any(|s| s.action.name == action) {
+        out.push(authority::Launch::Schedule);
+    }
+    for e in &d.effects {
+        for (call, then) in [(&e.then, true), (&e.els, false)] {
+            let Some(call) = call.as_ref().filter(|c| c.action.name == action) else {
+                continue;
+            };
+            let args = call
+                .args
+                .iter()
+                .map(|(name, v)| {
+                    let arg = match &v.kind {
+                        ast::ExprKind::Param(p) => authority::SuiteArg::Effect(p.clone()),
+                        ast::ExprKind::Null => authority::SuiteArg::Null,
+                        _ => authority::SuiteArg::Other,
+                    };
+                    (name.name.clone(), arg)
+                })
+                .collect();
+            out.push(authority::Launch::Suite {
+                effect: e.name.name.clone(),
+                then,
+                args,
+            });
+        }
+    }
+    out
+}
+
 fn write_spans(a: &ast::ActionDecl) -> Vec<Span> {
     a.body
         .iter()
