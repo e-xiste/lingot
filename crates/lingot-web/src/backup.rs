@@ -1,19 +1,45 @@
-//! Sauvegarde à chaud demandée par l'opérateur : `POST /_lingot/backup`.
+//! Sauvegarde à chaud demandée par `lingot backup`, sur une socket Unix.
 //!
 //! Le serveur tient le fichier de données (redb n'admet qu'un processus) :
 //! c'est donc lui qui copie un instantané, hors du fil d'écriture et sans le
-//! bloquer. Le fichier est écrit dans le dossier `[data] backup_dir` de la
-//! configuration, sous un nom que le serveur choisit ; la requête ne donne
-//! aucun chemin. Une sauvegarde à la fois par dossier : une seconde demande
-//! pendant la première reçoit 409.
+//! bloquer. Il écoute pour cela une socket Unix à côté de la base,
+//! `<dossier>/.<fichier>.sock`, en `0600` : ce sont les droits du système de
+//! fichiers qui authentifient (seul le compte du serveur s'y connecte) ;
+//! aucun secret ne circule, aucun port n'est écouté pour cela.
+//!
+//! Protocole : le client envoie la ligne `lingot-backup 1` ; le serveur
+//! répond une ligne, `ok <nom du fichier>` ou `err <code>`, puis ferme. La
+//! demande est bornée (64 octets, 5 s). Le fichier est écrit dans
+//! `[data] backup_dir`, sous un nom que le serveur choisit
+//! (`<nom>-<instant>-<aléa>.redb`) ; la demande ne donne aucun chemin. Une
+//! sauvegarde à la fois par dossier : une seconde demande pendant la
+//! première reçoit `err backup_in_progress`.
 
 use crate::app::App;
-use hyper::StatusCode;
 use lingot_store::Store;
-use lingot_syntax::diag::json_str;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// La ligne que le client envoie.
+pub const REQUEST: &str = "lingot-backup 1";
+
+/// Taille maximale de la demande, fin de ligne comprise.
+const REQUEST_MAX: usize = 64;
+
+/// Temps laissé au client pour envoyer sa demande.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// La socket de sauvegarde d'une base : `<dossier>/.<fichier>.sock`, à côté
+/// du fichier de données, relative au dossier du processus comme lui.
+pub fn socket_path(data_path: &str) -> PathBuf {
+    let data = Path::new(data_path);
+    let name = data
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    data.with_file_name(format!(".{name}.sock"))
+}
 
 /// Dossiers où une sauvegarde est en cours.
 static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
@@ -39,49 +65,174 @@ impl Drop for Busy {
     }
 }
 
-pub(crate) type Failure = (StatusCode, &'static str);
-
-/// Fait la sauvegarde et rend le corps JSON de la réponse.
-pub(crate) async fn take(app: &Arc<App>, dir: &str, name: &str) -> Result<String, Failure> {
-    let store = app.store.clone();
-    let (dir, name) = (PathBuf::from(dir), name.to_string());
-    tokio::task::spawn_blocking(move || run(&store, &dir, &name))
-        .await
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "internal"))?
-}
-
-fn run(store: &Store, dir: &Path, name: &str) -> Result<String, Failure> {
-    let _busy = Busy::take(dir).ok_or((StatusCode::CONFLICT, "backup_in_progress"))?;
+/// Fait la sauvegarde ; rend le nom du fichier écrit dans `dir`, ou le code
+/// de l'échec.
+fn run(store: &Store, dir: &Path, name: &str) -> Result<String, &'static str> {
+    let _busy = Busy::take(dir).ok_or("backup_in_progress")?;
     let failed = |e: &dyn std::fmt::Display| {
         eprintln!("lingot: backup failed: {e}");
-        (StatusCode::INTERNAL_SERVER_ERROR, "backup_failed")
+        "backup_failed"
     };
-    std::fs::create_dir_all(dir).map_err(|e| failed(&e))?;
+    lingot_store::backup::create_private_dir(dir).map_err(|e| failed(&e))?;
     let started = Instant::now();
-    let stamp = lingot_store::backup::stamp(lingot_store::value::now_micros());
-    // Un nom libre ; seul ce serveur écrit dans ce dossier pendant qu'il
-    // tient sa place.
-    let mut dest = dir.join(format!("{name}-{stamp}.redb"));
-    let mut n = 1;
-    while dest.exists() {
-        n += 1;
-        dest = dir.join(format!("{name}-{stamp}-{n}.redb"));
-    }
-    let s = store.backup(&dest).map_err(|e| failed(&e))?;
-    let seconds = started.elapsed().as_secs_f64();
-    let path = std::fs::canonicalize(&dest).unwrap_or(dest.clone());
+    // Un nom imprévisible ; s'il est pris (ce qui ne se devine pas), un autre.
+    let mut tries = 0;
+    let (dest, s) = loop {
+        let nonce = lingot_exec::auth::random_bytes::<8>();
+        let dest = dir.join(lingot_store::backup::backup_name(
+            name,
+            lingot_store::value::now_micros(),
+            nonce,
+        ));
+        match store.backup(&dest) {
+            Ok(s) => break (dest, s),
+            Err(e) if e.code == "backup_exists" && tries < 3 => tries += 1,
+            Err(e) => return Err(failed(&e)),
+        }
+    };
     let file = dest
         .file_name()
         .map(|f| f.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tables: Vec<String> = s.table_rows().map(|(t, n)| format!("{}:{n}", json_str(t))).collect();
-    eprintln!("lingot: backup written to {} in {seconds:.2} s", path.display());
-    Ok(format!(
-        "{{\"file\":{},\"path\":{},\"bytes\":{},\"format\":{},\"seconds\":{seconds:.3},\"tables\":{{{}}}}}",
-        json_str(&file),
-        json_str(&path.to_string_lossy()),
+    eprintln!(
+        "lingot: backup written to {} ({} bytes) in {:.2} s",
+        dest.display(),
         s.bytes,
-        s.format,
-        tables.join(",")
-    ))
+        started.elapsed().as_secs_f64()
+    );
+    Ok(file)
+}
+
+/// La socket de sauvegarde ouverte par le serveur : retirée à l'arrêt
+/// propre, si c'est encore elle.
+pub(crate) struct Socket {
+    path: PathBuf,
+    #[cfg(unix)]
+    id: (u64, u64),
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let Ok(m) = self.path.symlink_metadata()
+                && (m.dev(), m.ino()) == self.id
+            {
+                let _ = std::fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+/// Ouvre la socket de sauvegarde et sert les demandes jusqu'à l'arrêt du
+/// serveur. À appeler dans le runtime. La socket naît dans un dossier
+/// privé (`0700`), y reçoit ses droits (`0600`), puis prend son nom par
+/// renommage : à aucun instant un autre compte ne peut s'y connecter. Un
+/// reste d'un serveur arrêté sans nettoyer est remplacé (le verrou de la
+/// base, déjà pris, dit qu'aucun autre serveur ne la sert).
+#[cfg(unix)]
+pub(crate) fn listen(app: &Arc<App>) -> Result<Socket, String> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    let path = socket_path(&app.live().program.config.data_path);
+    let cannot = |e: &dyn std::fmt::Display| {
+        format!(
+            "error[backup_socket]: cannot open the backup socket `{}`: {e}\n  fix: check that the folder of `[data] path` is writable by the server's account",
+            path.display()
+        )
+    };
+    let hex: String = lingot_exec::auth::random_bytes::<8>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let private = path.with_file_name(format!(".lingot-sock-{hex}"));
+    std::fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&private)
+        .map_err(|e| cannot(&e))?;
+    let inner = private.join("s");
+    let bound = std::os::unix::net::UnixListener::bind(&inner).and_then(|l| {
+        std::fs::set_permissions(&inner, std::fs::Permissions::from_mode(0o600))?;
+        std::fs::rename(&inner, &path)?;
+        Ok(l)
+    });
+    let _ = std::fs::remove_file(&inner);
+    let _ = std::fs::remove_dir(&private);
+    let std_listener = bound.map_err(|e| cannot(&e))?;
+    let m = path.symlink_metadata().map_err(|e| cannot(&e))?;
+    let socket = Socket {
+        path: path.clone(),
+        id: (m.dev(), m.ino()),
+    };
+    std_listener.set_nonblocking(true).map_err(|e| cannot(&e))?;
+    let listener = tokio::net::UnixListener::from_std(std_listener).map_err(|e| cannot(&e))?;
+    let app = app.clone();
+    let mut stopping = app.stopping.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                a = listener.accept() => a,
+                _ = stopping.wait_for(|s| *s) => return,
+            };
+            let Ok((stream, _)) = accepted else {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            };
+            tokio::spawn(answer(app.clone(), stream));
+        }
+    });
+    Ok(socket)
+}
+
+/// Hors Unix : pas de socket, pas de sauvegarde à chaud (`lingot backup`
+/// le dit).
+#[cfg(not(unix))]
+pub(crate) fn listen(_app: &Arc<App>) -> Result<Socket, String> {
+    Ok(Socket { path: PathBuf::new() })
+}
+
+/// Lit une demande, fait la sauvegarde, répond.
+#[cfg(unix)]
+async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
+    let mut buf = Vec::with_capacity(REQUEST_MAX);
+    let read = async {
+        let mut chunk = [0u8; REQUEST_MAX];
+        while !buf.contains(&b'\n') && buf.len() < REQUEST_MAX {
+            stream.readable().await?;
+            match stream.try_read(&mut chunk[..REQUEST_MAX - buf.len()]) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok::<(), std::io::Error>(())
+    };
+    let ok = matches!(tokio::time::timeout(REQUEST_TIMEOUT, read).await, Ok(Ok(())));
+    let line = if !ok || buf.strip_suffix(b"\n") != Some(REQUEST.as_bytes()) {
+        "err bad_request\n".to_string()
+    } else {
+        let store = app.store.clone();
+        let (dir, name) = {
+            let live = app.live();
+            let config = &live.program.config;
+            (PathBuf::from(&config.backup_dir), config.name.clone())
+        };
+        match tokio::task::spawn_blocking(move || run(&store, &dir, &name)).await {
+            Ok(Ok(file)) => format!("ok {file}\n"),
+            Ok(Err(code)) => format!("err {code}\n"),
+            Err(_) => "err backup_failed\n".to_string(),
+        }
+    };
+    let mut rest = line.as_bytes();
+    while !rest.is_empty() {
+        if stream.writable().await.is_err() {
+            return;
+        }
+        match stream.try_write(rest) {
+            Ok(n) => rest = &rest[n..],
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(_) => return,
+        }
+    }
 }

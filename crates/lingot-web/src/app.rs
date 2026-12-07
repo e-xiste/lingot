@@ -306,6 +306,8 @@ pub struct App {
     /// Accusé du fil du journal des requêtes : un message par vidage demandé
     /// (voir `flush_log`).
     pub(crate) log_flushed: Mutex<Option<mpsc::Receiver<()>>>,
+    /// Messages `lingot_flash` déjà lus : un cookie rejoué n'affiche rien.
+    flash_seen: Mutex<crate::flash::Seen>,
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -944,6 +946,7 @@ impl App {
             batches_wake,
             stopping: tokio::sync::watch::channel(false).0,
             log_flushed: Mutex::new(None),
+            flash_seen: Mutex::new(crate::flash::Seen::default()),
         }))
     }
 
@@ -1039,20 +1042,30 @@ impl App {
         ))
     }
 
-    /// Cookie flash : `e=<code>` ou paires du résultat, signé et lié au navigateur.
-    fn flash(&self, r: &mut Resp, binding: &str, payload: &str, secure: bool) {
+    /// Cookie flash : code, champ et valeurs saisies, ou valeurs du résultat
+    /// (enregistrements de `crate::flash`), avec l'instant d'émission et un
+    /// aléa ; signé et lié au navigateur.
+    fn flash(&self, r: &mut Resp, binding: &str, body: &str, secure: bool) {
+        let nonce = auth::b64_encode(&auth::random_bytes::<12>());
+        let payload = crate::flash::seal(body, lingot_store::value::now_micros() / 1_000_000, &nonce);
         let value = format!(
             "{}.{}",
             auth::b64_encode(payload.as_bytes()),
-            self.flash_mac(binding, payload)
+            self.flash_mac(binding, &payload)
         );
-        set_cookie(r, FLASH_COOKIE, &value, 60, secure);
+        set_cookie(r, FLASH_COOKIE, &value, crate::flash::TTL_SECS, secure);
     }
 
-    fn read_flash(&self, value: &str, binding: &str) -> Option<String> {
+    /// Le message d'un cookie flash : signé pour ce navigateur, émis il y a
+    /// moins de 60 s, jamais lu. Le lire le consomme.
+    fn read_flash(&self, value: &str, binding: &str) -> Option<Vec<(String, String)>> {
         let (p, mac) = value.split_once('.')?;
         let payload = String::from_utf8(auth::b64_decode(p)?).ok()?;
-        auth::ct_eq(self.flash_mac(binding, &payload).as_bytes(), mac.as_bytes()).then_some(payload)
+        if !auth::ct_eq(self.flash_mac(binding, &payload).as_bytes(), mac.as_bytes()) {
+            return None;
+        }
+        let mut seen = self.flash_seen.lock().unwrap_or_else(|p| p.into_inner());
+        seen.open(&payload, lingot_store::value::now_micros() / 1_000_000)
     }
 
     fn client<'a>(&self, r: &impl Reader, headers: &'a HeaderMap, now: i64) -> Result<Client<'a>, ExecError> {
@@ -1222,6 +1235,10 @@ impl App {
         let no_route = |h: &HeaderMap| {
             if api_path {
                 api_error(&live, StatusCode::NOT_FOUND, "not_found")
+            } else if path.starts_with("/static/") {
+                // Un fichier `static/` absent : 404 nue, sans lecture de
+                // la base pour la mise en page.
+                error_why(StatusCode::NOT_FOUND, "no_route", "")
             } else {
                 let r = error_why(StatusCode::NOT_FOUND, "no_route", "");
                 self.in_layout(&live, live.program.fallback_layout, h, &path, r)
@@ -1309,19 +1326,6 @@ impl App {
                                 Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
                             }
                         }
-                    }
-                }
-            }
-            // Sauvegarde à chaud, écrite dans `[data] backup_dir` : la requête
-            // ne choisit aucun chemin.
-            Found::Hit(Target::Backup, _) => {
-                if !self.operator(&live, req.headers()) {
-                    no_route(req.headers())
-                } else {
-                    let config = &live.program.config;
-                    match crate::backup::take(self, &config.backup_dir, &config.name).await {
-                        Ok(body) => json(StatusCode::OK, body),
-                        Err((status, code)) => json_error(status, code),
                     }
                 }
             }
@@ -1615,8 +1619,8 @@ impl App {
         };
         let (mut error, mut result) = (None, Vec::new());
         let (mut error_field, mut input) = (None, Vec::new());
-        if let Some(payload) = &flash {
-            for (k, v) in parse_pairs(payload).unwrap_or_default() {
+        if let Some(pairs) = flash {
+            for (k, v) in pairs {
                 if k == "e" {
                     error = Some(v);
                 } else if k == "f" {
@@ -2260,24 +2264,21 @@ impl App {
         // page les réécrive : dans le cookie signé, jamais dans l'URL.
         let fail = |code: &str, field: Option<&str>, detail: &str| {
             let mut resp = redirect(back);
-            let mut payload = String::from("e=");
-            pct_encode(code, &mut payload);
+            let mut payload = String::new();
+            crate::flash::push(&mut payload, "e", code);
             if let Some(f) = field {
-                payload.push_str("&f=");
-                pct_encode(f, &mut payload);
+                crate::flash::push(&mut payload, "f", f);
             }
             for (i, def) in action.params.iter().enumerate() {
                 let Some(v) = last(&pairs, &def.name).filter(|_| action.echoes(i)) else {
                     continue;
                 };
-                let mut pair = String::from("&i.");
-                pct_encode(&def.name, &mut pair);
-                pair.push('=');
-                pct_encode(v, &mut pair);
+                let key = format!("i.{}", def.name);
                 // Le cookie reste sous la taille qu'un navigateur garde : une
                 // valeur qui ne tient plus n'est pas réécrite (jamais coupée).
-                if payload.len() + pair.len() <= FLASH_INPUT_BYTES {
-                    payload.push_str(&pair);
+                // Les octets se comptent tels quels, sans échappement.
+                if payload.len() + crate::flash::record_len(&key, v) <= FLASH_INPUT_BYTES {
+                    crate::flash::push(&mut payload, &key, v);
                 }
             }
             self.flash(&mut resp, binding, &payload, client.secure);
@@ -2424,13 +2425,7 @@ impl App {
                 let mut resp = redirect(target);
                 let mut payload = String::new();
                 let mut add = |name: &str, value: &str| {
-                    if !payload.is_empty() {
-                        payload.push('&');
-                    }
-                    payload.push_str("r.");
-                    pct_encode(name, &mut payload);
-                    payload.push('=');
-                    pct_encode(value, &mut payload);
+                    crate::flash::push(&mut payload, &format!("r.{name}"), value);
                 };
                 for ((name, ty), v) in action.returns.iter().zip(&written.values) {
                     let mut s = String::new();

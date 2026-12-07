@@ -1736,7 +1736,7 @@ fn field_refs_known(c: &mut Compiler, env: &TEnv) -> bool {
                 "E0505",
                 *span,
                 format!("`request.input.{name}` is a password or a file: Lingot never writes it back into a page"),
-                format!("leave the field empty after an error (`<input type=\"password\" name=\"{name}\">`); test `{{{{#if request.error_field == '{name}'}}}}` to show which field to retype"),
+                format!("remove `request.input.{name}`: after an error this field comes back empty; test `{{{{#if request.error_field == '{name}'}}}}` to say which field to fill in again"),
             );
             ok = false;
         } else if !known {

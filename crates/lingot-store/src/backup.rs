@@ -11,14 +11,20 @@
 //! validée avec `fsync`, puis liée sous son nom (jamais par-dessus un fichier
 //! existant) ; le dossier est synchronisé à son tour.
 //!
-//! La restauration ne se fait que base fermée : elle prend le verrou du
-//! fichier de données (redb n'admet qu'un processus), contrôle la sauvegarde
-//! (intégrité, format, schéma), garde l'ancienne base sous un autre nom et
-//! met la sauvegarde à sa place d'un seul renommage.
+//! La restauration ne se fait que base fermée : elle contrôle la sauvegarde
+//! (intégrité, format, schéma, puis chaque arbre et chaque ligne), prend le
+//! verrou du fichier de données (redb n'admet qu'un processus ; base absente,
+//! elle en crée une vide pour la tenir), garde l'ancienne base sous un autre
+//! nom et met la sauvegarde à sa place d'un seul renommage.
+//!
+//! Droits : une sauvegarde porte les hachages des mots de passe et la clé du
+//! serveur. Tout fichier qu'écrit ce module naît en `0600`, tout dossier
+//! qu'il crée en `0700` (Unix), dès la création.
 
 use crate::db::{Store, StoreError};
 use crate::format::{DATA_FORMAT, KEY_FORMAT, decode};
-use crate::schema::{SYS_TREES, Schema, TREE_META};
+use crate::schema::{SYS_TREES, Schema, TREE_META, is_application_tree};
+use crate::value::ColType;
 use redb::{
     Database, DatabaseError, Durability, ReadTransaction, ReadableDatabase, ReadableTable, ReadableTableMetadata,
     TableDefinition, TableHandle,
@@ -175,6 +181,73 @@ fn summarize(txn: &ReadTransaction) -> Result<Summary, BackupError> {
     Ok(s)
 }
 
+/// Crée un fichier neuf (jamais par-dessus un autre, jamais à travers un
+/// lien), lisible et inscriptible par son seul propriétaire dès sa création.
+pub fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    o.open(path)
+}
+
+/// Crée un dossier et ceux qui lui manquent, en `0700`. Un dossier qui
+/// existe déjà garde ses droits.
+pub fn create_private_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// Fichier de données absent : le crée vide, en `0600`, son dossier en
+/// `0700` ; redb y fera une base. Présent, rien ne change.
+pub fn create_private_data_file(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent()
+        && !dir.as_os_str().is_empty()
+    {
+        create_private_dir(dir)?;
+    }
+    match create_private(path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Droits d'un fichier lisibles par d'autres que son propriétaire : son mode
+/// (`0644`...) ; `None` sinon, ou hors Unix.
+pub fn shared_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).ok()?.permissions().mode() & 0o777;
+        (mode & 0o077 != 0).then_some(mode)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// Copie `src` dans un fichier neuf `dest`, en `0600` dès sa création, et
+/// synchronisé.
+fn copy_private(src: &Path, dest: &Path) -> Result<u64, BackupError> {
+    let mut from = std::fs::File::open(src)?;
+    let mut to = create_private(dest)?;
+    let n = std::io::copy(&mut from, &mut to)?;
+    to.sync_all()?;
+    Ok(n)
+}
+
 /// Supprime le fichier temporaire d'une copie inachevée.
 struct TempFile(PathBuf);
 
@@ -195,6 +268,103 @@ fn temp_beside(dest: &Path, what: &str) -> PathBuf {
         .unwrap_or_default();
     let n = NONCE.fetch_add(1, Ordering::Relaxed);
     dest.with_file_name(format!(".{name}.{what}-{}-{n}", std::process::id()))
+}
+
+/// Âge au-delà duquel un fichier temporaire de sauvegarde est tenu pour
+/// abandonné même si son processus semble vivre (numéro réutilisé) : une
+/// copie en cours écrit sans cesse, sa date de modification avance.
+const ORPHAN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
+
+/// Le processus `pid` existe-t-il ? `None` si on ne peut pas le savoir
+/// (pas de `/proc`).
+fn process_alive(pid: u32) -> Option<bool> {
+    let proc = Path::new("/proc");
+    if !proc.join("self").exists() {
+        return None;
+    }
+    Some(proc.join(pid.to_string()).exists())
+}
+
+/// Retire de `dir` les fichiers temporaires de sauvegarde qu'une copie
+/// interrompue (`kill -9`, arrêt avant la fin de la copie) a laissés :
+/// seulement les noms qu'écrit Lingot, `.<nom>.redb.backup-<pid>-<n>`, dont
+/// le processus n'existe plus ou qui n'ont pas changé depuis une heure.
+/// Rend les noms retirés. Un dossier absent n'en a aucun.
+pub fn sweep_orphans(dir: &Path) -> Vec<String> {
+    let mut removed = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return removed;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(pid) = orphan_pid(&name) else {
+            continue;
+        };
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        if !meta.is_file() || pid == std::process::id() {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age > ORPHAN_AGE);
+        if (old || process_alive(pid) == Some(false)) && std::fs::remove_file(entry.path()).is_ok() {
+            removed.push(name);
+        }
+    }
+    removed
+}
+
+/// Le processus qui écrivait le fichier temporaire `name`, si `name` est un
+/// nom de fichier temporaire de sauvegarde : `.<x>.redb.backup-<pid>-<n>`.
+fn orphan_pid(name: &str) -> Option<u32> {
+    let rest = name.strip_prefix('.')?;
+    let (base, tail) = rest.rsplit_once(".backup-")?;
+    if !base.ends_with(".redb") || base.len() <= ".redb".len() {
+        return None;
+    }
+    let (pid, n) = tail.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(pid) && digits(n)) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// Longueur du suffixe aléatoire d'un nom de sauvegarde, en chiffres
+/// hexadécimaux.
+pub const NAME_NONCE_HEX: usize = 16;
+
+/// Nom d'une sauvegarde que le serveur écrit : `<nom>-<instant>-<aléa>.redb`.
+/// L'aléa (huit octets) rend le nom imprévisible : nul ne le réserve
+/// d'avance.
+pub fn backup_name(app: &str, micros: i64, nonce: [u8; 8]) -> String {
+    let hex: String = nonce.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{app}-{}-{hex}.redb", stamp(micros))
+}
+
+/// `name` est-il un nom que `backup_name` a pu donner pour l'application
+/// `app` ? Ni dossier, ni point en tête, ni autre forme.
+pub fn is_backup_name(app: &str, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(app).and_then(|r| r.strip_prefix('-')) else {
+        return false;
+    };
+    let Some(rest) = rest.strip_suffix(".redb") else {
+        return false;
+    };
+    let Some((when, hex)) = rest.split_once('-') else {
+        return false;
+    };
+    let stamp_ok = when.len() == 16
+        && when.bytes().enumerate().all(|(i, b)| match i {
+            8 => b == b'T',
+            15 => b == b'Z',
+            _ => b.is_ascii_digit(),
+        });
+    stamp_ok && hex.len() == NAME_NONCE_HEX && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// Synchronise le dossier qui contient `path` : son entrée survit à une
@@ -254,8 +424,8 @@ pub fn copy_snapshot(src: &ReadTransaction, dest: &Path) -> Result<Summary, Back
     }
     let mut summary = summarize(src)?;
     let tmp = TempFile(temp_beside(dest, "backup"));
-    // Fichier neuf et vide : redb y crée une base.
-    std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp.0)?;
+    // Fichier neuf et vide, en 0600 dès sa création : redb y crée une base.
+    create_private(&tmp.0)?;
     let mut builder = Database::builder();
     builder.set_cache_size(COPY_CACHE);
     let db = builder.create(&tmp.0).map_err(storage)?;
@@ -340,6 +510,12 @@ impl Held {
     }
 }
 
+/// Une erreur de redb à l'ouverture d'une base : un autre processus la
+/// tient-il ?
+pub fn already_open(e: &StoreError) -> bool {
+    e.0 == DatabaseError::DatabaseAlreadyOpen.to_string()
+}
+
 fn in_use(data: &Path) -> BackupError {
     BackupError::new(
         IN_USE,
@@ -394,21 +570,122 @@ pub fn backup_closed(data: &Path, dest: &Path) -> Result<Summary, BackupError> {
 /// Ouvre une sauvegarde sans l'écrire et contrôle tout le fichier (sommes
 /// de contrôle de redb), puis relève son contenu.
 pub fn inspect(path: &Path) -> Result<Summary, BackupError> {
-    let unreadable = |e: &dyn std::fmt::Display| {
-        BackupError::new(
-            "backup_unreadable",
-            format!("`{}` is not an intact backup: {e}", path.display()),
-            "use another backup; keep this one aside for inspection",
-        )
-    };
-    let len = std::fs::metadata(path).map_err(|e| unreadable(&e))?.len();
+    inspect_against(path, None)
+}
+
+fn unreadable(path: &Path, e: &dyn std::fmt::Display) -> BackupError {
+    BackupError::new(
+        "backup_unreadable",
+        format!("`{}` is not an intact backup: {e}", path.display()),
+        "use another backup; keep this one aside for inspection",
+    )
+}
+
+/// `inspect`, puis, avec un schéma, le contenu entier : chaque arbre que le
+/// schéma attend, du bon type, aucun autre (sauf un arbre de table vide,
+/// qu'une migration a pu laisser), et chaque ligne de chaque table lisible.
+fn inspect_against(path: &Path, schema: Option<&Schema>) -> Result<Summary, BackupError> {
+    let len = std::fs::metadata(path).map_err(|e| unreadable(path, &e))?.len();
     let mut builder = Database::builder();
     builder.set_cache_size(COPY_CACHE).set_check_integrity_on_open(true);
-    let db = builder.open_read_only(path).map_err(|e| unreadable(&e))?;
-    let txn = db.begin_read().map_err(|e| unreadable(&e))?;
-    let mut s = summarize(&txn)?;
+    let db = match builder.open_read_only(path) {
+        Ok(db) => db,
+        // Intact peut-être, mais tenu : un serveur l'a ouvert.
+        Err(DatabaseError::DatabaseAlreadyOpen) => {
+            return Err(BackupError::new(
+                IN_USE,
+                format!(
+                    "`{}` is open in another process (a running `lingot serve` or `lingot dev`): a held data file is not read as a backup",
+                    path.display()
+                ),
+                "give a backup file; to back up the data file of a running server, run `lingot backup <app> <file>`",
+            ));
+        }
+        Err(e) => return Err(unreadable(path, &e)),
+    };
+    let txn = db.begin_read().map_err(|e| unreadable(path, &e))?;
+    if txn
+        .list_multimap_tables()
+        .map_err(|e| unreadable(path, &e))?
+        .next()
+        .is_some()
+    {
+        return Err(unreadable(
+            path,
+            &"it holds a multimap table, which lingot never writes",
+        ));
+    }
+    let mut s = summarize(&txn).map_err(|e| match e.code {
+        STORAGE => unreadable(path, &e.message),
+        _ => e,
+    })?;
     s.bytes = len;
+    if let Some(schema) = schema {
+        // Format et empreinte d'abord : leur refus dit quoi faire.
+        check_restorable(&s, schema)?;
+        check_content(&txn, &s, schema).map_err(|why| unreadable(path, &why))?;
+    }
     Ok(s)
+}
+
+/// Le contenu d'une sauvegarde, arbre par arbre et ligne par ligne, contre
+/// le schéma de la source. Rend ce qui ne va pas.
+fn check_content(txn: &ReadTransaction, s: &Summary, schema: &Schema) -> Result<(), String> {
+    let has = |name: &str| s.trees.iter().any(|(t, _)| t == name);
+    for name in &schema.trees {
+        // Un arbre système plus récent que le format de la sauvegarde
+        // naîtra à l'ouverture, quand le serveur relève le format.
+        if !has(name) && (is_application_tree(name) || s.format >= DATA_FORMAT) {
+            return Err(format!("the tree `{name}` is missing"));
+        }
+    }
+    for (name, rows) in &s.trees {
+        if schema.trees.contains(name) {
+            continue;
+        }
+        if !is_application_tree(name) {
+            return Err(format!("the tree `{name}` is not one that lingot writes"));
+        }
+        if *rows > 0 {
+            return Err(format!(
+                "the tree `{name}` holds {rows} entries and is not a table or index of the source"
+            ));
+        }
+    }
+    for t in &schema.tables {
+        let Some(tree) = schema.trees.get(t.tree) else {
+            continue;
+        };
+        let table = txn.open_table(def(tree)).map_err(|e| e.to_string())?;
+        for item in table.iter().map_err(|e| e.to_string())? {
+            let (k, v) = item.map_err(|e| e.to_string())?;
+            let (key, row) = (k.value(), v.value());
+            let Ok(id) = <[u8; 8]>::try_from(key).map(u64::from_be_bytes) else {
+                return Err(format!("table `{}`: a key is not a row id", t.name));
+            };
+            if !t.layout.is_well_formed(row) {
+                return Err(format!("table `{}`: row {id} is not readable", t.name));
+            }
+            for (c, col) in t.cols.iter().enumerate().skip(1) {
+                if t.layout.is_null(row, c) {
+                    if col.not_null {
+                        return Err(format!("table `{}`: row {id} has `{}` null", t.name, col.name));
+                    }
+                    continue;
+                }
+                if let ColType::Enum(e) = col.ty
+                    && let crate::value::Value::Enum(r) = t.layout.get(row, id, c)
+                    && schema.enums.get(e as usize).is_none_or(|v| r as usize >= v.1.len())
+                {
+                    return Err(format!(
+                        "table `{}`: row {id} has a value of `{}` outside its enum",
+                        t.name, col.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Ce qu'a fait une restauration.
@@ -418,6 +695,9 @@ pub struct Restored {
     /// Le nom sous lequel l'ancienne base est gardée ; `None` s'il n'y en
     /// avait pas.
     pub kept: Option<PathBuf>,
+    /// Le fichier remplacé, quand `[data] path` est un lien symbolique : la
+    /// restauration se fait à travers le lien.
+    pub target: Option<PathBuf>,
 }
 
 /// Une sauvegarde peut-elle remplacer la base d'une application de schéma
@@ -456,61 +736,146 @@ pub fn stamp(micros: i64) -> String {
     s
 }
 
-/// Restaure `backup` à la place de la base `data`, qui doit être fermée.
-/// L'ancienne base reste, sous `<data>.before-restore-<instant>`.
-pub fn restore(backup: &Path, data: &Path, schema: &Schema) -> Result<Restored, BackupError> {
-    let summary = inspect(backup)?;
-    check_restorable(&summary, schema)?;
-    // Le verrou de l'ancienne base est tenu jusqu'à la fin : aucun serveur
-    // ne l'ouvre pendant l'échange.
-    let lock = if data.exists() { Some(hold(data)?) } else { None };
+/// Le fichier de données que remplace une restauration : `data`, ou, si
+/// `data` est un lien symbolique, le fichier qu'il désigne. La base reste
+/// ainsi sur son volume ; le lien n'est pas touché. Un lien pendant est
+/// refusé.
+fn restore_target(data: &Path) -> Result<PathBuf, BackupError> {
+    match data.symlink_metadata() {
+        Ok(m) if m.file_type().is_symlink() => std::fs::canonicalize(data).map_err(|e| {
+            BackupError::new(
+                "data_file_is_link",
+                format!(
+                    "`{}` is a symbolic link whose target cannot be reached ({e}); no data was changed",
+                    data.display()
+                ),
+                "point the link at the data file's place (or remove the link and set `[data] path` to that place), then retry",
+            )
+        }),
+        _ => Ok(data.to_path_buf()),
+    }
+}
+
+/// Base créée vide par une restauration pour en tenir le verrou : retirée si
+/// la restauration échoue avant le renommage.
+struct Placeholder(Option<PathBuf>);
+
+impl Drop for Placeholder {
+    fn drop(&mut self) {
+        if let Some(p) = &self.0 {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// Tient la base `data` pour la remplacer. Absente, en crée une vide (en
+/// `0600`) et la tient : un serveur qui démarre pendant la restauration
+/// échoue (`data_file_in_use`) au lieu d'ouvrir une base que le renommage
+/// final effacerait. Rend le verrou et `true` si la base existait.
+fn hold_for_restore(data: &Path) -> Result<(Held, bool, Placeholder), BackupError> {
+    if data.exists() {
+        return Ok((hold(data)?, true, Placeholder(None)));
+    }
     if let Some(dir) = data.parent()
         && !dir.as_os_str().is_empty()
     {
-        std::fs::create_dir_all(dir)?;
+        create_private_dir(dir)?;
     }
-    let tmp = TempFile(temp_beside(data, "restore"));
-    std::fs::copy(backup, &tmp.0)?;
-    std::fs::File::open(&tmp.0)?.sync_all()?;
-    let kept = match &lock {
-        None => None,
-        Some(_) => {
-            let base = format!(
-                "{}.before-restore-{}",
-                data.file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                stamp(crate::value::now_micros())
-            );
-            let mut aside = data.with_file_name(&base);
-            let mut n = 1;
-            // L'ancienne base garde un second nom : le nom `data` ne manque
-            // jamais, même un instant.
-            loop {
-                match std::fs::hard_link(data, &aside) {
-                    Ok(()) => break,
-                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                        n += 1;
-                        aside = data.with_file_name(format!("{base}-{n}"));
-                    }
-                    Err(e) => return Err(storage(format!("cannot keep the old data file aside: {e}"))),
-                }
-            }
-            Some(aside)
+    match create_private(data) {
+        Ok(_) => {}
+        // Créée entre-temps (un serveur qui démarre) : on la tient, ou on
+        // apprend qu'elle est tenue.
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok((hold(data)?, true, Placeholder(None)));
         }
-    };
-    std::fs::rename(&tmp.0, data)?;
-    sync_dir(data)?;
-    // L'ancienne base, fermée sous son nouveau nom.
-    if let Some(db) = lock {
-        db.close().map_err(storage)?;
+        Err(e) => return Err(e.into()),
     }
-    Ok(Restored { summary, kept })
+    let mut placeholder = Placeholder(Some(data.to_path_buf()));
+    let mut builder = Database::builder();
+    builder.set_cache_size(1 << 20);
+    match builder.create(data) {
+        Ok(db) => Ok((Held::Writer(db), false, placeholder)),
+        Err(DatabaseError::DatabaseAlreadyOpen) => {
+            // Ce n'est plus notre fichier vide : ne pas le retirer.
+            placeholder.0 = None;
+            Err(in_use(data))
+        }
+        Err(e) => Err(storage(e)),
+    }
+}
+
+/// Restaure `backup` à la place de la base `data`, qui doit être fermée.
+/// L'ancienne base reste, sous `<data>.before-restore-<instant>`.
+pub fn restore(backup: &Path, data: &Path, schema: &Schema) -> Result<Restored, BackupError> {
+    restore_with(backup, data, schema, || {})
+}
+
+/// `restore` ; `during_copy` est appelé pendant que la base est tenue, avant
+/// la copie (les essais y démarrent un concurrent).
+fn restore_with(
+    backup: &Path,
+    data: &Path,
+    schema: &Schema,
+    during_copy: impl FnOnce(),
+) -> Result<Restored, BackupError> {
+    let summary = inspect_against(backup, Some(schema))?;
+    let target = restore_target(data)?;
+    // Le verrou de la base est tenu jusqu'à la fin, qu'elle existe ou non :
+    // aucun serveur ne l'ouvre pendant l'échange.
+    let (lock, existed, mut placeholder) = hold_for_restore(&target)?;
+    during_copy();
+    let tmp = TempFile(temp_beside(&target, "restore"));
+    copy_private(backup, &tmp.0)?;
+    let kept = if existed {
+        let base = format!(
+            "{}.before-restore-{}",
+            target
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            stamp(crate::value::now_micros())
+        );
+        let mut aside = target.with_file_name(&base);
+        let mut n = 1;
+        // L'ancienne base garde un second nom : le nom `data` ne manque
+        // jamais, même un instant.
+        loop {
+            match std::fs::hard_link(&target, &aside) {
+                Ok(()) => break,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    n += 1;
+                    aside = target.with_file_name(format!("{base}-{n}"));
+                }
+                Err(e) => return Err(storage(format!("cannot keep the old data file aside: {e}"))),
+            }
+        }
+        // L'ancienne base ne garde que ce nom : lisible de son seul
+        // propriétaire, comme une sauvegarde.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&aside, std::fs::Permissions::from_mode(0o600));
+        }
+        Some(aside)
+    } else {
+        None
+    };
+    std::fs::rename(&tmp.0, &target)?;
+    placeholder.0 = None;
+    sync_dir(&target)?;
+    // L'ancienne base, fermée sous son nouveau nom ; ou la base vide qui
+    // tenait la place, qui n'a plus de nom.
+    lock.close().map_err(storage)?;
+    Ok(Restored {
+        summary,
+        kept,
+        target: (target != data).then_some(target),
+    })
 }
 
 /// Déplace une sauvegarde déjà écrite (`src`) sous le nom `dest`, qui ne
 /// doit pas exister : un lien dur sur le même système de fichiers, sinon
-/// une copie synchronisée ; `src` est retiré ensuite.
+/// une copie synchronisée en `0600` ; `src` est retiré ensuite.
 pub fn move_into(src: &Path, dest: &Path) -> Result<(), BackupError> {
     match std::fs::hard_link(src, dest) {
         Ok(()) => sync_dir(dest)?,
@@ -520,8 +885,7 @@ pub fn move_into(src: &Path, dest: &Path) -> Result<(), BackupError> {
                 return Err(exists_refusal(dest));
             }
             let tmp = TempFile(temp_beside(dest, "copy"));
-            std::fs::copy(src, &tmp.0)?;
-            std::fs::File::open(&tmp.0)?.sync_all()?;
+            copy_private(src, &tmp.0)?;
             publish(&tmp.0, dest)?;
         }
     }
@@ -661,5 +1025,213 @@ mod tests {
         assert_eq!(inspect(&d.join("junk.redb")).unwrap_err().code, "backup_unreadable");
         assert_eq!(stamp(0), "19700101T000000Z");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Le schéma des essais : les arbres de `trees()`, sans table.
+    fn bare_schema() -> Schema {
+        Schema {
+            trees: trees(),
+            ..Schema::default()
+        }
+    }
+
+    /// Une base fermée de `n` paires, qui porte l'empreinte de `bare_schema`.
+    fn served_base(path: &Path, n: u64) {
+        let store = Store::open(path, &trees(), 8 << 20).unwrap();
+        let (tables, indexes) = bare_schema().fingerprint();
+        store
+            .write(false, |w| {
+                w.put(TREE_META, b"schema:tables", tables.as_bytes())?;
+                w.put(TREE_META, b"schema:indexes", indexes.as_bytes())
+            })
+            .unwrap();
+        for i in 0..n {
+            put_pair(&store, i);
+        }
+        store.close().unwrap();
+    }
+
+    #[cfg(unix)]
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    #[test]
+    fn a_restore_into_a_missing_data_file_holds_its_place() {
+        let d = dir("race");
+        served_base(&d.join("src.redb"), 5);
+        backup_closed(&d.join("src.redb"), &d.join("bk.redb")).unwrap();
+        let data = d.join("live/app.redb");
+        // Un serveur qui démarre pendant la copie trouve la base tenue.
+        let mut tried = None;
+        let done = restore_with(&d.join("bk.redb"), &data, &bare_schema(), || {
+            tried = Some(Store::open(&data, &trees(), 8 << 20).map(|_| ()));
+        })
+        .unwrap();
+        let e = tried.unwrap().unwrap_err();
+        assert!(already_open(&e), "{e}");
+        assert_eq!(done.kept, None);
+        // Puis la base restaurée, et elle seule, s'ouvre.
+        let s = inspect(&data).unwrap();
+        assert_eq!(s.table_rows().collect::<Vec<_>>(), [("a", 5), ("b", 5)]);
+        #[cfg(unix)]
+        {
+            assert_eq!(mode(&data), 0o600);
+            assert_eq!(mode(&d.join("live")), 0o700);
+            assert_eq!(mode(&d.join("bk.redb")), 0o600);
+        }
+        // Une restauration qui échoue ne laisse pas de base vide.
+        let other = d.join("other/app.redb");
+        std::fs::write(d.join("junk.redb"), b"junk").unwrap();
+        assert!(restore(&d.join("junk.redb"), &other, &bare_schema()).is_err());
+        assert!(!other.exists());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_restore_keeps_the_old_file_private_and_goes_through_a_link() {
+        let d = dir("link");
+        served_base(&d.join("src.redb"), 3);
+        backup_closed(&d.join("src.redb"), &d.join("bk.redb")).unwrap();
+        std::fs::create_dir_all(d.join("vol")).unwrap();
+        served_base(&d.join("vol/real.redb"), 1);
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("vol/real.redb", d.join("app.redb")).unwrap();
+            let done = restore(&d.join("bk.redb"), &d.join("app.redb"), &bare_schema()).unwrap();
+            // Le lien reste un lien ; la base restaurée est sur son volume.
+            assert!(d.join("app.redb").symlink_metadata().unwrap().file_type().is_symlink());
+            let real = std::fs::canonicalize(d.join("vol/real.redb")).unwrap();
+            assert_eq!(done.target.as_deref(), Some(real.as_path()));
+            assert_eq!(inspect(&real).unwrap().table_rows().next(), Some(("a", 3)));
+            let kept = done.kept.unwrap();
+            assert_eq!(kept.parent(), real.parent());
+            assert_eq!(inspect(&kept).unwrap().table_rows().next(), Some(("a", 1)));
+            assert_eq!(mode(&kept), 0o600);
+            assert_eq!(mode(&real), 0o600);
+            // Un lien pendant : refusé.
+            std::os::unix::fs::symlink("vol/none.redb", d.join("dangling.redb")).unwrap();
+            let e = restore(&d.join("bk.redb"), &d.join("dangling.redb"), &bare_schema()).unwrap_err();
+            assert_eq!(e.code, "data_file_is_link");
+        }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_checks_every_tree_of_the_backup() {
+        let d = dir("trees");
+        served_base(&d.join("src.redb"), 2);
+        let forged = |name: &str, change: &dyn Fn(&redb::WriteTransaction)| {
+            let p = d.join(name);
+            backup_closed(&d.join("src.redb"), &p).unwrap();
+            let db = Database::create(&p).unwrap();
+            let w = db.begin_write().unwrap();
+            change(&w);
+            w.commit().unwrap();
+            drop(db);
+            p
+        };
+        let multimap = forged("multi.redb", &|w| {
+            let def = redb::MultimapTableDefinition::<&[u8], &[u8]>::new("evil");
+            w.open_multimap_table(def)
+                .unwrap()
+                .insert(b"k".as_slice(), b"v".as_slice())
+                .unwrap();
+        });
+        let extra = forged("extra.redb", &|w| {
+            w.open_table(def("t/evil"))
+                .unwrap()
+                .insert(b"k".as_slice(), b"v".as_slice())
+                .unwrap();
+        });
+        let foreign = forged("foreign.redb", &|w| {
+            w.open_table(def("evil")).unwrap();
+        });
+        let missing = forged("missing.redb", &|w| {
+            w.delete_table(def("t/a")).unwrap();
+        });
+        let typed = forged("typed.redb", &|w| {
+            w.delete_table(def("t/b")).unwrap();
+            w.open_table(TableDefinition::<u64, u64>::new("t/b")).unwrap();
+        });
+        let empty_extra = forged("empty-extra.redb", &|w| {
+            w.open_table(def("t/old")).unwrap();
+        });
+        let data = d.join("data.redb");
+        for (p, why) in [
+            (&multimap, "multimap"),
+            (&extra, "t/evil"),
+            (&foreign, "evil"),
+            (&missing, "t/a"),
+            (&typed, "t/b"),
+        ] {
+            let e = restore(p, &data, &bare_schema()).unwrap_err();
+            assert_eq!(e.code, "backup_unreadable", "{e}");
+            assert!(e.message.contains(why), "{e}");
+            assert!(!data.exists());
+        }
+        // Un arbre de table vide qu'une migration a laissé : admis.
+        restore(&empty_extra, &data, &bare_schema()).unwrap();
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn orphan_temporary_files_are_swept_and_others_kept() {
+        let d = dir("orphans");
+        // Un processus qui n'existe pas (au-delà de `pid_max`).
+        let dead = ".app-20260101T000000Z-0123456789abcdef.redb.backup-4194399-0";
+        let mine = format!(".app.redb.backup-{}-3", std::process::id());
+        for name in [
+            dead,
+            mine.as_str(),
+            "app.redb",
+            ".app.redb.restore-4194399-0",
+            "notes.txt",
+        ] {
+            std::fs::write(d.join(name), b"x").unwrap();
+        }
+        if Path::new("/proc/self").exists() {
+            assert_eq!(sweep_orphans(&d), [dead.to_string()]);
+        }
+        assert!(d.join(&mine).exists());
+        assert!(d.join("app.redb").exists() && d.join("notes.txt").exists());
+        assert!(d.join(".app.redb.restore-4194399-0").exists());
+        assert!(sweep_orphans(&d.join("absent")).is_empty());
+        assert_eq!(orphan_pid(".x.redb.backup-12-3"), Some(12));
+        assert_eq!(orphan_pid(".redb.backup-12-3"), None);
+        assert_eq!(orphan_pid("x.redb.backup-12-3"), None);
+        assert_eq!(orphan_pid(".x.redb.backup-12"), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_backup_name_is_unpredictable_and_recognised() {
+        let a = backup_name("app", 0, [0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef]);
+        assert_eq!(a, "app-19700101T000000Z-0123456789abcdef.redb");
+        assert!(is_backup_name("app", &a));
+        for bad in [
+            "app-19700101T000000Z.redb",
+            "app-19700101T000000Z-0123456789abcdeg.redb",
+            "app-19700101T000000Z-0123456789abcdef.redb.x",
+            "other-19700101T000000Z-0123456789abcdef.redb",
+            "../app-19700101T000000Z-0123456789abcdef.redb",
+            "app-1970010XT000000Z-0123456789abcdef.redb",
+        ] {
+            assert!(!is_backup_name("app", bad), "{bad}");
+        }
+        #[cfg(unix)]
+        {
+            let d = dir("modes");
+            served_base(&d.join("src.redb"), 1);
+            create_private_dir(&d.join("bk/deep")).unwrap();
+            assert_eq!(mode(&d.join("bk")), 0o700);
+            backup_closed(&d.join("src.redb"), &d.join("bk/deep/one.redb")).unwrap();
+            assert_eq!(mode(&d.join("bk/deep/one.redb")), 0o600);
+            create_private_data_file(&d.join("new/app.redb")).unwrap();
+            assert_eq!(mode(&d.join("new/app.redb")), 0o600);
+            assert_eq!(shared_mode(&d.join("new/app.redb")), None);
+            let _ = std::fs::remove_dir_all(&d);
+        }
     }
 }

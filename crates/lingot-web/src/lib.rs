@@ -7,6 +7,7 @@ mod batches;
 pub mod client;
 pub mod clock;
 mod effects;
+mod flash;
 mod limiter;
 pub mod live;
 pub mod multipart;
@@ -17,6 +18,7 @@ pub mod text;
 pub mod writer;
 
 use app::{App, Live, LogLine};
+pub use backup::{REQUEST as BACKUP_REQUEST, socket_path as backup_socket_path};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -128,8 +130,28 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
     // Un fichier que le processus précédent n'a pas fermé (coupure, `kill -9`)
     // est relu en entier avant de servir : l'opérateur sait pourquoi il attend.
     let on_repair = || eprintln!("lingot: the data file was not closed cleanly, checking it ...");
-    Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair)
-        .map_err(|e| format!("cannot open `{}`: {e}", path.display()))
+    // Une base neuve naît en 0600 : elle porte les hachages des mots de
+    // passe et la clé du serveur.
+    lingot_store::backup::create_private_data_file(&path)
+        .map_err(|e| format!("cannot create `{}`: {e}", path.display()))?;
+    if let Some(mode) = lingot_store::backup::shared_mode(&path) {
+        eprintln!(
+            "lingot: warning: `{}` can be read by other users of this system (mode {mode:o}); it holds the password hashes and the server key: run `chmod 600 {}`",
+            path.display(),
+            path.display()
+        );
+    }
+    Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
+        if lingot_store::backup::already_open(&e) {
+            format!(
+                "error[{}]: `{}` is open in another process (a running `lingot serve` or `lingot dev`, or a `lingot restore` in progress)\n  fix: stop that process, or wait for the restore to finish, then retry",
+                lingot_store::backup::IN_USE,
+                path.display()
+            )
+        } else {
+            format!("cannot open `{}`: {e}", path.display())
+        }
+    })
 }
 
 /// Démarre le fil du journal des requêtes. Rend son entrée, et le canal où
@@ -768,6 +790,13 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
                     .await
                     .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
                 let stop = stop_signal(grace, grace + STOP_CLOSE).map_err(|e| format!("cannot watch signals: {e}"))?;
+                // Restes d'une copie interrompue, puis la socket de
+                // sauvegarde, retirée à l'arrêt propre.
+                let backup_dir = app.live().program.config.backup_dir.clone();
+                for name in lingot_store::backup::sweep_orphans(Path::new(&backup_dir)) {
+                    eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
+                }
+                let _socket = backup::listen(&app)?;
                 eprintln!(
                     "lingot: serving `{}` on http://localhost:{port} ({})",
                     app.live().program.config.name,

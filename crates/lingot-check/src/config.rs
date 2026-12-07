@@ -40,6 +40,8 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     let mut token_env: Option<String> = None;
     let mut op_header: Option<String> = None;
     let mut op_line: Option<usize> = None;
+    // Ligne de `[data] backup_dir`, contrôlé contre `path` à la fin.
+    let mut backup_line: Option<usize> = None;
     let mut section = String::new();
     let mut ok = true;
     let mut fail = |line: usize, msg: String, fix: &str| {
@@ -262,7 +264,10 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             // Un chemin choisi par l'opérateur dans la configuration, jamais
             // par une requête.
             "data.backup_dir" => match as_str(val) {
-                Some(s) if !s.is_empty() && !s.contains('\0') => cfg.backup_dir = s,
+                Some(s) if !s.is_empty() && !s.contains('\0') => {
+                    cfg.backup_dir = s;
+                    backup_line = Some(ln);
+                }
                 _ => {
                     fail(
                         ln,
@@ -396,7 +401,57 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             _ => "backups".into(),
         };
     }
+    if let Some(ln) = backup_line
+        && let Some(why) = misplaced_backups(&cfg.backup_dir, &cfg.data_path)
+    {
+        errs.push(Diagnostic::new(
+            "E0130",
+            FILE,
+            Span::new(file, ln as u32 + 1, 1),
+            format!("`backup_dir` is {why}"),
+            "give a folder of its own, next to the data file: `backup_dir = \"data/backups\"`",
+        ));
+        ok = false;
+    }
     ok.then_some(cfg)
+}
+
+/// Forme lexicale d'un chemin : sans `.`, sans `/` final, `..` résolus
+/// quand ils le peuvent ; vide pour le dossier courant.
+fn lexical(path: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let root = path.starts_with('/');
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if out.last().is_some_and(|p| p != "..") => {
+                out.pop();
+            }
+            ".." if root => {}
+            p => out.push(p.to_string()),
+        }
+    }
+    if root {
+        out.insert(0, "/".into());
+    }
+    out
+}
+
+/// `backup_dir` à une place qui n'est pas la sienne : la racine, le dossier
+/// du fichier de données (les sauvegardes s'y mêleraient à la base et à sa
+/// socket), le fichier de données lui-même. Rend ce qu'il est alors.
+fn misplaced_backups(backup_dir: &str, data_path: &str) -> Option<&'static str> {
+    let dir = lexical(backup_dir);
+    let data = lexical(data_path);
+    if dir == ["/"] {
+        Some("the root folder `/`")
+    } else if dir == data {
+        Some("the data file itself")
+    } else if !data.is_empty() && dir == data[..data.len() - 1] {
+        Some("the folder of the data file")
+    } else {
+        None
+    }
 }
 
 fn strip_comment(line: &str) -> &str {
