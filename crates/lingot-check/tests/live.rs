@@ -67,6 +67,15 @@ view of_client(client id) as select b.id, b.start as name from bookings b where 
 policy of_client: public;
 page \"/of-me\" () load l = of_client(client => session.user_id) render \"list.html\";
 
+view account() returns one as select u.email as name from auth_user u where u.id = session.user_id;
+policy account: authenticated;
+page \"/account\" () load a = account() render \"static.html\";
+
+predicate is_early() as exists (select 1 from auth_user u where u.id = session.user_id and u.id < 100);
+view early_services() as select s.id, s.name from services s order by s.id limit 50 scan (services);
+policy early_services: is_early();
+page \"/early\" () load l = early_services() render \"list.html\";
+
 page \"/two\" () load l = services_list() load m = noted() render \"two.html\";
 page \"/private\" () authenticated render \"static.html\";
 page \"/hello\" () render \"hello.html\";
@@ -138,7 +147,7 @@ fn the_access_rule_counts_even_when_the_query_does_not_read_its_table() {
     let p = program();
     // La requête ne lit que `services` ; la règle lit `profiles`. Un droit
     // retiré doit faire relire la page.
-    assert_eq!(reads(&p, "/staff"), ["auth_user", "profiles", "services"]);
+    assert_eq!(reads(&p, "/staff"), ["profiles", "services"]);
 }
 
 #[test]
@@ -157,24 +166,37 @@ fn subqueries_count() {
 #[test]
 fn every_view_of_an_or_counts_with_its_rule() {
     let p = program();
-    assert_eq!(reads(&p, "/bookings"), ["auth_user", "bookings", "profiles"]);
+    assert_eq!(reads(&p, "/bookings"), ["bookings", "profiles"]);
 }
 
+/// Dépendre de l'appelant n'est pas lire les comptes : sans cela, toute
+/// inscription ferait relire toutes les pages de compte (rapport n° 24).
 #[test]
-fn a_page_that_depends_on_the_caller_reads_the_accounts() {
+fn a_page_that_depends_on_the_caller_does_not_read_the_accounts() {
     let p = program();
     // `session.user_id` dans une vue `public`.
-    assert_eq!(reads(&p, "/own"), ["auth_user", "bookings"]);
+    assert_eq!(reads(&p, "/own"), ["bookings"]);
     // `session.user_id` en argument d'un `load`.
-    assert_eq!(reads(&p, "/of-me"), ["auth_user", "bookings"]);
+    assert_eq!(reads(&p, "/of-me"), ["bookings"]);
     // Page `authenticated` sans `load`.
-    assert_eq!(reads(&p, "/private"), ["auth_user"]);
+    assert_eq!(reads(&p, "/private"), [] as [&str; 0]);
     // `session.user_id` dans le gabarit seulement.
-    assert_eq!(reads(&p, "/hello"), ["auth_user"]);
+    assert_eq!(reads(&p, "/hello"), [] as [&str; 0]);
+}
+
+/// `auth_user` compte comme toute table : pour la page dont une vue, une
+/// règle ou un prédicat la lit.
+#[test]
+fn a_page_reads_the_accounts_when_a_view_or_a_rule_really_does() {
+    let p = program();
+    // La requête de la vue.
+    assert_eq!(reads(&p, "/account"), ["auth_user"]);
+    // La règle d'accès, par un prédicat.
+    assert_eq!(reads(&p, "/early"), ["auth_user", "services"]);
 }
 
 /// Le calcul est celui de `lingot access` : les tables d'une page sont
-/// l'union des `reads` de ses vues, à `auth_user` près.
+/// exactement l'union des `reads` de ses vues.
 #[test]
 fn the_tables_are_those_of_lingot_access() {
     let p = program();
@@ -201,7 +223,7 @@ fn the_tables_are_those_of_lingot_access() {
         for t in &expected {
             assert!(got.contains(t), "{}: {t} missing from {got:?}", page.path);
         }
-        for t in got.iter().filter(|t| *t != "auth_user") {
+        for t in got.iter() {
             assert!(expected.contains(t), "{}: {t} unexpected", page.path);
         }
     }

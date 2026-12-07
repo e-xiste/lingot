@@ -897,7 +897,7 @@ async fn a_live_zone_is_told_when_something_is_written() {
     // Le flux : rien tant que rien n'est écrit, un événement après une écriture.
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream
-        .write_all(format!("GET /_lingot/live HTTP/1.1\r\nhost: localhost:{port}\r\n\r\n").as_bytes())
+        .write_all(format!("GET /_lingot/live?page=%2Fboard HTTP/1.1\r\nhost: localhost:{port}\r\n\r\n").as_bytes())
         .await
         .unwrap();
     let mut seen = String::new();

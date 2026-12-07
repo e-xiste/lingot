@@ -51,6 +51,9 @@ pub enum Write {
     },
     CloseSession {
         token: String,
+        /// Le compte de cette session, si l'appelant le connaît : ses pages
+        /// en direct sont prévenues après la validation.
+        user: Option<u64>,
     },
     CreateToken {
         user: u64,
@@ -133,6 +136,10 @@ pub struct Written {
     /// écrite (l'heure de la source) : toutes les pages en direct sont
     /// prévenues.
     pub everything: bool,
+    /// Comptes dont une session a été fermée (`auth_logout`,
+    /// `auth_set_password`) : leurs pages en direct, et elles seules, sont
+    /// prévenues ; elles relisent, et sont renvoyées à la connexion.
+    pub signed_out: Vec<u64>,
     /// La file des appels sortants a bougé (travail inscrit, horloge
     /// changée) : le livreur est réveillé après la validation.
     pub wake: bool,
@@ -158,6 +165,9 @@ pub struct Commit {
     pub tables: Vec<usize>,
     /// `Written::everything` pour l'une des écritures.
     pub everything: bool,
+    /// Comptes dont une session a été fermée (`Written::signed_out`),
+    /// triés, sans doublon.
+    pub signed_out: Vec<u64>,
     /// La file des appels sortants a bougé.
     pub wake: bool,
     /// Des travaux par lots ont été inscrits.
@@ -213,6 +223,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written {
                 values: done.values,
                 session,
+                signed_out: done.signed_out,
                 wake: done.performed > 0,
                 batches: done.batched > 0,
                 ..Default::default()
@@ -263,9 +274,12 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             session: Some(auth::create_session(w, user, real)?),
             ..Default::default()
         },
-        Write::CloseSession { token } => {
+        Write::CloseSession { token, user } => {
             auth::delete_session(w, &token)?;
-            Written::default()
+            Written {
+                signed_out: user.into_iter().collect(),
+                ..Default::default()
+            }
         }
         Write::CreateToken { user, label } => Written {
             token: Some(auth::create_token(w, user, &label)?),
@@ -487,11 +501,19 @@ impl Writer {
                             .collect();
                         tables.sort_unstable();
                         tables.dedup();
+                        let mut signed_out: Vec<u64> = replies
+                            .iter()
+                            .filter_map(|(_, r)| r.as_ref().ok())
+                            .flat_map(|w| w.signed_out.iter().copied())
+                            .collect();
+                        signed_out.sort_unstable();
+                        signed_out.dedup();
                         // Sous le verrou de `base` : les indices des tables
                         // sont lus avec le schéma qui les a produits, jamais
                         // avec celui d'un rechargement survenu entre-temps.
                         on_commit(&Commit {
                             tables,
+                            signed_out,
                             everything: any(|w| w.everything),
                             wake: any(|w| w.wake),
                             batches: any(|w| w.batches),

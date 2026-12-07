@@ -39,6 +39,10 @@ pub struct Done {
     pub values: Vec<Value>,
     /// Compte dont le serveur ouvre la session (`auth_signup`, `auth_login`).
     pub session_for: Option<u64>,
+    /// Comptes dont toutes les sessions ont été fermées
+    /// (`auth_set_password`) : le serveur prévient leurs pages en direct
+    /// après la validation.
+    pub signed_out: Vec<u64>,
     /// Travaux inscrits par `perform` : le serveur réveille leur livraison
     /// après la validation.
     pub performed: usize,
@@ -368,6 +372,7 @@ fn run_body(
     )?;
     let mut out = Vec::new();
     let mut session_for = None;
+    let mut signed_out = Vec::new();
     let mut performed = 0usize;
     let mut batched = 0usize;
     // Exécution à laquelle appartiennent les travaux par lots de l'action :
@@ -503,7 +508,10 @@ fn run_body(
             CStmt::SetPassword { user: target } => {
                 let hash = auth.new_hash.as_ref().ok_or_else(|| unprepared("auth_set_password"))?;
                 match ex.eval(target, &mut s)? {
-                    Value::Id(id) => crate::auth::set_password(w, schema, id, hash)?,
+                    Value::Id(id) => {
+                        crate::auth::set_password(w, schema, id, hash)?;
+                        signed_out.push(id);
+                    }
                     _ => return Err(ExecError::Failed("not_found".into())),
                 }
             }
@@ -538,6 +546,7 @@ fn run_body(
     Ok(Done {
         values: out,
         session_for,
+        signed_out,
         performed,
         batched,
     })
