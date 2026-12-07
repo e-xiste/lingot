@@ -77,6 +77,65 @@ struct TEnv<'a> {
     include_stack: Vec<String>,
     /// Compilation de la valeur d'un `lingot-then`.
     in_then: bool,
+    /// Blocs `{{#if}}` et `{{#each}}` ouverts au point compilé.
+    blocks: usize,
+    /// L'inclusion la plus extérieure écrite dans un bloc ou dans une zone
+    /// `lingot-live`, quand le point compilé est sous elle : aucun gabarit
+    /// inclus à partir de là ne peut porter de zone (E0512).
+    no_live: Option<(Span, NoLive)>,
+    /// Le gabarit de la page (`render`), pour le nommer quand il arrive par
+    /// `{{> content}}`.
+    page_file: &'a str,
+}
+
+/// Pourquoi ce qu'une inclusion apporte ne peut pas porter de zone
+/// `lingot-live`.
+#[derive(Clone, Copy)]
+enum NoLive {
+    /// L'inclusion est dans un `{{#if}}` ou un `{{#each}}`.
+    Block,
+    /// L'inclusion est dans une zone.
+    Zone,
+}
+
+/// Une zone `lingot-live` ne traverse pas une inclusion pour entrer dans un
+/// bloc ou dans une autre zone : `inc` (le gabarit `file`) est inclus sous
+/// l'inclusion gardée `env.no_live`, et porte une zone. Même refus que dans
+/// un seul gabarit (E0512), dit à l'endroit de l'inclusion. Faux : refusé.
+fn live_through_include(c: &mut Compiler, env: &TEnv, inc: &Template, file: &str) -> bool {
+    let (Some((at, why)), Some(zone)) = (env.no_live, inc.live) else {
+        return true;
+    };
+    let (msg, fix) = match why {
+        NoLive::Block => (
+            format!(
+                "template `{file}` has a `lingot-live` zone (line {}, column {}) and is included here inside `{{{{#if}}}}` or `{{{{#each}}}}`",
+                zone.line, zone.col
+            ),
+            format!(
+                "a page has the same live zones whatever its data: remove `lingot-live` from `{file}` and put it on an element outside the block, around it; or move the inclusion out of the block"
+            ),
+        ),
+        NoLive::Zone => (
+            format!(
+                "template `{file}` has a `lingot-live` zone (line {}, column {}) and is included here inside another live zone",
+                zone.line, zone.col
+            ),
+            format!(
+                "keep the outer zone only, it already refreshes everything it contains: remove `lingot-live` from `{file}`; or move the inclusion out of the zone"
+            ),
+        ),
+    };
+    // Un gabarit partagé par plusieurs pages ne le dit qu'une fois.
+    let at_file = c.files.get(at.file as usize).map_or("", |f| f.as_str());
+    let seen = c
+        .errs
+        .iter()
+        .any(|e| e.code == "E0512" && e.file == at_file && e.line == at.line && e.column == at.col && e.message == msg);
+    if !seen {
+        c.err("E0512", at, msg, fix);
+    }
+    false
 }
 
 enum Resolved {
@@ -366,6 +425,9 @@ pub fn compile_pages(
             actions,
             include_stack: Vec::new(),
             in_then: false,
+            blocks: 0,
+            no_live: None,
+            page_file: &p.render.0,
         };
         let Some((page_tpl, _)) = find_template(c, templates, &p.render.0, p.render.1) else {
             continue;
@@ -2029,8 +2091,10 @@ fn compile_nodes(
             },
             TNode::If { cond: e, then, els, .. } => {
                 let cd = cond(c, env, e);
+                env.blocks += 1;
                 let t = compile_nodes(c, env, tpl, then, content);
                 let f = compile_nodes(c, env, tpl, els, content);
+                env.blocks -= 1;
                 match (cd, t, f) {
                     (Some(cond), Some(then), Some(els)) => out.push(Op::If {
                         cond,
@@ -2074,9 +2138,11 @@ fn compile_nodes(
                         let slot = env.nvars;
                         env.nvars += 1;
                         env.vars.push((var.clone(), fields, slot, values));
+                        env.blocks += 1;
                         let b = compile_nodes(c, env, tpl, body, content);
                         env.vars.pop();
                         let e = compile_nodes(c, env, tpl, els, content);
+                        env.blocks -= 1;
                         match (b, e) {
                             (Some(body), Some(els)) => out.push(Op::Each {
                                 src,
@@ -2101,12 +2167,31 @@ fn compile_nodes(
                 }
             }
             TNode::Include { name, span } => {
+                // Sous une inclusion écrite dans un bloc ou dans une zone,
+                // rien de ce qui est inclus ne porte de zone `lingot-live`.
+                // Un bloc ouvert ici est un bloc de ce gabarit : sous une
+                // inclusion déjà gardée, la garde reste la sienne.
+                let outer = env.no_live;
+                let guard = outer.or(if env.blocks > 0 {
+                    Some((*span, NoLive::Block))
+                } else if tpl.live_includes.contains(span) {
+                    Some((*span, NoLive::Zone))
+                } else {
+                    None
+                });
                 if name == "content" {
                     match content {
-                        Some(page) => match compile_nodes(c, env, page, &page.nodes, None) {
-                            Some(ops) => out.extend(ops),
-                            None => ok = false,
-                        },
+                        Some(page) => {
+                            env.no_live = guard;
+                            if !live_through_include(c, env, page, env.page_file) {
+                                ok = false;
+                            }
+                            match compile_nodes(c, env, page, &page.nodes, None) {
+                                Some(ops) => out.extend(ops),
+                                None => ok = false,
+                            }
+                            env.no_live = outer;
+                        }
                         None => {
                             c.err(
                                 "E0506",
@@ -2133,12 +2218,17 @@ fn compile_nodes(
                 let templates = env.templates;
                 match find_template(c, templates, &file, *span) {
                     Some((inc, _)) => {
+                        env.no_live = guard;
+                        if !live_through_include(c, env, inc, &file) {
+                            ok = false;
+                        }
                         env.include_stack.push(file);
                         match compile_nodes(c, env, inc, &inc.nodes, content) {
                             Some(ops) => out.extend(ops),
                             None => ok = false,
                         }
                         env.include_stack.pop();
+                        env.no_live = outer;
                     }
                     None => ok = false,
                 }

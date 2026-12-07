@@ -1,5 +1,6 @@
-// lingot-live 3 : le flux est ouvert pour la page courante (`?page=`) ; un
-// flux refusé fait relire la page une fois.
+// lingot-live 4 : le flux est ouvert pour la page courante (`?page=` : son
+// chemin et sa chaîne de requête, le serveur juge qui peut l'ouvrir comme il
+// juge la page) ; un flux refusé fait relire la page une fois.
 (function () {
   "use strict";
   function zones(doc) { return doc.querySelectorAll("[lingot-live]"); }
@@ -48,12 +49,13 @@
   function listen() {
     // Le flux est ouvert pour cette page : le serveur ne la prévient que
     // des écritures dans les tables qu'elle lit.
-    var source = new EventSource("/_lingot/live?page=" + encodeURIComponent(location.pathname));
+    var source = new EventSource("/_lingot/live?page=" + encodeURIComponent(location.pathname + location.search));
     source.onmessage = refresh;
     source.onopen = function () { refused = false; if (opened) refresh(); opened = true; };
     source.onerror = function () {
-      // Refus du serveur (session absente ou fermée : 401 ; trop de flux :
-      // 503) : le navigateur ne réessaie pas seul. Au premier refus, la page
+      // Refus du serveur (session absente ou fermée : 401 ; page refusée à
+      // ce compte : 403 ; trop de flux : 503) : le navigateur ne réessaie
+      // pas seul. Au premier refus, la page
       // est relue une fois : si elle renvoie à la connexion, elle est
       // rechargée. Puis un essai toutes les dix secondes, sans relecture.
       if (source.readyState !== 2) return;

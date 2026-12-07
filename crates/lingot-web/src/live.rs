@@ -13,8 +13,12 @@
 //! les signaux des pages qui en lisent une sont levés, et les flux des autres
 //! pages ne sont pas même réveillés.
 //!
-//! Qui peut ouvrir un flux (rapport n° 24) : le flux d'une page qui exige une
-//! session exige une session valide (401 sinon) ; un chemin qui n'est pas une
+//! Qui peut ouvrir un flux (rapport n° 24 et son contre-essai) : celui à qui
+//! la page serait rendue. À l'ouverture, le serveur juge ce que le rendu de
+//! la page jugerait pour cet appelant, à ce chemin et avec cette chaîne de
+//! requête (`App::page_refusal`) : 401 là où la page renvoie à la connexion,
+//! sinon le refus de la page lui-même (403 d'une règle, 404 d'un
+//! `returns one` sans ligne, 400 d'un paramètre). Un chemin qui n'est pas une
 //! page n'a pas de flux (404 en `serve`). Un flux ouvert avec une session
 //! connaît son compte : il est prévenu quand une session de ce compte est
 //! fermée (`auth_logout`, `auth_set_password`), et lui seul.
@@ -43,7 +47,8 @@ pub const SCRIPT: &str = include_str!("live.js");
 pub const SCRIPT_TAG: &str = "<script src=\"/_lingot/live.js\" defer></script>";
 /// Flux ouverts en même temps ; au-delà, 503.
 pub const MAX_STREAMS: usize = 10_000;
-/// Longueur maximale, en octets, du chemin donné par `?page=` ; au-delà, 400.
+/// Longueur maximale, en octets, de ce que donne `?page=` (le chemin de la
+/// page et sa chaîne de requête) ; au-delà, 400.
 pub const MAX_PAGE_PATH: usize = 2048;
 /// Délai minimal entre deux événements d'un flux : les écritures
 /// rapprochées n'en font qu'un. Le premier part sans attendre ; celles qui
@@ -198,8 +203,9 @@ impl Drop for Account {
     }
 }
 
-/// Le chemin de page d'une requête `GET /_lingot/live?page=<chemin>`.
-/// `Err` : plus long que `MAX_PAGE_PATH`.
+/// L'adresse de page d'une requête `GET /_lingot/live?page=<adresse>` : le
+/// chemin, suivi de `?` et de la chaîne de requête si la page en a une.
+/// `Err` : plus longue que `MAX_PAGE_PATH`.
 fn page_param(query: Option<&str>) -> Result<Option<String>, ()> {
     let page = query
         .and_then(crate::text::parse_pairs)
@@ -211,11 +217,11 @@ fn page_param(query: Option<&str>) -> Result<Option<String>, ()> {
     }
 }
 
-/// Le rang de la page servie à `path`, trouvée comme le routeur trouve la
-/// page d'une requête `GET`.
-fn resolve(live: &Live, path: &str) -> Option<usize> {
+/// Le rang de la page servie à `path` et ses segments paramètres, trouvés
+/// comme le routeur trouve la page d'une requête `GET`.
+fn resolve<'p>(live: &Live, path: &'p str) -> Option<(usize, Vec<&'p str>)> {
     match live.router.find(path, Some(Verb::Get)) {
-        Found::Hit(Target::Page(i), _) => Some(i),
+        Found::Hit(Target::Page(i), segs) => Some((i, segs.to_vec())),
         _ => None,
     }
 }
@@ -246,7 +252,7 @@ impl Follow {
     fn subscribe(&mut self, app: &App) -> Option<watch::Receiver<u64>> {
         let live = app.live();
         if let Some(path) = &self.path {
-            self.page = resolve(&live, path);
+            self.page = resolve(&live, path).map(|(i, _)| i);
         }
         let page = self.page?;
         if self.session.is_none() && needs_session(&live, page) {
@@ -372,7 +378,15 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             "`page` is longer than 2048 bytes: give the path of the page, as the script served by Lingot does",
         ));
     };
-    let page = asked.as_deref().and_then(|p| resolve(&live, p));
+    // Ce que le navigateur a demandé pour afficher la page : son chemin, et
+    // sa chaîne de requête après le premier `?` (un `?` du chemin lui-même
+    // arrive encodé).
+    let (asked_path, asked_query) = match &asked {
+        Some(a) => a.split_once('?').unwrap_or((a, "")),
+        None => ("", ""),
+    };
+    let found = asked.as_ref().and_then(|_| resolve(&live, asked_path));
+    let page = found.as_ref().map(|(i, _)| *i);
     // En `serve`, pas de flux hors d'une page : le script envoie toujours le
     // chemin de la sienne. En `dev`, le flux s'ouvre quand même : il reçoit
     // les rechargements, et suit la page si elle naît à ce chemin.
@@ -393,9 +407,26 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     if session.is_none() && page.is_some_and(|i| needs_session(&live, i)) {
         return Some(refused(StatusCode::UNAUTHORIZED, "unauthenticated", ""));
     }
+    // Le flux d'une page ne s'ouvre qu'à celui à qui elle serait rendue :
+    // mêmes paramètres, mêmes règles des vues de ses `load`. Sinon un compte
+    // sans droit observerait le rythme des écritures de ses tables. Cela
+    // coûte les lectures d'un rendu de la page, sans bâtir le HTML.
+    if let Some((i, segs)) = &found
+        && let Some(refusal) = app.page_refusal(&live, *i, segs, asked_query, req.headers())
+    {
+        // La page renverrait à la connexion : pas de redirection pour un
+        // flux, le refus d'une session absente.
+        if refusal.status() == StatusCode::SEE_OTHER {
+            return Some(refused(StatusCode::UNAUTHORIZED, "unauthenticated", ""));
+        }
+        let mut r = full(refusal);
+        r.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        return Some(r);
+    }
     let mut follow = Follow {
         page,
-        path: asked.filter(|_| app.dev),
+        path: Some(asked_path.to_string()).filter(|_| app.dev && asked.is_some()),
         session,
     };
     // Un client ne prend pas toutes les places.

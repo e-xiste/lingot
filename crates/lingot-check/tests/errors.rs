@@ -2423,3 +2423,125 @@ fn a_broken_layout_is_reported_once() {
     let codes: Vec<_> = res.errors.iter().map(|e| e.code).collect();
     assert_eq!(codes, ["E0512"], "{:#?}", res.errors);
 }
+
+/// E0512 à travers une inclusion (contre-essai du rapport n° 24, C.2) : un
+/// gabarit qui porte une zone `lingot-live` n'entre ni dans un bloc ni dans
+/// une autre zone par `{{> nom}}`. Inclus à la racine, il reste admis.
+#[test]
+fn a_live_zone_does_not_enter_a_block_or_a_zone_through_an_include() {
+    let with = |home: &str, more: &[(&str, &str)], extra: &str| {
+        let mut src = app(extra, home, TOML);
+        for (name, html) in more {
+            src.templates.push((name.to_string(), html.to_string()));
+        }
+        let res = check(&src);
+        for e in &res.errors {
+            assert!(!e.fix.is_empty() && !e.message.is_empty() && e.line > 0, "{e:?}");
+        }
+        assert_eq!(res.program.is_none(), !res.errors.is_empty());
+        res.errors
+    };
+    let part: &[(&str, &str)] = &[("_part.html", "<p lingot-live>x</p>")];
+    let rest = "<form lingot-action=\"add_note\"><input name=\"title\"></form>";
+
+    // Les trois formes du rapport : dans un `{{#each}}`, un `{{#if}}`, une zone.
+    for (home, inside) in [
+        (
+            "{{#each notes.rows as n}}{{> part}}{{/each}}",
+            "`{{#if}}` or `{{#each}}`",
+        ),
+        ("{{#if notes.rows}}{{> part}}{{/if}}", "`{{#if}}` or `{{#each}}`"),
+        (
+            "{{#if notes.rows}}a{{else}}{{> part}}{{/if}}",
+            "`{{#if}}` or `{{#each}}`",
+        ),
+        (
+            "{{#each notes.rows as n}}a{{else}}{{> part}}{{/each}}",
+            "`{{#if}}` or `{{#each}}`",
+        ),
+        ("<div lingot-live>{{> part}}</div>", "another live zone"),
+    ] {
+        let errors = with(&format!("{home}{rest}"), part, "");
+        let codes: Vec<_> = errors.iter().map(|e| e.code).collect();
+        assert_eq!(codes, ["E0512"], "{home}: {errors:#?}");
+        // Dit à l'endroit de l'inclusion, en nommant le gabarit inclus.
+        let e = &errors[0];
+        assert!(e.file.ends_with("home.html"), "{e:?}");
+        assert_eq!(e.line, 1, "{e:?}");
+        assert!(
+            e.message.contains("`_part.html`") && e.message.contains(inside),
+            "{e:?}"
+        );
+        assert!(e.fix.contains("`_part.html`"), "{e:?}");
+    }
+
+    // À la racine, hors bloc et hors zone : admis, même deux fois, même
+    // après une zone fermée, même par un gabarit intermédiaire.
+    for home in [
+        "{{> part}}",
+        "{{> part}}{{> part}}",
+        "<div lingot-live>a</div>{{> part}}{{#each notes.rows as n}}{{n.title}}{{/each}}",
+        "{{> outer}}",
+    ] {
+        let more = [part[0], ("_outer.html", "<section>{{> part}}</section>")];
+        let errors = with(&format!("{home}{rest}"), &more, "");
+        assert!(errors.is_empty(), "{home}: {errors:#?}");
+    }
+    // Un gabarit sans zone s'inclut partout.
+    let plain: &[(&str, &str)] = &[("_part.html", "<p>x</p>")];
+    let home = "{{#each notes.rows as n}}{{> part}}{{/each}}<div lingot-live>{{> part}}</div>";
+    let errors = with(&format!("{home}{rest}"), plain, "");
+    assert!(errors.is_empty(), "{errors:#?}");
+
+    // La zone est plus loin : le bloc est dans la page, la zone deux
+    // inclusions plus bas ; ou le bloc est dans un gabarit inclus à la racine.
+    let far = [part[0], ("_outer.html", "<section>{{> part}}</section>")];
+    let errors = with(
+        &format!("{{{{#if notes.rows}}}}{{{{> outer}}}}{{{{/if}}}}{rest}"),
+        &far,
+        "",
+    );
+    assert_eq!(
+        errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+        ["E0512"],
+        "{errors:#?}"
+    );
+    assert!(errors[0].file.ends_with("home.html") && errors[0].message.contains("`_part.html`"));
+    let deep = [part[0], ("_outer.html", "{{#if session.user_id}}{{> part}}{{/if}}")];
+    let errors = with(&format!("{{{{> outer}}}}{rest}"), &deep, "");
+    assert_eq!(
+        errors.iter().map(|e| e.code).collect::<Vec<_>>(),
+        ["E0512"],
+        "{errors:#?}"
+    );
+    assert!(errors[0].file.ends_with("_outer.html"), "{:?}", errors[0]);
+
+    // Le gabarit commun est une inclusion comme une autre : `{{> content}}`
+    // dans un bloc ou dans une zone, avec une page qui porte une zone.
+    let zoned = format!("<p lingot-live>x</p>{rest}");
+    for (layout, fine) in [
+        ("<main>{{> content}}</main>", true),
+        ("<main lingot-live>{{> content}}</main>", false),
+        ("<main>{{#if session.user_id}}{{> content}}{{/if}}</main>", false),
+    ] {
+        let page = "page \"/zoned\" () load notes = my_notes() render \"home.html\" layout \"base.html\";";
+        let errors = with(&zoned, &[("base.html", layout)], page);
+        let codes: Vec<_> = errors.iter().map(|e| e.code).collect();
+        if fine {
+            assert!(errors.is_empty(), "{layout}: {errors:#?}");
+        } else {
+            assert_eq!(codes, ["E0512"], "{layout}: {errors:#?}");
+            assert!(errors[0].file.ends_with("base.html"), "{:?}", errors[0]);
+            assert!(errors[0].message.contains("`home.html`"), "{:?}", errors[0]);
+        }
+    }
+
+    // Un gabarit partagé par deux pages ne le dit qu'une fois.
+    let two = "page \"/again\" () load notes = my_notes() render \"home.html\";";
+    let errors = with(
+        &format!("{{{{#if notes.rows}}}}{{{{> part}}}}{{{{/if}}}}{rest}"),
+        part,
+        two,
+    );
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+}

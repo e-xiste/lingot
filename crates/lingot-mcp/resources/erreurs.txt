@@ -410,7 +410,7 @@ view who() returns one as select u.email from auth_user u where u.id = session.u
 policy who: public;
 layout "login.html" load me = who();
 # E0512 Zone `lingot-live` invalide
-`lingot-live` est un attribut nu sur l'élément qui entoure ce qui change. Une page a les mêmes zones quelles que soient ses données : jamais dans un `{{#if}}` ni un `{{#each}}` (mets l'attribut sur l'élément qui entoure le bloc), jamais dans une autre zone. `lingot://recettes/direct`.
+`lingot-live` est un attribut nu sur l'élément qui entoure ce qui change. Une page a les mêmes zones quelles que soient ses données : jamais dans un `{{#if}}` ni un `{{#each}}` (mets l'attribut sur l'élément qui entoure le bloc), jamais dans une autre zone. Pareil à travers `{{> nom}}` et `{{> content}}` : un gabarit qui porte une zone ne s'inclut qu'hors bloc et hors zone ; l'erreur est à l'inclusion. `lingot://recettes/direct`.
 --- bad home
 {{#each notes.rows as n}}<p lingot-live>{{n.title}}</p>{{/each}}
 --- good home

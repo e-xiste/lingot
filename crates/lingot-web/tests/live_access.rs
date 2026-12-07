@@ -8,6 +8,9 @@
 //!    qui n'est pas une page n'a pas de flux en `serve` ; `page` est borné.
 //! 3. Un mot de passe changé, une déconnexion : seuls les flux du compte sont
 //!    prévenus, et ceux d'une page à session se terminent.
+//! 4. Le flux d'une page ne s'ouvre qu'à celui à qui la page serait rendue
+//!    (contre-essai du rapport n° 24, C.1) : 403 d'une règle, 404 d'un
+//!    `returns one` sans ligne, 400 d'un paramètre.
 
 use lingot_store::Store;
 use lingot_web::app::App;
@@ -97,14 +100,53 @@ impl Drop for Served {
     }
 }
 
+/// Pages dont la vue a une règle qui dépend du compte ou d'un paramètre, pour
+/// le point 4. Ajoutées à `SOURCE`.
+const RULES: &str = "
+table staff (id id primary key, user_id id not null references auth_user(id) on delete cascade, unique (user_id));
+predicate is_staff() as exists (select 1 from staff s where s.user_id = session.user_id);
+predicate can_read(item id) as exists (select 1 from items i where i.id = :item and i.owner = session.user_id);
+
+action hire(u id) as begin insert into staff (user_id) values (:u); end;
+policy hire: operator;
+expose action hire as post \"/_t/hire\";
+
+view staff_items() as select i.id, i.n as name from items i order by i.id limit 50 scan (items);
+policy staff_items: is_staff();
+view staff_last() as select i.id, i.n as name from items i order by i.id desc limit 50 scan (items);
+policy staff_last: is_staff();
+view item(id id) returns one as select i.id, i.n as name from items i where i.id = :id;
+policy item: can_read(:id);
+view own_item(id id) returns one as
+  select i.id, i.n as name from items i where i.id = :id and i.owner = session.user_id;
+policy own_item: authenticated;
+
+page \"/staff\" () load l = staff_items() render \"list.html\";
+page \"/either\" () load l = staff_items() or staff_last() render \"list.html\";
+page \"/item/{id}\" (id id) load i = item(id => :id) render \"one.html\";
+page \"/q\" (id id) load i = item(id => :id) render \"one.html\";
+page \"/own/{id}\" (id id) load i = own_item(id => :id) render \"one.html\";
+";
+
+const RULES_TEMPLATES: [(&str, &str); 1] = [("one.html", "<p lingot-live>{{i.name}}</p>")];
+
 /// `dev` : faux pour `lingot serve`, vrai pour `lingot dev`.
 async fn start(name: &str, dev: bool) -> Served {
+    start_app(name, dev, SOURCE, &[]).await
+}
+
+/// L'application du point 4 : celle des autres points, plus `RULES`.
+async fn start_rules(name: &str, dev: bool) -> Served {
+    start_app(name, dev, &format!("{SOURCE}{RULES}"), &RULES_TEMPLATES).await
+}
+
+async fn start_app(name: &str, dev: bool, source: &str, more: &[(&str, &str)]) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-web-live-access-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
-    std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
-    for (file, html) in TEMPLATES {
+    std::fs::write(dir.join("app.lingot"), source).unwrap();
+    for (file, html) in TEMPLATES.iter().chain(more) {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
     let program = lingot_web::load_program(&dir).unwrap();
@@ -230,8 +272,16 @@ async fn refusal(port: u16, query: &str, cookie: Option<&str>) -> Resp {
     r
 }
 
+/// Ce que le script envoie : le chemin de la page et sa chaîne de requête,
+/// encodés en une seule valeur.
 fn page_query(path: &str) -> String {
-    format!("?page={}", path.replace('/', "%2F"))
+    let coded = path
+        .replace('%', "%25")
+        .replace('/', "%2F")
+        .replace('?', "%3F")
+        .replace('=', "%3D")
+        .replace('&', "%26");
+    format!("?page={coded}")
 }
 
 /// Un flux du direct ouvert pour une page.
@@ -563,4 +613,108 @@ async fn a_logout_tells_the_streams_of_that_account_and_no_other() {
     // L'autre compte : rien.
     assert_eq!(other.listen(SOON).await, 0, "{:?}", other.seen);
     assert!(!other.ended());
+}
+
+// ---- 4. Le flux d'une page que la règle refuse (contre-essai, C.1) ----
+
+/// Le flux de `path` est refusé à `cookie` avec le statut que la page lui
+/// répond, et la raison `why`.
+async fn refused_like_the_page(port: u16, path: &str, cookie: Option<&str>, status: u16, why: &str) {
+    let headers: Vec<(&str, &str)> = cookie.iter().map(|c| ("cookie", *c)).collect();
+    let page = send(port, "GET", path, &headers, "").await;
+    assert_eq!(page.status, status, "page {path}: {}", page.head);
+    let r = refusal(port, &page_query(path), cookie).await;
+    assert_eq!(r.status, status, "stream of {path}: {}", r.head);
+    assert_eq!(r.header("x-lingot-error"), Some(why), "{path}");
+    assert_eq!(r.header("cache-control"), Some("no-store"), "{path}");
+}
+
+/// Deux comptes, Ana (1, du personnel, tâche 1) et Bob (2, sans rôle,
+/// tâche 2) ; rend leurs cookies.
+async fn ana_and_bob(port: u16) -> (String, String) {
+    let ana = signup(port, "ana%40example.org").await;
+    let bob = signup(port, "bob%40example.org").await;
+    let hired = send(port, "POST", "/_t/hire", &[OP, JSON], "{\"u\":1}").await;
+    assert_eq!(hired.status, 200, "{}", hired.body);
+    assert_eq!(form(port, &ana, "add_item", "n=10").await.status, 303);
+    assert_eq!(form(port, &bob, "add_item", "n=20").await.status, 303);
+    (ana, bob)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stream_of_a_page_under_a_role_is_refused_to_an_account_without_it() {
+    let s = start_rules("role", false).await;
+    let port = s.port;
+    let (ana, bob) = ana_and_bob(port).await;
+
+    // Bob n'a pas le rôle : la page répond 403, le flux aussi, sans flux.
+    // Vue sous `is_staff()`, `or` de deux vues sous `is_staff()`. (La vue
+    // d'un gabarit commun est toujours `public`, E0511 : elle ne refuse pas.)
+    for path in ["/staff", "/either"] {
+        refused_like_the_page(port, path, Some(&bob), 403, "policy").await;
+    }
+    // Anonyme : 401, comme avant.
+    for path in ["/staff", "/either", "/item/1", "/q?id=1", "/own/1"] {
+        assert_eq!(send(port, "GET", path, &[], "").await.status, 303, "{path}");
+        let r = refusal(port, &page_query(path), None).await;
+        assert_eq!(r.status, 401, "{path}: {}", r.head);
+        assert_eq!(r.header("x-lingot-error"), Some("unauthenticated"));
+    }
+    // Aucune place prise par un refus.
+    assert_eq!(s.app.live_streams.load(Ordering::Relaxed), 0);
+
+    // Ana a le rôle : le flux, et il est prévenu.
+    let mut staff = Stream::open(port, "/staff", Some(&ana)).await;
+    let mut either = Stream::open(port, "/either", Some(&ana)).await;
+    assert_eq!(form(port, &bob, "add_item", "n=21").await.status, 303);
+    staff.wait(1).await;
+    either.wait(1).await;
+    assert_eq!(s.app.live_streams.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_stream_of_a_page_is_judged_with_the_parameters_of_the_page() {
+    let s = start_rules("params", false).await;
+    let port = s.port;
+    let (ana, bob) = ana_and_bob(port).await;
+
+    // Règle qui dépend d'un paramètre du chemin : `can_read(:id)`.
+    refused_like_the_page(port, "/item/1", Some(&bob), 403, "policy").await;
+    refused_like_the_page(port, "/item/2", Some(&ana), 403, "policy").await;
+    let mut ana_item = Stream::open(port, "/item/1", Some(&ana)).await;
+    let mut bob_item = Stream::open(port, "/item/2", Some(&bob)).await;
+    // La même règle, le paramètre dans la chaîne de requête.
+    refused_like_the_page(port, "/q?id=1", Some(&bob), 403, "policy").await;
+    refused_like_the_page(port, "/q?id=2", Some(&ana), 403, "policy").await;
+    let _ana_q = Stream::open(port, "/q?id=1", Some(&ana)).await;
+    let _bob_q = Stream::open(port, "/q?id=2", Some(&bob)).await;
+    // Paramètre absent ou mal formé : le 400 de la page.
+    refused_like_the_page(port, "/q", Some(&ana), 400, "invalid_param").await;
+    refused_like_the_page(port, "/q?id=x", Some(&ana), 400, "invalid_param").await;
+    refused_like_the_page(port, "/item/x", Some(&ana), 400, "invalid_param").await;
+
+    // `returns one` sans ligne : 404. La tâche d'un autre, une tâche absente.
+    refused_like_the_page(port, "/own/2", Some(&ana), 404, "not_found").await;
+    refused_like_the_page(port, "/own/999", Some(&ana), 404, "not_found").await;
+    let _ana_own = Stream::open(port, "/own/1", Some(&ana)).await;
+    let _bob_own = Stream::open(port, "/own/2", Some(&bob)).await;
+
+    // Les refus n'ont pris aucune place ; les flux ouverts sont prévenus.
+    assert_eq!(s.app.live_streams.load(Ordering::Relaxed), 6);
+    assert_eq!(form(port, &ana, "add_item", "n=11").await.status, 303);
+    ana_item.wait(1).await;
+    bob_item.wait(1).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn in_dev_the_stream_of_a_page_is_judged_and_an_unknown_path_still_opens() {
+    let s = start_rules("dev-rules", true).await;
+    let port = s.port;
+    let (ana, bob) = ana_and_bob(port).await;
+    refused_like_the_page(port, "/staff", Some(&bob), 403, "policy").await;
+    refused_like_the_page(port, "/own/999", Some(&ana), 404, "not_found").await;
+    let _staff = Stream::open(port, "/staff", Some(&ana)).await;
+    // Un chemin qui n'est pas une page, avec ou sans chaîne de requête.
+    let _lost = Stream::open(port, "/soon", Some(&bob)).await;
+    let _lost_q = Stream::open(port, "/soon?id=1", None).await;
 }
