@@ -1,9 +1,11 @@
 //! Écritures par lots (`in batches`).
 //!
-//! Une instruction `in batches` n'écrit rien pendant l'action : elle inscrit
-//! un travail dans sa transaction. Après la validation, le serveur exécute
-//! le travail lot par lot, chaque lot dans sa propre transaction du fil
-//! d'écriture ; les écritures ordinaires passent entre deux lots.
+//! Une instruction `in batches` exécute son premier lot dans l'action. S'il
+//! reste des lignes, elle inscrit un travail dans la transaction de l'action,
+//! au curseur atteint. Après la validation, le serveur exécute le travail lot
+//! par lot ; une transaction du fil d'écriture porte les lots de plusieurs
+//! exécutions tant que leur total tient dans les bornes d'un lot, et les
+//! écritures ordinaires passent entre deux de ces transactions.
 //!
 //! Deux arbres : `batches` (identifiant croissant -> travail, curseur
 //! compris) et `batches/queue` (exécution, identifiant) pour les seuls
@@ -204,6 +206,7 @@ pub fn pending(r: &impl Reader) -> Result<u64, StoreError> {
 /// Inscrit le travail de l'instruction `si` de `action`, dans la transaction
 /// de l'action. `values` : paramètres et variables de l'action à cet endroit.
 /// `run` : l'exécution à laquelle il s'ajoute, `None` pour la commencer.
+/// `start` : ce que le premier lot, exécuté dans l'action, a déjà fait.
 /// Rend son identifiant.
 #[allow(clippy::too_many_arguments)]
 pub fn enqueue(
@@ -217,6 +220,7 @@ pub fn enqueue(
     operator: bool,
     now: i64,
     run: Option<u64>,
+    start: Start,
 ) -> Result<u64, ExecError> {
     // Une file ne grossit pas sans borne : au-delà, l'action échoue en
     // entier, et l'appelant réessaie plus tard.
@@ -253,14 +257,32 @@ pub fn enqueue(
         names,
         values: kept,
         state: State::Pending,
-        cursor: Vec::new(),
-        rows: 0,
-        batches: 0,
+        cursor: start.cursor,
+        rows: start.rows,
+        batches: start.batches,
         error: String::new(),
         finished_at: 0,
     };
     save(w, None, &job)?;
     Ok(id)
+}
+
+/// Avancement d'un travail à son inscription.
+#[derive(Clone, Debug, Default)]
+pub struct Start {
+    pub cursor: Vec<u8>,
+    pub rows: u64,
+    pub batches: u32,
+}
+
+/// Le premier lot d'une instruction `in batches`, dans la transaction de
+/// l'action : rend (lignes écrites, curseur, fini).
+pub(crate) fn first_batch(
+    ex: &Exec<'_, WriteTx>,
+    s: &mut Slots,
+    stmt: &CStmt,
+) -> Result<(u64, Vec<u8>, bool), ExecError> {
+    run_batch(ex, s, stmt, &[], Limits::default()).map(|(rows, cursor, finished, _)| (rows, cursor, finished))
 }
 
 pub fn load(r: &impl Reader, id: u64) -> Result<Option<BatchJob>, StoreError> {
@@ -354,6 +376,8 @@ pub struct Progress {
     pub state: Option<State>,
     /// Lignes écrites par ce lot.
     pub rows: u64,
+    /// Lignes de la table menante parcourues par ce lot.
+    pub walked: u64,
     /// Le lot a écrit dans les tables de l'application.
     pub changed: bool,
     /// Code de l'erreur qui a clos le travail.
@@ -397,20 +421,21 @@ fn values_of(job: &BatchJob, action: &Action, batch: &Batch, enums: &[Vec<String
     Some(out)
 }
 
-/// Un lot de l'instruction : rend (lignes écrites, nouveau curseur, fini).
+/// Un lot de l'instruction : rend (lignes écrites, nouveau curseur, fini,
+/// lignes parcourues dans la table menante).
 fn run_batch(
     ex: &Exec<'_, WriteTx>,
     s: &mut Slots,
     stmt: &CStmt,
     cursor: &[u8],
     limits: Limits,
-) -> Result<(u64, Vec<u8>, bool), ExecError> {
+) -> Result<(u64, Vec<u8>, bool, u64), ExecError> {
     let (CStmt::InsertSelect { query, .. } | CStmt::Update { query, .. } | CStmt::Delete { query, .. }) = stmt else {
-        return Ok((0, Vec::new(), true));
+        return Ok((0, Vec::new(), true, 0));
     };
     // Une ligne au plus : l'instruction entière, sans curseur.
     if query.page.is_none() {
-        return Ok((write_whole(ex, s, stmt)?.unwrap_or(0), Vec::new(), true));
+        return Ok((write_whole(ex, s, stmt)?.unwrap_or(0), Vec::new(), true, 1));
     }
     let started = Instant::now();
     let mut cursor = cursor.to_vec();
@@ -467,10 +492,10 @@ fn run_batch(
             cursor.extend_from_slice(s.lead_key());
         }
         if read < ask {
-            return Ok((written, cursor, true));
+            return Ok((written, cursor, true, walked));
         }
         if walked >= limits.rows || started.elapsed() >= limits.time {
-            return Ok((written, cursor, false));
+            return Ok((written, cursor, false, walked));
         }
     }
 }
@@ -516,7 +541,7 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
         .sharing(&spent);
     let mut s = Slots::new(action.nslots);
     match run_batch(&ex, &mut s, stmt, &job.cursor, limits) {
-        Ok((rows, cursor, finished)) => {
+        Ok((rows, cursor, finished, walked)) => {
             let changed = w.mark() != mark;
             job.rows += rows;
             job.batches += 1;
@@ -529,6 +554,7 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
             Ok(Progress {
                 state: Some(job.state),
                 rows,
+                walked,
                 changed,
                 error: None,
                 label,
@@ -541,6 +567,69 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
             failed(w, &job, code_of(&e))
         }
     }
+}
+
+/// Ce qu'une transaction de lots a fait.
+#[derive(Clone, Debug, Default)]
+pub struct Group {
+    /// Un lot par travail servi, dans l'ordre : (travail, ce qu'il a fait).
+    pub done: Vec<(u64, Progress)>,
+    /// Dernière exécution servie : le tour suivant part après elle.
+    pub last_run: u64,
+}
+
+/// Exécute dans la transaction `w` un lot de chaque exécution en attente, à
+/// tour de rôle à partir de celle qui suit `after_run`, tant que le total
+/// tient dans `limits` : les bornes d'un lot valent pour la transaction
+/// entière, donc une écriture ordinaire n'attend pas plus qu'avant. Un
+/// travail compte pour une ligne au moins. Un travail qui échoue ne défait
+/// que son propre lot ; les autres aboutissent.
+pub fn run_group(
+    w: &WriteTx,
+    program: &Program,
+    after_run: u64,
+    limits: Limits,
+    clock_now: i64,
+) -> Result<Group, ExecError> {
+    let started = Instant::now();
+    let mut group = Group {
+        done: Vec::new(),
+        last_run: after_run,
+    };
+    let mut left = limits.rows.max(1);
+    while let Some((run, id)) = next(w, group.last_run)? {
+        let rest = Limits {
+            rows: left,
+            time: limits.time.saturating_sub(started.elapsed()),
+            chunk: limits.chunk,
+        };
+        let mark = w.mark();
+        match run_one(w, program, id, rest, clock_now) {
+            Ok(p) => {
+                // Entrée de file sans travail à faire avancer : retirée,
+                // pour que le tour ne revienne pas sur elle sans fin.
+                if p.state.is_none() {
+                    w.del(TREE_BATCHES_QUEUE, &queue_key(run, id))?;
+                }
+                left = left.saturating_sub(p.walked.max(1));
+                group.done.push((id, p));
+                group.last_run = run;
+            }
+            // La base elle-même refuse : ce lot est défait, ceux d'avant
+            // sont entiers et restent.
+            Err(e) => {
+                w.rollback_to(mark)?;
+                if group.done.is_empty() {
+                    return Err(e);
+                }
+                break;
+            }
+        }
+        if left == 0 || started.elapsed() >= limits.time {
+            break;
+        }
+    }
+    Ok(group)
 }
 
 /// Nombre de travaux par état : en attente, finis, échoués.

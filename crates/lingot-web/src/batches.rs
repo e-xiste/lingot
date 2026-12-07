@@ -1,7 +1,9 @@
 //! Exécution des écritures par lots (`in batches`).
 //!
-//! Une tâche tokio par serveur. Tant que la file a un travail, elle envoie un
-//! lot au fil d'écriture, attend sa validation, et recommence. Règles :
+//! Une tâche tokio par serveur. Tant que la file a un travail, elle demande
+//! au fil d'écriture une transaction de lots (un lot par exécution en
+//! attente, dans les bornes d'un lot), attend sa validation, et recommence.
+//! Règles :
 //! - un lot se valide sans `fsync` (voir `writer`) ; quand la file se vide,
 //!   une validation durable fixe ce qui a été fait ;
 //! - un lot à la fois, jamais d'attente entre deux lots : le lot suivant
@@ -49,10 +51,21 @@ async fn run(app: Arc<App>) {
     // Des lots ont été validés depuis la dernière validation durable connue.
     let mut unsynced = false;
     loop {
-        let next = app.store.read().and_then(|r| batches::next(&r, last_run));
-        let (run, id) = match next {
-            Ok(Some(found)) => found,
-            Ok(None) => {
+        let program = app.live().program.clone();
+        match app.writer.send(program, Write::Batches { after: last_run }).await {
+            Ok(w) => {
+                let group = w.group.unwrap_or_default();
+                last_run = group.last_run;
+                for (id, done) in &group.done {
+                    if let Some(code) = &done.error {
+                        eprintln!("lingot: batches: {} (job {id}) failed: {code}", done.label);
+                    }
+                }
+                if !group.done.is_empty() {
+                    unsynced = true;
+                    continue;
+                }
+                // La file est vide : ce qui a été fait devient durable.
                 if unsynced {
                     let program = app.live().program.clone();
                     match app.writer.send(program, Write::Sync).await {
@@ -66,31 +79,13 @@ async fn run(app: Arc<App>) {
                     _ = app.batches_wake.notified() => {}
                     _ = tokio::time::sleep(TICK) => {}
                 }
-                continue;
             }
-            Err(e) => {
-                eprintln!("lingot: batches: cannot read the queue: {e}");
-                tokio::time::sleep(RETRY).await;
-                continue;
-            }
-        };
-        last_run = run;
-        let program = app.live().program.clone();
-        match app.writer.send(program, Write::Batch { id }).await {
-            Ok(w) => {
-                unsynced = true;
-                if let Some(done) = w.batch
-                    && let Some(code) = done.error
-                {
-                    eprintln!("lingot: batches: {} (job {id}) failed: {code}", done.label);
-                }
-            }
-            // Rien n'est écrit : le travail reste en attente et repartira
+            // Rien n'est écrit : les travaux restent en attente et repartiront
             // (source rechargée pendant l'envoi, ou base en défaut).
             Err(e) => {
                 let reloaded = matches!(&e, lingot_exec::ExecError::Store(s) if s.0 == crate::writer::RELOADED);
                 if !reloaded {
-                    eprintln!("lingot: batches: job {id} not run: {}", crate::app::exec_code(&e));
+                    eprintln!("lingot: batches: not run: {}", crate::app::exec_code(&e));
                     tokio::time::sleep(RETRY).await;
                 }
             }

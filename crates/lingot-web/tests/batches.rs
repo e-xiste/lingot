@@ -52,6 +52,12 @@ begin
 end;
 policy seed_follows: operator;
 
+action seed_few(who id, n int) as
+begin
+  insert into follows (follower, followee) select g.value, :who from generate_series(1, :n) g;
+end;
+policy seed_few: operator;
+
 action seed_likes(post_id id, base int) as
 begin
   insert into likes (post_id, n) select :post_id, :base + g.value from generate_series(1, 1000) g;
@@ -63,6 +69,12 @@ begin
   insert into wishes (owner, n, post_ref) select :owner, :base + g.value, :post_id from generate_series(1, 1000) g;
 end;
 policy seed_wishes: operator;
+
+action seed_some_wishes(owner id, post_id id) as
+begin
+  insert into wishes (owner, n, post_ref) select :owner, 1000 + g.value, :post_id from generate_series(1, 100) g;
+end;
+policy seed_some_wishes: operator;
 
 action break_wish(owner id, n int, bad id) as
 begin
@@ -469,11 +481,12 @@ async fn a_job_stopped_midway_resumes_and_writes_each_row_once() {
     follow(&app, 7, 5000).await;
     let post = publish(&app, 7).await;
     let id = jobs(&app)[0].id;
-    // Rien n'est écrit par l'action elle-même.
-    assert_eq!(counts(&app, post).await.0, 0);
+    // L'action a exécuté le premier lot ; le travail part de son curseur.
     // Un lot est borné en lignes (mille) et en durée : il peut s'arrêter
     // avant mille sur une machine chargée, jamais après.
-    let mut written = 0;
+    let mut written = job(&app, id).rows;
+    assert!(written > 0 && written <= 1000, "{written}");
+    assert_eq!(counts(&app, post).await.0, written as i64);
     for _ in 0..2 {
         let p = step(&app, id).await;
         assert_eq!((p.state, p.changed), (Some(State::Pending), true));
@@ -484,7 +497,7 @@ async fn a_job_stopped_midway_resumes_and_writes_each_row_once() {
         assert_eq!(counts(&app, post).await.0, written as i64);
     }
     let before = job(&app, id);
-    assert_eq!((before.rows, before.batches), (written, 2));
+    assert_eq!((before.rows, before.batches), (written, 3));
     assert!(!before.cursor.is_empty());
     // Arrêt : l'application et son fil d'écriture disparaissent.
     drop(app);
@@ -498,7 +511,7 @@ async fn a_job_stopped_midway_resumes_and_writes_each_row_once() {
     drop(app);
     let app = open(&dir).await;
     let kept = job(&app, id);
-    assert!(kept.batches == 2 || kept.batches == 3, "{kept:?}");
+    assert!(kept.batches == 3 || kept.batches == 4, "{kept:?}");
     assert_eq!(counts(&app, post).await.0, kept.rows as i64);
     // Le serveur reprend seul les travaux qu'il trouve au démarrage.
     let s = serve(app).await;
@@ -525,7 +538,11 @@ async fn the_statements_of_one_action_run_in_order_one_after_the_other() {
         (insert.label.as_str(), update.label.as_str()),
         ("insert into feed", "update feed")
     );
-    // Le second n'avance pas tant que le premier n'a pas fini.
+    // Le premier lot de l'`insert` est fait ; l'`update`, qui le suit, est
+    // inscrit entier et n'avance pas tant que l'`insert` n'a pas fini.
+    assert_eq!(insert.batches, 1);
+    assert_eq!((update.rows, update.batches, update.cursor.len()), (0, 0, 0));
+    assert_eq!(counts(&app, post).await, (insert.rows as i64, 0, 0, 1));
     assert_eq!(step(&app, update.id).await, Progress::default());
     let first = step(&app, insert.id).await;
     assert!(first.rows > 0 && first.state == Some(State::Pending), "{first:?}");
@@ -641,16 +658,21 @@ async fn deletes_run_in_batches_and_touch_only_their_rows() {
     // Un `delete` seul : trois lots pleins, le dernier constate la fin.
     call(&app, "clear_likes", vec![Value::Id(a)]).await;
     let id = jobs(&app)[0].id;
-    assert_eq!(counts(&app, a).await.2, 3000);
+    let in_action = job(&app, id).rows;
+    assert!(in_action > 0 && in_action <= 1000, "{in_action}");
+    assert_eq!(counts(&app, a).await.2, 3000 - in_action as i64);
     let first = step(&app, id).await.rows;
     assert!(first > 0 && first <= 1000, "{first}");
-    assert_eq!(counts(&app, a).await.2, 3000 - first as i64);
+    assert_eq!(counts(&app, a).await.2, 3000 - (in_action + first) as i64);
     drain(&app).await;
     assert_eq!(counts(&app, a).await, (0, 0, 0, 1));
     assert_eq!((job(&app, id).state, job(&app, id).rows), (State::Done, 3000));
     assert_eq!(counts(&app, b).await.2, 1000);
-    // Une ligne atteinte par sa clé : un seul lot, sans curseur.
+    // Une ligne atteinte par sa clé : un seul lot, sans curseur. Ici le
+    // `delete` des mentions laisse un travail (mille lignes lues : la fin du
+    // parcours n'est pas encore constatée), donc celui du message attend.
     call(&app, "delete_post", vec![Value::Id(b)]).await;
+    assert_eq!(counts(&app, b).await.3, 1);
     let order = drain(&app).await;
     let all = jobs(&app);
     let (likes, post) = (&all[1], &all[2]);
@@ -678,13 +700,16 @@ async fn a_scheduled_action_sweeps_in_batches_past_the_rows_it_skips() {
     assert!(w.batches && !w.skipped);
     let id = jobs(&app)[0].id;
     assert!(job(&app, id).operator);
-    // Les deux mille premières lignes sont écartées : le premier lot ne
-    // supprime rien, et son curseur avance quand même.
+    // Les deux mille premières lignes sont écartées : le premier lot, dans
+    // l'action, ne supprime rien et son curseur avance quand même ; le
+    // deuxième de même.
+    assert_eq!((job(&app, id).rows, job(&app, id).batches), (0, 1));
+    assert!(!job(&app, id).cursor.is_empty());
     let p = step(&app, id).await;
     assert_eq!((p.state, p.rows, p.changed), (Some(State::Pending), 0, false));
     assert!(!job(&app, id).cursor.is_empty());
     let order = drain(&app).await;
-    assert!(order.len() >= 4 && order.len() < 1000, "{} batches", order.len());
+    assert!(order.len() >= 3 && order.len() < 1000, "{} batches", order.len());
     let j = job(&app, id);
     assert_eq!((j.state, j.rows), (State::Done, 2000));
     assert_eq!(int(&call(&app, "totals", vec![]).await[1]), 3000);
@@ -726,11 +751,23 @@ async fn the_queue_has_a_ceiling_and_the_action_beyond_it_is_undone() {
         "{SOURCE}\naction flood(n int) as\nbegin\n  insert into pings (n) values (:n);\n{}end;\npolicy flood: operator;\nexpose action flood as post \"/_test/flood\";\n",
         "  delete from pings where n = 0 - :n in batches;\n".repeat(100)
     );
+    let flood = format!(
+        "{flood}\naction seed_minus() as\nbegin\n  insert into pings (n) select 0 - 1 from generate_series(1, 1000) g;\nend;\npolicy seed_minus: operator;\n"
+    );
     let app = open(&write_app("ceiling", &flood)).await;
+    // Le premier `delete` de chaque appel trouve plus de mille lignes : il en
+    // supprime mille dans l'action et laisse un travail ; les quatre-vingt-
+    // dix-neuf suivants s'inscrivent entiers derrière lui.
+    for _ in 0..102 {
+        call(&app, "seed_minus", vec![]).await;
+    }
     for _ in 0..100 {
         call(&app, "flood", vec![Value::Int(1)]).await;
     }
     assert_eq!(pending(&app), 10_000);
+    // (Chaque appel a supprimé mille lignes au plus dans son action.)
+    let before = int(&call(&app, "totals", vec![]).await[1]);
+    assert!(before >= 100 + 2000, "{before}");
     // L'action suivante échoue en entier, même si une seule place manque.
     let refused = call_as(&app, None, "flood", vec![Value::Int(1)]).await;
     assert!(
@@ -738,7 +775,7 @@ async fn the_queue_has_a_ceiling_and_the_action_beyond_it_is_undone() {
         "{refused:?}"
     );
     assert_eq!(pending(&app), 10_000);
-    assert_eq!(int(&call(&app, "totals", vec![]).await[1]), 100);
+    assert_eq!(int(&call(&app, "totals", vec![]).await[1]), before);
     // Une action sans `in batches` passe toujours.
     call(&app, "ping", vec![Value::Int(5)]).await;
     // Par HTTP : 400 et le code, que l'action déclare.
@@ -750,13 +787,18 @@ async fn the_queue_has_a_ceiling_and_the_action_beyond_it_is_undone() {
     // La file se vide ; les places reviennent.
     let began = Instant::now();
     settled(&s.app).await;
-    eprintln!("10000 one-batch jobs drained in {:?}", began.elapsed());
+    let drained = began.elapsed();
+    eprintln!("10000 small jobs drained in {drained:?}");
+    // Les lots de plusieurs exécutions partagent une transaction.
+    assert!(drained < Duration::from_secs(5), "{drained:?}");
+    assert_eq!(int(&call(&s.app, "totals", vec![]).await[1]), 101);
+    // Les places sont revenues ; un appel qui ne trouve rien à supprimer
+    // finit dans l'action et n'inscrit aucun travail.
     let (status, body) = send(s.port, "POST", "/_test/flood", &[OP, JSON], "{\"n\":2}").await;
     assert_eq!(status, 200, "{body}");
-    settled(&s.app).await;
     let r = report(s.port).await;
     assert!(
-        r.starts_with("\"batches\":{\"pending\":0,\"done\":10100,\"failed\":0,"),
+        r.starts_with("\"batches\":{\"pending\":0,\"done\":10000,\"failed\":0,"),
         "{}",
         &r[..80]
     );
@@ -771,7 +813,7 @@ async fn a_job_whose_statement_changed_is_closed_not_run() {
     follow(&app, 7, 3000).await;
     let first = publish(&app, 7).await;
     let id = jobs(&app)[0].id;
-    let mut written = step(&app, id).await.rows;
+    let mut written = job(&app, id).rows + step(&app, id).await.rows;
     // Une modification ailleurs dans la source : l'instruction est la même,
     // le travail continue.
     let elsewhere = format!(
@@ -812,13 +854,14 @@ async fn a_job_whose_statement_changed_is_closed_not_run() {
     std::fs::write(dir.join("app.lingot"), &without).unwrap();
     lingot_web::reload(&app, &dir).unwrap();
     assert_eq!(step(&app, pending_id).await.error.as_deref(), Some(NO_LONGER_DECLARED));
-    assert_eq!(counts(&app, third).await.0, 0);
+    // Seul le premier lot, fait dans l'action, est écrit.
+    assert_eq!(counts(&app, third).await.0, job(&app, pending_id).rows as i64);
     // L'opérateur lit la raison.
     let s = serve(app).await;
     let r = report(s.port).await;
     assert!(
         r.contains(&format!(
-            "\"state\":\"failed\",\"rows\":{written},\"batches\":2,\"error\":\"no longer declared\""
+            "\"state\":\"failed\",\"rows\":{written},\"batches\":3,\"error\":\"no longer declared\""
         )),
         "{r}"
     );
@@ -829,8 +872,8 @@ async fn a_job_whose_statement_changed_is_closed_not_run() {
 #[tokio::test(flavor = "multi_thread")]
 async fn two_fan_outs_take_turns_one_batch_each() {
     let app = open(&write_app("turns", SOURCE)).await;
-    follow(&app, 7, 6000).await;
-    follow(&app, 8, 2000).await;
+    follow(&app, 7, 9000).await;
+    follow(&app, 8, 4000).await;
     let big = publish(&app, 7).await;
     let small = publish(&app, 8).await;
     let all = jobs(&app);
@@ -838,16 +881,15 @@ async fn two_fan_outs_take_turns_one_batch_each() {
     let order = drain(&app).await;
     // Un lot chacun tant que les deux attendent ; le dernier lot de chaque
     // travail constate la fin de son parcours.
-    // (Mille lignes au plus par lot : `[b, s, b, s, b, s, b, b, b, b]` sur
-    // une machine au repos.)
+    // (Le premier lot de chacun est fait dans son action.)
     let last_small = order.iter().rposition(|&id| id == s).unwrap();
     for (i, &id) in order[..=last_small].iter().enumerate() {
         assert_eq!(id, if i % 2 == 0 { b } else { s }, "{order:?}");
     }
     assert!(order[last_small + 1..].iter().all(|&id| id == b), "{order:?}");
     assert!(last_small >= 5 && order.len() - last_small > 3, "{order:?}");
-    assert_eq!(counts(&app, big).await.0, 6000);
-    assert_eq!(counts(&app, small).await.0, 2000);
+    assert_eq!(counts(&app, big).await.0, 9000);
+    assert_eq!(counts(&app, small).await.0, 4000);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -885,4 +927,152 @@ async fn a_small_fan_out_finishes_well_before_a_big_one_started_first() {
     );
     assert_eq!(counts(app, big).await.0, 30_000);
     assert_eq!(counts(app, small).await.0, 1000);
+}
+
+// ---- 11. Premier lot dans l'action ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_small_fan_out_is_done_when_the_action_answers_and_leaves_no_job() {
+    let app = open(&write_app("small", SOURCE)).await;
+    call(&app, "seed_few", vec![Value::Id(7), Value::Int(17)]).await;
+    let post = publish(&app, 7).await;
+    assert_eq!(counts(&app, post).await.0, 17);
+    assert!(jobs(&app).is_empty());
+    assert_eq!(pending(&app), 0);
+    // Deux instructions : la première a fini, la seconde s'exécute aussi
+    // dans l'action, après elle.
+    let tagged = int(&call(&app, "publish_tagged", vec![Value::Id(7)]).await[0]) as u64;
+    assert_eq!(counts(&app, tagged).await, (17, 17, 0, 1));
+    assert!(jobs(&app).is_empty());
+    // Annulée par un `check` après l'instruction : rien ne reste.
+    let cancelled = call_as(&app, None, "publish", vec![Value::Id(7), Value::Bool(false)]).await;
+    assert!(
+        matches!(&cancelled, Err(ExecError::Failed(c)) if c == "cancelled"),
+        "{cancelled:?}"
+    );
+    assert_eq!(int(&call(&app, "totals", vec![]).await[0]), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_big_fan_out_writes_its_first_batch_in_the_action_and_the_rest_in_batches() {
+    let app = open(&write_app("first", SOURCE)).await;
+    follow(&app, 7, 5000).await;
+    let post = publish(&app, 7).await;
+    let all = jobs(&app);
+    assert_eq!(all.len(), 1);
+    let j = &all[0];
+    // Mille lignes au plus (moins si les 20 ms sont passées d'abord).
+    assert!(j.rows > 0 && j.rows <= 1000, "{}", j.rows);
+    assert_eq!((j.state, j.batches), (State::Pending, 1));
+    assert!(!j.cursor.is_empty());
+    assert_eq!(counts(&app, post).await.0, j.rows as i64);
+    drain(&app).await;
+    assert_eq!(counts(&app, post).await.0, 5000);
+    assert_eq!((job(&app, j.id).state, job(&app, j.id).rows), (State::Done, 5000));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_row_refused_in_the_first_batch_fails_the_action() {
+    let app = open(&write_app("firstfail", SOURCE)).await;
+    let post = int(&call(&app, "add_post", vec![Value::Id(1)]).await[0]) as u64;
+    for k in 0..2 {
+        call(
+            &app,
+            "seed_wishes",
+            vec![Value::Id(9), Value::Int(k * 1000), Value::Id(post)],
+        )
+        .await;
+    }
+    call(
+        &app,
+        "break_wish",
+        vec![Value::Id(9), Value::Int(3), Value::Id(999_999)],
+    )
+    .await;
+    let refused = call_as(&app, None, "grant", vec![Value::Id(9)]).await;
+    assert!(
+        matches!(&refused, Err(ExecError::Failed(c)) if c == "foreign_key_violation"),
+        "{refused:?}"
+    );
+    assert!(jobs(&app).is_empty());
+    let v = call(&app, "owner_counts", vec![Value::Id(9)]).await;
+    assert_eq!((int(&v[0]), int(&v[1])), (2000, 0));
+}
+
+// ---- 12. Lots groupés ----
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_fails_in_a_group_undoes_only_its_own_batch() {
+    let app = open(&write_app("group", SOURCE)).await;
+    let post = int(&call(&app, "add_post", vec![Value::Id(1)]).await[0]) as u64;
+    // Cinq exécutions ; il reste cent lignes à chacune après son action.
+    // Celle du propriétaire 3 a une ligne refusée parmi ces cent.
+    for owner in 1..=5u64 {
+        call(
+            &app,
+            "seed_wishes",
+            vec![Value::Id(owner), Value::Int(0), Value::Id(post)],
+        )
+        .await;
+        call(&app, "seed_some_wishes", vec![Value::Id(owner), Value::Id(post)]).await;
+    }
+    call(
+        &app,
+        "break_wish",
+        vec![Value::Id(3), Value::Int(1050), Value::Id(999_999)],
+    )
+    .await;
+    for owner in 1..=5u64 {
+        call(&app, "grant", vec![Value::Id(owner)]).await;
+    }
+    assert_eq!(pending(&app), 10);
+    // Une seule transaction pour un lot de chaque exécution.
+    let program = app.live().program.clone();
+    let group = app
+        .writer
+        .send(program, Write::Batches { after: 0 })
+        .await
+        .unwrap()
+        .group
+        .unwrap();
+    let failed: Vec<&Progress> = group.done.iter().map(|d| &d.1).filter(|p| p.error.is_some()).collect();
+    assert_eq!(failed.len(), 1, "{:?}", group.done);
+    assert_eq!(failed[0].error.as_deref(), Some("foreign_key_violation"));
+    let at = group.done.iter().position(|d| d.1.error.is_some()).unwrap();
+    assert!(at > 0 && group.done.len() > at + 1, "{:?}", group.done);
+    // Les travaux servis avant et après lui dans le groupe ont écrit.
+    assert!(
+        group.done[at - 1].1.rows > 0 && group.done[at + 1].1.rows > 0,
+        "{:?}",
+        group.done
+    );
+    // Jusqu'au bout, par groupes.
+    let mut after = group.last_run;
+    loop {
+        let program = app.live().program.clone();
+        let g = app
+            .writer
+            .send(program, Write::Batches { after })
+            .await
+            .unwrap()
+            .group
+            .unwrap();
+        if g.done.is_empty() {
+            break;
+        }
+        after = g.last_run;
+    }
+    for owner in 1..=5u64 {
+        let v = call(&app, "owner_counts", vec![Value::Id(owner)]).await;
+        let got = (int(&v[0]), int(&v[1]));
+        if owner == 3 {
+            // Son lot est défait, son `delete` n'a pas eu lieu.
+            assert_eq!(got.0, 1100);
+            assert!(got.1 > 0 && got.1 < 1050, "{got:?}");
+        } else {
+            assert_eq!(got, (0, 1100), "owner {owner}");
+        }
+    }
+    let [pending, done, failed] = batches::counts(&app.store.read().unwrap()).unwrap();
+    assert_eq!((pending, done, failed), (0, 8, 2));
 }

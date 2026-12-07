@@ -1374,7 +1374,7 @@ pub fn access_text(p: &Program) -> String {
         }
         if !e.batched.is_empty() {
             out.push_str(&format!(
-                "  batches: {} (written in batches, after the action commits)\n",
+                "  batches: {} (written in batches: the first in the action, the rest after it commits)\n",
                 e.batched.join(", ")
             ));
         }
@@ -1981,9 +1981,9 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
                             BATCH_MICROS / 1000
                         )
                     }
-                    _ => "one batch: at most one row".to_string(),
+                    _ => "at most one row".to_string(),
                 };
-                format!(" in batches, after the action commits ({pace})")
+                format!(" in batches: the first in the action, the rest after it commits ({pace})")
             }
             None => String::new(),
         };

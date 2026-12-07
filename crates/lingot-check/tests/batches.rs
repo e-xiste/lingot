@@ -308,14 +308,16 @@ fn explain_and_access_say_which_writes_are_batched() {
     let e = report::explain_action(&p, "publish").unwrap();
     let plan = e.plan.join("\n");
     assert!(
-        plan.contains("Insert into feed from select in batches, after the action commits (at most 1000 rows and 20 ms per batch, cursor on the index key)"),
+        plan.contains("Insert into feed from select in batches: the first in the action, the rest after it commits (at most 1000 rows and 20 ms per batch, cursor on the index key)"),
         "{plan}"
     );
     let e = report::explain_action(&p, "delete_post").unwrap();
     let plan = e.plan.join("\n");
     assert!(plan.contains("Delete from likes in batches"), "{plan}");
     assert!(
-        plan.contains("Delete from posts in batches, after the action commits (one batch: at most one row)"),
+        plan.contains(
+            "Delete from posts in batches: the first in the action, the rest after it commits (at most one row)"
+        ),
         "{plan}"
     );
     // L'`update` ordinaire n'est pas dit par lots.
@@ -328,7 +330,7 @@ fn explain_and_access_say_which_writes_are_batched() {
     assert_eq!(publish.batched, ["feed"]);
     let text = report::access_text(&p);
     assert!(
-        text.contains("batches: feed (written in batches, after the action commits)"),
+        text.contains("batches: feed (written in batches: the first in the action, the rest after it commits)"),
         "{text}"
     );
     let json = report::access_json(&p);

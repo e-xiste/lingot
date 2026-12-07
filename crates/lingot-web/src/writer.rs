@@ -63,6 +63,12 @@ pub enum Write {
     Batch {
         id: u64,
     },
+    /// Un lot de chaque exécution en attente, à tour de rôle après `after`,
+    /// tant que le total tient dans les bornes d'un lot. Seule dans sa
+    /// transaction, comme `Batch`.
+    Batches {
+        after: u64,
+    },
     /// N'écrit rien : une validation ordinaire, donc durable, qui rend
     /// durables les lots validés avant elle.
     Sync,
@@ -122,6 +128,8 @@ pub struct Written {
     pub batches: bool,
     /// Ce qu'a fait le lot d'un `Write::Batch`.
     pub batch: Option<lingot_exec::batches::Progress>,
+    /// Ce qu'ont fait les lots d'un `Write::Batches`.
+    pub group: Option<lingot_exec::batches::Group>,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -300,6 +308,14 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written::default()
         }
         Write::Sync => Written::default(),
+        Write::Batches { after } => {
+            let group = lingot_exec::batches::run_group(w, program, after, Default::default(), now)?;
+            Written {
+                changed: group.done.iter().any(|(_, p)| p.changed),
+                group: Some(group),
+                ..Default::default()
+            }
+        }
         Write::Batch { id } => {
             let done = lingot_exec::batches::run_one(w, program, id, Default::default(), now)?;
             Written {
@@ -350,13 +366,13 @@ impl Writer {
                 // Un lot ne partage sa transaction avec aucune écriture :
                 // celles qui attendent passent après lui sans attendre le
                 // suivant, et il ne retarde pas leur validation.
-                let alone = matches!(first.write, Write::Batch { .. });
+                let alone = matches!(first.write, Write::Batch { .. } | Write::Batches { .. });
                 let mut jobs = vec![first];
                 while !alone
                     && jobs.len() < MAX_BATCH
                     && let Ok(j) = rx.try_recv()
                 {
-                    if matches!(j.write, Write::Batch { .. }) {
+                    if matches!(j.write, Write::Batch { .. } | Write::Batches { .. }) {
                         held = Some(j);
                         break;
                     }

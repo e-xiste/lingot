@@ -328,12 +328,40 @@ fn run_body(
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
             .sharing(&spent);
-        // `in batches` : rien n'est écrit ici. Le travail vit dans la
-        // transaction : une action défaite n'en laisse aucun.
+        // `in batches` : le premier lot s'exécute ici, dans la transaction
+        // et le budget de l'action ; une ligne refusée fait échouer l'action
+        // comme toute écriture. S'il reste des lignes, un travail est inscrit
+        // au curseur atteint. Dès qu'une instruction de cette exécution a
+        // laissé un travail, les suivantes s'inscrivent entières : l'ordre
+        // des instructions est gardé. Le travail vit dans la transaction :
+        // une action défaite n'en laisse aucun.
         if let Some(batch) = stmt.batch() {
-            let id = crate::batches::enqueue(w, schema, action, si, batch, params, user, operator, now, run)?;
-            run.get_or_insert(id);
-            batched += 1;
+            let first = match run {
+                None => Some(crate::batches::first_batch(&ex, &mut s, stmt)?),
+                Some(_) => None,
+            };
+            let (rows, cursor, finished) = first.clone().unwrap_or_default();
+            if !finished {
+                let id = crate::batches::enqueue(
+                    w,
+                    schema,
+                    action,
+                    si,
+                    batch,
+                    params,
+                    user,
+                    operator,
+                    now,
+                    run,
+                    crate::batches::Start {
+                        cursor,
+                        rows,
+                        batches: u32::from(first.is_some()),
+                    },
+                )?;
+                run.get_or_insert(id);
+                batched += 1;
+            }
             continue;
         }
         match stmt {
