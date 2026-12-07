@@ -119,7 +119,7 @@ migrate rename column notes.title to name;
 ```sh
 lingot import app --dir data-files/
 ```
-<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept; an empty field is <code>null</code>, a missing column takes its default. Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import. A <code>file</code> column cannot be imported.</p>
+<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept; an empty field or a missing column takes the column's default, <code>null</code> if it has none (an export, with its manifest, is read back exactly: empty field <code>null</code>, <code>""</code> empty text). Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import. A <code>file</code> column cannot be imported.</p>
 <p>To start from scratch, delete the data file.</p>
 
 <h2 id="export">Exporting data</h2>
