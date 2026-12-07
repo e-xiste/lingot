@@ -889,7 +889,11 @@ async fn a_live_zone_is_told_when_something_is_written() {
         js.header("content-type").as_deref(),
         Some("text/javascript; charset=utf-8")
     );
-    assert!(js.body.contains("EventSource(\"/_lingot/live\")"));
+    // Le flux est ouvert pour la page courante (direct ciblé).
+    assert!(
+        js.body
+            .contains("EventSource(\"/_lingot/live?page=\" + encodeURIComponent(location.pathname))")
+    );
     // Le flux : rien tant que rien n'est écrit, un événement après une écriture.
     let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     stream

@@ -9,7 +9,7 @@ use redb::{
     Database, Durability, ReadOnlyTable, ReadTransaction, ReadableDatabase, ReadableTable, Table, TableDefinition,
     WriteTransaction,
 };
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ops::Bound;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
@@ -208,6 +208,8 @@ impl Store {
                 tables: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
                 trees: &trees,
                 undo: RefCell::new(Vec::new()),
+                dirty: RefCell::new(vec![false; trees.len()]),
+                counted: Cell::new(0),
             };
             f(&w)
         };
@@ -287,6 +289,11 @@ pub struct WriteTx<'t> {
     tables: Vec<RefCell<Option<Table<'t, Bytes, Bytes>>>>,
     trees: &'t [String],
     undo: RefCell<Vec<Undo>>,
+    /// Arbres écrits hors du journal d'annulation : écritures dont le
+    /// journal a été oublié, `put_raw`, `clear`.
+    dirty: RefCell<Vec<bool>>,
+    /// Entrées du journal déjà relevées par `take_written`.
+    counted: Cell<usize>,
 }
 
 impl<'t> WriteTx<'t> {
@@ -317,6 +324,7 @@ impl<'t> WriteTx<'t> {
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
+        self.dirty.borrow_mut()[tree] = true;
         Ok(t.insert(key, val)?.is_some())
     }
 
@@ -348,6 +356,7 @@ impl<'t> WriteTx<'t> {
             let entry = {
                 let mut undo = self.undo.borrow_mut();
                 if undo.len() <= mark {
+                    self.counted.set(self.counted.get().min(undo.len()));
                     return Ok(());
                 }
                 undo.pop()
@@ -366,9 +375,30 @@ impl<'t> WriteTx<'t> {
         }
     }
 
-    /// Oublie le journal d'annulation (l'action a réussi).
+    /// Oublie le journal d'annulation (l'action a réussi). Ses arbres
+    /// restent comptés parmi les arbres écrits.
     pub fn forget_undo(&self) {
-        self.undo.borrow_mut().clear();
+        let mut dirty = self.dirty.borrow_mut();
+        let mut undo = self.undo.borrow_mut();
+        for u in &undo[self.counted.replace(0)..] {
+            dirty[u.tree] = true;
+        }
+        undo.clear();
+    }
+
+    /// Les arbres écrits depuis le dernier appel (ou le début de la
+    /// transaction), dans l'ordre, et repart de zéro. Une écriture défaite
+    /// par `rollback_to` ne compte pas ; une clé récrite avec la même valeur
+    /// compte.
+    pub fn take_written(&self) -> Vec<usize> {
+        let mut dirty = self.dirty.borrow_mut();
+        let undo = self.undo.borrow();
+        for u in &undo[self.counted.replace(undo.len())..] {
+            dirty[u.tree] = true;
+        }
+        let trees = (0..dirty.len()).filter(|&t| dirty[t]).collect();
+        dirty.iter_mut().for_each(|d| *d = false);
+        trees
     }
 
     /// Vide un arbre.
@@ -376,6 +406,7 @@ impl<'t> WriteTx<'t> {
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
+        self.dirty.borrow_mut()[tree] = true;
         t.retain(|_, _| false)?;
         Ok(())
     }

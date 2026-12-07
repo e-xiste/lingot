@@ -272,8 +272,9 @@ pub fn reload(app: &App, app_dir: &Path) -> Result<String, String> {
     *base = live.program.clone();
     app.set_live(live);
     drop(base);
-    // Les pages en direct relisent la nouvelle version.
-    app.changes.send_modify(|n| *n += 1);
+    // Les pages en direct relisent la nouvelle version, et leurs flux
+    // suivent les tables qu'elle leur fait lire.
+    app.hub.everyone();
     Ok(summary)
 }
 

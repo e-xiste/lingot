@@ -123,10 +123,16 @@ pub struct Written {
     pub token: Option<String>,
     /// Travail planifié non exécuté : l'horloge est figée.
     pub skipped: bool,
-    /// L'écriture a touché des lignes que la source peut lire : les pages
-    /// en direct sont prévenues. Faux pour une action sans effet, une
-    /// session ou un jeton.
-    pub changed: bool,
+    /// Tables dont l'écriture a touché une ligne, cascades et `set null`
+    /// compris, dans l'ordre du schéma : relevées dans la transaction par le
+    /// fil d'écriture (`rows::take_written`), pas déduites de l'action. Les
+    /// pages en direct qui lisent l'une d'elles sont prévenues. Vide pour
+    /// une action sans ligne touchée, une session ou un jeton.
+    pub tables: Vec<usize>,
+    /// Ce que toute page peut montrer a changé sans qu'une table soit
+    /// écrite (l'heure de la source) : toutes les pages en direct sont
+    /// prévenues.
+    pub everything: bool,
     /// La file des appels sortants a bougé (travail inscrit, horloge
     /// changée) : le livreur est réveillé après la validation.
     pub wake: bool,
@@ -143,6 +149,19 @@ pub struct Written {
     /// Travaux clos par un `Write::CancelBatches` ; `None` : le travail
     /// nommé n'existe pas.
     pub cancelled: Option<u64>,
+}
+
+/// Ce qu'une validation a fait, toutes ses écritures réunies.
+#[derive(Debug, Default)]
+pub struct Commit {
+    /// Tables écrites (`Written::tables`), triées, sans doublon.
+    pub tables: Vec<usize>,
+    /// `Written::everything` pour l'une des écritures.
+    pub everything: bool,
+    /// La file des appels sortants a bougé.
+    pub wake: bool,
+    /// Des travaux par lots ont été inscrits.
+    pub batches: bool,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -184,9 +203,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             auth: prepared,
         } => {
             let a = &program.actions[action];
-            let before = w.mark();
             let done = run_action_with(schema, w, a, params, user, operator, now, real, &prepared)?;
-            let changed = w.mark() != before;
             // `auth_signup` ou `auth_login` réussi : la session s'ouvre dans
             // la même transaction, et expire à l'heure réelle.
             let session = match done.session_for {
@@ -196,7 +213,6 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written {
                 values: done.values,
                 session,
-                changed,
                 wake: done.performed > 0,
                 batches: done.batched > 0,
                 ..Default::default()
@@ -211,11 +227,9 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 });
             }
             let params = a.params.iter().map(|p| p.default.clone()).collect();
-            let before = w.mark();
             let done = run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default())?;
             Written {
                 values: done.values,
-                changed: w.mark() != before,
                 wake: done.performed > 0,
                 batches: done.batched > 0,
                 ..Default::default()
@@ -231,7 +245,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 ],
                 // L'heure de la source change : ce qui en dépend aussi, dont
                 // les instants de reprise des appels sortants.
-                changed: true,
+                everything: true,
                 wake: true,
                 ..Default::default()
             }
@@ -242,8 +256,6 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             let user = auth::create_user(w, schema, &email, &hash, now)?;
             Written {
                 session: Some(auth::create_session(w, user, real)?),
-                // `auth_user` se lit depuis la source.
-                changed: true,
                 ..Default::default()
             }
         }
@@ -299,12 +311,10 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             if let Some(call) = call {
                 let a = &program.actions[call.action];
                 let params = effects::call_params(call, a, &values, status, &body);
-                let before = w.mark();
                 // Sans utilisateur, comme un travail planifié. En échec,
                 // l'action défait ses propres écritures.
                 match run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default()) {
                     Ok(done) => {
-                        out.changed = w.mark() != before;
                         out.wake = done.performed > 0;
                         out.batches = done.batched > 0;
                     }
@@ -340,7 +350,6 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         Write::Batches { turn } => {
             let group = lingot_exec::batches::run_group(w, program, turn, Default::default(), now)?;
             Written {
-                changed: group.done.iter().any(|(_, p)| p.changed),
                 group: Some(group),
                 ..Default::default()
             }
@@ -348,8 +357,6 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         Write::Batch { id } => {
             let done = lingot_exec::batches::run_one(w, program, id, Default::default(), now)?;
             Written {
-                // Chaque lot validé signale comme toute écriture.
-                changed: done.changed,
                 batch: Some(done),
                 ..Default::default()
             }
@@ -368,14 +375,14 @@ pub fn same_schema(base: &Arc<Program>, program: &Program) -> bool {
 
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
-    /// validation réussie, avec trois signaux : une écriture que la source
-    /// peut lire, un mouvement de la file des appels sortants, et des
-    /// travaux par lots inscrits.
+    /// validation réussie, avec ce qu'elle a fait (`Commit`). Le schéma de la
+    /// base ne change pas pendant l'appel : les indices de `Commit::tables`
+    /// sont ceux du programme que `base` désigne à cet instant.
     pub fn start(
         store: Arc<Store>,
         clock: Arc<Clock>,
         base: Arc<std::sync::RwLock<Arc<Program>>>,
-        on_commit: impl Fn(bool, bool, bool) + Send + 'static,
+        on_commit: impl Fn(&Commit) + Send + 'static,
     ) -> Writer {
         let (tx, rx) = mpsc::channel::<Msg>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
@@ -452,21 +459,46 @@ impl Writer {
                             // garantit l'invariant quoi qu'il arrive.
                             w.rollback_to(mark)?;
                         }
+                        // Ce que cette écriture laisse dans la transaction :
+                        // relevé après l'annulation, donc rien pour un échec.
+                        let tables = lingot_store::rows::take_written(w, &job.program.schema);
                         w.forget_undo();
-                        replies.push((job.reply, res));
+                        replies.push((
+                            job.reply,
+                            res.map(|mut out| {
+                                out.tables = tables;
+                                out
+                            }),
+                        ));
                     }
                     Ok(())
                 });
-                drop(current);
                 match committed {
                     Ok(()) => {
                         let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r)| r.as_ref().is_ok_and(f));
-                        on_commit(any(|w| w.changed), any(|w| w.wake), any(|w| w.batches));
+                        let mut tables: Vec<usize> = replies
+                            .iter()
+                            .filter_map(|(_, r)| r.as_ref().ok())
+                            .flat_map(|w| w.tables.iter().copied())
+                            .collect();
+                        tables.sort_unstable();
+                        tables.dedup();
+                        // Sous le verrou de `base` : les indices des tables
+                        // sont lus avec le schéma qui les a produits, jamais
+                        // avec celui d'un rechargement survenu entre-temps.
+                        on_commit(&Commit {
+                            tables,
+                            everything: any(|w| w.everything),
+                            wake: any(|w| w.wake),
+                            batches: any(|w| w.batches),
+                        });
+                        drop(current);
                         for (reply, res) in replies {
                             let _ = reply.send(res);
                         }
                     }
                     Err(e) => {
+                        drop(current);
                         for (reply, _) in replies {
                             let _ = reply.send(Err(ExecError::Store(e.clone())));
                         }

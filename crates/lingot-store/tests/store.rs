@@ -720,3 +720,52 @@ fn random_operations_match_a_naive_model() {
     }
     assert!(!model.is_empty());
 }
+
+/// Les tables écrites se lisent dans la transaction elle-même : ce qui a
+/// vraiment reçu une écriture, cascade comprise, et rien de ce qui a été
+/// défait ou ignoré.
+#[test]
+fn the_transaction_tells_which_tables_were_written() {
+    use lingot_store::rows::take_written;
+    const NONE: [usize; 0] = [];
+    let (s, dir) = (schema(), tmp("written"));
+    let store = open(&dir, &s);
+    store
+        .write(true, |w| -> Result<(), WriteError> {
+            assert_eq!(take_written(w, &s), NONE);
+            let u = user(w, &s, "a@x.io")?.unwrap();
+            assert_eq!(take_written(w, &s), [0]);
+            // Relevé une fois : le compte repart de zéro.
+            w.forget_undo();
+            assert_eq!(take_written(w, &s), NONE);
+            // Conflit `unique` ignoré, suppression d'une ligne absente : rien.
+            let mut dup = [Value::Null, Value::text("a@x.io"), Value::Ts(1)];
+            assert_eq!(insert_row(w, &s, 0, &mut dup, true)?, None);
+            assert!(!delete_row(w, &s, 2, 999)?);
+            assert_eq!(take_written(w, &s), NONE);
+            // Écriture défaite : rien.
+            let m = w.mark();
+            list(w, &s, u, "undone")?.unwrap();
+            w.rollback_to(m)?;
+            assert_eq!(take_written(w, &s), NONE);
+            // Journal oublié avant le relevé : l'écriture compte encore.
+            let l = list(w, &s, u, "l")?.unwrap();
+            w.forget_undo();
+            assert_eq!(take_written(w, &s), [1]);
+            let i = item(w, &s, l, "t", None)?.unwrap();
+            w.forget_undo();
+            assert_eq!(take_written(w, &s), [2]);
+            // Une ligne modifiée.
+            let old = row(w, &s, 2, i).unwrap();
+            let mut new = old.clone();
+            new[2] = Value::text("changed");
+            update_row(w, &s, 2, i, &old, &new)?;
+            w.forget_undo();
+            assert_eq!(take_written(w, &s), [2]);
+            // Cascade : le compte emporte ses listes et leurs éléments.
+            assert!(delete_row(w, &s, 0, u)?);
+            assert_eq!(take_written(w, &s), [0, 1, 2]);
+            Ok(())
+        })
+        .unwrap();
+}

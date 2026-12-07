@@ -1,23 +1,36 @@
 //! Mise à jour en direct : une zone `lingot-live` d'une page se relit quand
-//! une écriture est validée.
+//! une écriture validée a touché une table que la page lit.
 //!
 //! Le serveur n'envoie aucune donnée par ce canal : `GET /_lingot/live` est
 //! un flux d'événements qui dit seulement « quelque chose a changé ». Le
 //! script servi par Lingot relit alors la page courante, sous ses règles
 //! d'accès ordinaires, et remplace le contenu des zones.
+//!
+//! Un flux est ouvert pour une page (`?page=<chemin>`). Chaque page a son
+//! signal (`Topics`) et l'ensemble des tables que son rendu lit
+//! (`lingot_check::report::page_reads`). À chaque validation, le fil
+//! d'écriture donne les tables réellement écrites (`Commit::tables`) : seuls
+//! les signaux des pages qui en lisent une sont levés, et les flux des autres
+//! pages ne sont pas même réveillés. Un flux sans page reconnue reçoit toute
+//! écriture, comme avant.
 
 use crate::app::{App, Resp};
+use crate::router::{Found, Router, Target};
+use crate::writer::Commit;
 use http_body_util::Full;
 use hyper::body::{Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
+use lingot_check::ir::{Method as Verb, Program};
 use std::net::IpAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::RwLock;
 use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use tokio::sync::watch;
 
 /// Le script, le même pour toutes les applications.
 pub const SCRIPT: &str = include_str!("live.js");
@@ -26,10 +39,120 @@ pub const SCRIPT_TAG: &str = "<script src=\"/_lingot/live.js\" defer></script>";
 /// Flux ouverts en même temps ; au-delà, 503.
 pub const MAX_STREAMS: usize = 10_000;
 /// Délai minimal entre deux événements d'un flux : les écritures
-/// rapprochées n'en font qu'un.
-const QUIET: Duration = Duration::from_secs(1);
+/// rapprochées n'en font qu'un. Le premier part sans attendre ; celles qui
+/// arrivent pendant le délai en font un second à son terme, jamais perdu :
+/// après une rafale, le dernier événement suit la dernière écriture.
+pub const QUIET: Duration = Duration::from_secs(1);
 /// Ligne de maintien, pour que les mandataires gardent le flux ouvert.
 const KEEP_ALIVE: Duration = Duration::from_secs(25);
+
+/// Les signaux du direct pour un programme : un par page. Refaits à chaque
+/// rechargement de la source, avec les tables du nouveau programme.
+pub struct Topics {
+    /// Par page, dans l'ordre de `Program::pages` : les tables que son rendu
+    /// lit, triées, et son signal.
+    pages: Vec<(Vec<usize>, watch::Sender<u64>)>,
+    /// Signal des flux ouverts sans page reconnue : toute écriture.
+    any: watch::Sender<u64>,
+}
+
+impl Topics {
+    pub fn new(program: &Program) -> Topics {
+        // Sans zone `lingot-live`, aucun flux n'est servi : rien à tenir.
+        let pages = program.pages.iter().filter(|_| program.live);
+        Topics {
+            pages: pages
+                .map(|page| {
+                    let reads = lingot_check::report::page_reads(program, page);
+                    (reads.into_iter().collect(), watch::channel(0).0)
+                })
+                .collect(),
+            any: watch::channel(0).0,
+        }
+    }
+
+    /// Lève le signal des pages qui lisent l'une des tables `written`
+    /// (triées), et celui des flux sans page.
+    fn written(&self, written: &[usize]) {
+        self.any.send_modify(|n| *n += 1);
+        for (reads, signal) in &self.pages {
+            if reads.iter().any(|t| written.binary_search(t).is_ok()) {
+                signal.send_modify(|n| *n += 1);
+            }
+        }
+    }
+
+    /// S'abonne au signal de la page servie à `path`. Sans chemin, ou si le
+    /// chemin n'est pas celui d'une page : au signal de toute écriture.
+    fn subscribe(&self, router: &Router, path: Option<&str>) -> watch::Receiver<u64> {
+        let page = path.and_then(|p| match router.find(p, Some(Verb::Get)) {
+            Found::Hit(Target::Page(i), _) => self.pages.get(i),
+            _ => None,
+        });
+        page.map_or(&self.any, |p| &p.1).subscribe()
+    }
+}
+
+/// Ce que le fil d'écriture et le rechargement disent aux flux ouverts.
+pub struct Hub {
+    /// Les signaux du programme dont le schéma est celui de la base.
+    topics: RwLock<Arc<Topics>>,
+    /// Ce qui concerne toutes les pages : la source rechargée, l'heure de
+    /// la source changée. Un flux qui le reçoit se réabonne aussi : sa page
+    /// est cherchée dans le programme du moment.
+    everyone: watch::Sender<u64>,
+}
+
+impl Hub {
+    pub fn new(topics: Arc<Topics>) -> Hub {
+        Hub {
+            topics: RwLock::new(topics),
+            everyone: watch::channel(0).0,
+        }
+    }
+
+    /// Les signaux du programme rechargé remplacent les précédents.
+    pub fn set(&self, topics: Arc<Topics>) {
+        match self.topics.write() {
+            Ok(mut t) => *t = topics,
+            Err(p) => *p.into_inner() = topics,
+        }
+    }
+
+    /// Une validation : prévient les pages qui lisent une table écrite, ou
+    /// toutes. Appelé par le fil d'écriture, sous le verrou du schéma : les
+    /// indices de `commit.tables` sont ceux des signaux en place.
+    pub fn committed(&self, commit: &Commit) {
+        if commit.everything {
+            self.everyone();
+        } else if !commit.tables.is_empty() {
+            let topics = match self.topics.read() {
+                Ok(t) => t.clone(),
+                Err(p) => p.into_inner().clone(),
+            };
+            topics.written(&commit.tables);
+        }
+    }
+
+    /// Prévient tous les flux, quelle que soit leur page.
+    pub fn everyone(&self) {
+        self.everyone.send_modify(|n| *n += 1);
+    }
+}
+
+/// Le chemin de page d'une requête `GET /_lingot/live?page=<chemin>`.
+fn page_param(query: Option<&str>) -> Option<String> {
+    crate::text::parse_pairs(query?)?
+        .into_iter()
+        .find(|(k, _)| k == "page")
+        .map(|(_, v)| v)
+}
+
+/// Abonne un flux au signal de sa page dans le programme servi.
+fn subscribe(app: &App, page: Option<&str>) -> watch::Receiver<u64> {
+    let live = app.live();
+    live.topics.subscribe(&live.router, page)
+}
 
 /// Corps d'une réponse : entier, ou flux d'événements.
 pub enum Body {
@@ -138,10 +261,15 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     if app.live_streams.load(Ordering::Relaxed) > MAX_STREAMS {
         return Some(busy());
     }
-    let mut changes = app.changes.subscribe();
+    let page = page_param(req.uri().query());
+    // Dans cet ordre : un rechargement survenu après la lecture du
+    // programme est vu par `everyone`, et le flux se réabonne.
+    let mut everyone = app.hub.everyone.subscribe();
+    let mut topic = subscribe(app, page.as_deref());
     let mut stopping = app.stopping.subscribe();
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     tokio::spawn(async move {
+        let app = slot.0.clone();
         let _slot = slot;
         // À l'arrêt du serveur le flux se termine sans attendre : le script
         // se reconnecte de lui-même (`retry`) au serveur suivant.
@@ -154,8 +282,21 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
         }
         loop {
             let line: &'static [u8] = tokio::select! {
-                changed = changes.changed() => match changed {
-                    Ok(()) => b"data: 1\n\n",
+                changed = topic.changed() => {
+                    // Signaux remplacés par un rechargement : le flux suit
+                    // sa page dans le nouveau programme, et prévient.
+                    if changed.is_err() {
+                        topic = subscribe(&app, page.as_deref());
+                    }
+                    b"data: 1\n\n"
+                }
+                changed = everyone.changed() => match changed {
+                    Ok(()) => {
+                        // Abonné avant d'émettre : une écriture d'ici à la
+                        // relecture de la page a son événement.
+                        topic = subscribe(&app, page.as_deref());
+                        b"data: 1\n\n"
+                    }
                     Err(_) => return,
                 },
                 () = tokio::time::sleep(KEEP_ALIVE) => b": keep\n\n",
@@ -165,7 +306,8 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             if tx.send(Bytes::from_static(line)).await.is_err() {
                 return;
             }
-            // Les écritures de la seconde qui suit ne font qu'un événement.
+            // Les écritures de la seconde qui suit ne font qu'un événement,
+            // émis à son terme : les signaux gardent ce qui arrive entre-temps.
             tokio::select! {
                 () = tokio::time::sleep(QUIET) => {}
                 () = tx.closed() => return,
