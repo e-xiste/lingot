@@ -140,9 +140,18 @@ struct Job {
     reply: Reply,
 }
 
+/// Ce que reçoit le fil d'écriture.
+enum Msg {
+    Job(Job),
+    /// Arrêt du serveur : le fil répond puis se termine, sans ouvrir d'autre
+    /// transaction. Les écritures reçues avant ce message sont faites ; celles
+    /// qui le suivent ne le sont pas, et leur requête reçoit une erreur.
+    Stop(oneshot::Sender<()>),
+}
+
 #[derive(Clone)]
 pub struct Writer {
-    tx: mpsc::Sender<Job>,
+    tx: mpsc::Sender<Msg>,
 }
 
 /// Taille maximale d'un lot.
@@ -348,18 +357,29 @@ impl Writer {
         base: Arc<std::sync::RwLock<Arc<Program>>>,
         on_commit: impl Fn(bool, bool, bool) + Send + 'static,
     ) -> Writer {
-        let (tx, rx) = mpsc::channel::<Job>();
+        let (tx, rx) = mpsc::channel::<Msg>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             // Un lot (`in batches`) rencontré en regroupant des écritures :
             // il attend la transaction suivante, qui sera la sienne.
             let mut held: Option<Job> = None;
             // Lots validés sans `fsync` depuis la dernière validation durable.
             let mut unsynced = 0u32;
+            // Demande d'arrêt reçue en regroupant des écritures : honorée
+            // après la validation de ce groupe.
+            let mut stop: Option<oneshot::Sender<()>> = None;
             loop {
+                if let Some(done) = stop.take() {
+                    let _ = done.send(());
+                    break;
+                }
                 let first = match held.take() {
                     Some(j) => j,
                     None => match rx.recv() {
-                        Ok(j) => j,
+                        Ok(Msg::Job(j)) => j,
+                        Ok(Msg::Stop(done)) => {
+                            let _ = done.send(());
+                            break;
+                        }
                         Err(_) => break,
                     },
                 };
@@ -370,8 +390,15 @@ impl Writer {
                 let mut jobs = vec![first];
                 while !alone
                     && jobs.len() < MAX_BATCH
-                    && let Ok(j) = rx.try_recv()
+                    && let Ok(msg) = rx.try_recv()
                 {
+                    let j = match msg {
+                        Msg::Job(j) => j,
+                        Msg::Stop(done) => {
+                            stop = Some(done);
+                            break;
+                        }
+                    };
                     if matches!(j.write, Write::Batch { .. } | Write::Batches { .. }) {
                         held = Some(j);
                         break;
@@ -435,7 +462,20 @@ impl Writer {
     pub async fn send(&self, program: Arc<Program>, write: Write) -> Result<Written, ExecError> {
         let (reply, rx) = oneshot::channel();
         let closed = || ExecError::Store(StoreError("writer stopped".into()));
-        self.tx.send(Job { program, write, reply }).map_err(|_| closed())?;
+        self.tx
+            .send(Msg::Job(Job { program, write, reply }))
+            .map_err(|_| closed())?;
         rx.await.map_err(|_| closed())?
+    }
+
+    /// Arrête le fil d'écriture : rend la main quand la transaction en cours
+    /// et les écritures déjà en file sont validées. Ensuite le fil n'ouvre
+    /// plus aucune transaction, et `send` rend une erreur.
+    pub async fn stop(&self) {
+        let (done, stopped) = oneshot::channel();
+        if self.tx.send(Msg::Stop(done)).is_ok() {
+            // Fil déjà terminé : l'émetteur est lâché, rien à attendre.
+            let _ = stopped.await;
+        }
     }
 }

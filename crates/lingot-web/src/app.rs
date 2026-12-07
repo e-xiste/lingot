@@ -281,6 +281,12 @@ pub struct App {
     /// Réveille l'exécution des travaux par lots (`in batches`) après une
     /// validation qui en inscrit.
     pub(crate) batches_wake: Arc<tokio::sync::Notify>,
+    /// Vrai dès que le serveur s'arrête : les connexions finissent leur
+    /// requête puis se ferment, les flux `lingot-live` se terminent.
+    pub(crate) stopping: tokio::sync::watch::Sender<bool>,
+    /// Accusé du fil du journal des requêtes : un message par vidage demandé
+    /// (voir `flush_log`).
+    pub(crate) log_flushed: Mutex<Option<mpsc::Receiver<()>>>,
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -809,7 +815,35 @@ impl App {
             schedule_failures: AtomicU64::new(0),
             effects_wake,
             batches_wake,
+            stopping: tokio::sync::watch::channel(false).0,
+            log_flushed: Mutex::new(None),
         }))
+    }
+
+    /// Le serveur s'arrête-t-il ?
+    pub fn stopping(&self) -> bool {
+        *self.stopping.borrow()
+    }
+
+    /// Fait écrire au fil du journal toutes les lignes déjà émises, et
+    /// l'attend (une seconde au plus). Une ligne de méthode vide est la
+    /// demande de vidage.
+    pub(crate) fn flush_log(&self) {
+        let (Some(log), Ok(ack)) = (&self.log, self.log_flushed.lock()) else {
+            return;
+        };
+        let Some(ack) = ack.as_ref() else { return };
+        let asked = log.send(LogLine {
+            method: "",
+            path: String::new(),
+            status: 0,
+            error: String::new(),
+            total_us: 0,
+            exec_us: 0,
+        });
+        if asked.is_ok() {
+            let _ = ack.recv_timeout(std::time::Duration::from_secs(1));
+        }
     }
 
     /// Ouvre une lecture pour une requête qui a pris `program`. Refusée si

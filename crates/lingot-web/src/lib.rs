@@ -97,16 +97,27 @@ pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<()
 /// données est relatif au répertoire courant.
 pub fn open_store(program: &Program) -> Result<Store, String> {
     let path = PathBuf::from(&program.config.data_path);
-    Store::open(&path, &program.schema.trees, cache_bytes())
+    // Un fichier que le processus précédent n'a pas fermé (coupure, `kill -9`)
+    // est relu en entier avant de servir : l'opérateur sait pourquoi il attend.
+    let on_repair = || eprintln!("lingot: the data file was not closed cleanly, checking it ...");
+    Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair)
         .map_err(|e| format!("cannot open `{}`: {e}", path.display()))
 }
 
-fn start_logger() -> mpsc::Sender<LogLine> {
+/// Démarre le fil du journal des requêtes. Rend son entrée, et le canal où
+/// il accuse chaque vidage demandé (ligne de méthode vide, voir
+/// `App::flush_log`).
+fn start_logger() -> (mpsc::Sender<LogLine>, mpsc::Receiver<()>) {
     let (tx, rx) = mpsc::channel::<LogLine>();
+    let (flushed, ack) = mpsc::channel::<()>();
     let spawned = std::thread::Builder::new().name("lingot-log".into()).spawn(move || {
         let mut out = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
         loop {
             match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(l) if l.method.is_empty() => {
+                    let _ = out.flush();
+                    let _ = flushed.send(());
+                }
                 Ok(l) => {
                     let mut ts = String::new();
                     lingot_store::value::write_text(
@@ -135,7 +146,7 @@ fn start_logger() -> mpsc::Sender<LogLine> {
     if spawned.is_err() {
         eprintln!("lingot: request log disabled (cannot start its thread)");
     }
-    tx
+    (tx, ack)
 }
 
 /// Date de modification la plus récente des sources.
@@ -264,6 +275,10 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
         let mut seen = stamp(&app_dir);
         loop {
             std::thread::sleep(Duration::from_millis(300));
+            // Le serveur s'arrête : plus de rechargement, la base va fermer.
+            if app.stopping() {
+                return;
+            }
             let now = stamp(&app_dir);
             if now == seen {
                 continue;
@@ -295,10 +310,12 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
     let program = load_program(app_dir)?;
     let store = Arc::new(open_store(&program)?);
     sync_schema(&store, &program, mode == Mode::Dev)?;
-    let log = match (mode, std::env::var("LINGOT_LOG").as_deref()) {
-        (_, Ok("off")) => None,
-        (Mode::Serve, _) => Some(start_logger()),
-        (Mode::Dev, _) => None,
+    let (log, log_flushed) = match (mode, std::env::var("LINGOT_LOG").as_deref()) {
+        (_, Ok("off")) | (Mode::Dev, _) => (None, None),
+        (Mode::Serve, _) => {
+            let (log, flushed) = start_logger();
+            (Some(log), Some(flushed))
+        }
     };
     let token = operator_token(&program);
     // Un effet sans son secret ne peut qu'échouer : `serve` ne démarre pas,
@@ -313,17 +330,71 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
             missing_secrets(&missing)
         );
     }
-    App::with_secrets(store, program, log, mode == Mode::Dev, token, secrets)
+    let app = App::with_secrets(store, program, log, mode == Mode::Dev, token, secrets)?;
+    if let Ok(mut slot) = app.log_flushed.lock() {
+        *slot = log_flushed;
+    }
+    Ok(app)
 }
 
 /// Sert l'application sur `listener` jusqu'à l'arrêt du processus. Les
 /// travaux planifiés vivent le temps de cet appel : ils s'arrêtent avec lui.
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
-    let _schedules = schedule::start(app.clone());
-    let _effects = effects::start(app.clone());
-    let _batches = batches::start(app.clone());
+    serve_until(app, listener, std::future::pending(), Duration::ZERO).await;
+    Ok(())
+}
+
+/// Délai laissé par défaut aux requêtes en cours quand le serveur s'arrête
+/// (`LINGOT_STOP_SECONDS`). Dix secondes : une requête ordinaire dure
+/// quelques millisecondes, et l'arrêt entier tient dans les délais usuels
+/// des lanceurs (30 s pour Kubernetes, 90 s pour systemd).
+pub const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// Délai de plus, après celui des requêtes, pour finir l'écriture en cours
+/// et fermer la base. Passé ce délai le processus sort sans fermer : le
+/// démarrage suivant vérifiera le fichier.
+const STOP_CLOSE: Duration = Duration::from_secs(30);
+
+/// Délai laissé aux requêtes en cours à l'arrêt, en secondes entières :
+/// `LINGOT_STOP_SECONDS`, sinon `STOP_GRACE`.
+pub fn stop_grace() -> Duration {
+    std::env::var("LINGOT_STOP_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .map_or(STOP_GRACE, Duration::from_secs)
+}
+
+/// Sert l'application sur `listener` jusqu'à ce que `stop` aboutisse, puis
+/// arrête le serveur dans l'ordre :
+/// 1. plus aucune connexion n'est acceptée ; les travaux de fond
+///    (planifications, appels sortants, lots) n'entament plus rien ; les flux
+///    `lingot-live` se terminent ;
+/// 2. chaque connexion finit la requête qu'elle sert puis se ferme, dans la
+///    limite de `grace` ;
+/// 3. le fil d'écriture valide ce qu'il a reçu, puis se termine.
+///
+/// Au retour plus aucune écriture n'est en cours ni ne commencera : la base
+/// peut être fermée (`Store::close`). Rend le nombre de connexions encore
+/// occupées à la fin du délai ; leurs requêtes n'aboutiront pas.
+pub async fn serve_until(
+    app: Arc<App>,
+    listener: tokio::net::TcpListener,
+    stop: impl Future<Output = ()>,
+    grace: Duration,
+) -> usize {
+    let schedules = schedule::start(app.clone());
+    let effects = effects::start(app.clone());
+    let batches = batches::start(app.clone());
+    // Chaque connexion tient un émetteur jusqu'à sa fin : la réception rend
+    // `None` quand il n'en reste aucune.
+    let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
+    tokio::pin!(stop);
     loop {
-        let (stream, peer) = match listener.accept().await {
+        let accepted = tokio::select! {
+            a = listener.accept() => a,
+            () = &mut stop => break,
+        };
+        let (stream, peer) = match accepted {
             Ok(s) => s,
             Err(e) => {
                 // Descripteurs épuisés, connexion avortée : on attend et on reprend.
@@ -334,7 +405,10 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
         };
         let _ = stream.set_nodelay(true);
         let app = app.clone();
+        let alive = alive.clone();
+        let mut stopping = app.stopping.subscribe();
         tokio::spawn(async move {
+            let _alive = alive;
             let service = service_fn(move |req| {
                 let app = app.clone();
                 async move {
@@ -349,33 +423,160 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
             builder
                 .timer(TokioTimer::new())
                 .header_read_timeout(Duration::from_secs(30));
+            let conn = builder.serve_connection(TokioIo::new(stream), service);
+            tokio::pin!(conn);
+            let stopped = async move {
+                let _ = stopping.wait_for(|s| *s).await;
+            };
             // Une connexion fermée par le client n'est pas une erreur à signaler.
-            let _ = builder.serve_connection(TokioIo::new(stream), service).await;
+            tokio::select! {
+                _ = conn.as_mut() => {}
+                () = stopped => {
+                    // La requête en cours reçoit sa réponse, puis la connexion
+                    // se ferme ; une connexion au repos se ferme tout de suite.
+                    conn.as_mut().graceful_shutdown();
+                    let _ = conn.await;
+                }
+            }
         });
     }
+    // Le port est rendu : un autre processus peut l'écouter dès maintenant.
+    drop(listener);
+    app.stopping.send_replace(true);
+    // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
+    // sortant interrompu repart au démarrage suivant.
+    drop((schedules, effects, batches));
+    let busy = alive.downgrade();
+    drop(alive);
+    let cut = match tokio::time::timeout(grace, all_closed.recv()).await {
+        Ok(_) => 0,
+        Err(_) => busy.strong_count(),
+    };
+    app.writer.stop().await;
+    cut
 }
 
-/// Commandes `lingot serve` et `lingot dev` : bloque jusqu'à l'arrêt.
+/// Aboutit au premier SIGTERM ou SIGINT, en l'annonçant. Dès lors, un
+/// second signal, ou `limit` écoulé, fait sortir le processus sur-le-champ
+/// avec le code 1, sans fermer la base : l'arrêt ne peut pas rester bloqué.
+#[cfg(unix)]
+fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+    // Inscrits avant que le serveur ne s'annonce : aucun signal n'est manqué.
+    let mut term = signal(SignalKind::terminate())?;
+    let mut int = signal(SignalKind::interrupt())?;
+    let (first, stop) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        let name = tokio::select! {
+            _ = term.recv() => "SIGTERM",
+            _ = int.recv() => "SIGINT",
+        };
+        eprintln!(
+            "lingot: {name} received, stopping (waiting up to {} s for the requests in progress)",
+            grace.as_secs()
+        );
+        let _ = first.send(());
+        // Un fil et non une tâche : il tient même si le runtime est saturé.
+        let watchdog = std::thread::Builder::new().name("lingot-stop".into()).spawn(move || {
+            std::thread::sleep(limit);
+            eprintln!(
+                "lingot: not stopped after {} s, exiting without closing the data file",
+                limit.as_secs()
+            );
+            std::process::exit(1);
+        });
+        if watchdog.is_err() {
+            eprintln!("lingot: cannot start the stop timer; a second signal still exits at once");
+        }
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = int.recv() => {}
+        }
+        eprintln!("lingot: second signal, exiting without closing the data file");
+        std::process::exit(1);
+    });
+    Ok(async move {
+        let _ = stop.await;
+    })
+}
+
+/// Hors Unix : Ctrl-C seulement, mêmes règles.
+#[cfg(not(unix))]
+fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<Output = ()>> {
+    let (first, stop) = tokio::sync::oneshot::channel::<()>();
+    tokio::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_err() {
+            return std::future::pending::<()>().await;
+        }
+        eprintln!(
+            "lingot: interrupt received, stopping (waiting up to {} s for the requests in progress)",
+            grace.as_secs()
+        );
+        let _ = first.send(());
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => eprintln!("lingot: second signal, exiting without closing the data file"),
+            () = tokio::time::sleep(limit) => eprintln!(
+                "lingot: not stopped after {} s, exiting without closing the data file",
+                limit.as_secs()
+            ),
+        }
+        std::process::exit(1);
+    });
+    Ok(async move {
+        // Émetteur lâché (signal illisible) : le serveur ne s'arrête pas.
+        if stop.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    })
+}
+
+/// Commandes `lingot serve` et `lingot dev` : bloque jusqu'à l'arrêt, sur
+/// SIGTERM ou SIGINT. La base est fermée avant le retour, quelle que soit
+/// l'issue : le démarrage suivant n'a rien à réparer.
 pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
     let app = prepare(app_dir, mode)?;
     let port = app.live().program.config.port;
-    let rt = tokio::runtime::Builder::new_multi_thread()
+    let grace = stop_grace();
+    let served = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|e| e.to_string())?;
-    rt.block_on(async {
-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
-        let listener = tokio::net::TcpListener::bind(addr)
-            .await
-            .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-        eprintln!(
-            "lingot: serving `{}` on http://localhost:{port} ({})",
-            app.live().program.config.name,
-            if mode == Mode::Dev { "dev" } else { "production" }
-        );
-        if mode == Mode::Dev {
-            watch(app.clone(), app_dir.to_path_buf());
+        .map_err(|e| e.to_string())
+        .and_then(|rt| {
+            let served = rt.block_on(async {
+                let addr = SocketAddr::from(([0, 0, 0, 0], port));
+                let listener = tokio::net::TcpListener::bind(addr)
+                    .await
+                    .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+                let stop = stop_signal(grace, grace + STOP_CLOSE).map_err(|e| format!("cannot watch signals: {e}"))?;
+                eprintln!(
+                    "lingot: serving `{}` on http://localhost:{port} ({})",
+                    app.live().program.config.name,
+                    if mode == Mode::Dev { "dev" } else { "production" }
+                );
+                if mode == Mode::Dev {
+                    watch(app.clone(), app_dir.to_path_buf());
+                }
+                Ok::<usize, String>(serve_until(app.clone(), listener, stop, grace).await)
+            });
+            // Le fil d'écriture est arrêté, ou n'a jamais rien reçu (port
+            // pris) : aucune écriture en cours, la fermeture est immédiate.
+            // Le runtime vit encore, pour le second signal.
+            let closed = app.store.close();
+            app.flush_log();
+            // Sans attendre une tâche encore occupée : le processus sort.
+            rt.shutdown_background();
+            let cut = served?;
+            closed.map_err(|e| format!("the data file was not closed cleanly ({e}); the next start will check it"))?;
+            Ok(cut)
+        });
+    match served? {
+        0 => {
+            eprintln!("lingot: stopped");
+            Ok(())
         }
-        serve_on(app, listener).await.map_err(|e| e.to_string())
-    })
+        cut => Err(format!(
+            "stopped, the data file is closed; {cut} connection(s) still busy after {} s were cut",
+            grace.as_secs()
+        )),
+    }
 }
