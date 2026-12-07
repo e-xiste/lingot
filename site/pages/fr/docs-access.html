@@ -60,7 +60,7 @@ policy delete_my_note: authenticated;
 <li>Un paramètre désigne une table : une règle qui contrôle <code>:id</code> pour <code>items</code> ne couvre pas <code>delete from orders where id = :id</code>. Le message le dit en nommant les deux tables.</li>
 <li>Dans une règle à <code>or</code>, chaque branche contrôle le paramètre, ou est un contrôle de rôle (<code>is_owner(:id) or is_admin()</code> contrôle <code>:id</code>). <code>... or session.user_id is not null</code> ne contrôle rien.</li>
 <li>Ne couvrent rien : <code>is not null</code>, <code>&lt;&gt;</code>, un <code>or</code> dans le <code>where</code>, un calcul, un <code>case</code>, une valeur lue par <code>let ... = select</code> ou calculée par <code>let nom = expr</code>, un <code>id</code> sans <code>references</code>.</li>
-<li>La valeur écrite n'est pas contrôlée : donner sa ligne à un autre (<code>set owner = :other</code>) reste possible. Un <code>insert</code> est jugé à part : voir <a href="#depot">insérer dans un conteneur gardé</a>.</li>
+<li>La valeur écrite n'est pas contrôlée par cette règle. Elle est jugée à part quand elle range la ligne dans un conteneur : voir <a href="#depot">insérer dans un conteneur gardé</a>, qui vaut aussi pour un <code>update</code>.</li>
 </ul>
 
 <h2 id="unscoped">Dérogation <code>unscoped</code></h2>
@@ -76,7 +76,7 @@ policy buy: authenticated unscoped (stock);
 <ul>
 <li>Pas de dérogation de précaution : une table que l'action n'écrit pas, déjà couverte ou nommée deux fois est refusée, avec la correction « remove it from <code>unscoped</code> ». Refusée aussi sur une vue et sur une règle <code>operator</code>.</li>
 <li>Pour un changement de mot de passe hors du compte courant : <code>unscoped (auth_user)</code>.</li>
-<li>Pour un <code>insert</code> que tout compte peut faire dans un <a href="#depot">conteneur gardé</a> : la table du conteneur, <code>unscoped (notebooks)</code>.</li>
+<li>Pour un <code>insert</code> ou un <code>update</code> que tout compte peut faire vers un <a href="#depot">conteneur gardé</a> : la table du conteneur, <code>unscoped (notebooks)</code>. Nommer la table écrite (<code>unscoped (notes)</code>) ne suffit pas : elle exempte le choix de la ligne, pas l'endroit où on la range.</li>
 <li><code>lingot access</code> liste chaque dérogation en tête de son rapport, sous <code>review first</code>.</li>
 </ul>
 
@@ -126,8 +126,9 @@ policy join_notebook: authenticated;
 <li>Refusé (E0305) : <code>insert into notes (notebook_id, title) values (:notebook_id, :title)</code> sous <code>authenticated</code>. Sans ce contrôle, n'importe quel compte déposerait des notes dans le carnet privé d'un autre. Ses membres les verraient, et l'auteur ne pourrait plus les retirer.</li>
 <li>Correction proposée : contrôler la valeur comme le fait la lecture qui garde le conteneur, en ajoutant sa règle à celle de l'action (<code>policy add_note: can_read(:notebook_id);</code>, ou <code>can_edit</code>). Appliquée telle quelle, elle compile. L'erreur nomme la vue ou la règle qui garde.</li>
 <li>La règle vaut pour <code>insert ... values</code>, <code>insert ... select</code>, <code>json_each</code> et la partie insertion d'un <code>on conflict ... do update</code>. Elle vaut pour toute référence vers une autre table, et pour une colonne de compte <code>default session.user_id</code> qu'une vue lit par <code>owner = session.user_id</code>.</li>
+<li>Même règle pour le <code>set</code> d'un <code>update</code> ou d'un <code>on conflict ... do update</code> : <code>update notes set notebook_id = :other where id = :id and owner = session.user_id</code> sous <code>authenticated</code> déplacerait une note dans le carnet d'un autre. Refusé de même, avec la même correction (<code>policy move_note: can_read(:other);</code>, la règle de la vue, ou <code>can_edit(:other)</code>). Pour une colonne de compte <code>default session.user_id</code>, un <code>update</code> n'y écrit que <code>session.user_id</code> : donner sa ligne à un autre compte la rangerait parmi les siennes.</li>
 <li>Restent libres : une référence qu'aucune lecture ne garde (un catalogue, un message public), une référence lue seulement par une vue <code>public</code>, une colonne de compte sans défaut (le destinataire d'un message ou d'une notification). L'invitation par le propriétaire reste admise : le compte invité est ancré par le carnet, que la règle contrôle.</li>
-<li>Dépôt ouvert à tous (une demande d'adhésion lue par le propriétaire, une boîte de dépôt) : déclarez la table du conteneur, <code>policy ask: authenticated unscoped (notebooks);</code>. <code>lingot access</code> la liste sous <code>review first</code>.</li>
+<li>Dépôt ou déplacement ouvert à tous (une demande d'adhésion lue par le propriétaire, une boîte de dépôt) : déclarez la table du conteneur, <code>policy ask: authenticated unscoped (notebooks);</code>. <code>lingot access</code> la liste sous <code>review first</code>.</li>
 </ul>
 
 <h2 id="comptes">Inscription et connexion dans une action</h2>

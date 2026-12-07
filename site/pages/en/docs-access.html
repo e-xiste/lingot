@@ -60,7 +60,7 @@ policy delete_my_note: authenticated;
 <li>A parameter designates one table: a rule that controls <code>:id</code> for <code>items</code> does not cover <code>delete from orders where id = :id</code>. The message says so, naming both tables.</li>
 <li>In a rule with <code>or</code>, every branch controls the parameter, or is a role check (<code>is_owner(:id) or is_admin()</code> controls <code>:id</code>). <code>... or session.user_id is not null</code> controls nothing.</li>
 <li>These cover nothing: <code>is not null</code>, <code>&lt;&gt;</code>, an <code>or</code> in the <code>where</code>, a computation, a <code>case</code>, a value read by <code>let ... = select</code> or computed by <code>let name = expr</code>, an <code>id</code> without <code>references</code>.</li>
-<li>The written value is not checked: giving your row to someone else (<code>set owner = :other</code>) remains possible. An <code>insert</code> is judged on its own: see <a href="#deposit">inserting into a guarded container</a>.</li>
+<li>This rule does not check the written value. It is judged on its own when it puts the row into a container: see <a href="#deposit">inserting into a guarded container</a>, which also holds for an <code>update</code>.</li>
 </ul>
 
 <h2 id="unscoped">The <code>unscoped</code> exemption</h2>
@@ -76,7 +76,7 @@ policy buy: authenticated unscoped (stock);
 <ul>
 <li>No precautionary exemption: a table the action does not write, already covered or named twice is rejected, with the fix "remove it from <code>unscoped</code>". Also rejected on a view and on an <code>operator</code> rule.</li>
 <li>To change the password of an account other than the current one: <code>unscoped (auth_user)</code>.</li>
-<li>For an <code>insert</code> any account may make into a <a href="#deposit">guarded container</a>: the container's table, <code>unscoped (notebooks)</code>.</li>
+<li>For an <code>insert</code> or an <code>update</code> any account may make into a <a href="#deposit">guarded container</a>: the container's table, <code>unscoped (notebooks)</code>. Naming the written table (<code>unscoped (notes)</code>) is not enough: it exempts the choice of the row, not where the row is put.</li>
 <li><code>lingot access</code> lists every exemption at the top of its report, under <code>review first</code>.</li>
 </ul>
 
@@ -126,8 +126,9 @@ policy join_notebook: authenticated;
 <li>Refused (E0305): <code>insert into notes (notebook_id, title) values (:notebook_id, :title)</code> under <code>authenticated</code>. Without this check, any account could drop notes into someone else's private notebook. Its members would see them, and the author could no longer remove them.</li>
 <li>Proposed fix: check the value the way the read that guards the container does, by adding its rule to the action's (<code>policy add_note: can_read(:notebook_id);</code>, or <code>can_edit</code>). Applied as written, it compiles. The error names the view or rule that guards.</li>
 <li>The rule holds for <code>insert ... values</code>, <code>insert ... select</code>, <code>json_each</code> and the insert part of an <code>on conflict ... do update</code>. It holds for any reference to another table, and for an account column <code>default session.user_id</code> that a view reads by <code>owner = session.user_id</code>.</li>
+<li>Same rule for the <code>set</code> of an <code>update</code> or of an <code>on conflict ... do update</code>: <code>update notes set notebook_id = :other where id = :id and owner = session.user_id</code> under <code>authenticated</code> would move a note into someone else's notebook. Refused the same way, with the same fix (<code>policy move_note: can_read(:other);</code>, the view's rule, or <code>can_edit(:other)</code>). For an account column <code>default session.user_id</code>, an <code>update</code> writes only <code>session.user_id</code> there: giving your row to another account would put it among theirs.</li>
 <li>Still free: a reference no read guards (a catalogue, a public message), a reference read only by a <code>public</code> view, an account column without a default (the recipient of a message or a notification). The owner's invitation is still accepted: the invited account is anchored by the notebook, which the rule controls.</li>
-<li>A deposit open to everyone (a join request read by the owner, a drop box): declare the container's table, <code>policy ask: authenticated unscoped (notebooks);</code>. <code>lingot access</code> lists it under <code>review first</code>.</li>
+<li>A deposit or a move open to everyone (a join request read by the owner, a drop box): declare the container's table, <code>policy ask: authenticated unscoped (notebooks);</code>. <code>lingot access</code> lists it under <code>review first</code>.</li>
 </ul>
 
 <h2 id="accounts">Sign-up and login inside an action</h2>
