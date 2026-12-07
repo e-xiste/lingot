@@ -8,7 +8,7 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 
 Une vue s'expose en `get`, une action en `post`, `put` ou `delete`, sous sa règle (`policy`). `expose view a or b as get "..."` : la première vue dont la règle admet l'appelant répond (E0607).
 
-Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (`lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`.
+Jeton : l'utilisateur le crée par un formulaire `auth_create_token` (`lingot://recettes/formulaires`) et l'envoie dans `Authorization: Bearer lgt_...`. Les cookies sont ignorés sous `/api/`. Révoquer : formulaire `auth_revoke_tokens` (`label` vide : tous ses jetons).
 
 ```
 GET /api/notebooks/7/notes?pinned=true&cursor=...
@@ -21,11 +21,11 @@ POST /api/notebooks/7/notes      Content-Type: application/json
 
 - Clés JSON : les noms des colonnes projetées, dans l'ordre du `select`. Types : nombre pour `id` et `int`, booléen, chaîne pour `text`, `date`, `timestamp` et énumération, `null`.
 - Vue `returns one` : l'objet seul. Action sans `return` : `{}`. Corps vide d'un `post`, `put` : `{}`.
-- Un paramètre de chemin ne se répète pas dans le corps. Un paramètre inconnu est refusé.
+- Un paramètre de chemin ne se répète pas dans le corps.
 
 | Statut | Corps | Cause |
 |---|---|---|
-| 400 | `{"error": {"code": "invalid_param", "param": "day", "expected": "date (YYYY-MM-DD)"}}` | paramètre absent, inconnu ou mal formé |
+| 400 | `{"error": {"code": "invalid_param", "param": "day", "expected": "date (YYYY-MM-DD)"}}` | paramètre absent, inconnu, mal formé |
 | 405 | `method_not_allowed` | mauvaise méthode ; l'en-tête `Allow` donne la bonne |
 | 415 | `unsupported_media_type` | corps non vide sans `Content-Type: application/json` |
 | 400 | `title_length` | le code du `check` échoué |

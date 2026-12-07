@@ -876,3 +876,13 @@ Perdu : un anonyme qui s'inscrit dans un autre onglet ne voit plus sa page publi
 Test corrigé pour un défaut du test lui-même : `two_updates_that_move_each_other_s_rows_are_closed` exigeait qu'un des deux travaux soit clos par la garde ; en intégration continue (commit 319d693), sur une machine plus lente où un lot s'arrête au temps avant mille lignes, les deux ont fini d'eux-mêmes. Le test affirme maintenant ce qui compte : les deux travaux sont clos en moins de 500 lots (sans la garde, il en faut plus de 5 000 sur ma machine) et aucune ligne n'est perdue.
 
 Contre-essai n° 24 (binaire e395529) : les quatre corrections tiennent ; matrice rejouée avec 30 flux et 32 écritures, aucun signal manquant ni en trop ; l'inscription d'un tiers ne prévient que les sept pages qui lisent vraiment `auth_user` ; 23 chemins, flux anonyme et page d'accord partout ; les signaux de session ne passent pas d'un compte à l'autre. Restes, de gravité basse, en cours : un compte sans rôle ouvre le flux d'une page que sa règle lui refuse ; E0512 se contourne par une inclusion (zone dans un `{{#each}}` via `{{> part}}`) ; durée d'une session non trouvée dans la spécification (une horloge avancée de 400 jours ne ferme pas la session), à éclaircir.
+
+### Révocation des jetons, flux jugé comme la page, E0512 par inclusion (7 décembre 2026)
+
+Règles dans `docs/02-langage-v0.md`, dernière section. Deux sous-agents en worktree ; 551 tests après fusion.
+
+- **`auth_revoke_tokens`** : ajout au langage, décidé parce qu'un jeton volé restait valable pour toujours. Seule action `auth_*` intégrée exposable par une route (un client d'API doit pouvoir révoquer son propre jeton). Test aligné : `crates/lingot-check/tests/reference.rs` compte cinq actions intégrées. Messages E0603, E0604, E0801 précisés. Non fait : liste des jetons ; remplissage de l'index non mesuré sur une grosse base ; un binaire plus ancien qui rouvre la base crée des jetons non révocables ; formulaire à champ inconnu qui revient avec un résultat vide, non expliqué.
+- **Flux jugé comme la page** (contre-essai n° 24, C.1) : une ouverture de flux coûte les lectures d'un rendu. Tout refus de la page refuse le flux, 400 et 500 compris (option la plus stricte). Test aligné : `suites.rs` attend `location.pathname + location.search`. Pendant une heure (cache du script), un navigateur resté en version 3 n'a pas de direct sur une page à paramètre de requête obligatoire.
+- **E0512 par inclusion** (C.2) : `{{> content}}` compte comme une inclusion.
+- **Durée d'une session** (C.3) : trente jours fixes, heure réelle ; documentée. Laissé : flux qui survit à l'expiration, sessions expirées jamais purgées.
+- Non revérifié par le testeur à cette date.

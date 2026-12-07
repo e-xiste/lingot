@@ -38,5 +38,5 @@ page "/reset" (token text = '') render "reset.html";
 - `let t = random_token();` : 43 caractères imprévisibles ; aucune autre forme.
 - Adresse inconnue : rien n'est écrit, même réponse.
 - `unscoped (...)` : ces lignes sont trouvées par le jeton, pas par `session.user_id` ; sans lui, E0305.
-- `auth_set_password(<compte>, :password);` : codes `password_too_short`, `not_found` (compte `null` ou absent) ; ferme les sessions du compte, garde ses jetons d'API. Changer le sien : `auth_set_password(session.user_id, :password);`, règle `authenticated`.
+- `auth_set_password(<compte>, :password);` : codes `password_too_short`, `not_found` (compte `null` ou absent) ; ferme les sessions du compte, garde ses jetons d'API (`auth_revoke_tokens(<compte>, null);` les supprime). Changer le sien : `auth_set_password(session.user_id, :password);`, règle `authenticated`.
 - Un programme envoie `outbox`, lue par une vue `operator` (`lingot://recettes/operateur`).
