@@ -997,3 +997,14 @@ Suite de l'ordre fixé (types manquants, après le décimal) et premier pas vers
 Choix : lectures typées qui rendent `null` (absent, `null`, autre type) plutôt qu'une erreur, pour que l'agent écrive un `check` explicite ; pointeur JSON littéral seulement, vérifié à la compilation ; aucun opérateur sur le document lui-même (E0223, un seul code) ; `response.json` nul plutôt que tronqué. Choix du sous-agent, gardés : `DATA_FORMAT` passe à 2 sans condition (option la plus stricte : un binaire au format 1 ne relirait ni le modèle ni un travail portant un `json`) ; 33 niveaux d'imbrication ; une chaîne JSON envoyée par l'API reste une chaîne ; `lingot-store` dépend de `lingot-syntax` (crate interne). Le sous-agent n'avait pas inscrit E0223 au catalogue : ajouté avec sa fiche et son déclencheur minimal. Test aligné : `crates/lingot-mcp/tests/mcp.rs` attend 25 ressources (recette `json`). La spécification MCP a perdu « arrête la vue ou l'action » et « Utilisateur » est devenu « Compte » pour tenir sous 19 500 octets.
 
 Non fait : itération sur un tableau JSON (une ligne par élément), tranche suivante ; mesures sur de gros documents.
+
+### Ingérer un flux : `json_each` (7 décembre 2026)
+
+Seconde tranche du JSON, pour le portail d'annonces. Conception fixée par moi, écrite par un sous-agent ; règles dans `docs/02-langage-v0.md`, recette `lingot://recettes/flux`. Écarts du sous-agent, gardés : alias sans `as` (comme une table ou `generate_series`) ; jointure par clé unique admise (triviale) ; chaque élément compte dans `max_rows_read` (le plus strict). Mesure du sous-agent : 10 000 éléments ingérés par l'API en 85 à 93 ms, index `unique` et transaction compris.
+
+Limites ouvertes, qui comptent pour le portail :
+- **Plafond de 64 Kio** : un document `json` fait au plus 65 536 octets, donc une réponse de partenaire réaliste plafonne vers 800 à 1 000 offres ; au-delà, `response.json` est nul et l'ingestion rend zéro ligne en réussissant. La recette impose `check :doc is not null` et la lecture par pages. À traiter : un plafond plus grand pour `response.json` d'un effet (jamais rangé tel quel), borné en mémoire.
+- **Pas de mise à jour depuis le flux** : seul `on conflict do nothing` existe ; il faudrait `on conflict (cols) do update set c = excluded.c`.
+- Une expression projetée vers une colonne `not null` n'est pas rendue non nulle par le `where ... is not null` : `coalesce` obligatoire.
+
+Test vu instable une fois pendant la suite du sous-agent, sans lien : `batches_guard::two_jobs_that_feed_each_other…` (machine chargée) ; passé trois fois ensuite.

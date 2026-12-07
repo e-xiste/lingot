@@ -38,6 +38,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/json.md"),
     ),
     (
+        "flux",
+        "Ingérer un flux partenaire : une ligne par élément d'un tableau JSON (json_each)",
+        include_str!("../resources/recettes/flux.md"),
+    ),
+    (
         "lots",
         "Écrire ou supprimer des milliers de lignes sans retenir les autres écritures : in batches",
         include_str!("../resources/recettes/lots.md"),

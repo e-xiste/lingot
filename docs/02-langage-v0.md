@@ -1532,3 +1532,11 @@ Précisions après le second contre-essai du rapport n° 28 (7 décembre 2026) :
 - Effets : `response.json` est le corps analysé, ou `null` s'il n'est pas du JSON valide en UTF-8, a des clés en double ou dépasse 65 536 octets (là où `response.body` est tronqué) ; il ne va qu'à un paramètre `x json = null`.
 - Ajouter une colonne `json` est une migration ordinaire ; changer un type vers ou depuis `json` est refusé.
 - Format des données : 2. Un binaire au format 1 refuse d'ouvrir une base écrite par celui-ci, sans rien écrire.
+
+## Ingérer un flux : `json_each` (7 décembre 2026)
+
+- `from json_each(j, '/p') e` (alias sans `as`) n'est admis qu'en première source du `select` d'un `insert ... select` d'action ; ailleurs (vue, `let`, `exists`, `array`, règle, `check`) : E0408. `j` est un `json` constant pour l'instruction (paramètre, variable ou calcul sur eux, jamais une colonne : E0408), lu une fois ; le pointeur suit la règle de `json_text` (E0223), `''` désigne le document entier.
+- Colonnes : `e.value` (`json`, jamais nul ; un élément `null` donne le document `null`) et `e.index` (`int`, depuis 0) ; toute autre : E0202. `j` nul ou pointeur qui ne désigne pas un tableau : aucune ligne.
+- Plus de 10 000 éléments : 400 `too_costly` avant toute lecture, rien n'est écrit ; chaque élément compte dans `max_rows_read`. La borne vaut par source.
+- `where` sur `e`, `exists (...)`, `order by e.index` (ordre de la source, sans tri) ; jointure seulement par égalité sur `id` ou sur toutes les colonnes d'un `unique` (sinon E0408) ; `in batches` refusé (E0902) ; seul `on conflict do nothing`.
+- `explain` : `JsonEach over :doc at '/offers', at most 10000 rows` ; `lingot access` : `ingests: json_each over :doc at '/offers', at most 10000 rows, into offers` (clé `ingests`). `json_each` n'est pas un nom de table (E0209).

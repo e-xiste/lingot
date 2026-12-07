@@ -36,4 +36,4 @@ policy offer: public;
 - La valeur lue se compare, se trie, s'indexe comme une autre ; le `json` lui-même jamais (E0223) : ni `=`, `order by`, `group by`, `||`, index, `unique`, ni dans un `where` hors des fonctions `json_*`.
 - Entrées : par l'API, la valeur JSON telle quelle ; par formulaire, chaîne de requête ou import, le texte est analysé ; invalide : `invalid_param`.
 - Gabarit : `{{ o.raw }}` affiche le texte compact, échappé.
-- `response.json` (effet) : le corps analysé, ou `null` s'il n'est pas du JSON valide ou dépasse 65 536 octets ; seulement vers un paramètre `json = null`.
+- `response.json` (effet) : le corps analysé, ou `null` s'il n'est pas du JSON valide ou dépasse 65 536 octets ; seulement vers un paramètre `json = null`. Une ligne par élément d'un tableau : `lingot://recettes/flux`.
