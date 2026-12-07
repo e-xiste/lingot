@@ -8,7 +8,9 @@ use crate::eval::ExecError;
 use argon2::{Algorithm, Argon2, Params, Version};
 use lingot_check::ir::{Schema, Value};
 use lingot_store::rows::id_key;
-use lingot_store::schema::{TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS};
+use lingot_store::schema::{
+    TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER, TREE_META,
+};
 use lingot_store::{Reader, WriteError, WriteTx, encode_key_part, insert_row};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
@@ -317,12 +319,100 @@ pub fn random_token() -> String {
 /// Crée un jeton d'API et le rend. Il n'est montré qu'ici : seule son
 /// empreinte SHA-256 est stockée.
 pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecError> {
+    ensure_token_index(w)?;
     let id: [u8; 32] = random_bytes();
     let token = format!("lgt_{}", b64_encode(&id));
-    let mut val = user.to_be_bytes().to_vec();
+    let hash = sha256(token.as_bytes());
+    let who = user.to_be_bytes();
+    let mut val = who.to_vec();
     val.extend_from_slice(label.as_bytes());
-    w.put(TREE_AUTH_TOKENS, &sha256(token.as_bytes()), &val)?;
+    w.put(TREE_AUTH_TOKENS, &hash, &val)?;
+    w.put(TREE_AUTH_TOKENS_BY_USER, &[&who[..], &hash[..]].concat(), &[])?;
     Ok(token)
+}
+
+/// Marque, dans `meta`, que l'index des jetons par compte est tenu.
+const TOKENS_FORMAT_KEY: &[u8] = b"auth:tokens:format";
+const TOKENS_FORMAT: u8 = 1;
+
+/// Tient l'index des jetons par compte (`auth/tokens/by-user` : le compte,
+/// puis l'empreinte du jeton), une fois par base. Une base créée avant lui a
+/// des jetons sans entrée : l'arbre des jetons est parcouru une seule fois,
+/// ici, et chacun est inscrit sous son compte. Ensuite ce n'est plus qu'une
+/// lecture de `meta`.
+fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
+    let mut buf = Vec::new();
+    if w.get(TREE_META, TOKENS_FORMAT_KEY, &mut buf)? && buf == [TOKENS_FORMAT] {
+        return Ok(());
+    }
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    w.scan(
+        TREE_AUTH_TOKENS,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        &mut |k, v| {
+            if v.len() >= 8 {
+                keys.push([&v[..8], k].concat());
+            }
+            Ok(true)
+        },
+    )?;
+    // Hors du journal d'annulation : ces entrées disent ce que la base
+    // contient déjà, que l'écriture en cours aboutisse ou soit défaite.
+    for k in &keys {
+        w.put_raw(TREE_AUTH_TOKENS_BY_USER, k, &[])?;
+    }
+    w.put_raw(TREE_META, TOKENS_FORMAT_KEY, &[TOKENS_FORMAT])?;
+    Ok(())
+}
+
+/// Révoque les jetons d'API d'un compte : ceux dont le libellé est `label`,
+/// tous si `label` est `None`. Rend leur nombre. Seules les entrées du compte
+/// sont lues (index par compte), jamais l'arbre des jetons en entier.
+pub fn revoke_tokens(w: &WriteTx, user: u64, label: Option<&str>) -> Result<u64, ExecError> {
+    ensure_token_index(w)?;
+    let who = user.to_be_bytes();
+    let mut keys: Vec<Vec<u8>> = Vec::new();
+    // Les clés du compte : celles qui commencent par ses huit octets.
+    w.scan(
+        TREE_AUTH_TOKENS_BY_USER,
+        std::ops::Bound::Included(&who[..]),
+        std::ops::Bound::Unbounded,
+        &mut |k, _| {
+            let mine = k.starts_with(&who);
+            if mine {
+                keys.push(k.to_vec());
+            }
+            Ok(mine)
+        },
+    )?;
+    let mut revoked = 0;
+    let mut val = Vec::new();
+    for k in &keys {
+        let hash = &k[8..];
+        // Le libellé vit dans l'arbre des jetons, après le compte.
+        let known = w.get(TREE_AUTH_TOKENS, hash, &mut val)? && val.len() >= 8 && val[..8] == who;
+        if known && label.is_some_and(|l| l.as_bytes() != &val[8..]) {
+            continue;
+        }
+        // Une entrée d'index sans jeton n'a plus lieu d'être.
+        w.del(TREE_AUTH_TOKENS_BY_USER, k)?;
+        if known {
+            w.del(TREE_AUTH_TOKENS, hash)?;
+            revoked += 1;
+        }
+    }
+    Ok(revoked)
+}
+
+/// Révoque les jetons d'un compte désigné par une action
+/// (`auth_revoke_tokens(<compte>, <libellé>);`). Compte inexistant : code
+/// `not_found`, rien n'est écrit.
+pub fn revoke_tokens_of(w: &WriteTx, schema: &Schema, user: u64, label: Option<&str>) -> Result<u64, ExecError> {
+    if !w.contains(schema.tables[TABLE_AUTH_USER].tree, &id_key(user))? {
+        return Err(ExecError::Failed("not_found".into()));
+    }
+    revoke_tokens(w, user, label)
 }
 
 pub fn token_user(r: &impl Reader, token: &str) -> Result<Option<u64>, ExecError> {

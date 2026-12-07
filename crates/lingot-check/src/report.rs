@@ -1078,6 +1078,9 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 CStmt::Login { .. } => {
                     reads.insert(0);
                 }
+                // Les jetons ne vivent dans aucune table que la source lit :
+                // la ligne `auth:` dit la révocation.
+                CStmt::RevokeTokens { .. } => {}
             }
         }
         out.push(AccessEntry {
@@ -1389,6 +1392,7 @@ pub fn access_text(p: &Program) -> String {
                 .map(|a| match a.as_str() {
                     "auth_signup" => "auth_signup (creates an account and opens its session)",
                     "auth_login" => "auth_login (opens a session)",
+                    "auth_revoke_tokens" => "auth_revoke_tokens (revokes API tokens of an account)",
                     _ => "auth_set_password (changes a password and closes the account's sessions)",
                 })
                 .collect();
@@ -2068,6 +2072,7 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
             CStmt::Signup { param } => ex.line(0, format!("Let {} = auth_signup(...)", let_name(*param))),
             CStmt::Login { param } => ex.line(0, format!("Let {} = auth_login(...)", let_name(*param))),
             CStmt::SetPassword { .. } => ex.line(0, "Call auth_set_password(...)".into()),
+            CStmt::RevokeTokens { .. } => ex.line(0, "Call auth_revoke_tokens(...)".into()),
             CStmt::Perform { name, .. } => ex.line(0, format!("Perform {name}, after the action commits")),
             CStmt::Return { items } => {
                 let list: Vec<&str> = items.iter().map(|i| i.0.as_str()).collect();

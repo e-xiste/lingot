@@ -515,6 +515,17 @@ fn run_body(
                     _ => return Err(ExecError::Failed("not_found".into())),
                 }
             }
+            CStmt::RevokeTokens { user: target, label } => {
+                let label = match ex.eval(label, &mut s)? {
+                    Value::Null => None,
+                    Value::Text(t) => Some(t),
+                    _ => return Err(ExecError::Failed("invalid_param".into())),
+                };
+                match ex.eval(target, &mut s)? {
+                    Value::Id(id) => crate::auth::revoke_tokens_of(w, schema, id, label.as_deref())?,
+                    _ => return Err(ExecError::Failed("not_found".into())),
+                };
+            }
             CStmt::Perform {
                 name,
                 names,

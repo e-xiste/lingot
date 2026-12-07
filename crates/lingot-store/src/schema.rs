@@ -32,7 +32,13 @@ pub const TREE_BATCHES: usize = 9;
 /// exécution est le seul à pouvoir avancer. (Avant le 7 décembre 2026 : sans
 /// le compte ; `lingot-exec` récrit ces clés à sa première écriture.)
 pub const TREE_BATCHES_QUEUE: usize = 10;
-pub const SYS_TREES: [&str; 11] = [
+/// Jetons d'API rangés par compte : clé = compte (8 octets, gros-boutiste)
+/// puis empreinte du jeton (la clé de `auth/tokens`), valeur vide. Révoquer
+/// les jetons d'un compte ne lit que les siens. (Ajouté le 7 décembre 2026 :
+/// `lingot-exec` le remplit à sa première écriture de jeton pour une base
+/// créée avant.)
+pub const TREE_AUTH_TOKENS_BY_USER: usize = 11;
+pub const SYS_TREES: [&str; 12] = [
     "meta",
     "journal",
     "auth/pw",
@@ -44,6 +50,7 @@ pub const SYS_TREES: [&str; 11] = [
     "jobs/by-effect",
     "batches",
     "batches/queue",
+    "auth/tokens/by-user",
 ];
 
 /// Indice de la table intégrée `auth_user`.

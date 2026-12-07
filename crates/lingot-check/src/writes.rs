@@ -62,7 +62,8 @@
 //! **`auth_set_password(compte, ...)`** est couvert si `compte` est
 //! `session.user_id`, un `:p` que la règle compare à `session.user_id`, ou
 //! le compte créé par `auth_signup` dans l'action. Changer le mot de passe
-//! d'un autre compte demande `unscoped (auth_user)`.
+//! d'un autre compte demande `unscoped (auth_user)`. Même règle, même
+//! dérogation, pour le compte de **`auth_revoke_tokens(compte, ...)`**.
 //!
 //! `public` suit la même règle (sans utilisateur ni règle, seule la ligne
 //! créée par l'action reste) ; seul `operator` en est dispensé. La seule
@@ -383,7 +384,8 @@ pub fn write_covered(
     Err(why)
 }
 
-/// Applique la règle au compte visé par `auth_set_password`.
+/// Applique la règle au compte visé par `auth_set_password` ou
+/// `auth_revoke_tokens`.
 pub fn account_covered(schema: &Schema, policy: &Policy, created: &[(usize, usize)], user: &CExpr) -> bool {
     match user {
         CExpr::SessionUser => true,

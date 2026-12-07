@@ -543,6 +543,11 @@ pub enum Builtin {
     Login,
     Logout,
     CreateToken,
+    /// `auth_revoke_tokens(label text = null)` : supprime les jetons d'API du
+    /// compte courant qui portent ce libellé, tous sans libellé. Seule action
+    /// `auth_*` intégrée qu'une route `expose` peut porter : un jeton sert à
+    /// se révoquer.
+    RevokeTokens,
     /// `clock_set(now timestamp = null)` : fige l'horloge de la source, ou la
     /// rend réelle.
     ClockSet,
@@ -631,6 +636,12 @@ pub enum CStmt {
     SetPassword {
         user: CExpr,
     },
+    /// `auth_revoke_tokens(<id>, <libellé>);` : supprime les jetons d'API du
+    /// compte qui portent ce libellé, tous si le libellé vaut `null`.
+    RevokeTokens {
+        user: CExpr,
+        label: CExpr,
+    },
     /// `perform <effet>(...);` : inscrit un travail dans la transaction.
     /// `args` et `types` ont un élément par paramètre de l'effet.
     Perform {
@@ -692,11 +703,20 @@ pub struct AuthCalls {
     pub login: Option<(usize, usize)>,
     /// `auth_set_password` : le nouveau mot de passe.
     pub set_password: Option<usize>,
+    /// `auth_revoke_tokens` : rien à préparer, et autant d'appels que l'action
+    /// en écrit.
+    pub revoke_tokens: bool,
 }
 
 impl AuthCalls {
     pub fn is_empty(&self) -> bool {
-        self.signup.is_none() && self.login.is_none() && self.set_password.is_none()
+        !self.takes_password() && !self.revoke_tokens
+    }
+
+    /// L'action reçoit-elle un mot de passe, que le serveur vérifie ou hache
+    /// avant le fil d'écriture ?
+    pub fn takes_password(&self) -> bool {
+        self.signup.is_some() || self.login.is_some() || self.set_password.is_some()
     }
 
     /// Noms des appels présents, pour `lingot access`.
@@ -710,6 +730,9 @@ impl AuthCalls {
         }
         if self.set_password.is_some() {
             out.push("auth_set_password");
+        }
+        if self.revoke_tokens {
+            out.push("auth_revoke_tokens");
         }
         out
     }

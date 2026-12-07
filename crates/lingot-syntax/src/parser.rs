@@ -872,7 +872,7 @@ impl<'a> Parser<'a> {
             _ => {
                 return self.unexpected(
                     "an action statement",
-                    "statements are `check`, `let`, `insert`, `update`, `delete`, `perform`, `auth_set_password(...)`, `return`; close the body with `end;`",
+                    "statements are `check`, `let`, `insert`, `update`, `delete`, `perform`, `auth_set_password(...)`, `auth_revoke_tokens(...)`, `return`; close the body with `end;`",
                 );
             }
         };

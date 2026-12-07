@@ -1680,6 +1680,17 @@ impl App {
                     .send(program.clone(), Write::CreateToken { user, label: text(0) })
                     .await
             }
+            Some(Builtin::RevokeTokens) => {
+                let user = user.ok_or(ExecError::Unauthenticated)?;
+                // Sans libellé (`null`) : tous les jetons du compte.
+                let label = match params.first() {
+                    Some(Value::Text(t)) => Some(t.to_string()),
+                    _ => None,
+                };
+                self.writer
+                    .send(program.clone(), Write::RevokeTokens { user, label })
+                    .await
+            }
         }
     }
 
@@ -2337,6 +2348,10 @@ impl App {
                     };
                     self.writer.send(program.clone(), Write::ClockSet { at }).await
                 }
+                // La seule action `auth_*` intégrée qu'une route porte : le
+                // compte est celui du jeton. La requête qui révoque son
+                // propre jeton aboutit, la suivante est refusée.
+                Some(Builtin::RevokeTokens) => self.run(live, api.target, args, user, None, peer).await,
                 _ => {
                     self.run_declared(live, api.target, args, user, api.operator, peer)
                         .await

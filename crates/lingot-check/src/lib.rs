@@ -1203,7 +1203,13 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
 fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>, Vec<Option<Action>>) {
     // Règles d'accès : exactement une par vue et par action.
     let mut policies: HashMap<&str, &ast::PolicyDecl> = HashMap::new();
-    let builtins = ["auth_signup", "auth_login", "auth_logout", "auth_create_token"];
+    let builtins = [
+        "auth_signup",
+        "auth_login",
+        "auth_logout",
+        "auth_create_token",
+        "auth_revoke_tokens",
+    ];
     for p in &d.policies {
         let name = p.target.name.as_str();
         let clock = CLOCK_ACTIONS.contains(&name);
@@ -1368,7 +1374,7 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
             "E0305",
             id.span,
             format!("view `{}` has `unscoped (...)`, but a view writes nothing", v.name.name),
-            "remove `unscoped (...)` from this policy: it only exempts the `update`, `delete` and `auth_set_password` of an action from the write check",
+            "remove `unscoped (...)` from this policy: it only exempts the `update`, `delete`, `auth_set_password` and `auth_revoke_tokens` of an action from the write check",
         );
         pol = None;
     }
@@ -1846,9 +1852,24 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             c.err("E0305", a.name.span, msg, fix);
             covered = false;
         }
-        // Même règle pour le compte dont l'action change le mot de passe.
+        // Même règle pour le compte dont l'action change le mot de passe ou
+        // révoque les jetons.
         for st in &stmts {
-            let CStmt::SetPassword { user } = st else { continue };
+            let (user, does, call, other) = match st {
+                CStmt::SetPassword { user } => (
+                    user,
+                    "sets the password",
+                    "auth_set_password(session.user_id, :password);",
+                    "found by a reset token, or changed by an administrator",
+                ),
+                CStmt::RevokeTokens { user, .. } => (
+                    user,
+                    "revokes the API tokens",
+                    "auth_revoke_tokens(session.user_id, :label);",
+                    "an administrator revokes the tokens of a member",
+                ),
+                _ => continue,
+            };
             if writes::account_covered(&c.schema, &policy, &created, user) {
                 continue;
             }
@@ -1860,11 +1881,11 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                 "E0305",
                 a.name.span,
                 format!(
-                    "action `{}` sets the password of an account that its policy `{policy_text}` does not control",
+                    "action `{}` {does} of an account that its policy `{policy_text}` does not control",
                     a.name.name
                 ),
                 format!(
-                    "write `auth_set_password(session.user_id, :password);`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`); an account is only designated by the user's own identity. If the account is another one (found by a reset token, or changed by an administrator), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
+                    "write `{call}`, or pass a parameter that the policy compares to `session.user_id` (`:user_id = session.user_id`); an account is only designated by the user's own identity. If the account is another one ({other}), say so: `policy {}: {};` (the exemption is listed by `lingot access`)",
                     a.name.name,
                     writes::unscoped_with(&c.schema, &rule_text, &unscoped, TABLE_AUTH_USER)
                 ),
@@ -1880,7 +1901,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete` or `auth_set_password` on `{tn}` that its policy leaves uncontrolled",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled",
                         a.name.name
                     ),
                     "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` is never checked",
@@ -1967,7 +1988,16 @@ fn secret_leaks(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Poli
                 }
                 _ => u.expr(expr, false),
             },
-            Stmt::Call { args, .. } => args.iter().take(1).for_each(|v| u.expr(v, false)),
+            // `auth_revoke_tokens` ne reçoit aucun mot de passe : ses deux
+            // arguments sont lus.
+            Stmt::Call { name, args, .. } => {
+                let read = if name.name == "auth_revoke_tokens" {
+                    args.len()
+                } else {
+                    1
+                };
+                args.iter().take(read).for_each(|v| u.expr(v, false))
+            }
             Stmt::Update { sets, cond, .. } => {
                 sets.iter().for_each(|(_, v)| u.expr(v, false));
                 cond.iter().for_each(|v| u.expr(v, false));
@@ -2050,6 +2080,19 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
             Policy::Authenticated,
             Builtin::CreateToken,
             vec![("token".to_string(), ColType::Text)],
+            &["invalid_param"],
+        ),
+        mk(
+            "auth_revoke_tokens",
+            // Sans libellé : tous les jetons du compte.
+            vec![ParamDef {
+                required: false,
+                nullable: true,
+                ..text("label")
+            }],
+            Policy::Authenticated,
+            Builtin::RevokeTokens,
+            vec![("revoked".to_string(), ColType::Int)],
             &["invalid_param"],
         ),
     ];
@@ -2330,10 +2373,15 @@ pub(crate) fn unattended_action(
             w.code,
             id.span,
             format!(
-                "{} `{name}` calls `{}`: {} has no password to give",
+                "{} `{name}` calls `{}`: {} has no {} to give",
                 w.subject,
                 action.auth.names().join("`, `"),
-                w.runner
+                w.runner,
+                if action.auth.takes_password() {
+                    "password"
+                } else {
+                    "account"
+                }
             ),
             format!(
                 "{} an action without `auth_*` calls; accounts and passwords change in actions that a form or a route calls",
