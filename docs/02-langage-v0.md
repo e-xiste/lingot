@@ -1479,3 +1479,14 @@ Une route `delete` refuse un corps annoncé (415) ; un client qui joint toujours
 - Un arbre système (nom qui ne commence ni par `t/`, ni par `u/`, ni par `i/`) présent dans le schéma enregistré et inconnu du binaire fait refuser l'ouverture. Seuls les arbres de table ou d'index que la source a retirés sont vidés par une migration.
 - Les binaires publiés avant cette règle ne lisent pas le format. Pour qu'ils ne vident rien, le modèle enregistré s'écrit `lingot-model 2` : ils ne le relisent pas et ne vident donc aucun arbre qu'ils ne connaissent pas. Ils réécrivent le modèle en forme 1 ; à l'ouverture suivante, un modèle de forme 1 fait refaire l'index des jetons par compte, et les compteurs de lots sont recomptés.
 - Sessions expirées : retirées par un balayage par tranches qui reprend où le précédent s'est arrêté (curseur `auth:sessions:sweep` dans `meta`) : 4 sessions examinées à chaque ouverture de session, 10 000 à chaque purge périodique (toutes les 10 minutes). Seule une session plus vieille que trente jours est retirée.
+
+Précisions sur `decimal(s)` après le rapport n° 26 (7 décembre 2026) :
+
+- `sum` est exact : seul le total final est contrôlé ; il rend `overflow` s'il ne tient pas sur 64 bits, quel que soit l'ordre de lecture des lignes (vaut aussi pour `int`).
+- Une comparaison ne déborde jamais : un `int` trop grand pour l'échelle est plus grand (ou plus petit) que tout décimal, y compris dans `between`, `in` et les bornes d'index. Seuls `+`, `-`, `*` et `round` hors comparaison rendent `overflow`.
+- Un paramètre de page `int` passé à un argument `decimal(s)` d'un `load` est promu ; s'il ne tient pas à cette échelle, la page répond `overflow`.
+- `decimal` et `round` ne nomment ni une fonction ni un prédicat (E0207).
+- Échelles différentes : le `fix` de E0205 propose une écriture qui garde la valeur (`1.50 + 1.25`, ou `round(x, n)` vers la plus grande échelle) ; il ne propose une valeur arrondie que quand l'échelle reçue l'impose, en le disant.
+- Gabarit : un entier comparé à un décimal doit tenir sur 64 bits à son échelle (E0505).
+- Un nombre JSON suit la RFC 8259 (ni zéro en tête, ni point sans chiffre) : sinon `invalid_json`, pour `int` comme pour `decimal`. La forme chaîne suit la règle des entrées texte.
+- `||` convertit un `decimal(s)` en texte avec ses `s` décimales (`12.50`) ; `lpad` le refuse.

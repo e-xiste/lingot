@@ -40,5 +40,5 @@ policy reprice: authenticated unscoped (articles);
 - `round(x, n)` change d'échelle, au plus proche, moitié loin de zéro ; `round(x, 0)` est un `int`. Échelles différentes : E0205, passe par `round`.
 - Division : seulement `round(a / b, n)`, entre décimaux ou `int`. `/` nu et `%` sont refusés.
 - `sum`, `min`, `max` gardent l'échelle. Tri, index et curseur comme un `int`.
-- Codes : `overflow`, `division_by_zero`.
+- `a || x` donne `12.50`. Codes : `overflow`, `division_by_zero`.
 - Migration : changer d'échelle est refusé ; ajoute une colonne.
