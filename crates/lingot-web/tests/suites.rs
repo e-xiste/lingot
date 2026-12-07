@@ -180,7 +180,7 @@ action join_as(role role) as
 begin
   insert into profiles (user_id, role) values (session.user_id, :role);
 end;
-policy join_as: authenticated;
+policy join_as: authenticated unscoped (profiles);
 expose action join_as as post \"/api/join\";
 
 action book(service_id id, start timestamp) as

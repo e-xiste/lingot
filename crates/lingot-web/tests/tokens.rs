@@ -104,7 +104,7 @@ action promote() as
 begin
   insert into members (user_id, admin) values (session.user_id, true);
 end;
-policy promote: authenticated;
+policy promote: authenticated unscoped (members);
 expose action promote as post \"/api/promote\";
 
 action expel(uid id, label text = null) as

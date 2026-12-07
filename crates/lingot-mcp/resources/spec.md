@@ -83,7 +83,7 @@ view note_detail(note_id id) returns one as
 - Recherche : `contains(t, motif)`, sous-chaîne octet pour octet (`%`, `_` littéraux ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Filtre après lecture, jamais une borne d'index.
 - Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses. Plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
 - Parcours déclaré : une vue sans égalité sur sa première table finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. `lingot://recettes/listes`.
-- `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux (`case when :d <> 0 then :n / :d else 0 end`).
+- `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux.
 - Calcul entre `int` : `+ - * / %` (`set qty = qty + 1`, `sum(l.qty * l.price)`) ; `/` tronque : arrondi `(p * :pct + 50) / 100`. `date ± int` (jours), `date - date`. `null` donne `null` ; erreurs `overflow`, `division_by_zero`. `n.due >= today() - 7` borne l'index ; un calcul sur une colonne de la table filtre.
 - Durée : `interval '90 minutes'` (`second minute hour day` ; `:n * interval '1 minute'`), jamais colonne, paramètre ni résultat. `timestamp ± interval` ; `timestamp - timestamp` se compare à une durée ; `date ± interval` : l'instant à cette heure locale (`:d + interval '9 hours'` ; le jour : `n.at >= :d + interval '0 seconds' and n.at < :d + interval '1 day'`).
 - `extract(c from x)`, un `int` : `year month day hour minute second dow` (0 = dimanche) `epoch`, en heure locale ; `epoch` d'une durée : ses secondes. `date(ts)` : jour local.
@@ -124,7 +124,7 @@ policy my_notebooks: authenticated;
 - `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'`or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`.
+Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`. Un rôle qu'une règle éprouve (`m.role = 'owner'`) s'écrit sous un rôle au moins égal, à la création, ou sans droit.
 
 Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 
@@ -165,7 +165,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une 
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (`lingot://recettes/direct`).
-- Interdits : `<script>` et les attributs `on*` ; toute interpolation `{{...}}` dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>` (permises en littéral : `<meta charset="utf-8">`).
+- Interdits : `<script>` et les attributs `on*` ; toute interpolation `{{...}}` dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières, jamais l'intérieur d'une balise.
 
 ```html
@@ -193,4 +193,4 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. Nom écrit en entier, fichier existant. `style=` et `<style>` sont neutralisés.
+- Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. `style=` et `<style>` sont neutralisés.

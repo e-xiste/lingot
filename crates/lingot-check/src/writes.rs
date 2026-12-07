@@ -88,6 +88,13 @@
 //! règle d'accès, `select` d'une action) range les lignes de `M` par `c`
 //! derrière une règle ; `D` autre qu'`auth_user`, ou colonne de compte
 //! `default session.user_id`. Seule issue : `unscoped (D)`.
+//!
+//! **Colonnes de rôle** (7 décembre 2026, `roles.rs`) : une colonne qu'une
+//! règle compare à une valeur sur la ligne de l'utilisateur (`m.role =
+//! 'owner'`) ne s'écrit que sous une règle qui exige un rôle ayant au moins
+//! les droits de la valeur écrite (ou par le propriétaire du conteneur), par
+//! la ligne créatrice, avec une valeur sans droit, ou sous `unscoped (M)` ;
+//! sinon toute règle qui l'éprouve est refusée (E0305).
 
 use crate::authority::Trust;
 use crate::ir::*;

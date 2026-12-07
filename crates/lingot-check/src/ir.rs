@@ -1255,6 +1255,9 @@ pub struct AuthorityCol {
     /// Pour une colonne écartée : l'écriture qui l'écarte, lisible
     /// (`action new_list (actions.lingot:3) inserts :parent ...`).
     pub why: Option<String>,
+    /// Une colonne de rôle (`roles.rs`) : une règle compare sa valeur sur
+    /// la ligne de l'utilisateur, plutôt qu'une colonne qui désigne une ligne.
+    pub role: bool,
 }
 
 /// `effect <nom>(...) as <méthode> "<url>" ...` : un appel HTTP sortant. Le

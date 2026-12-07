@@ -1374,8 +1374,9 @@ pub fn access_json(p: &Program) -> String {
     }
     for a in &p.authority {
         entries.push(format!(
-            "{{\"name\":{},\"kind\":\"authority\",\"trusted\":{}{}}}",
+            "{{\"name\":{},\"kind\":\"{}\",\"trusted\":{}{}}}",
             json_str(&format!("{}.{}", a.table, a.column)),
+            if a.role { "role" } else { "authority" },
             a.trusted,
             a.why
                 .as_ref()
@@ -1509,27 +1510,41 @@ fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[Authorit
 
 /// Section `authority` : les colonnes qui désignent une ligne (clés
 /// étrangères, colonnes de compte), celles sur lesquelles une règle peut
-/// s'appuyer et celles qu'une écriture libre écarte (`authority.rs`).
+/// s'appuyer et celles qu'une écriture libre écarte (`authority.rs`) ; puis
+/// les colonnes de rôle, retenues et écartées (`roles.rs`).
 fn authority_text(cols: &[AuthorityCol]) -> String {
     if cols.is_empty() {
         return String::new();
     }
     let mut out = "authority (columns a policy may tie a row to the user through)\n".to_string();
-    let trusted: Vec<String> = cols
-        .iter()
-        .filter(|a| a.trusted)
-        .map(|a| format!("{}.{}", a.table, a.column))
-        .collect();
-    if !trusted.is_empty() {
-        out.push_str(&format!("  trusted: {}\n", trusted.join(", ")));
-    }
-    for a in cols.iter().filter(|a| !a.trusted) {
-        out.push_str(&format!(
-            "  not trusted: {}.{}: {}\n",
-            a.table,
-            a.column,
-            a.why.as_deref().unwrap_or("written freely")
-        ));
+    for role in [false, true] {
+        let trusted: Vec<String> = cols
+            .iter()
+            .filter(|a| a.trusted && a.role == role)
+            .map(|a| format!("{}.{}", a.table, a.column))
+            .collect();
+        let (yes, no) = if role {
+            ("roles trusted", "role not trusted")
+        } else {
+            ("trusted", "not trusted")
+        };
+        if !trusted.is_empty() {
+            out.push_str(&format!("  {yes}: {}\n", trusted.join(", ")));
+        }
+        // Une colonne de rôle retenue grâce à `unscoped` : la dérogation.
+        for a in cols.iter().filter(|a| a.trusted && a.role == role) {
+            if let Some(w) = &a.why {
+                out.push_str(&format!("  role under `unscoped`: {}.{}: {w}\n", a.table, a.column));
+            }
+        }
+        for a in cols.iter().filter(|a| !a.trusted && a.role == role) {
+            out.push_str(&format!(
+                "  {no}: {}.{}: {}\n",
+                a.table,
+                a.column,
+                a.why.as_deref().unwrap_or("written freely")
+            ));
+        }
     }
     out
 }
