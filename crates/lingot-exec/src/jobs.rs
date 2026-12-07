@@ -78,6 +78,10 @@ pub enum Stored {
     /// Décimal : la valeur mise à l'échelle et son échelle, pour refuser un
     /// travail dont le paramètre a changé d'échelle depuis.
     Dec(i64, u8),
+    /// Document `json`, sous sa forme compacte : distinct d'un texte, pour
+    /// refuser un travail dont le paramètre a changé de type depuis
+    /// (étiquette 9, format de données 2).
+    Json(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +150,7 @@ impl Cursor<'_> {
             6 => Stored::Ts(self.i64()?),
             7 => Stored::Enum(self.text()?),
             8 => Stored::Dec(self.i64()?, self.u8()?),
+            9 => Stored::Json(self.text()?),
             _ => return None,
         })
     }
@@ -188,6 +193,10 @@ pub(crate) fn put_stored(out: &mut Vec<u8>, p: &Stored) {
             out.push(8);
             out.extend_from_slice(&n.to_le_bytes());
             out.push(*scale);
+        }
+        Stored::Json(s) => {
+            out.push(9);
+            put_text(out, s);
         }
     }
 }
@@ -285,6 +294,7 @@ impl Job {
                 (Stored::Dec(n, s), ColType::Decimal(d)) if *s == d => Value::Int(*n),
                 (Stored::Id(n), ColType::Id) => Value::Id(*n),
                 (Stored::Text(s), ColType::Text) => Value::text(s),
+                (Stored::Json(s), ColType::Json) => Value::text(s),
                 (Stored::Date(d), ColType::Date) => Value::Date(*d),
                 (Stored::Ts(t), ColType::Timestamp) => Value::Ts(*t),
                 (Stored::Enum(s), ColType::Enum(e)) => {
@@ -308,7 +318,10 @@ pub fn stored(v: &Value, ty: ColType, enums: &[Vec<String>]) -> Option<Stored> {
             _ => Stored::Int(*n),
         },
         Value::Id(n) => Stored::Id(*n),
-        Value::Text(s) => Stored::Text(s.to_string()),
+        Value::Text(s) => match ty {
+            ColType::Json => Stored::Json(s.to_string()),
+            _ => Stored::Text(s.to_string()),
+        },
         Value::Date(d) => Stored::Date(*d),
         Value::Ts(t) => Stored::Ts(*t),
         Value::Enum(r) => match ty {

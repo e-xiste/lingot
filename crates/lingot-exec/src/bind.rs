@@ -31,6 +31,10 @@ pub fn expected(def: &ParamDef, enums: &[Vec<String>]) -> String {
             "decimal({s}): digits, then optionally a point and 1 to {s} digit(s), like 12.{}; no exponent, space, comma or thousands separator",
             &"505050505"[..usize::from(s.min(2))]
         ),
+        ColType::Json => format!(
+            "json: one JSON document (RFC 8259), without a key twice in one object, at most {} bytes once compact",
+            lingot_syntax::json::DOC_MAX_BYTES
+        ),
     };
     if def.required { format!("{ty}, required") } else { ty }
 }
@@ -86,6 +90,7 @@ pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) 
             ColType::Id | ColType::Int => "JSON number",
             ColType::Decimal(_) => "JSON string or number",
             ColType::Bool => "JSON boolean",
+            ColType::Json => "any JSON value",
             _ => "JSON string",
         };
         BadParam {
@@ -101,6 +106,12 @@ pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) 
                 Ok(def.default.clone())
             }
         }
+        // Un `json` prend la valeur telle quelle, quelle qu'elle soit : un
+        // objet, un tableau, mais aussi une chaîne, qui reste une chaîne JSON
+        // (elle n'est pas relue comme un document).
+        Some(j) if def.ty == ColType::Json => lingot_syntax::json::canonical_of(j)
+            .map(|c| Value::Text(c.into()))
+            .ok_or_else(json_bad),
         Some(Json::Bool(b)) if def.ty == ColType::Bool => Ok(Value::Bool(*b)),
         Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int | ColType::Decimal(_)) => {
             parse_text(def.ty, n, enums).ok_or_else(json_bad)
@@ -135,6 +146,9 @@ pub fn json_value(v: &Value, ty: &Ty, enums: &[Vec<String>], out: &mut String) {
             write_text(v, *t, enums, out);
             out.push('"');
         }
+        // Un `json` sort comme JSON, pas comme chaîne : sa forme compacte,
+        // vérifiée à l'entrée.
+        (Value::Text(doc), Ty::Scalar(ColType::Json)) => out.push_str(doc),
         (Value::Id(_) | Value::Int(_) | Value::Bool(_), Ty::Scalar(t)) => write_text(v, *t, enums, out),
         (_, Ty::Scalar(t)) => {
             let mut s = String::new();

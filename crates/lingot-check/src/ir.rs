@@ -255,6 +255,61 @@ pub enum CExpr {
     Agg(usize),
     /// Clé de groupe, dans une requête groupée.
     GroupKey(usize),
+    /// Lecture typée d'un document `json` (`json_text`, `json_int`,
+    /// `json_decimal`, `json_bool`, `json_get`) au chemin littéral de
+    /// `JsonRead`. Nul si le document est nul, si le chemin ne désigne rien,
+    /// désigne un `null` JSON ou une valeur d'un autre type.
+    Json(Box<JsonRead>, Box<CExpr>),
+}
+
+/// Ce que lit `CExpr::Json`, et où.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JsonRead {
+    pub kind: JsonKind,
+    /// Le pointeur JSON tel qu'écrit dans la source (`'/a/0/b'`).
+    pub pointer: String,
+    /// Ses jetons, `~0` et `~1` décodés.
+    pub tokens: Vec<String>,
+}
+
+/// Type rendu par une lecture `json_*`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonKind {
+    /// `json_text` : une chaîne JSON.
+    Text,
+    /// `json_int` : un nombre entier (sans point ni exposant) dans les bornes
+    /// d'un `int`.
+    Int,
+    /// `json_decimal(j, p, s)` : un nombre sans exposant, d'au plus `s`
+    /// décimales, dans les bornes d'un `decimal(s)`. Jamais arrondi.
+    Decimal(u8),
+    /// `json_bool` : `true` ou `false`.
+    Bool,
+    /// `json_get` : le sous-document, sous forme compacte.
+    Get,
+}
+
+impl JsonKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            JsonKind::Text => "json_text",
+            JsonKind::Int => "json_int",
+            JsonKind::Decimal(_) => "json_decimal",
+            JsonKind::Bool => "json_bool",
+            JsonKind::Get => "json_get",
+        }
+    }
+
+    /// Type de la valeur rendue.
+    pub fn ty(self) -> ColType {
+        match self {
+            JsonKind::Text => ColType::Text,
+            JsonKind::Int => ColType::Int,
+            JsonKind::Decimal(s) => ColType::Decimal(s),
+            JsonKind::Bool => ColType::Bool,
+            JsonKind::Get => ColType::Json,
+        }
+    }
 }
 
 /// Calcul arrondi de `CExpr::Round`. `to` est l'échelle du résultat, telle
@@ -1145,6 +1200,10 @@ pub enum EffectArg {
     Status,
     /// `response.body` : texte, tronqué à `EFFECT_BODY_MAX` octets.
     Body,
+    /// `response.json` : le corps entier analysé comme valeur `json`
+    /// (forme compacte) ; nul s'il dépasse `EFFECT_BODY_MAX` octets ou n'est
+    /// pas un document valide.
+    Json,
 }
 
 /// Texte d'un prédicat : son nom, ses paramètres (`id id, day date`) et son

@@ -221,7 +221,8 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => expr_scans(p, a, out),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => expr_scans(p, a, out),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
@@ -1596,7 +1597,8 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => collect_expr_slots(a, slots),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => collect_expr_slots(a, slots),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
@@ -1692,6 +1694,13 @@ impl Ex<'_> {
             CExpr::Unary(UnOp::FileName, a) => format!("file_name({})", self.expr(a, params)),
             CExpr::Unary(UnOp::FileSize, a) => format!("file_size({})", self.expr(a, params)),
             CExpr::Unary(UnOp::FileType, a) => format!("file_type({})", self.expr(a, params)),
+            CExpr::Json(r, a) => {
+                let path = r.pointer.replace('\'', "''");
+                match r.kind {
+                    JsonKind::Decimal(s) => format!("json_decimal({}, '{path}', {s})", self.expr(a, params)),
+                    k => format!("{}({}, '{path}')", k.name(), self.expr(a, params)),
+                }
+            }
             CExpr::Concat(v) => v.iter().map(|x| self.expr(x, params)).collect::<Vec<_>>().join(" || "),
             CExpr::Arith(op, a, b) => {
                 let side = |x: &CExpr, right: bool| match x {
@@ -1743,7 +1752,8 @@ impl Ex<'_> {
             | CExpr::Unary(_, a)
             | CExpr::Not(a)
             | CExpr::IsNull(a, _)
-            | CExpr::InList(a, _) => self.sub(a, params, depth),
+            | CExpr::InList(a, _)
+            | CExpr::Json(_, a) => self.sub(a, params, depth),
             CExpr::Coalesce(a, b)
             | CExpr::Cmp(_, a, b)
             | CExpr::Contains(a, b)

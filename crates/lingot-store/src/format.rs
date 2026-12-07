@@ -18,7 +18,14 @@ use crate::schema::TREE_META;
 /// couvre les arbres de `SYS_TREES` et les formes stockées du 7 décembre
 /// 2026. Tout ajout d'arbre système ou de forme stockée l'augmente (voir
 /// `SYS_TREES`).
-pub const DATA_FORMAT: u64 = 1;
+///
+/// 2 : le type `json` (7 décembre 2026). Colonne `json` dans le modèle
+/// enregistré, que le binaire de format 1 ne relit pas ; valeur `json`
+/// gardée dans un travail d'effet ou de lot (étiquette 9), qu'il ne décode
+/// pas. Toute base ouverte en écriture par ce binaire passe au format 2,
+/// qu'elle ait une colonne `json` ou non : la règle la plus simple à tenir,
+/// et la plus stricte.
+pub const DATA_FORMAT: u64 = 2;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.

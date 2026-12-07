@@ -1958,6 +1958,17 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
     }
 }
 
+/// Un `json` comparé dans un gabarit : E0505, avec la lecture à faire dans
+/// la vue.
+fn json_compared(c: &mut Compiler, sp: Span, p: &[String]) {
+    c.err(
+        "E0505",
+        sp,
+        format!("`{}` is a `json` value and cannot be compared", p.join(".")),
+        "compare a part of the document instead: select it in the view with a `json_*` function (`json_text(x.data, '/status') as status`) and write `{{#if status == 'ok'}}`; `{{#if <json path>}}` alone tests that the value is not null",
+    );
+}
+
 fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
     Some(match e {
         TExpr::Path(p, sp) => match resolve(c, env, p, *sp)? {
@@ -1981,6 +1992,10 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
                 (TExpr::Path(p, sp), TExpr::Path(q, sq)) => {
                     let (x, y) = (resolve(c, env, p, *sp), resolve(c, env, q, *sq));
                     match (x?, y?) {
+                        (Resolved::Scalar(_, ColType::Json), _) | (_, Resolved::Scalar(_, ColType::Json)) => {
+                            json_compared(c, *sp, p);
+                            return None;
+                        }
                         (Resolved::Scalar(s1, t1), Resolved::Scalar(s2, t2)) if t1 == t2 => Cond::EqSrc(s1, s2),
                         _ => {
                             c.err(
@@ -2004,6 +2019,10 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
                         return None;
                     };
                     let v = match (lit, ty) {
+                        (_, ColType::Json) => {
+                            json_compared(c, *sp, p);
+                            return None;
+                        }
                         (TExpr::Str(s), ColType::Text) => Value::text(s),
                         (TExpr::Str(s), ColType::Enum(en)) => {
                             match c.enum_vals[en as usize].iter().position(|v| v == s) {

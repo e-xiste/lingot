@@ -165,6 +165,7 @@ fn type_name(schema: &Schema, ty: ColType) -> String {
         // L'échelle fait partie du type : la changer est un changement de
         // type, que la migration refuse.
         ColType::Decimal(s) => format!("decimal({s})"),
+        ColType::Json => "json".into(),
     }
 }
 
@@ -179,6 +180,7 @@ fn col_type(ty: &str) -> Option<ColType> {
         "date" => ColType::Date,
         "timestamp" => ColType::Timestamp,
         "file" => ColType::File,
+        "json" => ColType::Json,
         t if t.starts_with("enum:") => ColType::Enum(0),
         t if t.starts_with("decimal(") => {
             let scale: u8 = t.strip_prefix("decimal(")?.strip_suffix(')')?.parse().ok()?;
@@ -1518,6 +1520,49 @@ mod tests {
             ]
         );
         assert_eq!(sync(&b.store, &s, &[], Mode::Refuse), Ok(Outcome::default()));
+    }
+
+    /// Ajouter une colonne `json` est une migration ordinaire ; passer une
+    /// colonne de `text` à `json` (ou l'inverse) est un changement de type,
+    /// refusé.
+    #[test]
+    fn json_columns_migrate_like_any_column() {
+        let a = notes_v1();
+        let b = base("json", &a);
+        let mut s = notes_v1();
+        s.tables[1].cols.push(col("meta", ColType::Json, false, None));
+        let types: Vec<ColType> = s.tables[1].cols.iter().map(|c| c.ty).collect();
+        s.tables[1].layout = RowLayout::new(&types);
+        reopen(&b, &s);
+        let done = sync(&b.store, &s, &[], Mode::Apply).unwrap();
+        assert_eq!(done.plan, ["add column notes.meta json (3 rows)"]);
+        assert_eq!(rows(&b, &s, "notes")[0][3], Value::Null);
+        assert!(Model::of(&s).to_text().contains("  column meta json\n"));
+        assert_eq!(Model::parse(&Model::of(&s).to_text()), Some(Model::of(&s)));
+
+        for (from, to) in [(ColType::Json, ColType::Text), (ColType::Text, ColType::Json)] {
+            let mut t = s.clone();
+            t.tables[1].cols[3].ty = to;
+            let types: Vec<ColType> = t.tables[1].cols.iter().map(|c| c.ty).collect();
+            t.tables[1].layout = RowLayout::new(&types);
+            if from == ColType::Text {
+                // D'abord une base dont la colonne est un `text`.
+                let mut u = s.clone();
+                u.tables[1].cols[3].ty = ColType::Text;
+                u.tables[1].layout = RowLayout::new(&[ColType::Id, ColType::Text, ColType::Enum(0), ColType::Text]);
+                let b2 = base("json-from-text", &a);
+                reopen(&b2, &u);
+                sync(&b2.store, &u, &[], Mode::Apply).unwrap();
+                reopen(&b2, &t);
+                let e = sync(&b2.store, &t, &[], Mode::Apply).unwrap_err();
+                assert!(e.message.contains("changes type from `text` to `json`"), "{e}");
+            } else {
+                reopen(&b, &t);
+                let e = sync(&b.store, &t, &[], Mode::Apply).unwrap_err();
+                assert!(e.message.contains("changes type from `json` to `text`"), "{e}");
+                reopen(&b, &s);
+            }
+        }
     }
 
     #[test]

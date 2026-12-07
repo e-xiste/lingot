@@ -127,7 +127,7 @@ pub struct Checked {
     pub errors: Vec<Diagnostic>,
 }
 
-const BUILTIN_TYPES: [&str; 9] = [
+const BUILTIN_TYPES: [&str; 10] = [
     "id",
     "int",
     "decimal",
@@ -137,9 +137,15 @@ const BUILTIN_TYPES: [&str; 9] = [
     "timestamp",
     "interval",
     "file",
+    "json",
 ];
-const BUILTIN_FUNCS: [&str; 23] = [
+const BUILTIN_FUNCS: [&str; 28] = [
     "round",
+    "json_text",
+    "json_int",
+    "json_decimal",
+    "json_bool",
+    "json_get",
     "contains",
     "starts_with",
     "only",
@@ -380,6 +386,7 @@ pub fn check(src: &SourceSet) -> Checked {
         link: false,
         file_ok: false,
         file_view: false,
+        in_where: 0,
         view_scan: compile::ViewScan::No,
         paged_view: false,
         effects: Vec::new(),
@@ -753,6 +760,15 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                             col.span,
                             format!("column `{}` is a `file` and cannot be part of `unique`", col.name),
                             "remove it from `unique (...)`: a file is neither compared nor indexed; make its row unique by another column (an owner, a name stored as `text`)",
+                        );
+                        ok = false;
+                    }
+                    Some(ci) if c.schema.tables[ti].cols[ci].ty == ColType::Json => {
+                        c.err(
+                            "E0223",
+                            col.span,
+                            format!("column `{}` is a `json` and cannot be part of `unique`", col.name),
+                            format!("remove it from `unique (...)`: a `json` value is neither compared nor indexed; keep the value that must be unique in its own column (`text`, `int`...), filled from the document with `json_text(:data, '/ref')` in the action; {}", compile::JSON_FIX),
                         );
                         ok = false;
                     }

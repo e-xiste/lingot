@@ -468,12 +468,14 @@ fn call_args(
             } if t == "response" => match field.as_str() {
                 "status" => Some((EffectArg::Status, Some(ColType::Int), false)),
                 "body" => Some((EffectArg::Body, Some(ColType::Text), false)),
+                // Le corps analysé : nul s'il n'est pas un document `json` valide.
+                "json" => Some((EffectArg::Json, Some(ColType::Json), true)),
                 other => {
                     c.err(
                         "E0801",
                         value.span,
                         format!("`response.{other}` does not exist"),
-                        "an answer gives `response.status` (an `int`, 0 without answer) and `response.body` (a `text`, at most 65536 bytes)",
+                        "an answer gives `response.status` (an `int`, 0 without answer), `response.body` (a `text`, at most 65536 bytes) and `response.json` (the body as a `json` value, null when it is not valid JSON or longer than 65536 bytes; pass it to a parameter declared `<name> json = null`)",
                     );
                     None
                 }
@@ -494,7 +496,7 @@ fn call_args(
                 c.err(
                     "E0801",
                     value.span,
-                    "an argument of `then` or `else` is a parameter of the effect, a literal, `response.status` or `response.body`",
+                    "an argument of `then` or `else` is a parameter of the effect, a literal, `response.status`, `response.body` or `response.json`",
                     "write `then action_name(id => :id, status => response.status, body => response.body)`; the action computes the rest",
                 );
                 None

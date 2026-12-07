@@ -9,4 +9,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+# Crate du dépôt, sans dépendance : son analyseur JSON lit les valeurs `json`.
+lingot-syntax = { path = "../lingot-syntax" }
 redb = "5.0.1"

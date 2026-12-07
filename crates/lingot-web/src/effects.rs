@@ -18,7 +18,7 @@
 use crate::app::{App, Live};
 use crate::client::Client;
 use crate::writer::{JobWrite, Write};
-use lingot_exec::effects::{Verdict, body_text, build, classify, retry_delay};
+use lingot_exec::effects::{Verdict, body_json, body_text, build, classify, retry_delay, wants_json};
 use lingot_exec::jobs::{self, Job, State};
 use lingot_store::value::{ColType, Value, write_text};
 use lingot_syntax::diag::json_str;
@@ -143,47 +143,58 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
         }
     };
     let attempts = job.attempts + 1;
-    let settle = |effect: Option<usize>, values: Vec<Value>, status: u16, body: String, ok: bool| JobWrite::Settle {
-        id,
-        effect,
-        values,
-        attempts,
-        status,
-        body,
-        ok,
-    };
+    let settle =
+        |effect: Option<usize>, values: Vec<Value>, status: u16, body: String, json: Option<String>, ok: bool| {
+            JobWrite::Settle {
+                id,
+                effect,
+                values,
+                attempts,
+                status,
+                body,
+                json,
+                ok,
+            }
+        };
     // Effet retiré de la source, ou déclaré autrement : rien n'est envoyé, et
     // aucune action ne reçoit des paramètres qu'elle ne saurait pas lire.
     let Some(ei) = program.effects.iter().position(|e| e.name == job.effect) else {
         log(&job.effect, id, "failed: the effect is no longer declared");
-        let _ = write(settle(None, Vec::new(), 0, String::new(), false)).await;
+        let _ = write(settle(None, Vec::new(), 0, String::new(), None, false)).await;
         return id;
     };
     let effect = &program.effects[ei];
     let Some(values) = job.values(&effect.params, &live.enums) else {
         log(&job.effect, id, "failed: its parameters no longer match the effect");
-        let _ = write(settle(None, Vec::new(), 0, String::new(), false)).await;
+        let _ = write(settle(None, Vec::new(), 0, String::new(), None, false)).await;
         return id;
     };
     let timeout = Duration::from_secs(program.config.effects_timeout_seconds);
-    let (status, body, retry_after) = match build(effect, &values, &live.enums, &|name| live.secret(name)) {
+    let (status, body, json, retry_after) = match build(effect, &values, &live.enums, &|name| live.secret(name)) {
         // Requête impossible à écrire : aucune tentative n'y changera rien.
         Err(why) => {
             log(&job.effect, id, &format!("failed: {why}"));
-            let _ = write(settle(Some(ei), values, 0, String::new(), false)).await;
+            let _ = write(settle(Some(ei), values, 0, String::new(), None, false)).await;
             return id;
         }
         Ok(out) => match client.call(&out, id, timeout).await {
-            Ok(answer) => (answer.status, body_text(&answer.body), answer.retry_after),
+            // `response.json` : le corps entier analysé, seulement si `then` ou
+            // `else` le reçoit.
+            Ok(answer) => (
+                answer.status,
+                body_text(&answer.body),
+                wants_json(effect).then(|| body_json(&answer.body)).flatten(),
+                answer.retry_after,
+            ),
             Err(why) => {
                 log(&job.effect, id, &format!("attempt {attempts}: no answer ({why})"));
-                (0, String::new(), None)
+                (0, String::new(), None, None)
             }
         },
     };
     let verdict = classify(status);
     let next = match verdict {
-        Verdict::Success => settle(Some(ei), values, status, body, true),
+        Verdict::Success => settle(Some(ei), values, status, body, json, true),
         Verdict::Retry if attempts < effect.retry => {
             if status != 0 {
                 log(
@@ -205,7 +216,7 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
                 id,
                 &format!("failed after {attempts} attempt(s), last status {status}"),
             );
-            settle(Some(ei), values, status, body, false)
+            settle(Some(ei), values, status, body, json, false)
         }
     };
     match write(next).await {

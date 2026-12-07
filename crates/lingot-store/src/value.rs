@@ -28,6 +28,12 @@ pub enum ColType {
     /// clé d'index et même ordre qu'un `int`. Seul le type dit où est la
     /// virgule ; jamais de flottant.
     Decimal(u8),
+    /// `json` : un document JSON (toute valeur racine). À l'exécution, c'est
+    /// un `Value::Text` qui porte sa forme compacte (`lingot_syntax::json::
+    /// canonical`) : rangé comme un texte, il n'est ni clé, ni tri, ni
+    /// comparaison ; le compilateur ne le laisse lire que par `json_text`,
+    /// `json_int`, `json_decimal`, `json_bool` et `json_get`.
+    Json,
 }
 
 /// Plus grande échelle d'un `decimal(s)`.
@@ -488,6 +494,8 @@ pub fn parse_text(ty: ColType, s: &str, enums: &[Vec<String>]) -> Option<Value> 
             Value::Enum(rank as u8)
         }
         ColType::Decimal(scale) => Value::Int(parse_decimal(s, scale)?),
+        // Le texte d'un document : analysé, rangé sous forme compacte.
+        ColType::Json => Value::Text(lingot_syntax::json::canonical(s)?.into()),
     })
 }
 
@@ -737,6 +745,20 @@ mod tests {
         let mut out = String::new();
         write_text(&Value::Int(1250), ColType::Int, &[], &mut out);
         assert_eq!(out, "1250");
+    }
+
+    /// Un `json` se lit sur son texte, se range compact et s'écrit tel quel.
+    #[test]
+    fn json_values_are_stored_compact() {
+        let v = parse_text(ColType::Json, " { \"a\" : [1, \"x\"] } ", &[]);
+        assert_eq!(v, Some(Value::text(r#"{"a":[1,"x"]}"#)));
+        let mut out = String::new();
+        write_text(&v.unwrap(), ColType::Json, &[], &mut out);
+        assert_eq!(out, r#"{"a":[1,"x"]}"#);
+        for bad in ["", "{", "{\"a\":1,\"a\":1}", "abc", "[1,]"] {
+            assert_eq!(parse_text(ColType::Json, bad, &[]), None, "{bad}");
+        }
+        assert_eq!(parse_text(ColType::Json, "\"\"", &[]), Some(Value::text("\"\"")));
     }
 
     #[test]

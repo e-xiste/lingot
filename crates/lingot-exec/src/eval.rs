@@ -353,6 +353,40 @@ fn round(op: RoundOp, x: Value, y: Value) -> Result<Value, ExecError> {
     round_div(num, den).map(Value::Int).ok_or_else(overflow)
 }
 
+/// Lecture `json_*` dans un document rangé (forme compacte). Ne fait jamais
+/// échouer l'exécution : chemin absent, `null` JSON, autre type, nombre
+/// hors des bornes ou trop fin donnent `null`.
+fn json_read(read: &JsonRead, doc: &str) -> Value {
+    use lingot_syntax::json::{self, Json};
+    let Some(root) = json::parse(doc.as_bytes()) else {
+        return Value::Null;
+    };
+    let Some(at) = root.at(&read.tokens) else {
+        return Value::Null;
+    };
+    match (read.kind, at) {
+        (_, Json::Null) => Value::Null,
+        (JsonKind::Text, Json::Str(s)) => Value::text(s),
+        (JsonKind::Bool, Json::Bool(b)) => Value::Bool(*b),
+        // Un entier s'écrit sans point ni exposant : `1.0` et `1e2` n'en sont
+        // pas. La forme JSON est déjà vérifiée par l'analyse.
+        (JsonKind::Int, Json::Num(n)) if !n.contains(['.', 'e', 'E']) => {
+            n.parse::<i64>().map_or(Value::Null, Value::Int)
+        }
+        // Lu sur son texte, jamais par un flottant ; ni exposant, ni plus de
+        // `s` décimales, ni arrondi.
+        (JsonKind::Decimal(s), Json::Num(n)) => {
+            lingot_store::value::parse_decimal(n, s).map_or(Value::Null, Value::Int)
+        }
+        (JsonKind::Get, j) => {
+            let mut out = String::new();
+            j.write(&mut out);
+            Value::Text(out.into())
+        }
+        _ => Value::Null,
+    }
+}
+
 /// Texte calculé, dans la limite de taille : au-delà, même voie que le
 /// débordement d'un calcul.
 fn computed_text(s: String) -> Result<Value, ExecError> {
@@ -559,6 +593,10 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
             CExpr::Interval(micros) => Value::Int(*micros),
             CExpr::Decimal(n, _) => Value::Int(*n),
+            CExpr::Json(read, a) => match self.eval(a, s)? {
+                Value::Text(doc) => json_read(read, &doc),
+                _ => Value::Null,
+            },
             CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
                 (_, Value::Null) => Value::Null,
                 (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase())?,

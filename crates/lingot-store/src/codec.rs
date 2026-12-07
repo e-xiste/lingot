@@ -18,7 +18,7 @@ fn fixed_size(ty: ColType) -> Option<usize> {
         ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval | ColType::Decimal(_) => Some(8),
         ColType::Date => Some(4),
         ColType::Bool | ColType::Enum(_) => Some(1),
-        ColType::Text | ColType::File => None,
+        ColType::Text | ColType::File | ColType::Json => None,
     }
 }
 
@@ -153,7 +153,7 @@ impl RowLayout {
 
     /// Texte d'une colonne `text`, sans copie. `None` si nul.
     pub fn text<'a>(&self, row: &'a [u8], col: usize) -> Option<&'a str> {
-        if self.types[col] != ColType::Text {
+        if !matches!(self.types[col], ColType::Text | ColType::Json) {
             return None;
         }
         std::str::from_utf8(self.var(row, col)?).ok()
@@ -204,7 +204,7 @@ impl RowLayout {
                     }
                     ColType::Bool => Value::Bool(row[off] != 0),
                     ColType::Enum(_) => Value::Enum(row[off]),
-                    ColType::Text | ColType::File => Value::Null,
+                    ColType::Text | ColType::File | ColType::Json => Value::Null,
                 }
             }
             Slot::Var(_) if self.types[col] == ColType::File => match self.file(row, col) {
@@ -298,7 +298,8 @@ pub fn encode_text_prefix(out: &mut Vec<u8>, spec: &KeyCol, prefix: &str) {
 
 /// Vrai si les colonnes d'une clé se relisent par [`decode_key`].
 pub fn key_decodable(cols: &[KeyCol]) -> bool {
-    cols.iter().all(|c| !matches!(c.ty, ColType::Text | ColType::File))
+    cols.iter()
+        .all(|c| !matches!(c.ty, ColType::Text | ColType::File | ColType::Json))
 }
 
 /// Relit les colonnes d'une clé d'index dans `vals` (indexé par colonne de la
@@ -319,7 +320,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval | ColType::Decimal(_) => 8,
             ColType::Date => 4,
             ColType::Bool | ColType::Enum(_) => 1,
-            ColType::Text | ColType::File => return false,
+            ColType::Text | ColType::File | ColType::Json => return false,
         };
         let Some(part) = key.get(at..at + width) else {
             return false;
@@ -338,7 +339,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             ColType::Date => Value::Date(((n as u32) ^ (1 << 31)) as i32),
             ColType::Bool => Value::Bool(n != 0),
             ColType::Enum(_) => Value::Enum(n as u8),
-            ColType::Text | ColType::File => return false,
+            ColType::Text | ColType::File | ColType::Json => return false,
         };
     }
     true
@@ -401,7 +402,8 @@ mod tests {
                 kind: FileKind::from_code((rng.next() % 6) as u8),
                 content: None,
             })),
-            ColType::Text => {
+            // Le codec ne lit pas le document : un `json` se range comme un texte.
+            ColType::Text | ColType::Json => {
                 let len = rng.next() % 5;
                 let alphabet = ["", "a", "b", "\0", "\u{1}", "é", "ab", "\0\0", "z", "\u{ff}"];
                 let mut s = String::new();

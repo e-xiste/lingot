@@ -104,6 +104,8 @@ fn json_scalar(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) 
             out.push_str(&json_str(&text_of(v, ty, enums)));
         }
         Value::Bool(_) | Value::Int(_) | Value::Id(_) => write_text(v, ty, enums, out),
+        // Un `json` part comme JSON, dans sa forme compacte.
+        Value::Text(doc) if ty == ColType::Json => out.push_str(doc),
         Value::Text(_) | Value::Date(_) | Value::Ts(_) | Value::Enum(_) => {
             out.push_str(&json_str(&text_of(v, ty, enums)));
         }
@@ -240,9 +242,35 @@ pub fn body_text(bytes: &[u8]) -> String {
     }
 }
 
+/// `response.json` : le corps entier, s'il tient dans `EFFECT_BODY_MAX`
+/// octets, est de l'UTF-8 et un document `json` valide (sans clé en
+/// double) ; sa forme compacte. `None` sinon : jamais un document tronqué.
+pub fn body_json(bytes: &[u8]) -> Option<String> {
+    if bytes.len() > EFFECT_BODY_MAX {
+        return None;
+    }
+    lingot_syntax::json::canonical(std::str::from_utf8(bytes).ok()?)
+}
+
+/// Vrai si l'action `then` ou `else` de l'effet reçoit `response.json` :
+/// le corps n'est analysé que dans ce cas.
+pub fn wants_json(effect: &Effect) -> bool {
+    [&effect.then, &effect.els]
+        .into_iter()
+        .flatten()
+        .any(|c| c.args.contains(&EffectArg::Json))
+}
+
 /// Les paramètres de l'action d'un `then` ou d'un `else`, un par paramètre
-/// déclaré.
-pub fn call_params(call: &EffectCall, action: &Action, params: &[Value], status: u16, body: &str) -> Vec<Value> {
+/// déclaré. `json` : `response.json`, déjà analysé (`body_json`).
+pub fn call_params(
+    call: &EffectCall,
+    action: &Action,
+    params: &[Value],
+    status: u16,
+    body: &str,
+    json: Option<&str>,
+) -> Vec<Value> {
     call.args
         .iter()
         .zip(&action.params)
@@ -251,6 +279,7 @@ pub fn call_params(call: &EffectCall, action: &Action, params: &[Value], status:
             EffectArg::Param(i) => params.get(*i).cloned().unwrap_or(Value::Null),
             EffectArg::Status => Value::Int(i64::from(status)),
             EffectArg::Body => Value::text(body),
+            EffectArg::Json => json.map_or(Value::Null, Value::text),
         })
         .collect()
 }
@@ -466,6 +495,27 @@ mod tests {
         assert!(got.bytes().all(|b| b == b'a'));
         // Un texte court et mal formé reste vide.
         assert_eq!(body_text(&[b'a', 0xc3]), "");
+    }
+
+    /// `response.json` : le corps entier analysé, ou rien. Un corps trop
+    /// long n'est jamais lu tronqué, même quand sa coupe serait valide.
+    #[test]
+    fn response_json_is_the_whole_body_or_null() {
+        assert_eq!(
+            body_json(br#" {"id": 7, "tags": ["a"]} "#).as_deref(),
+            Some(r#"{"id":7,"tags":["a"]}"#)
+        );
+        assert_eq!(body_json(b"\"ok\""), Some("\"ok\"".to_string()));
+        for bad in [&b"ok"[..], b"", b"{\"a\":1,\"a\":2}", b"[1,", &[0xff, 0xfe]] {
+            assert_eq!(body_json(bad), None, "{bad:?}");
+        }
+        // Des espaces après un document court : valide entier, mais plus
+        // long que la borne une fois reçu. Refusé, comme tout corps trop long.
+        let padded = format!("{{\"a\":1}}{}", " ".repeat(EFFECT_BODY_MAX));
+        assert_eq!(body_json(padded.as_bytes()), None);
+        let fits = format!("{{\"a\":1}}{}", " ".repeat(EFFECT_BODY_MAX - 7));
+        assert_eq!(fits.len(), EFFECT_BODY_MAX);
+        assert_eq!(body_json(fits.as_bytes()).as_deref(), Some("{\"a\":1}"));
     }
 
     /// Un paramètre décimal part avec toutes ses décimales : en chaîne dans

@@ -730,6 +730,8 @@ fn values_of(job: &BatchJob, action: &Action, batch: &Batch, enums: &[Vec<String
             (Stored::Bool(b), _) => Value::Bool(*b),
             (Stored::Int(n), _) => Value::Int(*n),
             (Stored::Id(n), _) => Value::Id(*n),
+            // Un texte ne devient pas un `json` : le type a changé.
+            (Stored::Text(_), ColType::Json) => return None,
             (Stored::Text(s), _) => Value::text(s),
             (Stored::Date(d), _) => Value::Date(*d),
             (Stored::Ts(t), _) => Value::Ts(*t),
@@ -739,6 +741,8 @@ fn values_of(job: &BatchJob, action: &Action, batch: &Batch, enums: &[Vec<String
             (Stored::Enum(_), _) => return None,
             (Stored::Dec(n, s), ColType::Decimal(d)) if *s == d => Value::Int(*n),
             (Stored::Dec(..), _) => return None,
+            (Stored::Json(s), ColType::Json) => Value::text(s),
+            (Stored::Json(_), _) => return None,
         };
     }
     Some(out)

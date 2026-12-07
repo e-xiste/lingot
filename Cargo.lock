@@ -308,6 +308,7 @@ dependencies = [
 name = "lingot-store"
 version = "0.0.1"
 dependencies = [
+ "lingot-syntax",
  "redb",
 ]
 

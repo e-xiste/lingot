@@ -115,6 +115,9 @@ pub enum JobWrite {
         attempts: u32,
         status: u16,
         body: String,
+        /// `response.json` : le corps entier sous forme compacte, s'il est
+        /// un document valide et que l'action le reçoit.
+        json: Option<String>,
         ok: bool,
     },
     /// Entrée de l'échéancier sans travail lisible : retirée.
@@ -320,6 +323,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             attempts,
             status,
             body,
+            json,
             ok,
         }) => {
             let Some(old) = jobs::load(w, id)?.filter(|j| j.state == State::Pending) else {
@@ -336,7 +340,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             let mut out = Written::default();
             if let Some(call) = call {
                 let a = &program.actions[call.action];
-                let params = effects::call_params(call, a, &values, status, &body);
+                let params = effects::call_params(call, a, &values, status, &body, json.as_deref());
                 // Sans utilisateur, comme un travail planifié ; les travaux
                 // qu'elle inscrit sont rattachés au compte de l'action qui a
                 // fait `perform`. En échec (dont `batches_backlog`, quand ce

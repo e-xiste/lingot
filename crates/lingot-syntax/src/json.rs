@@ -1,5 +1,6 @@
-//! Lecture JSON minimale (corps des requêtes d'API, messages MCP). Écrite à
-//! la main : le besoin tient en cent lignes.
+//! Lecture JSON minimale (corps des requêtes d'API, messages MCP, valeurs du
+//! type `json` et pointeurs RFC 6901). Écrite à la main : le besoin tient en
+//! quelques centaines de lignes.
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Json {
@@ -27,9 +28,145 @@ impl Json {
             _ => None,
         }
     }
+
+    /// Le sous-document que désigne un pointeur déjà découpé (`pointer`).
+    /// Un indice de tableau s'écrit `0` ou sans zéro en tête (`12`) ; `-` et
+    /// tout autre jeton ne désignent rien dans un tableau.
+    pub fn at(&self, tokens: &[String]) -> Option<&Json> {
+        let mut cur = self;
+        for t in tokens {
+            cur = match cur {
+                Json::Obj(items) => items.iter().find(|(k, _)| k == t).map(|(_, v)| v)?,
+                Json::Arr(items) => {
+                    let index =
+                        !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()) && (t == "0" || !t.starts_with('0'));
+                    if !index {
+                        return None;
+                    }
+                    items.get(t.parse::<usize>().ok()?)?
+                }
+                _ => return None,
+            };
+        }
+        Some(cur)
+    }
+
+    /// Vrai si un objet, à n'importe quelle profondeur, porte deux fois la
+    /// même clé.
+    pub fn has_duplicate_keys(&self) -> bool {
+        match self {
+            Json::Arr(items) => items.iter().any(Json::has_duplicate_keys),
+            Json::Obj(items) => {
+                let dup = if items.len() <= 8 {
+                    items
+                        .iter()
+                        .enumerate()
+                        .any(|(i, (k, _))| items[..i].iter().any(|(x, _)| x == k))
+                } else {
+                    let mut seen = std::collections::HashSet::with_capacity(items.len());
+                    items.iter().any(|(k, _)| !seen.insert(k.as_str()))
+                };
+                dup || items.iter().any(|(_, v)| v.has_duplicate_keys())
+            }
+            _ => false,
+        }
+    }
+
+    /// Forme compacte : aucun espace hors des chaînes, clés dans l'ordre
+    /// d'écriture, nombres tels qu'écrits, chaînes échappées au minimum
+    /// (guillemet, barre oblique inverse, caractères de contrôle).
+    pub fn write(&self, out: &mut String) {
+        match self {
+            Json::Null => out.push_str("null"),
+            Json::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            Json::Num(n) => out.push_str(n),
+            Json::Str(s) => out.push_str(&crate::diag::json_str(s)),
+            Json::Arr(items) => {
+                out.push('[');
+                for (i, v) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    v.write(out);
+                }
+                out.push(']');
+            }
+            Json::Obj(items) => {
+                out.push('{');
+                for (i, (k, v)) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&crate::diag::json_str(k));
+                    out.push(':');
+                    v.write(out);
+                }
+                out.push('}');
+            }
+        }
+    }
 }
 
-const MAX_DEPTH: usize = 32;
+/// Taille maximale, en octets, d'une valeur `json` rangée (forme compacte).
+pub const DOC_MAX_BYTES: usize = 65_536;
+
+/// La valeur d'un `json` : le document sous forme compacte. `None` s'il porte
+/// deux fois une clé dans un même objet, ou dépasse `DOC_MAX_BYTES` octets
+/// une fois compact.
+pub fn canonical_of(j: &Json) -> Option<String> {
+    if j.has_duplicate_keys() {
+        return None;
+    }
+    let mut out = String::new();
+    j.write(&mut out);
+    (out.len() <= DOC_MAX_BYTES).then_some(out)
+}
+
+/// Analyse un texte comme valeur `json` : un document JSON valide (RFC 8259,
+/// toute valeur racine, `MAX_DEPTH` niveaux d'imbrication au plus), sans clé
+/// en double, d'au plus `DOC_MAX_BYTES` octets une fois compact. Rend sa
+/// forme compacte.
+pub fn canonical(text: &str) -> Option<String> {
+    // Plus de quatre fois la borne : ne tiendrait pas, même sans ses
+    // espaces, sauf pour un texte fait presque tout d'espaces. Refusé sans
+    // analyse : une entrée ne coûte jamais plus que cette lecture.
+    if text.len() > 4 * DOC_MAX_BYTES {
+        return None;
+    }
+    canonical_of(&parse(text.as_bytes())?)
+}
+
+/// Découpe un pointeur JSON (RFC 6901) : vide pour le document entier, sinon
+/// `/` puis des jetons séparés par `/`, où `~0` vaut `~` et `~1` vaut `/`.
+/// `None` si la syntaxe est fausse : premier caractère autre que `/`, ou `~`
+/// suivi d'autre chose que `0` ou `1`.
+pub fn pointer(p: &str) -> Option<Vec<String>> {
+    if p.is_empty() {
+        return Some(Vec::new());
+    }
+    p.strip_prefix('/')?
+        .split('/')
+        .map(|t| {
+            let mut out = String::with_capacity(t.len());
+            let mut it = t.chars();
+            while let Some(c) = it.next() {
+                if c == '~' {
+                    match it.next()? {
+                        '0' => out.push('~'),
+                        '1' => out.push('/'),
+                        _ => return None,
+                    }
+                } else {
+                    out.push(c);
+                }
+            }
+            Some(out)
+        })
+        .collect()
+}
+
+/// Imbrication maximale d'un document : tableaux et objets emboîtés.
+pub const MAX_DEPTH: usize = 32;
 
 struct P<'a> {
     b: &'a [u8],
@@ -295,5 +432,101 @@ mod tests {
         }
         // Le texte d'une chaîne n'est pas un nombre : ses zéros restent.
         assert_eq!(parse(b"\"00012.50\""), Some(Json::Str("00012.50".into())));
+    }
+
+    /// Forme compacte : sans espace, clés dans l'ordre, nombres tels
+    /// qu'écrits, échappements au minimum ; elle se relit à l'identique.
+    #[test]
+    fn canonical_form_is_compact_and_stable() {
+        for (text, want) in [
+            (
+                " { \"b\" : 1 , \"a\" : [ true , null , 1.50e3 ] } ",
+                r#"{"b":1,"a":[true,null,1.50e3]}"#,
+            ),
+            ("\"\\u00e9\\/\\n\\u0001\"", "\"é/\\n\\u0001\""),
+            ("12345678901234567890123", "12345678901234567890123"),
+            ("-0", "-0"),
+            ("[]", "[]"),
+            ("{}", "{}"),
+            ("null", "null"),
+            ("\"\"", "\"\""),
+        ] {
+            let c = canonical(text).unwrap_or_else(|| panic!("{text}"));
+            assert_eq!(c, want);
+            assert_eq!(canonical(&c).as_deref(), Some(want));
+        }
+        for bad in [
+            "",
+            "{",
+            "[1,]",
+            "{\"a\":1,\"a\":2}",
+            "[{\"x\":{\"k\":1,\"k\":1}}]",
+            "1 2",
+            "'a'",
+        ] {
+            assert_eq!(canonical(bad), None, "{bad}");
+        }
+        // Mêmes clés dans deux objets différents : permis.
+        assert!(canonical(r#"[{"a":1},{"a":2}]"#).is_some());
+        // Doublon dans un grand objet (table de hachage).
+        let big: Vec<String> = (0..20).map(|i| format!("\"k{i}\":{i}")).collect();
+        assert!(canonical(&format!("{{{}}}", big.join(","))).is_some());
+        assert_eq!(canonical(&format!("{{{},\"k3\":0}}", big.join(","))), None);
+    }
+
+    /// La borne porte sur la forme compacte : les espaces ne comptent pas.
+    #[test]
+    fn size_limit_counts_the_compact_form() {
+        let fits = format!("\"{}\"", "a".repeat(DOC_MAX_BYTES - 2));
+        assert_eq!(canonical(&fits).map(|c| c.len()), Some(DOC_MAX_BYTES));
+        let over = format!("\"{}\"", "a".repeat(DOC_MAX_BYTES - 1));
+        assert_eq!(canonical(&over), None);
+        let spaced = format!("   {fits}   ");
+        assert!(canonical(&spaced).is_some());
+        // Un échappement compte dans la forme compacte.
+        let escaped = format!("\"{}\\n\"", "a".repeat(DOC_MAX_BYTES - 3));
+        assert_eq!(canonical(&escaped), None);
+    }
+
+    #[test]
+    fn nesting_is_bounded() {
+        let ok = "[".repeat(MAX_DEPTH + 1) + &"]".repeat(MAX_DEPTH + 1);
+        assert!(canonical(&ok).is_some());
+        let deep = "[".repeat(MAX_DEPTH + 2) + &"]".repeat(MAX_DEPTH + 2);
+        assert_eq!(canonical(&deep), None);
+    }
+
+    #[test]
+    fn pointers_follow_rfc_6901() {
+        assert_eq!(pointer(""), Some(vec![]));
+        assert_eq!(pointer("/"), Some(vec!["".to_string()]));
+        assert_eq!(pointer("/a/0/b"), Some(vec!["a".into(), "0".into(), "b".into()]));
+        assert_eq!(
+            pointer("/a~1b/m~0n/~01"),
+            Some(vec!["a/b".into(), "m~n".into(), "~1".into()])
+        );
+        for bad in ["a", "a/b", "/~", "/~2", "/a~", "#/a"] {
+            assert_eq!(pointer(bad), None, "{bad}");
+        }
+        let doc = parse(br#"{"a":[{"b":"x"},2],"c/d":{"e~f":true},"":0,"n":null}"#).unwrap();
+        let at = |p: &str| doc.at(&pointer(p).unwrap()).cloned();
+        assert_eq!(at("/a/0/b"), Some(Json::Str("x".into())));
+        assert_eq!(at("/a/1"), Some(Json::Num("2".into())));
+        assert_eq!(at("/c~1d/e~0f"), Some(Json::Bool(true)));
+        assert_eq!(at("/"), Some(Json::Num("0".into())));
+        assert_eq!(at("/n"), Some(Json::Null));
+        assert_eq!(at(""), Some(doc.clone()));
+        for absent in [
+            "/a/2",
+            "/a/-",
+            "/a/01",
+            "/a/+1",
+            "/a/x",
+            "/zz",
+            "/a/0/b/c",
+            "/a/99999999999999999999999",
+        ] {
+            assert_eq!(at(absent), None, "{absent}");
+        }
     }
 }

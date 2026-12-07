@@ -257,6 +257,7 @@ async fn settle(app: &Arc<App>, id: u64) -> Written {
         attempts: 1,
         status: 200,
         body: String::new(),
+        json: None,
         ok: true,
     };
     app.writer.send(program, Write::Job(write)).await.unwrap()

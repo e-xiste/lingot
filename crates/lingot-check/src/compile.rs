@@ -164,6 +164,9 @@ pub struct Compiler<'a> {
     /// La vue en cours de compilation est `returns one` : seule, une colonne
     /// `file` peut y être projetée. Consommé par la requête de la vue.
     pub file_view: bool,
+    /// Profondeur de `where` et de `on` en cours de compilation : un `json`
+    /// n'y entre qu'à travers une fonction `json_*` (E0223).
+    pub in_where: u32,
     /// Parcours déclaré de la vue en cours de compilation.
     pub view_scan: ViewScan,
     /// La vue en cours de compilation est paginée (`page n`) : son tri vient
@@ -232,8 +235,13 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
         ColType::Interval => "interval".into(),
         ColType::File => "file".into(),
         ColType::Decimal(s) => format!("decimal({s})"),
+        ColType::Json => "json".into(),
     }
 }
+
+/// Ce qu'on fait d'un `json` : le ranger, le passer, le rendre, ou le lire
+/// par une fonction `json_*`.
+pub const JSON_FIX: &str = "a `json` value is stored, passed and returned as is; read a part of it with a literal JSON Pointer (RFC 6901): `json_text(j, '/a/0/b')` (a `text`), `json_int(j, '/n')` (an `int`), `json_decimal(j, '/price', 2)` (a `decimal(2)`), `json_bool(j, '/ok')` (a `bool`), `json_get(j, '/items')` (a `json`); each gives `null` when the path is absent, holds JSON `null` or a value of another type, and the value it gives is compared, sorted or grouped like any other";
 
 /// Ce qu'on fait d'un fichier, et rien d'autre.
 pub const FILE_FIX: &str = "a `file` is read only by `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
@@ -294,7 +302,8 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => slots_of(a, out),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => slots_of(a, out),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
@@ -356,7 +365,8 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => expr_tables(a, out),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => expr_tables(a, out),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
@@ -440,6 +450,7 @@ impl<'a> Compiler<'a> {
             "date" => ColType::Date,
             "timestamp" => ColType::Timestamp,
             "file" => ColType::File,
+            "json" => ColType::Json,
             // L'analyseur rend `decimal(s)` d'un seul tenant, `s` de 1 à 9.
             other if other.starts_with("decimal(") => {
                 let scale = other.strip_prefix("decimal(")?.strip_suffix(')')?.parse::<u8>().ok()?;
@@ -465,7 +476,9 @@ impl<'a> Compiler<'a> {
                         "float" | "double" | "real" | "numeric" | "money" => {
                             "there are no floating-point numbers; use `decimal(s)`, an exact number with `s` digits after the point (`price decimal(2)`), or `int`"
                         }
-                        "json" | "jsonb" => "there is no JSON column; use tables and columns",
+                        "jsonb" => {
+                            "write `json`: a JSON document, stored compact, read with `json_text`, `json_int`, `json_decimal`, `json_bool` and `json_get`"
+                        }
                         "interval" => {
                             "an `interval` exists only inside an expression, never as a column or a parameter: store or pass an `int` (a number of minutes, say) and write `:n * interval '1 minute'`"
                         }
@@ -473,7 +486,7 @@ impl<'a> Compiler<'a> {
                             "use `file`: an uploaded file, with its name, size and content"
                         }
                         _ => {
-                            "types are `id`, `int`, `decimal(s)`, `bool`, `text`, `date`, `timestamp`, `file` or a declared `enum`"
+                            "types are `id`, `int`, `decimal(s)`, `bool`, `text`, `date`, `timestamp`, `file`, `json` or a declared `enum`"
                         }
                     };
                     self.err("E0208", id.span, format!("unknown type `{other}`"), hint);
@@ -594,6 +607,23 @@ impl<'a> Compiler<'a> {
                     return None;
                 }
             },
+            // Un document écrit en littéral là où un `json` est attendu :
+            // vérifié et rangé compact dès la compilation.
+            (ExprKind::Str(s), Some(ColType::Json)) => match lingot_syntax::json::canonical(s) {
+                Some(c) => (Value::Text(c.into()), ColType::Json),
+                None => {
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("'{s}' is not a valid `json` value"),
+                        format!(
+                            "write one JSON document (RFC 8259) in quotes, without a key twice in one object and at most {} bytes once compact: `'{{\"a\": [1, 2]}}'`, `'\"text\"'`, `'[]'`; an apostrophe inside is written `''`",
+                            lingot_syntax::json::DOC_MAX_BYTES
+                        ),
+                    );
+                    return None;
+                }
+            },
             (ExprKind::Str(s), _) => (Value::text(s), ColType::Text),
             _ => return None,
         };
@@ -656,6 +686,10 @@ impl<'a> Compiler<'a> {
             format!("{what}: expected `{w}`, found `{g}`"),
             if got == Some(ColType::Interval) {
                 INTERVAL_FIX.to_string()
+            } else if got == Some(ColType::Json) {
+                format!("a `json` value never becomes a `{w}` silently; {JSON_FIX}")
+            } else if want == ColType::Json {
+                "pass a `json` value: a `json` column or parameter, `json_get(j, '/path')`, or a document in quotes (`'{\"a\": 1}'`); a `text` never becomes `json` silently".to_string()
             } else if let (ColType::Decimal(s), Some(ColType::Decimal(_))) = (want, got) {
                 format!("change the scale explicitly: `round(<value>, {s})`; {DECIMAL_FIX}")
             } else if let (ColType::Int, Some(ColType::Decimal(_))) = (want, got) {
@@ -885,6 +919,11 @@ impl<'a> Compiler<'a> {
                 let a = self.expr(unit, scopes, penv, l, None, aggs);
                 let b = self.expr(unit, scopes, penv, r, None, aggs);
                 let (a, b) = (a?, b?);
+                if self.json_refused(a.ty, l.span, "operand of `||`")
+                    | self.json_refused(b.ty, r.span, "operand of `||`")
+                {
+                    return None;
+                }
                 if a.ty != Some(ColType::Text) && b.ty != Some(ColType::Text) && a.ty.is_some() && b.ty.is_some() {
                     let (na, nb) = (self.tname(a.ty?), self.tname(b.ty?));
                     self.err(
@@ -958,6 +997,9 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Neg(inner) => {
                 let t = self.expr(unit, scopes, penv, inner, None, aggs)?;
+                if self.json_refused(t.ty, inner.span, "operand of unary `-`") {
+                    return None;
+                }
                 if scale_of(t.ty).is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                     let g = t.ty.map(|x| self.tname(x)).unwrap_or_else(|| "null".into());
                     self.err(
@@ -989,6 +1031,17 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::IsNull { expr, negated } => {
                 let t = self.expr(unit, scopes, penv, expr, None, aggs)?;
+                // Dans un `where`, un `json` ne se lit qu'à travers une
+                // fonction `json_*` : `json_get(x.data, '/a') is null`.
+                if self.in_where > 0 && t.ty == Some(ColType::Json) && !matches!(t.e, CExpr::Json(..)) {
+                    self.err(
+                        "E0223",
+                        expr.span,
+                        "a `json` value is tested in a `where` or a join condition only through a `json_*` function",
+                        format!("filter on a part of the document (`json_text(x.data, '/status') = 'ok'`, `json_get(x.data, '/items') is not null`), or keep the fact in its own column; {JSON_FIX}"),
+                    );
+                    return None;
+                }
                 Some(Typed {
                     e: CExpr::IsNull(Box::new(t.e), *negated),
                     ty: Some(ColType::Bool),
@@ -997,6 +1050,9 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::InList(x, items) => {
                 let t = self.expr(unit, scopes, penv, x, None, aggs)?;
+                if self.json_refused(t.ty, x.span, "operand of `in (...)`") {
+                    return None;
+                }
                 let Some(ty) = t.ty else {
                     self.err(
                         "E0205",
@@ -1165,6 +1221,21 @@ impl<'a> Compiler<'a> {
         self.as_text(t, x.span, "operand of `||`")
     }
 
+    /// Refuse (E0223) un `json` là où il serait comparé, calculé, joint, trié
+    /// ou groupé : `what` dit où. Rend `true` si refusé.
+    pub(crate) fn json_refused(&mut self, ty: Option<ColType>, span: Span, what: &str) -> bool {
+        if ty != Some(ColType::Json) {
+            return false;
+        }
+        self.err(
+            "E0223",
+            span,
+            format!("{what}: a `json` value cannot be compared, computed, joined with `||`, sorted or grouped"),
+            JSON_FIX,
+        );
+        true
+    }
+
     /// Convertit une valeur en texte là où le langage le fait : `||` et le
     /// premier argument de `lpad`.
     fn as_text(&mut self, t: Typed, span: Span, what: &str) -> Option<Typed> {
@@ -1193,6 +1264,10 @@ impl<'a> Compiler<'a> {
             }
             ColType::Interval => format!("write whole seconds instead: `extract(epoch from <interval>)`; {INTERVAL_FIX}"),
             ColType::File => FILE_FIX.to_string(),
+            ColType::Json => {
+                self.json_refused(Some(ty), span, what);
+                return None;
+            }
         };
         let g = self.tname(ty);
         self.err(
@@ -1253,6 +1328,10 @@ impl<'a> Compiler<'a> {
             (a, b)
         };
         let (mut a, mut b) = (a?, b?);
+        let what = format!("operand of `{}`", op.symbol());
+        if self.json_refused(a.ty, l.span, &what) | self.json_refused(b.ty, r.span, &what) {
+            return None;
+        }
         for (t, x) in [(&a, l), (&b, r)] {
             if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                 self.err(
@@ -1382,19 +1461,22 @@ impl<'a> Compiler<'a> {
     ) -> Option<(Typed, Typed)> {
         let (mut a, b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs)?;
-            if self.scale_clash(l, r, b.ty) {
+            if self.json_refused(b.ty, r.span, "comparison") || self.scale_clash(l, r, b.ty) {
                 return None;
             }
             let a = self.expr(unit, scopes, penv, l, b.ty, aggs)?;
             (a, b)
         } else {
             let a = self.expr(unit, scopes, penv, l, None, aggs)?;
-            if self.scale_clash(r, l, a.ty) {
+            if self.json_refused(a.ty, l.span, "comparison") || self.scale_clash(r, l, a.ty) {
                 return None;
             }
             let b = self.expr(unit, scopes, penv, r, a.ty, aggs)?;
             (a, b)
         };
+        if self.json_refused(a.ty, l.span, "comparison") | self.json_refused(b.ty, r.span, "comparison") {
+            return None;
+        }
         for (t, x) in [(&a, l), (&b, r)] {
             if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                 self.err(
@@ -1439,6 +1521,97 @@ impl<'a> Compiler<'a> {
     /// au plus proche, la moitié loin de zéro. `round(a / b, s)` est la seule
     /// division d'un décimal : le quotient exact, arrondi de la même façon.
     /// `round(a * b, s)` arrondit le produit exact.
+    /// `json_text(j, p)`, `json_int(j, p)`, `json_decimal(j, p, s)`,
+    /// `json_bool(j, p)`, `json_get(j, p)` : la valeur au pointeur JSON
+    /// littéral `p` (RFC 6901), ou `null` si elle manque, vaut `null` ou n'a
+    /// pas le type demandé.
+    #[allow(clippy::too_many_arguments)]
+    fn json_read(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        name: &str,
+        args: &[Expr],
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        let sig = if name == "json_decimal" {
+            "json_decimal(document, '/path', digits)".to_string()
+        } else {
+            format!("{name}(document, '/path')")
+        };
+        let n = if name == "json_decimal" { 3 } else { 2 };
+        if args.len() != n {
+            self.err(
+                "E0204",
+                e.span,
+                format!("`{name}` takes {n} argument(s), found {}", args.len()),
+                format!(
+                    "write `{sig}`, the path being a JSON Pointer in quotes: `{name}(x.data, '/items/0/name'{})`",
+                    if n == 3 { ", 2" } else { "" }
+                ),
+            );
+            return None;
+        }
+        let doc = self.expr(unit, scopes, penv, &args[0], Some(ColType::Json), aggs);
+        let pointer = match &args[1].kind {
+            ExprKind::Str(p) => match lingot_syntax::json::pointer(p) {
+                Some(tokens) => Some((p.clone(), tokens)),
+                None => {
+                    self.err(
+                        "E0223",
+                        args[1].span,
+                        format!("'{p}' is not a JSON Pointer"),
+                        "a JSON Pointer (RFC 6901) is empty (the whole document) or starts with `/`, one `/` before each key or array index: `'/items/0/name'`; inside a key write `~1` for `/` and `~0` for `~` (`'/a~1b'` reads the key `a/b`)",
+                    );
+                    None
+                }
+            },
+            _ => {
+                self.err(
+                    "E0223",
+                    args[1].span,
+                    format!("the path of `{name}` must be a literal in quotes"),
+                    format!("write the JSON Pointer itself: `{name}(x.data, '/items/0/name'{})`; a parameter or a computed path is not accepted: to choose among a few paths, write one call per path in a `case`", if n == 3 { ", 2" } else { "" }),
+                );
+                None
+            }
+        };
+        let kind = match name {
+            "json_text" => Some(JsonKind::Text),
+            "json_int" => Some(JsonKind::Int),
+            "json_bool" => Some(JsonKind::Bool),
+            "json_get" => Some(JsonKind::Get),
+            _ => match args[2].kind {
+                ExprKind::Int(s) if (1..=i64::from(value::DECIMAL_MAX_SCALE)).contains(&s) => {
+                    Some(JsonKind::Decimal(s as u8))
+                }
+                _ => {
+                    self.err(
+                        "E0205",
+                        args[2].span,
+                        "third argument of `json_decimal` must be a literal whole number between 1 and 9",
+                        format!("write `{sig}` with the digits after the point as a number, the scale of the `decimal(s)` it gives: `json_decimal(x.data, '/price', 2)`; for a whole number use `json_int`"),
+                    );
+                    None
+                }
+            },
+        };
+        let doc = doc?;
+        if doc.ty != Some(ColType::Json) || matches!(doc.e, CExpr::Const(Value::Null)) {
+            let g = doc.ty.filter(|_| !matches!(doc.e, CExpr::Const(Value::Null)));
+            self.mismatch(args[0].span, &format!("first argument of `{name}`"), ColType::Json, g);
+            return None;
+        }
+        let ((pointer, tokens), kind) = (pointer?, kind?);
+        Some(Typed {
+            e: CExpr::Json(Box::new(JsonRead { kind, pointer, tokens }), Box::new(doc.e)),
+            ty: Some(kind.ty()),
+            nullable: true,
+        })
+    }
+
     fn round(
         &mut self,
         unit: &mut Unit,
@@ -1715,6 +1888,9 @@ impl<'a> Compiler<'a> {
                     return None;
                 }
                 let t = self.expr(unit, scopes, penv, &args[0], None, aggs)?;
+                if self.json_refused(t.ty, args[0].span, "first argument of `lpad`") {
+                    return None;
+                }
                 if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                     self.mismatch(args[0].span, "first argument of `lpad`", ColType::Text, None);
                     return None;
@@ -1789,6 +1965,9 @@ impl<'a> Compiler<'a> {
                     ty: Some(ty),
                     nullable,
                 })
+            }
+            "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" => {
+                self.json_read(unit, scopes, penv, e, name, args, aggs)
             }
             "lower" | "length" | "upper" | "trim" => {
                 if !arity(self, 1, &format!("{name}(text)")) {
@@ -1937,6 +2116,11 @@ impl<'a> Compiler<'a> {
                                 return None;
                             }
                             (AggFunc::Sum, Some(t.e), aty, true)
+                        }
+                        "min" | "max"
+                            if self.json_refused(Some(aty), args[0].span, &format!("argument of `{name}`")) =>
+                        {
+                            return None;
                         }
                         "min" => (AggFunc::Min, Some(t.e), aty, true),
                         _ => (AggFunc::Max, Some(t.e), aty, true),
@@ -2353,7 +2537,10 @@ impl<'a> Compiler<'a> {
                              on_of: Option<usize>,
                              conjs: &mut Vec<Conj>|
          -> bool {
-            let Some(t) = this.expr(unit, scopes, penv, e, Some(ColType::Bool), &mut none) else {
+            this.in_where += 1;
+            let t = this.expr(unit, scopes, penv, e, Some(ColType::Bool), &mut none);
+            this.in_where -= 1;
+            let Some(t) = t else {
                 return false;
             };
             if !this.want_bool(
@@ -2447,6 +2634,10 @@ impl<'a> Compiler<'a> {
                 ok = false;
                 continue;
             };
+            if self.json_refused(t.ty, o.expr.span, "`order by` key") {
+                ok = false;
+                continue;
+            }
             let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
             slots_of(&t.e, &mut slots);
             expr_tables(&t.e, &mut tables);
@@ -3014,6 +3205,10 @@ impl<'a> Compiler<'a> {
                 ok = false;
                 continue;
             };
+            if self.json_refused(t.ty, g.span, "`group by` key") {
+                ok = false;
+                continue;
+            }
             let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
             slots_of(&t.e, &mut slots);
             expr_tables(&t.e, &mut tables);
@@ -4915,7 +5110,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 fn varies(e: &CExpr) -> bool {
     match e {
         CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } | CExpr::SeriesValue(_) => true,
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
+        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| varies(c) || varies(v)) || varies(els),
@@ -4937,6 +5132,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
         CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
         CExpr::Unary(op, a) => CExpr::Unary(*op, Box::new(regroup(a, group_by)?)),
+        CExpr::Json(r, a) => CExpr::Json(r.clone(), Box::new(regroup(a, group_by)?)),
         CExpr::Not(a) => CExpr::Not(Box::new(regroup(a, group_by)?)),
         CExpr::IsNull(a, n) => CExpr::IsNull(Box::new(regroup(a, group_by)?), *n),
         CExpr::InList(a, v) => CExpr::InList(Box::new(regroup(a, group_by)?), v.clone()),
@@ -5014,7 +5210,8 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => visit_expr_ref(a, f),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => visit_expr_ref(a, f),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
@@ -5046,7 +5243,8 @@ pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         | CExpr::Unary(_, a)
         | CExpr::Not(a)
         | CExpr::IsNull(a, _)
-        | CExpr::InList(a, _) => visit_expr(a, f),
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => visit_expr(a, f),
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
