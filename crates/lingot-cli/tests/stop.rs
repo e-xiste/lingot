@@ -9,6 +9,7 @@
 
 #![cfg(unix)]
 
+use std::cell::Cell;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -70,7 +71,9 @@ page \"/board\" () render \"board.html\";
 
 // ---- Application et processus ----
 
-/// Un port libre à l'instant de l'appel.
+/// Un port libre à l'instant de l'appel. Il peut ne plus l'être quand le
+/// serveur l'ouvre : un autre test, lancé en parallèle, l'a pris entre-temps.
+/// `Server::run` recommence alors sur un autre port.
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -81,8 +84,25 @@ fn free_port() -> u16 {
 
 struct AppDir {
     dir: PathBuf,
-    port: u16,
+    /// Le port écrit dans `lingot.toml`.
+    port: Cell<u16>,
 }
+
+impl AppDir {
+    /// Écrit un autre port libre dans `lingot.toml`.
+    fn move_port(&self) {
+        let (old, new) = (self.port.get(), free_port());
+        let path = self.dir.join("app/lingot.toml");
+        let toml = std::fs::read_to_string(&path).unwrap();
+        let line = format!("port = {old}\n");
+        assert_eq!(toml.matches(&line).count(), 1, "{toml}");
+        std::fs::write(&path, toml.replace(&line, &format!("port = {new}\n"))).unwrap();
+        self.port.set(new);
+    }
+}
+
+/// Ce que le serveur dit quand son port est déjà pris.
+const PORT_TAKEN: &str = "Address already in use";
 
 fn write_app(name: &str) -> AppDir {
     write_app_with(name, SOURCE, "")
@@ -130,7 +150,10 @@ fn write_app_with(name: &str, source: &str, server: &str) -> AppDir {
     std::fs::write(dir.join("app/app.lingot"), source).unwrap();
     std::fs::write(dir.join("app/templates/login.html"), "<p>login</p>").unwrap();
     std::fs::write(dir.join("app/templates/board.html"), "<ul lingot-live></ul>").unwrap();
-    AppDir { dir, port }
+    AppDir {
+        dir,
+        port: Cell::new(port),
+    }
 }
 
 impl Drop for AppDir {
@@ -162,7 +185,31 @@ impl Server {
     }
 
     /// Lance `lingot <command>` (`serve` ou `dev`) et attend qu'il écoute.
+    ///
+    /// Le port de l'application a été choisi libre, puis relâché : un autre
+    /// test a pu le prendre avant que le serveur l'ouvre. Si le serveur sort
+    /// en disant que son port est pris, il est relancé sur un autre port,
+    /// quelques fois. Toute autre sortie reste un échec.
     fn run(command: &str, app: &AppDir, env: &[(&str, &str)]) -> Server {
+        let mut tries = 0;
+        loop {
+            match Server::try_run(command, app, env) {
+                Ok(server) => return server,
+                Err(said) => {
+                    tries += 1;
+                    assert!(
+                        tries < 5 && said.contains("cannot listen on port") && said.contains(PORT_TAKEN),
+                        "the server did not start: {said}"
+                    );
+                    app.move_port();
+                }
+            }
+        }
+    }
+
+    /// Un essai de `run`. `Err` : le serveur est sorti avant d'écouter, avec
+    /// ce qu'il a écrit sur sa sortie d'erreur.
+    fn try_run(command: &str, app: &AppDir, env: &[(&str, &str)]) -> Result<Server, String> {
         let mut child = Command::new(env!("CARGO_BIN_EXE_lingot"))
             .args([command, "app"])
             .current_dir(&app.dir)
@@ -178,7 +225,7 @@ impl Server {
         let stderr = Arc::new(Mutex::new(String::new()));
         let pipe = child.stderr.take().unwrap();
         let sink = stderr.clone();
-        std::thread::spawn(move || {
+        let reader = std::thread::spawn(move || {
             for line in BufReader::new(pipe).lines().map_while(Result::ok) {
                 let mut all = sink.lock().unwrap();
                 all.push_str(&line);
@@ -187,18 +234,20 @@ impl Server {
         });
         let mut server = Server {
             child,
-            port: app.port,
+            port: app.port.get(),
             stderr,
         };
         let began = Instant::now();
         while !server.said("lingot: serving") {
             if let Some(status) = server.child.try_wait().unwrap() {
-                panic!("the server did not start ({status}): {}", server.err());
+                // La sortie d'erreur est lue jusqu'au bout.
+                let _ = reader.join();
+                return Err(format!("({status}) {}", server.err()));
             }
             assert!(began.elapsed() < Duration::from_secs(60), "the server never listened");
             std::thread::sleep(Duration::from_millis(5));
         }
-        server
+        Ok(server)
     }
 
     fn err(&self) -> String {
@@ -338,7 +387,7 @@ fn sigterm_during_concurrent_writes_loses_nothing_and_closes_the_data_file() {
     let server = Server::start(&app, &[]);
     assert!(!server.said(REPAIR), "{}", server.err());
     let stop = Arc::new(AtomicBool::new(false));
-    let writers = write_notes(app.port, 8, &stop);
+    let writers = write_notes(server.port, 8, &stop);
     std::thread::sleep(Duration::from_millis(400));
     stop.store(true, Ordering::Relaxed);
     let took = server.stop_cleanly();
@@ -426,7 +475,7 @@ fn a_request_in_progress_at_sigterm_gets_its_answer() {
     kept.read_exact(&mut first).unwrap();
     assert_eq!(&first, b"HTTP/1.1 200");
     let mut live = connect(server.port).unwrap();
-    live.write_all(b"GET /_lingot/live HTTP/1.1\r\nhost: localhost\r\n\r\n")
+    live.write_all(b"GET /_lingot/live?page=%2Fboard HTTP/1.1\r\nhost: localhost\r\n\r\n")
         .unwrap();
     live.read_exact(&mut first).unwrap();
     assert_eq!(&first, b"HTTP/1.1 200");
@@ -470,7 +519,7 @@ fn after_kill_9_the_next_start_says_it_checks_the_data_file_and_keeps_every_ackn
     let app = write_app("kill9");
     let server = Server::start(&app, &[]);
     let stop = Arc::new(AtomicBool::new(false));
-    let writers = write_notes(app.port, 4, &stop);
+    let writers = write_notes(server.port, 4, &stop);
     std::thread::sleep(Duration::from_millis(300));
     stop.store(true, Ordering::Relaxed);
     let mut server = server;
@@ -789,7 +838,15 @@ fn a_server_that_cannot_listen_leaves_the_data_file_closed() {
     ok(first.port, "/_t/note", "{\"n\":5}");
     first.stop_cleanly();
     // Le port est pris : le serveur ouvre la base, échoue, et la referme.
-    let holder = std::net::TcpListener::bind(("0.0.0.0", app.port)).unwrap();
+    // (Si un autre test vient de prendre ce port, le test en choisit un autre
+    // pour le tenir lui-même.)
+    let holder = loop {
+        match std::net::TcpListener::bind(("0.0.0.0", app.port.get())) {
+            Ok(held) => break held,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => app.move_port(),
+            Err(e) => panic!("cannot hold the port: {e}"),
+        }
+    };
     let out = Command::new(env!("CARGO_BIN_EXE_lingot"))
         .args(["serve", "app"])
         .current_dir(&app.dir)
@@ -802,5 +859,21 @@ fn a_server_that_cannot_listen_leaves_the_data_file_closed() {
     drop(holder);
     let server = Server::start(&app, &[]);
     assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
+    server.stop_cleanly();
+}
+
+/// Le remède de ce fichier à sa propre course : le port choisi libre est pris
+/// par un autre avant que le serveur l'ouvre, le lancement recommence
+/// ailleurs.
+#[test]
+fn the_harness_starts_on_another_port_when_its_port_was_taken_meanwhile() {
+    let app = write_app("moved");
+    let taken = app.port.get();
+    let holder = std::net::TcpListener::bind(("0.0.0.0", taken)).unwrap();
+    let server = Server::start(&app, &[]);
+    assert_ne!(server.port, taken);
+    assert_eq!(server.port, app.port.get());
+    ok(server.port, "/_t/note", "{\"n\":5}");
+    drop(holder);
     server.stop_cleanly();
 }
