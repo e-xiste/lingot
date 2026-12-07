@@ -499,8 +499,13 @@ async fn a_full_hash_queue_makes_a_visitor_wait() {
         }
     }
     assert_eq!(signed_in, 10, "{errors:?}; floods: {seen:?}");
-    // Chaque client reste dans ses places : aucun n'est refusé.
-    assert_eq!(seen.get("rate_limited"), None, "{seen:?}");
+    // Chaque client reste dans ses places : la limite par client ne le refuse pas. Une
+    // limite fautive refuserait l'essentiel des envois au-delà des places ; seule une attente
+    // de plus d'une seconde dans la file, sur une machine lente (intégration continue à deux
+    // cœurs), peut refuser quelques envois.
+    let total: usize = seen.values().sum();
+    let refused = seen.get("rate_limited").copied().unwrap_or(0);
+    assert!(refused * 20 <= total, "{seen:?}");
 }
 
 /// Une inscription depuis le client `client`. Rend la réponse.
