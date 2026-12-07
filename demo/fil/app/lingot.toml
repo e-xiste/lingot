@@ -1,0 +1,12 @@
+name = "fil"
+
+[server]
+port = 8080
+timezone = "Europe/Paris"
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/fil.redb"

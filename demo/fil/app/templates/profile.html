@@ -1,0 +1,30 @@
+<h1>{{profile.name}} <small>@{{profile.handle}}</small></h1>
+<p>
+  {{profile.post_count}} messages ·
+  <a href="/u/{{profile.handle}}/followers">{{profile.follower_count}} abonnés</a> ·
+  <a href="/u/{{profile.handle}}/following">{{profile.following_count}} abonnements</a>
+</p>
+{{#if session.user_id}}
+{{#if profile.me}}
+<p>C'est vous.</p>
+{{else}}
+{{#if profile.following}}
+<p>Vous le suivez.</p>
+<form lingot-action="unfollow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>Ne plus suivre</button></form>
+{{else}}
+<form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>Suivre</button></form>
+{{/if}}
+{{/if}}
+{{else}}
+<p><a href="/login">Connectez-vous</a> pour suivre ce compte.</p>
+{{/if}}
+<section>
+  {{#each posts.rows as p}}
+  {{> post}}
+  {{else}}
+  <p>Aucun message.</p>
+  {{/each}}
+  {{#if posts.next_cursor}}
+  <a href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">Plus anciens</a>
+  {{/if}}
+</section>

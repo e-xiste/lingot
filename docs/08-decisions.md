@@ -1008,3 +1008,14 @@ Limites ouvertes, qui comptent pour le portail :
 - Une expression projetée vers une colonne `not null` n'est pas rendue non nulle par le `where ... is not null` : `coalesce` obligatoire.
 
 Test vu instable une fois pendant la suite du sous-agent, sans lien : `batches_guard::two_jobs_that_feed_each_other…` (machine chargée) ; passé trois fois ensuite.
+
+## Démos en ligne des applications écrites en Lingot (7 décembre 2026)
+
+Demandé par l'utilisateur : rendre accessibles depuis le site les applications testées.
+
+- **Trois applications ajoutées** à côté des deux livraisons du POC, sur la même VM `mutu-1` et dans le même dossier `/var/www/lingot-poc` : Réservations (`reference/reservations/app`), le réseau social Fil (second jet d'un agent neuf, versionné dans `demo/fil/` puisque `essais/` ne l'est pas) et l'exemple Notes. Adresses `reservations.lingot.run`, `fil.lingot.run`, `notes.lingot.run`, DNS direct comme pour le POC, page `/demos/` du site.
+- **Une image pour les trois** (`demo/Dockerfile`), construite sur le binaire courant ; la variable `APP` choisit l'application. Les sources ne sont pas retouchées : l'image règle seulement le port et `proxies = 1` (Caddy devant).
+- **Comptes du jeu fermés** : `demo/prepare-seeds.py` remplace chaque mot de passe du jeu par une valeur aléatoire jetée aussitôt. Les mots de passe des jeux d'essai suivent un modèle public ; les garder aurait ouvert l'administration de Réservations à tout visiteur. Les visiteurs créent leur compte (toujours client). Jeton opérateur et clé d'e-mail tirés au hasard à chaque démarrage : ils ne servent à personne.
+- **Remise à zéro** : bases en mémoire, jeu rechargé à chaque démarrage ; la tâche nocturne existante recrée tous les conteneurs du dossier. Fil n'a pas de service d'e-mail : l'envoi de bienvenue échoue et finit en `failed`, sans effet pour le visiteur.
+- **Ressources** : un demi-cœur et 192 Mo par application, la machine étant partagée (2 cœurs).
+- **Ce que la démo ne montre pas** : le planning du personnel et l'administration de Réservations. Un compte d'administration de démonstration public, remis à zéro chaque nuit, reste possible.

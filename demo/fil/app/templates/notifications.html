@@ -1,0 +1,19 @@
+<h1>Notifications</h1>
+<form lingot-action="mark_all_read"><button>Tout marquer comme lu</button></form>
+<ul lingot-live>
+  {{#each notifs.rows as n}}
+  <li>
+    {{#if n.seen}}{{else}}<strong>Nouveau</strong>{{/if}}
+    <a href="/u/{{n.actor.handle}}">{{n.actor.name}} @{{n.actor.handle}}</a>
+    {{#if n.kind == 'follow'}}vous suit.{{/if}}
+    {{#if n.kind == 'like'}}aime <a href="/p/{{n.post_id}}">votre message</a> : « {{n.post.body}} »{{/if}}
+    {{#if n.kind == 'reply'}}a <a href="/p/{{n.reply_id}}">répondu</a> à « {{n.post.body}} »{{/if}}
+    <small>{{n.created_at}}</small>
+  </li>
+  {{else}}
+  <li>Aucune notification.</li>
+  {{/each}}
+</ul>
+{{#if notifs.next_cursor}}
+<a href="/notifications?cursor={{notifs.next_cursor}}">Plus anciennes</a>
+{{/if}}

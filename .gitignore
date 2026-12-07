@@ -14,3 +14,4 @@ essais/
 
 # Données Cockpit (documents du projet)
 .cockpit/
+/demo/seed/

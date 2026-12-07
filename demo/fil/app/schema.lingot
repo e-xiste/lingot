@@ -1,0 +1,64 @@
+-- Profil public d'un compte, et ses compteurs tenus à jour par les actions.
+table profiles (
+  id              id primary key,
+  user_id         id not null references auth_user(id) on delete cascade,
+  handle          text not null,
+  name            text not null,
+  post_count      int not null default 0,
+  follower_count  int not null default 0,
+  following_count int not null default 0,
+  unique (user_id),
+  unique (handle)
+);
+
+-- Un message ; une réponse cite le message auquel elle répond.
+table posts (
+  id          id primary key,
+  author_id   id not null references auth_user(id) on delete cascade,
+  reply_to    id references posts(id) on delete set null,
+  body        text not null,
+  like_count  int not null default 0,
+  reply_count int not null default 0,
+  created_at  timestamp not null default now()
+);
+
+table follows (
+  id          id primary key,
+  follower_id id not null references auth_user(id) on delete cascade,
+  followee_id id not null references auth_user(id) on delete cascade,
+  created_at  timestamp not null default now(),
+  unique (follower_id, followee_id)
+);
+
+table likes (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  post_id    id not null references posts(id) on delete cascade,
+  created_at timestamp not null default now(),
+  unique (user_id, post_id)
+);
+
+-- Fil d'accueil écrit à la publication (fan-out) : une ligne par lecteur et par message.
+-- created_at est la date du message, pour trier le fil.
+table feed (
+  id         id primary key,
+  owner_id   id not null references auth_user(id) on delete cascade,
+  author_id  id not null references auth_user(id) on delete cascade,
+  post_id    id not null references posts(id) on delete cascade,
+  created_at timestamp not null,
+  unique (owner_id, post_id)
+);
+
+enum notif_kind ('follow', 'like', 'reply');
+
+-- post_id : le message aimé, ou celui auquel on a répondu ; reply_id : la réponse.
+table notifications (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade,
+  actor_id   id not null references auth_user(id) on delete cascade,
+  kind       notif_kind not null,
+  post_id    id references posts(id) on delete cascade,
+  reply_id   id references posts(id) on delete cascade,
+  seen       bool not null default false,
+  created_at timestamp not null default now()
+);

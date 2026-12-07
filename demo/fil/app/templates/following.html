@@ -1,0 +1,11 @@
+<h1>Abonnements de <a href="/u/{{profile.handle}}">@{{profile.handle}}</a></h1>
+<ul>
+  {{#each people.rows as u}}
+  <li><a href="/u/{{u.handle}}">{{u.name}} @{{u.handle}}</a></li>
+  {{else}}
+  <li>Aucun abonnement.</li>
+  {{/each}}
+</ul>
+{{#if people.next_cursor}}
+<a href="/u/{{profile.handle}}/following?cursor={{people.next_cursor}}">Suivants</a>
+{{/if}}

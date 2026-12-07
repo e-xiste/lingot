@@ -1,0 +1,60 @@
+layout "base.html" load me = who();
+
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" () render "login.html" layout "base.html";
+
+page "/" (cursor text = null)
+  load posts = home_feed(cursor => :cursor)
+  render "home.html" layout "base.html";
+
+page "/u/{handle}" (handle text, cursor text = null)
+  load profile = profile(handle => :handle)
+  load posts = user_posts(handle => :handle, cursor => :cursor)
+  render "profile.html" layout "base.html";
+
+page "/u/{handle}/followers" (handle text, cursor text = null)
+  load profile = profile(handle => :handle)
+  load people = followers(handle => :handle, cursor => :cursor)
+  render "followers.html" layout "base.html";
+
+page "/u/{handle}/following" (handle text, cursor text = null)
+  load profile = profile(handle => :handle)
+  load people = following(handle => :handle, cursor => :cursor)
+  render "following.html" layout "base.html";
+
+page "/p/{post_id}" (post_id id, cursor text = null)
+  load post = post_detail(post_id => :post_id)
+  load replies = replies(post_id => :post_id, cursor => :cursor)
+  render "post.html" layout "base.html";
+
+page "/notifications" (cursor text = null)
+  load notifs = my_notifications(cursor => :cursor)
+  render "notifications.html" layout "base.html";
+
+page "/search" () authenticated render "search.html" layout "base.html";
+
+page "/search/results" (q text = '')
+  load results = search(q => :q)
+  render "search_results.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+-- API JSON, par jeton `Authorization: Bearer`.
+expose view who as get "/api/me";
+expose view home_feed as get "/api/feed";
+expose view profile as get "/api/users/{handle}";
+expose view user_posts as get "/api/users/{handle}/posts";
+expose view followers as get "/api/users/{handle}/followers";
+expose view following as get "/api/users/{handle}/following";
+expose view post_detail as get "/api/posts/{post_id}";
+expose view replies as get "/api/posts/{post_id}/replies";
+expose view my_notifications as get "/api/notifications";
+expose view search as get "/api/search" rows only;
+
+expose action publish as post "/api/posts" status 201 returns post_detail(post_id => id);
+expose action delete_post as delete "/api/posts/{post_id}";
+expose action follow as post "/api/users/{handle}/follow";
+expose action unfollow as delete "/api/users/{handle}/follow";
+expose action like_post as post "/api/posts/{post_id}/like";
+expose action unlike_post as delete "/api/posts/{post_id}/like";
+expose action mark_all_read as post "/api/notifications/read";

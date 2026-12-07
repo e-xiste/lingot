@@ -1,0 +1,12 @@
+<h1>Comptes commençant par « {{params.q}} »</h1>
+<form method="get" action="/search/results">
+  <input name="q" minlength="2" required value="{{params.q}}">
+  <button>Chercher</button>
+</form>
+<ul>
+  {{#each results.rows as u}}
+  <li><a href="/u/{{u.handle}}">{{u.name}} @{{u.handle}}</a> ({{u.follower_count}} abonnés)</li>
+  {{else}}
+  <li>Aucun compte.</li>
+  {{/each}}
+</ul>

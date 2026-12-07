@@ -1,0 +1,15 @@
+<h1>Mon fil</h1>
+<form lingot-action="publish" lingot-then="/">
+  <textarea name="body" maxlength="280" required placeholder="Quoi de neuf ?"></textarea>
+  <button>Publier</button>
+</form>
+<section lingot-live>
+  {{#each posts.rows as p}}
+  {{> post}}
+  {{else}}
+  <p>Votre fil est vide. Cherchez des comptes à suivre.</p>
+  {{/each}}
+  {{#if posts.next_cursor}}
+  <a href="/?cursor={{posts.next_cursor}}">Plus anciens</a>
+  {{/if}}
+</section>

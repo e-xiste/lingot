@@ -1,0 +1,18 @@
+<article class="post">
+  <p class="meta">
+    <a href="/u/{{p.author.handle}}"><strong>{{p.author.name}}</strong> @{{p.author.handle}}</a>
+    · <a href="/p/{{p.id}}">{{p.created_at}}</a>
+    {{#if p.reply_to}}· <a href="/p/{{p.reply_to}}">en réponse</a>{{/if}}
+  </p>
+  <p class="body">{{p.body}}</p>
+  <p class="actions">
+    {{p.like_count}} j'aime · <a href="/p/{{p.id}}">{{p.reply_count}} réponses</a>
+  </p>
+  {{#if session.user_id}}
+  {{#if p.liked}}
+  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>Je n'aime plus</button></form>
+  {{else}}
+  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>J'aime</button></form>
+  {{/if}}
+  {{/if}}
+</article>

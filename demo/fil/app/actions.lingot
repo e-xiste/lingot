@@ -1,0 +1,128 @@
+-- E-mail de bienvenue : parti après l'inscription, repris si le service est en panne.
+effect welcome_mail(to text, handle text) as
+  post "http://127.0.0.1:8099/mail"
+  header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
+  json (to => :to, template => 'welcome', handle => :handle)
+  retry 20;
+
+-- Inscription : compte, profil et e-mail de bienvenue, tout ou rien.
+action register(email text, password text, handle text, name text) as
+begin
+  check length(:handle) between 3 and 15 else 'handle_length';
+  check only(:handle, 'abcdefghijklmnopqrstuvwxyz0123456789_') else 'handle_chars';
+  check length(trim(:name)) between 1 and 50 else 'name_length';
+  check not exists (select 1 from profiles p where p.handle = :handle) else 'handle_taken';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, handle, name) values (:uid, :handle, trim(:name));
+  perform welcome_mail(to => lower(trim(:email)), handle => :handle);
+  return '/' as redirect;
+end;
+policy register: public;
+
+-- Publier un message, ou répondre (reply_to).
+action publish(body text, reply_to id = null) as
+begin
+  check length(trim(:body)) between 1 and 280 else 'body_length';
+  check length(:body) <= 280 else 'body_length';
+  check :reply_to is null or exists (select 1 from posts r where r.id = :reply_to)
+    else 'not_found' status 404;
+  let post_id = insert into posts (author_id, reply_to, body)
+    values (session.user_id, :reply_to, :body) returning id;
+  update profiles set post_count = post_count + 1 where user_id = session.user_id;
+  update posts set reply_count = reply_count + 1 where id = :reply_to;
+  insert into notifications (user_id, actor_id, kind, post_id, reply_id)
+    select r.author_id, session.user_id, 'reply', r.id, :post_id
+    from posts r where r.id = :reply_to and r.author_id <> session.user_id;
+  insert into feed (owner_id, author_id, post_id, created_at)
+    values (session.user_id, session.user_id, :post_id, now());
+  insert into feed (owner_id, author_id, post_id, created_at)
+    select f.follower_id, session.user_id, :post_id, now()
+    from follows f where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+policy publish: authenticated unscoped (posts);
+
+-- Supprimer un de ses messages : ses réponses restent.
+action delete_post(post_id id) as
+begin
+  let parent = select p.reply_to from posts p where p.id = :post_id;
+  update posts set reply_count = reply_count - 1 where id = :parent;
+  update profiles set post_count = post_count - 1 where user_id = session.user_id;
+  delete from notifications where post_id = :post_id in batches;
+  delete from notifications where reply_id = :post_id in batches;
+  delete from likes where post_id = :post_id in batches;
+  delete from feed where post_id = :post_id in batches;
+  delete from posts where id = :post_id in batches;
+end;
+policy delete_post: exists (select 1 from posts p
+                            where p.id = :post_id and p.author_id = session.user_id)
+  unscoped (posts);
+
+-- Suivre un compte : ses 200 derniers messages entrent dans mon fil.
+action follow(handle text) as
+begin
+  let target = select a.user_id from profiles a where a.handle = :handle;
+  check :target is not null else 'not_found' status 404;
+  check :target <> session.user_id else 'self_follow';
+  check not exists (select 1 from follows f
+                    where f.follower_id = session.user_id and f.followee_id = :target)
+    else 'already_following' status 409;
+  insert into follows (follower_id, followee_id) values (session.user_id, :target);
+  update profiles set following_count = following_count + 1 where user_id = session.user_id;
+  update profiles set follower_count = follower_count + 1 where user_id = :target;
+  insert into notifications (user_id, actor_id, kind) values (:target, session.user_id, 'follow');
+  insert into feed (owner_id, author_id, post_id, created_at)
+    select session.user_id, p.author_id, p.id, p.created_at
+    from posts p where p.author_id = :target
+    order by p.created_at desc, p.id desc
+    limit 200
+    on conflict do nothing;
+end;
+policy follow: authenticated unscoped (profiles);
+
+-- Ne plus suivre : ses messages sortent de mon fil.
+action unfollow(handle text) as
+begin
+  let target = select a.user_id from profiles a where a.handle = :handle;
+  check :target is not null else 'not_found' status 404;
+  let n = delete from follows where follower_id = session.user_id and followee_id = :target;
+  update profiles set following_count = following_count - :n where user_id = session.user_id;
+  update profiles set follower_count = follower_count - :n where user_id = :target;
+  delete from notifications
+    where actor_id = session.user_id and user_id = :target and kind = 'follow';
+  delete from feed where owner_id = session.user_id and author_id = :target in batches;
+end;
+policy unfollow: authenticated unscoped (profiles);
+
+action like_post(post_id id) as
+begin
+  check exists (select 1 from posts p where p.id = :post_id) else 'not_found' status 404;
+  check not exists (select 1 from likes l
+                    where l.user_id = session.user_id and l.post_id = :post_id)
+    else 'already_liked' status 409;
+  insert into likes (user_id, post_id) values (session.user_id, :post_id);
+  update posts set like_count = like_count + 1 where id = :post_id;
+  insert into notifications (user_id, actor_id, kind, post_id)
+    select p.author_id, session.user_id, 'like', p.id
+    from posts p where p.id = :post_id and p.author_id <> session.user_id;
+end;
+policy like_post: authenticated unscoped (posts);
+
+action unlike_post(post_id id) as
+begin
+  let n = delete from likes where user_id = session.user_id and post_id = :post_id;
+  update posts set like_count = like_count - :n where id = :post_id;
+  delete from notifications
+    where actor_id = session.user_id and post_id = :post_id and kind = 'like';
+end;
+policy unlike_post: authenticated unscoped (posts);
+
+-- Tout marquer comme lu.
+action mark_all_read() as
+begin
+  update notifications set seen = true
+    where user_id = session.user_id and seen = false in batches;
+end;
+policy mark_all_read: authenticated;

@@ -1,0 +1,56 @@
+path: /demos/
+section: demos
+title: Live demos: applications written in Lingot
+description: A booking app, a social network, shared notebooks and the POC to-do app, written in Lingot by AI agents and served online. Create an account and try them.
+---
+<section class="band band-green page-head">
+<div class="wrap">
+<h1>Live demos</h1>
+<p class="lede">Applications written in Lingot by AI agents, served as they are by the current binary. Create an account and try them: everything is reset every night.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Bookings</h2>
+<p>Appointment booking for a workshop. Pick a service, a staff member and a free slot; apply a discount code, attach a document or cancel. An agent wrote it from the <a href="{{github}}/blob/main/docs/09-reservations-cahier-des-charges.md">specification</a> (in French), with the documentation served to agents as its only source. It passes the 312 tests of its acceptance suite. The interface is in French.</p>
+<p class="actions"><a class="button" href="https://reservations.lingot.run/">Open Bookings</a><a class="button button-ghost" href="{{github}}/tree/main/reference/reservations/app">Read the source</a></p>
+<p>A new account is a client account. The staff planning and the catalogue administration are not open to visitors.</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-purple">Fil, a social network</h2>
+<p>Short posts, replies, follows, likes, notifications and search. The home timeline updates live. It is the second attempt by a fresh agent, written from the <a href="{{github}}/blob/main/docs/10-reseau-cahier-des-charges.md">social network specification</a> (in French). The starting data holds 241 accounts and about 500 posts. The interface is in French.</p>
+<p class="actions"><a class="button" href="https://fil.lingot.run/">Open Fil</a><a class="button button-ghost" href="{{github}}/tree/main/demo/fil/app">Read the source</a></p>
+<p>After signing up your timeline is empty: follow <a href="https://fil.lingot.run/u/star">@star</a> or search for an account. The welcome e-mail is not sent: the demo has no e-mail service.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Notes</h2>
+<p>Notebooks shared between several members, with pinned notes, keywords and reminders. It is the example application the MCP server gives to agents.</p>
+<p class="actions"><a class="button" href="https://notes.lingot.run/">Open Notes</a><a class="button button-ghost" href="{{github}}/tree/main/examples/notes/app">Read the source</a></p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-purple">The POC to-do app</h2>
+<p>Both deliveries of the 5 December trial, the Lingot one and the Symfony one, also run online, on the binary of that day. They are presented <a href="/poc/">on the POC page</a>, with a demo account.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-green">Good to know</h2>
+<ul>
+<li><strong>Reset every night</strong> at 3:15 (Paris time): everything visitors create is erased. Do not put anything personal there.</li>
+<li><strong>The starting accounts are closed</strong>: their passwords are drawn at random at build time and thrown away. Create your own, with a made-up address if you like; no e-mail is sent.</li>
+<li><strong>This is not a benchmark.</strong> The applications share a small server with other sites, and each is limited to half a core. Measurements are <a href="/poc/">on the POC page</a> and <a href="/progress/">in the progress log</a>.</li>
+<li><strong>The binary is the repository's</strong> at deployment time. The packaging is in <a href="{{github}}/tree/main/demo"><code>demo/</code></a>.</li>
+</ul>
+</div>
+</section>

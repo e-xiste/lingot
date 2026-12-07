@@ -1,0 +1,113 @@
+-- Gabarit commun : le compte courant et ses notifications non lues.
+view who() returns one as
+  select p.user_id, p.handle, p.name,
+         (select count(*) from notifications n
+           where n.user_id = p.user_id and n.seen = false) as unread
+  from profiles p where p.user_id = session.user_id;
+policy who: public;
+
+-- Fil d'accueil : mes messages et ceux des comptes que je suis.
+view home_feed() as
+  select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         a.handle as author.handle, a.name as author.name,
+         exists (select 1 from likes l
+           where l.post_id = p.id and l.user_id = session.user_id) as liked
+  from feed f
+  join posts p on p.id = f.post_id
+  join profiles a on a.user_id = p.author_id
+  where f.owner_id = session.user_id
+  order by f.created_at desc, f.id desc
+  page 20 max 100;
+policy home_feed: authenticated;
+
+-- Profil public.
+view profile(handle text) returns one as
+  select a.user_id, a.handle, a.name, a.post_count, a.follower_count, a.following_count,
+         a.user_id = session.user_id as me,
+         exists (select 1 from follows f
+           where f.followee_id = a.user_id and f.follower_id = session.user_id) as following
+  from profiles a where a.handle = :handle;
+policy profile: public;
+
+-- Messages d'un compte, les plus récents d'abord.
+view user_posts(handle text) as
+  select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         a.handle as author.handle, a.name as author.name,
+         exists (select 1 from likes l
+           where l.post_id = p.id and l.user_id = session.user_id) as liked
+  from posts p
+  join profiles a on a.user_id = p.author_id
+  where a.handle = :handle
+  order by p.created_at desc, p.id desc
+  page 20 max 100;
+policy user_posts: public;
+
+-- Un message.
+view post_detail(post_id id) returns one as
+  select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         a.handle as author.handle, a.name as author.name,
+         p.author_id = session.user_id as mine,
+         exists (select 1 from likes l
+           where l.post_id = p.id and l.user_id = session.user_id) as liked
+  from posts p
+  join profiles a on a.user_id = p.author_id
+  where p.id = :post_id;
+policy post_detail: public;
+
+-- Réponses à un message, les plus anciennes d'abord.
+view replies(post_id id) as
+  select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         a.handle as author.handle, a.name as author.name,
+         exists (select 1 from likes l
+           where l.post_id = p.id and l.user_id = session.user_id) as liked
+  from posts p
+  join profiles a on a.user_id = p.author_id
+  where p.reply_to = :post_id
+  order by p.created_at, p.id
+  page 20 max 100;
+policy replies: public;
+
+-- Abonnés d'un compte.
+view followers(handle text) as
+  select f.id, a.handle, a.name, f.created_at
+  from follows f
+  join profiles t on t.user_id = f.followee_id
+  join profiles a on a.user_id = f.follower_id
+  where t.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 50 max 200;
+policy followers: authenticated;
+
+-- Abonnements d'un compte.
+view following(handle text) as
+  select f.id, a.handle, a.name, f.created_at
+  from follows f
+  join profiles t on t.user_id = f.follower_id
+  join profiles a on a.user_id = f.followee_id
+  where t.handle = :handle
+  order by f.created_at desc, f.id desc
+  page 50 max 200;
+policy following: authenticated;
+
+-- Mes notifications.
+view my_notifications() as
+  select n.id, n.kind, n.seen, n.created_at, n.post_id, n.reply_id,
+         a.handle as actor.handle, a.name as actor.name,
+         p.body as post.body
+  from notifications n
+  join profiles a on a.user_id = n.actor_id
+  left join posts p on p.id = n.post_id
+  where n.user_id = session.user_id
+  order by n.created_at desc, n.id desc
+  page 20 max 100;
+policy my_notifications: authenticated;
+
+-- Recherche par début d'identifiant.
+view search(q text) as
+  check length(:q) >= 2 else 'query_too_short'
+  select a.handle, a.name, a.follower_count
+  from profiles a
+  where starts_with(a.handle, lower(:q))
+  order by a.handle, a.id
+  limit 20 scan (profiles);
+policy search: authenticated;

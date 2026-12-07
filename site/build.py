@@ -64,6 +64,7 @@ def icon(name: str) -> str:
         "docs": '<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>',
         "poc": '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
         "progress": '<path d="M5 21V4h12l-2.5 4 2.5 4H5"/>',
+        "demos": '<path d="M3 5h18v12H3z"/><path d="M8 21h8M12 17v4"/><path d="m10 8 4 3-4 3z"/>',
         "github": '<path d="M9 19c-4 1.2-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.4 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.700 5.500 6-.6.6-.6 1.2-.5 2V21"/>',
     }
     return (
@@ -80,7 +81,7 @@ LOGO = (
 LANGS = {
     "en": {
         "prefix": "",
-        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
+        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("demos", "/demos/", "Demos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
         "docs": [
             ("/docs/", "Get started"),
             ("/docs/language/", "The language"),
@@ -94,12 +95,12 @@ LANGS = {
         "next": "Next page: ",
         "skip": "Skip to content",
         "switch": ("fr", "Français", "FR"),
-        "foot": ["Documentation", "POC and measurements", "Progress", "Source code", "MIT license"],
+        "foot": ["Documentation", "Live demos", "POC and measurements", "Progress", "Source code", "MIT license"],
         "foot_note": "Lingot is a first draft, version 0.0.1. This site is HTML and CSS, with no JavaScript.",
     },
     "fr": {
         "prefix": "/fr",
-        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
+        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("demos", "/demos/", "Démos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
         "docs": [
             ("/docs/", "Démarrer"),
             ("/docs/language/", "Le langage"),
@@ -113,7 +114,7 @@ LANGS = {
         "next": "Page suivante : ",
         "skip": "Aller au contenu",
         "switch": ("en", "English", "EN"),
-        "foot": ["Documentation", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
+        "foot": ["Documentation", "Démos en ligne", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
         "foot_note": "Lingot est un premier jet, version 0.0.1. Ce site est du HTML et du CSS, sans JavaScript.",
     },
 }
@@ -168,11 +169,12 @@ def next_doc(lang: str, path: str) -> str:
 
 def footer(lang: str) -> str:
     L = LANGS[lang]
-    a, b, e, c, d = L["foot"]
+    a, m, b, e, c, d = L["foot"]
     return f"""<footer class="foot"><div class="wrap">
 <p class="foot-name">Lingot</p>
 <ul>
 <li><a href="{L["prefix"]}/docs/">{a}</a></li>
+<li><a href="{L["prefix"]}/demos/">{m}</a></li>
 <li><a href="{L["prefix"]}/poc/">{b}</a></li>
 <li><a href="{L["prefix"]}/progress/">{e}</a></li>
 <li><a href="{GITHUB}">{c}</a></li>

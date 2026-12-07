@@ -1,0 +1,37 @@
+{{#if post.reply_to}}<p><a href="/p/{{post.reply_to}}">Voir le message cité</a></p>{{/if}}
+<article class="post main">
+  <p class="meta">
+    <a href="/u/{{post.author.handle}}"><strong>{{post.author.name}}</strong> @{{post.author.handle}}</a>
+    · {{post.created_at}}
+  </p>
+  <p class="body">{{post.body}}</p>
+  <p class="actions">{{post.like_count}} j'aime · {{post.reply_count}} réponses</p>
+  {{#if session.user_id}}
+  {{#if post.liked}}
+  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>Je n'aime plus</button></form>
+  {{else}}
+  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>J'aime</button></form>
+  {{/if}}
+  {{#if post.mine}}
+  <form lingot-action="delete_post" lingot-then="/"><input type="hidden" name="post_id" value="{{post.id}}"><button>Supprimer</button></form>
+  {{/if}}
+  {{/if}}
+</article>
+{{#if session.user_id}}
+<form lingot-action="publish">
+  <input type="hidden" name="reply_to" value="{{post.id}}">
+  <textarea name="body" maxlength="280" required placeholder="Répondre"></textarea>
+  <button>Répondre</button>
+</form>
+{{/if}}
+<h2>Réponses</h2>
+<section lingot-live>
+  {{#each replies.rows as p}}
+  {{> post}}
+  {{else}}
+  <p>Aucune réponse.</p>
+  {{/each}}
+  {{#if replies.next_cursor}}
+  <a href="/p/{{post.id}}?cursor={{replies.next_cursor}}">Suivantes</a>
+  {{/if}}
+</section>
