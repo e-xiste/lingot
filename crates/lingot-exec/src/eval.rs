@@ -670,6 +670,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         s: &mut Slots,
         leaf: &mut Leaf<'_, R>,
         matched: &mut bool,
+        cursor: Option<&[u8]>,
     ) -> Result<bool, ExecError> {
         let st = &q.steps[i];
         if !self.all(&st.on, s)? {
@@ -679,12 +680,13 @@ impl<'a, R: Reader> Exec<'a, R> {
         if !self.all(&st.post, s)? {
             return Ok(true);
         }
-        self.step(q, i + 1, s, leaf, None)
+        self.step(q, i + 1, s, leaf, cursor)
     }
 
     /// Boucle imbriquée sur la table `i`. Rend `false` si le consommateur a
     /// demandé l'arrêt. `cursor` : reprise après cette clé (table menante
-    /// d'une vue paginée seulement).
+    /// d'une vue paginée seulement). Les tables lues avant la table menante
+    /// (une ligne au plus chacune) le lui transmettent sans le lire.
     fn step(
         &self,
         q: &Query,
@@ -700,6 +702,14 @@ impl<'a, R: Reader> Exec<'a, R> {
         let t = &self.schema.tables[st.table];
         let mut matched = false;
         let mut go = true;
+        // La table menante d'une vue paginée : son parcours reprend au
+        // curseur, et sa clé d'index est celle du curseur suivant.
+        let track = q.page.is_some() && i == q.lead();
+        let (cursor, pass) = if track || q.page.is_none() {
+            (cursor, None)
+        } else {
+            (None, cursor)
+        };
         match &st.access {
             Access::Point { id } => {
                 if let Value::Id(id) = coerce(self.eval(id, s)?, ColType::Id) {
@@ -709,7 +719,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         row.table = st.table;
                         row.id = id;
                         self.read_one()?;
-                        go = self.bound_row(q, i, s, leaf, &mut matched)?;
+                        go = self.bound_row(q, i, s, leaf, &mut matched, pass)?;
                     }
                 }
             }
@@ -721,7 +731,6 @@ impl<'a, R: Reader> Exec<'a, R> {
                     Some(_) => return Err(ExecError::BadCursor),
                     None => Bound::Unbounded,
                 };
-                let track = i == 0 && q.page.is_some();
                 let mut failure = None;
                 self.r.scan(t.tree, lower, Bound::Unbounded, &mut |k, v| {
                     let Ok(idb) = <[u8; 8]>::try_from(k) else {
@@ -741,7 +750,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         s.lead_key.clear();
                         s.lead_key.extend_from_slice(k);
                     }
-                    match self.bound_row(q, i, s, leaf, &mut matched) {
+                    match self.bound_row(q, i, s, leaf, &mut matched, pass) {
                         Ok(cont) => {
                             go = cont;
                             Ok(cont)
@@ -774,7 +783,6 @@ impl<'a, R: Reader> Exec<'a, R> {
                         Some(e) => Bound::Excluded(e.as_slice()),
                         None => Bound::Unbounded,
                     };
-                    let track = i == 0 && q.page.is_some();
                     let mut failure = None;
                     self.r.scan(idx.tree, lower, upper, &mut |k, v| {
                         let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
@@ -805,7 +813,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                             s.lead_key.clear();
                             s.lead_key.extend_from_slice(k);
                         }
-                        match self.bound_row(q, i, s, leaf, &mut matched) {
+                        match self.bound_row(q, i, s, leaf, &mut matched, pass) {
                             Ok(cont) => {
                                 go = cont;
                                 Ok(cont)

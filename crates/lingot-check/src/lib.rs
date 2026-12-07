@@ -1639,20 +1639,27 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
         );
         return false;
     }
-    let lead = &q.steps[0];
-    let lead_ok = matches!(lead.access, Access::Range { at_most_one: false, .. } | Access::Scan);
-    let others_ok = q.steps[1..].iter().all(|s| match &s.access {
-        Access::Point { .. } => true,
-        Access::Scan => false,
-        Access::Range { at_most_one, .. } => *at_most_one,
-    });
+    // La table menante : la première qui rend plusieurs lignes. Celles qui
+    // la précèdent sont lues une fois (une ligne au plus).
+    let li = q.lead();
+    let lead = &q.steps[li];
+    let lead_ok = !lead.single() && !lead.left;
+    let others_ok = q.steps[li + 1..].iter().all(Step::single);
     if !q.sort.is_empty() || !lead_ok {
         let tn = c.schema.tables[lead.table].name.clone();
+        let from = &v.select.from.table.name;
+        // La table menante n'est pas toujours celle écrite après `from` :
+        // une table jointe bornée par un paramètre peut passer devant.
+        let whose = if v.select.series.is_none() && tn == *from {
+            format!("`{tn}`, the first table of the view")
+        } else {
+            format!("`{tn}`, the table this view reads row by row (`{from}`, written after `from`, is reached from it)")
+        };
         c.err(
             "E0403",
             v.select.order_by[0].expr.span,
             format!("the sort of paged view `{name}` cannot be served by an index"),
-            format!("order only by columns of `{tn}`, the first table of the view, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on a joined table is done in memory"),
+            format!("order only by columns of {whose}, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on another table is done in memory"),
         );
         return false;
     }

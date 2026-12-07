@@ -1727,12 +1727,6 @@ impl Ex<'_> {
 
 /// Borne des lignes lues par une requête, quand elle est connue.
 fn bound(q: &Query) -> Option<u64> {
-    let single = |s: &Step| {
-        matches!(
-            &s.access,
-            Access::Point { .. } | Access::Range { at_most_one: true, .. }
-        )
-    };
     let has_exists = |v: &[CExpr]| {
         v.iter().any(|e| {
             let mut t = BTreeSet::new();
@@ -1747,9 +1741,11 @@ fn bound(q: &Query) -> Option<u64> {
     if q.series.is_some() {
         return None;
     }
-    let first = q.steps.first()?;
+    // La table menante ; celles qui la précèdent sont lues une fois chacune.
+    let li = q.lead();
+    let lead = q.steps.get(li)?;
     let filtered = q.steps.iter().any(|s| !s.on.is_empty() || !s.post.is_empty());
-    let driving = if single(first) {
+    let driving = if lead.single() {
         1
     } else if !q.grouped && q.sort.is_empty() && !filtered {
         // La plus grande page que l'appelant peut demander.
@@ -1757,10 +1753,10 @@ fn bound(q: &Query) -> Option<u64> {
     } else {
         return None;
     };
-    if !q.steps[1..].iter().all(single) {
+    if !q.steps[li + 1..].iter().all(Step::single) {
         return None;
     }
-    let mut total = driving * q.steps.len() as u64;
+    let mut total = li as u64 + driving * (q.steps.len() - li) as u64;
     for e in &q.project {
         if let CExpr::Array(sub) | CExpr::Scalar(sub) = e {
             total += driving * bound(sub)?;

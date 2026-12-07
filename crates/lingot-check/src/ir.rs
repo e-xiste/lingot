@@ -441,7 +441,28 @@ pub struct ViewCheck {
     pub text: String,
 }
 
+impl Step {
+    /// L'accès rend une ligne au plus : lecture par `id`, ou égalités sur
+    /// toutes les colonnes d'un index `unique`.
+    pub fn single(&self) -> bool {
+        matches!(
+            self.access,
+            Access::Point { .. } | Access::Range { at_most_one: true, .. }
+        )
+    }
+}
+
 impl Query {
+    /// Rang de la table qui mène la requête : la première qui peut rendre
+    /// plusieurs lignes. Les tables lues avant elle rendent une ligne au plus
+    /// (`join profiles a on a.user_id = p.author_id where a.handle =
+    /// :handle`) : elles sont lues une fois, puis la table menante est
+    /// parcourue dans l'ordre de son index, qui porte le tri et le curseur
+    /// d'une vue paginée. 0 si toutes rendent une ligne au plus.
+    pub fn lead(&self) -> usize {
+        self.steps.iter().position(|s| !s.single()).unwrap_or(0)
+    }
+
     /// Expressions de la suite : bornes, pas et filtres. Vide sans suite.
     pub fn series_exprs(&self) -> impl Iterator<Item = &CExpr> {
         self.series

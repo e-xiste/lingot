@@ -2249,7 +2249,14 @@ impl<'a> Compiler<'a> {
                 }
                 // Colonnes de tri servies par cette table, si elle mène la requête.
                 let mut tail: Vec<(usize, bool, bool)> = Vec::new();
-                let leads_order = steps.is_empty()
+                // Elle la mène aussi quand tout ce qui est lu avant elle rend
+                // une ligne au plus (`join profiles a on a.user_id =
+                // p.author_id where a.handle = :handle`) : la valeur de
+                // jointure est alors une égalité connue, comme un paramètre.
+                // Jamais une table jointe à gauche : sans correspondance elle
+                // rend une ligne nulle, qui n'a pas de clé d'index.
+                let leads_order = steps.iter().all(|s| s.single() && !s.left)
+                    && !src.left
                     && series.is_none()
                     && !order.is_empty()
                     && order
