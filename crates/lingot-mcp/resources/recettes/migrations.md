@@ -19,3 +19,4 @@ migrate rename column notes.title to name;
 - Refusé, avec la ligne fautive en exemple : colonne nouvelle `not null` sans défaut littéral sur une table remplie ; `not null` ajouté alors qu'une ligne porte `null` ; `references` ou `unique` ajouté que des lignes violent ; valeur d'`enum` retirée, renommée ou déplacée.
 - Changer un type : refusé. Ajoute une colonne du nouveau type, migre, recopie par une action, retire l'ancienne et déclare son `migrate drop column`.
 - `auth_user` ne se renomme ni ne se supprime.
+- Ne redonne pas à une table ou à une colonne le nom d'une autre que tu as supprimée tant qu'une base n'a pas reçu cette suppression : elle prendrait l'ancienne pour la nouvelle et garderait ses lignes.
