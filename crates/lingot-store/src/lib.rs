@@ -1,6 +1,7 @@
 //! lingot-store : stockage sur redb. Encodage des lignes et des clés, tables,
 //! index, contraintes, cascade, compteurs, journal d'annulation, import CSV.
 
+pub mod backup;
 pub mod codec;
 pub mod db;
 pub mod format;

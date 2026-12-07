@@ -2582,3 +2582,29 @@ fn a_live_zone_does_not_enter_a_block_or_a_zone_through_an_include() {
     );
     assert_eq!(errors.len(), 1, "{errors:#?}");
 }
+
+#[test]
+fn backup_dir_is_checked_and_defaults_beside_the_data_file() {
+    let res = check(&app("", HOME, TOML));
+    assert_eq!(res.program.unwrap().config.backup_dir, "data/backups");
+    let with = |v: &str| format!("{TOML}backup_dir = {v}\n");
+    let res = check(&app("", HOME, &with("\"/var/backups/notes\"")));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    assert_eq!(res.program.unwrap().config.backup_dir, "/var/backups/notes");
+    for bad in ["\"\"", "backups", "1"] {
+        let res = check(&app("", HOME, &with(bad)));
+        assert_eq!(res.errors.len(), 1, "{bad}: {:#?}", res.errors);
+        assert_eq!(res.errors[0].code, "E0130");
+        assert!(
+            res.errors[0].fix.contains("backup_dir = \"data/backups\""),
+            "{:?}",
+            res.errors
+        );
+    }
+    // Sans dossier dans `path`, les sauvegardes vont dans `backups`.
+    let flat = TOML.replace("data/notes.redb", "notes.redb");
+    assert_eq!(
+        check(&app("", HOME, &flat)).program.unwrap().config.backup_dir,
+        "backups"
+    );
+}

@@ -24,6 +24,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         login_page: "/login".into(),
         password_min_length: crate::ir::DEFAULT_PASSWORD_MIN_LENGTH,
         data_path: String::new(),
+        backup_dir: String::new(),
         timezone: "UTC".into(),
         proxies: 0,
         login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
@@ -258,6 +259,19 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            // Un chemin choisi par l'opérateur dans la configuration, jamais
+            // par une requête.
+            "data.backup_dir" => match as_str(val) {
+                Some(s) if !s.is_empty() && !s.contains('\0') => cfg.backup_dir = s,
+                _ => {
+                    fail(
+                        ln,
+                        "`backup_dir` must be a quoted folder path".into(),
+                        "write `backup_dir = \"data/backups\"`: the folder where the server writes the backups the operator asks for, relative to the folder the server runs from",
+                    );
+                    ok = false;
+                }
+            },
             "uploads.max_file_bytes" => match val.parse::<usize>() {
                 Ok(n) if (1..=crate::ir::UPLOAD_LIMIT_BYTES).contains(&n) => cfg.max_file_bytes = n,
                 _ => {
@@ -340,7 +354,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
                 );
                 ok = false;
             }
@@ -375,6 +389,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     }
     if cfg.data_path.is_empty() {
         cfg.data_path = format!("data/{}.redb", cfg.name);
+    }
+    if cfg.backup_dir.is_empty() {
+        cfg.backup_dir = match std::path::Path::new(&cfg.data_path).parent() {
+            Some(dir) if !dir.as_os_str().is_empty() => format!("{}/backups", dir.display()),
+            _ => "backups".into(),
+        };
     }
     ok.then_some(cfg)
 }
