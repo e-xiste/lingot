@@ -73,6 +73,19 @@ Si E est vide, c'est l'erreur E0401.
 
 Le v0 ne migre pas. Au démarrage, si le schéma ou la liste des index diffère de celui enregistré dans `meta`, `lingot dev` reconstruit les index manquants et refuse un changement de table incompatible avec un message clair. `lingot serve` refuse de démarrer.
 
+### Sauvegarde et restauration (7 décembre 2026)
+
+Une sauvegarde est une base redb neuve, copie d'un instantané : une transaction de lecture fige la base, et tous ses arbres (`list_tables`) sont recopiés dans l'ordre des clés, par validations de 100 000 entrées sans `fsync`, puis une validation durable. La copie emporte `meta`, donc le format de données (`data:format`) et l'empreinte du schéma (`schema:tables`, `schema:indexes`). Elle s'écrit dans un fichier temporaire du dossier de destination, synchronisé, puis lié sous son nom (lien dur : jamais par-dessus un fichier existant) ; le dossier est synchronisé à son tour. Code : `crates/lingot-store/src/backup.rs`.
+
+redb n'admet qu'un processus par fichier (verrou exclusif). D'où deux chemins :
+
+- **Serveur arrêté** : `lingot backup <app> <fichier>` ouvre la base en lecture seule (en écriture, donc avec réparation, si elle a été mal fermée) et copie lui-même.
+- **Serveur en marche** : l'ouverture échoue (`DatabaseAlreadyOpen`). La commande demande alors la copie au serveur : `POST /_lingot/backup` sur `127.0.0.1:<port>`, avec l'en-tête de `[operator]` et le secret lu dans sa variable d'environnement. Le serveur fait la copie hors du fil d'écriture (`spawn_blocking`), dans le dossier `[data] backup_dir` et sous un nom qu'il choisit (`<nom>-<instant UTC>.redb`) ; la requête ne fournit aucun chemin. Une copie à la fois par dossier (409 `backup_in_progress`). La commande déplace ensuite le fichier sous le nom demandé.
+
+Pendant la copie, ni les lectures ni l'écrivain n'attendent ; redb ne réutilise pas les pages libérées après l'instantané, le fichier de données grandit donc des écritures de ce temps-là (mesuré : 285 à 570 Mo pendant deux copies de la base d'un million de tâches sous écriture continue).
+
+`lingot verify-backup <fichier>` ouvre la sauvegarde en lecture seule avec contrôle d'intégrité de redb (sommes de contrôle de tout le fichier) et donne les lignes par table. `lingot restore <app> <fichier>` contrôle de même la sauvegarde, puis son format (refus s'il dépasse `DATA_FORMAT`) et son empreinte (refus si tables ou index diffèrent de la source) ; il tient le verrou de l'ancienne base (serveur arrêté, sinon refus), lui donne un second nom `<fichier>.before-restore-<instant>` par lien dur, puis renomme une copie synchronisée de la sauvegarde à sa place : le nom de la base ne manque jamais, même un instant. Chaque refus a un code (`backup_exists`, `backup_format`, `backup_schema`, `backup_unreadable`, `data_file_in_use`, `operator_token_missing`...), un message et une correction.
+
 ## Exécution
 
 ### Plans de vues

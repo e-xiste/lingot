@@ -1041,6 +1041,7 @@ unauthenticated = "unauthorized"
 | `lingot dev <app>` | Sert l'application et recharge à chaque changement |
 | `lingot serve <app>` | Sert l'application en mode production |
 | `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table |
+| `lingot backup <app> <fichier>`, `lingot restore <app> <fichier>`, `lingot verify-backup <fichier>` | Sauvegarde à chaud, restauration, contrôle (voir « Sauvegarde et restauration ») |
 
 ### `lingot access` : le rapport de relecture
 
@@ -1658,3 +1659,25 @@ Une constante, un calcul, une valeur lue de l'élément d'un flux (`json_text(e.
 
 - `lingot access` : ligne `upserts: offers on conflict (owner, ref) do update set price, seen (a row with the same key is updated instead of inserted)`, clé `"upserts"` en JSON (absente sinon). `lingot explain` : ligne `Upsert ...` sous l'`insert` ; la borne `rows read at most` d'une ingestion compte une lecture de plus par élément.
 - Aucun code nouveau : E0110, E0202, E0207, E0216, E0219, E0305, E0902.
+
+## Sauvegarde et restauration (7 décembre 2026)
+
+Trois commandes, et une clé de configuration.
+
+| Commande | Effet |
+|---|---|
+| `lingot backup <app> <fichier>` | Écrit dans `<fichier>` (qui ne doit pas exister) une copie cohérente de la base : un instantané, serveur arrêté ou en marche |
+| `lingot restore <app> <fichier>` | Serveur arrêté seulement : remplace la base par la sauvegarde, et garde l'ancienne sous `<base>.before-restore-<instant>` |
+| `lingot verify-backup <fichier>` | Contrôle l'intégrité de la sauvegarde ; donne son format de données et les lignes de chaque table |
+
+Serveur en marche, `lingot backup` ne peut pas ouvrir la base : il la demande au serveur par `POST /_lingot/backup`, route de l'opérateur (même règle que `/_lingot/jobs` : sans le secret, la réponse d'une route inconnue). Il faut donc une section `[operator]` et la variable d'environnement qu'elle nomme, définie pour la commande comme pour le serveur. Le serveur écrit la sauvegarde dans son dossier de sauvegardes, sous un nom qu'il choisit, et rend en JSON `file`, `path`, `bytes`, `format`, `seconds` et `tables` (lignes par table) ; la commande la déplace ensuite sous `<fichier>`. Aucune requête ne choisit le chemin d'écriture.
+
+```toml
+[data]
+path = "data/app.redb"
+backup_dir = "data/backups"   # défaut : `backups` dans le dossier de `path`
+```
+
+`backup_dir` : chemin de dossier entre guillemets, non vide (E0130), relatif au dossier du processus comme `path`.
+
+La sauvegarde porte le format de données et l'empreinte du schéma de la base copiée. `lingot restore` refuse, sans rien changer : un fichier abîmé ou qui n'est pas une base Lingot (`backup_unreadable`), un format plus grand que celui du binaire (`backup_format`), un schéma (tables ou index) autre que celui de la source (`backup_schema` : restaurer avec la source de la sauvegarde, puis `lingot migrate` vers la nouvelle), une base tenue par un serveur (`data_file_in_use`). Un format plus petit est admis : le serveur le relève à l'ouverture, comme pour toute base.

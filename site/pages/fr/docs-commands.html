@@ -2,7 +2,7 @@ path: /docs/commands/
 section: docs
 title: Commandes de Lingot et mise en production
 h1: Commandes et production
-description: Les sept commandes du binaire lingot, l'import de données CSV et ce qu'il faut savoir avant de servir une application.
+description: Les commandes du binaire lingot, l'import de données CSV, les sauvegardes et ce qu'il faut savoir avant de servir une application.
 ---
 <p class="lede">Un seul binaire fait tout : vérifier la source, expliquer une vue, servir l'application et charger des données.</p>
 
@@ -18,6 +18,9 @@ description: Les sept commandes du binaire lingot, l'import de données CSV et c
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
+<tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
+<tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
+<tr><th><code>lingot verify-backup &lt;fichier&gt;</code></th><td>Contrôle une sauvegarde et compte ses lignes par table.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Lance le serveur MCP pour un <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -46,6 +49,16 @@ lingot import app --dir donnees/
 ```
 <p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés. Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import.</p>
 <p>Pour repartir de zéro, supprimez le fichier de données.</p>
+
+<h2 id="sauvegarde">Sauvegarder et restaurer</h2>
+```sh
+lingot backup app sauvegardes/lundi.redb
+lingot verify-backup sauvegardes/lundi.redb
+lingot restore app sauvegardes/lundi.redb
+```
+<p>Une sauvegarde est un instantané : la copie voit toutes les actions terminées avant son début et aucune après, et ni les lectures ni les écritures ne l'attendent. Le fichier est écrit sous un nom temporaire, synchronisé, puis nommé ; une sauvegarde ne remplace jamais un fichier existant.</p>
+<p>Pendant que <code>lingot serve</code> tourne, seul le serveur peut ouvrir le fichier de données : <code>lingot backup</code> lui demande donc la copie par la route de l'opérateur <code>POST /_lingot/backup</code>. Il faut une section <code>[operator]</code> à l'application, et à la commande la même variable d'environnement qu'au serveur. Le serveur écrit la copie dans <code>[data] backup_dir</code> (par défaut <code>backups</code> à côté du fichier de données), sous un nom qu'il choisit ; la commande la déplace ensuite sous le nom donné.</p>
+<p><code>lingot restore</code> ne s'exécute que serveur arrêté. Il refuse un fichier abîmé, une sauvegarde écrite par un binaire plus récent et une sauvegarde dont les tables ou les index diffèrent de la source : restaurez alors avec la source de la sauvegarde, puis lancez <code>lingot migrate</code>. L'ancien fichier de données est gardé sous <code>&lt;fichier&gt;.before-restore-&lt;instant&gt;</code>.</p>
 
 <h2 id="fuseau">Fuseau horaire</h2>
 <p><code>now()</code> et les <code>timestamp</code> sont en UTC. <code>today()</code> suit le fuseau de l'application :</p>
