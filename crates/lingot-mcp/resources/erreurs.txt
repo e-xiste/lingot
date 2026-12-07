@@ -351,6 +351,14 @@ policy v: public;
 --- good lingot
 view v(step int) as select g.value from generate_series(1, 10, :step) g order by g.value limit 10;
 policy v: public;
+# E0408 `json_each` invalide
+`from json_each(j, '/p') e` : en tête d'un `insert ... select` d'action seulement (ni vue, ni `let`, ni sous-requête). `e.value` (`json`), `e.index` (`int`). Pointeur littéral ; jointure par clé unique ; pas de `in batches` ; 10 000 éléments au plus (`too_costly`).
+--- bad lingot
+view v(doc json) as select e.index from json_each(:doc, '/a') e limit 9;
+policy v: public;
+--- good lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
+policy a: authenticated;
 # E0501 Interpolation ou balise interdite
 `<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>` ou `<base>` sont refusés. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
 --- bad home

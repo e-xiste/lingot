@@ -397,10 +397,11 @@ pub struct EffectCall {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Select {
     pub items: Vec<SelectItem>,
-    /// Première source. Pour une suite, `from.table` porte le nom
-    /// `generate_series` et `series` ses arguments.
+    /// Première source. Pour une source intégrée, `from.table` porte son
+    /// nom (`generate_series` ou `json_each`) et `series` ses arguments.
     pub from: TableRef,
-    /// `from generate_series(a, b[, pas]) g` : les arguments de la suite.
+    /// `from generate_series(a, b[, pas]) g` ou `from json_each(j, p) e` :
+    /// les arguments de la source intégrée.
     pub series: Option<Vec<Expr>>,
     pub joins: Vec<Join>,
     pub where_: Option<Expr>,

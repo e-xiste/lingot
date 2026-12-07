@@ -196,6 +196,12 @@ pub enum CExpr {
     /// `g.value` : la valeur courante de la suite `generate_series` liée à
     /// cet emplacement.
     SeriesValue(usize),
+    /// `e.value` : l'élément courant de la source `json_each` liée à cet
+    /// emplacement, un `json` jamais nul (un élément `null` est le document
+    /// `null`).
+    EachValue(usize),
+    /// `e.index` : le rang de cet élément dans le tableau, à partir de 0.
+    EachIndex(usize),
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
@@ -493,10 +499,29 @@ pub struct Series {
     /// Conditions qui ne lisent que la suite : évaluées pour chaque valeur,
     /// avant toute table.
     pub filter: Vec<CExpr>,
+    /// `from json_each(j, '/p') e` : la source est le tableau désigné, pas
+    /// une suite d'entiers ; `first`, `last` et `step` ne sont alors pas lus.
+    pub each: Option<Box<JsonEach>>,
+}
+
+/// `from json_each(j, '/p') e` : une ligne par élément du tableau que le
+/// pointeur littéral désigne dans `doc`, évalué une fois. Document nul, chemin
+/// absent ou autre chose qu'un tableau : aucune ligne. Plus de
+/// `JSON_EACH_MAX_ROWS` éléments : l'exécution échoue (`too_costly`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsonEach {
+    pub doc: CExpr,
+    /// Le pointeur tel qu'écrit dans la source (`'/offers'`).
+    pub pointer: String,
+    /// Ses jetons, `~0` et `~1` décodés.
+    pub tokens: Vec<String>,
 }
 
 /// Nombre maximal de valeurs d'une suite `generate_series`.
 pub const SERIES_MAX_VALUES: i64 = 1000;
+
+/// Nombre maximal d'éléments qu'une source `json_each` lit.
+pub const JSON_EACH_MAX_ROWS: usize = 10_000;
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Query {
@@ -588,11 +613,16 @@ impl Query {
         self.steps.iter().position(|s| !s.single()).unwrap_or(0)
     }
 
-    /// Expressions de la suite : bornes, pas et filtres. Vide sans suite.
+    /// Expressions de la suite : bornes, pas, document d'un `json_each` et
+    /// filtres. Vide sans suite.
     pub fn series_exprs(&self) -> impl Iterator<Item = &CExpr> {
-        self.series
-            .iter()
-            .flat_map(|g| [&g.first, &g.last].into_iter().chain(&g.step).chain(&g.filter))
+        self.series.iter().flat_map(|g| {
+            [&g.first, &g.last]
+                .into_iter()
+                .chain(&g.step)
+                .chain(g.each.iter().map(|e| &e.doc))
+                .chain(&g.filter)
+        })
     }
 }
 

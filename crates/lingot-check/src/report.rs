@@ -153,6 +153,9 @@ pub struct AccessEntry {
     /// Tables qu'une action écrit par lots (`in batches`), après sa
     /// validation. Elles figurent aussi dans `writes`.
     pub batched: Vec<String>,
+    /// Lignes qu'une action tire d'un document par `json_each` : `json_each
+    /// over :doc at '/offers', at most 10000 rows, into offers`.
+    pub ingests: Vec<String>,
     /// Routes et pages qui lient cette vue à d'autres par `or` : `get
     /// /api/bookings: all_bookings or my_bookings`.
     pub or_routes: Vec<String>,
@@ -1006,6 +1009,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             auth: Vec::new(),
             unscoped: Vec::new(),
             batched: Vec::new(),
+            ingests: Vec::new(),
             or_routes: or_routes(p, vi),
             scope: Some(view_scope(p, v)),
             routes: entry_routes(&all_routes, "view", &v.name),
@@ -1121,6 +1125,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                     .collect();
                 names(p, &tables)
             },
+            ingests: ingests(p, a),
             or_routes: Vec::new(),
             scope: None,
             routes: entry_routes(&all_routes, "action", &a.name),
@@ -1129,6 +1134,33 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
         });
     }
     out
+}
+
+/// Les sources `json_each` des `insert ... select` d'une action, en clair.
+fn ingests(p: &Program, a: &Action) -> Vec<String> {
+    let ex = Ex {
+        p,
+        slots: Vec::new(),
+        lines: Vec::new(),
+        indexes: BTreeSet::new(),
+        scan_note: "",
+    };
+    let names: Vec<ParamDef> = a.params.iter().chain(&a.lets).cloned().collect();
+    a.stmts
+        .iter()
+        .filter_map(|st| match st {
+            CStmt::InsertSelect { table, query, .. } => {
+                let each = query.series.as_ref()?.each.as_ref()?;
+                Some(format!(
+                    "json_each over {} at '{}', at most {JSON_EACH_MAX_ROWS} rows, into {}",
+                    ex.expr(&each.doc, &names),
+                    each.pointer,
+                    p.schema.tables[*table].name
+                ))
+            }
+            _ => None,
+        })
+        .collect()
 }
 
 fn json_list(items: &[String]) -> String {
@@ -1176,6 +1208,12 @@ pub fn access_json(p: &Program) -> String {
                 unscoped
             } else {
                 format!("{unscoped},\"batches\":{}", json_list(&e.batched))
+            };
+            // `ingests` n'apparaît que pour une action qui lit `json_each`.
+            let unscoped = if e.ingests.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"ingests\":{}", json_list(&e.ingests))
             };
             // `or` n'apparaît que pour une vue liée à d'autres sur une route.
             let unscoped = if e.or_routes.is_empty() {
@@ -1423,6 +1461,9 @@ pub fn access_text(p: &Program) -> String {
                 e.batched.join(", ")
             ));
         }
+        for i in &e.ingests {
+            out.push_str(&format!("  ingests: {i}\n"));
+        }
         for r in &e.or_routes {
             out.push_str(&format!(
                 "  or:     {r} (the first view whose policy admits the caller answers)\n"
@@ -1645,6 +1686,8 @@ impl Ex<'_> {
             CExpr::Now => "now()".into(),
             CExpr::Today => "today()".into(),
             CExpr::SeriesValue(_) => "generate_series.value".into(),
+            CExpr::EachValue(_) => "json_each.value".into(),
+            CExpr::EachIndex(_) => "json_each.index".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
@@ -1785,15 +1828,24 @@ impl Ex<'_> {
             self.sub(f, params, depth + 1);
         }
         if let Some(g) = &q.series {
-            let step = match &g.step {
-                Some(e) => format!(", {}", self.expr(e, params)),
-                None => String::new(),
+            let line = match &g.each {
+                Some(e) => format!(
+                    "JsonEach over {} at '{}', at most {JSON_EACH_MAX_ROWS} rows",
+                    self.expr(&e.doc, params),
+                    e.pointer
+                ),
+                None => {
+                    let step = match &g.step {
+                        Some(e) => format!(", {}", self.expr(e, params)),
+                        None => String::new(),
+                    };
+                    format!(
+                        "Series generate_series({}, {}{step}), at most {SERIES_MAX_VALUES} values",
+                        self.expr(&g.first, params),
+                        self.expr(&g.last, params)
+                    )
+                }
             };
-            let line = format!(
-                "Series generate_series({}, {}{step}), at most {SERIES_MAX_VALUES} values",
-                self.expr(&g.first, params),
-                self.expr(&g.last, params)
-            );
             self.line(depth, line);
             for f in &g.filter {
                 let txt = self.expr(f, params);

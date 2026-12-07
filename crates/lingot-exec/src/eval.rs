@@ -549,6 +549,13 @@ impl<'a, R: Reader> Exec<'a, R> {
             // La valeur courante d'une suite tient dans l'identifiant de son
             // emplacement.
             CExpr::SeriesValue(slot) => Value::Int(s.rows[*slot].id as i64),
+            // L'élément courant d'un `json_each` : sa forme compacte dans le
+            // tampon de l'emplacement, son rang dans l'identifiant.
+            CExpr::EachValue(slot) => match std::str::from_utf8(&s.rows[*slot].buf) {
+                Ok(t) => Value::text(t),
+                Err(_) => Value::Null,
+            },
+            CExpr::EachIndex(slot) => Value::Int(s.rows[*slot].id as i64),
             // Sous-chaîne exacte, octet pour octet : aucun caractère n'est
             // spécial, un motif vide est toujours présent.
             CExpr::Contains(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
@@ -1040,6 +1047,9 @@ impl<'a, R: Reader> Exec<'a, R> {
         if cursor.is_some() {
             return Err(ExecError::BadCursor);
         }
+        if let Some(each) = &g.each {
+            return self.json_each(q, g, each, s, leaf);
+        }
         let int = |v: Value| match v {
             Value::Int(n) => Ok(n),
             _ => Err(overflow()),
@@ -1068,6 +1078,49 @@ impl<'a, R: Reader> Exec<'a, R> {
                 value += step;
             }
             s.rows[g.slot].id = value as u64;
+            if self.all(&g.filter, s)? && !self.step(q, 0, s, leaf, None)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Mène la requête par les éléments d'un tableau JSON : document lu une
+    /// fois, aucune ligne s'il est nul ou si le pointeur ne désigne pas un
+    /// tableau. Au-delà de `JSON_EACH_MAX_ROWS` éléments, l'exécution échoue
+    /// (`too_costly`) avant d'en lire un. Chaque élément compte comme une
+    /// ligne lue dans le budget.
+    fn json_each(
+        &self,
+        q: &Query,
+        g: &Series,
+        each: &JsonEach,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+    ) -> Result<bool, ExecError> {
+        use lingot_syntax::json::{self, Json};
+        let Value::Text(doc) = self.eval(&each.doc, s)? else {
+            return Ok(true);
+        };
+        let Some(root) = json::parse(doc.as_bytes()) else {
+            return Ok(true);
+        };
+        let Some(Json::Arr(items)) = root.at(&each.tokens) else {
+            return Ok(true);
+        };
+        if items.len() > JSON_EACH_MAX_ROWS {
+            return Err(ExecError::Failed("too_costly".into()));
+        }
+        let mut text = String::new();
+        for (i, item) in items.iter().enumerate() {
+            self.read_one()?;
+            text.clear();
+            item.write(&mut text);
+            let row = &mut s.rows[g.slot];
+            row.present = true;
+            row.id = i as u64;
+            row.buf.clear();
+            row.buf.extend_from_slice(text.as_bytes());
             if self.all(&g.filter, s)? && !self.step(q, 0, s, leaf, None)? {
                 return Ok(false);
             }
