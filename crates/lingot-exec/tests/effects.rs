@@ -95,6 +95,8 @@ fn perform_enqueues_inside_the_action_transaction() {
             last_status: 0,
             created_at: now(),
             finished_at: 0,
+            // L'action s'exécute ici sans compte.
+            user: None,
         }
     );
     let second = jobs::load(&r, 2).unwrap().unwrap();

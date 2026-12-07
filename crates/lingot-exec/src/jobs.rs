@@ -95,9 +95,15 @@ pub struct Job {
     pub created_at: i64,
     /// Instant où le travail a quitté l'état `pending` ; 0 avant.
     pub finished_at: i64,
+    /// Compte (`session.user_id`) de l'action qui a fait `perform` ; `None`
+    /// pour une action sans compte (planifiée, opérateur) et pour un travail
+    /// inscrit avant que le compte ne soit gardé. Les travaux par lots que
+    /// l'action `then` ou `else` inscrit sont rattachés à ce compte.
+    pub user: Option<u64>,
 }
 
-const VERSION: u8 = 2;
+/// Version 1 : sans les noms des paramètres. Version 2 : sans le compte.
+const VERSION: u8 = 3;
 
 pub(crate) struct Cursor<'a>(pub(crate) &'a [u8]);
 
@@ -194,14 +200,17 @@ impl Job {
         for n in &self.names {
             put_text(&mut out, n);
         }
+        // 0 : sans compte (un identifiant de ligne n'est jamais nul).
+        out.extend_from_slice(&self.user.unwrap_or(0).to_le_bytes());
         out
     }
 
-    /// `None` si les octets ne sont pas un travail de cette version.
+    /// `None` si les octets ne sont pas un travail d'une version connue. Un
+    /// travail des versions 1 et 2 se lit sans compte.
     pub fn decode(id: u64, bytes: &[u8]) -> Option<Job> {
         let mut c = Cursor(bytes);
         let version = c.u8()?;
-        if version != 1 && version != VERSION {
+        if !(1..=VERSION).contains(&version) {
             return None;
         }
         let state = match c.u8()? {
@@ -227,6 +236,10 @@ impl Job {
                 names.push(c.text()?);
             }
         }
+        let user = match version {
+            1 | 2 => None,
+            _ => Some(c.i64()? as u64).filter(|u| *u != 0),
+        };
         c.0.is_empty().then_some(Job {
             id,
             effect,
@@ -238,6 +251,7 @@ impl Job {
             last_status,
             created_at,
             finished_at,
+            user,
         })
     }
 
@@ -392,6 +406,19 @@ pub fn enqueue_named(
     params: Vec<Stored>,
     now: i64,
 ) -> Result<u64, ExecError> {
+    enqueue_for(w, effect, names, params, None, now)
+}
+
+/// Comme `enqueue_named`, pour le compte `user` : celui de l'action qui fait
+/// `perform`, `None` si elle n'en a pas.
+pub fn enqueue_for(
+    w: &WriteTx,
+    effect: &str,
+    names: Vec<String>,
+    params: Vec<Stored>,
+    user: Option<u64>,
+    now: i64,
+) -> Result<u64, ExecError> {
     if pending_of(w, effect)? >= PENDING_MAX {
         return Err(ExecError::Failed("effects_backlog".into()));
     }
@@ -408,6 +435,7 @@ pub fn enqueue_named(
         last_status: 0,
         created_at: now,
         finished_at: 0,
+        user,
     };
     save(w, None, &job)?;
     Ok(id)
@@ -656,7 +684,56 @@ mod tests {
             last_status: 503,
             created_at: 99,
             finished_at: 100,
+            user: None,
         }
+    }
+
+    /// Rapport n° 23, C.1 : le travail garde le compte de l'action qui a
+    /// fait `perform` ; un travail des versions 1 et 2 se lit, sans compte.
+    #[test]
+    fn the_account_is_kept_and_older_jobs_are_read_without_one() {
+        let mut j = job();
+        j.names = (0..j.params.len()).map(|i| format!("p{i}")).collect();
+        j.user = Some(42);
+        let v3 = j.encode();
+        assert_eq!(v3[0], 3);
+        assert_eq!(Job::decode(7, &v3), Some(j.clone()));
+        // Version 2 : les mêmes octets sans les 8 derniers (le compte).
+        let mut v2 = v3[..v3.len() - 8].to_vec();
+        v2[0] = 2;
+        j.user = None;
+        assert_eq!(Job::decode(7, &v2), Some(j.clone()));
+        // Octets d'un travail de la version 2, tels qu'elle les écrivait :
+        // état `pending`, 1 tentative, statut 503, trois instants, l'effet
+        // `e`, un paramètre entier 5, son nom `n`.
+        let mut old = vec![2u8, 0];
+        old.extend_from_slice(&1u32.to_le_bytes());
+        old.extend_from_slice(&503u16.to_le_bytes());
+        for at in [10i64, 20, 0] {
+            old.extend_from_slice(&at.to_le_bytes());
+        }
+        old.extend_from_slice(&[1, 0, 0, 0, b'e']);
+        old.extend_from_slice(&[1, 0, 2]);
+        old.extend_from_slice(&5i64.to_le_bytes());
+        old.extend_from_slice(&[1, 0, 1, 0, 0, 0, b'n']);
+        let read = Job::decode(3, &old).unwrap();
+        assert_eq!((read.effect.as_str(), read.user, read.next_at), ("e", None, 10));
+        assert_eq!(
+            (read.params.clone(), read.names.clone()),
+            (vec![Stored::Int(5)], vec!["n".to_string()])
+        );
+        // Version 1 : sans les noms non plus.
+        let mut v1 = old[..old.len() - 7].to_vec();
+        v1[0] = 1;
+        let read = Job::decode(3, &v1).unwrap();
+        assert_eq!(
+            (read.user, read.names.len(), read.params),
+            (None, 0, vec![Stored::Int(5)])
+        );
+        // Une version 3 sans son compte est tronquée : refusée.
+        let mut cut = v3[..v3.len() - 8].to_vec();
+        cut[0] = 3;
+        assert_eq!(Job::decode(7, &cut), None);
     }
 
     #[test]

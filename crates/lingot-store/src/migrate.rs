@@ -1064,6 +1064,20 @@ const DIFFER: &str = "the tables declared by the source differ from the tables o
 /// la sortie. Une base sans ligne n'a rien à migrer : elle prend le schéma
 /// de la source.
 pub fn sync(store: &Store, schema: &Schema, directives: &[Directive], mode: Mode) -> Result<Outcome, Refusal> {
+    sync_gated(store, schema, directives, mode, &|| ())
+}
+
+/// Comme `sync`. `gate` est appelé une fois, dans la transaction, juste avant
+/// la validation qui écrit : jusqu'à son retour rien n'est écrit, et il peut
+/// ne pas rendre la main (commande interrompue). Il n'est pas appelé quand
+/// rien ne s'écrit (`DryRun`, refus).
+pub fn sync_gated(
+    store: &Store,
+    schema: &Schema,
+    directives: &[Directive],
+    mode: Mode,
+    gate: &dyn Fn(),
+) -> Result<Outcome, Refusal> {
     let (tables_fp, indexes_fp) = schema.fingerprint();
     let model = Model::of(schema);
     let model_text = model.to_text();
@@ -1120,7 +1134,7 @@ pub fn sync(store: &Store, schema: &Schema, directives: &[Directive], mode: Mode
         (KEY_INDEXES, indexes_fp.as_str()),
         (KEY_MODEL, model_text.as_str()),
     ];
-    let result = run(store, &cx, directives, old_indexes.as_deref(), mode, &stamps);
+    let result = run(store, &cx, directives, old_indexes.as_deref(), mode, &stamps, gate);
     if widened {
         let back = store.set_trees(&schema.trees);
         if result.is_ok() {
@@ -1137,6 +1151,7 @@ fn run(
     old_indexes: Option<&str>,
     mode: Mode,
     stamps: &[(&[u8], &str)],
+    gate: &dyn Fn(),
 ) -> Result<Outcome, Refusal> {
     let stamp = |w: &WriteTx| -> Result<(), StoreError> {
         for (key, text) in stamps {
@@ -1171,6 +1186,7 @@ fn run(
                         w.del(TREE_META, &seq_key(&t.name))?;
                     }
                 }
+                gate();
                 stamp(w)
             })?;
             return Ok(Outcome::default());
@@ -1203,6 +1219,7 @@ fn run(
         if mode == Mode::DryRun {
             return Err(Stop::DryRun);
         }
+        gate();
         stamp(w)?;
         Ok(())
     });

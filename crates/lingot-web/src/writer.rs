@@ -311,9 +311,13 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             if let Some(call) = call {
                 let a = &program.actions[call.action];
                 let params = effects::call_params(call, a, &values, status, &body);
-                // Sans utilisateur, comme un travail planifié. En échec,
-                // l'action défait ses propres écritures.
-                match run_action_with(schema, w, a, params, None, true, now, real, &AuthInput::default()) {
+                // Sans utilisateur, comme un travail planifié ; les travaux
+                // qu'elle inscrit sont rattachés au compte de l'action qui a
+                // fait `perform`. En échec (dont `batches_backlog`, quand ce
+                // compte a déjà ses cent travaux par lots), l'action défait
+                // ses propres écritures, le travail est `failed`, rien n'est
+                // repris.
+                match lingot_exec::run_followup(schema, w, a, params, old.user, now, real) {
                     Ok(done) => {
                         out.wake = done.performed > 0;
                         out.batches = done.batched > 0;

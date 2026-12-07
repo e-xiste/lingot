@@ -180,7 +180,19 @@ pub fn run_action(
     user: Option<u64>,
     now: i64,
 ) -> Result<Vec<Value>, ExecError> {
-    action_as(schema, w, action, params, user, false, now, now, &AuthInput::default()).map(|d| d.values)
+    action_as(
+        schema,
+        w,
+        action,
+        params,
+        user,
+        user,
+        false,
+        now,
+        now,
+        &AuthInput::default(),
+    )
+    .map(|d| d.values)
 }
 
 /// Exécute une action pour l'opérateur ou le planificateur : l'appelant a
@@ -200,6 +212,7 @@ pub fn run_action_operator(
         w,
         action,
         params,
+        None,
         None,
         true,
         now,
@@ -225,6 +238,7 @@ pub fn run_action_at(
         w,
         action,
         params,
+        user,
         user,
         false,
         now,
@@ -255,6 +269,7 @@ pub fn run_action_with(
         action,
         params,
         if operator { None } else { user },
+        if operator { None } else { user },
         operator,
         now,
         real_now,
@@ -262,6 +277,38 @@ pub fn run_action_with(
     )
 }
 
+/// Exécute l'action `then` ou `else` d'un effet : pour l'opérateur, sans
+/// utilisateur (`session.user_id` vaut `null`), comme une action planifiée.
+/// `account` : le compte de l'action qui a fait `perform`, `None` si elle
+/// n'en avait pas. Les travaux par lots et les appels sortants que cette
+/// suite inscrit lui sont rattachés : plafond par compte, tour de rôle,
+/// clôture par l'opérateur. Rien de ce que la source lit n'en dépend.
+pub fn run_followup(
+    schema: &Schema,
+    w: &WriteTx,
+    action: &Action,
+    params: Vec<Value>,
+    account: Option<u64>,
+    now: i64,
+    real_now: i64,
+) -> Result<Done, ExecError> {
+    action_as(
+        schema,
+        w,
+        action,
+        params,
+        None,
+        account,
+        true,
+        now,
+        real_now,
+        &AuthInput::default(),
+    )
+}
+
+/// `user` : ce que vaut `session.user_id`. `account` : le compte auquel
+/// sont rattachés les travaux que l'action inscrit ; le même, sauf pour la
+/// suite d'un effet (voir `run_followup`).
 #[allow(clippy::too_many_arguments)]
 fn action_as(
     schema: &Schema,
@@ -269,6 +316,7 @@ fn action_as(
     action: &Action,
     mut params: Vec<Value>,
     user: Option<u64>,
+    account: Option<u64>,
     operator: bool,
     now: i64,
     real_now: i64,
@@ -276,7 +324,7 @@ fn action_as(
 ) -> Result<Done, ExecError> {
     let mark = w.mark();
     params.resize(action.params.len() + action.nlets, Value::Null);
-    match run_body(schema, w, action, &mut params, user, operator, now, auth) {
+    match run_body(schema, w, action, &mut params, user, account, operator, now, auth) {
         Ok(out) => {
             journal(schema, w, action, &params, user, real_now)?;
             Ok(out)
@@ -303,6 +351,7 @@ fn run_body(
     action: &Action,
     params: &mut [Value],
     user: Option<u64>,
+    account: Option<u64>,
     operator: bool,
     now: i64,
     auth: &AuthInput,
@@ -357,7 +406,7 @@ fn run_body(
                     si,
                     batch,
                     params,
-                    user,
+                    account,
                     operator,
                     now,
                     run,
@@ -480,7 +529,9 @@ fn run_body(
                             .ok_or_else(|| ExecError::Failed("invalid_param".into()))?,
                     );
                 }
-                crate::jobs::enqueue_named(w, name, names.clone(), stored, now)?;
+                // Le travail garde le compte : les travaux par lots de sa
+                // suite lui seront rattachés.
+                crate::jobs::enqueue_for(w, name, names.clone(), stored, account, now)?;
             }
         }
     }

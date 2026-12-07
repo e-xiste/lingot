@@ -1419,3 +1419,11 @@ Remplace « le signal est global » de la section `lingot-live`.
 - Un changement d'horloge et un rechargement en `dev` préviennent tous les flux. Un flux sans `page`, ou dont le chemin n'est pas une page, reçoit toute écriture.
 - Rythme inchangé : un événement par seconde au plus par flux, le dernier jamais perdu.
 - Une page peut manquer un signal dans ces cas connus : écriture entre le rendu et l'ouverture du flux ; connexion ou déconnexion dans un autre onglet ; temps qui passe (`now()`, session expirée).
+
+### Précisions après le contre-essai n° 23 (7 décembre 2026)
+
+- Un travail d'effet garde le compte de l'action qui a fait `perform`. Les travaux par lots que son `then` ou son `else` inscrit sont rattachés à ce compte (plafond de 100, tour de rôle, champ `user`, clôture par compte). L'action `then`/`else` s'exécute comme avant : droits de l'opérateur, `session.user_id` à `null`. Si le plafond la fait échouer, le travail d'effet est `failed`, rien n'est repris.
+- File pleine : à 10 000 travaux par lots en attente, sont refusés les comptes qui ont déjà un travail en attente et les exécutions sans compte ; une exécution d'un compte sans travail en attente en inscrit encore 4 au plus ; à 20 000, tout est refusé.
+- `?user=` ou `?state=` répété sur `/_lingot/jobs` : 400 `invalid_param`.
+- Arrêt : une connexion dont la requête n'est pas arrivée en entier 1 s après le signal est coupée ; seule une requête reçue en entier a droit à `LINGOT_STOP_SECONDS`. Code 0 dès que la base est fermée, même si des connexions ont été coupées (la ligne d'arrêt les compte). Code 1 : second signal, délai total dépassé, fermeture ratée.
+- `lingot migrate` interrompu avant sa validation : `lingot: interrupted, nothing was written`, code 143 ou 130.
