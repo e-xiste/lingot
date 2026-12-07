@@ -171,8 +171,11 @@ const LINE_MAX: usize = 512;
 
 /// Envoie la demande et rend la ligne finale de la réponse, sans sa fin de
 /// ligne (`ok <fichier>` ou `err <code>`, ou ce qu'une autre socket a dit),
-/// après avoir sauté les `wait`. Plus de `silence` sans un octet, dans un
-/// sens ou dans l'autre : `server_timeout`.
+/// après avoir sauté les `wait`. Chaque ligne doit arriver **entière** en
+/// `silence` (rapport n° 36, BD : avant, le délai valait par octet, et une
+/// socket qui envoyait un octet toutes les 20 s tenait la commande sans
+/// fin) ; la demande aussi doit partir en `silence`. Sinon :
+/// `server_timeout`.
 #[cfg(unix)]
 fn exchange(
     mut conn: std::os::unix::net::UnixStream,
@@ -184,7 +187,7 @@ fn exchange(
         BackupError::new(
             "server_timeout",
             format!(
-                "the backup socket `{}` sent nothing for {} s; no backup was moved",
+                "the backup socket `{}` sent no complete line for {} s; no backup was moved",
                 socket.display(),
                 silence.as_secs_f64()
             ),
@@ -203,16 +206,23 @@ fn exchange(
         }
     };
     conn.set_write_timeout(Some(silence)).map_err(io)?;
-    conn.set_read_timeout(Some(silence)).map_err(io)?;
     conn.write_all(format!("{}\n", lingot_web::BACKUP_REQUEST).as_bytes())
         .map_err(io)?;
     let mut line: Vec<u8> = Vec::new();
     let mut byte = [0u8; 1];
+    // Échéance de la ligne en cours : remise à neuf à chaque ligne reçue.
+    let mut deadline = std::time::Instant::now() + silence;
     loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Err(timeout());
+        }
+        conn.set_read_timeout(Some(left)).map_err(io)?;
         let n = conn.read(&mut byte).map_err(io)?;
         if n == 0 || byte[0] == b'\n' {
             if n == 1 && line == b"wait" {
                 line.clear();
+                deadline = std::time::Instant::now() + silence;
                 continue;
             }
             return Ok(String::from_utf8_lossy(&line).into_owned());
@@ -371,9 +381,31 @@ mod tests {
         });
         let e = got.unwrap_err();
         assert_eq!(e.code, "server_timeout", "{e}");
-        assert!(e.message.contains("sent nothing"), "{e}");
+        assert!(e.message.contains("sent no complete line"), "{e}");
         assert!(!e.fix.is_empty());
         assert!(started.elapsed() < Duration::from_millis(850));
+    }
+
+    #[test]
+    fn a_line_must_arrive_whole_within_the_delay() {
+        // Rapport n° 36, BD : un octet tous les 100 ms, sans fin de ligne,
+        // avec un délai de 300 ms : abandon à 300 ms, pas à la fermeture.
+        let started = std::time::Instant::now();
+        let got = talk(Duration::from_millis(300), |mut s| {
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(100));
+                if s.write_all(b"x").is_err() {
+                    return;
+                }
+            }
+        });
+        let e = got.unwrap_err();
+        assert_eq!(e.code, "server_timeout", "{e}");
+        assert!(
+            started.elapsed() < Duration::from_millis(1200),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

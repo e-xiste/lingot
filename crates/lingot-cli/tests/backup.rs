@@ -696,3 +696,35 @@ fn a_backup_dir_open_to_other_accounts_is_reported() {
         assert_eq!(mode(&dir), m, "the mode was changed");
     }
 }
+
+/// Rapport n° 36, BC : le dossier du fichier de données ouvert aux autres
+/// comptes est signalé au démarrage, comme `backup_dir`, et n'est pas changé.
+#[test]
+fn a_data_folder_open_to_other_accounts_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = write_app("opendata", SOURCE, "");
+    let dir = app.dir.join("data");
+    let server = Server::start(&app);
+    server.stop();
+    for (m, warned, shown) in [
+        (0o777, true, "mode 777"),
+        (0o1777, true, "mode 1777"),
+        (0o775, true, "mode 775"),
+        (0o755, false, ""),
+        (0o700, false, ""),
+    ] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        let server = Server::start(&app);
+        let log = server.stderr.lock().unwrap().clone();
+        server.stop();
+        assert_eq!(log.contains("run `chmod 700 data`"), warned, "{m:o}: {log}");
+        if warned {
+            assert!(
+                log.contains("the folder of the data file") && log.contains(shown),
+                "{m:o}: {log}"
+            );
+        }
+        assert_eq!(mode(&dir), m & 0o777, "the mode was changed");
+    }
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+}

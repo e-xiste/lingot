@@ -203,9 +203,23 @@ fn a_member_added_by_anyone_makes_the_table_untrusted() {
     let p = ok(cede);
     assert!(access_text(&p).contains("not trusted: members.user_id: action `cede`"));
     // Le même changement fait par un membre du carnet (la règle contrôle
-    // `book_id`) garde la table.
+    // `book_id`) : écarte aussi la table depuis le rapport n° 36 (MA,
+    // changement de règle délibéré du 7 décembre 2026). Réattribuer une
+    // ligne existante n'est jamais une preuve : une lectrice donnait ainsi
+    // la ligne du propriétaire à un complice.
     let swap = "action swap(book_id id, who id) as\nbegin\n  update members set user_id = :who where book_id = :book_id;\nend;\npolicy swap: exists (select 1 from members m where m.book_id = :book_id and m.user_id = session.user_id);";
-    assert!(!access_text(&ok(swap)).contains("not trusted: members"));
+    // Sa propre règle s'appuie sur `members` : refusée, l'erreur nomme
+    // l'écriture.
+    let e = refused(swap, "E0305", "`members`");
+    assert!(
+        e.message.contains("action `swap` (app.lingot:")
+            && e.message
+                .contains("an `update` that gives a row to another account proves nothing"),
+        "{e:?}"
+    );
+    // `session.user_id` reste admis : le membre ne s'attribue que lui-même.
+    let me = swap.replace("set user_id = :who", "set user_id = session.user_id");
+    assert!(!access_text(&ok(&me)).contains("not trusted: members"));
 }
 
 #[test]

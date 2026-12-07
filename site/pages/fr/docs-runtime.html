@@ -73,6 +73,7 @@ expose action clock_read as get "/_ops/clock";
 <li><code>lingot serve</code> et <code>lingot dev</code> l'exécutent à son intervalle, la première fois un intervalle après le démarrage, par le même fil d'écriture que les requêtes.</li>
 <li>Un échec est écrit sur la sortie d'erreur (<code>lingot: schedule `purge_outbox` failed: &lt;code&gt;</code>) et n'arrête rien. Une exécution trop longue fait sauter l'échéance suivante.</li>
 <li>Tant que l'horloge est figée, aucune exécution automatique ; l'action exposée reste appelable à la main.</li>
+<li>Une action planifiée n'a pas d'utilisateur, et ses paramètres prennent leur défaut. Dans une colonne qu'une règle d'accès lit (une <a href="/docs/access/#autorite">table d'autorité</a>, comme <code>members.notebook_id</code>), elle n'écrit que <code>null</code> ou la clé d'une ligne qu'elle crée : jamais une valeur lue dans une ligne qu'elle choisit elle-même (<code>from requests r</code>). Ajouter un membre reste le travail de l'action de l'utilisateur, sous sa règle.</li>
 </ul>
 
 <h2 id="effets">Effets externes</h2>
@@ -112,6 +113,7 @@ policy mail_failed: operator;
 <li>Livraison : 8 appels de front et 10 secondes par appel (<code>[effects] concurrency</code>, <code>timeout_seconds</code>). Réponse 2xx : <code>then</code>. 4xx (sauf 408 et 429) ou redirection : <code>else</code>, sans reprise. Sinon, reprises après 10 s, 1 min, 5 min, 30 min puis 2 h, jusqu'à <code>retry</code> tentatives, puis <code>else</code>.</li>
 <li>Livré au moins une fois, avec un en-tête <code>Idempotency-Key</code> : le service distant peut dédoublonner.</li>
 <li><code>then</code> et <code>else</code> nomment des actions <code>operator</code>, qui reçoivent des paramètres de l'effet, des littéraux, <code>response.status</code>, <code>response.body</code> ou <code>response.json</code>. Si elles échouent, le travail est clos en échec, sans reprise.</li>
+<li>Ces actions n'ont pas d'utilisateur. Dans une colonne qu'une règle d'accès lit, elles n'écrivent qu'une valeur suivie jusqu'à son <code>perform</code> : un paramètre de l'effet que chaque <code>perform</code> remplit d'une valeur que la règle de l'action contrôle, la clé d'une ligne désignée par une telle valeur (<code>select x.id, :uid from notebooks x where x.id = :notebook_id</code>), <code>null</code> ou la clé d'une ligne qu'elles créent. Une ligne désignée par la réponse du service ou choisie dans une table ne compte pas. La valeur se suit à travers huit effets en chaîne au plus.</li>
 <li>100 <code>perform</code> au plus par exécution (<code>too_many_effects</code>). Les paramètres d'un travail restent 7 jours dans la base : n'y passez pas de mot de passe.</li>
 </ul>
 
@@ -135,6 +137,7 @@ policy publish: authenticated;
 <li>Le premier lot (1 000 lignes ou 20 ms) s'écrit dans l'action. Le reste suit après la validation, par lots, entre lesquels les autres écritures passent ; il reprend après un arrêt du serveur.</li>
 <li>Les lots gardent les paramètres, les <code>let</code>, <code>session.user_id</code> et l'heure de l'action. Ils ne traitent que les lignes qui existaient quand l'instruction a commencé.</li>
 <li>La requête se parcourt comme une vue <code>page</code> : ni <code>limit</code>, ni agrégat, ni tri hors index (E0902). Un <code>update</code> ne modifie pas la colonne qu'il parcourt (E0903). Vers une table à <code>unique</code> : <code>on conflict do nothing</code> (E0904).</li>
+<li>La règle d'accès de l'action est rejugée avant chaque lot, pour le compte qui l'a lancée : si elle ne tient plus (membre retiré, ligne supprimée), le travail s'arrête sans écrire ce lot (<code>failed: forbidden</code>) ; les lots faits restent.</li>
 <li>Une ligne refusée après la réponse arrête le travail ; les lots faits restent. 100 travaux en attente par compte, 10 000 en tout : au-delà, <code>batches_backlog</code>.</li>
 <li>Pour supprimer une ligne aux nombreuses dépendances : supprimez d'abord chaque table dépendante <code>in batches</code>, puis la ligne.</li>
 </ul>

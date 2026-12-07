@@ -803,6 +803,21 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
                         "lingot: warning: other users of this system can add, rename or remove files in `{backup_dir}` (mode {mode:o}); they could replace a backup the server has just written: run `chmod 700 {backup_dir}`"
                     );
                 }
+                // Le dossier du fichier de données (rapport n° 36, BC) : un
+                // autre compte qui peut y écrire renommerait la base, la
+                // socket de sauvegarde ou `backups`, et mettrait les siens à
+                // la place. Signalé, pas changé.
+                let data_path = PathBuf::from(&app.live().program.config.data_path);
+                let data_dir = match data_path.parent() {
+                    Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+                    _ => PathBuf::from("."),
+                };
+                if let Some(mode) = lingot_store::backup::open_dir_mode(&data_dir) {
+                    let d = data_dir.display();
+                    eprintln!(
+                        "lingot: warning: other users of this system can add, rename or remove files in `{d}`, the folder of the data file (mode {mode:o}); they could put their own file in place of the data file, its backup socket or the backup folder: run `chmod 700 {d}`"
+                    );
+                }
                 let _socket = backup::listen(&app)?;
                 eprintln!(
                     "lingot: serving `{}` on http://localhost:{port} ({})",

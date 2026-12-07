@@ -86,10 +86,11 @@ policy buy: authenticated unscoped (stock);
 <li><code>null</code>, ou l'<code>id</code> d'une ligne que l'action vient de créer ;</li>
 <li>un paramètre que la règle de l'action contrôle pour la même table ;</li>
 <li><code>session.user_id</code>, pour une colonne de compte ;</li>
-<li>la clé (ou une colonne de confiance) d'une ligne que l'instruction atteint et qui est à l'utilisateur ;</li>
+<li>la clé d'une ligne que l'instruction atteint, ou une de ses colonnes de confiance qui référence la même table. Une colonne <code>id</code> sans <code>references</code> ne désigne aucune ligne : elle n'est jamais sûre ;</li>
 <li>un <code>coalesce</code> ou un <code>case</code> dont chaque valeur est sûre.</li>
 </ul>
-<p>Une colonne de compte peut recevoir un autre utilisateur si la même ligne est ancrée par une autre référence contrôlée : le propriétaire d'un carnet y ajoute un membre.</p>
+<p>Une ligne est <strong>atteinte</strong> quand <code>session.user_id</code> (par une colonne de compte de confiance) ou un paramètre que la règle contrôle la désigne (<code>x.id = :p</code>, ou une clé étrangère <code>= :p</code>), puis, de proche en proche, par des égalités sur des colonnes de confiance. Une ligne prise au hasard d'une table ne prouve rien.</p>
+<p>Dans un <code>insert</code>, une colonne de compte peut recevoir un autre utilisateur si la même ligne est ancrée par une autre référence contrôlée : le propriétaire d'un carnet y ajoute un membre. Un <code>update</code> ne réattribue pas une ligne existante : il n'écrit dans une colonne de compte que <code>session.user_id</code> (ou <code>null</code>). Sinon la colonne n'est plus de confiance.</p>
 ```lingot
 action share(notebook_id id, user_id id) as
 begin
@@ -112,6 +113,7 @@ policy join_notebook: authenticated;
 <ul>
 <li>L'erreur (E0305, ou E0409 pour une ingestion) nomme la colonne et l'écriture qui l'écarte : l'action ajoutée, son fichier et sa ligne. La correction commence par contrôler cette écriture.</li>
 <li>Dans une action qui porte <code>unscoped (t)</code>, les colonnes identifiantes de <code>t</code> qu'un <code>update</code> écrit ne sont pas sûres.</li>
+<li>Une action lancée par le code (suite <code>then</code> ou <code>else</code> d'un effet, action planifiée) n'a pas d'utilisateur. Elle n'atteint que les lignes désignées par la clé d'une ligne qu'elle crée ou par un paramètre que chaque <code>perform</code> remplit d'une valeur contrôlée : voir <a href="/docs/runtime/#effets">effets externes</a>. Quand la valeur traverse plusieurs effets, l'erreur nomme l'action qui a fait le premier <code>perform</code>.</li>
 <li>Le calcul porte sur toute l'application : ajouter une action peut faire refuser la règle d'une autre.</li>
 <li><code>lingot access</code> a une section <code>authority</code> : <code>trusted: ...</code>, puis une ligne <code>not trusted: &lt;table&gt;.&lt;colonne&gt;: &lt;écriture&gt;</code> par colonne écartée.</li>
 <li>Limites : seules les colonnes identifiantes sont suivies, pas une colonne de rôle (un membre qui réécrit son propre rôle passe) ; un droit tiré d'un contenu survit au retrait du membre qui l'a créé. Appuyez une règle sur la table qui porte l'autorité, pas sur un contenu.</li>
@@ -198,6 +200,7 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <h2 id="sessions">Sessions et limites de connexion</h2>
 <ul>
 <li>Une session dure trente jours à compter de la connexion. Les sessions expirées sont purgées au fil de l'eau.</li>
+<li>Un compte a au plus 50 sessions ouvertes : à la cinquante et unième connexion, la plus ancienne est fermée. Une déconnexion libère sa place.</li>
 <li><code>[auth] login_attempts_per_minute</code> (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes ; au-delà, <code>rate_limited</code>. Une réussite ne remet rien à zéro.</li>
 <li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>
 <li>Le hachage des mots de passe passe par une file bornée, avec au plus 10 demandes à la fois par client (l'adresse IPv4, ou le préfixe /64 en IPv6) : une rafale reçoit <code>rate_limited</code> au lieu de retenir le serveur.</li>
