@@ -89,6 +89,13 @@ pub struct Template {
     pub forms: Vec<FormInfo>,
     /// Fichiers statiques nommés par une URL `/static/<nom>` : (nom, position).
     pub statics: Vec<(String, Span)>,
+    /// Position du premier attribut `lingot-live` de ce gabarit, s'il porte
+    /// une zone.
+    pub live: Option<Span>,
+    /// Positions des inclusions (`{{> nom}}`) écrites dans une zone
+    /// `lingot-live` de ce gabarit : ce qu'elles incluent ne peut pas
+    /// porter de zone (E0512, jugé là où les inclusions sont résolues).
+    pub live_includes: Vec<Span>,
     /// L'analyse a rendu une erreur : les nœuds sont incomplets, et ce qui
     /// y manque ne se signale pas une seconde fois.
     pub broken: bool,
@@ -133,6 +140,9 @@ struct P<'a> {
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
     /// d'éléments de ce nom encore ouverts.
     live: Option<(String, usize)>,
+    /// Première zone du gabarit, et inclusions écrites dans une zone.
+    first_live: Option<Span>,
+    live_includes: Vec<Span>,
 }
 
 /// Imbrication maximale des blocs, et taille maximale d'une condition.
@@ -163,6 +173,8 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         open_form: None,
         depth: 0,
         live: None,
+        first_live: None,
+        live_includes: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -189,6 +201,8 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             nodes,
             forms: p.forms,
             statics: p.statics,
+            live: p.first_live,
+            live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
         },
         p.errs,
@@ -334,6 +348,9 @@ impl<'a> P<'a> {
                     }
                     Tag::Include(name) => {
                         flush!();
+                        if self.live.is_some() {
+                            self.live_includes.push(span);
+                        }
                         out.push(TNode::Include { name, span });
                     }
                     Tag::Else => {
@@ -673,6 +690,7 @@ impl<'a> P<'a> {
                     return self.fail("E0512", attr_span, msg, fix);
                 }
                 self.live = Some((name.clone(), 1));
+                self.first_live.get_or_insert(attr_span);
             }
             match attr.as_str() {
                 "lingot-action" => {
