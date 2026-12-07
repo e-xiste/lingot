@@ -1472,3 +1472,10 @@ Précisions après le rapport n° 25 (7 décembre 2026) :
 À chaque ouverture de la base, les compteurs de travaux par lots en attente (total et par compte) sont recomptés depuis la file. Un binaire d'avant les lots vide leurs arbres sans toucher aux compteurs : sans ce recompte, des places restaient prises par des travaux disparus.
 
 Une route `delete` refuse un corps annoncé (415) ; un client qui joint toujours `{}` à ses `DELETE` est refusé, y compris sur une route à paramètre de chemin. Des octets envoyés sans longueur annoncée ne sont pas un corps.
+
+### Format de données, retour arrière, purge des sessions (7 décembre 2026)
+
+- Toute base porte dans `meta` son format de données (`data:format`, entier ; format actuel : 1). Un binaire n'ouvre pas une base d'un format plus grand que le sien : `serve`, `dev`, `migrate` (même `--dry-run`) et `import` refusent avant toute écriture, code de sortie 1, avec un message qui donne les deux formats et dit « nothing was written ». Une base sans format compte pour 0 et reçoit le format courant à sa première ouverture qui écrit. Le format ne descend jamais. Tout ajout d'arbre système ou changement de forme stockée l'augmente.
+- Un arbre système (nom qui ne commence ni par `t/`, ni par `u/`, ni par `i/`) présent dans le schéma enregistré et inconnu du binaire fait refuser l'ouverture. Seuls les arbres de table ou d'index que la source a retirés sont vidés par une migration.
+- Les binaires publiés avant cette règle ne lisent pas le format. Pour qu'ils ne vident rien, le modèle enregistré s'écrit `lingot-model 2` : ils ne le relisent pas et ne vident donc aucun arbre qu'ils ne connaissent pas. Ils réécrivent le modèle en forme 1 ; à l'ouverture suivante, un modèle de forme 1 fait refaire l'index des jetons par compte, et les compteurs de lots sont recomptés.
+- Sessions expirées : retirées par un balayage par tranches qui reprend où le précédent s'est arrêté (curseur `auth:sessions:sweep` dans `meta`) : 4 sessions examinées à chaque ouverture de session, 10 000 à chaque purge périodique (toutes les 10 minutes). Seule une session plus vieille que trente jours est retirée.

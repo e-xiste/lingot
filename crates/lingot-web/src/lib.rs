@@ -104,6 +104,10 @@ pub fn migrate_schema_gated(
 /// refuser en la montrant.
 pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<(), String> {
     let mode = if migrate { SchemaMode::Apply } else { SchemaMode::Refuse };
+    let older = store
+        .read()
+        .and_then(|r| lingot_store::migrate::written_by_older_binary(&r))
+        .map_err(|e| e.to_string())?;
     let done = migrate_schema(store, program, mode).map_err(|e| e.to_string())?;
     if done.applied {
         eprintln!("lingot: schema migrated");
@@ -116,6 +120,13 @@ pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<()
     store
         .write(true, lingot_exec::batches::recount_pending)
         .map_err(|e| e.to_string())?;
+    // Un binaire plus ancien a écrit en dernier : l'index des jetons ne dit
+    // peut-être plus tout (jetons créés sans entrée). Il sera refait.
+    if older {
+        store
+            .write(true, lingot_exec::auth::forget_token_index)
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

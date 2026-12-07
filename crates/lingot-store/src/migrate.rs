@@ -1099,6 +1099,14 @@ pub fn sync(store: &Store, schema: &Schema, directives: &[Directive], mode: Mode
     sync_gated(store, schema, directives, mode, &|| ())
 }
 
+/// Vrai si le dernier binaire qui a enregistré le modèle de cette base est
+/// d'avant `DATA_FORMAT` (modèle de forme 1). Ce binaire a pu écrire sans
+/// tenir les structures dérivées qu'il ne connaît pas (index des jetons par
+/// compte) : à relire avant `sync`, qui réécrit le modèle.
+pub fn written_by_older_binary(r: &impl crate::db::Reader) -> Result<bool, StoreError> {
+    Ok(meta(r, KEY_MODEL)?.is_some_and(|m| m.starts_with("lingot-model 1\n")))
+}
+
 /// Comme `sync`. `gate` est appelé une fois, dans la transaction, juste avant
 /// la validation qui écrit : jusqu'à son retour rien n'est écrit, et il peut
 /// ne pas rendre la main (commande interrompue). Il n'est pas appelé quand

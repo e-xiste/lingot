@@ -447,6 +447,14 @@ fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
     Ok(())
 }
 
+/// Oublie que l'index des jetons par compte est tenu : il sera refait à la
+/// prochaine écriture de jeton. Appelé à l'ouverture d'une base qu'un binaire
+/// d'avant le format de données a écrite en dernier : il a pu créer des
+/// jetons sans entrée d'index sans vider l'index (rejeu du 7 décembre 2026).
+pub fn forget_token_index(w: &WriteTx) -> Result<(), StoreError> {
+    w.del(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK).map(|_| ())
+}
+
 /// Révoque les jetons d'API d'un compte : ceux dont le libellé est `label`,
 /// tous si `label` est `None`. Rend leur nombre. Seules les entrées du compte
 /// sont lues (index par compte), jamais l'arbre des jetons en entier.
