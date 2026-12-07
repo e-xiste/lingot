@@ -1,0 +1,72 @@
+//! Version de format de la base.
+//!
+//! Un binaire écrit dans `meta` le format de données qu'il connaît
+//! (`DATA_FORMAT`), et refuse d'ouvrir une base d'un format plus grand : un
+//! binaire plus ancien ne connaît pas tous les arbres ni toutes les formes
+//! stockées d'une base écrite par un plus récent, et les abîmerait sans le
+//! savoir. Le format ne fait que monter : une base relevée au format `N` ne
+//! s'ouvre plus qu'avec un binaire de format `N` ou plus.
+//!
+//! Une base sans format a été écrite par un binaire d'avant cette règle :
+//! elle compte pour le format 0, s'ouvre, et reçoit le format courant à sa
+//! première ouverture qui écrit.
+
+use crate::db::{Reader, StoreError, WriteTx};
+use crate::schema::TREE_META;
+
+/// Format de données de ce binaire. 1 : le premier format inscrit ; il
+/// couvre les arbres de `SYS_TREES` et les formes stockées du 7 décembre
+/// 2026. Tout ajout d'arbre système ou de forme stockée l'augmente (voir
+/// `SYS_TREES`).
+pub const DATA_FORMAT: u64 = 1;
+
+/// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
+/// petit-boutiste, comme les compteurs `seq:`.
+pub const KEY_FORMAT: &[u8] = b"data:format";
+
+/// Lit une valeur de format. `None` : illisible.
+pub fn decode(v: &[u8]) -> Option<u64> {
+    <[u8; 8]>::try_from(v).ok().map(u64::from_le_bytes)
+}
+
+/// Le format inscrit dans la base ; 0 sans format.
+pub fn recorded(r: &impl Reader) -> Result<u64, StoreError> {
+    let mut buf = Vec::new();
+    if !r.get(TREE_META, KEY_FORMAT, &mut buf)? {
+        return Ok(0);
+    }
+    decode(&buf).ok_or_else(|| StoreError(unreadable()))
+}
+
+/// Relève le format inscrit à `DATA_FORMAT`, jamais vers le bas. Rend `true`
+/// s'il a écrit.
+pub fn raise(w: &WriteTx) -> Result<bool, StoreError> {
+    if recorded(w)? >= DATA_FORMAT {
+        return Ok(false);
+    }
+    w.put(TREE_META, KEY_FORMAT, &DATA_FORMAT.to_le_bytes())?;
+    Ok(true)
+}
+
+/// Refus d'une base d'un format plus grand que celui du binaire.
+pub fn too_new(found: u64) -> String {
+    format!(
+        "this data file has data format {found}, newer than the data format of this lingot binary ({DATA_FORMAT}); an older binary would lose what the newer one stored: use a lingot binary of format {found} or newer; nothing was written"
+    )
+}
+
+/// Refus d'une base dont le format ne se lit pas.
+pub fn unreadable() -> String {
+    format!(
+        "the data format recorded in this data file (`meta`, key `data:format`) is unreadable; this lingot binary (data format {DATA_FORMAT}) does not open it. Use the lingot binary that wrote this data file, or restore a backup; nothing was written"
+    )
+}
+
+/// Contrôle d'ouverture : `Err` si ce binaire ne doit pas ouvrir une base de
+/// ce format.
+pub fn check(found: u64) -> Result<(), StoreError> {
+    if found > DATA_FORMAT {
+        return Err(StoreError(too_new(found)));
+    }
+    Ok(())
+}

@@ -38,6 +38,14 @@ pub const TREE_BATCHES_QUEUE: usize = 10;
 /// `lingot-exec` le remplit à sa première écriture de jeton pour une base
 /// créée avant.)
 pub const TREE_AUTH_TOKENS_BY_USER: usize = 11;
+/// Noms des arbres système.
+///
+/// Tout ajout d'arbre ici, comme tout changement de la forme de ce qui est
+/// stocké (clés, valeurs, entrées de `meta`), augmente `DATA_FORMAT`
+/// (`crate::format`) : un binaire plus ancien refuse alors la base au lieu
+/// de l'abîmer. Un nom d'arbre système ne commence jamais par `t/`, `u/` ni
+/// `i/` : ces préfixes sont ceux des arbres de l'application (voir
+/// `is_application_tree`). Un nom n'est jamais retiré ni réutilisé.
 pub const SYS_TREES: [&str; 12] = [
     "meta",
     "journal",
@@ -52,6 +60,14 @@ pub const SYS_TREES: [&str; 12] = [
     "batches/queue",
     "auth/tokens/by-user",
 ];
+
+/// Arbre d'une table (`t/<table>`) ou d'un index (`u/<table>/<nom>`,
+/// `i/<table>/<nom>`) de l'application : il suit la source, et une migration
+/// peut le vider quand la source retire sa table ou son index. Tout autre
+/// arbre est un arbre système : il appartient au binaire.
+pub fn is_application_tree(name: &str) -> bool {
+    ["t/", "u/", "i/"].iter().any(|p| name.starts_with(p))
+}
 
 /// Indice de la table intégrée `auth_user`.
 pub const TABLE_AUTH_USER: usize = 0;

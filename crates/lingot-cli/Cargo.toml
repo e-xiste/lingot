@@ -19,3 +19,8 @@ lingot-store = { path = "../lingot-store" }
 lingot-exec = { path = "../lingot-exec" }
 lingot-web = { path = "../lingot-web" }
 lingot-mcp = { path = "../lingot-mcp" }
+
+# Les essais du format écrivent dans le fichier sans passer par `Store`, qui
+# refuse une base d'un format plus récent. Même version que lingot-store.
+[dev-dependencies]
+redb = "5.0.1"
