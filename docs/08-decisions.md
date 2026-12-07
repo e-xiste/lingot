@@ -797,3 +797,15 @@ Risques ouverts, à donner au testeur : plafond global de 10 000 travaux sans qu
 Trouvé au passage : après un arrêt par signal, le serveur met 24 s à rouvrir une base de 7,3 Go (réparation redb). L'arrêt propre est à faire.
 
 Test aligné : `crates/lingot-mcp/tests/mcp.rs` attend 23 ressources (recette `lots`). Spécification : coupés « menu », « avant toute validation », et trois tournures. Erreur de ma part corrigée dans la spécification : j'y avais écrit que `restrict` était le défaut ; `on delete` est obligatoire.
+
+### Rapport n° 23 du testeur : écritures par lots (7 décembre 2026, binaire c2c5903)
+
+Exactitude confirmée : tailles de 0 à 25 000 lignes, exécutions croisées, lignes ajoutées et supprimées pendant le travail, douze `kill -9` sur 600 000 lignes (sommes exactes), changement de source (travaux clos, jamais exécutés avec un autre sens), `then` d'un effet de bout en bout. Les corrections du rapport n° 22 tiennent (chaîne de 40 000 lignes supprimée en 0,14 s, plafond qui annule toute l'action).
+
+Défauts, tous de disponibilité, en cours de correction :
+
+- **Haute** : un compte ordinaire occupe les 10 000 places de travaux en attente, pour des heures ; les actions par lots des autres comptes échouent.
+- **Haute** : deux actions qui lisent chacune la table que l'autre écrit forment un travail sans fin, qui remplit le disque ; rien ne permet de clore un travail.
+- **Moyenne** : tour de rôle par exécution et non par compte (15,9 s d'attente derrière 1 000 travaux d'un autre compte) ; une vue ajoutée ailleurs change l'index suivi par un lot et fait refuser une instruction valide (E0903) ; une colonne ajoutée clôt des travaux en attente sans que `lingot migrate` l'annonce.
+
+Corrections retenues : un travail ne traite que les lignes qui existaient à la validation de l'action ; plafond par compte ; tour de rôle par compte ; clôture par l'opérateur ; index suivi choisi sans les colonnes modifiées ; annonce dans le plan de migration.
