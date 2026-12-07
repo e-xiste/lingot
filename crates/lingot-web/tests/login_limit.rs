@@ -1,6 +1,8 @@
 //! Limite de connexion sous concurrence et derrière un mandataire (rapport
 //! n° 28 du testeur) : réservation avant le hachage, file de hachage bornée,
-//! clé bornée, `X-Forwarded-For` avec port, clients IPv6 par /64.
+//! clé bornée, `X-Forwarded-For` avec port, clients IPv6 par /64. Puis le
+//! contre-essai : places de la file par client, attente bornée d'une place,
+//! limite d'inscription par client.
 //!
 //! La Todo de référence est servie avec `[server] proxies = 1` : chaque test
 //! choisit son client par `X-Forwarded-For`.
@@ -234,8 +236,13 @@ async fn a_success_takes_no_place_a_failure_does() {
     assert_eq!(r.error(), "rate_limited", "{}", r.head);
 }
 
-/// File de hachage bornée : au-delà de la borne, `rate_limited` tout de
-/// suite, même pour des adresses que la limite par couple laisse passer.
+/// File de hachage bornée : un client au-delà de ses places reçoit
+/// `rate_limited` tout de suite, même pour des adresses que la limite par
+/// couple laisse passer.
+///
+/// Aligné après le contre-essai du rapport n° 28 : la rafale vient d'un seul
+/// client, qui tient désormais dix places au plus ; elle ne remplit plus la
+/// file globale (ce cas est couvert par les tests suivants).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_full_hash_queue_refuses_at_once() {
     let port = start("queue").await;
@@ -250,7 +257,7 @@ async fn a_full_hash_queue_refuses_at_once() {
     assert_eq!(checked + refused, n, "{seen:?}");
     // Chaque adresse n'est essayée qu'une fois : tout refus vient de la file.
     assert!(refused > 0, "{seen:?}");
-    assert!(checked >= bound.min(n) / 2, "{seen:?}");
+    assert!(checked >= PLACES_PER_CLIENT, "{seen:?}");
     // La file se vide : la tentative suivante est hachée.
     let after = login(port, "198.51.100.31", "encore%40example.org", "mauvais-mot").await;
     assert_eq!(after.error(), "invalid_credentials", "{}", after.head);
@@ -316,4 +323,216 @@ async fn forwarded_ports_and_ipv6_blocks() {
     }
     let r = login(port, "[2001:db8:1:3::1]:443", "eve%40example.org", PASSWORD).await;
     assert!(r.signed_in(), "{}", r.head);
+}
+
+/// Places de la file des hachages par client (`HASH_PLACES_PER_CLIENT`).
+const PLACES_PER_CLIENT: usize = 10;
+
+/// Pendant `secs` secondes, `n` requêtes de connexion en vol depuis le
+/// client `client`, chacune avec une adresse inconnue jamais essayée (la
+/// limite par couple ne les arrête donc jamais). Rend le compte de chaque
+/// code d'erreur, et sous `rate_limited at once` celui des refus rendus en
+/// moins de 200 ms (sans attente d'une place).
+fn flood(
+    port: u16,
+    client: &'static str,
+    n: usize,
+    secs: u64,
+) -> tokio::task::JoinHandle<std::collections::BTreeMap<String, usize>> {
+    tokio::spawn(async move {
+        let (cookie, token) = csrf(port, "/login").await;
+        let until = tokio::time::Instant::now() + std::time::Duration::from_secs(secs);
+        let mut tasks = Vec::new();
+        for t in 0..n {
+            let (cookie, token) = (cookie.clone(), token.clone());
+            tasks.push(tokio::spawn(async move {
+                let mut seen = std::collections::BTreeMap::new();
+                let mut i = 0;
+                while tokio::time::Instant::now() < until {
+                    let body = format!(
+                        "_csrf={token}&_back=%2Flogin&_then=%2F&email=x{t}-{i}-{client}%40example.org&password=mauvais-mot"
+                    );
+                    i += 1;
+                    let req = request(
+                        port,
+                        "POST",
+                        "/_action/auth_login",
+                        &[FORM, ("cookie", &cookie), ("x-forwarded-for", client)],
+                        &body,
+                    );
+                    let started = std::time::Instant::now();
+                    let mut s = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+                    s.write_all(req.as_bytes()).await.unwrap();
+                    let error = read(s).await.0.error().to_string();
+                    if error == "rate_limited" && started.elapsed() < std::time::Duration::from_millis(200) {
+                        *seen.entry("rate_limited at once".to_string()).or_insert(0) += 1;
+                    }
+                    *seen.entry(error).or_insert(0) += 1;
+                }
+                seen
+            }));
+        }
+        let mut seen = std::collections::BTreeMap::new();
+        for t in tasks {
+            for (k, v) in t.await.unwrap() {
+                *seen.entry(k).or_insert(0) += v;
+            }
+        }
+        seen
+    })
+}
+
+/// N1 (contre-essai) : un seul client qui garde 150 connexions en vol, avec
+/// des adresses inconnues toutes différentes, ne prend que ses dix places ;
+/// un autre client obtient toutes ses connexions. Sans les places par
+/// client, la file globale était pleine et le visiteur recevait presque
+/// toujours `rate_limited` (6 réussites sur 39 dans le contre-essai).
+#[tokio::test(flavor = "multi_thread")]
+async fn one_client_cannot_hold_the_hash_queue() {
+    let port = start("one-client").await;
+    signup(port, "bob%40example.org").await;
+    let attack = flood(port, "198.51.100.60", 150, 4);
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut signed_in = 0;
+    let mut errors = Vec::new();
+    for _ in 0..10 {
+        let r = login(port, "198.51.100.61", "bob%40example.org", PASSWORD).await;
+        if r.signed_in() {
+            signed_in += 1;
+        } else {
+            errors.push(r.error().to_string());
+        }
+    }
+    let seen = attack.await.unwrap();
+    // Toutes les connexions du visiteur passent.
+    assert_eq!(signed_in, 10, "{errors:?}; attacker: {seen:?}");
+    // L'attaquant est refusé au-delà de ses places, tout de suite (sans
+    // attendre une place), mais il est servi.
+    assert!(seen.get("rate_limited at once").copied().unwrap_or(0) > 100, "{seen:?}");
+    assert!(seen.get("invalid_credentials").copied().unwrap_or(0) > 0, "{seen:?}");
+}
+
+/// File pleine par plusieurs clients, chacun dans ses places : la connexion
+/// d'un visiteur attend une place (au plus une seconde, dans l'ordre
+/// d'arrivée) au lieu d'être refusée tout de suite, et passe. Le refus au
+/// bout du délai est vérifié par le test unitaire de la file
+/// (`limiter::tests::a_full_queue_waits_then_gives_up`) : le provoquer par
+/// HTTP demanderait des centaines de requêtes en vol et dépendrait de la
+/// vitesse de la machine.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_full_hash_queue_makes_a_visitor_wait() {
+    let port = start("wait").await;
+    signup(port, "bob%40example.org").await;
+    let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+    let bound = (cores * 8).max(64);
+    // Assez de clients pour dépasser la borne de deux clients pleins.
+    const CLIENTS: [&str; 40] = [
+        "203.0.113.1",
+        "203.0.113.2",
+        "203.0.113.3",
+        "203.0.113.4",
+        "203.0.113.5",
+        "203.0.113.6",
+        "203.0.113.7",
+        "203.0.113.8",
+        "203.0.113.9",
+        "203.0.113.10",
+        "203.0.113.11",
+        "203.0.113.12",
+        "203.0.113.13",
+        "203.0.113.14",
+        "203.0.113.15",
+        "203.0.113.16",
+        "203.0.113.17",
+        "203.0.113.18",
+        "203.0.113.19",
+        "203.0.113.20",
+        "203.0.113.21",
+        "203.0.113.22",
+        "203.0.113.23",
+        "203.0.113.24",
+        "203.0.113.25",
+        "203.0.113.26",
+        "203.0.113.27",
+        "203.0.113.28",
+        "203.0.113.29",
+        "203.0.113.30",
+        "203.0.113.31",
+        "203.0.113.32",
+        "203.0.113.33",
+        "203.0.113.34",
+        "203.0.113.35",
+        "203.0.113.36",
+        "203.0.113.37",
+        "203.0.113.38",
+        "203.0.113.39",
+        "203.0.113.40",
+    ];
+    let clients = (bound / PLACES_PER_CLIENT + 2).min(CLIENTS.len());
+    let floods: Vec<_> = CLIENTS[..clients]
+        .iter()
+        .map(|c| flood(port, c, PLACES_PER_CLIENT, 4))
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut signed_in = 0;
+    let mut errors = Vec::new();
+    for _ in 0..10 {
+        let r = login(port, "198.51.100.62", "bob%40example.org", PASSWORD).await;
+        if r.signed_in() {
+            signed_in += 1;
+        } else {
+            errors.push(r.error().to_string());
+        }
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    for f in floods {
+        for (k, v) in f.await.unwrap() {
+            *seen.entry(k).or_insert(0) += v;
+        }
+    }
+    assert_eq!(signed_in, 10, "{errors:?}; floods: {seen:?}");
+    // Chaque client reste dans ses places : aucun n'est refusé.
+    assert_eq!(seen.get("rate_limited"), None, "{seen:?}");
+}
+
+/// Une inscription depuis le client `client`. Rend la réponse.
+async fn signup_from(port: u16, client: &str, email: &str) -> Resp {
+    let (cookie, token) = csrf(port, "/signup").await;
+    let body = format!("_csrf={token}&_back=%2Fsignup&_then=%2F&email={email}&password={PASSWORD}");
+    send(
+        port,
+        "POST",
+        "/_action/auth_signup",
+        &[FORM, ("cookie", &cookie), ("x-forwarded-for", client)],
+        &body,
+    )
+    .await
+    .0
+}
+
+/// Inscription limitée par client : dix tentatives par minute (réussies ou
+/// non), puis `rate_limited` ; un autre client n'est pas touché. Le
+/// contre-essai créait 1869 comptes en 12 s depuis une adresse.
+#[tokio::test(flavor = "multi_thread")]
+async fn signups_are_limited_per_client() {
+    let port = start("signups").await;
+    let me = "198.51.100.70";
+    for i in 0..9 {
+        let r = signup_from(port, me, &format!("u{i}%40example.org")).await;
+        assert!(r.signed_in(), "{i}: {}", r.head);
+    }
+    // Une tentative refusée (adresse prise) compte aussi.
+    let r = signup_from(port, me, "u0%40example.org").await;
+    assert_eq!(r.error(), "email_taken", "{}", r.head);
+    let r = signup_from(port, me, "u10%40example.org").await;
+    assert_eq!(r.error(), "rate_limited", "{}", r.head);
+    // Le même client, autrement écrit : refusé.
+    let r = signup_from(port, "::ffff:198.51.100.70", "u11%40example.org").await;
+    assert_eq!(r.error(), "rate_limited", "{}", r.head);
+    // Un autre client s'inscrit.
+    let r = signup_from(port, "198.51.100.71", "v0%40example.org").await;
+    assert!(r.signed_in(), "{}", r.head);
+    // Le compte refusé n'existe pas.
+    let r = login(port, "198.51.100.72", "u10%40example.org", PASSWORD).await;
+    assert_eq!(r.error(), "invalid_credentials", "{}", r.head);
 }

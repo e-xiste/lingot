@@ -2,7 +2,10 @@
 //! formulaires d'action, API JSON).
 
 use crate::clock::Clock;
-use crate::limiter::{HashQueue, HashTicket, LimitKey, LoginLimiter, MAX_LOGIN_EMAIL, hash_queue_bound, limit_key};
+use crate::limiter::{
+    HASH_PLACES_PER_CLIENT, HASH_QUEUE_WAIT, HashQueue, HashTicket, LimitKey, LoginLimiter, MAX_LOGIN_EMAIL,
+    hash_queue_bound, limit_key,
+};
 #[cfg(test)]
 use crate::limiter::{LOGIN_WINDOW, over_limit};
 use crate::multipart;
@@ -256,7 +259,7 @@ pub struct App {
     pub writer: Writer,
     secret: [u8; 32],
     /// Limite de connexion : échecs et tentatives en cours par couple
-    /// (empreinte de l'adresse, client).
+    /// (empreinte de l'adresse, client) ; inscriptions tentées par client.
     limiter: Mutex<LoginLimiter>,
     /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
     uploads: tokio::sync::Semaphore,
@@ -275,8 +278,10 @@ pub struct App {
     /// Une place est tenue jusqu'à la fin du hachage, même si la requête est
     /// abandonnée entre-temps.
     hash_slots: Arc<tokio::sync::Semaphore>,
-    /// Hachages admis (en attente ou en cours), bornés : au-delà, refus
-    /// immédiat (`rate_limited`).
+    /// Hachages admis (en attente ou en cours), bornés en tout et par
+    /// client : un client au-delà de ses places est refusé tout de suite
+    /// (`rate_limited`) ; une file pleine fait attendre au plus
+    /// `HASH_QUEUE_WAIT`, puis refuse.
     hash_queue: HashQueue,
     /// Incrémenté à chaque validation d'écriture.
     pub generation: Arc<AtomicU64>,
@@ -905,7 +910,7 @@ impl App {
             dev,
             dev_error: RwLock::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
-            hash_queue: HashQueue::new(hash_queue_bound(cores)),
+            hash_queue: HashQueue::new(hash_queue_bound(cores), HASH_PLACES_PER_CLIENT, HASH_QUEUE_WAIT),
             generation,
             log,
             clock,
@@ -1672,13 +1677,28 @@ impl App {
         l.release(key, at);
     }
 
-    /// Une place dans la file des hachages, sinon `rate_limited` tout de
-    /// suite : le serveur a déjà plus de mots de passe à hacher qu'il n'en
-    /// traite en une fraction de seconde.
-    fn hash_ticket(&self) -> Result<HashTicket, ExecError> {
+    /// Une place dans la file des hachages pour le client `peer`, sinon
+    /// `rate_limited` : tout de suite si ce client tient déjà toutes ses
+    /// places, après `HASH_QUEUE_WAIT` si la file reste pleine.
+    async fn hash_ticket(&self, peer: IpAddr) -> Result<HashTicket, ExecError> {
         self.hash_queue
-            .ticket()
+            .ticket(peer)
+            .await
             .ok_or_else(|| ExecError::Failed("rate_limited".into()))
+    }
+
+    /// Compte une inscription tentée par `peer` ; `rate_limited` au-delà de
+    /// `[auth] signups_per_minute` dans la dernière minute.
+    fn signup_allowed(&self, program: &Program, peer: IpAddr) -> Result<(), ExecError> {
+        let mut l = match self.limiter.lock() {
+            Ok(l) => l,
+            Err(p) => p.into_inner(),
+        };
+        if l.signup(peer, now_micros(), program.config.signups_per_minute as usize) {
+            Ok(())
+        } else {
+            Err(ExecError::Failed("rate_limited".into()))
+        }
     }
 
     /// Hache hors du fil des requêtes. La place de hachage et celle de la
@@ -1703,8 +1723,9 @@ impl App {
     /// comprise. Rend le compte et le hachage contrôlé. Une adresse inconnue
     /// coûte le même hachage qu'une adresse connue.
     ///
-    /// Ordre (rapport n° 28) : une place dans la file des hachages, puis une
-    /// place dans la fenêtre, prise dans la même section critique que le
+    /// Ordre (rapport n° 28) : une place dans la file des hachages (une des
+    /// places du client, puis une place globale, attendue au plus
+    /// `HASH_QUEUE_WAIT`), puis une place dans la fenêtre, prise dans la même section critique que le
     /// contrôle, puis le hachage. Une réussite rend sa place ; un échec la
     /// garde, et une requête abandonnée en route aussi (le plus strict).
     async fn verify_login(
@@ -1721,7 +1742,7 @@ impl App {
         if email.len() > MAX_LOGIN_EMAIL {
             return Err(ExecError::Failed("invalid_credentials".into()));
         }
-        let ticket = self.hash_ticket()?;
+        let ticket = self.hash_ticket(peer).await?;
         let key = limit_key(&email, peer);
         let at = now_micros();
         if !self.login_reserve(key, at, program.config.login_attempts_per_minute) {
@@ -1755,18 +1776,25 @@ impl App {
 
     /// Contrôle une inscription et hache son mot de passe hors du fil
     /// d'écriture. Rend l'adresse en minuscules et le hachage.
+    ///
+    /// Toute tentative compte dans la limite d'inscription du client, avant
+    /// tout contrôle : une adresse prise ou un mot de passe trop court
+    /// comptent aussi (le plus strict ; cela borne aussi la recherche
+    /// d'adresses inscrites par `email_taken`).
     async fn prepare_signup(
         &self,
         program: &Program,
         email: &str,
         password: String,
+        peer: IpAddr,
     ) -> Result<(String, String), ExecError> {
+        self.signup_allowed(program, peer)?;
         let email = auth::check_signup(email, &password, program.config.password_min_length)?;
         let known = auth::find_user(&self.read(program)?, &program.schema, &email)?;
         if known.is_some() {
             return Err(ExecError::Failed("email_taken".into()));
         }
-        let ticket = self.hash_ticket()?;
+        let ticket = self.hash_ticket(peer).await?;
         let hash = self.hash(ticket, move || auth::hash_password(&password)).await?;
         Ok((email, hash))
     }
@@ -1796,14 +1824,14 @@ impl App {
                 input.login = Some(self.verify_login(program, &text(email), text(password), peer).await?);
             }
             if let Some((email, password)) = action.auth.signup {
-                input.signup = Some(self.prepare_signup(program, &text(email), text(password)).await?);
+                input.signup = Some(self.prepare_signup(program, &text(email), text(password), peer).await?);
             }
             if let Some(password) = action.auth.set_password {
                 let password = text(password);
                 if password.chars().count() < program.config.password_min_length {
                     return Err(ExecError::Failed("password_too_short".into()));
                 }
-                let ticket = self.hash_ticket()?;
+                let ticket = self.hash_ticket(peer).await?;
                 input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
         }
@@ -1843,7 +1871,7 @@ impl App {
             // route `expose` y mène, après le contrôle du secret.
             Some(Builtin::ClockSet | Builtin::ClockRead) => Err(ExecError::NotFound),
             Some(Builtin::Signup) => {
-                let (email, hash) = self.prepare_signup(program, &text(0), text(1)).await?;
+                let (email, hash) = self.prepare_signup(program, &text(0), text(1), peer).await?;
                 self.writer.send(program.clone(), Write::Signup { email, hash }).await
             }
             Some(Builtin::Login) => {

@@ -20,6 +20,9 @@ pub struct Config {
     pub proxies: usize,
     /// Échecs de connexion admis par minute, par adresse e-mail et par client.
     pub login_attempts_per_minute: u32,
+    /// Inscriptions tentées admises par minute et par client (IPv4, ou /64
+    /// en IPv6).
+    pub signups_per_minute: u32,
     /// Section `[operator]` : `None` si l'application n'en a pas.
     pub operator: Option<Operator>,
     /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
@@ -109,6 +112,10 @@ pub const API_ERROR_CODES: [&str; 20] = [
 /// `lingot access` signale ceux dont l'application s'écarte.
 pub const DEFAULT_PASSWORD_MIN_LENGTH: usize = 8;
 pub const DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE: u32 = 10;
+/// Une personne s'inscrit une fois ; dix par minute laissent passer un
+/// réseau entier derrière une adresse (NAT) et ramènent une inscription en
+/// masse depuis un client à 600 comptes par heure au plus.
+pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 10;
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
