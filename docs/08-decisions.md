@@ -754,3 +754,7 @@ Tests alignés par lui, pour des changements de type seulement : `crates/lingot-
 Spécification : pour loger ces trois règles et `order by`, `limit` dans `insert ... select`, coupés « un `let` fait de littéraux d'une énumération », « lisible une seule fois », trois exemples entre parenthèses, « Unicode, accents gardés », « caractères », et la phrase sur le refus de `scan` (le vérificateur le dit).
 
 Ouverts, trouvés au passage : **une suppression en cascade n'est bornée par aucun budget de lignes, et une ligne qui se référence elle-même en `cascade` (ou un cycle) fait boucler la suppression sans fin** ; antérieur à cette tranche, à corriger avec les travaux par lots. Un curseur rejoué après disparition de la ligne unique rend une liste vide plutôt que `invalid_cursor`.
+
+### Cascade en cycle (7 décembre 2026)
+
+Une ligne qui se référence elle-même en `on delete cascade`, ou un cycle de lignes, faisait déborder la pile à la suppression : le serveur s'arrêtait. Défaut antérieur aux ajouts du jour, trouvé par le sous-agent. Corrigé : une cascade ne relance pas la suppression d'une ligne déjà en cours. Test `a_cascade_through_a_cycle_ends`, qui déborde sans la correction. Restent ouverts : une cascade n'a pas de budget de lignes, et une très longue chaîne (chaque ligne parente de la suivante) descend d'autant dans la pile.

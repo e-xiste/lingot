@@ -283,6 +283,13 @@ fn child_ids(w: &WriteTx, s: &Schema, table: usize, index: usize, id: u64) -> Re
 /// colonne passe à `null`, leurs index suivent) ou font refuser la
 /// suppression (`restrict`). Rend `false` si la ligne n'existe pas.
 pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, WriteError> {
+    delete_rec(w, s, ti, id, &mut Vec::new())
+}
+
+/// `open` : les lignes en cours de suppression plus haut dans la cascade.
+/// Une ligne qui se référence elle-même, ou un cycle de lignes, ne relance
+/// pas sa propre suppression.
+fn delete_rec(w: &WriteTx, s: &Schema, ti: usize, id: u64, open: &mut Vec<(usize, u64)>) -> Result<bool, WriteError> {
     let t = &s.tables[ti];
     let mut row = Vec::new();
     if !w.get(t.tree, &id_key(id), &mut row)? {
@@ -297,9 +304,13 @@ pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, W
         match child.on_delete {
             OnDelete::Restrict => return Err(WriteError::ForeignKey(child.table, child.col)),
             OnDelete::Cascade => {
+                open.push((ti, id));
                 for cid in ids {
-                    delete_row(w, s, child.table, cid)?;
+                    if !open.contains(&(child.table, cid)) {
+                        delete_rec(w, s, child.table, cid, open)?;
+                    }
                 }
+                open.pop();
             }
             OnDelete::SetNull => {
                 let ct = &s.tables[child.table];

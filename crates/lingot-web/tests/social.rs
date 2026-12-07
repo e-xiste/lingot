@@ -1084,3 +1084,60 @@ async fn pages_q(port: u16, path: &str) -> Vec<Vec<u64>> {
         assert!(out.len() < 50, "the cursor loops: {out:?}");
     }
 }
+
+/// Une ligne qui se référence elle-même en `cascade`, ou deux lignes qui se
+/// référencent l'une l'autre, se suppriment sans relancer leur propre
+/// suppression (la récursion ne finissait pas).
+#[test]
+fn a_cascade_through_a_cycle_ends() {
+    let base = Base::new("cascade-cycle");
+    let program = base.load(
+        "table nodes (id id primary key, name text not null, parent_id id references nodes(id) on delete cascade);",
+    );
+    let store = base.open(&program);
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let s = &program.schema;
+    let n = s.table("nodes").unwrap();
+    store
+        .write(true, |w| -> Result<(), WriteError> {
+            let node = |name: &str| insert_row(w, s, n, &mut [Value::Null, Value::text(name), Value::Null], false);
+            let link = |id: u64, parent: u64| {
+                let mut buf = Vec::new();
+                assert!(w.get(s.tables[n].tree, &id.to_be_bytes(), &mut buf).unwrap());
+                let old = s.tables[n].layout.decode(&buf, id);
+                let mut new = old.clone();
+                new[2] = Value::Id(parent);
+                update_row(w, s, n, id, &old, &new)
+            };
+            let count = || {
+                let mut c = 0;
+                w.scan(s.tables[n].tree, Bound::Unbounded, Bound::Unbounded, &mut |_, _| {
+                    c += 1;
+                    Ok(true)
+                })
+                .unwrap();
+                c
+            };
+            let own = node("own")?.unwrap();
+            link(own, own)?;
+            let (a, b, leaf, other) = (
+                node("a")?.unwrap(),
+                node("b")?.unwrap(),
+                node("leaf")?.unwrap(),
+                node("other")?.unwrap(),
+            );
+            link(a, b)?;
+            link(b, a)?;
+            link(leaf, a)?;
+            assert!(delete_row(w, s, n, own)?);
+            assert_eq!(count(), 4);
+            assert_indexes_consistent(w, s);
+            assert!(delete_row(w, s, n, a)?);
+            assert_eq!(count(), 1);
+            assert!(!delete_row(w, s, n, b)?);
+            let _ = other;
+            assert_indexes_consistent(w, s);
+            Ok(())
+        })
+        .unwrap();
+}
