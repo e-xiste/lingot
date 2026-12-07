@@ -117,7 +117,8 @@ policy join_notebook: authenticated;
 <li>An action launched by the code (the <code>then</code> or <code>else</code> of an effect, a scheduled action) has no user. It reaches only rows designated by the key of a row it creates, or by a parameter that every <code>perform</code> fills with a controlled value: see <a href="/docs/runtime/#effects">external effects</a>. When the value goes through several effects, the error names the action that made the first <code>perform</code>.</li>
 <li>The computation covers the whole application: adding an action can get another action's rule rejected.</li>
 <li><code>lingot access</code> has an <code>authority</code> section: <code>trusted: ...</code>, then one <code>not trusted: &lt;table&gt;.&lt;column&gt;: &lt;write&gt;</code> line per excluded column.</li>
-<li>Limits: only identifying columns are followed, not a role column (a member who rewrites their own role goes through); a right drawn from some content survives the removal of the member who created it. Base a rule on the table that carries the authority, not on content.</li>
+<li>Role columns are followed separately: see <a href="#roles">role columns</a>.</li>
+<li>Limit: a right drawn from some content survives the removal of the member who created it. Base a rule on the table that carries the authority, not on content.</li>
 </ul>
 
 <h2 id="deposit">Inserting into a guarded container</h2>
@@ -130,6 +131,21 @@ policy join_notebook: authenticated;
 <li>Still free: a reference no read guards (a catalogue, a public message), a reference read only by a <code>public</code> view, an account column without a default (the recipient of a message or a notification). The owner's invitation is still accepted: the invited account is anchored by the notebook, which the rule controls.</li>
 <li>A deposit or a move open to everyone (a join request read by the owner, a drop box): declare the container's table, <code>policy ask: authenticated unscoped (notebooks);</code>. <code>lingot access</code> lists it under <code>review first</code>.</li>
 </ul>
+
+<h2 id="roles">Role columns</h2>
+<p><code>can_edit</code> does not only read membership: it requires <code>m.role in ('owner', 'editor')</code> on the user's member row. That test proves something only if nobody can write themselves the role they want. An action <code>update members set role = :role where notebook_id = :notebook_id and user_id = session.user_id</code> under <code>can_read(:notebook_id)</code> would let a reader make herself owner, then remove the real owner.</p>
+<p>A column that an access rule compares to a value (<code>=</code>, <code>in</code>, <code>&lt;&gt;</code>, a parameter, a boolean) on the user's own row (<code>m.user_id = session.user_id</code>) is a <strong>role column</strong>. The <strong>rights</strong> of a value are the tests, across the whole application, that accept it. Every write of the column (<code>insert</code>, defaults included, <code>insert ... select</code>, <code>update ... set</code>, <code>on conflict ... do update set</code>) must be safe:</p>
+<ul>
+<li>the value has no right (<code>'reader'</code> when only <code>'owner'</code> and <code>'editor'</code> are tested): stepping down is still allowed, and so is leaving;</li>
+<li>the creating row: the <code>insert</code> that records the creator next to the key of a row the action has just created (<code>create_notebook</code> writes <code>'owner'</code>);</li>
+<li>the action's rule requires, on the user's row of the same notebook as the written row, a role that passes every test the written value passes: the owner invites or promotes under <code>owns(:notebook_id)</code>; an editor invites only with a bounded role, <code>check :role in ('reader', 'editor') else 'invalid_role';</code>;</li>
+<li>the rule proves the user owns the notebook through its account column (<code>x.id = :notebook_id and x.owner = session.user_id</code>);</li>
+<li>for an effect's follow-up, every <code>perform</code> that launches it is made under such a rule; a scheduled action never qualifies;</li>
+<li>the action carries <code>unscoped (members)</code> (an administrator who appoints anyone): <code>lingot access</code> says so; or it is <code>operator</code>, called with the token.</li>
+</ul>
+<p>A role tied to nothing but the account (<code>profiles.role</code>, tested by <code>p.user_id = session.user_id and p.role = 'admin'</code>) holds for every row: only an administrator grants it. The role in another notebook does not count: <code>owns(:mine) and can_read(:other)</code> does not let anyone promote themselves in <code>:other</code>.</p>
+<p>Otherwise the column is not trusted, and <strong>every rule that tests it is refused</strong> (E0305), view or action alike. The error names the offending write, its file and line, the values it may write and the tests they pass. The fix adds to the offending action's rule a rule of the application that requires a sufficient role, with its parameter renamed (<code>policy set_my_role: can_read(:notebook_id) and owns(:notebook_id);</code>), or bounds the parameter to values without rights. Applied as is, it compiles.</p>
+<p><code>lingot access</code> adds a <code>roles trusted: members.role</code> line to the <code>authority</code> section, and a <code>role under `unscoped`</code> line for a column that holds only through an exemption. An untrusted role column makes <code>lingot check</code> fail.</p>
 
 <h2 id="accounts">Sign-up and login inside an action</h2>
 <p>The <code>auth_signup</code> and <code>auth_login</code> forms are enough for a bare account. To create a profile with the account, or to pick the page after login, an action calls them:</p>

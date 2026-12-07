@@ -22,7 +22,7 @@ predicate can_edit(notebook_id id) as
           where m.notebook_id = :notebook_id and m.user_id = session.user_id
             and m.role in ('owner', 'editor'));
 
--- Pour une ligne enfant : joindre jusqu'aux membres.
+-- Ligne enfant : joindre jusqu'aux membres.
 predicate can_edit_note(note_id id) as
   exists (select 1 from notes n
           join members m on m.notebook_id = n.notebook_id
@@ -46,4 +46,4 @@ begin
 end;
 ```
 
-Inviter par adresse : `insert into members (notebook_id, user_id, role) select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);` précédé de `check exists (...) else 'user_not_found';`. Pour afficher ou masquer des boutons, la vue rend `m.role` et le gabarit teste `{{#if notebook.role != 'reader'}}`.
+Inviter par adresse sous un rôle au moins égal (`m.role = 'owner'`) : `insert into members (notebook_id, user_id, role) select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);` après `check exists (...) else 'user_not_found';`. Boutons : la vue rend `m.role`, le gabarit teste `{{#if notebook.role != 'reader'}}`.
