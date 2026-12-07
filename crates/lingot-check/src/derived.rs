@@ -14,7 +14,11 @@
 //! par des colonnes de confiance) *affirme* par une colonne identifiante
 //! autre que la clé et de domaine autre qu'`auth_user` (`y.c = :p`, ou
 //! `y.c = z.k` qui atteint `z`) : la table `T` de `y` sert de preuve
-//! d'appartenance.
+//! d'appartenance. Toute la règle est lue (8 décembre 2026, `writes::pool`)
+//! : chaque `exists` à toute profondeur, sous `or`, `case`, `not` (au plus
+//! strict : une ligne restée décide encore de l'accès), dans une autre
+//! requête, et chaque égalité où qu'elle soit ; `y` affirme `z` si elle est
+//! atteinte sans passer par `z`.
 //!
 //! **Table primaire.** Chaque écriture de ces colonnes (et de la colonne de
 //! compte qui lie `y`) dans l'application reste sûre quand, parmi les
@@ -45,10 +49,10 @@
 //! dont elle tire son droit, et propose de lire la table primaire dans la
 //! règle, ou d'ajouter la colonne en cascade.
 
-use crate::authority::{Site, Trust, id_domain, owned, policy_reads, unsafe_of};
+use crate::authority::{Site, Trust, id_domain, owned, unsafe_of};
 use crate::ir::*;
 use crate::roles::{Unit, cluster};
-use crate::writes::{TopEq, domain, is_session_eq, same_row, top_eqs};
+use crate::writes::{Pol, TopEq, domain, is_session_eq, pool, same_row, top_eqs};
 use lingot_store::schema::{OnDelete, TABLE_AUTH_USER};
 
 /// Une colonne par laquelle une règle affirme : la ligne atteinte depuis
@@ -57,8 +61,11 @@ use lingot_store::schema::{OnDelete, TABLE_AUTH_USER};
 struct Aff {
     table: usize,
     col: usize,
-    /// `y.c = :p` : le paramètre de l'unité.
+    /// `y.c = :p`, ou `y.c = z.k` et `z.k = :p` : le paramètre de l'unité.
     param: Option<usize>,
+    /// Lue seulement sous une négation (`not exists`) : la règle n'accorde
+    /// pas par elle, mais en décide encore.
+    neg: bool,
 }
 
 /// Une colonne identifiante qui désigne une ligne d'une table autre
@@ -68,65 +75,138 @@ fn link_col(schema: &Schema, t: usize, c: usize) -> bool {
 }
 
 /// Ce qu'une règle affirme, et les colonnes de compte qui lient ses lignes
-/// à l'utilisateur.
+/// à l'utilisateur. Toute la règle est lue (8 décembre 2026,
+/// `writes::pool`) : chaque `exists` à toute profondeur (sous `or`, `case`,
+/// `not`, dans une autre requête, sous-requête de valeur), chaque égalité où
+/// qu'elle soit, les corrélations suivies dans les deux sens. Une ligne liée
+/// à l'utilisateur dans une branche d'un `or` et une ligne qui affirme dans
+/// une autre comptent ensemble : au plus strict.
 fn affirmations(schema: &Schema, trust: &Trust, e: &CExpr) -> (Vec<Aff>, Vec<(usize, usize)>) {
+    let pl = pool(e);
     let mut out: Vec<Aff> = Vec::new();
     let mut ties: Vec<(usize, usize)> = Vec::new();
-    for q in policy_reads(e) {
-        let cl = cluster(q);
-        let mut reached: Vec<usize> = Vec::new();
-        for e in &cl.eqs {
-            if is_session_eq(schema, e) && trust.is_ok(e.table, e.col) {
-                reached.push(e.slot);
+    let mut reached: Vec<usize> = Vec::new();
+    for (e, _) in &pl.eqs {
+        if is_session_eq(schema, e) && trust.is_ok(e.table, e.col) {
+            reached.push(e.slot);
+            if !ties.contains(&(e.table, e.col)) {
                 ties.push((e.table, e.col));
             }
         }
-        let push = |out: &mut Vec<Aff>, table: usize, col: usize, param: Option<usize>| {
-            if !out.iter().any(|a| a.table == table && a.col == col && a.param == param) {
-                out.push(Aff { table, col, param });
-            }
-        };
-        let mut grown = true;
-        while grown {
-            grown = false;
-            for e in &cl.eqs {
-                let CExpr::Col { slot, col } = *e.rhs else { continue };
-                if slot == e.slot {
+    }
+    // Le paramètre qui désigne la ligne `z` par une colonne de domaine `d`
+    // (`x.id = :list_id` pour `p.list_id = x.id`), de proche en proche par
+    // des égalités entre colonnes de ce domaine (`p.list_id = e.list_id`,
+    // `e.list_id = x.id`, `x.id = :list_id`).
+    let param_of = |z: usize, d: Option<usize>| {
+        let d = d?;
+        let of = |slot: usize, t: usize, c: usize| (read_domain(schema, t, c) == Some(d)).then_some(slot);
+        let mut seen = vec![z];
+        let mut i = 0;
+        while i < seen.len() {
+            let y = seen[i];
+            i += 1;
+            for (e, _) in &pl.eqs {
+                if e.slot != y || of(y, e.table, e.col).is_none() {
                     continue;
                 }
-                match cl.table_of(slot) {
-                    Some(t) => {
-                        if !same_row(schema, (e.table, e.col), (t, col)) {
-                            continue;
-                        }
-                        for (a, ac, b) in [(e.slot, (e.table, e.col), slot), (slot, (t, col), e.slot)] {
-                            if reached.contains(&a) && !reached.contains(&b) && trust.is_ok(ac.0, ac.1) {
-                                reached.push(b);
-                                grown = true;
-                                if ac.1 != 0 {
-                                    push(&mut out, ac.0, ac.1, None);
-                                }
-                            }
-                        }
-                    }
-                    // Une ligne de la requête englobante (`exists` corrélé).
-                    None => {
-                        if reached.contains(&e.slot) && link_col(schema, e.table, e.col) && trust.is_ok(e.table, e.col)
+                match *e.rhs {
+                    CExpr::Param(p) => return Some(p),
+                    CExpr::Col { slot, col } => {
+                        if let Some(w) = pl.table_of(slot).and_then(|t| of(slot, t, col))
+                            && !seen.contains(&w)
                         {
-                            push(&mut out, e.table, e.col, None);
+                            seen.push(w);
                         }
                     }
+                    _ => {}
+                }
+            }
+            // L'égalité écrite dans l'autre sens (`x.id = e.list_id`).
+            for (e, _) in &pl.eqs {
+                if let CExpr::Col { slot, col } = *e.rhs
+                    && slot == y
+                    && pl.table_of(slot).is_some_and(|t| of(slot, t, col).is_some())
+                    && of(e.slot, e.table, e.col).is_some()
+                    && !seen.contains(&e.slot)
+                {
+                    seen.push(e.slot);
                 }
             }
         }
-        for e in &cl.eqs {
-            if let CExpr::Param(p) = e.rhs
-                && reached.contains(&e.slot)
-                && link_col(schema, e.table, e.col)
-                && trust.is_ok(e.table, e.col)
-            {
-                push(&mut out, e.table, e.col, Some(*p));
+        None
+    };
+    let push = |out: &mut Vec<Aff>, table: usize, col: usize, param: Option<usize>, pol: Pol| {
+        let neg = pol == Pol::Neg;
+        match out
+            .iter_mut()
+            .find(|a| a.table == table && a.col == col && a.param == param)
+        {
+            Some(a) => a.neg &= neg,
+            None => out.push(Aff { table, col, param, neg }),
+        }
+    };
+    // Les égalités entre deux lignes de la règle, dans les deux sens : (de,
+    // sa colonne, vers, sa colonne, polarité).
+    type Edge = (usize, (usize, usize), usize, (usize, usize), Pol);
+    let mut edges: Vec<Edge> = Vec::new();
+    for (e, pol) in &pl.eqs {
+        let CExpr::Col { slot, col } = *e.rhs else { continue };
+        if slot == e.slot {
+            continue;
+        }
+        let Some(t) = pl.table_of(slot) else { continue };
+        if same_row(schema, (e.table, e.col), (t, col)) {
+            edges.push((e.slot, (e.table, e.col), slot, (t, col), *pol));
+            edges.push((slot, (t, col), e.slot, (e.table, e.col), *pol));
+        }
+    }
+    // Les lignes atteintes sans passer par la ligne `skip`, de proche en
+    // proche par des colonnes de confiance.
+    let reach = |skip: Option<usize>| {
+        let mut r: Vec<usize> = reached.iter().copied().filter(|y| Some(*y) != skip).collect();
+        let mut grown = true;
+        while grown {
+            grown = false;
+            for &(a, ac, b, _, _) in &edges {
+                if Some(b) != skip && r.contains(&a) && !r.contains(&b) && trust.is_ok(ac.0, ac.1) {
+                    r.push(b);
+                    grown = true;
+                }
             }
+        }
+        r
+    };
+    // La ligne `a` affirme `b` par `a.c` si elle est atteinte sans passer
+    // par `b` : `t` atteinte depuis `m` par `m.list_id = t.list_id`
+    // n'affirme rien de `m` ; une épingle liée à l'utilisateur affirme la
+    // liste qu'elle désigne même si cette liste l'est aussi, par une autre
+    // branche d'un `or`.
+    for &(a, ac, b, bc, pol) in &edges {
+        if ac.1 != 0 && trust.is_ok(ac.0, ac.1) && reach(Some(b)).contains(&a) {
+            push(&mut out, ac.0, ac.1, param_of(b, read_domain(schema, bc.0, bc.1)), pol);
+        }
+    }
+    let reached = reach(None);
+    for (e, pol) in &pl.eqs {
+        // Une ligne hors de la règle : on ne la suit pas, mais la ligne
+        // atteinte affirme.
+        if let CExpr::Col { slot, .. } = *e.rhs
+            && pl.table_of(slot).is_none()
+            && reached.contains(&e.slot)
+            && link_col(schema, e.table, e.col)
+            && trust.is_ok(e.table, e.col)
+        {
+            push(&mut out, e.table, e.col, None, *pol);
+        }
+    }
+    for (e, pol) in &pl.eqs {
+        if let CExpr::Param(p) = e.rhs
+            && reached.contains(&e.slot)
+            && link_col(schema, e.table, e.col)
+            && trust.is_ok(e.table, e.col)
+        {
+            push(&mut out, e.table, e.col, Some(*p), *pol);
         }
     }
     (out, ties)
@@ -554,13 +634,21 @@ impl Derived {
                 continue;
             };
             let tb = &schema.tables[d.table];
+            // Lue seulement sous une négation : la ligne restée décide
+            // encore de l'accès, sans l'accorder.
+            let neg = affs.iter().filter(|x| x.table == d.table).all(|x| x.neg);
             msgs.push(format!(
-                "`{}` (through `{}.{}`), whose rows are derived from the authority of another table and outlive it: {}; when that right is withdrawn (the member removed), the row of `{}` stays, and this policy would still grant access through it",
+                "`{}` (through `{}.{}`), whose rows are derived from the authority of another table and outlive it: {}; when that right is withdrawn (the member removed), the row of `{}` stays, and this policy would still {}",
                 tb.name,
                 tb.name,
                 tb.cols[a.col].name,
                 d.bad.join("; "),
-                tb.name
+                tb.name,
+                if neg {
+                    "decide access by it (it reads that table under `not`)"
+                } else {
+                    "grant access through it"
+                }
             ));
             let name = unit.by.split('`').nth(1).unwrap_or("?");
             // Lire la table primaire : la règle de l'action dérivée,

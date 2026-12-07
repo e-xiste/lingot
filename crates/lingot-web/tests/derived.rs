@@ -468,3 +468,37 @@ async fn a_pin_that_follows_its_member_row_goes_with_it() {
     let s = start("cascade", &src).await;
     scenario(&s, true).await;
 }
+
+#[tokio::test]
+async fn a_pin_under_an_or_inside_the_rule_is_refused_and_the_fix_holds() {
+    // 8 décembre 2026 : l'épingle lue sous un `or` à l'intérieur de la
+    // requête (le propriétaire, ou une épingle de la liste) était admise.
+    let deep = BASE.replace(
+        "predicate pinned(l id) as exists (select 1 from pins p where p.list_id = :l and p.owner = session.user_id);",
+        "predicate pinned(l id) as exists (select 1 from lists x where x.id = :l and (x.owner = session.user_id or exists (select 1 from pins p where p.list_id = x.id and p.owner = session.user_id)));",
+    );
+    assert_ne!(deep, BASE);
+    let e = load_error("deep", &deep);
+    for unit in ["view `pinned_entries`", "action `retitle`"] {
+        assert!(
+            e.contains(&format!(
+                "the policy `pinned(:list_id)` of {unit} relies on `pins` (through `pins.list_id`)"
+            )),
+            "{unit}\n{e}"
+        );
+    }
+    assert!(
+        e.contains("action `pin` (app.lingot:") && e.contains("which draws that right from `members`"),
+        "{e}"
+    );
+    // La correction proposée, telle quelle.
+    let mut fixed = deep.clone();
+    for name in ["pinned_entries", "retitle"] {
+        let key = format!("instead of `pins`: `policy {name}: ");
+        let at = e.find(&key).unwrap_or_else(|| panic!("{key}\n{e}")) + "instead of `pins`: `".len();
+        let rule = e[at..].split('`').next().unwrap().to_string();
+        fixed = fixed.replace(&format!("policy {name}: pinned(:list_id);"), &rule);
+    }
+    let s = start("deep-fixed", &fixed).await;
+    scenario(&s, false).await;
+}

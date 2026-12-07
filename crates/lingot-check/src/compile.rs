@@ -5761,6 +5761,28 @@ pub(crate) fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     q.sort.iter().for_each(|k| each(&k.expr));
 }
 
+/// Rend chaque expression propre d'une requête (conditions, accès,
+/// projection, tri...), sans y descendre : à combiner avec `visit_expr_ref`.
+pub(crate) fn visit_own_exprs<'a>(q: &'a Query, f: &mut dyn FnMut(&'a CExpr)) {
+    q.pre.iter().chain(q.series_exprs()).for_each(&mut *f);
+    for s in &q.steps {
+        match &s.access {
+            Access::Point { id } => f(id),
+            Access::Scan => {}
+            Access::Range { eq, lo, hi, prefix, .. } => {
+                eq.iter().chain(prefix).for_each(&mut *f);
+                [lo, hi].into_iter().flatten().for_each(|b| f(&b.0));
+            }
+        }
+        s.on.iter().chain(&s.post).for_each(&mut *f);
+    }
+    q.group_by.iter().chain(&q.project).for_each(&mut *f);
+    for a in &q.aggs {
+        a.arg.iter().chain(&a.filter).for_each(&mut *f);
+    }
+    q.sort.iter().for_each(|k| f(&k.expr));
+}
+
 /// Visite une expression et tout ce qu'elle contient, en gardant la durée
 /// de vie des nœuds : pour qui veut retenir les sous-requêtes rencontrées.
 pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {

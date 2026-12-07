@@ -1544,11 +1544,33 @@ fn queries_of<'q>(q: &'q Query, out: &mut Vec<&'q Query>) {
     }
 }
 
-/// Les `exists` non niés d'une règle d'accès, où qu'ils soient.
+/// Toutes les requêtes d'une lecture, à toute profondeur (8 décembre 2026) :
+/// en plus de `queries_of`, chaque `exists` (nié ou non) et chaque
+/// sous-requête de ses conditions, sous `or`, `case`, `not`, et de proche en
+/// proche dans les requêtes imbriquées.
+fn queries_deep<'q>(q: &'q Query, out: &mut Vec<&'q Query>) {
+    out.push(q);
+    let mut subs: Vec<&'q Query> = Vec::new();
+    crate::compile::visit_own_exprs(q, &mut |e| {
+        crate::compile::visit_expr_ref(e, &mut |x| {
+            if let CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) = x {
+                subs.push(query);
+            }
+        })
+    });
+    for s in subs {
+        queries_deep(s, out);
+    }
+}
+
+/// Les requêtes d'une règle d'accès lues au premier niveau de son
+/// expression, où qu'elles soient (sous `or`, `case`, `not`) : `exists`, nié
+/// ou non (8 décembre 2026 : un `not exists` décide aussi de l'accès),
+/// sous-requêtes de valeur.
 pub fn policy_reads(e: &CExpr) -> Vec<&Query> {
     let mut out = Vec::new();
     crate::compile::visit_expr_ref(e, &mut |x| {
-        if let CExpr::Exists { query, negated: false } = x {
+        if let CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) = x {
             out.push(&**query);
         }
     });
@@ -1562,7 +1584,10 @@ pub fn policy_reads(e: &CExpr) -> Vec<&Query> {
 /// chaîne d'égalités, elle, ne passe que par des colonnes de confiance (ou
 /// des clés) : un conteneur atteint par une colonne que chacun écrit
 /// librement (`b.service_id` d'une réservation à soi) est choisi librement,
-/// il ne garde rien. Une règle `public` ou `operator` ne garde rien.
+/// il ne garde rien. Une règle `public` ou `operator` ne garde rien. Depuis
+/// le 8 décembre 2026, une lecture est lue à toute profondeur
+/// (`queries_deep` : `exists` sous `or`, `case`, `not`, imbriqués), en plus
+/// de la lecture de premier niveau.
 pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
     let all = Trust::all(schema);
     // Une colonne de confiance, sans la noter parmi les colonnes consultées.
@@ -1586,107 +1611,119 @@ pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
             }
             v
         };
-        let mut qs = Vec::new();
-        queries_of(r.query, &mut qs);
-        let steps: Vec<(usize, usize)> = qs
-            .iter()
-            .flat_map(|q| q.steps.iter().map(|s| (s.slot, s.table)))
-            .collect();
-        let table_of = |slot: usize| steps.iter().find(|s| s.0 == slot).map(|s| s.1);
-        let eqs: Vec<crate::writes::TopEq> = qs.iter().flat_map(|q| top_eqs(q)).collect();
-        let controlled = |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.domain == d);
-        // Égalités entre deux colonnes de lignes de la lecture : (a, b).
-        let pairs: Vec<(SlotCol, SlotCol)> = eqs
-            .iter()
-            .filter_map(|e| match *e.rhs {
-                CExpr::Col { slot, col } => table_of(slot).map(|t| ((e.slot, e.table, e.col), (slot, t, col))),
-                _ => None,
-            })
-            .collect();
-        // Racines : une ligne désignée par un paramètre que la règle
-        // contrôle, ou une colonne de compte égale à `session.user_id`.
-        let roots: Vec<(usize, usize)> = eqs
-            .iter()
-            .filter(|e| match e.rhs {
-                CExpr::Param(p) => {
-                    domain(schema, e.table, e.col).is_some_and(|d| d != TABLE_AUTH_USER && controlled(*p, d))
-                }
-                CExpr::SessionUser => crate::writes::is_session_eq(schema, e),
-                _ => false,
-            })
-            .map(|e| (e.slot, e.col))
-            .collect();
-        // Lignes atteintes sans passer par l'étape `skip` ni par la colonne
-        // `cut` (emplacement, colonne).
-        let reach = |skip: Option<usize>, cut: Option<(usize, usize)>| {
-            let mut reached: Vec<usize> = roots
+        // Deux passes (8 décembre 2026) : les requêtes de premier niveau,
+        // puis toutes, à toute profondeur. On réunit leurs colonnes gardées :
+        // une requête de plus ajoute des chemins qui pourraient faire croire
+        // une ligne déjà atteinte autrement (`only_by`) ; la réunion ne fait
+        // qu'ajouter des gardes.
+        for deep in [false, true] {
+            let mut qs = Vec::new();
+            if deep {
+                queries_deep(r.query, &mut qs);
+            } else {
+                queries_of(r.query, &mut qs);
+            }
+            let steps: Vec<(usize, usize)> = qs
                 .iter()
-                .filter(|r| Some(r.0) != skip && Some(**r) != cut)
-                .map(|r| r.0)
+                .flat_map(|q| q.steps.iter().map(|s| (s.slot, s.table)))
                 .collect();
-            let mut grown = true;
-            while grown {
-                grown = false;
-                for (a, b) in &pairs {
-                    if Some(a.0) == skip
-                        || Some(b.0) == skip
-                        || Some((a.0, a.2)) == cut
-                        || Some((b.0, b.2)) == cut
-                        || !crate::writes::same_row(schema, (a.1, a.2), (b.1, b.2))
-                    {
-                        continue;
+            let table_of = |slot: usize| steps.iter().find(|s| s.0 == slot).map(|s| s.1);
+            let eqs: Vec<crate::writes::TopEq> = qs.iter().flat_map(|q| top_eqs(q)).collect();
+            let controlled =
+                |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.domain == d);
+            // Égalités entre deux colonnes de lignes de la lecture : (a, b).
+            let pairs: Vec<(SlotCol, SlotCol)> = eqs
+                .iter()
+                .filter_map(|e| match *e.rhs {
+                    CExpr::Col { slot, col } => table_of(slot).map(|t| ((e.slot, e.table, e.col), (slot, t, col))),
+                    _ => None,
+                })
+                .collect();
+            // Racines : une ligne désignée par un paramètre que la règle
+            // contrôle, ou une colonne de compte égale à `session.user_id`.
+            let roots: Vec<(usize, usize)> = eqs
+                .iter()
+                .filter(|e| match e.rhs {
+                    CExpr::Param(p) => {
+                        domain(schema, e.table, e.col).is_some_and(|d| d != TABLE_AUTH_USER && controlled(*p, d))
                     }
-                    for (x, xc, y) in [(a.0, (a.1, a.2), b.0), (b.0, (b.1, b.2), a.0)] {
-                        if reached.contains(&x) && !reached.contains(&y) && sure(xc.0, xc.1) {
-                            reached.push(y);
-                            grown = true;
+                    CExpr::SessionUser => crate::writes::is_session_eq(schema, e),
+                    _ => false,
+                })
+                .map(|e| (e.slot, e.col))
+                .collect();
+            // Lignes atteintes sans passer par l'étape `skip` ni par la colonne
+            // `cut` (emplacement, colonne).
+            let reach = |skip: Option<usize>, cut: Option<(usize, usize)>| {
+                let mut reached: Vec<usize> = roots
+                    .iter()
+                    .filter(|r| Some(r.0) != skip && Some(**r) != cut)
+                    .map(|r| r.0)
+                    .collect();
+                let mut grown = true;
+                while grown {
+                    grown = false;
+                    for (a, b) in &pairs {
+                        if Some(a.0) == skip
+                            || Some(b.0) == skip
+                            || Some((a.0, a.2)) == cut
+                            || Some((b.0, b.2)) == cut
+                            || !crate::writes::same_row(schema, (a.1, a.2), (b.1, b.2))
+                        {
+                            continue;
+                        }
+                        for (x, xc, y) in [(a.0, (a.1, a.2), b.0), (b.0, (b.1, b.2), a.0)] {
+                            if reached.contains(&x) && !reached.contains(&y) && sure(xc.0, xc.1) {
+                                reached.push(y);
+                                grown = true;
+                            }
                         }
                     }
                 }
-            }
-            reached
-        };
-        // La ligne de `M` n'est atteinte que par `c` : sinon `c` ne la range
-        // pas (une ligne déjà à l'utilisateur par son propre compte).
-        let only_by = |slot: usize, col: usize| !reach(None, Some((slot, col))).contains(&slot);
-        let mut add = |table: usize, col: usize, param: Option<String>| {
-            if !out.iter().any(|g| g.table == table && g.col == col) {
-                out.push(Guard {
-                    table,
-                    col,
-                    by: r.by.clone(),
-                    rule: r.policy_text.to_string(),
-                    param,
-                    rule_params: rule_params.clone(),
-                });
-            }
-        };
-        for e in &eqs {
-            let Some(d) = guarded_domain(schema, e.table, e.col) else {
-                continue;
+                reached
             };
-            if !only_by(e.slot, e.col) {
-                continue;
-            }
-            match e.rhs {
-                CExpr::Param(p) if controlled(*p, d) => add(e.table, e.col, r.names.get(*p).map(|n| n.to_string())),
-                CExpr::SessionUser if d == TABLE_AUTH_USER => add(e.table, e.col, None),
-                _ => {}
-            }
-        }
-        for (a, b) in &pairs {
-            for (m, u) in [(a, b), (b, a)] {
-                let Some(d) = guarded_domain(schema, m.1, m.2) else {
+            // La ligne de `M` n'est atteinte que par `c` : sinon `c` ne la range
+            // pas (une ligne déjà à l'utilisateur par son propre compte).
+            let only_by = |slot: usize, col: usize| !reach(None, Some((slot, col))).contains(&slot);
+            let mut add = |table: usize, col: usize, param: Option<String>| {
+                if !out.iter().any(|g| g.table == table && g.col == col) {
+                    out.push(Guard {
+                        table,
+                        col,
+                        by: r.by.clone(),
+                        rule: r.policy_text.to_string(),
+                        param,
+                        rule_params: rule_params.clone(),
+                    });
+                }
+            };
+            for e in &eqs {
+                let Some(d) = guarded_domain(schema, e.table, e.col) else {
                     continue;
                 };
-                if d != TABLE_AUTH_USER
-                    && m.0 != u.0
-                    && read_domain(schema, u.1, u.2) == Some(d)
-                    && sure(u.1, u.2)
-                    && reach(Some(m.0), None).contains(&u.0)
-                    && only_by(m.0, m.2)
-                {
-                    add(m.1, m.2, None);
+                if !only_by(e.slot, e.col) {
+                    continue;
+                }
+                match e.rhs {
+                    CExpr::Param(p) if controlled(*p, d) => add(e.table, e.col, r.names.get(*p).map(|n| n.to_string())),
+                    CExpr::SessionUser if d == TABLE_AUTH_USER => add(e.table, e.col, None),
+                    _ => {}
+                }
+            }
+            for (a, b) in &pairs {
+                for (m, u) in [(a, b), (b, a)] {
+                    let Some(d) = guarded_domain(schema, m.1, m.2) else {
+                        continue;
+                    };
+                    if d != TABLE_AUTH_USER
+                        && m.0 != u.0
+                        && read_domain(schema, u.1, u.2) == Some(d)
+                        && sure(u.1, u.2)
+                        && reach(Some(m.0), None).contains(&u.0)
+                        && only_by(m.0, m.2)
+                    {
+                        add(m.1, m.2, None);
+                    }
                 }
             }
         }

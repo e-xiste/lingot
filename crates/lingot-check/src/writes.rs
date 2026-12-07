@@ -212,6 +212,181 @@ pub(crate) fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
     out
 }
 
+/// Polarité d'une position dans une règle (8 décembre 2026) : un terme y
+/// accorde (`Pos`), y retire (`Neg`, sous un `not` ou un `not exists`), ou
+/// on ne sait pas (`Any` : condition d'un `case`, opérande d'une
+/// comparaison, d'un `coalesce`, projection d'une sous-requête, condition
+/// `on` d'un `left join`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Pol {
+    Pos,
+    Neg,
+    Any,
+}
+
+impl Pol {
+    fn flip(self) -> Pol {
+        match self {
+            Pol::Pos => Pol::Neg,
+            Pol::Neg => Pol::Pos,
+            Pol::Any => Pol::Any,
+        }
+    }
+}
+
+/// Tout ce qu'une règle lit, **à toute profondeur** (8 décembre 2026) :
+/// chaque requête (`exists` sous `or`, sous `case`, sous `not`, imbriqué
+/// dans une autre requête, sous-requête de valeur), ses étapes, chaque
+/// égalité `colonne = valeur` où qu'elle soit, et chaque terme atomique, avec
+/// sa polarité. Sert aux contrôles qui **détectent** ce qu'une règle lit
+/// (tables de preuve des droits dérivés, épreuves de rôle) : en manquer un
+/// relâche le contrôle, en voir un de trop le resserre. Les contrôles qui
+/// **accordent** (une règle contrôle `:p`, (B)) gardent les égalités de
+/// premier niveau. Les emplacements sont propres à l'unité : les étapes de
+/// requêtes sœurs ne se confondent pas.
+pub(crate) struct Pool<'q> {
+    pub steps: Vec<(usize, usize)>,
+    pub eqs: Vec<(TopEq<'q>, Pol)>,
+    pub atoms: Vec<(&'q CExpr, Pol)>,
+}
+
+impl Pool<'_> {
+    pub(crate) fn table_of(&self, slot: usize) -> Option<usize> {
+        self.steps.iter().find(|s| s.0 == slot).map(|s| s.1)
+    }
+}
+
+/// Les expressions propres d'une requête, sans descendre dans ses
+/// sous-requêtes, avec leur polarité relative (`Pos` : une condition qui
+/// retire des lignes).
+fn own_exprs(q: &Query) -> Vec<(&CExpr, Pol)> {
+    let mut out: Vec<(&CExpr, Pol)> = Vec::new();
+    out.extend(q.pre.iter().map(|e| (e, Pol::Pos)));
+    out.extend(q.series_exprs().map(|e| (e, Pol::Any)));
+    for s in &q.steps {
+        let on = if s.left { Pol::Any } else { Pol::Pos };
+        match &s.access {
+            Access::Point { id } => out.push((id, Pol::Any)),
+            Access::Scan => {}
+            Access::Range { eq, lo, hi, prefix, .. } => {
+                out.extend(eq.iter().chain(prefix).map(|e| (e, Pol::Any)));
+                out.extend([lo, hi].into_iter().flatten().map(|b| (&b.0, Pol::Any)));
+            }
+        }
+        out.extend(s.on.iter().map(|e| (e, on)));
+        out.extend(s.post.iter().map(|e| (e, Pol::Pos)));
+    }
+    out.extend(q.group_by.iter().chain(&q.project).map(|e| (e, Pol::Any)));
+    for a in &q.aggs {
+        out.extend(a.arg.iter().chain(&a.filter).map(|e| (e, Pol::Any)));
+    }
+    out.extend(q.sort.iter().map(|k| (&k.expr, Pol::Any)));
+    out
+}
+
+fn compose(outer: Pol, inner: Pol) -> Pol {
+    match (outer, inner) {
+        (Pol::Any, _) | (_, Pol::Any) => Pol::Any,
+        (o, Pol::Pos) => o,
+        (o, Pol::Neg) => o.flip(),
+    }
+}
+
+/// Le pool d'une règle : voir `Pool`.
+pub(crate) fn pool(e: &CExpr) -> Pool<'_> {
+    let mut out = Pool {
+        steps: Vec::new(),
+        eqs: Vec::new(),
+        atoms: Vec::new(),
+    };
+    let mut access: Vec<(TopEq, Pol)> = Vec::new();
+    walk(e, Pol::Pos, false, &mut out, &mut access);
+    // Les égalités, une fois toutes les étapes connues (une corrélation
+    // désigne une étape englobante).
+    let mut eqs = access;
+    for &(a, pol) in &out.atoms {
+        if let CExpr::Cmp(CmpOp::Eq, x, y) = a {
+            for (c, rhs) in [(x, y), (y, x)] {
+                if let CExpr::Col { slot, col } = **c
+                    && let Some(table) = out.table_of(slot)
+                {
+                    eqs.push((TopEq { slot, table, col, rhs }, pol));
+                }
+            }
+        }
+    }
+    out.eqs = eqs;
+    out
+}
+
+/// Parcourt `e` à la polarité `pol`. `operand` : `e` est un opérande d'un
+/// terme (une colonne y est une valeur, pas un terme booléen).
+fn walk<'q>(e: &'q CExpr, pol: Pol, operand: bool, out: &mut Pool<'q>, access: &mut Vec<(TopEq<'q>, Pol)>) {
+    let query = |q: &'q Query, pol: Pol, out: &mut Pool<'q>, access: &mut Vec<(TopEq<'q>, Pol)>| {
+        out.steps.extend(q.steps.iter().map(|s| (s.slot, s.table)));
+        for s in &q.steps {
+            let p = if s.left { Pol::Any } else { pol };
+            let mut eq = |col: usize, rhs: &'q CExpr| {
+                access.push((
+                    TopEq {
+                        slot: s.slot,
+                        table: s.table,
+                        col,
+                        rhs,
+                    },
+                    p,
+                ))
+            };
+            match &s.access {
+                Access::Point { id } => eq(0, id),
+                Access::Range { eq: v, eq_cols, .. } => v.iter().zip(eq_cols).for_each(|(rhs, c)| eq(*c, rhs)),
+                Access::Scan => {}
+            }
+        }
+        for (x, rel) in own_exprs(q) {
+            walk(x, compose(pol, rel), false, out, access);
+        }
+    };
+    match e {
+        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| walk(x, pol, operand, out, access)),
+        CExpr::Not(x) => walk(x, pol.flip(), operand, out, access),
+        CExpr::Exists { query: q, negated } => query(q, if *negated { pol.flip() } else { pol }, out, access),
+        CExpr::Array(q) | CExpr::Scalar(q) => query(q, Pol::Any, out, access),
+        CExpr::Case(whens, other) => {
+            for (c, v) in whens {
+                walk(c, Pol::Any, false, out, access);
+                walk(v, pol, operand, out, access);
+            }
+            walk(other, pol, operand, out, access);
+        }
+        CExpr::Col { .. } if operand => {}
+        _ => {
+            out.atoms.push((e, pol));
+            let mut sub = |x: &'q CExpr| walk(x, Pol::Any, true, out, access);
+            match e {
+                CExpr::Lower(a)
+                | CExpr::Length(a)
+                | CExpr::Unary(_, a)
+                | CExpr::IsNull(a, _)
+                | CExpr::InList(a, _)
+                | CExpr::Json(_, a) => sub(a),
+                CExpr::Coalesce(a, b)
+                | CExpr::Cmp(_, a, b)
+                | CExpr::Arith(_, a, b)
+                | CExpr::Round(_, a, b)
+                | CExpr::Contains(a, b)
+                | CExpr::StartsWith(a, b)
+                | CExpr::Only(a, b) => {
+                    sub(a);
+                    sub(b);
+                }
+                CExpr::Concat(v) => v.iter().for_each(sub),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// `colonne = session.user_id` sur une colonne qui peut porter un compte.
 pub(crate) fn is_session_eq(schema: &Schema, e: &TopEq) -> bool {
     let c = &schema.tables[e.table].cols[e.col];

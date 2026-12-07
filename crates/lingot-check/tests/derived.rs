@@ -326,3 +326,187 @@ fn a_member_who_invites_keeps_the_table_primary() {
     let text = access_text(&p);
     assert!(!text.contains("derived"), "{text}");
 }
+
+// Le 8 décembre 2026 : la recherche des tables de preuve lit toute la
+// règle, `exists` à toute profondeur (sous `or`, `case`, `not`, dans une
+// autre requête, `left join`, sous-requête de valeur), égalités sous `or`
+// comprises, corrélations suivies.
+
+/// Une vue sur les entrées, sous la règle `rule`.
+fn view_with(rule: &str) -> String {
+    format!(
+        "{PINS}
+predicate pinned(l id) as exists (select 1 from pins p where p.list_id = :l and p.owner = session.user_id);
+view pinned_entries(list_id id) as
+  select e.id from entries e where e.list_id = :list_id order by e.id limit 100;
+policy pinned_entries: {rule};"
+    )
+}
+
+/// La même erreur que pour la règle simple : la table, l'écriture dérivée,
+/// la table d'autorité ; et la correction qui lit `members`.
+#[track_caller]
+fn refused_like_plain(src: &str, unit: &str) -> lingot_syntax::Diagnostic {
+    let res = check(&app(src));
+    assert!(res.program.is_none(), "{src}");
+    let errs = res.errors;
+    for e in &errs {
+        assert_eq!(e.code, "E0305", "{e:?}");
+        assert!(!e.fix.is_empty() && e.line > 0, "{e:?}");
+    }
+    let e = errs
+        .iter()
+        .find(|e| {
+            e.message.contains(&format!("of {unit} relies on "))
+                && e.message.contains("`pins` (through `pins.list_id`)")
+        })
+        .unwrap_or_else(|| panic!("{errs:#?}"));
+    for part in [
+        "`pins` (through `pins.list_id`), whose rows are derived from the authority of another table and outlive it",
+        "action `pin` (app.lingot:",
+        "writes `:list_id` into `pins.list_id` under its policy `is_member(:list_id)`, which draws that right from `members`",
+        "the row of `pins` stays",
+    ] {
+        assert!(e.message.contains(part), "{part}\n{e:?}");
+    }
+    let name = unit.split('`').nth(1).unwrap();
+    assert!(
+        e.fix.contains(&format!(
+            "rely on the table that carries the authority instead of `pins`: `policy {name}: is_member(:list_id);`"
+        )),
+        "{e:?}"
+    );
+    e.clone()
+}
+
+#[test]
+fn every_variant_of_a_rule_on_a_pin_is_refused() {
+    // La règle simple, par prédicat, une action, sous `or` de la règle.
+    let plain = refused_like_plain(
+        &view_with("exists (select 1 from pins p where p.list_id = :list_id and p.owner = session.user_id)"),
+        "view `pinned_entries`",
+    );
+    assert!(
+        plain
+            .message
+            .ends_with("this policy would still grant access through it")
+    );
+    refused_like_plain(&view_with("pinned(:list_id)"), "view `pinned_entries`");
+    refused_like_plain(&format!("{PINS}{BY_PIN}"), "action `retitle`");
+    refused_like_plain(
+        &view_with(
+            "owns(:list_id) or exists (select 1 from pins p where p.list_id = :list_id and p.owner = session.user_id)",
+        ),
+        "view `pinned_entries`",
+    );
+}
+
+/// La règle du défaut constaté : l'épingle sous un `or` à l'intérieur de la
+/// requête, corrélée à la liste désignée par `:list_id`.
+const OR_INSIDE: &str = "exists (select 1 from lists x where x.id = :list_id and (x.owner = session.user_id or exists (select 1 from pins p where p.list_id = x.id and p.owner = session.user_id)))";
+
+#[test]
+fn a_pin_under_an_or_inside_the_query_is_refused() {
+    let src = view_with(OR_INSIDE);
+    let e = refused_like_plain(&src, "view `pinned_entries`");
+    assert!(
+        e.message.ends_with("this policy would still grant access through it"),
+        "{e:?}"
+    );
+    // La correction, appliquée telle quelle, compile.
+    ok(&src.replace(
+        &format!("policy pinned_entries: {OR_INSIDE};"),
+        "policy pinned_entries: is_member(:list_id);",
+    ));
+}
+
+#[test]
+fn an_action_under_an_or_inside_the_query_gets_the_derived_error_too() {
+    let src = format!(
+        "{PINS}
+action edit_entry(list_id id, id id, title text) as
+begin
+  update entries set title = :title where id = :id and list_id = :list_id;
+end;
+policy edit_entry: {OR_INSIDE};"
+    );
+    let res = check(&app(&src));
+    assert!(res.program.is_none());
+    // L'erreur générale des écritures (`or` ne couvre pas une écriture), et
+    // celle des droits dérivés.
+    assert!(
+        res.errors
+            .iter()
+            .any(|e| e.message.contains("action `edit_entry` updates rows of `entries`")),
+        "{:#?}",
+        res.errors
+    );
+    let d = res
+        .errors
+        .iter()
+        .find(|e| {
+            e.message
+                .contains("of action `edit_entry` relies on `pins` (through `pins.list_id`)")
+        })
+        .unwrap_or_else(|| panic!("{:#?}", res.errors));
+    assert!(d.message.contains("which draws that right from `members`"), "{d:?}");
+    assert!(d.fix.contains("`policy edit_entry: is_member(:list_id);`"), "{d:?}");
+    ok(&src.replace(
+        &format!("policy edit_entry: {OR_INSIDE};"),
+        "policy edit_entry: is_member(:list_id);",
+    ));
+}
+
+#[test]
+fn a_pin_at_any_depth_of_the_rule_is_refused() {
+    for rule in [
+        // Sous `case`.
+        "is_member(:list_id) or exists (select 1 from lists x where x.id = :list_id and case when x.name = 'a' then exists (select 1 from pins p where p.list_id = x.id and p.owner = session.user_id) else false end)",
+        // Deux requêtes plus bas, corrélée à une ligne intermédiaire (une
+        // entrée, elle-même lue comme preuve : elle est écrite sous
+        // `is_member`).
+        "exists (select 1 from lists x where x.id = :list_id and (x.owner = session.user_id or exists (select 1 from entries e where e.list_id = x.id and (e.title = 'a' or exists (select 1 from pins p where p.list_id = e.list_id and p.owner = session.user_id)))))",
+        "exists (select 1 from lists x where x.id = :list_id and (x.owner = session.user_id or exists (select 1 from members m where m.list_id = x.id and (m.user_id = session.user_id or exists (select 1 from pins p where p.list_id = m.list_id and p.owner = session.user_id)))))",
+        // Égalité sous un `or` de la requête.
+        "exists (select 1 from pins p where p.owner = session.user_id and (p.list_id = :list_id or p.list_id = :list_id))",
+        // `left join` dont la ligne décide.
+        "exists (select 1 from lists x left join pins p on p.list_id = x.id and p.owner = session.user_id where x.id = :list_id and (x.owner = session.user_id or p.id is not null))",
+        // Prédicat sous `or` dans une requête.
+        "exists (select 1 from lists x where x.id = :list_id and (x.owner = session.user_id or pinned(x.id)))",
+        // Double négation.
+        "not (not exists (select 1 from pins p where p.list_id = :list_id and p.owner = session.user_id))",
+    ] {
+        refused_like_plain(&view_with(rule), "view `pinned_entries`");
+    }
+}
+
+#[test]
+fn a_pin_read_under_not_is_refused_too() {
+    // Au plus strict : une ligne restée après le retrait décide encore de
+    // l'accès, même si elle ne l'accorde pas.
+    let e = refused_like_plain(
+        &view_with(
+            "is_member(:list_id) and not exists (select 1 from pins p where p.list_id = :list_id and p.owner = session.user_id)",
+        ),
+        "view `pinned_entries`",
+    );
+    assert!(
+        e.message
+            .ends_with("this policy would still decide access by it (it reads that table under `not`)"),
+        "{e:?}"
+    );
+}
+
+#[test]
+fn ownership_and_membership_read_deep_are_admitted() {
+    // Rien d'une table dérivée : la propriété et l'appartenance, sous `or`
+    // dans la requête, restent admises.
+    ok(&view_with(
+        "exists (select 1 from lists x where x.id = :list_id and (x.owner = session.user_id or exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id)))",
+    ));
+    // Une entrée atteinte par la clé de la liste de l'utilisateur n'affirme
+    // rien.
+    ok(&view_with(
+        "exists (select 1 from lists x join entries e on e.list_id = x.id where x.id = :list_id and (x.owner = session.user_id or exists (select 1 from members m where m.list_id = x.id and m.user_id = session.user_id)) and e.title = 'a')",
+    ));
+}

@@ -14,7 +14,13 @@
 //! une colonne identifiante : `y.r = 'c'`, `y.r in (...)`, `y.r <> 'c'`,
 //! `y.r not in (...)`, `y.r = :p`, `y.r` (booléen), `not y.r`. Chaque terme
 //! accepte un ensemble de valeurs ; `M.r` (`M` la table de `y`) est alors une
-//! **colonne de rôle**.
+//! **colonne de rôle**. Depuis le 8 décembre 2026, toute la règle est lue
+//! (`writes::pool`) : un `exists` à toute profondeur (sous `or`, `case`,
+//! `not`, dans une autre requête), un terme sous un `or` de la requête ou
+//! sous `case`, une ligne liée par une égalité où qu'elle soit. Un terme
+//! sous une négation accepte le complément ; sous une polarité inconnue
+//! (condition d'un `case`), le terme et son complément. `S` (ci-dessous),
+//! ce qui accorde, reste lu au premier niveau.
 //!
 //! **Droits d'une valeur.** Les droits de `v` : les épreuves de `M.r` de
 //! toute l'application qui acceptent `v`. Une valeur grimpe si ses droits ne
@@ -53,7 +59,7 @@
 
 use crate::authority::{Launch, MAX_DEPTH, Site, SuiteArg, Trust, id_domain};
 use crate::ir::*;
-use crate::writes::{TopEq, created, domain, is_session_eq, owner_col, same_row, top_eqs, top_terms};
+use crate::writes::{Pol, TopEq, created, domain, is_session_eq, owner_col, pool, same_row, top_eqs, top_terms};
 use lingot_store::schema::TABLE_AUTH_USER;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -365,28 +371,89 @@ pub(crate) struct Test {
     pub accept: Accept,
 }
 
-/// Les épreuves de rôle d'une règle, dans tous ses `exists` non niés.
+/// Les épreuves de rôle d'une règle, **dans toute la règle** (8 décembre
+/// 2026, `writes::pool`) : chaque `exists` à toute profondeur (sous `or`,
+/// `case`, `not`, dans une autre requête), chaque terme où qu'il soit (sous
+/// un `or` de la requête, un `case`). Une ligne est celle de l'utilisateur
+/// si une égalité `y.<compte> = session.user_id` la désigne, où qu'elle
+/// soit. Un terme sous une négation accepte le complément de ses valeurs ;
+/// sous une polarité inconnue (condition d'un `case`, opérande), les deux :
+/// au plus strict, une épreuve de trop ne fait que resserrer.
 fn tests_of(schema: &Schema, e: &CExpr, out: &mut Vec<Test>) {
-    match e {
-        CExpr::And(v) | CExpr::Or(v) => v.iter().for_each(|x| tests_of(schema, x, out)),
-        CExpr::Exists { query, negated: false } => {
-            let cl = cluster(query);
-            for &(y, t) in &cl.steps {
-                if !cl.tied(schema, y) {
-                    continue;
-                }
-                for (c, a) in cl.role_terms(schema, y) {
-                    if !out.iter().any(|x| x.table == t && x.col == c && x.accept == a) {
-                        out.push(Test {
-                            table: t,
-                            col: c,
-                            accept: a,
-                        });
+    let pl = pool(e);
+    let tied = |y: usize| pl.eqs.iter().any(|(e, _)| e.slot == y && is_session_eq(schema, e));
+    let role_of = |x: &CExpr| match *x {
+        CExpr::Col { slot, col } if tied(slot) => pl
+            .table_of(slot)
+            .filter(|t| role_col(schema, *t, col))
+            .map(|t| (t, col)),
+        _ => None,
+    };
+    let mut add = |(t, c): (usize, usize), a: Accept, pol: Pol| {
+        let flip = |a: Accept| match a {
+            Accept::Only(v) => Accept::AllBut(v),
+            Accept::AllBut(v) => Accept::Only(v),
+        };
+        let all = match pol {
+            Pol::Pos => vec![a],
+            Pol::Neg => vec![flip(a)],
+            Pol::Any => vec![a.clone(), flip(a)],
+        };
+        for accept in all {
+            if !out.iter().any(|x| x.table == t && x.col == c && x.accept == accept) {
+                out.push(Test {
+                    table: t,
+                    col: c,
+                    accept,
+                });
+            }
+        }
+    };
+    for (e, pol) in &pl.eqs {
+        let Some(k) = role_of(&CExpr::Col {
+            slot: e.slot,
+            col: e.col,
+        }) else {
+            continue;
+        };
+        match e.rhs {
+            // `y.r = null` ne vaut jamais, nié ou non.
+            CExpr::Const(Value::Null) => add(k, Accept::Only(Vec::new()), Pol::Pos),
+            CExpr::Const(v) => add(k, Accept::Only(vec![v.clone()]), *pol),
+            // Toute valeur peut passer, niée ou non.
+            CExpr::Param(_) => add(k, Accept::AllBut(Vec::new()), Pol::Pos),
+            _ => {}
+        }
+    }
+    for &(atom, pol) in &pl.atoms {
+        match atom {
+            CExpr::Cmp(CmpOp::Ne, a, b) => {
+                for (x, v) in [(a, b), (b, a)] {
+                    if let (Some(k), CExpr::Const(v)) = (role_of(x), &**v) {
+                        add(k, Accept::AllBut(vec![v.clone()]), pol);
                     }
                 }
             }
+            CExpr::InList(x, vs) => {
+                if let Some(k) = role_of(x) {
+                    add(k, Accept::Only(vs.clone()), pol);
+                }
+            }
+            // Une colonne booléenne en position de terme : `y.r`, `not y.r`.
+            CExpr::Col { .. } => {
+                if let Some(k) = role_of(atom) {
+                    match pol {
+                        Pol::Pos => add(k, Accept::Only(vec![Value::Bool(true)]), Pol::Pos),
+                        Pol::Neg => add(k, Accept::Only(vec![Value::Bool(false)]), Pol::Pos),
+                        Pol::Any => {
+                            add(k, Accept::Only(vec![Value::Bool(true)]), Pol::Pos);
+                            add(k, Accept::Only(vec![Value::Bool(false)]), Pol::Pos);
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
-        _ => {}
     }
 }
 
