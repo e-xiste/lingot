@@ -561,6 +561,30 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0901",
+            "action a(t text) as begin insert into notes (owner, title) values (session.user_id, :t) in batches; end; policy a: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0902",
+            "table archive (id id primary key, owner id not null references auth_user(id) on delete cascade, title text not null); action a() as begin insert into archive (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id limit 5 in batches; end; policy a: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0903",
+            "action a() as begin update notes set title = 'x' where owner = session.user_id and title > 'a' in batches; end; policy a: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
+            "E0904",
+            "table tags (id id primary key, owner id not null references auth_user(id) on delete cascade, title text not null, unique (owner, title)); action a() as begin insert into tags (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id in batches; end; policy a: authenticated;",
+            HOME,
+            TOML,
+        ),
     ]
 }
 

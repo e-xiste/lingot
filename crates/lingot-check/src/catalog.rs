@@ -73,6 +73,10 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0801", "invalid `effect` declaration"),
     ("E0802", "invalid `perform`"),
     ("E0803", "`secret(...)` outside an effect header"),
+    ("E0901", "misplaced `in batches`"),
+    ("E0902", "statement that cannot run `in batches`"),
+    ("E0903", "`update ... in batches` moves the rows it walks"),
+    ("E0904", "`insert ... in batches` without `on conflict do nothing`"),
 ];
 
 pub fn title(code: &str) -> Option<&'static str> {

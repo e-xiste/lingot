@@ -142,6 +142,9 @@ pub struct AccessEntry {
     /// Tables d'une action dont les écritures sont dispensées du contrôle
     /// E0305 par `unscoped (...)`.
     pub unscoped: Vec<String>,
+    /// Tables qu'une action écrit par lots (`in batches`), après sa
+    /// validation. Elles figurent aussi dans `writes`.
+    pub batched: Vec<String>,
     /// Routes et pages qui lient cette vue à d'autres par `or` : `get
     /// /api/bookings: all_bookings or my_bookings`.
     pub or_routes: Vec<String>,
@@ -933,6 +936,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: declared.into_iter().collect(),
             auth: Vec::new(),
             unscoped: Vec::new(),
+            batched: Vec::new(),
             or_routes: or_routes(p, vi),
             scope: Some(view_scope(p, v)),
             routes: entry_routes(&all_routes, "view", &v.name),
@@ -1026,6 +1030,20 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             declared_scans: Vec::new(),
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
             unscoped: a.unscoped.iter().map(|&t| p.schema.tables[t].name.clone()).collect(),
+            batched: {
+                let tables: BTreeSet<usize> = a
+                    .stmts
+                    .iter()
+                    .filter(|s| s.batch().is_some())
+                    .filter_map(|s| match s {
+                        CStmt::InsertSelect { table, .. }
+                        | CStmt::Update { table, .. }
+                        | CStmt::Delete { table, .. } => Some(*table),
+                        _ => None,
+                    })
+                    .collect();
+                names(p, &tables)
+            },
             or_routes: Vec::new(),
             scope: None,
             routes: entry_routes(&all_routes, "action", &a.name),
@@ -1070,6 +1088,12 @@ pub fn access_json(p: &Program) -> String {
                 String::new()
             } else {
                 format!(",\"unscoped\":{}", json_list(&e.unscoped))
+            };
+            // `batches` n'apparaît que pour une action qui écrit par lots.
+            let unscoped = if e.batched.is_empty() {
+                unscoped
+            } else {
+                format!("{unscoped},\"batches\":{}", json_list(&e.batched))
             };
             // `or` n'apparaît que pour une vue liée à d'autres sur une route.
             let unscoped = if e.or_routes.is_empty() {
@@ -1302,6 +1326,12 @@ pub fn access_text(p: &Program) -> String {
             out.push_str(&format!(
                 "  unscoped: {} (writes exempt from the per-user check)\n",
                 e.unscoped.join(", ")
+            ));
+        }
+        if !e.batched.is_empty() {
+            out.push_str(&format!(
+                "  batches: {} (written in batches, after the action commits)\n",
+                e.batched.join(", ")
             ));
         }
         for r in &e.or_routes {
@@ -1851,6 +1881,144 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
             !scans.is_empty()
         },
         declared_scan: v.declared_scan(),
+    })
+}
+
+/// Plan d'une action : sa règle, puis chaque instruction dans l'ordre, avec
+/// le plan de sa requête. Une instruction `in batches` est dite telle, avec
+/// les bornes d'un lot.
+pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
+    let a = &p.actions[p.action(action)?];
+    let mut slots = Vec::new();
+    if let Policy::Expr(e) = &a.policy {
+        collect_expr_slots(e, &mut slots);
+    }
+    for st in &a.stmts {
+        match st {
+            CStmt::Check { cond, .. } => collect_expr_slots(cond, &mut slots),
+            CStmt::LetSelect { query, .. }
+            | CStmt::InsertSelect { query, .. }
+            | CStmt::Update { query, .. }
+            | CStmt::Delete { query, .. } => collect_slots(query, &mut slots),
+            CStmt::Let { expr, .. } => collect_expr_slots(expr, &mut slots),
+            _ => {}
+        }
+    }
+    let mut ex = Ex {
+        p,
+        slots,
+        lines: Vec::new(),
+        indexes: BTreeSet::new(),
+        scan_note: " (full scan, operator only)",
+    };
+    // Paramètres, puis variables `let` : le rang d'un `:nom` compilé.
+    let names: Vec<ParamDef> = a.params.iter().chain(&a.lets).cloned().collect();
+    match &a.policy {
+        Policy::Public => ex.line(0, "Policy public".into()),
+        Policy::Authenticated => ex.line(0, "Policy authenticated".into()),
+        Policy::Operator => ex.line(0, "Policy operator".into()),
+        Policy::Expr(e) => {
+            ex.line(0, format!("Policy {}", a.policy_text));
+            ex.sub(e, &names, 1);
+        }
+    }
+    let let_name = |i: usize| names.get(i).map_or("?", |d| d.name.as_str()).to_string();
+    for st in &a.stmts {
+        let table = |t: usize| p.schema.tables[t].name.clone();
+        // Une instruction par lots : ce qu'un lot fait au plus, et quand.
+        let batched = match st.batch() {
+            Some(_) => {
+                let pace = match st {
+                    CStmt::InsertSelect { query, .. } | CStmt::Update { query, .. } | CStmt::Delete { query, .. }
+                        if query.page.is_some() =>
+                    {
+                        format!(
+                            "at most {BATCH_ROWS} rows and {} ms per batch, cursor on the index key",
+                            BATCH_MICROS / 1000
+                        )
+                    }
+                    _ => "one batch: at most one row".to_string(),
+                };
+                format!(" in batches, after the action commits ({pace})")
+            }
+            None => String::new(),
+        };
+        match st {
+            CStmt::Check { cond, code } => {
+                let text = ex.expr(cond, &names);
+                ex.line(0, format!("Check {text} else '{code}'"));
+                ex.sub(cond, &names, 1);
+            }
+            CStmt::InsertValues { table: t, .. } => ex.line(0, format!("Insert into {} (one row)", table(*t))),
+            CStmt::LetSelect { param, query } => {
+                ex.line(0, format!("Let {} = select", let_name(*param)));
+                ex.query(query, &names, 1);
+            }
+            CStmt::InsertSelect { table: t, query, .. } => {
+                ex.line(0, format!("Insert into {} from select{batched}", table(*t)));
+                ex.query(
+                    &Query {
+                        page: None,
+                        ..query.clone()
+                    },
+                    &names,
+                    1,
+                );
+            }
+            CStmt::Update { table: t, query, .. } => {
+                ex.line(0, format!("Update {}{batched}", table(*t)));
+                ex.query(
+                    &Query {
+                        page: None,
+                        ..query.clone()
+                    },
+                    &names,
+                    1,
+                );
+            }
+            CStmt::Delete { table: t, query, .. } => {
+                ex.line(0, format!("Delete from {}{batched}", table(*t)));
+                ex.query(
+                    &Query {
+                        page: None,
+                        ..query.clone()
+                    },
+                    &names,
+                    1,
+                );
+            }
+            CStmt::Let { param, expr } => {
+                let text = ex.expr(expr, &names);
+                ex.line(0, format!("Let {} = {text}", let_name(*param)));
+                ex.sub(expr, &names, 1);
+            }
+            CStmt::LetToken { param } => ex.line(0, format!("Let {} = random_token()", let_name(*param))),
+            CStmt::Signup { param } => ex.line(0, format!("Let {} = auth_signup(...)", let_name(*param))),
+            CStmt::Login { param } => ex.line(0, format!("Let {} = auth_login(...)", let_name(*param))),
+            CStmt::SetPassword { .. } => ex.line(0, "Call auth_set_password(...)".into()),
+            CStmt::Perform { name, .. } => ex.line(0, format!("Perform {name}, after the action commits")),
+            CStmt::Return { items } => {
+                let list: Vec<&str> = items.iter().map(|i| i.0.as_str()).collect();
+                ex.line(0, format!("Return {}", list.join(", ")));
+            }
+        }
+    }
+    let mut scans = BTreeSet::new();
+    for st in &a.stmts {
+        if let CStmt::LetSelect { query, .. }
+        | CStmt::InsertSelect { query, .. }
+        | CStmt::Update { query, .. }
+        | CStmt::Delete { query, .. } = st
+        {
+            query_scans(p, query, &mut scans);
+        }
+    }
+    Some(Explain {
+        plan: ex.lines,
+        indexes: ex.indexes.into_iter().collect(),
+        rows_read_bound: None,
+        full_scan: a.policy == Policy::Operator && !scans.is_empty(),
+        declared_scan: false,
     })
 }
 

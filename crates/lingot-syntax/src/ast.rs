@@ -167,12 +167,16 @@ pub enum Stmt {
         sets: Vec<(Ident, Expr)>,
         cond: Option<Expr>,
         let_name: Option<Ident>,
+        /// `in batches` : l'instruction s'exécute après la validation de
+        /// l'action, par lots.
+        batches: Option<Span>,
         span: Span,
     },
     Delete {
         table: Ident,
         cond: Option<Expr>,
         let_name: Option<Ident>,
+        batches: Option<Span>,
         span: Span,
     },
     Return {
@@ -197,6 +201,9 @@ pub struct Insert {
     /// `let nom = insert ... returning col`
     pub let_name: Option<Ident>,
     pub returning: Option<Ident>,
+    /// `in batches` : l'instruction s'exécute après la validation de
+    /// l'action, par lots.
+    pub batches: Option<Span>,
     pub span: Span,
 }
 

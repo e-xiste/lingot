@@ -47,6 +47,20 @@ pub const EFFECT_RETRY_DEFAULT: u32 = 5;
 pub const EFFECT_RETRY_MAX: u32 = 20;
 /// Octets du corps de réponse lus et rendus par `response.body`.
 pub const EFFECT_BODY_MAX: usize = 65_536;
+/// Écritures par lots (`in batches`) : lignes de la table menante qu'un lot
+/// parcourt au plus. Borne la taille d'une transaction et de son journal
+/// d'annulation, et fixe le grain de la reprise après un arrêt.
+pub const BATCH_ROWS: u64 = 1000;
+/// Durée après laquelle un lot s'arrête, en microsecondes. Une écriture
+/// ordinaire attend au plus la fin du lot en cours : 20 ms laissent de la
+/// marge sous 50 ms, les dernières lignes lues étant encore écrites.
+pub const BATCH_MICROS: u64 = 20_000;
+/// Lignes lues entre deux regards sur l'horloge d'un lot : ce qui peut
+/// dépasser `BATCH_MICROS`.
+pub const BATCH_CHUNK_ROWS: u64 = 32;
+/// Travaux par lots en attente au plus ; au-delà, l'action qui en inscrit un
+/// échoue (`batches_backlog`).
+pub const BATCHES_PENDING_MAX: u64 = 10_000;
 /// Préfixe de la variable d'environnement d'un `secret('NOM')`.
 pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
 
@@ -552,12 +566,14 @@ pub enum CStmt {
         query: Query,
     },
     /// `insert ... select` : la requête rend les colonnes `cols`.
+    /// `batch` : `in batches`, l'instruction s'exécute après la validation.
     InsertSelect {
         table: usize,
         cols: Vec<usize>,
         defaults: Vec<InsertValue>,
         query: Query,
         on_conflict_nothing: bool,
+        batch: Option<Batch>,
     },
     /// `let_param` : variable qui reçoit le nombre de lignes touchées.
     Update {
@@ -565,11 +581,13 @@ pub enum CStmt {
         query: Query,
         sets: Vec<(usize, CExpr)>,
         let_param: Option<usize>,
+        batch: Option<Batch>,
     },
     Delete {
         table: usize,
         query: Query,
         let_param: Option<usize>,
+        batch: Option<Batch>,
     },
     Return {
         items: Vec<(String, CExpr, ColType)>,
@@ -608,6 +626,44 @@ pub enum CStmt {
         types: Vec<ColType>,
         args: Vec<CExpr>,
     },
+}
+
+/// `in batches` : l'instruction n'écrit rien pendant l'action. Un travail
+/// est inscrit dans sa transaction ; il s'exécute après la validation, par
+/// lots, chacun dans sa propre transaction. Si la requête de l'instruction
+/// peut rendre plusieurs lignes, elle porte `page` : le curseur du travail
+/// est la clé d'index de sa table menante.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Batch {
+    /// Paramètres et variables `let` que l'instruction lit (indices dans les
+    /// valeurs de l'action) : le travail garde leurs valeurs, par nom.
+    pub reads: Vec<usize>,
+    /// Empreinte de l'instruction compilée et des tables qu'elle touche. Un
+    /// travail inscrit sous une autre empreinte n'est jamais exécuté.
+    pub print: u128,
+}
+
+impl CStmt {
+    /// L'instruction est-elle par lots ?
+    pub fn batch(&self) -> Option<&Batch> {
+        match self {
+            CStmt::InsertSelect { batch, .. } | CStmt::Update { batch, .. } | CStmt::Delete { batch, .. } => {
+                batch.as_ref()
+            }
+            _ => None,
+        }
+    }
+
+    /// Verbe et table d'une écriture, pour l'affichage : `insert into feed`.
+    pub fn write_label(&self, schema: &Schema) -> Option<String> {
+        let (verb, table) = match self {
+            CStmt::InsertValues { table, .. } | CStmt::InsertSelect { table, .. } => ("insert into", *table),
+            CStmt::Update { table, .. } => ("update", *table),
+            CStmt::Delete { table, .. } => ("delete from", *table),
+            _ => return None,
+        };
+        Some(format!("{verb} {}", schema.tables[table].name))
+    }
 }
 
 /// Appels d'authentification d'une action. Chacun figure une fois au plus :
@@ -666,6 +722,8 @@ pub struct Action {
     pub params: Vec<ParamDef>,
     /// Nombre de variables `let`, rangées après les paramètres.
     pub nlets: usize,
+    /// Nom et type de chaque variable `let`, dans le même ordre.
+    pub lets: Vec<ParamDef>,
     pub policy: Policy,
     pub policy_text: String,
     pub stmts: Vec<CStmt>,
@@ -695,6 +753,19 @@ impl Action {
     /// formulaire `multipart/form-data`.
     pub fn file_params(&self) -> usize {
         self.params.iter().filter(|p| p.ty == ColType::File).count()
+    }
+
+    /// Nom et type de la valeur de rang `i` : un paramètre, puis les `let`.
+    pub fn value_def(&self, i: usize) -> Option<&ParamDef> {
+        match i.checked_sub(self.params.len()) {
+            None => self.params.get(i),
+            Some(l) => self.lets.get(l),
+        }
+    }
+
+    /// L'action porte-t-elle une instruction `in batches` ?
+    pub fn batched(&self) -> bool {
+        self.stmts.iter().any(|s| s.batch().is_some())
     }
 
     /// Position de la valeur `redirect` dans `returns`, si l'action en rend une.

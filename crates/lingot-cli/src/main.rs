@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -87,7 +87,8 @@ fn main() -> ExitCode {
             Err(code) => code,
         },
         ["explain", app, view] => match checked(app, json) {
-            Ok(p) => match report::explain(&p, view) {
+            // Une vue, sinon une action de ce nom.
+            Ok(p) => match report::explain(&p, view).or_else(|| report::explain_action(&p, view)) {
                 Some(e) => {
                     if json {
                         println!("{}", report::explain_json(&e));
@@ -98,7 +99,17 @@ fn main() -> ExitCode {
                 }
                 None => {
                     let names: Vec<&str> = p.views.iter().map(|v| v.name.as_str()).collect();
-                    eprintln!("lingot: unknown view `{view}`; views: {}", names.join(", "));
+                    let actions: Vec<&str> = p
+                        .actions
+                        .iter()
+                        .filter(|a| a.builtin.is_none())
+                        .map(|a| a.name.as_str())
+                        .collect();
+                    eprintln!(
+                        "lingot: unknown view or action `{view}`; views: {}; actions: {}",
+                        names.join(", "),
+                        actions.join(", ")
+                    );
                     ExitCode::from(1)
                 }
             },

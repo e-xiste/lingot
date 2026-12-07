@@ -632,6 +632,7 @@ impl<'a> Parser<'a> {
         }
         self.view_body = true;
         let select = self.select()?;
+        self.no_batches("a view")?;
         let mut page_max = None;
         let page = if self.eat_kw("page") {
             let n = self.uint("a page size")?;
@@ -757,6 +758,7 @@ impl<'a> Parser<'a> {
                             "a `let` reads one value: select one aggregate (`select count(*) from t x where ...`), or one row by `x.id = <value>`",
                         );
                     }
+                    self.no_batches("a `let`")?;
                     self.expect(Tok::Semi, "end each statement with `;`")?;
                     return Ok(Stmt::Let { name, select, span });
                 }
@@ -894,12 +896,14 @@ impl<'a> Parser<'a> {
             }
         }
         let cond = self.write_cond("an update must say which rows it changes: add `where <condition>`")?;
+        let batches = self.in_batches()?;
         self.expect(Tok::Semi, "end each statement with `;`")?;
         Ok(Stmt::Update {
             table,
             sets,
             cond,
             let_name,
+            batches,
             span,
         })
     }
@@ -909,13 +913,47 @@ impl<'a> Parser<'a> {
         self.expect_kw("from", "write `delete from t where <condition>;`")?;
         let table = self.ident("a table name")?;
         let cond = self.write_cond("a delete must say which rows it removes: add `where <condition>`")?;
+        let batches = self.in_batches()?;
         self.expect(Tok::Semi, "end each statement with `;`")?;
         Ok(Stmt::Delete {
             table,
             cond,
             let_name,
+            batches,
             span,
         })
+    }
+
+    /// `in batches`, à la fin d'un `insert ... select`, d'un `update` ou d'un
+    /// `delete` : rend sa position, ou `None` s'il n'est pas écrit.
+    fn in_batches(&mut self) -> PResult<Option<Span>> {
+        if !(self.is_kw("in") && self.is_kw_at(1, "batches")) {
+            return Ok(None);
+        }
+        let span = self.span();
+        self.bump();
+        self.bump();
+        if self.is_kw("on") {
+            return self.unexpected(
+                "`;`",
+                "`in batches` comes last: `insert into t (...) select ... on conflict do nothing in batches;`",
+            );
+        }
+        Ok(Some(span))
+    }
+
+    /// `in batches` là où il n'a pas de sens : une vue, un `let ... = select`.
+    fn no_batches(&mut self, what: &str) -> PResult<()> {
+        if self.is_kw("in") && self.is_kw_at(1, "batches") {
+            let span = self.span();
+            return self.fail(
+                "E0901",
+                span,
+                format!("`in batches` cannot end {what}"),
+                "`in batches` ends an `insert ... select`, an `update` or a `delete` of an action, to run it after the action commits: `delete from t where parent_id = :id in batches;`; remove it here".into(),
+            );
+        }
+        Ok(())
     }
 
     /// Le `where` d'une écriture, ou rien juste avant le `;`.
@@ -984,11 +1022,15 @@ impl<'a> Parser<'a> {
             self.expect_kw("nothing", fix)?;
             on_conflict_nothing = true;
         }
+        let mut batches = self.in_batches()?;
         let returning = if self.eat_kw("returning") {
             Some(self.ident("a column name")?)
         } else {
             None
         };
+        if batches.is_none() {
+            batches = self.in_batches()?;
+        }
         Ok(Insert {
             table,
             columns,
@@ -996,6 +1038,7 @@ impl<'a> Parser<'a> {
             on_conflict_nothing,
             let_name: None,
             returning,
+            batches,
             span,
         })
     }
@@ -1956,7 +1999,8 @@ impl<'a> Parser<'a> {
                 "put `not` in front of the whole condition: `not (x in (...))`, `not (x between a and b)`",
             );
         }
-        if self.is_kw("in") {
+        // `in batches` termine une instruction d'action : ce n'est pas une liste.
+        if self.is_kw("in") && !self.is_kw_at(1, "batches") {
             self.bump();
             self.expect(Tok::LParen, "write `in ('a', 'b')` with literal values")?;
             if self.is_kw("select") {

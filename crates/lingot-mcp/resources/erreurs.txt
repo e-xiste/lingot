@@ -504,3 +504,37 @@ view keys() as select n.id, secret('API_KEY') as k from notes n where n.owner = 
 policy keys: authenticated;
 --- good lingot
 effect ping() as get "https://example.com/ping" header "Authorization" = 'Bearer ' || secret('API_KEY');
+# E0901 `in batches` mal placé
+`in batches` termine un `insert ... select`, un `update` ou un `delete` d'une action : l'instruction s'exécute après la validation de l'action, par lots. Il est refusé sur `insert ... values` (une seule ligne), avec `let n =` (le compte n'existe pas encore), hors d'une action, et quand l'instruction lit un paramètre `file`.
+--- bad lingot
+action clear(t text) as begin insert into notes (owner, title) values (session.user_id, :t) in batches; end;
+policy clear: authenticated;
+--- good lingot
+action clear() as begin delete from notes where owner = session.user_id in batches; end;
+policy clear: authenticated;
+# E0902 instruction qui ne peut pas s'exécuter `in batches`
+Un lot reprend où le précédent s'est arrêté : les lignes sont parcourues dans l'ordre d'un index, comme une vue `page`. Refusés : `limit`, agrégat, `group by`, `generate_series`, tri qu'aucun index ne donne, jointure qui rend plusieurs lignes par ligne parcourue, `insert` qui lit la table qu'il écrit.
+--- bad lingot
+action dup() as begin insert into notes (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id in batches; end;
+policy dup: authenticated;
+--- good lingot
+action dup() as begin insert into notes (owner, title) select n.owner, n.title from notes n where n.owner = session.user_id; end;
+policy dup: authenticated;
+# E0903 `update ... in batches` déplace les lignes qu'il parcourt
+Le lot suit un index ; modifier une colonne de cet index que le `where` ne fixe pas par une égalité déplace la ligne devant ou derrière le curseur : elle serait traitée deux fois ou jamais. Modifier une autre colonne, ou filtrer cette colonne par une égalité.
+--- bad lingot
+action mark() as begin update notes set title = 'x' where owner = session.user_id and title > 'a' in batches; end;
+policy mark: authenticated;
+--- good lingot
+action mark() as begin update notes set pinned = true where owner = session.user_id and title > 'a' in batches; end;
+policy mark: authenticated;
+# E0904 `insert ... in batches` sans `on conflict do nothing`
+Une ligne refusée arrête le travail après des lots déjà validés. Dans une table qui a une contrainte `unique`, un doublon doit donc être ignoré : `on conflict do nothing`, écrit avant `in batches`.
+--- bad lingot
+table tags (id id primary key, title text not null, unique (title));
+action tag() as begin insert into tags (title) select n.title from notes n where n.owner = session.user_id in batches; end;
+policy tag: authenticated;
+--- good lingot
+table tags (id id primary key, title text not null, unique (title));
+action tag() as begin insert into tags (title) select n.title from notes n where n.owner = session.user_id on conflict do nothing in batches; end;
+policy tag: authenticated;

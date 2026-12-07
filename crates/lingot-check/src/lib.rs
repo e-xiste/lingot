@@ -6,6 +6,7 @@
 //! les vues et les actions ont besoin, la seconde produit les plans sur les
 //! index figés.
 
+pub mod batches;
 pub mod catalog;
 pub mod compile;
 pub mod config;
@@ -447,9 +448,14 @@ pub fn check(src: &SourceSet) -> Checked {
         (true, Some(config)) => Some(Program {
             live: src.templates.iter().any(|t| t.1.contains("lingot-live")),
             config,
-            schema: c.schema,
             views: views.into_iter().flatten().collect(),
-            actions: actions.into_iter().flatten().collect(),
+            actions: {
+                // Plans définitifs : l'empreinte des instructions par lots.
+                let mut actions: Vec<Action> = actions.into_iter().flatten().collect();
+                batches::seal(&c.schema, &mut actions);
+                actions
+            },
+            schema: c.schema,
             pages,
             apis,
             statics,
@@ -1894,6 +1900,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         name: a.name.name.clone(),
         params: prm,
         nlets: unit.params.len() - nparams,
+        lets: unit.params[nparams..].to_vec(),
         policy,
         policy_text,
         stmts,
@@ -1999,6 +2006,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         name: name.to_string(),
         params,
         nlets: 0,
+        lets: Vec::new(),
         policy_text: match policy {
             Policy::Public => "public".into(),
             Policy::Operator => "operator".into(),
