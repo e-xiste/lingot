@@ -1449,3 +1449,9 @@ Remplacent, dans les deux sections précédentes : « n'exige pas de session »,
 **Flux.** Remplace « seule la session est jugée » : à l'ouverture de `GET /_lingot/live?page=<chemin et chaîne de requête>`, le serveur juge ce que le rendu de la page jugerait pour cet appelant, en faisant ses lectures sans construire le HTML. 401 là où la page renverrait à la connexion ; sinon la réponse d'erreur de la page (403, 404, 400, 500) ; un refus ne prend pas de place. La borne de 2 048 octets couvre chemin et requête. Script `lingot-live 4` : il envoie `location.pathname + location.search`. En `dev`, après un rechargement, un flux déjà ouvert n'est rejugé que sur sa session.
 
 **E0512 à travers les inclusions.** Un gabarit qui porte une zone ne s'inclut (`{{> nom}}`, ou `{{> content}}` d'un gabarit commun) que hors de tout `{{#if}}`, `{{#each}}` et de toute zone, à toute profondeur.
+
+Précisions après le rapport n° 25 (7 décembre 2026) :
+
+- Une route `delete` ne lit que la chaîne de requête (`DELETE /api/tokens?label=ci`). Un corps y est refusé, 415 `unsupported_media_type`, au lieu d'être ignoré : la phrase ci-dessus sur `"label": ""` vaut pour une route `post` ou `put`.
+- La marque de l'index des jetons vit dans l'index lui-même. Un binaire d'avant l'index, en ouvrant la base, vide cet arbre qu'il ne connaît pas ; au retour, l'index est refait à la première écriture de jeton, jetons de l'ancien binaire compris.
+- À l'ouverture d'un flux, la place est prise avant les lectures du jugement : un flux refusé par un plafond (503) ne coûte aucune lecture.

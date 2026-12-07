@@ -4,7 +4,7 @@
 
 use lingot_exec::auth;
 use lingot_store::Store;
-use lingot_store::schema::{TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER, TREE_META};
+use lingot_store::schema::{TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER};
 use lingot_web::app::App;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -462,13 +462,14 @@ fn index_state(app: &App) -> (usize, bool) {
         TREE_AUTH_TOKENS_BY_USER,
         std::ops::Bound::Unbounded,
         std::ops::Bound::Unbounded,
-        &mut |_, _| {
-            n += 1;
+        &mut |k, _| {
+            // La marque vit dans l'index, sous une clé plus courte.
+            n += usize::from(k.len() == 40);
             Ok(true)
         },
     )
     .unwrap();
-    (n, r.contains(TREE_META, b"auth:tokens:format").unwrap())
+    (n, r.contains(TREE_AUTH_TOKENS_BY_USER, b"format").unwrap())
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -540,4 +541,66 @@ async fn creating_a_token_on_an_older_data_file_fills_the_index() {
         (401, 401, 200, 200)
     );
     assert_eq!(index_state(&app), (2, true));
+}
+
+/// Rapport n° 25, 1.1 : un binaire d'avant l'index vide, en ouvrant la base,
+/// l'arbre qu'il ne connaît pas, puis écrit ses jetons sans index. La marque
+/// part avec l'arbre : au retour, l'index est refait et tout se révoque.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_index_emptied_by_an_older_binary_is_rebuilt() {
+    let (s, app) = start("rollback").await;
+    let port = s.port;
+    let ana = signup(port, "ana").await;
+    let bob = signup(port, "bob").await;
+    let n0 = token(port, &ana, "ci").await;
+    let b0 = token(port, &bob, "ci").await;
+    assert_eq!(index_state(&app), (2, true));
+    // Le passage de l'ancien binaire : arbre vidé, un jeton écrit à l'ancienne.
+    let o1 = app
+        .store
+        .write(true, |w| -> Result<String, lingot_store::StoreError> {
+            w.clear(TREE_AUTH_TOKENS_BY_USER)?;
+            Ok(old_token(w, 1, "old", 'o'))
+        })
+        .unwrap();
+    assert_eq!(index_state(&app), (0, false));
+    for t in [&n0, &o1, &b0] {
+        assert_eq!(valid(port, t).await, 200);
+    }
+    assert_eq!(revoke(port, &n0, "").await, revoked(2));
+    assert_eq!(
+        (valid(port, &n0).await, valid(port, &o1).await, valid(port, &b0).await),
+        (401, 401, 200)
+    );
+    assert_eq!(index_state(&app), (1, true));
+}
+
+/// Rapport n° 25, 1.2 : une route `delete` ne lit que la chaîne de requête.
+/// Un corps y est refusé au lieu d'être ignoré : sans cela `{"label": "x"}`
+/// révoquait tout.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_delete_route_refuses_a_body() {
+    let (s, _app) = start("delete-body").await;
+    let port = s.port;
+    let ana = signup(port, "ana").await;
+    let ci = token(port, &ana, "ci").await;
+    let laptop = token(port, &ana, "laptop").await;
+    for body in ["{\"label\": \"ci\"}", "{}", "x"] {
+        let r = send(
+            port,
+            "DELETE",
+            "/api/tokens",
+            &[("authorization", &ci), ("content-type", "application/json")],
+            body,
+        )
+        .await;
+        assert_eq!(
+            (r.status, r.header("x-lingot-error")),
+            (415, Some("unsupported_media_type")),
+            "{body}"
+        );
+    }
+    assert_eq!((valid(port, &ci).await, valid(port, &laptop).await), (200, 200));
+    assert_eq!(revoke(port, &laptop, "?label=ci").await, revoked(1));
+    assert_eq!((valid(port, &ci).await, valid(port, &laptop).await), (401, 200));
 }

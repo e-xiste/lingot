@@ -2210,6 +2210,18 @@ impl App {
         let mut cursor = None;
         let mut limit = None;
         if in_query {
+            // Un `delete` ne lit que la chaîne de requête : un corps annoncé
+            // serait ignoré, et un paramètre optionnel qu'on croit avoir
+            // envoyé vaudrait son défaut (« tout » pour une révocation).
+            // Refusé plutôt qu'ignoré.
+            if api.method == Verb::Delete
+                && (req.headers().contains_key(header::TRANSFER_ENCODING)
+                    || header_str(req.headers(), header::CONTENT_LENGTH)
+                        .parse::<u64>()
+                        .is_ok_and(|n| n > 0))
+            {
+                return api_error(live, StatusCode::UNSUPPORTED_MEDIA_TYPE, "unsupported_media_type");
+            }
             pairs = match parse_pairs(req.uri().query().unwrap_or("")) {
                 Some(p) => p,
                 None => return bad("bad_query"),

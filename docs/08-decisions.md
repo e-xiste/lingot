@@ -886,3 +886,15 @@ Règles dans `docs/02-langage-v0.md`, dernière section. Deux sous-agents en wor
 - **E0512 par inclusion** (C.2) : `{{> content}}` compte comme une inclusion.
 - **Durée d'une session** (C.3) : trente jours fixes, heure réelle ; documentée. Laissé : flux qui survit à l'expiration, sessions expirées jamais purgées.
 - Non revérifié par le testeur à cette date.
+
+### Rapport n° 25 du testeur (7 décembre 2026, binaire 8eb9c96)
+
+Le flux jugé comme la page tient (62 chemins par 3 appelants, 186 comparaisons du statut de la page et du flux, aucun écart) ; E0512 par inclusion aussi (13 formes refusées, 8 légitimes admises) ; sur une base du seul nouveau binaire, la révocation est juste, y compris sous arrêt brutal.
+
+- **Haut, corrigé** : après le passage d'un binaire plus ancien, même sans écriture, la révocation répondait 200 `revoked: 0` et les jetons restaient valables. Cause lue dans le code : à l'ouverture, tout arbre du modèle enregistré que le binaire ne connaît pas est vidé (`migrate.rs`), et la marque « index rempli » restait dans `meta`. La marque vit maintenant dans l'index. Rejoué par moi avec les deux binaires (8eb9c96 puis e395529 puis retour) : binaire livré `revoked: 0`, binaire corrigé `revoked: 2` et les deux jetons refusés. Ma limite annoncée (« jetons créés par l'ancien binaire non révocables ») était fausse par défaut : tous l'étaient.
+- **Conséquence générale, non corrigée** : un retour à un binaire plus ancien vide tout arbre système qu'il ne connaît pas (travaux par lots en attente, par exemple). Un retour arrière de binaire n'est pas pris en charge ; à refuser proprement (version de format dans la base) plutôt qu'à subir. Inscrit à la feuille de route.
+- **Moyen, corrigé** : `DELETE /api/tokens` avec un corps `{"label": "x"}` ignorait le corps et révoquait tout. Une route `delete` refuse maintenant un corps (415), option la plus stricte ; le code existant `unsupported_media_type` est réutilisé pour ne pas ajouter de code.
+- **Bas, corrigé** : le plafond de flux est jugé avant les lectures de la page.
+- **Laissés** : sessions expirées jamais purgées (88 octets par connexion) ; aucun plafond de jetons par compte ; un formulaire de révocation à libellé vide révoque tout (écrit dans la recette) ; `public unscoped (auth_user)` avec une révocation compile.
+
+Tests ajoutés : `an_index_emptied_by_an_older_binary_is_rebuilt`, `a_delete_route_refuses_a_body`. Aligné délibérément : l'assistant de test `index_state` lit la marque à son nouvel emplacement. 553 tests, deux suites d'acceptation passées.

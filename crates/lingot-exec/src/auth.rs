@@ -9,7 +9,7 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use lingot_check::ir::{Schema, Value};
 use lingot_store::rows::id_key;
 use lingot_store::schema::{
-    TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER, TREE_META,
+    TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER,
 };
 use lingot_store::{Reader, WriteError, WriteTx, encode_key_part, insert_row};
 use sha2::{Digest, Sha256};
@@ -331,18 +331,23 @@ pub fn create_token(w: &WriteTx, user: u64, label: &str) -> Result<String, ExecE
     Ok(token)
 }
 
-/// Marque, dans `meta`, que l'index des jetons par compte est tenu.
-const TOKENS_FORMAT_KEY: &[u8] = b"auth:tokens:format";
+/// Marque que l'index des jetons par compte est tenu. Elle vit dans l'index
+/// lui-même, sous une clé plus courte que toute entrée (huit octets de compte
+/// et trente-deux d'empreinte) : un binaire d'avant l'index vide cet arbre
+/// qu'il ne connaît pas en ouvrant la base, et emporte la marque avec lui.
+/// Rangée dans `meta`, elle survivait à un index vidé, et la révocation
+/// répondait zéro (rapport n° 25).
+const TOKENS_INDEX_MARK: &[u8] = b"format";
 const TOKENS_FORMAT: u8 = 1;
 
 /// Tient l'index des jetons par compte (`auth/tokens/by-user` : le compte,
-/// puis l'empreinte du jeton), une fois par base. Une base créée avant lui a
-/// des jetons sans entrée : l'arbre des jetons est parcouru une seule fois,
-/// ici, et chacun est inscrit sous son compte. Ensuite ce n'est plus qu'une
-/// lecture de `meta`.
+/// puis l'empreinte du jeton). Sans la marque (base créée avant l'index, ou
+/// repassée par un binaire plus ancien), l'arbre des jetons est parcouru une
+/// fois, ici, et chacun est inscrit sous son compte. Ensuite ce n'est plus
+/// qu'une lecture.
 fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
     let mut buf = Vec::new();
-    if w.get(TREE_META, TOKENS_FORMAT_KEY, &mut buf)? && buf == [TOKENS_FORMAT] {
+    if w.get(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK, &mut buf)? && buf == [TOKENS_FORMAT] {
         return Ok(());
     }
     let mut keys: Vec<Vec<u8>> = Vec::new();
@@ -362,7 +367,7 @@ fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
     for k in &keys {
         w.put_raw(TREE_AUTH_TOKENS_BY_USER, k, &[])?;
     }
-    w.put_raw(TREE_META, TOKENS_FORMAT_KEY, &[TOKENS_FORMAT])?;
+    w.put_raw(TREE_AUTH_TOKENS_BY_USER, TOKENS_INDEX_MARK, &[TOKENS_FORMAT])?;
     Ok(())
 }
 
@@ -379,7 +384,8 @@ pub fn revoke_tokens(w: &WriteTx, user: u64, label: Option<&str>) -> Result<u64,
         std::ops::Bound::Included(&who[..]),
         std::ops::Bound::Unbounded,
         &mut |k, _| {
-            let mine = k.starts_with(&who);
+            // Quarante octets : la marque de l'index, plus courte, n'en est pas.
+            let mine = k.len() == 40 && k.starts_with(&who);
             if mine {
                 keys.push(k.to_vec());
             }

@@ -407,6 +407,27 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     if session.is_none() && page.is_some_and(|i| needs_session(&live, i)) {
         return Some(refused(StatusCode::UNAUTHORIZED, "unauthenticated", ""));
     }
+    // Un client ne prend pas toutes les places. La place est prise avant les
+    // lectures du jugement qui suit : un flux refusé par le plafond ne coûte
+    // rien (rapport n° 25, 1.3), et un flux refusé par la page rend la sienne
+    // en sortant.
+    let client = crate::app::client_addr(live.program.config.proxies, req.headers(), peer);
+    {
+        let Ok(mut clients) = app.live_clients.lock() else {
+            return Some(busy());
+        };
+        let n = clients.entry(client).or_insert(0);
+        if *n >= MAX_STREAMS_PER_CLIENT {
+            return Some(busy());
+        }
+        *n += 1;
+    }
+    app.live_streams.fetch_add(1, Ordering::Relaxed);
+    // À partir d'ici, la place est rendue quand `slot` est lâché.
+    let slot = Slot(app.clone(), client);
+    if app.live_streams.load(Ordering::Relaxed) > MAX_STREAMS {
+        return Some(busy());
+    }
     // Le flux d'une page ne s'ouvre qu'à celui à qui elle serait rendue :
     // mêmes paramètres, mêmes règles des vues de ses `load`. Sinon un compte
     // sans droit observerait le rythme des écritures de ses tables. Cela
@@ -429,25 +450,7 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
         path: Some(asked_path.to_string()).filter(|_| app.dev && asked.is_some()),
         session,
     };
-    // Un client ne prend pas toutes les places.
-    let client = crate::app::client_addr(live.program.config.proxies, req.headers(), peer);
     drop(live);
-    {
-        let Ok(mut clients) = app.live_clients.lock() else {
-            return Some(busy());
-        };
-        let n = clients.entry(client).or_insert(0);
-        if *n >= MAX_STREAMS_PER_CLIENT {
-            return Some(busy());
-        }
-        *n += 1;
-    }
-    app.live_streams.fetch_add(1, Ordering::Relaxed);
-    // À partir d'ici, la place est rendue quand `slot` est lâché.
-    let slot = Slot(app.clone(), client);
-    if app.live_streams.load(Ordering::Relaxed) > MAX_STREAMS {
-        return Some(busy());
-    }
     // Dans cet ordre : un rechargement survenu après la lecture du
     // programme est vu par `everyone`, et le flux se réabonne.
     let mut everyone = app.hub.everyone.subscribe();
