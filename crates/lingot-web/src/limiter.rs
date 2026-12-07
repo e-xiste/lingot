@@ -1,18 +1,25 @@
-//! Limite de connexion en fenêtre glissante et file des hachages de mot de
-//! passe (rapport n° 28 du testeur).
+//! Limite de connexion en fenêtre glissante, limite d'inscription par client
+//! et file des hachages de mot de passe (rapport n° 28 du testeur et son
+//! contre-essai).
 //!
 //! Une tentative de connexion réserve sa place dans la fenêtre avant le
 //! hachage, dans la même prise du verrou que le contrôle : des requêtes
 //! simultanées ne peuvent plus toutes passer le contrôle avant que le premier
 //! échec soit inscrit. Une réussite rend sa place ; un échec, ou une requête
 //! abandonnée en cours de route, la garde.
+//!
+//! La file des hachages est partagée par client : un client tient au plus
+//! `HASH_PLACES_PER_CLIENT` places, et une requête qui trouve la file pleine
+//! attend une place au plus `HASH_QUEUE_WAIT`, dans l'ordre d'arrivée.
 
 use std::collections::{HashMap, VecDeque};
+use std::hash::Hash;
 use std::net::{IpAddr, Ipv6Addr};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-/// Fenêtre de la limite de connexion : une minute, en microsecondes.
+/// Fenêtre de la limite de connexion et de la limite d'inscription : une
+/// minute, en microsecondes.
 pub(crate) const LOGIN_WINDOW: i64 = 60_000_000;
 
 /// Longueur maximale d'une adresse de compte, en octets, une fois normalisée
@@ -33,6 +40,32 @@ pub(crate) const HASH_QUEUE_PER_SLOT: usize = 8;
 /// Plancher de la file des hachages : sur une petite machine (deux cœurs),
 /// 64 hachages font 32 tours, moins d'une seconde d'attente.
 pub(crate) const HASH_QUEUE_FLOOR: usize = 64;
+
+/// Places de la file des hachages (en attente d'une place globale, admises
+/// ou en cours de hachage) qu'un même client tient à la fois. Au-delà, sa
+/// requête suivante reçoit `rate_limited` tout de suite.
+///
+/// Dix : la limite de connexion par défaut. Une rafale d'un client sur un
+/// seul couple (adresse, client) prend donc toute sa limite, comme avant le
+/// partage, et un réseau derrière une seule adresse (NAT de bureau, de
+/// campus) garde dix connexions simultanées, soit des centaines par seconde
+/// à 24 ms le hachage. Avec la borne de 64, il faut au moins sept clients
+/// distincts pour remplir la file ; il en faut bien plus pour faire attendre
+/// un visiteur plus de `HASH_QUEUE_WAIT` (voir ce dernier).
+pub(crate) const HASH_PLACES_PER_CLIENT: usize = 10;
+
+/// Attente au plus d'une place quand la file est pleine, puis `rate_limited`.
+///
+/// Une seconde : la file se vide de `cœurs / 24 ms` hachages par seconde,
+/// soit environ 330 sur huit cœurs et 80 sur deux. Une requête qui attend
+/// passe donc tant que moins d'environ 40 hachages par cœur sont devant elle,
+/// c'est-à-dire, avec dix places par client, tant que l'encombrement vient
+/// de moins de quatre clients par cœur (34 sur huit cœurs, 9 sur deux). Une
+/// seconde de plus sur une connexion reste acceptable ; au-delà, le serveur
+/// est saturé et attendre davantage ne ferait qu'allonger la file. L'attente
+/// ne tient ni verrou ni place de hachage : c'est une entrée dans la file
+/// d'attente du sémaphore, servie dans l'ordre d'arrivée.
+pub(crate) const HASH_QUEUE_WAIT: Duration = Duration::from_secs(1);
 
 /// Nombre maximal de hachages en attente ou en cours pour `slots` places.
 pub(crate) fn hash_queue_bound(slots: usize) -> usize {
@@ -73,12 +106,16 @@ pub(crate) fn over_limit(fails: &mut VecDeque<i64>, now: i64, limit: usize, fail
     fails.len() >= limit
 }
 
-/// Échecs et tentatives en cours par couple (adresse, client).
+/// Échecs et tentatives en cours par couple (adresse, client), et
+/// inscriptions tentées par client.
 #[derive(Default)]
 pub(crate) struct LoginLimiter {
     fails: HashMap<LimitKey, VecDeque<i64>>,
     /// Taille de la table qui déclenche le prochain nettoyage.
     next_sweep: usize,
+    /// Instants des inscriptions tentées dans la fenêtre, par client.
+    signups: HashMap<IpAddr, VecDeque<i64>>,
+    next_signup_sweep: usize,
 }
 
 impl LoginLimiter {
@@ -87,19 +124,17 @@ impl LoginLimiter {
     /// minute et les tentatives en cours sont déjà `limit`. La place compte
     /// comme un échec tant que `release` ne l'a pas rendue.
     pub(crate) fn reserve(&mut self, key: LimitKey, now: i64, limit: usize) -> bool {
-        let limit = limit.max(1);
-        self.sweep(now);
-        let fails = self.fails.entry(key).or_default();
-        if over_limit(fails, now, limit, false) {
-            return false;
-        }
-        fails.push_back(now);
-        // Une clé qui a tenu beaucoup d'instants puis en a perdu ne garde
-        // pas sa grande réserve.
-        if fails.capacity() > 64 && fails.len() * 4 < fails.capacity() {
-            fails.shrink_to(fails.len() * 2);
-        }
-        true
+        sweep(&mut self.fails, &mut self.next_sweep, now);
+        take(&mut self.fails, key, now, limit)
+    }
+
+    /// Compte une inscription tentée par `client` (IPv4, ou /64) à l'instant
+    /// `now`. Faux si le client en a déjà tenté `limit` dans la dernière
+    /// minute : la tentative n'est alors pas comptée. Une inscription
+    /// comptée ne se rend jamais, qu'elle réussisse ou non.
+    pub(crate) fn signup(&mut self, client: IpAddr, now: i64, limit: usize) -> bool {
+        sweep(&mut self.signups, &mut self.next_signup_sweep, now);
+        take(&mut self.signups, client_block(client), now, limit)
     }
 
     /// Rend la place réservée à l'instant `at` : la tentative a réussi. Si
@@ -112,57 +147,128 @@ impl LoginLimiter {
         }
     }
 
-    /// Retire les clés sans échec ni tentative dans la fenêtre, une fois la
-    /// table plus grande que `SWEEP_FLOOR` et que deux fois sa taille après
-    /// le nettoyage précédent : le coût reste amorti, même quand presque
-    /// toutes les clés sont vivantes, et la table ne dépasse jamais deux
-    /// fois le nombre de clés vivantes (ou le plancher).
-    fn sweep(&mut self, now: i64) {
-        if self.fails.len() < self.next_sweep.max(SWEEP_FLOOR) {
-            return;
-        }
-        self.fails
-            .retain(|_, v| v.back().is_some_and(|&last| now - last < LOGIN_WINDOW));
-        self.fails.shrink_to_fit();
-        self.next_sweep = (2 * self.fails.len()).max(SWEEP_FLOOR);
-    }
-
     #[cfg(test)]
     fn len(&self) -> usize {
         self.fails.len()
     }
 }
 
-/// Compte des hachages admis (en attente d'une place ou en cours), borné.
+/// Prend une place pour `key` dans la fenêtre qui finit à `now`, si moins de
+/// `limit` instants y sont déjà.
+fn take<K: Hash + Eq>(map: &mut HashMap<K, VecDeque<i64>>, key: K, now: i64, limit: usize) -> bool {
+    let limit = limit.max(1);
+    let times = map.entry(key).or_default();
+    if over_limit(times, now, limit, false) {
+        return false;
+    }
+    times.push_back(now);
+    // Une clé qui a tenu beaucoup d'instants puis en a perdu ne garde pas sa
+    // grande réserve.
+    if times.capacity() > 64 && times.len() * 4 < times.capacity() {
+        times.shrink_to(times.len() * 2);
+    }
+    true
+}
+
+/// Retire les clés sans instant dans la fenêtre, une fois la table plus
+/// grande que `SWEEP_FLOOR` et que deux fois sa taille après le nettoyage
+/// précédent (`next`) : le coût reste amorti, même quand presque toutes les
+/// clés sont vivantes, et la table ne dépasse jamais deux fois le nombre de
+/// clés vivantes (ou le plancher).
+fn sweep<K: Hash + Eq>(map: &mut HashMap<K, VecDeque<i64>>, next: &mut usize, now: i64) {
+    if map.len() < (*next).max(SWEEP_FLOOR) {
+        return;
+    }
+    map.retain(|_, v| v.back().is_some_and(|&last| now - last < LOGIN_WINDOW));
+    map.shrink_to_fit();
+    *next = (2 * map.len()).max(SWEEP_FLOOR);
+}
+
+/// File des hachages : des places globales (bornées) et des places par
+/// client (au plus `per_client`).
 pub(crate) struct HashQueue {
-    admitted: Arc<AtomicUsize>,
-    max: usize,
+    global: Arc<tokio::sync::Semaphore>,
+    clients: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    per_client: usize,
+    wait: Duration,
 }
 
 /// Place dans la file des hachages, rendue quand elle est lâchée : à la fin
 /// du hachage, ou quand la requête est abandonnée avant qu'il commence.
-pub(crate) struct HashTicket(Arc<AtomicUsize>);
+pub(crate) struct HashTicket {
+    _place: ClientPlace,
+    _permit: tokio::sync::OwnedSemaphorePermit,
+}
 
-impl Drop for HashTicket {
+/// Une des places d'un client, rendue quand elle est lâchée, y compris
+/// pendant l'attente d'une place globale.
+struct ClientPlace {
+    clients: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    client: IpAddr,
+}
+
+impl Drop for ClientPlace {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        let mut clients = match self.clients.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(n) = clients.get_mut(&self.client) {
+            *n -= 1;
+            if *n == 0 {
+                clients.remove(&self.client);
+            }
+        }
     }
 }
 
 impl HashQueue {
-    pub(crate) fn new(max: usize) -> HashQueue {
+    /// `max` places en tout, `per_client` par client, `wait` d'attente au
+    /// plus quand la file est pleine.
+    pub(crate) fn new(max: usize, per_client: usize, wait: Duration) -> HashQueue {
         HashQueue {
-            admitted: Arc::new(AtomicUsize::new(0)),
-            max,
+            global: Arc::new(tokio::sync::Semaphore::new(max)),
+            clients: Arc::new(Mutex::new(HashMap::new())),
+            per_client: per_client.max(1),
+            wait,
         }
     }
 
-    /// Une place, ou rien si la file est pleine.
-    pub(crate) fn ticket(&self) -> Option<HashTicket> {
-        self.admitted
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| (n < self.max).then_some(n + 1))
-            .ok()
-            .map(|_| HashTicket(self.admitted.clone()))
+    /// Une place pour `client` (compté comme le limiteur : IPv4, ou /64).
+    /// Rien tout de suite si le client tient déjà toutes ses places ; sinon
+    /// attend une place globale au plus `wait`, dans l'ordre d'arrivée, sans
+    /// verrou tenu pendant l'attente. Rien si l'attente expire.
+    pub(crate) async fn ticket(&self, client: IpAddr) -> Option<HashTicket> {
+        let place = self.client_place(client_block(client))?;
+        let permit = tokio::time::timeout(self.wait, self.global.clone().acquire_owned())
+            .await
+            .ok()?
+            .ok()?;
+        Some(HashTicket {
+            _place: place,
+            _permit: permit,
+        })
+    }
+
+    fn client_place(&self, client: IpAddr) -> Option<ClientPlace> {
+        let mut clients = match self.clients.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
+        };
+        let n = clients.entry(client).or_insert(0);
+        if *n >= self.per_client {
+            return None;
+        }
+        *n += 1;
+        Some(ClientPlace {
+            clients: self.clients.clone(),
+            client,
+        })
+    }
+
+    #[cfg(test)]
+    fn clients(&self) -> usize {
+        self.clients.lock().unwrap().len()
     }
 }
 
@@ -263,14 +369,108 @@ mod tests {
         assert!(!l.fails.contains_key(&key("u0@example.org", "203.0.113.9")));
     }
 
-    #[test]
-    fn the_hash_queue_is_bounded() {
-        let q = HashQueue::new(3);
-        let held: Vec<HashTicket> = (0..3).map(|_| q.ticket().unwrap()).collect();
-        assert!(q.ticket().is_none());
+    #[tokio::test]
+    async fn the_hash_queue_is_bounded() {
+        // Sans attente, trois places, trois clients distincts.
+        let q = HashQueue::new(3, 10, Duration::ZERO);
+        let mut held = Vec::new();
+        for c in ["203.0.113.1", "203.0.113.2", "203.0.113.3"] {
+            held.push(q.ticket(c.parse().unwrap()).await.unwrap());
+        }
+        assert!(q.ticket("203.0.113.4".parse().unwrap()).await.is_none());
         drop(held);
-        assert!(q.ticket().is_some());
+        assert!(q.ticket("203.0.113.4".parse().unwrap()).await.is_some());
         assert_eq!(hash_queue_bound(1), HASH_QUEUE_FLOOR);
         assert_eq!(hash_queue_bound(32), 32 * HASH_QUEUE_PER_SLOT);
+    }
+
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    /// Un client tient au plus `per_client` places, et le refus est
+    /// immédiat même quand il attendrait sinon : les autres clients gardent
+    /// la file. Un /64 est un seul client.
+    #[tokio::test]
+    async fn a_client_holds_at_most_its_places() {
+        let q = HashQueue::new(64, 4, Duration::from_secs(30));
+        let mut held = Vec::new();
+        for _ in 0..4 {
+            held.push(q.ticket(ip("198.51.100.7")).await.unwrap());
+        }
+        let started = std::time::Instant::now();
+        assert!(q.ticket(ip("198.51.100.7")).await.is_none());
+        assert!(q.ticket(ip("::ffff:198.51.100.7")).await.is_none());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // Un autre client passe.
+        assert!(q.ticket(ip("198.51.100.8")).await.is_some());
+        // Le même /64 : refusé ; un autre /64 : admis.
+        for _ in 0..4 {
+            held.push(q.ticket(ip("2001:db8:1:2::1")).await.unwrap());
+        }
+        assert!(q.ticket(ip("2001:db8:1:2:ffff::9")).await.is_none());
+        assert!(q.ticket(ip("2001:db8:1:3::1")).await.is_some());
+        // Une place rendue est reprise ; la table ne garde pas les clients
+        // sans place.
+        held.remove(0);
+        assert!(q.ticket(ip("198.51.100.7")).await.is_some());
+        drop(held);
+        assert_eq!(q.clients(), 0);
+    }
+
+    /// File pleine : la requête attend une place, et passe si une place se
+    /// libère dans le délai ; sinon elle n'obtient rien. Une requête qui
+    /// attend tient sa place de client, et la rend si elle abandonne.
+    #[tokio::test]
+    async fn a_full_queue_waits_then_gives_up() {
+        let q = Arc::new(HashQueue::new(2, 4, Duration::from_millis(300)));
+        let a = q.ticket(ip("203.0.113.1")).await.unwrap();
+        let _b = q.ticket(ip("203.0.113.2")).await.unwrap();
+        // Une place se libère après 100 ms : la requête en attente l'obtient.
+        let waiter = {
+            let q = q.clone();
+            tokio::spawn(async move {
+                let started = std::time::Instant::now();
+                let t = q.ticket(ip("203.0.113.3")).await;
+                (t, started.elapsed())
+            })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(a);
+        let (got, waited) = waiter.await.unwrap();
+        assert!(got.is_some());
+        assert!(waited >= Duration::from_millis(80), "{waited:?}");
+        // Plus rien ne se libère : refus au bout du délai.
+        let started = std::time::Instant::now();
+        assert!(q.ticket(ip("203.0.113.4")).await.is_none());
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        // Le client qui a renoncé n'a gardé aucune place : restent les deux
+        // clients qui tiennent la file.
+        assert_eq!(q.clients(), 2);
+        drop((got, _b));
+        assert_eq!(q.clients(), 0);
+    }
+
+    /// Au plus `limit` inscriptions tentées par client et par minute ; un
+    /// autre client n'est pas touché ; une minute plus tard, c'est reparti.
+    #[test]
+    fn signups_are_limited_per_client() {
+        let mut l = LoginLimiter::default();
+        for i in 0..10 {
+            assert!(l.signup(ip("203.0.113.9"), i, 10));
+        }
+        assert!(!l.signup(ip("203.0.113.9"), 20, 10));
+        assert!(!l.signup(ip("::ffff:203.0.113.9"), 30, 10));
+        assert!(l.signup(ip("203.0.113.10"), 40, 10));
+        // Un refus n'est pas compté : la place suivante se libère à la
+        // sortie de la première tentative.
+        assert!(l.signup(ip("203.0.113.9"), LOGIN_WINDOW, 10));
+        assert!(!l.signup(ip("203.0.113.9"), LOGIN_WINDOW, 10));
+        // Un /64 est un seul client.
+        for i in 0..3 {
+            assert!(l.signup(ip("2001:db8:1:2::1"), i, 3));
+        }
+        assert!(!l.signup(ip("2001:db8:1:2::abcd"), 5, 3));
+        assert!(l.signup(ip("2001:db8:1:3::1"), 5, 3));
     }
 }
