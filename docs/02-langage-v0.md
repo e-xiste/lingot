@@ -1394,3 +1394,7 @@ insert into feed (owner_id, post_id)
 - 10 000 travaux en attente au plus : l'action échoue avec `batches_backlog`.
 - Un travail dont l'instruction a changé (empreinte de l'action, du rang, de la forme compilée, des tables) est clos `failed: no longer declared`. Une nouvelle version de Lingot peut aussi clore des travaux en attente.
 - `GET /_lingot/jobs` : section `batches`. `lingot explain <app> <action>` et `lingot access` marquent l'instruction. Travaux clos purgés après 7 jours.
+
+## Arrêt du serveur (7 décembre 2026)
+
+`lingot serve` et `lingot dev` s'arrêtent sur SIGTERM ou SIGINT : plus de nouvelle connexion, les requêtes en cours finissent (10 s au plus, variable `LINGOT_STOP_SECONDS`), la base est fermée, `lingot: stopped`, code 0. Un second signal sort aussitôt (code 1). Après un arrêt brutal, le démarrage vérifie le fichier de données et l'annonce.

@@ -809,3 +809,13 @@ Défauts, tous de disponibilité, en cours de correction :
 - **Moyenne** : tour de rôle par exécution et non par compte (15,9 s d'attente derrière 1 000 travaux d'un autre compte) ; une vue ajoutée ailleurs change l'index suivi par un lot et fait refuser une instruction valide (E0903) ; une colonne ajoutée clôt des travaux en attente sans que `lingot migrate` l'annonce.
 
 Corrections retenues : un travail ne traite que les lignes qui existaient à la validation de l'action ; plafond par compte ; tour de rôle par compte ; clôture par l'opérateur ; index suivi choisi sans les colonnes modifiées ; annonce dans le plan de migration.
+
+### Arrêt propre (7 décembre 2026)
+
+Trouvé en mesurant le réseau social : `lingot serve` ne traitait aucun signal, la base n'était jamais fermée, et redb la vérifiait à chaque démarrage (24 s sur 7,3 Go). Désormais SIGTERM ou SIGINT : le port est rendu, les travaux de fond cessent, les requêtes en cours finissent (10 s au plus, `LINGOT_STOP_SECONDS`), le fil d'écriture valide sa file, la base est fermée (`Store::close`), `lingot: stopped`, code 0. Second signal ou 30 s de plus : sortie immédiate, code 1. Au démarrage, une base non fermée est annoncée : `lingot: the data file was not closed cleanly, checking it ...`. Écrit par un sous-agent, d'après la source de redb 5.0.1.
+
+Mesuré par moi sur la base de 7,3 Go : arrêt en 0,05 s, redémarrage en 0,2 s sans vérification (12,9 s avec, après un arrêt brutal).
+
+Dépendance : la `feature` `signal` de tokio, déjà présent ; elle amène `signal-hook-registry` et `errno` dans `Cargo.lock`. Raison : recevoir SIGTERM sans `unsafe`.
+
+Non vérifié : arrêt avec des milliers de connexions ouvertes ; signal pendant une migration à chaud en `dev` ; hors Unix. Les appels sortants en cours sont abandonnés et repartent au démarrage avec la même `Idempotency-Key`.
