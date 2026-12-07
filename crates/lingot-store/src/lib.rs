@@ -4,6 +4,7 @@
 pub mod backup;
 pub mod codec;
 pub mod db;
+pub mod export;
 pub mod format;
 pub mod import;
 pub mod migrate;

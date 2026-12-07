@@ -70,7 +70,7 @@ pub fn index_key(idx: &IndexDef, vals: &[Value], id: u64, out: &mut Vec<u8>) -> 
     true
 }
 
-fn counter_key(t: &TableDef) -> Vec<u8> {
+pub(crate) fn counter_key(t: &TableDef) -> Vec<u8> {
     format!("seq:{}", t.name).into_bytes()
 }
 

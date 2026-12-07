@@ -275,6 +275,96 @@ fn through_server(_program: &lingot_check::ir::Program, _dest: &Path) -> Result<
     ))
 }
 
+/// Instantané d'un export à chaud : retiré à la fin, quoi qu'il arrive. Son
+/// nom, `.<nom>-export.redb.backup-<pid>-<n>`, est celui d'un fichier
+/// temporaire de sauvegarde : si la commande est tuée, le serveur ou le
+/// prochain `lingot backup` le retire (`sweep_orphans`).
+struct Snapshot(PathBuf);
+
+impl Drop for Snapshot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// `lingot export <app> <dossier>` : les lignes de toutes les tables, dans
+/// le format que lit `lingot import`, sans aucun secret. Serveur en marche,
+/// l'export lit une sauvegarde à chaud prise par sa socket, puis la retire.
+pub fn export(app: &str, folder: &str) -> ExitCode {
+    use lingot_store::export;
+    let program = match load(app) {
+        Ok(p) => p,
+        Err(code) => return code,
+    };
+    let started = Instant::now();
+    let data = Path::new(&program.config.data_path);
+    let out = Path::new(folder);
+    if let Err(e) = export::check_out_dir(out) {
+        return fail(&e);
+    }
+    let backup_dir = &program.config.backup_dir;
+    for name in backup::sweep_orphans(Path::new(backup_dir)) {
+        eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
+    }
+    let (done, how) = match export::export_closed(data, &program.schema, out) {
+        Ok(d) => (d, "server stopped".to_string()),
+        Err(e) if export::is_in_use(&e) => {
+            let snap = Snapshot(Path::new(backup_dir).join(format!(
+                ".{}-export.redb.backup-{}-{}",
+                program.config.name,
+                std::process::id(),
+                lingot_store::value::now_micros()
+            )));
+            let hot =
+                through_server(&program, &snap.0).and_then(|_| export::export_closed(&snap.0, &program.schema, out));
+            drop(snap);
+            match hot {
+                Ok(d) => (
+                    d,
+                    format!(
+                        "hot, from a snapshot taken through the server's socket `{}`",
+                        lingot_web::backup_socket_path(&program.config.data_path).display()
+                    ),
+                ),
+                Err(e) => return fail(&e),
+            }
+        }
+        Err(e) => return fail(&e),
+    };
+    let rows: u64 = done.tables.iter().map(|t| t.1).sum();
+    println!(
+        "exported `{}` to `{}` ({how}): {rows} rows, data format {}, in {:.2} s",
+        data.display(),
+        out.display(),
+        done.format,
+        started.elapsed().as_secs_f64()
+    );
+    for (table, n, next) in &done.tables {
+        println!("  {table}: {n} rows, next id {next}");
+    }
+    println!(
+        "not exported: password hashes, sessions, API tokens, the server key, the journal, pending jobs; accounts imported from this export have no password and must set a new one"
+    );
+    for (table, col, n) in &done.files_left {
+        if *n > 0 {
+            eprintln!(
+                "lingot: warning: column `{table}.{col}` is a `file`: its {n} file(s) are not exported (`lingot import` cannot load files), and the column is empty after an import; keep a backup (`lingot backup`) to keep the files"
+            );
+        }
+    }
+    for (table, n) in &done.tables_left {
+        let what = if *n > 0 {
+            format!("lingot: warning: {n} row(s) of `{table}` are not exported")
+        } else {
+            format!("lingot: table `{table}` (empty) is not exported")
+        };
+        eprintln!(
+            "{what}: it has a `file not null` column, and `lingot import` cannot load files; keep a backup (`lingot backup`) to keep them, or re-create them through their upload form after an import"
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 pub fn restore(app: &str, file: &str) -> ExitCode {
     let program = match load(app) {
         Ok(p) => p,

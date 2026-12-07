@@ -3,6 +3,7 @@
 
 use crate::codec::encode_key_part;
 use crate::db::{Reader, Store, StoreError, WriteTx};
+use crate::export::{MANIFEST, MANIFEST_HEADER};
 use crate::rows::{bump_counter, id_key, index_key};
 use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_META, TableDef};
 use crate::value::{ColType, Value, now_micros, parse_text};
@@ -30,27 +31,47 @@ pub fn parse_csv(
     text: &str,
     mut f: impl FnMut(usize, &[String]) -> Result<(), ImportError>,
 ) -> Result<(), ImportError> {
+    parse_csv_quoted(text, |line, rec, _| f(line, rec))
+}
+
+/// Comme `parse_csv`, et dit pour chaque champ s'il était écrit entre
+/// guillemets : `""` (texte vide) se distingue alors d'un champ vide.
+pub fn parse_csv_quoted(
+    text: &str,
+    mut f: impl FnMut(usize, &[String], &[bool]) -> Result<(), ImportError>,
+) -> Result<(), ImportError> {
     let b = text.as_bytes();
     let mut i = 0;
     let mut line = 1;
     let mut rec: Vec<String> = Vec::new();
+    let mut quoted: Vec<bool> = Vec::new();
     let mut nfields = 0;
     let mut field: Vec<u8> = Vec::new();
-    let finish_field = |rec: &mut Vec<String>, nfields: &mut usize, field: &mut Vec<u8>| -> Result<(), ImportError> {
+    let mut in_quotes = false;
+    let finish_field = |rec: &mut Vec<String>,
+                        quoted: &mut Vec<bool>,
+                        nfields: &mut usize,
+                        field: &mut Vec<u8>,
+                        q: &mut bool|
+     -> Result<(), ImportError> {
         let s = std::str::from_utf8(field).map_err(|_| ImportError("invalid UTF-8".into()))?;
         if *nfields < rec.len() {
             rec[*nfields].clear();
             rec[*nfields].push_str(s);
+            quoted[*nfields] = *q;
         } else {
             rec.push(s.to_string());
+            quoted.push(*q);
         }
         *nfields += 1;
         field.clear();
+        *q = false;
         Ok(())
     };
     while i < b.len() {
         match b[i] {
             b'"' if field.is_empty() => {
+                in_quotes = true;
                 i += 1;
                 loop {
                     if i >= b.len() {
@@ -73,13 +94,13 @@ pub fn parse_csv(
                 }
             }
             b',' => {
-                finish_field(&mut rec, &mut nfields, &mut field)?;
+                finish_field(&mut rec, &mut quoted, &mut nfields, &mut field, &mut in_quotes)?;
                 i += 1;
             }
             b'\r' => i += 1,
             b'\n' => {
-                finish_field(&mut rec, &mut nfields, &mut field)?;
-                f(line, &rec[..nfields])?;
+                finish_field(&mut rec, &mut quoted, &mut nfields, &mut field, &mut in_quotes)?;
+                f(line, &rec[..nfields], &quoted[..nfields])?;
                 nfields = 0;
                 line += 1;
                 i += 1;
@@ -90,9 +111,9 @@ pub fn parse_csv(
             }
         }
     }
-    if !field.is_empty() || nfields > 0 {
-        finish_field(&mut rec, &mut nfields, &mut field)?;
-        f(line, &rec[..nfields])?;
+    if !field.is_empty() || nfields > 0 || in_quotes {
+        finish_field(&mut rec, &mut quoted, &mut nfields, &mut field, &mut in_quotes)?;
+        f(line, &rec[..nfields], &quoted[..nfields])?;
     }
     Ok(())
 }
@@ -100,7 +121,62 @@ pub fn parse_csv(
 /// Hache des mots de passe en lot (fourni par l'appelant, en parallèle).
 pub type HashFn<'a> = dyn Fn(&[String]) -> Vec<String> + 'a;
 
+/// Ce que le manifeste d'un export dit d'une table : lignes, prochain
+/// identifiant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Expected {
+    rows: u64,
+    next_id: u64,
+}
+
+/// Lit le manifeste d'un export (`lingot-export.csv`), s'il y en a un :
+/// pour chaque table du schéma, ce qu'il en dit.
+fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Vec<Option<Expected>>>, ImportError> {
+    let path = dir.join(MANIFEST);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(ImportError(format!("{}: {e}", path.display()))),
+    };
+    let mut out: Vec<Option<Expected>> = vec![None; schema.tables.len()];
+    let mut header = true;
+    parse_csv(&text, |line, rec| {
+        if header {
+            header = false;
+            if rec.join(",") != MANIFEST_HEADER {
+                return Err(ImportError(format!(
+                    "{MANIFEST}:{line}: expected the header `{MANIFEST_HEADER}`; this file is written by `lingot export`, do not edit it"
+                )));
+            }
+            return Ok(());
+        }
+        let bad = || ImportError(format!("{MANIFEST}:{line}: expected `<table>,<rows>,<next_id>`"));
+        let [table, rows, next] = rec else { return Err(bad()) };
+        let Some(ti) = schema.table(table) else {
+            return Err(ImportError(format!(
+                "{MANIFEST}:{line}: no table named `{table}` in the source; import the export with the source it was exported from"
+            )));
+        };
+        let (Ok(rows), Ok(next_id)) = (rows.parse::<u64>(), next.parse::<u64>()) else {
+            return Err(bad());
+        };
+        if out[ti].replace(Expected { rows, next_id }).is_some() {
+            return Err(ImportError(format!(
+                "{MANIFEST}:{line}: table `{table}` is listed twice"
+            )));
+        }
+        Ok(())
+    })?;
+    Ok(Some(out))
+}
+
 /// Importe les fichiers CSV d'un dossier. Rend le nombre de lignes par table.
+///
+/// Un dossier écrit par `lingot export` porte un manifeste
+/// (`lingot-export.csv`) : il est alors lu de façon exacte. Un champ vide
+/// est `null` (le défaut ne vaut que pour une colonne absente du fichier),
+/// `""` est le texte vide, chaque table doit avoir le nombre de lignes que
+/// dit le manifeste, et le compteur d'identifiants reprend sa valeur.
 pub fn import_dir(
     store: &Store,
     schema: &Schema,
@@ -109,10 +185,22 @@ pub fn import_dir(
 ) -> Result<Vec<(String, u64)>, ImportError> {
     let enums = schema.enum_values();
     let mut stats = Vec::new();
+    let manifest = read_manifest(schema, dir)?;
     // Un fichier qui ne correspond à aucune table est une erreur, pas un oubli silencieux.
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
+            if name == MANIFEST {
+                continue;
+            }
+            if let (Some(m), Some(ti)) = (&manifest, name.strip_suffix(".csv").and_then(|t| schema.table(t)))
+                && m[ti].is_none()
+            {
+                return Err(ImportError(format!(
+                    "{name}: table `{}` is not listed in {MANIFEST}; an export is imported as written",
+                    schema.tables[ti].name
+                )));
+            }
             if let Some(table) = name.strip_suffix(".csv")
                 && !schema.tables.iter().any(|t| t.name == table)
             {
@@ -126,13 +214,28 @@ pub fn import_dir(
     }
     for (ti, t) in schema.tables.iter().enumerate() {
         let path = dir.join(format!("{}.csv", t.name));
+        let expected = manifest.as_ref().and_then(|m| m[ti]);
         let text = match std::fs::read_to_string(&path) {
             Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                if expected.is_some() {
+                    return Err(ImportError(format!(
+                        "{}.csv is missing, but {MANIFEST} lists it; the export is incomplete: export again",
+                        t.name
+                    )));
+                }
+                continue;
+            }
             Err(e) => return Err(ImportError(format!("{}: {e}", path.display()))),
         };
         let file = format!("{}.csv", t.name);
-        let n = store.write(false, |w| import_table(w, schema, ti, &file, &text, &enums, hash))?;
+        let exact = Exact {
+            on: manifest.is_some(),
+            expected,
+        };
+        let n = store.write(false, |w| {
+            import_table(w, schema, ti, &file, &text, &enums, hash, exact)
+        })?;
         stats.push((t.name.clone(), n));
     }
     // Contrôle des clés étrangères, par valeurs distinctes de l'index.
@@ -177,6 +280,14 @@ pub fn import_dir(
     Ok(stats)
 }
 
+/// Lecture exacte d'un export : `on` quand le dossier a un manifeste.
+#[derive(Clone, Copy)]
+struct Exact {
+    on: bool,
+    expected: Option<Expected>,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn import_table(
     w: &WriteTx,
     schema: &Schema,
@@ -185,6 +296,7 @@ fn import_table(
     text: &str,
     enums: &[Vec<String>],
     hash: &HashFn,
+    exact: Exact,
 ) -> Result<u64, ImportError> {
     let t = &schema.tables[ti];
     let is_auth = ti == TABLE_AUTH_USER;
@@ -199,7 +311,11 @@ fn import_table(
     let mut key = Vec::new();
     let now = now_micros().div_euclid(1_000_000) * 1_000_000;
     let mut vals: Vec<Value> = vec![Value::Null; t.cols.len()];
-    parse_csv(text, |line, rec| {
+    // Colonnes qui prennent leur défaut quand elles sont nulles : toutes,
+    // sauf dans un export, où seules les colonnes absentes du fichier le
+    // prennent (un `null` exporté reste `null`).
+    let mut fill: Vec<bool> = vec![true; t.cols.len()];
+    parse_csv_quoted(text, |line, rec, quoted| {
         if map.is_empty() {
             for name in rec {
                 match t.col(name) {
@@ -230,6 +346,11 @@ fn import_table(
                     )));
                 }
             }
+            if exact.on {
+                for (c, f) in fill.iter_mut().enumerate() {
+                    *f = !map.contains(&c);
+                }
+            }
             return Ok(());
         }
         if rec.len() != map.len() {
@@ -243,13 +364,15 @@ fn import_table(
             *v = Value::Null;
         }
         let mut password = None;
-        for (field, &c) in rec.iter().zip(&map) {
+        for ((field, &c), &q) in rec.iter().zip(&map).zip(quoted) {
             if c == usize::MAX {
                 password = Some(field.clone());
                 continue;
             }
             let col = &t.cols[c];
-            vals[c] = if field.is_empty() && !(col.ty == ColType::Text && col.not_null) {
+            // Dans un export, `""` est le texte vide, et un champ vide `null`.
+            let empty_text = if exact.on { q } else { col.not_null };
+            vals[c] = if field.is_empty() && !(col.ty == ColType::Text && empty_text) {
                 Value::Null
             } else {
                 match parse_text(col.ty, field, enums) {
@@ -267,12 +390,12 @@ fn import_table(
             if let Value::Text(e) = &vals[1] {
                 vals[1] = Value::Text(e.to_lowercase().into());
             }
-            if vals[2].is_null() {
+            if vals[2].is_null() && fill[2] {
                 vals[2] = Value::Ts(now);
             }
         }
         for (c, col) in t.cols.iter().enumerate() {
-            if vals[c].is_null() {
+            if vals[c].is_null() && fill[c] {
                 match &col.default {
                     crate::schema::DefaultKind::Const(v) => vals[c] = v.clone(),
                     crate::schema::DefaultKind::Now => vals[c] = Value::Ts(now),
@@ -342,7 +465,18 @@ fn import_table(
             w.put_raw(TREE_AUTH_PW, &id_key(*id), h.as_bytes())?;
         }
     }
-    if count > 0 {
+    if let Some(e) = exact.expected {
+        if e.rows != count {
+            return Err(ImportError(format!(
+                "{file}: {count} rows, but {MANIFEST} says {}; the export is incomplete or was changed: export again",
+                e.rows
+            )));
+        }
+        // Le compteur reprend sa valeur : les identifiants des lignes
+        // supprimées avant l'export ne reviennent pas.
+        max_id = max_id.max(e.next_id.saturating_sub(1));
+    }
+    if max_id > 0 {
         bump_counter(w, t, max_id)?;
         w.forget_undo();
     }

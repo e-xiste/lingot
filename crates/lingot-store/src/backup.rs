@@ -77,7 +77,7 @@ impl std::error::Error for BackupError {}
 /// Code des échecs d'entrée-sortie ou de redb pendant une copie.
 pub const STORAGE: &str = "backup_storage";
 
-fn storage(e: impl std::fmt::Display) -> BackupError {
+pub(crate) fn storage(e: impl std::fmt::Display) -> BackupError {
     BackupError::new(
         STORAGE,
         format!("storage error: {e}"),
@@ -145,7 +145,7 @@ fn meta_text(t: &impl ReadableTable<Bytes, Bytes>, key: &[u8]) -> Result<Option<
 }
 
 /// Relève format, empreintes et comptes d'un instantané.
-fn summarize(txn: &ReadTransaction) -> Result<Summary, BackupError> {
+pub(crate) fn summarize(txn: &ReadTransaction) -> Result<Summary, BackupError> {
     let meta = SYS_TREES[TREE_META];
     let mut s = Summary::default();
     match txn.open_table(def(meta)) {
@@ -390,7 +390,7 @@ pub fn is_backup_name(app: &str, name: &str) -> bool {
 
 /// Synchronise le dossier qui contient `path` : son entrée survit à une
 /// coupure.
-fn sync_dir(path: &Path) -> Result<(), BackupError> {
+pub(crate) fn sync_dir(path: &Path) -> Result<(), BackupError> {
     let dir = match path.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -506,7 +506,7 @@ pub const IN_USE: &str = "data_file_in_use";
 
 /// Une base tenue pour la sauvegarder ou la remplacer : son verrou exclut
 /// tout serveur tant qu'elle est tenue.
-enum Held {
+pub(crate) enum Held {
     /// En lecture seule : rien n'est écrit dans le fichier, pas même son
     /// en-tête. Le cas d'une base fermée proprement.
     ReadOnly(redb::ReadOnlyDatabase),
@@ -516,14 +516,14 @@ enum Held {
 }
 
 impl Held {
-    fn begin_read(&self) -> Result<ReadTransaction, redb::TransactionError> {
+    pub(crate) fn begin_read(&self) -> Result<ReadTransaction, redb::TransactionError> {
         match self {
             Held::ReadOnly(db) => db.begin_read(),
             Held::Writer(db) => db.begin_read(),
         }
     }
 
-    fn close(self) -> Result<(), DatabaseError> {
+    pub(crate) fn close(self) -> Result<(), DatabaseError> {
         match self {
             Held::ReadOnly(db) => db.close(),
             Held::Writer(db) => db.close(),
@@ -550,7 +550,7 @@ fn in_use(data: &Path) -> BackupError {
 
 /// Tient la base `data`, en lecture seule si redb l'admet. `IN_USE` si un
 /// autre processus l'a ouverte.
-fn hold(data: &Path) -> Result<Held, BackupError> {
+pub(crate) fn hold(data: &Path) -> Result<Held, BackupError> {
     let mut builder = Database::builder();
     builder.set_cache_size(COPY_CACHE);
     match builder.open_read_only(data) {

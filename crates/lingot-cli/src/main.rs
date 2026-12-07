@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -125,6 +125,7 @@ fn main() -> ExitCode {
         ["dev", app] => serve(app, lingot_web::Mode::Dev),
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
+        ["export", app, folder] => backup::export(app, folder),
         ["backup", app, file] => backup::backup(app, file),
         ["restore", app, file] => backup::restore(app, file),
         ["verify-backup", file] => backup::verify(file),
