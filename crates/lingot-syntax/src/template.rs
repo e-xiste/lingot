@@ -89,6 +89,9 @@ pub struct Template {
     pub forms: Vec<FormInfo>,
     /// Fichiers statiques nommés par une URL `/static/<nom>` : (nom, position).
     pub statics: Vec<(String, Span)>,
+    /// L'analyse a rendu une erreur : les nœuds sont incomplets, et ce qui
+    /// y manque ne se signale pas une seconde fois.
+    pub broken: bool,
 }
 
 const URL_ATTRS: &[&str] = &[
@@ -186,6 +189,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             nodes,
             forms: p.forms,
             statics: p.statics,
+            broken: !p.errs.is_empty(),
         },
         p.errs,
     )

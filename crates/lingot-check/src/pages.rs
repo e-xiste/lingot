@@ -376,7 +376,7 @@ pub fn compile_pages(
                 let Some((layout, _)) = find_template(c, templates, lname, *lspan) else {
                     continue;
                 };
-                if !contains_content(&layout.nodes) {
+                if !layout.broken && !contains_content(&layout.nodes) {
                     c.err(
                         "E0506",
                         *lspan,

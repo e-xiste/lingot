@@ -2405,3 +2405,21 @@ fn migrate_declarations_are_checked_against_the_source() {
         assert_eq!(codes(bad, HOME, TOML), ["E0701"], "{bad}");
     }
 }
+
+/// Un gabarit commun en erreur ne fait pas dire en plus, pour chaque page,
+/// qu'il ne place pas le contenu : une seule erreur, celle du gabarit.
+#[test]
+fn a_broken_layout_is_reported_once() {
+    let mut src = app(
+        "page \"/a\" () render \"login.html\" layout \"base.html\";\npage \"/b\" () render \"login.html\" layout \"base.html\";",
+        HOME,
+        TOML,
+    );
+    src.templates.push((
+        "base.html".into(),
+        "<main><div lingot-live=\"x\">a</div>{{> content}}</main>".into(),
+    ));
+    let res = check(&src);
+    let codes: Vec<_> = res.errors.iter().map(|e| e.code).collect();
+    assert_eq!(codes, ["E0512"], "{:#?}", res.errors);
+}

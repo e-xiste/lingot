@@ -22,4 +22,4 @@ end;
 - La requête se parcourt comme une vue `page` : ni `limit`, ni agrégat, ni tri hors index (E0902). Un `update` ne modifie pas la colonne qu'il parcourt (E0903). Vers une table à `unique` : `on conflict do nothing` (E0904). Pas de `let n =` (E0901).
 - Une ligne refusée après la réponse arrête le travail : les lots faits restent. Suivi : `GET /_lingot/jobs`, arrêt : `DELETE /_lingot/jobs/batches/{id}` (opérateur).
 - 100 travaux en attente par compte, 10 000 en tout : `batches_backlog`.
-- Changer l'instruction dans la source clôt ses travaux en attente.
+- Changer l'instruction clôt ses travaux. Pendant un `delete`, le reste est encore visible.

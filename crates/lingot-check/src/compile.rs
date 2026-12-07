@@ -889,8 +889,8 @@ impl<'a> Compiler<'a> {
                 self.err(
                     "E0404",
                     e.span,
-                    "`(select ...)` is only allowed as a selected column of a view",
-                    "move it to the select list: `select t.id, (select count(*) from ...) as n from ...`; for a test use `exists (select 1 ...)`; in an action read it first: `let n = select count(*) from t x where ...;`",
+                    "`(select ...)` must be a whole selected column of a view: it cannot be compared, combined or used in a condition",
+                    "select it alone: `select t.id, (select count(*) from ...) as n from ...`; for a yes/no column select `exists (select 1 from ...) as liked`; in a condition use `exists (select 1 ...)`; in an action read it first: `let n = select count(*) from t x where ...;`",
                 );
                 None
             }

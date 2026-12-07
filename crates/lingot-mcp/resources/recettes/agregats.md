@@ -39,5 +39,5 @@ view notebook_notes(notebook_id id) as
 
 - Une seule valeur par sous-requête, faite d'agrégats (calcul, `coalesce`, `case`), liée à la ligne par une égalité ; ni `group by`, ni `order by`, ni `limit`.
 - Sans ligne, `sum`, `min`, `max` rendent `null` : `(select coalesce((100 * sum(x.min) + 270) / 540, 0) from ...)`.
-- Coût : une lecture d'index par ligne affichée. `lingot_explain` le montre (`Aggregate, one sub-plan per row`).
+- Coût : une lecture d'index par ligne affichée, puis une par ligne comptée. `lingot_explain` le montre (`Aggregate, one sub-plan per row`).
 - On ne trie ni ne filtre sur ce total.
