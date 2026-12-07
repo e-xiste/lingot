@@ -176,6 +176,14 @@ impl Store {
         Ok(())
     }
 
+    /// Transaction de lecture redb nue : un instantané de tout le fichier
+    /// (sauvegarde).
+    pub(crate) fn begin_raw_read(&self) -> Result<ReadTransaction, StoreError> {
+        let shared = self.shared();
+        let db = shared.db.as_ref().ok_or_else(closed)?;
+        Ok(db.begin_read()?)
+    }
+
     pub fn read(&self) -> Result<ReadTx, StoreError> {
         let (txn, trees) = {
             let shared = self.shared();

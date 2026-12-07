@@ -2,7 +2,7 @@ path: /docs/commands/
 section: docs
 title: Lingot commands and going to production
 h1: Commands and production
-description: The seven commands of the lingot binary, CSV data import and what to know before serving an application.
+description: The commands of the lingot binary, CSV data import, backups and what to know before serving an application.
 ---
 <p class="lede">A single binary does everything: check the source, explain a view, serve the application and load data.</p>
 
@@ -18,6 +18,9 @@ description: The seven commands of the lingot binary, CSV data import and what t
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
+<tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs.</td></tr>
+<tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database.</td></tr>
+<tr><th><code>lingot verify-backup &lt;file&gt;</code></th><td>Checks a backup and counts its rows per table.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -46,6 +49,16 @@ lingot import app --dir data-files/
 ```
 <p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept. Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import.</p>
 <p>To start from scratch, delete the data file.</p>
+
+<h2 id="backup">Backing up and restoring</h2>
+```sh
+lingot backup app saves/monday.redb
+lingot verify-backup saves/monday.redb
+lingot restore app saves/monday.redb
+```
+<p>A backup is a snapshot: the copy sees every action that finished before it starts and none after, and neither reads nor writes wait for it. The file is written under a temporary name, synced, then given its name; a backup never replaces an existing file.</p>
+<p>While <code>lingot serve</code> runs, only the server may open the data file, so <code>lingot backup</code> asks it through the operator route <code>POST /_lingot/backup</code>: the application needs an <code>[operator]</code> section, and the command needs the same environment variable as the server. The server writes the copy in <code>[data] backup_dir</code> (by default <code>backups</code> next to the data file), under a name it chooses; the command then moves it to the name you gave.</p>
+<p><code>lingot restore</code> only runs with the server stopped. It refuses a damaged file, a backup written by a newer binary and a backup whose tables or indexes differ from the source; then restore with the source the backup was taken with, and run <code>lingot migrate</code>. The previous data file is kept as <code>&lt;file&gt;.before-restore-&lt;time&gt;</code>.</p>
 
 <h2 id="timezone">Time zone</h2>
 <p><code>now()</code> and <code>timestamp</code> values are in UTC. <code>today()</code> follows the application's time zone:</p>

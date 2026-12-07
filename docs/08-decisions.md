@@ -1104,3 +1104,30 @@ Le testeur a rattaché des lignes à la liste privée d'un autre compte par cinq
 Non fait : B5 (chemin de données relatif au dossier courant : `lingot migrate app` lancé du dossier parent crée une base vide ailleurs ; question ouverte, à résoudre par rapport au dossier de l'application ou à dire dans le message) ; B6 (une action lit toute table sans tenir compte des règles des vues : limite connue, `json_each` n'en multiplie plus que les lectures liées à l'utilisateur) ; E0305 (ci-dessus).
 
 Fusion des rapports n° 31 et n° 32 (7 décembre 2026) : les deux corrections ont été faites en parallèle. L'application des nouveaux tests du budget JSON (`crates/lingot-exec/tests/json_budget.rs`) ingérait par une action `public` qui lit `docs` et `items`, forme que la correction du rapport n° 32 refuse désormais (E0409). Les tables portent maintenant un propriétaire, les actions sont `authenticated` et lisent les lignes de l'utilisateur ; les scénarios et les assertions (`too_costly`, rien écrit, bornes de temps) sont inchangés. Pas `operator` : l'opérateur n'a pas de budget, le test ne mesurerait plus rien.
+
+### Sauvegarde et restauration à chaud (7 décembre 2026)
+
+Règles dans `docs/02-langage-v0.md` (« Sauvegarde et restauration »), mécanisme dans `docs/03-architecture-v0.md`. Sous-agent en worktree.
+
+- **Le serveur fait la copie à chaud.** redb 5.0.1 (vérifié dans son code : `Builder::open`, `open_read_only`, `ConcurrencyMode`) n'admet par défaut (`ExclusiveWriter`) qu'un processus : une commande ne peut pas lire la base d'un serveur en marche. Écarté : passer le serveur en `ConcurrencyMode::SingleWriter`, qui laisserait un autre processus lire le fichier, parce qu'il change le verrouillage de toutes les bases et son coût n'est pas mesuré. Retenu : `POST /_lingot/backup`, route de l'opérateur (secret exigé, sinon la réponse d'une route inconnue). Le serveur copie un instantané (transaction de lecture redb) hors du fil d'écriture, dans le dossier `[data] backup_dir` et sous un nom qu'il choisit ; rien dans la requête n'est lu. `lingot backup` copie lui-même quand il peut ouvrir la base, sinon appelle cette route sur `127.0.0.1:<port>` et déplace le fichier sous le nom demandé.
+- **Nouvelle clé** `[data] backup_dir` (défaut : `backups` dans le dossier de `[data] path`), validée (E0130, chaîne non vide). Fiche E0130 mise à jour.
+- **Écriture sûre** : fichier temporaire du dossier de destination, `fsync`, lien dur sous le nom final (jamais par-dessus un fichier : option la plus stricte, `backup_exists`), `fsync` du dossier. Copie par validations de 100 000 entrées sans `fsync`, puis une validation durable.
+- **Restauration** serveur arrêté seulement : la sauvegarde est contrôlée (intégrité redb à l'ouverture en lecture seule, format au plus `DATA_FORMAT`, empreinte des tables et des index égale à celle de la source : option la plus stricte, une sauvegarde d'un autre schéma se restaure avec sa source puis `lingot migrate`). L'ancienne base est tenue (verrou), reçoit un second nom `<base>.before-restore-<instant>` par lien dur, puis la copie synchronisée de la sauvegarde la remplace par renommage. L'ancienne base n'est pas modifiée, à l'octet près (ouverte en lecture seule ; en écriture, donc réparée, seulement si elle a été mal fermée).
+- **Codes de refus** (pas d'erreurs du compilateur : texte `error[code]: ...` et `fix: ...`) : `backup_exists`, `backup_format`, `backup_schema`, `backup_unreadable`, `backup_storage`, `backup_in_progress`, `backup_failed`, `data_file_in_use`, `data_file_missing`, `operator_missing`, `operator_token_missing`, `operator_refused`, `server_unreachable`.
+- Aucune dépendance nouvelle. Dans `lingot-web` : une route au routeur (`Target::Backup`), une branche dans `App::handle`, le module `backup.rs` et sa déclaration ; rien d'autre n'y change.
+
+Mesure (binaire de cette entrée, `--release`, base Todo complète : `gen-data --seed 42`, 1 000 comptes, 1 000 000 de tâches, 1 500 000 étiquettes posées, fichier de 285 Mo ; charge : 16 connexions Python qui insèrent des tâches par une action `operator` en boucle, écriture durable) :
+
+| | Durée | Écritures/s | p50 | p99 | max |
+|---|---|---|---|---|---|
+| `lingot backup`, serveur arrêté | 5,7 à 7,2 s | | | | |
+| `verify-backup` (intégrité comprise) | 0,45 s | | | | |
+| `restore` (copie de 285 Mo comprise) | 0,26 s | | | | |
+| Avant la sauvegarde à chaud | | 1 646 | 9,2 ms | 17,8 ms | 46,8 ms |
+| Pendant (copie de 6,05 s) | | 1 630 | 8,6 ms | 24,1 ms | 31,1 ms |
+| Avant, régime établi (voir plus bas) | | 746 | 19,0 ms | 37,9 ms | 60,0 ms |
+| Pendant (copie de 6,82 s) | | 773 | 17,9 ms | 46,2 ms | 100,7 ms |
+
+Les écritures ne sont pas bloquées : débit inchangé, queue un peu plus longue (p99 de +6 à +8 ms). Le fichier de données passe de 285 à 570 Mo pendant la copie : redb ne réutilise pas les pages libérées après l'instantané. Observation sans lien avec la sauvegarde (vérifiée sans elle, base restaurée) : le débit d'écriture de ce banc tombe de moitié après environ 15 000 insertions sur la base d'un million de tâches, puis reste stable ; cause non cherchée.
+
+Non fait : pas de sauvegarde incrémentale ni de rotation des fichiers de `backup_dir` (l'opérateur les retire) ; pas de `--json` pour les trois commandes ; `restore` vers un chemin de données absent crée la base à l'endroit relatif au dossier courant (même limite que B5 du rapport n° 32 : la sortie le dit par « there was no previous data file ») ; la route ne dit pas l'avancement d'une copie longue. Pas encore attaqué par un testeur.

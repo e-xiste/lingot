@@ -1185,6 +1185,19 @@ impl App {
                     }
                 }
             }
+            // Sauvegarde à chaud, écrite dans `[data] backup_dir` : la requête
+            // ne choisit aucun chemin.
+            Found::Hit(Target::Backup, _) => {
+                if !self.operator(&live, req.headers()) {
+                    no_route()
+                } else {
+                    let config = &live.program.config;
+                    match crate::backup::take(self, &config.backup_dir, &config.name).await {
+                        Ok(body) => json(StatusCode::OK, body),
+                        Err((status, code)) => json_error(status, code),
+                    }
+                }
+            }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {

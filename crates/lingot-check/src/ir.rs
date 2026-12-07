@@ -13,6 +13,11 @@ pub struct Config {
     pub login_page: String,
     pub password_min_length: usize,
     pub data_path: String,
+    /// `[data] backup_dir` : dossier où le serveur écrit les sauvegardes que
+    /// l'opérateur demande (`POST /_lingot/backup`). Relatif au répertoire
+    /// du processus, comme `data_path` ; défaut : `backups` à côté du
+    /// fichier de données.
+    pub backup_dir: String,
     /// Fuseau de `today()`, nom IANA ; `UTC` par défaut.
     pub timezone: String,
     /// Nombre de mandataires de confiance devant Lingot ; 0 : l'adresse du

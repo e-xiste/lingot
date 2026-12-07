@@ -58,7 +58,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section manquante, valeur hors bornes. Clés admises : `name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000, défaut 200000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune : une variable d'environnement en majuscules, un en-tête en `X-`). `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne (liste : `lingot://recettes/api-contrat`), une fois par code.
+Clé inconnue, section manquante, valeur hors bornes. Clés admises : `name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000, défaut 200000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir`, `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune ; variable en majuscules, en-tête en `X-`). `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne (liste : `lingot://recettes/api-contrat`), une fois par code.
 --- bad toml
 name = "notes"
 colour = "red"

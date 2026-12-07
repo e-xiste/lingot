@@ -2,6 +2,7 @@
 //! gabarits, passerelle JSON, modes `serve` et `dev`.
 
 pub mod app;
+mod backup;
 mod batches;
 pub mod client;
 pub mod clock;
