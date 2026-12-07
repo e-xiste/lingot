@@ -349,3 +349,144 @@ view mine
         "{text}"
     );
 }
+
+// ---- 2. `on delete set null` ----
+
+use lingot_store::OnDelete;
+
+const TOML_OP: &str = "name = \"social\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/social.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n";
+
+/// Une application faite de ces seules déclarations, avec un opérateur.
+fn forum(decls: &str) -> SourceSet {
+    SourceSet {
+        toml: Some(TOML_OP.to_string()),
+        files: vec![(
+            "app.lingot".into(),
+            format!("{decls}\npage \"/login\" () render \"login.html\";"),
+        )],
+        templates: vec![("login.html".into(), "<p>login</p>".into())],
+        ..Default::default()
+    }
+}
+
+fn forum_prog(decls: &str) -> Program {
+    let res = check(&forum(decls));
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    res.program.unwrap()
+}
+
+fn forum_errs(decls: &str) -> Vec<(&'static str, String, String)> {
+    let res = check(&forum(decls));
+    for e in &res.errors {
+        assert!(!e.fix.is_empty() && !e.message.is_empty() && e.line > 0, "{e:?}");
+    }
+    res.errors.into_iter().map(|e| (e.code, e.message, e.fix)).collect()
+}
+
+/// `topics`, et `threads` dont `topic_id` suit ce comportement.
+fn threads(on_delete: &str) -> String {
+    format!(
+        "table topics (id id primary key, name text not null);
+         table threads (id id primary key, title text not null, topic_id id references topics(id) on delete {on_delete});"
+    )
+}
+
+#[test]
+fn on_delete_set_null_is_a_third_behaviour() {
+    let p = forum_prog(&threads("set null"));
+    let s = &p.schema;
+    let (topics, th) = (s.table("topics").unwrap(), s.table("threads").unwrap());
+    let col = s.tables[th].col("topic_id").unwrap();
+    assert_eq!(s.tables[th].cols[col].references, Some((topics, OnDelete::SetNull)));
+    // La clé étrangère a son index, par lequel les lignes enfants sont
+    // retrouvées à la suppression.
+    let child = &s.tables[topics].children[0];
+    assert_eq!((child.table, child.col, child.on_delete), (th, col, OnDelete::SetNull));
+    assert_eq!(s.trees[s.tables[th].indexes[child.index].tree], "i/threads/topic_id");
+
+    // Les trois comportements se distinguent dans l'empreinte ; `cascade`
+    // et `restrict` y gardent leur forme d'avant (`true`, `false`).
+    let line = |on_delete: &str| {
+        let fp = forum_prog(&threads(on_delete)).schema.fingerprint().0;
+        fp.lines().find(|l| l.contains("topic_id")).unwrap().to_string()
+    };
+    let n = topics;
+    assert_eq!(line("cascade"), format!("  topic_id Id false Some(({n}, true))"));
+    assert_eq!(line("restrict"), format!("  topic_id Id false Some(({n}, false))"));
+    assert_eq!(line("set null"), format!("  topic_id Id false Some(({n}, set null))"));
+}
+
+#[test]
+fn on_delete_set_null_needs_a_nullable_column() {
+    let e = forum_errs(
+        "table topics (id id primary key, name text not null);
+         table threads (id id primary key, topic_id id not null references topics(id) on delete set null);",
+    );
+    assert_eq!(e.len(), 1, "{e:#?}");
+    assert_eq!(e[0].0, "E0222");
+    assert!(
+        e[0].1
+            .contains("column `topic_id` is `not null` and `on delete set null`"),
+        "{e:#?}"
+    );
+    assert!(
+        e[0].2.contains("remove `not null`") && e[0].2.contains("on delete cascade"),
+        "{e:#?}"
+    );
+    // `not null` écrit après la référence : la même erreur.
+    let e = forum_errs(
+        "table topics (id id primary key, name text not null);
+         table threads (id id primary key, topic_id id references topics(id) on delete set null not null);",
+    );
+    assert_eq!(e.iter().map(|x| x.0).collect::<Vec<_>>(), ["E0222"]);
+    // Une table qui se référence elle-même.
+    forum_prog("table threads (id id primary key, parent_id id references threads(id) on delete set null);");
+    // Ce qui suit `on delete` : l'un des trois, en entier.
+    for bad in ["set", "set default", "nullify", "null"] {
+        let e = forum_errs(&threads(bad));
+        assert_eq!(e[0].0, "E0101", "{bad}: {e:#?}");
+        assert!(e[0].2.contains("`on delete set null`"), "{bad}: {e:#?}");
+    }
+}
+
+#[test]
+fn the_access_report_lists_the_tables_a_deletion_sets_to_null() {
+    let writes = |tables: &str| {
+        let p = forum_prog(&format!(
+            "{tables}
+             action drop_topic(id id) as begin delete from topics where id = :id; end;
+             policy drop_topic: operator;"
+        ));
+        let text = access_text(&p);
+        let block = text
+            .split("action drop_topic\n")
+            .nth(1)
+            .unwrap_or_else(|| panic!("{text}"));
+        block
+            .lines()
+            .find_map(|l| l.strip_prefix("  writes: "))
+            .unwrap_or_else(|| panic!("{text}"))
+            .to_string()
+    };
+    assert_eq!(writes(&threads("restrict")), "topics");
+    assert_eq!(writes(&threads("cascade")), "threads, topics");
+    // La colonne de la table enfant est écrite.
+    assert_eq!(writes(&threads("set null")), "threads, topics");
+    // La ligne enfant reste : ce qui dépend d'elle n'est pas touché.
+    let comments =
+        "table comments (id id primary key, thread_id id not null references threads(id) on delete cascade);";
+    assert_eq!(
+        writes(&format!("{}\n{comments}", threads("set null"))),
+        "threads, topics"
+    );
+    assert_eq!(
+        writes(&format!("{}\n{comments}", threads("cascade"))),
+        "comments, threads, topics"
+    );
+    // Au bout d'une cascade, un `set null` est une écriture aussi.
+    let notes = "table notes (id id primary key, thread_id id references threads(id) on delete set null);";
+    assert_eq!(
+        writes(&format!("{}\n{notes}", threads("cascade"))),
+        "notes, threads, topics"
+    );
+}

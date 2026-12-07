@@ -488,6 +488,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0222",
+            "table drafts (id id primary key, note_id id not null references notes(id) on delete set null);",
+            HOME,
+            TOML,
+        ),
+        (
             "E0510",
             "page \"/day\" (day date else 'bad_day') render \"login.html\";",
             HOME,

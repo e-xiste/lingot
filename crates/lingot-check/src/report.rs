@@ -4,6 +4,7 @@
 use crate::compile::{any_query, expr_tables, query_tables};
 use crate::ir::*;
 use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
+use lingot_store::OnDelete;
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
 use std::collections::{BTreeSet, HashMap};
@@ -236,10 +237,29 @@ fn names(p: &Program, set: &BTreeSet<usize>) -> Vec<String> {
     v
 }
 
+/// Tables qu'une suppression dans `table` écrit par ses clés étrangères :
+/// celles dont les lignes sont supprimées en cascade, et ainsi de suite, et
+/// celles dont une colonne passe à `null` (`on delete set null`).
 fn cascade(p: &Program, table: usize, out: &mut BTreeSet<usize>) {
+    cascade_from(p, table, out, &mut BTreeSet::new());
+}
+
+/// `deleted` : tables dont des lignes sont supprimées, déjà parcourues. Une
+/// table d'abord écrite par `set null` peut encore l'être par une cascade.
+fn cascade_from(p: &Program, table: usize, out: &mut BTreeSet<usize>, deleted: &mut BTreeSet<usize>) {
     for ch in &p.schema.tables[table].children {
-        if ch.cascade && out.insert(ch.table) {
-            cascade(p, ch.table, out);
+        match ch.on_delete {
+            OnDelete::Restrict => {}
+            // La ligne enfant reste : rien ne se propage au-delà d'elle.
+            OnDelete::SetNull => {
+                out.insert(ch.table);
+            }
+            OnDelete::Cascade => {
+                out.insert(ch.table);
+                if deleted.insert(ch.table) {
+                    cascade_from(p, ch.table, out, deleted);
+                }
+            }
         }
     }
 }

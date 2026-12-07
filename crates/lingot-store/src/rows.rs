@@ -3,7 +3,7 @@
 
 use crate::codec::{encode_key_part, prefix_end};
 use crate::db::{Reader, StoreError, WriteTx};
-use crate::schema::{IndexDef, Schema, TREE_FILES, TREE_META, TableDef};
+use crate::schema::{IndexDef, OnDelete, Schema, TREE_FILES, TREE_META, TableDef};
 use crate::value::Value;
 use std::ops::Bound;
 
@@ -278,25 +278,50 @@ fn child_ids(w: &WriteTx, s: &Schema, table: usize, index: usize, id: u64) -> Re
     Ok(ids)
 }
 
-/// Supprime une ligne et, selon les clés étrangères, ses dépendances. Rend
-/// `false` si la ligne n'existe pas.
+/// Supprime une ligne et, selon les clés étrangères, ses dépendances : les
+/// lignes enfants sont supprimées (`cascade`), détachées (`set null` : leur
+/// colonne passe à `null`, leurs index suivent) ou font refuser la
+/// suppression (`restrict`). Rend `false` si la ligne n'existe pas.
 pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, WriteError> {
     let t = &s.tables[ti];
     let mut row = Vec::new();
     if !w.get(t.tree, &id_key(id), &mut row)? {
         return Ok(false);
     }
+    let mut detached_self = false;
     for child in &t.children {
         let ids = child_ids(w, s, child.table, child.index, id)?;
         if ids.is_empty() {
             continue;
         }
-        if !child.cascade {
-            return Err(WriteError::ForeignKey(child.table, child.col));
+        match child.on_delete {
+            OnDelete::Restrict => return Err(WriteError::ForeignKey(child.table, child.col)),
+            OnDelete::Cascade => {
+                for cid in ids {
+                    delete_row(w, s, child.table, cid)?;
+                }
+            }
+            OnDelete::SetNull => {
+                let ct = &s.tables[child.table];
+                let mut buf = Vec::new();
+                for cid in ids {
+                    if !w.get(ct.tree, &id_key(cid), &mut buf)? {
+                        continue;
+                    }
+                    let old = ct.layout.decode(&buf, cid);
+                    let mut new = old.clone();
+                    new[child.col] = Value::Null;
+                    update_row(w, s, child.table, cid, &old, &new)?;
+                    // Une ligne qui se référence elle-même vient de changer.
+                    detached_self |= child.table == ti && cid == id;
+                }
+            }
         }
-        for cid in ids {
-            delete_row(w, s, child.table, cid)?;
-        }
+    }
+    // Relue si elle a été détachée d'elle-même : ses index se retirent
+    // d'après ses valeurs courantes.
+    if detached_self && !w.get(t.tree, &id_key(id), &mut row)? {
+        return Ok(false);
     }
     let vals = t.layout.decode(&row, id);
     let mut key = Vec::new();

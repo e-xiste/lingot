@@ -362,3 +362,457 @@ async fn a_page_reached_by_a_two_column_key_is_paged_by_cursor() {
         );
     }
 }
+
+// ---- 2. `on delete set null` ----
+
+use lingot_check::ir::Program;
+use lingot_store::migrate::{Model, recorded_model};
+use lingot_store::schema::TREE_META;
+use lingot_store::{OnDelete, Reader, Schema, Value, WriteError, delete_row, insert_row, update_row};
+use lingot_web::SchemaMode;
+use std::collections::BTreeSet;
+use std::ops::Bound;
+use std::time::Duration;
+
+/// Un forum : des fils rangés dans un sujet, qui se répondent. `topic` est
+/// ce qui suit le type de `threads.topic_id`.
+fn forum(topic: &str) -> String {
+    format!(
+        "
+table topics (id id primary key, name text not null);
+table threads (
+  id id primary key,
+  title text not null,
+  topic_id id {topic},
+  parent_id id references threads(id) on delete set null,
+  unique (topic_id, title)
+);
+
+action add_topic(name text) as
+begin
+  let id = insert into topics (name) values (:name) returning id;
+  return :id as id;
+end;
+policy add_topic: operator;
+expose action add_topic as post \"/_test/topics\";
+
+action add_thread(title text, topic_id id = null, parent_id id = null) as
+begin
+  let id = insert into threads (title, topic_id, parent_id) values (:title, :topic_id, :parent_id) returning id;
+  return :id as id;
+end;
+policy add_thread: operator;
+expose action add_thread as post \"/_test/threads\";
+
+action drop_topic(id id) as begin delete from topics where id = :id; return :id as id; end;
+policy drop_topic: operator;
+expose action drop_topic as delete \"/_test/topics/{{id}}\";
+
+action drop_thread(id id) as begin delete from threads where id = :id; return :id as id; end;
+policy drop_thread: operator;
+expose action drop_thread as delete \"/_test/threads/{{id}}\";
+
+action self_parent(id id) as begin update threads set parent_id = :id where id = :id; return :id as id; end;
+policy self_parent: operator;
+expose action self_parent as put \"/_test/threads/{{id}}/self\";
+
+view threads_of(topic_id id) as
+  select t.id, t.title from threads t where t.topic_id = :topic_id order by t.id limit 50;
+policy threads_of: operator;
+expose view threads_of as get \"/_test/topics/{{topic_id}}/threads\" rows only;
+
+view replies_of(parent_id id) as
+  select t.id, t.title from threads t where t.parent_id = :parent_id order by t.id limit 50;
+policy replies_of: operator;
+expose view replies_of as get \"/_test/threads/{{parent_id}}/replies\" rows only;
+
+view all_threads() as
+  select t.id, t.topic_id, t.parent_id from threads t order by t.id limit 50;
+policy all_threads: operator;
+expose view all_threads as get \"/_test/threads\" rows only;
+
+page \"/login\" () render \"login.html\";
+"
+    )
+}
+
+const SET_NULL: &str = "references topics(id) on delete set null";
+const CASCADE: &str = "references topics(id) on delete cascade";
+
+/// Un dossier d'application dont la source change d'un démarrage à l'autre,
+/// sur la même base.
+struct Base {
+    dir: PathBuf,
+}
+
+struct Running {
+    port: u16,
+    app: Arc<App>,
+    store: Arc<Store>,
+    server: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl Base {
+    fn new(name: &str) -> Base {
+        let dir = std::env::temp_dir().join(format!("lingot-web-social-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("templates")).unwrap();
+        std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+        std::fs::write(dir.join("templates/login.html"), "<p>login</p>").unwrap();
+        Base { dir }
+    }
+
+    fn load(&self, source: &str) -> Program {
+        std::fs::write(self.dir.join("app.lingot"), source).unwrap();
+        lingot_web::load_program(&self.dir).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn open(&self, program: &Program) -> Store {
+        Store::open(&self.dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap()
+    }
+
+    /// `lingot serve` : démarre sans migrer, ou refuse.
+    async fn serve(&self, source: &str) -> Result<Running, String> {
+        let program = self.load(source);
+        let store = Arc::new(self.open(&program));
+        lingot_web::sync_schema(&store, &program, false)?;
+        let app = App::with_operator(store.clone(), program, None, false, Some(SECRET.to_string())).unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(lingot_web::serve_on(app.clone(), listener));
+        Ok(Running {
+            port,
+            app,
+            store,
+            server,
+        })
+    }
+
+    /// `lingot migrate` : le plan appliqué.
+    fn migrate(&self, source: &str) -> Vec<String> {
+        let program = self.load(source);
+        let store = self.open(&program);
+        lingot_web::migrate_schema(&store, &program, SchemaMode::Apply)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .plan
+    }
+
+    /// Le comportement enregistré dans la base pour `threads.topic_id`.
+    fn recorded(&self, source: &str) -> Option<OnDelete> {
+        let program = self.load(source);
+        let store = self.open(&program);
+        let model = recorded_model(&store).unwrap().unwrap();
+        let t = model.tables.iter().find(|t| t.name == "threads").unwrap();
+        t.cols.iter().find(|c| c.name == "topic_id").unwrap().on_delete
+    }
+}
+
+impl Running {
+    /// Arrête le serveur et rend la base : le magasin est fermé au retour.
+    async fn stop(self) {
+        self.server.abort();
+        let _ = self.server.await;
+        drop(self.app);
+        for _ in 0..500 {
+            if Arc::strong_count(&self.store) == 1 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the store is still in use");
+    }
+}
+
+async fn topic(port: u16, name: &str) -> u64 {
+    id_of(&op(port, "POST", "/_test/topics", &format!("{{\"name\":\"{name}\"}}")).await)
+}
+
+async fn thread(port: u16, title: &str, topic: Option<u64>, parent: Option<u64>) -> u64 {
+    let mut body = format!("{{\"title\":\"{title}\"");
+    if let Some(t) = topic {
+        body.push_str(&format!(",\"topic_id\":{t}"));
+    }
+    if let Some(p) = parent {
+        body.push_str(&format!(",\"parent_id\":{p}"));
+    }
+    body.push('}');
+    id_of(&op(port, "POST", "/_test/threads", &body).await)
+}
+
+/// (id, topic_id, parent_id) de chaque fil, par `id`.
+async fn threads(port: u16) -> Vec<(u64, Option<u64>, Option<u64>)> {
+    let (status, body) = send(port, "GET", "/_test/threads", &[OP], "").await;
+    assert_eq!(status, 200, "{body}");
+    let field = |row: &str, key: &str| -> Option<u64> {
+        let at = row.find(key).unwrap_or_else(|| panic!("{row}")) + key.len();
+        row[at..]
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|s| s.parse().ok())
+    };
+    body.split("{\"id\":")
+        .skip(1)
+        .map(|row| {
+            let row = format!("\"id\":{row}");
+            (
+                field(&row, "\"id\":").unwrap(),
+                field(&row, "\"topic_id\":"),
+                field(&row, "\"parent_id\":"),
+            )
+        })
+        .collect()
+}
+
+async fn rows_of(port: u16, path: &str) -> Vec<u64> {
+    let (status, body) = send(port, "GET", path, &[OP], "").await;
+    assert_eq!(status, 200, "{path}: {body}");
+    row_ids(&body)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_a_row_sets_the_referencing_columns_to_null() {
+    let base = Base::new("set-null");
+    let s = base.serve(&forum(SET_NULL)).await.unwrap();
+    let port = s.port;
+    let t1 = topic(port, "rust").await;
+    let t2 = topic(port, "sql").await;
+    let a = thread(port, "a", Some(t1), None).await;
+    let b = thread(port, "b", Some(t1), None).await;
+    let c = thread(port, "c", Some(t2), None).await;
+    let r = thread(port, "r", Some(t1), Some(a)).await;
+    // Le même titre dans deux sujets : `unique (topic_id, title)` l'admet.
+    let same1 = thread(port, "same", Some(t1), None).await;
+    let same2 = thread(port, "same", Some(t2), None).await;
+    assert_eq!(
+        rows_of(port, &format!("/_test/topics/{t1}/threads")).await,
+        [a, b, r, same1]
+    );
+
+    // Le sujet disparaît : ses fils restent, sans sujet.
+    op(port, "DELETE", &format!("/_test/topics/{t1}"), "").await;
+    assert_eq!(
+        threads(port).await,
+        [
+            (a, None, None),
+            (b, None, None),
+            (c, Some(t2), None),
+            (r, None, Some(a)),
+            (same1, None, None),
+            (same2, Some(t2), None),
+        ]
+    );
+    // L'index de la colonne a suivi : une vue filtrée sur elle ne trouve
+    // plus ces fils, et ceux de l'autre sujet n'ont pas bougé.
+    assert_eq!(rows_of(port, &format!("/_test/topics/{t1}/threads")).await, [0u64; 0]);
+    assert_eq!(rows_of(port, &format!("/_test/topics/{t2}/threads")).await, [c, same2]);
+    // Un identifiant n'est jamais réattribué : rien ne se rattache au
+    // sujet suivant.
+    let t3 = topic(port, "go").await;
+    assert_ne!(t3, t1);
+    assert_eq!(rows_of(port, &format!("/_test/topics/{t3}/threads")).await, [0u64; 0]);
+    // Deux fils de même titre sans sujet : `null` ne se heurte pas à
+    // `unique`.
+    op(port, "DELETE", &format!("/_test/topics/{t2}"), "").await;
+    assert_eq!(threads(port).await[4..], [(same1, None, None), (same2, None, None)]);
+
+    // Une table qui se référence : la réponse perd son parent.
+    assert_eq!(rows_of(port, &format!("/_test/threads/{a}/replies")).await, [r]);
+    op(port, "DELETE", &format!("/_test/threads/{a}"), "").await;
+    assert_eq!(rows_of(port, &format!("/_test/threads/{a}/replies")).await, [0u64; 0]);
+    assert_eq!(
+        threads(port).await[..3],
+        [(b, None, None), (c, None, None), (r, None, None)]
+    );
+    // Un fil qui est son propre parent se supprime comme un autre.
+    op(port, "PUT", &format!("/_test/threads/{b}/self"), "").await;
+    assert_eq!(threads(port).await[0], (b, None, Some(b)));
+    op(port, "DELETE", &format!("/_test/threads/{b}"), "").await;
+    assert_eq!(rows_of(port, &format!("/_test/threads/{b}/replies")).await, [0u64; 0]);
+    assert_eq!(threads(port).await.len(), 4);
+    // Supprimer une ligne que rien ne référence ne touche rien d'autre.
+    op(port, "DELETE", &format!("/_test/topics/{t3}"), "").await;
+    assert_eq!(threads(port).await.len(), 4);
+    s.stop().await;
+}
+
+/// Les index de chaque table contiennent exactement les clés de ses lignes.
+fn assert_indexes_consistent(r: &impl Reader, s: &Schema) {
+    for t in &s.tables {
+        let mut rows = Vec::new();
+        r.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+            let id = u64::from_be_bytes(k.try_into().unwrap());
+            rows.push((id, t.layout.decode(v, id)));
+            Ok(true)
+        })
+        .unwrap();
+        for idx in &t.indexes {
+            let mut want = BTreeSet::new();
+            let mut key = Vec::new();
+            for (id, vals) in &rows {
+                if lingot_store::rows::index_key(idx, vals, *id, &mut key) {
+                    want.insert(key.clone());
+                }
+            }
+            let mut got = BTreeSet::new();
+            r.scan(idx.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+                got.insert(k.to_vec());
+                Ok(true)
+            })
+            .unwrap();
+            assert_eq!(got, want, "index {} of {}", idx.name, t.name);
+        }
+    }
+}
+
+#[test]
+fn set_null_keeps_every_index_exact() {
+    let base = Base::new("set-null-indexes");
+    let program = base.load(&forum(SET_NULL));
+    let store = base.open(&program);
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let s = &program.schema;
+    let (topics, th) = (s.table("topics").unwrap(), s.table("threads").unwrap());
+    let id = |v: Option<u64>| v.map_or(Value::Null, Value::Id);
+    store
+        .write(true, |w| -> Result<(), WriteError> {
+            let topic = |name: &str| insert_row(w, s, topics, &mut [Value::Null, Value::text(name)], false);
+            let thread = |title: &str, topic: Option<u64>, parent: Option<u64>| {
+                insert_row(
+                    w,
+                    s,
+                    th,
+                    &mut [Value::Null, Value::text(title), id(topic), id(parent)],
+                    false,
+                )
+            };
+            let row = |tid: u64| {
+                let mut buf = Vec::new();
+                assert!(w.get(s.tables[th].tree, &tid.to_be_bytes(), &mut buf).unwrap());
+                s.tables[th].layout.decode(&buf, tid)
+            };
+            let t1 = topic("rust")?.unwrap();
+            let t2 = topic("sql")?.unwrap();
+            let mut of_t1 = Vec::new();
+            for n in 0..50 {
+                of_t1.push(thread(&format!("t{n}"), Some(t1), None)?.unwrap());
+            }
+            let kept = thread("kept", Some(t2), Some(of_t1[0]))?.unwrap();
+            // Un fil qui est son propre parent, dans le sujet supprimé.
+            let own = of_t1[1];
+            let old = row(own);
+            let mut new = old.clone();
+            new[3] = Value::Id(own);
+            update_row(w, s, th, own, &old, &new)?;
+            assert_indexes_consistent(w, s);
+
+            assert!(delete_row(w, s, topics, t1)?);
+            assert_indexes_consistent(w, s);
+            for tid in &of_t1 {
+                assert_eq!(row(*tid)[2], Value::Null);
+            }
+            assert_eq!(row(kept)[2..], [Value::Id(t2), Value::Id(of_t1[0])]);
+            // Le parent disparaît, puis le fil qui se référence lui-même.
+            assert!(delete_row(w, s, th, of_t1[0])?);
+            assert_eq!(row(kept)[3], Value::Null);
+            assert!(delete_row(w, s, th, own)?);
+            assert_indexes_consistent(w, s);
+            // Une suppression défaite rend les colonnes et leurs index.
+            let m = w.mark();
+            assert!(delete_row(w, s, topics, t2)?);
+            assert_eq!(row(kept)[2], Value::Null);
+            w.rollback_to(m)?;
+            assert_eq!(row(kept)[2], Value::Id(t2));
+            assert_indexes_consistent(w, s);
+            Ok(())
+        })
+        .unwrap();
+    assert_indexes_consistent(&store.read().unwrap(), s);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cascade_becomes_set_null_and_back_without_a_migration() {
+    let base = Base::new("set-null-migration");
+    let (cascade, set_null) = (forum(CASCADE), forum(SET_NULL));
+    let s = base.serve(&cascade).await.unwrap();
+    let t1 = topic(s.port, "rust").await;
+    let a = thread(s.port, "a", Some(t1), None).await;
+    let b = thread(s.port, "b", Some(t1), None).await;
+    s.stop().await;
+    assert_eq!(base.recorded(&cascade), Some(OnDelete::Cascade));
+
+    // Aucune ligne ne change de forme : rien à migrer, `lingot serve`
+    // démarre avec la nouvelle source et note le nouveau comportement.
+    let s = base.serve(&set_null).await.unwrap_or_else(|e| panic!("{e}"));
+    s.stop().await;
+    assert_eq!(base.recorded(&set_null), Some(OnDelete::SetNull));
+    assert_eq!(base.migrate(&set_null), [""; 0]);
+    let s = base.serve(&set_null).await.unwrap();
+    op(s.port, "DELETE", &format!("/_test/topics/{t1}"), "").await;
+    assert_eq!(threads(s.port).await, [(a, None, None), (b, None, None)]);
+    let t2 = topic(s.port, "sql").await;
+    let c = thread(s.port, "c", Some(t2), None).await;
+    s.stop().await;
+
+    // Retour à `cascade` : de même, et la suppression emporte de nouveau
+    // les fils du sujet ; ceux qui n'en ont plus restent.
+    assert_eq!(base.migrate(&cascade), [""; 0]);
+    assert_eq!(base.recorded(&cascade), Some(OnDelete::Cascade));
+    let s = base.serve(&cascade).await.unwrap();
+    assert_eq!(rows_of(s.port, &format!("/_test/topics/{t2}/threads")).await, [c]);
+    op(s.port, "DELETE", &format!("/_test/topics/{t2}"), "").await;
+    assert_eq!(threads(s.port).await, [(a, None, None), (b, None, None)]);
+    s.stop().await;
+
+    // `restrict` se note aussi.
+    let restrict = forum("references topics(id) on delete restrict");
+    assert_eq!(base.migrate(&restrict), [""; 0]);
+    assert_eq!(base.recorded(&restrict), Some(OnDelete::Restrict));
+
+    // Un modèle enregistré avant que le comportement n'y figure se relit ;
+    // la même source le complète au démarrage suivant.
+    {
+        let program = base.load(&restrict);
+        let store = base.open(&program);
+        let text = Model::of(&program.schema).to_text();
+        let legacy: String = text
+            .lines()
+            .filter(|l| !l.starts_with("    on delete "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(legacy, text);
+        store
+            .write(true, |w| w.put(TREE_META, b"schema:model", legacy.as_bytes()))
+            .unwrap();
+    }
+    assert_eq!(base.recorded(&restrict), None);
+    let s = base.serve(&restrict).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(threads(s.port).await.len(), 2);
+    s.stop().await;
+    assert_eq!(base.recorded(&restrict), Some(OnDelete::Restrict));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_not_null_cascade_becomes_set_null_by_dropping_not_null() {
+    let base = Base::new("set-null-not-null");
+    // Sur cette source, l'action exige le sujet.
+    let strict = forum("not null references topics(id) on delete cascade")
+        .replace("topic_id id = null, parent_id", "topic_id id, parent_id");
+    let s = base.serve(&strict).await.unwrap();
+    let t1 = topic(s.port, "rust").await;
+    let a = thread(s.port, "a", Some(t1), None).await;
+    s.stop().await;
+    // La colonne doit d'abord pouvoir être nulle : c'est `not null` qui se
+    // migre (les clés d'index d'une colonne nullable ont une autre forme),
+    // pas le comportement à la suppression.
+    let set_null = forum(SET_NULL);
+    let e = base.serve(&set_null).await.err().unwrap();
+    assert!(e.contains("drop not null threads.topic_id"), "{e}");
+    assert_eq!(
+        base.migrate(&set_null),
+        ["drop not null threads.topic_id", "rebuild indexes of threads (1 row)"]
+    );
+    let s = base.serve(&set_null).await.unwrap();
+    op(s.port, "DELETE", &format!("/_test/topics/{t1}"), "").await;
+    assert_eq!(threads(s.port).await, [(a, None, None)]);
+    s.stop().await;
+}

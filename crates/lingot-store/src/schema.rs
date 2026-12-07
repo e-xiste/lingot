@@ -47,14 +47,44 @@ pub enum DefaultKind {
     SessionUser,
 }
 
+/// Ce que devient une ligne enfant quand la ligne qu'elle référence est
+/// supprimée.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OnDelete {
+    /// La suppression est refusée tant qu'une ligne enfant existe.
+    Restrict,
+    /// La ligne enfant est supprimée aussi.
+    Cascade,
+    /// La colonne de la ligne enfant passe à `null`.
+    SetNull,
+}
+
+impl OnDelete {
+    /// Tel qu'il s'écrit dans la source, après `on delete`.
+    pub fn keyword(self) -> &'static str {
+        match self {
+            OnDelete::Restrict => "restrict",
+            OnDelete::Cascade => "cascade",
+            OnDelete::SetNull => "set null",
+        }
+    }
+
+    pub fn from_keyword(s: &str) -> Option<OnDelete> {
+        [OnDelete::Restrict, OnDelete::Cascade, OnDelete::SetNull]
+            .into_iter()
+            .find(|o| o.keyword() == s)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnDef {
     pub name: String,
     pub ty: ColType,
     pub not_null: bool,
     pub default: DefaultKind,
-    /// Table référencée et `on delete cascade` (sinon `restrict`).
-    pub references: Option<(usize, bool)>,
+    /// Table référencée et comportement à la suppression de la ligne
+    /// référencée.
+    pub references: Option<(usize, OnDelete)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -74,7 +104,7 @@ pub struct ChildRef {
     pub col: usize,
     /// Index de la table enfant dont la première colonne est `col`.
     pub index: usize,
-    pub cascade: bool,
+    pub on_delete: OnDelete,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -122,7 +152,16 @@ impl Schema {
         for t in &self.tables {
             tables.push_str(&format!("table {}\n", t.name));
             for c in &t.cols {
-                tables.push_str(&format!("  {} {:?} {} {:?}\n", c.name, c.ty, c.not_null, c.references));
+                // `restrict` et `cascade` gardent leur forme d'origine
+                // (`false`, `true`) : l'empreinte d'une base déjà écrite ne
+                // change pas.
+                let references = match c.references {
+                    None => "None".to_string(),
+                    Some((rt, OnDelete::Restrict)) => format!("Some(({rt}, false))"),
+                    Some((rt, OnDelete::Cascade)) => format!("Some(({rt}, true))"),
+                    Some((rt, OnDelete::SetNull)) => format!("Some(({rt}, set null))"),
+                };
+                tables.push_str(&format!("  {} {:?} {} {references}\n", c.name, c.ty, c.not_null));
             }
             for i in &t.indexes {
                 indexes.push_str(&format!("{} {} {:?}\n", self.trees[i.tree], i.unique, i.cols));

@@ -473,17 +473,26 @@ impl<'a> Parser<'a> {
                 self.expect(Tok::LParen, "name the referenced column: `references t(id)`")?;
                 let column = self.ident("a column name")?;
                 self.expect(Tok::RParen, "close with `)`")?;
-                let fix = "write `on delete cascade` or `on delete restrict` after `references t(id)`";
+                let fix =
+                    "write `on delete cascade`, `on delete restrict` or `on delete set null` after `references t(id)`";
                 self.expect_kw("on", fix)?;
                 self.expect_kw("delete", fix)?;
-                let cascade = if self.eat_kw("cascade") {
-                    true
+                let (cascade, set_null) = if self.eat_kw("cascade") {
+                    (true, false)
                 } else if self.eat_kw("restrict") {
-                    false
+                    (false, false)
+                } else if self.eat_kw("set") {
+                    self.expect_kw("null", fix)?;
+                    (false, true)
                 } else {
-                    return self.unexpected("`cascade` or `restrict`", fix);
+                    return self.unexpected("`cascade`, `restrict` or `set null`", fix);
                 };
-                col.references = Some(Reference { table, column, cascade });
+                col.references = Some(Reference {
+                    table,
+                    column,
+                    cascade,
+                    set_null,
+                });
             } else if self.is_kw("unique") {
                 let n = col.name.name.clone();
                 return self.unexpected(

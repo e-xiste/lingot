@@ -12,7 +12,7 @@ use crate::codec::RowLayout;
 use crate::db::{Reader, Store, StoreError, WriteTx};
 use crate::import::{IndexError, rebuild_table_indexes};
 use crate::rows::id_key;
-use crate::schema::{DefaultKind, Schema, TREE_FILES, TREE_META};
+use crate::schema::{DefaultKind, OnDelete, Schema, TREE_FILES, TREE_META};
 use crate::value::{ColType, Value, day_of, now_micros, write_text};
 use std::ops::Bound;
 
@@ -114,6 +114,9 @@ pub struct ModelColumn {
     pub not_null: bool,
     /// Nom de la table référencée.
     pub references: Option<String>,
+    /// Comportement à la suppression de la ligne référencée. `None` sans
+    /// référence, et pour un modèle enregistré avant que Lingot ne le note.
+    pub on_delete: Option<OnDelete>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,6 +224,7 @@ impl Model {
                             ty: type_name(schema, c.ty),
                             not_null: c.not_null,
                             references: c.references.map(|(rt, _)| schema.tables[rt].name.clone()),
+                            on_delete: c.references.map(|r| r.1),
                         })
                         .collect(),
                 })
@@ -242,8 +246,12 @@ impl Model {
     /// table notes
     ///   column id id not null
     ///   column owner id not null references auth_user
+    ///     on delete cascade
     /// tree t/notes
     /// ```
+    ///
+    /// La ligne `on delete` suit sa colonne : un modèle enregistré sans elle
+    /// se relit, le comportement y est seulement inconnu.
     pub fn to_text(&self) -> String {
         let mut out = String::from(MODEL_HEAD);
         out.push('\n');
@@ -266,6 +274,9 @@ impl Model {
                     out.push_str(&format!(" references {r}"));
                 }
                 out.push('\n');
+                if let Some(o) = c.on_delete {
+                    out.push_str(&format!("    on delete {}\n", o.keyword()));
+                }
             }
         }
         for t in &self.trees {
@@ -289,6 +300,13 @@ impl Model {
                     return None;
                 }
                 m.enums.last_mut()?.1.push(unescape(v));
+            } else if let Some(o) = line.strip_prefix("    on delete ") {
+                // Après une colonne qui référence une table, une fois.
+                let col = m.tables.last_mut().filter(|_| !in_enum)?.cols.last_mut()?;
+                if col.references.is_none() || col.on_delete.is_some() {
+                    return None;
+                }
+                col.on_delete = Some(OnDelete::from_keyword(o)?);
             } else if let Some(rest) = line.strip_prefix("  column ") {
                 if in_enum {
                     return None;
@@ -302,6 +320,7 @@ impl Model {
                     ty,
                     not_null: false,
                     references: None,
+                    on_delete: None,
                 };
                 while let Some(w) = words.next() {
                     match w {
@@ -1208,6 +1227,8 @@ mod tests {
     use crate::schema::{ColumnDef, IndexDef, SYS_TREES, TableDef};
 
     fn col(name: &str, ty: ColType, not_null: bool, references: Option<(usize, bool)>) -> ColumnDef {
+        let references =
+            references.map(|(t, cascade)| (t, if cascade { OnDelete::Cascade } else { OnDelete::Restrict }));
         ColumnDef {
             name: name.into(),
             ty,

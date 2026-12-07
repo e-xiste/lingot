@@ -26,7 +26,7 @@ fn col(name: &str, ty: ColType, not_null: bool, references: Option<(usize, bool)
         ty,
         not_null,
         default: DefaultKind::None,
-        references,
+        references: references.map(|(t, cascade)| (t, if cascade { OnDelete::Cascade } else { OnDelete::Restrict })),
     }
 }
 
@@ -121,19 +121,19 @@ fn schema() -> Schema {
         table: 1,
         col: 1,
         index: 0,
-        cascade: true,
+        on_delete: OnDelete::Cascade,
     });
     tables[1].children.push(ChildRef {
         table: 2,
         col: 1,
         index: 0,
-        cascade: true,
+        on_delete: OnDelete::Cascade,
     });
     tables[2].children.push(ChildRef {
         table: 3,
         col: 1,
         index: 0,
-        cascade: false,
+        on_delete: OnDelete::Restrict,
     });
     Schema {
         enums: Vec::new(),

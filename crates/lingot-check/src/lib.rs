@@ -18,7 +18,9 @@ mod writes;
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
 use ir::*;
 use lingot_store::migrate::Directive;
-use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TABLE_AUTH_USER, TableDef};
+use lingot_store::schema::{
+    ChildRef, ColumnDef, DefaultKind, IndexDef, OnDelete, SYS_TREES, TABLE_AUTH_USER, TableDef,
+};
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
 use lingot_syntax::template::Template;
@@ -669,7 +671,26 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                                 format!("write `{} id ... references {}(id)`", cd.name.name, r.table.name),
                             );
                         }
-                        Some((rt, r.cascade))
+                        if r.set_null && cd.not_null {
+                            c.err(
+                                "E0222",
+                                cd.name.span,
+                                format!(
+                                    "column `{}` is `not null` and `on delete set null`: deleting the `{}` row it references would leave it without a value",
+                                    cd.name.name, r.table.name
+                                ),
+                                format!(
+                                    "remove `not null` so the column can become null (`{0} id references {1}(id) on delete set null`), or keep `not null` with `on delete cascade` (the row is deleted too) or `on delete restrict` (the deletion is refused)",
+                                    cd.name.name, r.table.name
+                                ),
+                            );
+                        }
+                        let on_delete = match (r.cascade, r.set_null) {
+                            (true, _) => OnDelete::Cascade,
+                            (false, true) => OnDelete::SetNull,
+                            (false, false) => OnDelete::Restrict,
+                        };
+                        Some((rt, on_delete))
                     }
                 },
             };
@@ -884,7 +905,7 @@ fn link_children(schema: &mut Schema) {
     let mut links: Vec<(usize, ChildRef)> = Vec::new();
     for (ti, t) in schema.tables.iter().enumerate() {
         for (ci, col) in t.cols.iter().enumerate() {
-            if let Some((parent, cascade)) = col.references
+            if let Some((parent, on_delete)) = col.references
                 && let Some(index) = find_index(
                     schema,
                     &IndexReq {
@@ -900,7 +921,7 @@ fn link_children(schema: &mut Schema) {
                         table: ti,
                         col: ci,
                         index,
-                        cascade,
+                        on_delete,
                     },
                 ));
             }
