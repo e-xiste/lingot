@@ -1340,7 +1340,7 @@ fn view_admitted<R: Reader>(
     };
     let cursor = match cursor {
         Some(c) if view.paged() => Some(
-            crate::auth::b64_decode(c)
+            crate::auth::b64_decode_max(c, crate::auth::CURSOR_MAX)
                 .filter(|k| !k.is_empty())
                 .ok_or(ExecError::BadCursor)?,
         ),

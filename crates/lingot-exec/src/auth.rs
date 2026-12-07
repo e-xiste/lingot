@@ -71,8 +71,16 @@ pub fn b64_encode(data: &[u8]) -> String {
 }
 
 pub fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    b64_decode_max(s, 4096)
+}
+
+/// Un curseur porte la clé d'index de la dernière ligne lue : un texte trié
+/// long l'allonge d'autant. Sa borne est celle d'une ligne de requête.
+pub const CURSOR_MAX: usize = 64 * 1024;
+
+pub fn b64_decode_max(s: &str, max: usize) -> Option<Vec<u8>> {
     let b = s.as_bytes();
-    if b.len() % 4 == 1 || b.len() > 4096 {
+    if b.len() % 4 == 1 || b.len() > max {
         return None;
     }
     let mut out = Vec::with_capacity(b.len() * 3 / 4);

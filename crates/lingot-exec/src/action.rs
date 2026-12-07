@@ -12,6 +12,7 @@ fn write_error(e: WriteError) -> ExecError {
         WriteError::Unique(..) => ExecError::Failed("unique_violation".into()),
         WriteError::ForeignKey(..) => ExecError::Failed("foreign_key_violation".into()),
         WriteError::NotNull(..) => ExecError::Failed("invalid_param".into()),
+        WriteError::TooCostly => ExecError::Failed("too_costly".into()),
         WriteError::Store(e) => ExecError::Store(e),
     }
 }

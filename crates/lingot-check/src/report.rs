@@ -131,6 +131,9 @@ pub struct AccessEntry {
     pub policy: String,
     pub reads: Vec<String>,
     pub writes: Vec<String>,
+    /// Tables écrites par contrecoup d'une suppression : `docs (set null)`,
+    /// `likes (cascade)`. Ces lignes ne sont bornées par aucun compte.
+    pub on_delete: Vec<String>,
     /// Parcours qu'aucune égalité ne borne (unités `operator` seulement) :
     /// `<table> using <index>` ou `<table> in primary key order`.
     pub scans: Vec<String>,
@@ -263,6 +266,30 @@ fn cascade_from(p: &Program, table: usize, out: &mut BTreeSet<usize>, deleted: &
             }
         }
     }
+}
+
+/// Tables atteintes par la suppression d'une ligne de `table`, avec la façon
+/// dont elles le sont.
+fn follows(p: &Program, table: usize) -> BTreeSet<(usize, &'static str)> {
+    let mut out = BTreeSet::new();
+    let (mut todo, mut deleted) = (vec![table], BTreeSet::from([table]));
+    while let Some(t) = todo.pop() {
+        for ch in &p.schema.tables[t].children {
+            match ch.on_delete {
+                OnDelete::Restrict => {}
+                OnDelete::SetNull => {
+                    out.insert((ch.table, "set null"));
+                }
+                OnDelete::Cascade => {
+                    out.insert((ch.table, "cascade"));
+                    if deleted.insert(ch.table) {
+                        todo.push(ch.table);
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Vrai si l'expression source dépend de `session.user_id`, directement ou
@@ -929,6 +956,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             policy: v.policy_text.clone(),
             reads: names(p, &reads),
             writes: Vec::new(),
+            on_delete: Vec::new(),
             scans: scans.into_iter().collect(),
             declared_scans: declared.into_iter().collect(),
             auth: Vec::new(),
@@ -945,6 +973,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
     }
     for (ai, a) in p.actions.iter().enumerate() {
         let (mut reads, mut writes) = (BTreeSet::new(), BTreeSet::new());
+        let mut on_delete = BTreeSet::new();
         let mut scans = BTreeSet::new();
         if let Policy::Expr(e) = &a.policy {
             expr_tables(e, &mut reads);
@@ -998,6 +1027,9 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
                 CStmt::Delete { table, query, .. } => {
                     writes.insert(*table);
                     cascade(p, *table, &mut writes);
+                    for (ti, how) in follows(p, *table) {
+                        on_delete.insert(format!("{} ({how})", p.schema.tables[ti].name));
+                    }
                     let mut r = BTreeSet::new();
                     query_tables(query, &mut r);
                     r.remove(table);
@@ -1022,6 +1054,7 @@ pub fn access(p: &Program) -> Vec<AccessEntry> {
             policy: a.policy_text.clone(),
             reads: names(p, &reads),
             writes: names(p, &writes),
+            on_delete: on_delete.into_iter().collect(),
             scans: scans.into_iter().collect(),
             declared_scans: Vec::new(),
             auth: a.auth.names().iter().map(|n| n.to_string()).collect(),
@@ -1058,6 +1091,11 @@ pub fn access_json(p: &Program) -> String {
                 scans
             } else {
                 format!("{scans},\"declared_scans\":{}", json_list(&e.declared_scans))
+            };
+            let scans = if e.on_delete.is_empty() {
+                scans
+            } else {
+                format!("{scans},\"on_delete\":{}", json_list(&e.on_delete))
             };
             // `auth` n'apparaît que pour une action qui appelle `auth_*`.
             let auth = if e.auth.is_empty() {
@@ -1273,6 +1311,12 @@ pub fn access_text(p: &Program) -> String {
         }
         if !e.writes.is_empty() {
             out.push_str(&format!("  writes: {}\n", e.writes.join(", ")));
+        }
+        if !e.on_delete.is_empty() {
+            out.push_str(&format!(
+                "  on delete: {} (rows of any account)\n",
+                e.on_delete.join(", ")
+            ));
         }
         if !e.scans.is_empty() {
             out.push_str(&format!(

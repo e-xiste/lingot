@@ -758,3 +758,15 @@ Ouverts, trouvés au passage : **une suppression en cascade n'est bornée par au
 ### Cascade en cycle (7 décembre 2026)
 
 Une ligne qui se référence elle-même en `on delete cascade`, ou un cycle de lignes, faisait déborder la pile à la suppression : le serveur s'arrêtait. Défaut antérieur aux ajouts du jour, trouvé par le sous-agent. Corrigé : une cascade ne relance pas la suppression d'une ligne déjà en cours. Test `a_cascade_through_a_cycle_ends`, qui déborde sans la correction. Restent ouverts : une cascade n'a pas de budget de lignes, et une très longue chaîne (chaque ligne parente de la suivante) descend d'autant dans la pile.
+
+### Rapport n° 22 du testeur (7 décembre 2026, binaire 462b632)
+
+Les trois ajouts tiennent : 143 comparaisons de résultats avec un calcul indépendant, 424 requêtes `starts_with`, plans et rapport d'accès de Réservations inchangés, constat `scope` non assoupli. Défauts trouvés et corrigés :
+
+- **Haute, antérieur** : une suppression en cascade débordait la pile et arrêtait le serveur, pour un cycle mais aussi pour une chaîne droite de 30 000 lignes ; un seul compte ordinaire suffisait, et l'attaque se rejouait après redémarrage. Ma première correction (cycle seulement, commit 08fa287) ne suffisait pas. La suppression est réécrite sans récursion, avec les lignes déjà vues. Test : cycle, chaîne de 30 000, plafond.
+- **Moyenne** : une cascade large n'avait pas de budget (400 000 lignes en 1,5 s, écritures retenues autant). Plafond de 100 000 lignes dépendantes par suppression (`CASCADE_MAX`), sinon `too_costly`. Choix strict : une suppression plus large devra passer par les écritures par lots, en cours.
+- **Moyenne, antérieur** : un curseur de plus de 4 096 caractères était refusé ; un texte trié long en fin de page coupait la liste pour tous ses lecteurs. Borne portée à 64 Kio pour les curseurs.
+- **Basse** : `lingot access` dit maintenant quelles tables une suppression atteint par `cascade` ou `set null` (`on delete: ...`, champ JSON `on_delete`).
+- **Basse** : paramètre vide et `starts_with`, écrit dans la spécification.
+
+Non corrigé : `id ... references t(id) on delete set null` sur la clé primaire compile sans effet ; un curseur passe d'une vue à une autre de même clé (sans fuite). Non revérifié par le testeur.

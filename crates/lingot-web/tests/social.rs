@@ -1135,9 +1135,45 @@ fn a_cascade_through_a_cycle_ends() {
             assert!(delete_row(w, s, n, a)?);
             assert_eq!(count(), 1);
             assert!(!delete_row(w, s, n, b)?);
-            let _ = other;
             assert_indexes_consistent(w, s);
+            // Une chaîne droite de 30 000 lignes : la pile ne s'y enfonce pas.
+            let mut last = other;
+            for _ in 0..30_000 {
+                let next = node("link")?.unwrap();
+                link(next, last)?;
+                last = next;
+            }
+            assert!(delete_row(w, s, n, other)?);
+            assert_eq!(count(), 0);
+            assert_indexes_consistent(w, s);
+            // Au-delà du plafond de lignes dépendantes : refus.
+            let root = node("root")?.unwrap();
+            for _ in 0..=lingot_store::rows::CASCADE_MAX {
+                let c = node("c")?.unwrap();
+                link(c, root)?;
+            }
+            assert_eq!(delete_row(w, s, n, root), Err(WriteError::TooCostly));
             Ok(())
         })
         .unwrap();
+}
+
+/// Un texte trié de 5 000 caractères en fin de page : son curseur, long
+/// d'autant, est accepté et la liste se lit jusqu'au bout (il était refusé
+/// au-delà de 4 096 caractères, et la liste s'arrêtait là pour tous).
+#[tokio::test]
+async fn a_cursor_after_a_long_text_still_pages() {
+    let base = Base::new("long-cursor");
+    let s = base.serve(LEXICON).await.unwrap_or_else(|e| panic!("{e}"));
+    let port = s.port;
+    let mut ids = Vec::new();
+    for n in 0..9 {
+        let w = format!("k{}{n}", "x".repeat(5_000));
+        let body = format!("{{\"lang\":\"zz\",\"w\":\"{w}\"}}");
+        ids.push(id_of(&op(port, "POST", "/_test/words", &body).await));
+    }
+    let got = pages_q(port, "/api/find-paged?lang=zz&q=k").await;
+    assert_eq!(got.len(), 3, "{got:?}");
+    assert_eq!(got.concat(), ids);
+    s.server.abort();
 }

@@ -7,6 +7,11 @@ use crate::schema::{IndexDef, OnDelete, Schema, TREE_FILES, TREE_META, TableDef}
 use crate::value::Value;
 use std::ops::Bound;
 
+/// Lignes dépendantes (supprimées par `cascade`, détachées par `set null`)
+/// qu'une seule suppression peut entraîner : au-delà, elle retiendrait les
+/// autres écritures trop longtemps.
+pub const CASCADE_MAX: usize = 100_000;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WriteError {
     /// Contrainte `unique` violée (table, index).
@@ -15,6 +20,8 @@ pub enum WriteError {
     ForeignKey(usize, usize),
     /// Valeur nulle dans une colonne `not null` (table, colonne).
     NotNull(usize, usize),
+    /// Une suppression entraîne plus de `CASCADE_MAX` lignes dépendantes.
+    TooCostly,
     Store(StoreError),
 }
 
@@ -283,67 +290,72 @@ fn child_ids(w: &WriteTx, s: &Schema, table: usize, index: usize, id: u64) -> Re
 /// colonne passe à `null`, leurs index suivent) ou font refuser la
 /// suppression (`restrict`). Rend `false` si la ligne n'existe pas.
 pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, WriteError> {
-    delete_rec(w, s, ti, id, &mut Vec::new())
-}
-
-/// `open` : les lignes en cours de suppression plus haut dans la cascade.
-/// Une ligne qui se référence elle-même, ou un cycle de lignes, ne relance
-/// pas sa propre suppression.
-fn delete_rec(w: &WriteTx, s: &Schema, ti: usize, id: u64, open: &mut Vec<(usize, u64)>) -> Result<bool, WriteError> {
-    let t = &s.tables[ti];
-    let mut row = Vec::new();
-    if !w.get(t.tree, &id_key(id), &mut row)? {
+    if !w.get(s.tables[ti].tree, &id_key(id), &mut Vec::new())? {
         return Ok(false);
     }
-    let mut detached_self = false;
-    for child in &t.children {
-        let ids = child_ids(w, s, child.table, child.index, id)?;
-        if ids.is_empty() {
+    // Parcours sans récursion : une chaîne de lignes aussi longue qu'on veut
+    // ne descend pas dans la pile. `seen` : une ligne n'est prise qu'une
+    // fois, même atteinte par deux chemins ou par un cycle.
+    let mut seen = std::collections::HashSet::from([(ti, id)]);
+    let mut stack = vec![(ti, id, false)];
+    let mut touched = 0usize;
+    let mut row = Vec::new();
+    let mut buf = Vec::new();
+    let mut key = Vec::new();
+    while let Some((ti, id, expanded)) = stack.pop() {
+        let t = &s.tables[ti];
+        if !expanded {
+            stack.push((ti, id, true));
+            for child in &t.children {
+                let ids = child_ids(w, s, child.table, child.index, id)?;
+                if ids.is_empty() {
+                    continue;
+                }
+                touched += ids.len();
+                if touched > CASCADE_MAX {
+                    return Err(WriteError::TooCostly);
+                }
+                match child.on_delete {
+                    OnDelete::Restrict => return Err(WriteError::ForeignKey(child.table, child.col)),
+                    OnDelete::Cascade => {
+                        for cid in ids {
+                            if seen.insert((child.table, cid)) {
+                                stack.push((child.table, cid, false));
+                            }
+                        }
+                    }
+                    OnDelete::SetNull => {
+                        let ct = &s.tables[child.table];
+                        for cid in ids {
+                            if !w.get(ct.tree, &id_key(cid), &mut buf)? {
+                                continue;
+                            }
+                            let old = ct.layout.decode(&buf, cid);
+                            let mut new = old.clone();
+                            new[child.col] = Value::Null;
+                            update_row(w, s, child.table, cid, &old, &new)?;
+                        }
+                    }
+                }
+            }
             continue;
         }
-        match child.on_delete {
-            OnDelete::Restrict => return Err(WriteError::ForeignKey(child.table, child.col)),
-            OnDelete::Cascade => {
-                open.push((ti, id));
-                for cid in ids {
-                    if !open.contains(&(child.table, cid)) {
-                        delete_rec(w, s, child.table, cid, open)?;
-                    }
-                }
-                open.pop();
-            }
-            OnDelete::SetNull => {
-                let ct = &s.tables[child.table];
-                let mut buf = Vec::new();
-                for cid in ids {
-                    if !w.get(ct.tree, &id_key(cid), &mut buf)? {
-                        continue;
-                    }
-                    let old = ct.layout.decode(&buf, cid);
-                    let mut new = old.clone();
-                    new[child.col] = Value::Null;
-                    update_row(w, s, child.table, cid, &old, &new)?;
-                    // Une ligne qui se référence elle-même vient de changer.
-                    detached_self |= child.table == ti && cid == id;
-                }
+        // Les dépendances sont traitées : la ligne est relue (un `set null`
+        // a pu la changer) et ses index se retirent d'après ses valeurs
+        // courantes.
+        if !w.get(t.tree, &id_key(id), &mut row)? {
+            continue;
+        }
+        let vals = t.layout.decode(&row, id);
+        for idx in &t.indexes {
+            if index_key(idx, &vals, id, &mut key) {
+                w.del(idx.tree, &key)?;
             }
         }
-    }
-    // Relue si elle a été détachée d'elle-même : ses index se retirent
-    // d'après ses valeurs courantes.
-    if detached_self && !w.get(t.tree, &id_key(id), &mut row)? {
-        return Ok(false);
-    }
-    let vals = t.layout.decode(&row, id);
-    let mut key = Vec::new();
-    for idx in &t.indexes {
-        if index_key(idx, &vals, id, &mut key) {
-            w.del(idx.tree, &key)?;
+        for &c in t.layout.file_cols() {
+            drop_file(w, &vals[c])?;
         }
+        w.del(t.tree, &id_key(id))?;
     }
-    for &c in t.layout.file_cols() {
-        drop_file(w, &vals[c])?;
-    }
-    w.del(t.tree, &id_key(id))?;
     Ok(true)
 }

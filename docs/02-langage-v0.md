@@ -1364,3 +1364,11 @@ Ligne unique absente : liste vide. Restent refusés : colonne non unique ou part
 ### `starts_with(t, p)`
 
 Vrai si `t` commence par `p`, octet pour octet ; `null` si l'un est `null` ; vrai pour tout texte non nul si `p` est vide. Dans un `where`, sur une colonne, c'est un intervalle sur cette colonne : même plan et mêmes index qu'une paire d'inégalités, et comme elles il ne borne pas la table à lui seul.
+
+Un paramètre texte envoyé vide vaut `null` : `starts_with(x.w, :q)` ne rend alors aucune ligne. Pour « champ vide = toute la liste » : `starts_with(x.w, coalesce(:q, ''))`.
+
+### Bornes d'une suppression
+
+Une suppression entraîne au plus 100 000 lignes dépendantes (supprimées par `cascade` ou détachées par `set null`) ; au-delà : 400 `too_costly`, rien n'est écrit. Les cycles (ligne parente d'elle-même, tables qui se référencent) et les longues chaînes se suppriment normalement. `lingot access` ajoute à une action qui supprime la ligne `on delete: likes (cascade), docs (set null) (rows of any account)` : ces lignes ne sont bornées par aucun compte.
+
+Un curseur de page peut atteindre 64 Kio (il porte la clé de tri de la dernière ligne).
