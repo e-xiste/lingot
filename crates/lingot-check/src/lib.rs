@@ -127,8 +127,9 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 21] = [
+const BUILTIN_FUNCS: [&str; 22] = [
     "contains",
+    "starts_with",
     "only",
     "file_name",
     "file_size",

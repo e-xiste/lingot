@@ -250,8 +250,9 @@ pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
             (match &s.access {
                 Access::Point { id } => any_expr(id, pred),
                 Access::Scan => false,
-                Access::Range { eq, lo, hi, .. } => {
-                    eq.iter().any(|x| any_expr(x, pred)) || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
+                Access::Range { eq, lo, hi, prefix, .. } => {
+                    eq.iter().chain(prefix).any(|x| any_expr(x, pred))
+                        || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
                 }
             }) || s.on.iter().chain(&s.post).any(|x| any_expr(x, pred))
         })
@@ -275,6 +276,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             slots_of(a, out);
             slots_of(b, out);
@@ -305,8 +307,8 @@ fn query_slots(q: &Query, out: &mut Vec<usize>) {
         match &s.access {
             Access::Point { id } => slots_of(id, out),
             Access::Scan => {}
-            Access::Range { eq, lo, hi, .. } => {
-                eq.iter().for_each(|x| slots_of(x, out));
+            Access::Range { eq, lo, hi, prefix, .. } => {
+                eq.iter().chain(prefix).for_each(|x| slots_of(x, out));
                 for b in [lo, hi].into_iter().flatten() {
                     slots_of(&b.0, out);
                 }
@@ -334,6 +336,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             expr_tables(a, out);
             expr_tables(b, out);
@@ -358,8 +361,8 @@ pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
         match &s.access {
             Access::Point { id } => expr_tables(id, out),
             Access::Scan => {}
-            Access::Range { eq, lo, hi, .. } => {
-                eq.iter().for_each(|x| expr_tables(x, out));
+            Access::Range { eq, lo, hi, prefix, .. } => {
+                eq.iter().chain(prefix).for_each(|x| expr_tables(x, out));
                 for b in [lo, hi].into_iter().flatten() {
                     expr_tables(&b.0, out);
                 }
@@ -1495,6 +1498,26 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
+            "starts_with" => {
+                if !arity(self, 2, "starts_with(text, prefix)") {
+                    return None;
+                }
+                let a = self.expr(unit, scopes, penv, &args[0], Some(ColType::Text), aggs);
+                let b = self.expr(unit, scopes, penv, &args[1], Some(ColType::Text), aggs);
+                let (a, b) = (a?, b?);
+                for (t, x, what) in [(&a, &args[0], "first"), (&b, &args[1], "second")] {
+                    if t.ty != Some(ColType::Text) || matches!(t.e, CExpr::Const(Value::Null)) {
+                        let got = t.ty.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                        self.mismatch(x.span, &format!("{what} argument of `starts_with`"), ColType::Text, got);
+                        return None;
+                    }
+                }
+                Some(Typed {
+                    e: CExpr::StartsWith(Box::new(a.e), Box::new(b.e)),
+                    ty: Some(ColType::Bool),
+                    nullable: a.nullable || b.nullable,
+                })
+            }
             "only" => {
                 if !arity(self, 2, "only(text, characters)") {
                     return None;
@@ -1616,7 +1639,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `starts_with(text, prefix)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -2202,9 +2225,22 @@ impl<'a> Compiler<'a> {
             // Égalités utilisables : une par colonne.
             let mut eqs: Vec<(usize, usize, CExpr)> = Vec::new(); // (col, conj, rhs)
             let mut ranges: Vec<(usize, usize, CmpOp, CExpr)> = Vec::new();
+            // `starts_with(colonne, préfixe)` : un intervalle sur la colonne.
+            let mut prefixes: Vec<(usize, usize, CExpr)> = Vec::new(); // (col, conj, préfixe)
             for (ci, c) in conjs.iter().enumerate() {
                 if c.used || !usable(c, src, pick, &bound) {
                     continue;
+                }
+                if let CExpr::StartsWith(x, y) = &c.expr
+                    && let CExpr::Col { slot, col } = **x
+                    && slot == src.slot
+                    && col != 0
+                {
+                    let mut d = Vec::new();
+                    slots_of(y, &mut d);
+                    if !d.contains(&src.slot) && !prefixes.iter().any(|p| p.0 == col) {
+                        prefixes.push((col, ci, (**y).clone()));
+                    }
                 }
                 if let CExpr::Cmp(op, a, b) = &c.expr {
                     for (x, y, op) in [(a, b, *op), (b, a, flip(*op))] {
@@ -2272,9 +2308,10 @@ impl<'a> Compiler<'a> {
                     }
                     order_tail_used = true;
                 }
+                let ranged = ranges.iter().map(|r| r.0).chain(prefixes.iter().map(|p| p.0));
                 let range_col = match tail.first() {
-                    Some(t) => Some(t.0).filter(|c| ranges.iter().any(|r| r.0 == *c)),
-                    None => ranges.iter().map(|r| r.0).find(|c| !eq_set.contains(c)),
+                    Some(t) => Some(t.0).filter(|c| ranged.clone().any(|r| r == *c)),
+                    None => ranged.clone().find(|c| !eq_set.contains(c)),
                 };
                 if tail.is_empty()
                     && let Some(rc) = range_col
@@ -2309,7 +2346,13 @@ impl<'a> Compiler<'a> {
                     }
                 }
                 let (mut lo, mut hi) = (None, None);
-                if let Some(rc) = range_col {
+                // Le préfixe borne à lui seul les deux côtés ; d'autres
+                // inégalités sur la même colonne restent des filtres.
+                let prefix = range_col.and_then(|rc| prefixes.iter().find(|p| p.0 == rc)).map(|p| {
+                    conjs[p.1].used = true;
+                    p.2.clone()
+                });
+                if let Some(rc) = range_col.filter(|_| prefix.is_none()) {
                     for r in ranges.iter().filter(|r| r.0 == rc) {
                         match r.2 {
                             CmpOp::Gt | CmpOp::Ge if lo.is_none() => {
@@ -2334,6 +2377,7 @@ impl<'a> Compiler<'a> {
                     eq_cols,
                     lo,
                     hi,
+                    prefix,
                     at_most_one,
                 }
             };
@@ -4219,6 +4263,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
     Some(match e {
         CExpr::Col { .. } | CExpr::SeriesValue(_) => return None,
         CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::StartsWith(a, b) => CExpr::StartsWith(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Only(a, b) => CExpr::Only(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Lower(a) => CExpr::Lower(Box::new(regroup(a, group_by)?)),
         CExpr::Length(a) => CExpr::Length(Box::new(regroup(a, group_by)?)),
@@ -4275,8 +4320,8 @@ fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
         match &s.access {
             Access::Point { id } => each(id),
             Access::Scan => {}
-            Access::Range { eq, lo, hi, .. } => {
-                eq.iter().for_each(&mut each);
+            Access::Range { eq, lo, hi, prefix, .. } => {
+                eq.iter().chain(prefix).for_each(&mut each);
                 [lo, hi].into_iter().flatten().for_each(|b| each(&b.0));
             }
         }
@@ -4304,6 +4349,7 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             visit_expr_ref(a, f);
             visit_expr_ref(b, f);
@@ -4334,6 +4380,7 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             visit_expr(a, f);
             visit_expr(b, f);
@@ -4359,7 +4406,15 @@ fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
 pub fn index_only(schema: &Schema, q: &mut Query) {
     for si in 0..q.steps.len() {
         let (slot, table) = (q.steps[si].slot, q.steps[si].table);
-        let Access::Range { index, eq, lo, hi, .. } = &q.steps[si].access else {
+        let Access::Range {
+            index,
+            eq,
+            lo,
+            hi,
+            prefix,
+            ..
+        } = &q.steps[si].access
+        else {
             continue;
         };
         let mut used: Vec<usize> = Vec::new();
@@ -4380,7 +4435,8 @@ pub fn index_only(schema: &Schema, q: &mut Query) {
         let Some(current) = t.indexes.get(*index) else {
             continue;
         };
-        let free_order = (!q.sort.is_empty() || q.grouped) && q.page.is_none() && lo.is_none() && hi.is_none();
+        let free_order =
+            (!q.sort.is_empty() || q.grouped) && q.page.is_none() && lo.is_none() && hi.is_none() && prefix.is_none();
         let n = eq.len();
         let chosen = if covers(current) {
             Some(*index)

@@ -490,3 +490,203 @@ fn the_access_report_lists_the_tables_a_deletion_sets_to_null() {
         "notes, threads, topics"
     );
 }
+
+// ---- 3. `starts_with(texte, préfixe)` ----
+
+/// Une vue publique de `profiles` avec ce `where` et cette fin.
+fn people(params: &str, cond: &str, tail: &str) -> String {
+    format!(
+        "view v({params}) as select a.id, a.handle from profiles a where {cond} {tail};
+         policy v: public;"
+    )
+}
+
+#[test]
+fn starts_with_bounds_the_index_like_an_interval() {
+    // Sur la colonne du tri, avec un parcours déclaré.
+    let p = prog(&people(
+        "q text",
+        "starts_with(a.handle, :q)",
+        "order by a.handle, a.id limit 10 scan (profiles)",
+    ));
+    assert_eq!(
+        plan(&p, "v"),
+        "Policy public
+IndexRange profiles using u/profiles/handle where starts_with(handle, :q) (declared scan)
+Limit 10
+indexes: u/profiles/handle
+rows read at most: 11
+"
+    );
+    let q = &p.views[0].query;
+    match &q.steps[0].access {
+        Access::Range { eq, lo, hi, prefix, .. } => {
+            assert!(eq.is_empty() && lo.is_none() && hi.is_none());
+            assert_eq!(prefix, &Some(CExpr::Param(0)));
+        }
+        other => panic!("{other:?}"),
+    }
+    // La condition est toute dans l'accès : aucun filtre ne la rejoue.
+    assert!(q.steps[0].on.is_empty() && q.sort.is_empty());
+
+    // Le même plan, les mêmes index qu'un intervalle sur la colonne.
+    for (cond, tail) in [
+        // Après une égalité : borné, sans `scan`.
+        ("a.org = :org and {}", "order by a.slug, a.id limit 10"),
+        ("a.org = :org and {}", "order by a.slug desc, a.id limit 10"),
+        ("a.org = :org and {}", "order by a.slug, a.id page 10"),
+        // Sans tri sur la colonne : l'intervalle choisit quand même l'index.
+        ("a.org = :org and {}", "limit 10"),
+        ("a.city = :org and {}", "order by a.slug, a.id limit 10"),
+        ("{}", "order by a.slug desc, a.id limit 10 scan (profiles)"),
+    ] {
+        let with = |c: &str| {
+            let p = prog(&people("org text, q text, hi text", &cond.replace("{}", c), tail));
+            let e = explain(&p, "v").unwrap();
+            let shape: Vec<String> = e
+                .plan
+                .iter()
+                .map(|l| l.split(" where ").next().unwrap().to_string())
+                .collect();
+            let mut trees = p.schema.trees.clone();
+            trees.sort();
+            (shape, e.indexes, trees, e.plan)
+        };
+        let prefix = with("starts_with(a.slug, :q)");
+        let interval = with("a.slug >= :q and a.slug < :hi");
+        assert_eq!(prefix.0, interval.0, "{cond} {tail}");
+        assert_eq!(prefix.1, interval.1, "{cond} {tail}");
+        assert_eq!(prefix.2, interval.2, "{cond} {tail}");
+        assert!(
+            prefix
+                .3
+                .iter()
+                .any(|l| l.contains("starts_with(slug, :q)") && l.contains("IndexRange profiles")),
+            "{:?}",
+            prefix.3
+        );
+        assert!(!prefix.3.iter().any(|l| l.contains("Filter")), "{:?}", prefix.3);
+    }
+    // Un littéral, ou une expression qui ne lit pas la ligne.
+    for arg in ["'ab'", "lower(:q)", "coalesce(:q, '')"] {
+        let p = prog(&people(
+            "org text, q text = null",
+            &format!("a.org = :org and starts_with(a.slug, {arg})"),
+            "order by a.slug, a.id limit 10",
+        ));
+        let text = plan(&p, "v");
+        assert!(
+            text.contains("IndexRange profiles using u/profiles/org+slug where org = :org and starts_with(slug, "),
+            "{text}"
+        );
+        assert!(!text.contains("Filter"), "{text}");
+    }
+}
+
+#[test]
+fn starts_with_alone_bounds_nothing() {
+    // Comme un intervalle : sans égalité ni `scan`, la table n'est pas
+    // bornée (le préfixe peut être vide).
+    for cond in ["starts_with(a.handle, :q)", "starts_with(a.handle, 'ab')"] {
+        let e = errs(&people("q text", cond, "order by a.handle, a.id limit 10"));
+        assert_eq!(e.len(), 1, "{e:#?}");
+        assert_eq!(e[0].0, "E0401", "{e:#?}");
+        assert!(e[0].2.contains("scan (profiles)"), "{e:#?}");
+    }
+}
+
+#[test]
+fn starts_with_elsewhere_is_a_plain_test() {
+    // Sur une expression, ou sur une colonne que le tri n'atteint pas : un
+    // filtre.
+    for (cond, tail) in [
+        (
+            "a.org = :org and starts_with(lower(a.slug), :q)",
+            "order by a.slug, a.id limit 10",
+        ),
+        (
+            "a.org = :org and starts_with(a.city, :q)",
+            "order by a.slug, a.id limit 10",
+        ),
+        (
+            "a.org = :org and starts_with(:q, a.slug)",
+            "order by a.slug, a.id limit 10",
+        ),
+        (
+            "a.org = :org and not starts_with(a.slug, :q)",
+            "order by a.slug, a.id limit 10",
+        ),
+        (
+            "a.org = :org and (starts_with(a.slug, :q) or a.city = 'x')",
+            "order by a.slug, a.id limit 10",
+        ),
+        // La colonne est déjà fixée par une égalité.
+        ("a.org = :org and a.slug = :org and starts_with(a.slug, :q)", "limit 10"),
+    ] {
+        let p = prog(&people("org text, q text", cond, tail));
+        let text = plan(&p, "v");
+        assert!(
+            text.contains("\n  Filter ") && text.contains("starts_with("),
+            "{cond}: {text}"
+        );
+        assert!(!text.contains("where org = :org and starts_with"), "{cond}: {text}");
+    }
+    // Une autre inégalité sur la même colonne reste un filtre du parcours.
+    let p = prog(&people(
+        "org text, q text, after text",
+        "a.org = :org and starts_with(a.slug, :q) and a.slug > :after",
+        "order by a.slug, a.id limit 10",
+    ));
+    let text = plan(&p, "v");
+    assert!(
+        text.contains("where org = :org and starts_with(slug, :q)\n  Filter profiles.slug > :after\n"),
+        "{text}"
+    );
+    // Projection, `check` d'une vue, règle, action, prédicat, fonction.
+    prog(
+        "predicate official(h text) as starts_with(:h, 'team-');
+         function tagged(h text) as starts_with(:h, '#');
+         view v(q text) as
+           check starts_with(:q, 'a') else 'bad_prefix'
+           select a.id, starts_with(a.handle, :q) as hit, official(a.handle) as official, tagged(a.city) as tagged
+           from profiles a where a.org = :q order by a.slug, a.id limit 10;
+         policy v: public;
+         action rename(handle text) as
+         begin
+           check starts_with(:handle, 'u-') else 'bad_handle';
+           update profiles set handle = :handle where user_id = session.user_id;
+         end;
+         policy rename: authenticated;",
+    );
+}
+
+#[test]
+fn starts_with_takes_two_texts() {
+    let view = |call: &str| {
+        people(
+            "org text, q text, n int",
+            &format!("a.org = :org and {call}"),
+            "limit 10",
+        )
+    };
+    for (call, code, message) in [
+        ("starts_with(a.slug)", "E0204", "starts_with"),
+        ("starts_with(a.slug, :q, :q)", "E0204", "starts_with"),
+        ("starts_with(a.id, :q)", "E0205", "first argument of `starts_with`"),
+        ("starts_with(a.slug, :n)", "E0205", "second argument of `starts_with`"),
+        ("starts_with(a.slug, null)", "E0205", "second argument of `starts_with`"),
+        ("starts_with(a.slug, :q) = 1", "E0205", ""),
+    ] {
+        let e = errs(&view(call));
+        assert_eq!(e.len(), 1, "{call}: {e:#?}");
+        assert_eq!(e[0].0, code, "{call}: {e:#?}");
+        assert!(e[0].1.contains(message), "{call}: {e:#?}");
+    }
+    // Le nom est celui d'une fonction intégrée.
+    let e = errs("predicate starts_with(a text) as :a = 'x';");
+    assert_eq!(e[0].0, "E0207", "{e:#?}");
+    // Une fonction inconnue cite `starts_with` parmi celles qui existent.
+    let e = errs(&view("begins_with(a.slug, :q)"));
+    assert_eq!(e[0].0, "E0204", "{e:#?}");
+    assert!(e[0].2.contains("`starts_with(text, prefix)`"), "{e:#?}");
+}

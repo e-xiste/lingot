@@ -5,7 +5,7 @@ use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
 use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, write_text};
-use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
+use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -440,6 +440,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                 (Value::Text(t), Value::Text(p)) => Value::Bool(t.contains(&*p)),
                 _ => Value::Null,
             },
+            // Sensible à la casse, comme `=` ; un préfixe vide commence tout
+            // texte.
+            CExpr::StartsWith(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
+                (Value::Text(t), Value::Text(p)) => Value::Bool(t.starts_with(&*p)),
+                _ => Value::Null,
+            },
             CExpr::Only(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
                 (Value::Text(t), Value::Text(set)) => Value::Bool(t.chars().all(|c| set.contains(c))),
                 _ => Value::Null,
@@ -606,6 +612,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         eq: &[CExpr],
         lo: &Option<(CExpr, bool)>,
         hi: &Option<(CExpr, bool)>,
+        starts: &Option<CExpr>,
         s: &mut Slots,
     ) -> Result<Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>, ExecError> {
         let mut prefix = Vec::with_capacity(32);
@@ -615,6 +622,17 @@ impl<'a, R: Reader> Exec<'a, R> {
                 return Ok(None);
             }
             encode_key_part(&mut prefix, &idx.cols[i], &v);
+        }
+        if let Some(e) = starts {
+            // Les clés des textes qui commencent par cette valeur ont un
+            // début commun : le parcours est exactement cet intervalle.
+            let Value::Text(t) = self.eval(e, s)? else {
+                return Ok(None);
+            };
+            let mut start = prefix.clone();
+            encode_text_prefix(&mut start, &idx.cols[eq.len()], &t);
+            let end = prefix_end(&start);
+            return Ok(Some((prefix, start, end)));
         }
         if lo.is_none() && hi.is_none() {
             let end = prefix_end(&prefix);
@@ -765,9 +783,16 @@ impl<'a, R: Reader> Exec<'a, R> {
                     return Err(e);
                 }
             }
-            Access::Range { index, eq, lo, hi, .. } => {
+            Access::Range {
+                index,
+                eq,
+                lo,
+                hi,
+                prefix: starts,
+                ..
+            } => {
                 let idx = &t.indexes[*index];
-                if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, s)? {
+                if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, starts, s)? {
                     let lower = match cursor {
                         Some(c) => {
                             let in_range =

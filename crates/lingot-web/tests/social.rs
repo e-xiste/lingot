@@ -816,3 +816,271 @@ async fn a_not_null_cascade_becomes_set_null_by_dropping_not_null() {
     assert_eq!(threads(s.port).await, [(a, None, None)]);
     s.stop().await;
 }
+
+// ---- 3. `starts_with(texte, préfixe)` ----
+
+/// Des mots, parfois sans texte, rangés par langue.
+const LEXICON: &str = "
+table words (id id primary key, w text, lang text not null);
+
+action add_word(lang text, w text = null) as
+begin
+  let id = insert into words (w, lang) values (:w, :lang) returning id;
+  return :id as id;
+end;
+policy add_word: operator;
+expose action add_word as post \"/_test/words\";
+
+view find(q text) as
+  select x.id from words x where starts_with(x.w, :q) order by x.w, x.id limit 100 scan (words);
+policy find: public;
+expose view find as get \"/api/find\" rows only;
+
+view find_desc(q text) as
+  select x.id from words x where starts_with(x.w, :q) order by x.w desc, x.id limit 100 scan (words);
+policy find_desc: public;
+expose view find_desc as get \"/api/find-desc\" rows only;
+
+view find_in(lang text, q text) as
+  select x.id from words x where x.lang = :lang and starts_with(x.w, :q) order by x.w, x.id limit 100;
+policy find_in: public;
+expose view find_in as get \"/api/find-in\" rows only;
+
+view find_paged(lang text, q text) as
+  select x.id from words x where x.lang = :lang and starts_with(x.w, :q) order by x.w, x.id page 3;
+policy find_paged: public;
+expose view find_paged as get \"/api/find-paged\";
+
+view find_any(q text = null) as
+  select x.id from words x where starts_with(x.w, coalesce(:q, '')) order by x.w, x.id limit 100 scan (words);
+policy find_any: public;
+expose view find_any as get \"/api/find-any\" rows only;
+
+view find_maybe(q text = null) as
+  select x.id from words x where starts_with(x.w, :q) order by x.w, x.id limit 100 scan (words);
+policy find_maybe: public;
+expose view find_maybe as get \"/api/find-maybe\" rows only;
+
+view find_slow(q text) as
+  select x.id from words x where starts_with(x.w || '', :q) order by x.w, x.id limit 100 scan (words);
+policy find_slow: public;
+expose view find_slow as get \"/api/find-slow\" rows only;
+
+view flags(lang text, q text = null) as
+  select x.id, starts_with(x.w, :q) as hit, starts_with(x.w, '') as any, starts_with(x.w, 'a') as a_word
+  from words x where x.lang = :lang order by x.id limit 100;
+policy flags: public;
+expose view flags as get \"/api/flags\" rows only;
+
+page \"/login\" () render \"login.html\";
+";
+
+/// Encode un texte pour une chaîne de requête.
+fn pct(s: &str) -> String {
+    s.bytes().map(|b| format!("%{b:02X}")).collect()
+}
+
+const MAX: char = '\u{10FFFF}';
+
+#[tokio::test(flavor = "multi_thread")]
+async fn starts_with_reads_exactly_the_matching_rows() {
+    let base = Base::new("starts-with");
+    let s = base.serve(LEXICON).await.unwrap_or_else(|e| panic!("{e}"));
+    let port = s.port;
+    let max = MAX.to_string();
+    let texts: Vec<String> = [
+        "a",
+        "ab",
+        "abc",
+        "abd",
+        "ac",
+        "b",
+        "A",
+        "Ab",
+        "aB",
+        "é",
+        "éa",
+        "éb",
+        "e",
+        "ez",
+        "f",
+        "日本",
+        "日本語",
+        "日",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain([
+        format!("a{max}"),
+        format!("a{max}b"),
+        format!("a{max}{max}"),
+        max.clone(),
+        format!("{max}a"),
+        format!("{max}{max}"),
+    ])
+    .collect();
+    // (id, texte, langue) ; chaque texte dans deux langues, et deux mots
+    // sans texte.
+    let mut words: Vec<(u64, Option<String>, &str)> = Vec::new();
+    for lang in ["fr", "en"] {
+        for t in &texts {
+            let body = format!("{{\"lang\":\"{lang}\",\"w\":\"{t}\"}}");
+            words.push((
+                id_of(&op(port, "POST", "/_test/words", &body).await),
+                Some(t.clone()),
+                lang,
+            ));
+        }
+        let body = format!("{{\"lang\":\"{lang}\"}}");
+        words.push((id_of(&op(port, "POST", "/_test/words", &body).await), None, lang));
+    }
+    // Ce que la vue doit rendre : les mots qui commencent par `q`, dans
+    // l'ordre des octets (celui de l'index), puis par `id`.
+    let expected = |q: &str, lang: Option<&str>, desc: bool| -> Vec<u64> {
+        let mut hits: Vec<(&String, u64)> = words
+            .iter()
+            .filter(|(_, _, l)| lang.is_none_or(|x| x == *l))
+            .filter_map(|(id, w, _)| w.as_ref().filter(|w| w.starts_with(q)).map(|w| (w, *id)))
+            .collect();
+        hits.sort_by(|a, b| {
+            let by_text = if desc { b.0.cmp(a.0) } else { a.0.cmp(b.0) };
+            by_text.then(a.1.cmp(&b.1))
+        });
+        hits.into_iter().map(|h| h.1).collect()
+    };
+    let ids = |path: String| async move {
+        let (status, body) = get(port, &path).await;
+        assert_eq!(status, 200, "{path}: {body}");
+        row_ids(&body)
+    };
+    let prefixes: Vec<String> = [
+        "a",
+        "ab",
+        "abc",
+        "abcd",
+        "A",
+        "Ab",
+        "é",
+        "éa",
+        "e",
+        "f",
+        "g",
+        "É",
+        "日",
+        "日本",
+        "日本語!",
+        "\u{e9}\u{301}",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .chain([
+        format!("a{max}"),
+        format!("a{max}{max}"),
+        format!("a{max}{max}{max}"),
+        max.clone(),
+        format!("{max}{max}"),
+        format!("{max}b"),
+    ])
+    .collect();
+    for q in &prefixes {
+        let e = pct(q);
+        let want = expected(q, None, false);
+        assert_eq!(ids(format!("/api/find?q={e}")).await, want, "{q:?}");
+        assert_eq!(
+            ids(format!("/api/find-desc?q={e}")).await,
+            expected(q, None, true),
+            "{q:?}"
+        );
+        assert_eq!(ids(format!("/api/find-any?q={e}")).await, want, "{q:?}");
+        // Le simple test, sans l'index, rend la même chose.
+        assert_eq!(ids(format!("/api/find-slow?q={e}")).await, want, "{q:?}");
+        for lang in ["fr", "en", "de"] {
+            let want = expected(q, Some(lang), false);
+            assert_eq!(
+                ids(format!("/api/find-in?lang={lang}&q={e}")).await,
+                want,
+                "{lang} {q:?}"
+            );
+            // Paginée : les mêmes lignes, page après page.
+            let pages = pages_q(port, &format!("/api/find-paged?lang={lang}&q={e}")).await;
+            assert_eq!(pages.concat(), want, "{lang} {q:?}");
+            assert!(pages.iter().all(|p| p.len() <= 3), "{pages:?}");
+        }
+    }
+    // Quelques résultats écrits en clair : la casse compte, un accent n'est
+    // pas sa lettre nue, le plus grand caractère ne déborde pas sur `b`.
+    let fr = |t: &str| {
+        words
+            .iter()
+            .find(|w| w.1.as_deref() == Some(t) && w.2 == "fr")
+            .unwrap()
+            .0
+    };
+    assert_eq!(
+        ids(format!("/api/find-in?lang=fr&q={}", pct("ab"))).await,
+        [fr("ab"), fr("abc"), fr("abd")]
+    );
+    assert_eq!(
+        ids(format!("/api/find-in?lang=fr&q={}", pct("é"))).await,
+        [fr("é"), fr("éa"), fr("éb")]
+    );
+    assert_eq!(ids("/api/find-in?lang=fr&q=e".to_string()).await, [fr("e"), fr("ez")]);
+    assert_eq!(ids("/api/find-in?lang=fr&q=A".to_string()).await, [fr("A"), fr("Ab")]);
+    let amax = format!("a{max}");
+    assert_eq!(
+        ids(format!("/api/find-in?lang=fr&q={}", pct(&amax))).await,
+        [fr(&amax), fr(&format!("a{max}b")), fr(&format!("a{max}{max}"))]
+    );
+    assert_eq!(
+        ids(format!("/api/find-in?lang=fr&q={}", pct(&max))).await,
+        [fr(&max), fr(&format!("{max}a")), fr(&format!("{max}{max}"))]
+    );
+
+    // Préfixe vide : tout texte non nul, jamais un mot sans texte.
+    let all = expected("", None, false);
+    assert_eq!(all.len(), 2 * texts.len());
+    assert_eq!(ids("/api/find-any".to_string()).await, all);
+    // Préfixe nul (un paramètre vide ou absent vaut `null`) : aucune ligne.
+    for path in ["/api/find-maybe", "/api/find-maybe?q="] {
+        assert_eq!(get(port, path).await, (200, "{\"rows\":[]}".to_string()), "{path}");
+    }
+
+    // En projection : vrai, faux, ou `null` dès qu'un côté est nul.
+    let (_, body) = get(port, &format!("/api/flags?lang=fr&q={}", pct("ab"))).await;
+    let null_word = words.iter().find(|w| w.1.is_none() && w.2 == "fr").unwrap().0;
+    for (t, hit, a_word) in [
+        ("ab", true, true),
+        ("abc", true, true),
+        ("a", false, true),
+        ("b", false, false),
+    ] {
+        let row = format!("{{\"id\":{},\"hit\":{hit},\"any\":true,\"a_word\":{a_word}}}", fr(t));
+        assert!(body.contains(&row), "{row}: {body}");
+    }
+    let row = format!("{{\"id\":{null_word},\"hit\":null,\"any\":null,\"a_word\":null}}");
+    assert!(body.contains(&row), "{row}: {body}");
+    let (_, body) = get(port, "/api/flags?lang=fr").await;
+    let row = format!("{{\"id\":{},\"hit\":null,\"any\":true,\"a_word\":true}}", fr("ab"));
+    assert!(body.contains(&row), "{row}: {body}");
+    s.stop().await;
+}
+
+/// Comme `pages`, pour un chemin qui porte déjà une chaîne de requête.
+async fn pages_q(port: u16, path: &str) -> Vec<Vec<u64>> {
+    let mut out = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let url = match &cursor {
+            Some(c) => format!("{path}&cursor={c}"),
+            None => path.to_string(),
+        };
+        let (status, body) = get(port, &url).await;
+        assert_eq!(status, 200, "{url}: {body}");
+        out.push(row_ids(&body));
+        cursor = next_cursor(&body);
+        if cursor.is_none() {
+            return out;
+        }
+        assert!(out.len() < 50, "the cursor loops: {out:?}");
+    }
+}

@@ -165,6 +165,9 @@ pub enum CExpr {
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
     /// octet pour octet. Un opérande nul donne nul.
     Contains(Box<CExpr>, Box<CExpr>),
+    /// `starts_with(texte, préfixe)` : `texte` commence par `préfixe`, octet
+    /// pour octet. Un opérande nul donne nul ; un préfixe vide donne vrai.
+    StartsWith(Box<CExpr>, Box<CExpr>),
     /// `only(t, caractères)` : vrai si chaque caractère de `t` figure dans
     /// la liste.
     Only(Box<CExpr>, Box<CExpr>),
@@ -321,6 +324,10 @@ pub enum Access {
         eq_cols: Vec<usize>,
         lo: Option<(CExpr, bool)>,
         hi: Option<(CExpr, bool)>,
+        /// `starts_with(colonne, préfixe)` sur la colonne suivante, à la
+        /// place de `lo` et `hi` : les textes non nuls qui commencent par
+        /// cette valeur. Un préfixe nul ne rend aucune ligne.
+        prefix: Option<CExpr>,
         /// Les égalités couvrent un index `unique` : une ligne au plus.
         at_most_one: bool,
     },

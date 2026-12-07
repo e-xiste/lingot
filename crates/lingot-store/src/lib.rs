@@ -10,7 +10,7 @@ pub mod schema;
 pub mod tz;
 pub mod value;
 
-pub use codec::{KeyCol, RowLayout, encode_key_part, prefix_end};
+pub use codec::{KeyCol, RowLayout, encode_key_part, encode_text_prefix, prefix_end};
 pub use db::{ReadTx, Reader, Store, StoreError, WriteTx};
 pub use rows::{WriteError, delete_row, insert_row, update_row};
 pub use schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, OnDelete, Schema, TableDef};

@@ -215,6 +215,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
@@ -1482,6 +1483,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
@@ -1523,6 +1525,7 @@ impl Ex<'_> {
             CExpr::Today => "today()".into(),
             CExpr::SeriesValue(_) => "generate_series.value".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
@@ -1607,7 +1610,11 @@ impl Ex<'_> {
             | CExpr::Not(a)
             | CExpr::IsNull(a, _)
             | CExpr::InList(a, _) => self.sub(a, params, depth),
-            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Contains(a, b) | CExpr::Only(a, b) => {
+            CExpr::Coalesce(a, b)
+            | CExpr::Cmp(_, a, b)
+            | CExpr::Contains(a, b)
+            | CExpr::StartsWith(a, b)
+            | CExpr::Only(a, b) => {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
@@ -1668,6 +1675,7 @@ impl Ex<'_> {
                     eq,
                     lo,
                     hi,
+                    prefix: starts,
                     at_most_one,
                     ..
                 } => {
@@ -1681,6 +1689,9 @@ impl Ex<'_> {
                         .map(|(k, e)| format!("{} = {}", t.cols[k.col].name, self.expr(e, params)))
                         .collect();
                     if let Some(k) = ix.cols.get(eq.len()) {
+                        if let Some(e) = starts {
+                            conds.push(format!("starts_with({}, {})", t.cols[k.col].name, self.expr(e, params)));
+                        }
                         if let Some((e, inc)) = lo {
                             conds.push(format!(
                                 "{} {} {}",
