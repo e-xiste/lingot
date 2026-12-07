@@ -891,7 +891,7 @@ impl<'a> Compiler<'a> {
                         "E0205",
                         e.span,
                         format!("cannot apply `||` to `{na}` and `{nb}`: one side must be a `text`"),
-                        "`||` joins texts; start from a text, for example `'' || a || b`: an `int`, a `date`, a `timestamp` or an enum next to a text is converted",
+                        "`||` joins texts; start from a text, for example `'' || a || b`: an `int`, a decimal, a `date`, a `timestamp` or an enum next to a text is converted",
                     );
                     return None;
                 }
