@@ -189,7 +189,7 @@ pub fn at_text<'a>(doc: &'a str, tokens: &[String]) -> Option<&'a str> {
                     let end = skip_string(b, i)?;
                     let raw = &b[i + 1..end - 1];
                     let same = if raw.contains(&b'\\') {
-                        P { b, i }.string().is_some_and(|k| k == *t)
+                        key_eq(raw, t.as_bytes())
                     } else {
                         raw == t.as_bytes()
                     };
@@ -246,6 +246,71 @@ pub fn at_text<'a>(doc: &'a str, tokens: &[String]) -> Option<&'a str> {
     }
     let end = skip_value(b, i)?;
     doc.get(i..end)
+}
+
+/// Vrai si la clé échappée `raw` (le texte entre ses guillemets), une fois
+/// décodée, vaut `t`. Décodage à la volée, sans allocation : chaque octet ou
+/// échappement est comparé à la suite de `t`, et la comparaison s'arrête au
+/// premier écart (rapport n° 31, M1 : chaque clé échappée était décodée dans
+/// une `String`). Même résultat que `P::string` puis `==`, y compris pour un
+/// échappement invalide (faux).
+fn key_eq(raw: &[u8], t: &[u8]) -> bool {
+    let hex4 = |i: usize| -> Option<u32> {
+        let s = std::str::from_utf8(raw.get(i..i + 4)?).ok()?;
+        u32::from_str_radix(s, 16).ok()
+    };
+    let (mut i, mut j) = (0, 0);
+    while let Some(&c) = raw.get(i) {
+        if c != b'\\' {
+            if c < 0x20 || t.get(j) != Some(&c) {
+                return false;
+            }
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let ch = match raw.get(i + 1) {
+            Some(b'"') => '"',
+            Some(b'\\') => '\\',
+            Some(b'/') => '/',
+            Some(b'b') => '\u{8}',
+            Some(b'f') => '\u{c}',
+            Some(b'n') => '\n',
+            Some(b'r') => '\r',
+            Some(b't') => '\t',
+            Some(b'u') => {
+                let Some(mut cp) = hex4(i + 2) else {
+                    return false;
+                };
+                if (0xD800..0xDC00).contains(&cp) {
+                    if raw.get(i + 6..i + 8) != Some(&b"\\u"[..]) {
+                        return false;
+                    }
+                    match hex4(i + 8) {
+                        Some(lo) if (0xDC00..0xE000).contains(&lo) => {
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                            i += 6;
+                        }
+                        _ => return false,
+                    }
+                }
+                i += 4;
+                match char::from_u32(cp) {
+                    Some(ch) => ch,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+        i += 2;
+        let mut buf = [0u8; 4];
+        let enc = ch.encode_utf8(&mut buf).as_bytes();
+        if t.get(j..j + enc.len()) != Some(enc) {
+            return false;
+        }
+        j += enc.len();
+    }
+    j == t.len()
 }
 
 fn skip_ws(b: &[u8], mut i: usize) -> usize {
@@ -723,5 +788,100 @@ mod tests {
         // Racines scalaires.
         assert_eq!(at_text("12", &[]), Some("12"));
         assert_eq!(at_text("\"x\"", &pointer("/0").unwrap()), None);
+    }
+
+    /// La comparaison à la volée d'une clé échappée donne le même résultat
+    /// que son décodage complet (rapport n° 31, M1), sur des clés piégées :
+    /// échappements de contrôle, guillemet, barre oblique inverse, `\/`,
+    /// `\u` en majuscules et minuscules, accent, paire de substitution,
+    /// `~0`/`~1` venus d'un pointeur, préfixes et suffixes.
+    #[test]
+    fn escaped_keys_compare_like_their_decoding() {
+        let keys = [
+            r#"\n"#,
+            r#"\n00001"#,
+            r#"a\"b"#,
+            r#"\\"#,
+            r#"a\\b"#,
+            r#"\/"#,
+            r#"a\/b"#,
+            r#"\u00e9"#,
+            r#"\u00E9t\u00e9"#,
+            r#"é"#,
+            r#"\ud83d\ude00"#,
+            r#"x\uD83D\uDE00y"#,
+            r#"\t\r\b\f"#,
+            r#"\u0000k"#,
+            r#"~0"#,
+            r#"~1"#,
+            r#"a~1b\n"#,
+            r#"\u007e"#,
+            r#"\""#,
+            r#"\"\""#,
+            r#"\ud800"#,
+            r#"\udc00"#,
+            r#"\ud800\u0041"#,
+            r#"\x"#,
+            r#"\u00g1"#,
+            r#"\u00e"#,
+            r#"\"#,
+        ];
+        let tokens = [
+            "\n",
+            "\n00001",
+            "\n0000",
+            "\n000011",
+            "a\"b",
+            "\\",
+            "a\\b",
+            "/",
+            "a/b",
+            "é",
+            "été",
+            "😀",
+            "x😀y",
+            "\t\r\u{8}\u{c}",
+            "\u{0}k",
+            "~",
+            "~0",
+            "~1",
+            "a/b\n",
+            "a~1b\n",
+            "\"",
+            "\"\"",
+            "",
+            "x",
+            "e\u{301}",
+        ];
+        for raw in keys {
+            let quoted = format!("\"{raw}\"");
+            let decoded = P {
+                b: quoted.as_bytes(),
+                i: 0,
+            }
+            .string();
+            for t in tokens {
+                assert_eq!(
+                    key_eq(raw.as_bytes(), t.as_bytes()),
+                    decoded.as_deref() == Some(t),
+                    "{raw:?} against {t:?}"
+                );
+            }
+            if let Some(d) = &decoded {
+                assert!(key_eq(raw.as_bytes(), d.as_bytes()), "{raw:?}");
+            }
+        }
+        // Par `at_text` : un pointeur `~0`/`~1` vers une clé échappée.
+        let doc = canonical(r#"{"\n1":0,"a/b\n":1,"~\"":2,"\\é😀":3,"k\u0001":4}"#).unwrap();
+        for (p, want) in [
+            ("/a~1b\n", "1"),
+            ("/~0\"", "2"),
+            ("/\\é😀", "3"),
+            ("/k\u{1}", "4"),
+            ("/\n1", "0"),
+        ] {
+            assert_eq!(at_text(&doc, &pointer(p).unwrap()), Some(want), "{p:?}");
+        }
+        assert_eq!(at_text(&doc, &pointer("/a~1b").unwrap()), None);
     }
 }
