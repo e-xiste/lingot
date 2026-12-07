@@ -770,3 +770,30 @@ Les trois ajouts tiennent : 143 comparaisons de résultats avec un calcul indép
 - **Basse** : paramètre vide et `starts_with`, écrit dans la spécification.
 
 Non corrigé : `id ... references t(id) on delete set null` sur la clé primaire compile sans effet ; un curseur passe d'une vue à une autre de même clé (sans fuite). Non revérifié par le testeur.
+
+### Écritures par lots : `in batches` (7 décembre 2026)
+
+Extension du langage, décidée d'après le troisième sujet d'épreuve : une grosse écriture retenait toutes les autres, et l'agent avait dû écrire sa diffusion par lots à la main. Pas de boucle ni de `if` : un suffixe sur l'instruction. Écrite par un sous-agent en copie isolée, en deux passes ; non relue ligne à ligne par moi, pas encore attaquée par le testeur.
+
+Première version : toute instruction `in batches` devenait un travail. Mon essai sur le réseau social a montré une régression : sous 917 publications par seconde, chaque petite diffusion (17 lignes) attendait près de 5 s dans la file. Corrigé : le premier lot s'écrit dans l'action, et les petits lots en attente se regroupent dans une transaction (10 000 petits travaux vidés en 0,15 s, mesure du sous-agent).
+
+Mesuré par moi sur le million de messages (30,5 millions de lignes de fil), publication réécrite avec `in batches`, trois passes :
+
+| | Diffusion écrite à la main (jet 1) | `in batches` |
+|---|---|---|
+| Compte à 50 000 abonnés : réponse | 5 à 12 ms | 49 à 61 ms (premier lot compris) |
+| Premier abonné atteint | 1,1 s | 0,15 s |
+| Dernier abonné atteint | 25 s | 4,3 à 4,8 s (8 s sur une passe) |
+| Autres écritures pendant ce temps, 99e centile | 291 ms | 90 à 100 ms |
+| Autres écritures, maximum | 362 ms | 129 à 298 ms ; 793 ms une fois |
+| Publier, compte ordinaire, 64 connexions, 99e centile | 33 ms | 33 à 72 ms |
+
+Le maximum isolé de 793 ms n'est pas expliqué ; les écritures seules montrent aussi un maximum isolé de 297 ms. Les sept lignes de source de la diffusion à la main, ses deux tables et son action planifiée deviennent cinq lignes.
+
+Choix du sous-agent que je garde : lots sans `fsync` (un sur seize durable, exact après panne car curseur et lignes sont dans la même transaction) ; E0903 limité aux colonnes d'index après le préfixe d'égalités ; `insert` qui lit la table écrite refusé.
+
+Risques ouverts, à donner au testeur : plafond global de 10 000 travaux sans quota par compte ; tour de rôle par exécution et non par compte ; règle d'accès jugée une fois ; valeurs gardées en clair 7 jours ; plusieurs premiers lots de 20 ms dans une même transaction d'écritures groupées ; une instruction qui lit exactement 1 000 lignes inscrit un travail vide ; panne réelle (`kill -9`) non essayée.
+
+Trouvé au passage : après un arrêt par signal, le serveur met 24 s à rouvrir une base de 7,3 Go (réparation redb). L'arrêt propre est à faire.
+
+Test aligné : `crates/lingot-mcp/tests/mcp.rs` attend 23 ressources (recette `lots`). Spécification : coupés « menu », « avant toute validation », et trois tournures. Erreur de ma part corrigée dans la spécification : j'y avais écrit que `restrict` était le défaut ; `on delete` est obligatoire.

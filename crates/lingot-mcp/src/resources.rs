@@ -28,6 +28,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/effets.md"),
     ),
     (
+        "lots",
+        "Écrire ou supprimer des milliers de lignes sans retenir les autres écritures : in batches",
+        include_str!("../resources/recettes/lots.md"),
+    ),
+    (
         "pagination",
         "Vue paginée, lien « page suivante », filtres conservés",
         include_str!("../resources/recettes/pagination.md"),

@@ -353,3 +353,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 427 tests cargo ; écritures simples 157 par seconde à 1 connexion, 15 777 à 256 ; réseau social : fil d'accueil 44 242 requêtes par seconde (99e centile 3 ms) sur 30,5 millions de lignes de fil, publication 2 305 par seconde (33 ms), diffusion à 50 000 abonnés en 25 s sans retenir les autres écritures plus de 362 ms.
 - **Écarts** : écritures concurrentes et vues maintenues à l'écriture retirées de l'ordre de travail, sur mesure ; un commit poussé avant lecture d'une suite faussée par une collision de port (suite repassée : 312/312).
 - **Questions ouvertes** : travaux par lots ; signal du direct par table ; nom supprimé puis réutilisé (migrations) ; forme du point d'extension ; interface riche.
+
+## Rapport n° 22 et écritures par lots (7 décembre 2026)
+
+- **Fait** : clé unique d'une table jointe, `on delete set null`, `starts_with` ; suppression en cascade sans récursion et plafonnée ; curseurs longs ; `in batches`.
+- **Mesures** : 478 tests cargo ; diffusion à 50 000 abonnés en 4,3 à 4,8 s (25 s à la main), autres écritures au 99e centile à 90–100 ms pendant ce temps.
+- **Écarts** : le langage est étendu (`in batches`, quatre codes E09xx) ; plafond de 100 000 lignes dépendantes par suppression.
+- **Questions ouvertes** : quotas par compte sur les travaux par lots ; arrêt propre (24 s de réouverture après un signal sur 7,3 Go) ; signal du direct par table.

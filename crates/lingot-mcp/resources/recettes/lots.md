@@ -1,0 +1,25 @@
+# Recette : une écriture qui touche beaucoup de lignes
+
+Une action est une seule transaction : écrire 50 000 lignes y retiendrait toutes les autres écritures plusieurs secondes. `in batches` termine un `insert ... select`, un `update` ou un `delete` et le découpe.
+
+```lingot
+action publish(body text) as
+begin
+  let post_id = insert into posts (author_id, body)
+                values (session.user_id, :body) returning id;
+  insert into feed (owner_id, post_id)
+    select f.follower_id, :post_id from follows f
+    where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+```
+
+- Les 1 000 premières lignes sont écrites dans l'action. Le reste suit après sa validation, par lots de 1 000 lignes au plus, entre lesquels les autres écritures passent ; il reprend après un arrêt du serveur.
+- Les lots gardent les paramètres, les `let`, `session.user_id` et l'heure de l'action. Ils voient la base à leur heure, pas à celle de l'action.
+- Plusieurs instructions `in batches` : dans l'ordre, l'une après la fin de l'autre. Supprimer une ligne aux nombreuses dépendances (une suppression en entraîne 100 000 au plus, sinon `too_costly`) : `delete from likes where post_id = :id in batches; delete from posts where id = :id in batches;` (chaque table dépendante d'abord), sous une règle qui contrôle `:id`.
+- La requête se parcourt comme une vue `page` : ni `limit`, ni agrégat, ni tri hors index (E0902). Un `update` ne modifie pas la colonne qu'il parcourt (E0903). Vers une table à `unique` : `on conflict do nothing` (E0904). Pas de `let n =` (E0901).
+- Une ligne refusée après la réponse arrête le travail : les lots faits restent. Suivi : `GET /_lingot/jobs` (opérateur).
+- 10 000 travaux en attente au plus : `batches_backlog`.
+- Changer l'instruction dans la source clôt ses travaux en attente.

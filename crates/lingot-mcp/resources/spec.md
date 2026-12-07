@@ -39,7 +39,7 @@ enum role ('owner', 'editor', 'reader');
 
 table notes (
   id id primary key, -- en premier, attribuée par Lingot
-  notebook_id id not null references notebooks(id) on delete cascade, -- ou set null ; restrict (défaut) : refus, foreign_key_violation
+  notebook_id id not null references notebooks(id) on delete cascade, -- ou set null ; restrict : suppression refusée, foreign_key_violation
   title text not null,
   pinned bool not null default false,
   remind_on date,
@@ -136,24 +136,24 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 ```
 
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
-- `load nom = vue(param => valeur, ...)` : arguments nommés, les optionnels s'omettent (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
+- `load nom = vue(param => valeur, ...)` : arguments nommés, optionnels omis (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`). Une page sans `load` est publique, sauf `authenticated`.
-- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit lui-même (utilisateur courant, menu) se charge une fois pour toutes ses pages : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit lui-même (utilisateur courant) se charge une fois pour ses pages : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 
 ```sql
 expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : corps JSON avec `Content-Type: application/json` ; un corps vide vaut `{}`. Sans jeton, 401 avant toute validation. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
+API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (une vue `public` exposée répond sans jeton). `post`, `put` : corps JSON avec `Content-Type: application/json` ; un corps vide vaut `{}`. Sans jeton : 401. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
 
-Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond et l'action reste faite. Détail, et codes que `[api.errors]` renomme (jamais ceux d'un `check`) : `lingot://recettes/api-contrat`.
+Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond, l'action reste faite. Détail, et codes que `[api.errors]` renomme (jamais ceux d'un `check`) : `lingot://recettes/api-contrat`.
 
 Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` rend `{"rows": [...]}`.
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue dont la règle admet l'appelant répond, sinon le dernier refus ; deux à quatre vues, mêmes colonnes, même forme, mêmes paramètres pour `expose` (E0607).
 
-Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une vue ou une action à un en-tête secret (`[operator]`), parcours complet sans `scan` ; horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`.
+Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une vue ou une action à un en-tête secret (`[operator]`), parcours complet sans `scan` ; horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`. Milliers de lignes écrites (`in batches`) : `lingot://recettes/lots`.
 
 ## Gabarits
 

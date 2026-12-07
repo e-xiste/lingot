@@ -1372,3 +1372,25 @@ Un paramètre texte envoyé vide vaut `null` : `starts_with(x.w, :q)` ne rend al
 Une suppression entraîne au plus 100 000 lignes dépendantes (supprimées par `cascade` ou détachées par `set null`) ; au-delà : 400 `too_costly`, rien n'est écrit. Les cycles (ligne parente d'elle-même, tables qui se référencent) et les longues chaînes se suppriment normalement. `lingot access` ajoute à une action qui supprime la ligne `on delete: likes (cascade), docs (set null) (rows of any account)` : ces lignes ne sont bornées par aucun compte.
 
 Un curseur de page peut atteindre 64 Kio (il porte la clé de tri de la dernière ligne).
+
+## Écritures par lots : `in batches` (7 décembre 2026)
+
+`in batches` termine un `insert ... select`, un `update` ou un `delete` d'une action (après `on conflict do nothing`).
+
+```lingot
+insert into feed (owner_id, post_id)
+  select f.follower_id, :post_id from follows f
+  where f.followee_id = session.user_id
+  on conflict do nothing
+  in batches;
+```
+
+- Le premier lot (1 000 lignes de la table menante ou 20 ms au plus) s'écrit dans la transaction de l'action ; une ligne refusée y fait échouer l'action. S'il reste des lignes, un travail est inscrit dans cette même transaction, avec le curseur déjà avancé.
+- Le travail se poursuit après la validation, par lots de mêmes bornes, chacun dans une transaction du fil d'écriture où ne passent que des lots ; les écritures ordinaires passent entre deux. Le curseur est écrit avec le lot : après un arrêt, le travail reprend, chaque ligne traitée une fois. Un lot sur seize est rendu durable ; après une panne, quinze lots au plus sont refaits.
+- Le travail garde par nom les paramètres et les `let` que l'instruction lit, `session.user_id` et l'heure de l'action. Chaque lot lit la base à son heure. La règle d'accès est jugée une fois, à l'action.
+- Plusieurs instructions `in batches` d'une exécution : dans l'ordre ; dès que l'une laisse un travail, les suivantes s'inscrivent entières. Entre exécutions : à tour de rôle, un lot chacune, plusieurs petits lots dans une même transaction.
+- La requête se compile comme une vue `page` (E0902 : `limit`, agrégat, `group by`, `generate_series`, tri en mémoire, jointure multipliant les lignes, table écrite lue par l'`insert`). E0901 : mal placé (`insert ... values`, `let n =`, vue). E0903 : `update` d'une colonne de l'index suivi, après le préfixe d'égalités. E0904 : `insert` vers une table à `unique` sans `on conflict do nothing`.
+- Une ligne refusée dans un lot clôt le travail en `failed`, et les suivants de la même exécution ; les lots validés restent. `max_rows_read` vaut par lot.
+- 10 000 travaux en attente au plus : l'action échoue avec `batches_backlog`.
+- Un travail dont l'instruction a changé (empreinte de l'action, du rang, de la forme compilée, des tables) est clos `failed: no longer declared`. Une nouvelle version de Lingot peut aussi clore des travaux en attente.
+- `GET /_lingot/jobs` : section `batches`. `lingot explain <app> <action>` et `lingot access` marquent l'instruction. Travaux clos purgés après 7 jours.
