@@ -1058,14 +1058,18 @@ impl App {
 
     /// Le message d'un cookie flash : signé pour ce navigateur, émis il y a
     /// moins de 60 s, jamais lu. Le lire le consomme.
-    fn read_flash(&self, value: &str, binding: &str) -> Option<Vec<(String, String)>> {
+    /// L'usage unique est tenu par navigateur (`flash::Seen`) : l'empreinte
+    /// du cookie de liaison, dans la réserve des sessions (`user`) ou dans
+    /// celle des visiteurs anonymes.
+    fn read_flash(&self, value: &str, binding: &str, user: bool) -> Option<Vec<(String, String)>> {
         let (p, mac) = value.split_once('.')?;
         let payload = String::from_utf8(auth::b64_decode(p)?).ok()?;
         if !auth::ct_eq(self.flash_mac(binding, &payload).as_bytes(), mac.as_bytes()) {
             return None;
         }
+        let key = auth::hmac_sha256(&self.secret, format!("flash-seen\0{binding}").as_bytes());
         let mut seen = self.flash_seen.lock().unwrap_or_else(|p| p.into_inner());
-        seen.open(&payload, lingot_store::value::now_micros() / 1_000_000)
+        seen.open(key, user, &payload, lingot_store::value::now_micros() / 1_000_000)
     }
 
     fn client<'a>(&self, r: &impl Reader, headers: &'a HeaderMap, now: i64) -> Result<Client<'a>, ExecError> {
@@ -1614,7 +1618,7 @@ impl App {
             cookie(cookie_header(headers), FLASH_COOKIE)
         };
         let flash = match (flash_cookie, client.binding) {
-            (Some(f), Some(b)) => self.read_flash(f, b),
+            (Some(f), Some(b)) => self.read_flash(f, b, client.session.is_some()),
             _ => None,
         };
         let (mut error, mut result) = (None, Vec::new());
