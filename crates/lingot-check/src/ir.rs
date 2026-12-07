@@ -165,6 +165,9 @@ pub enum CExpr {
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
     /// octet pour octet. Un opérande nul donne nul.
     Contains(Box<CExpr>, Box<CExpr>),
+    /// `starts_with(texte, préfixe)` : `texte` commence par `préfixe`, octet
+    /// pour octet. Un opérande nul donne nul ; un préfixe vide donne vrai.
+    StartsWith(Box<CExpr>, Box<CExpr>),
     /// `only(t, caractères)` : vrai si chaque caractère de `t` figure dans
     /// la liste.
     Only(Box<CExpr>, Box<CExpr>),
@@ -321,6 +324,10 @@ pub enum Access {
         eq_cols: Vec<usize>,
         lo: Option<(CExpr, bool)>,
         hi: Option<(CExpr, bool)>,
+        /// `starts_with(colonne, préfixe)` sur la colonne suivante, à la
+        /// place de `lo` et `hi` : les textes non nuls qui commencent par
+        /// cette valeur. Un préfixe nul ne rend aucune ligne.
+        prefix: Option<CExpr>,
         /// Les égalités couvrent un index `unique` : une ligne au plus.
         at_most_one: bool,
     },
@@ -441,7 +448,28 @@ pub struct ViewCheck {
     pub text: String,
 }
 
+impl Step {
+    /// L'accès rend une ligne au plus : lecture par `id`, ou égalités sur
+    /// toutes les colonnes d'un index `unique`.
+    pub fn single(&self) -> bool {
+        matches!(
+            self.access,
+            Access::Point { .. } | Access::Range { at_most_one: true, .. }
+        )
+    }
+}
+
 impl Query {
+    /// Rang de la table qui mène la requête : la première qui peut rendre
+    /// plusieurs lignes. Les tables lues avant elle rendent une ligne au plus
+    /// (`join profiles a on a.user_id = p.author_id where a.handle =
+    /// :handle`) : elles sont lues une fois, puis la table menante est
+    /// parcourue dans l'ordre de son index, qui porte le tri et le curseur
+    /// d'une vue paginée. 0 si toutes rendent une ligne au plus.
+    pub fn lead(&self) -> usize {
+        self.steps.iter().position(|s| !s.single()).unwrap_or(0)
+    }
+
     /// Expressions de la suite : bornes, pas et filtres. Vide sans suite.
     pub fn series_exprs(&self) -> impl Iterator<Item = &CExpr> {
         self.series

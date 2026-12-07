@@ -134,7 +134,7 @@ table drafts (id id primary key, body varchar);
 --- good lingot
 table drafts (id id primary key, body text);
 # E0209 Définition de table invalide
-La première colonne est `id id primary key`. `references t(id)` vise la colonne `id` et exige `on delete cascade` ou `on delete restrict`.
+La première colonne est `id id primary key`. `references t(id)` vise la colonne `id` et exige `on delete cascade`, `on delete restrict` ou `on delete set null`.
 --- bad lingot
 table drafts (body text);
 --- good lingot
@@ -229,6 +229,12 @@ policy v: authenticated;
 --- good lingot
 view v(n int) as check :n > 0 else 'bad_n' select n.id from notes n where n.owner = session.user_id limit 10;
 policy v: authenticated;
+# E0222 `on delete set null` sur une colonne `not null`
+`on delete set null` met la colonne à `null` quand la ligne référencée est supprimée : la colonne doit pouvoir être nulle. Retire `not null`, ou garde-le avec `on delete cascade` (la ligne est supprimée aussi) ou `on delete restrict` (la suppression est refusée).
+--- bad lingot
+table drafts (id id primary key, note_id id not null references notes(id) on delete set null);
+--- good lingot
+table drafts (id id primary key, note_id id references notes(id) on delete set null);
 # E0301 Vue ou action sans règle
 Refus par défaut : chaque vue et chaque action a exactement une `policy`.
 --- bad lingot

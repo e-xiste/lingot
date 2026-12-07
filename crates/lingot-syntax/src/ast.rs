@@ -60,6 +60,9 @@ pub struct Reference {
     pub table: Ident,
     pub column: Ident,
     pub cascade: bool,
+    /// `on delete set null` ; jamais avec `cascade`. Ni l'un ni l'autre :
+    /// `on delete restrict`.
+    pub set_null: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

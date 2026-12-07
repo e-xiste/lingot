@@ -35,6 +35,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0219", "invalid use of a `file`"),
     ("E0220", "invalid dotted alias (`as object.key`)"),
     ("E0221", "invalid `check` of a view"),
+    ("E0222", "`on delete set null` on a `not null` column"),
     ("E0301", "view or action without policy"),
     ("E0302", "duplicate policy"),
     ("E0303", "policy for an unknown or built-in target"),

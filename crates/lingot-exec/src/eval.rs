@@ -5,7 +5,7 @@ use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
 use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, write_text};
-use lingot_store::{Reader, StoreError, encode_key_part, prefix_end};
+use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -440,6 +440,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                 (Value::Text(t), Value::Text(p)) => Value::Bool(t.contains(&*p)),
                 _ => Value::Null,
             },
+            // Sensible à la casse, comme `=` ; un préfixe vide commence tout
+            // texte.
+            CExpr::StartsWith(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
+                (Value::Text(t), Value::Text(p)) => Value::Bool(t.starts_with(&*p)),
+                _ => Value::Null,
+            },
             CExpr::Only(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
                 (Value::Text(t), Value::Text(set)) => Value::Bool(t.chars().all(|c| set.contains(c))),
                 _ => Value::Null,
@@ -606,6 +612,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         eq: &[CExpr],
         lo: &Option<(CExpr, bool)>,
         hi: &Option<(CExpr, bool)>,
+        starts: &Option<CExpr>,
         s: &mut Slots,
     ) -> Result<Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>, ExecError> {
         let mut prefix = Vec::with_capacity(32);
@@ -615,6 +622,17 @@ impl<'a, R: Reader> Exec<'a, R> {
                 return Ok(None);
             }
             encode_key_part(&mut prefix, &idx.cols[i], &v);
+        }
+        if let Some(e) = starts {
+            // Les clés des textes qui commencent par cette valeur ont un
+            // début commun : le parcours est exactement cet intervalle.
+            let Value::Text(t) = self.eval(e, s)? else {
+                return Ok(None);
+            };
+            let mut start = prefix.clone();
+            encode_text_prefix(&mut start, &idx.cols[eq.len()], &t);
+            let end = prefix_end(&start);
+            return Ok(Some((prefix, start, end)));
         }
         if lo.is_none() && hi.is_none() {
             let end = prefix_end(&prefix);
@@ -670,6 +688,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         s: &mut Slots,
         leaf: &mut Leaf<'_, R>,
         matched: &mut bool,
+        cursor: Option<&[u8]>,
     ) -> Result<bool, ExecError> {
         let st = &q.steps[i];
         if !self.all(&st.on, s)? {
@@ -679,12 +698,13 @@ impl<'a, R: Reader> Exec<'a, R> {
         if !self.all(&st.post, s)? {
             return Ok(true);
         }
-        self.step(q, i + 1, s, leaf, None)
+        self.step(q, i + 1, s, leaf, cursor)
     }
 
     /// Boucle imbriquée sur la table `i`. Rend `false` si le consommateur a
     /// demandé l'arrêt. `cursor` : reprise après cette clé (table menante
-    /// d'une vue paginée seulement).
+    /// d'une vue paginée seulement). Les tables lues avant la table menante
+    /// (une ligne au plus chacune) le lui transmettent sans le lire.
     fn step(
         &self,
         q: &Query,
@@ -700,6 +720,14 @@ impl<'a, R: Reader> Exec<'a, R> {
         let t = &self.schema.tables[st.table];
         let mut matched = false;
         let mut go = true;
+        // La table menante d'une vue paginée : son parcours reprend au
+        // curseur, et sa clé d'index est celle du curseur suivant.
+        let track = q.page.is_some() && i == q.lead();
+        let (cursor, pass) = if track || q.page.is_none() {
+            (cursor, None)
+        } else {
+            (None, cursor)
+        };
         match &st.access {
             Access::Point { id } => {
                 if let Value::Id(id) = coerce(self.eval(id, s)?, ColType::Id) {
@@ -709,7 +737,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         row.table = st.table;
                         row.id = id;
                         self.read_one()?;
-                        go = self.bound_row(q, i, s, leaf, &mut matched)?;
+                        go = self.bound_row(q, i, s, leaf, &mut matched, pass)?;
                     }
                 }
             }
@@ -721,7 +749,6 @@ impl<'a, R: Reader> Exec<'a, R> {
                     Some(_) => return Err(ExecError::BadCursor),
                     None => Bound::Unbounded,
                 };
-                let track = i == 0 && q.page.is_some();
                 let mut failure = None;
                 self.r.scan(t.tree, lower, Bound::Unbounded, &mut |k, v| {
                     let Ok(idb) = <[u8; 8]>::try_from(k) else {
@@ -741,7 +768,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                         s.lead_key.clear();
                         s.lead_key.extend_from_slice(k);
                     }
-                    match self.bound_row(q, i, s, leaf, &mut matched) {
+                    match self.bound_row(q, i, s, leaf, &mut matched, pass) {
                         Ok(cont) => {
                             go = cont;
                             Ok(cont)
@@ -756,9 +783,16 @@ impl<'a, R: Reader> Exec<'a, R> {
                     return Err(e);
                 }
             }
-            Access::Range { index, eq, lo, hi, .. } => {
+            Access::Range {
+                index,
+                eq,
+                lo,
+                hi,
+                prefix: starts,
+                ..
+            } => {
                 let idx = &t.indexes[*index];
-                if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, s)? {
+                if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, starts, s)? {
                     let lower = match cursor {
                         Some(c) => {
                             let in_range =
@@ -774,7 +808,6 @@ impl<'a, R: Reader> Exec<'a, R> {
                         Some(e) => Bound::Excluded(e.as_slice()),
                         None => Bound::Unbounded,
                     };
-                    let track = i == 0 && q.page.is_some();
                     let mut failure = None;
                     self.r.scan(idx.tree, lower, upper, &mut |k, v| {
                         let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
@@ -805,7 +838,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                             s.lead_key.clear();
                             s.lead_key.extend_from_slice(k);
                         }
-                        match self.bound_row(q, i, s, leaf, &mut matched) {
+                        match self.bound_row(q, i, s, leaf, &mut matched, pass) {
                             Ok(cont) => {
                                 go = cont;
                                 Ok(cont)

@@ -270,6 +270,31 @@ pub fn encode_key_part(out: &mut Vec<u8>, spec: &KeyCol, v: &Value) {
     }
 }
 
+/// Début commun aux clés de tous les textes non nuls qui commencent par
+/// `prefix`, pour la colonne `spec` : ce que [`encode_key_part`] écrit pour
+/// ce texte, sans sa fin `00 00`. Toute clé d'un texte qui commence par
+/// `prefix` commence par ces octets, et aucune autre : l'octet qui suit est
+/// soit la suite du texte, soit sa fin. [`prefix_end`] en donne la borne
+/// haute exacte, que la colonne soit croissante ou décroissante. Un préfixe
+/// vide couvre tous les textes non nuls.
+pub fn encode_text_prefix(out: &mut Vec<u8>, spec: &KeyCol, prefix: &str) {
+    if spec.nullable {
+        out.push(if spec.nulls_first { 0x01 } else { 0x00 });
+    }
+    let start = out.len();
+    for &b in prefix.as_bytes() {
+        out.push(b);
+        if b == 0 {
+            out.push(0xFF);
+        }
+    }
+    if spec.desc {
+        for b in &mut out[start..] {
+            *b = !*b;
+        }
+    }
+}
+
 /// Vrai si les colonnes d'une clé se relisent par [`decode_key`].
 pub fn key_decodable(cols: &[KeyCol]) -> bool {
     cols.iter().all(|c| !matches!(c.ty, ColType::Text | ColType::File))
@@ -530,6 +555,90 @@ mod tests {
         };
         assert_eq!((back.kind, back.size, &*back.name), (FileKind::Png, 1000, "a.png"));
         assert_eq!(back.content, None);
+    }
+
+    /// `[encode_text_prefix, prefix_end)` contient la clé d'un texte si et
+    /// seulement s'il commence par le préfixe : pour tout UTF-8, octet nul et
+    /// plus grand caractère compris, dans les deux sens, nuls devant ou
+    /// derrière, et jamais la clé d'un `null`.
+    #[test]
+    fn text_prefix_range_is_exact() {
+        let alphabet = ["a", "b", "z", "é", "日", "\0", "\u{7f}", "\u{10FFFF}"];
+        let mut texts = vec![String::new()];
+        let mut from = 0;
+        for _ in 0..3 {
+            let until = texts.len();
+            for i in from..until {
+                for c in alphabet {
+                    texts.push(format!("{}{c}", texts[i]));
+                }
+            }
+            from = until;
+        }
+        assert_eq!(texts.len(), 1 + 8 + 64 + 512);
+        let prefixes: Vec<&String> = texts.iter().filter(|t| t.chars().count() <= 2).collect();
+        for (nullable, desc, nulls_first) in [
+            (false, false, false),
+            (false, true, false),
+            (true, false, false),
+            (true, false, true),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let spec = KeyCol {
+                col: 1,
+                ty: ColType::Text,
+                nullable,
+                desc,
+                nulls_first,
+            };
+            // Après une colonne d'égalité, et suivie de l'identifiant.
+            let head = [7u8, 0xFF];
+            let key = |v: &Value| {
+                let mut k = head.to_vec();
+                encode_key_part(&mut k, &spec, v);
+                k.extend_from_slice(&42u64.to_be_bytes());
+                k
+            };
+            let null_key = key(&Value::Null);
+            for p in &prefixes {
+                let mut start = head.to_vec();
+                encode_text_prefix(&mut start, &spec, p);
+                let end = prefix_end(&start);
+                let inside = |k: &[u8]| k >= start.as_slice() && end.as_deref().is_none_or(|e| k < e);
+                assert!(start.starts_with(&head));
+                // La borne haute existe : le début porte toujours un octet
+                // sous `0xFF` (ici celui de l'égalité).
+                assert!(end.is_some());
+                for t in &texts {
+                    assert_eq!(
+                        inside(&key(&Value::text(t))),
+                        t.starts_with(p.as_str()),
+                        "{t:?} / {p:?} / {spec:?}"
+                    );
+                }
+                if nullable {
+                    assert!(!inside(&null_key), "null / {p:?} / {spec:?}");
+                }
+            }
+        }
+        // Sans rien devant, en ordre décroissant : l'octet nul du préfixe
+        // devient `0xFF`, et la borne haute passe par l'octet suivant. Un
+        // préfixe vide n'a pas de début, donc pas de borne haute : tout.
+        let spec = KeyCol {
+            col: 1,
+            ty: ColType::Text,
+            nullable: false,
+            desc: true,
+            nulls_first: false,
+        };
+        let mut start = Vec::new();
+        encode_text_prefix(&mut start, &spec, "\0");
+        assert_eq!(start, [0xFF, 0x00]);
+        assert_eq!(prefix_end(&start), Some(vec![0xFF, 0x01]));
+        let mut start = Vec::new();
+        encode_text_prefix(&mut start, &spec, "");
+        assert_eq!(prefix_end(&start), None);
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use crate::compile::{any_query, expr_tables, query_tables};
 use crate::ir::*;
 use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
+use lingot_store::OnDelete;
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
 use std::collections::{BTreeSet, HashMap};
@@ -214,6 +215,7 @@ fn expr_scans(p: &Program, e: &CExpr, out: &mut BTreeSet<String>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             expr_scans(p, a, out);
             expr_scans(p, b, out);
@@ -236,10 +238,29 @@ fn names(p: &Program, set: &BTreeSet<usize>) -> Vec<String> {
     v
 }
 
+/// Tables qu'une suppression dans `table` écrit par ses clés étrangères :
+/// celles dont les lignes sont supprimées en cascade, et ainsi de suite, et
+/// celles dont une colonne passe à `null` (`on delete set null`).
 fn cascade(p: &Program, table: usize, out: &mut BTreeSet<usize>) {
+    cascade_from(p, table, out, &mut BTreeSet::new());
+}
+
+/// `deleted` : tables dont des lignes sont supprimées, déjà parcourues. Une
+/// table d'abord écrite par `set null` peut encore l'être par une cascade.
+fn cascade_from(p: &Program, table: usize, out: &mut BTreeSet<usize>, deleted: &mut BTreeSet<usize>) {
     for ch in &p.schema.tables[table].children {
-        if ch.cascade && out.insert(ch.table) {
-            cascade(p, ch.table, out);
+        match ch.on_delete {
+            OnDelete::Restrict => {}
+            // La ligne enfant reste : rien ne se propage au-delà d'elle.
+            OnDelete::SetNull => {
+                out.insert(ch.table);
+            }
+            OnDelete::Cascade => {
+                out.insert(ch.table);
+                if deleted.insert(ch.table) {
+                    cascade_from(p, ch.table, out, deleted);
+                }
+            }
         }
     }
 }
@@ -1462,6 +1483,7 @@ fn collect_expr_slots(e: &CExpr, slots: &mut Vec<Option<usize>>) {
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
         | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
             collect_expr_slots(a, slots);
             collect_expr_slots(b, slots);
@@ -1503,6 +1525,7 @@ impl Ex<'_> {
             CExpr::Today => "today()".into(),
             CExpr::SeriesValue(_) => "generate_series.value".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
+            CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Lower(a) => format!("lower({})", self.expr(a, params)),
             CExpr::Length(a) => format!("length({})", self.expr(a, params)),
@@ -1587,7 +1610,11 @@ impl Ex<'_> {
             | CExpr::Not(a)
             | CExpr::IsNull(a, _)
             | CExpr::InList(a, _) => self.sub(a, params, depth),
-            CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) | CExpr::Contains(a, b) | CExpr::Only(a, b) => {
+            CExpr::Coalesce(a, b)
+            | CExpr::Cmp(_, a, b)
+            | CExpr::Contains(a, b)
+            | CExpr::StartsWith(a, b)
+            | CExpr::Only(a, b) => {
                 self.sub(a, params, depth);
                 self.sub(b, params, depth);
             }
@@ -1648,6 +1675,7 @@ impl Ex<'_> {
                     eq,
                     lo,
                     hi,
+                    prefix: starts,
                     at_most_one,
                     ..
                 } => {
@@ -1661,6 +1689,9 @@ impl Ex<'_> {
                         .map(|(k, e)| format!("{} = {}", t.cols[k.col].name, self.expr(e, params)))
                         .collect();
                     if let Some(k) = ix.cols.get(eq.len()) {
+                        if let Some(e) = starts {
+                            conds.push(format!("starts_with({}, {})", t.cols[k.col].name, self.expr(e, params)));
+                        }
                         if let Some((e, inc)) = lo {
                             conds.push(format!(
                                 "{} {} {}",
@@ -1727,12 +1758,6 @@ impl Ex<'_> {
 
 /// Borne des lignes lues par une requête, quand elle est connue.
 fn bound(q: &Query) -> Option<u64> {
-    let single = |s: &Step| {
-        matches!(
-            &s.access,
-            Access::Point { .. } | Access::Range { at_most_one: true, .. }
-        )
-    };
     let has_exists = |v: &[CExpr]| {
         v.iter().any(|e| {
             let mut t = BTreeSet::new();
@@ -1747,9 +1772,11 @@ fn bound(q: &Query) -> Option<u64> {
     if q.series.is_some() {
         return None;
     }
-    let first = q.steps.first()?;
+    // La table menante ; celles qui la précèdent sont lues une fois chacune.
+    let li = q.lead();
+    let lead = q.steps.get(li)?;
     let filtered = q.steps.iter().any(|s| !s.on.is_empty() || !s.post.is_empty());
-    let driving = if single(first) {
+    let driving = if lead.single() {
         1
     } else if !q.grouped && q.sort.is_empty() && !filtered {
         // La plus grande page que l'appelant peut demander.
@@ -1757,10 +1784,10 @@ fn bound(q: &Query) -> Option<u64> {
     } else {
         return None;
     };
-    if !q.steps[1..].iter().all(single) {
+    if !q.steps[li + 1..].iter().all(Step::single) {
         return None;
     }
-    let mut total = driving * q.steps.len() as u64;
+    let mut total = li as u64 + driving * (q.steps.len() - li) as u64;
     for e in &q.project {
         if let CExpr::Array(sub) | CExpr::Scalar(sub) = e {
             total += driving * bound(sub)?;

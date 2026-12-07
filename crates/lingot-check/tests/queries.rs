@@ -631,6 +631,7 @@ fn a_catalogue_declares_its_scan_and_reads_a_deduced_index() {
         eq_cols,
         lo,
         hi,
+        prefix,
         at_most_one,
     } = &step.access
     else {
@@ -642,7 +643,7 @@ fn a_catalogue_declares_its_scan_and_reads_a_deduced_index() {
     assert_eq!((cols, ix.unique), (vec!["active", "name"], false));
     assert_eq!(eq, &[CExpr::Const(lingot_check::ir::Value::Bool(true))]);
     assert_eq!(eq_cols.len(), 1);
-    assert!(lo.is_none() && hi.is_none() && !at_most_one);
+    assert!(lo.is_none() && hi.is_none() && prefix.is_none() && !at_most_one);
     assert!(v.query.sort.is_empty() && step.on.is_empty());
 
     let e = explain(&p, "catalogue").unwrap();

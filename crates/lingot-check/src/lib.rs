@@ -18,7 +18,9 @@ mod writes;
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
 use ir::*;
 use lingot_store::migrate::Directive;
-use lingot_store::schema::{ChildRef, ColumnDef, DefaultKind, IndexDef, SYS_TREES, TABLE_AUTH_USER, TableDef};
+use lingot_store::schema::{
+    ChildRef, ColumnDef, DefaultKind, IndexDef, OnDelete, SYS_TREES, TABLE_AUTH_USER, TableDef,
+};
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
 use lingot_syntax::template::Template;
@@ -125,8 +127,9 @@ pub struct Checked {
 }
 
 const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 21] = [
+const BUILTIN_FUNCS: [&str; 22] = [
     "contains",
+    "starts_with",
     "only",
     "file_name",
     "file_size",
@@ -669,7 +672,26 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                                 format!("write `{} id ... references {}(id)`", cd.name.name, r.table.name),
                             );
                         }
-                        Some((rt, r.cascade))
+                        if r.set_null && cd.not_null {
+                            c.err(
+                                "E0222",
+                                cd.name.span,
+                                format!(
+                                    "column `{}` is `not null` and `on delete set null`: deleting the `{}` row it references would leave it without a value",
+                                    cd.name.name, r.table.name
+                                ),
+                                format!(
+                                    "remove `not null` so the column can become null (`{0} id references {1}(id) on delete set null`), or keep `not null` with `on delete cascade` (the row is deleted too) or `on delete restrict` (the deletion is refused)",
+                                    cd.name.name, r.table.name
+                                ),
+                            );
+                        }
+                        let on_delete = match (r.cascade, r.set_null) {
+                            (true, _) => OnDelete::Cascade,
+                            (false, true) => OnDelete::SetNull,
+                            (false, false) => OnDelete::Restrict,
+                        };
+                        Some((rt, on_delete))
                     }
                 },
             };
@@ -884,7 +906,7 @@ fn link_children(schema: &mut Schema) {
     let mut links: Vec<(usize, ChildRef)> = Vec::new();
     for (ti, t) in schema.tables.iter().enumerate() {
         for (ci, col) in t.cols.iter().enumerate() {
-            if let Some((parent, cascade)) = col.references
+            if let Some((parent, on_delete)) = col.references
                 && let Some(index) = find_index(
                     schema,
                     &IndexReq {
@@ -900,7 +922,7 @@ fn link_children(schema: &mut Schema) {
                         table: ti,
                         col: ci,
                         index,
-                        cascade,
+                        on_delete,
                     },
                 ));
             }
@@ -1639,20 +1661,27 @@ fn check_paged(c: &mut Compiler, v: &ast::ViewDecl, q: &Query) -> bool {
         );
         return false;
     }
-    let lead = &q.steps[0];
-    let lead_ok = matches!(lead.access, Access::Range { at_most_one: false, .. } | Access::Scan);
-    let others_ok = q.steps[1..].iter().all(|s| match &s.access {
-        Access::Point { .. } => true,
-        Access::Scan => false,
-        Access::Range { at_most_one, .. } => *at_most_one,
-    });
+    // La table menante : la première qui rend plusieurs lignes. Celles qui
+    // la précèdent sont lues une fois (une ligne au plus).
+    let li = q.lead();
+    let lead = &q.steps[li];
+    let lead_ok = !lead.single() && !lead.left;
+    let others_ok = q.steps[li + 1..].iter().all(Step::single);
     if !q.sort.is_empty() || !lead_ok {
         let tn = c.schema.tables[lead.table].name.clone();
+        let from = &v.select.from.table.name;
+        // La table menante n'est pas toujours celle écrite après `from` :
+        // une table jointe bornée par un paramètre peut passer devant.
+        let whose = if v.select.series.is_none() && tn == *from {
+            format!("`{tn}`, the first table of the view")
+        } else {
+            format!("`{tn}`, the table this view reads row by row (`{from}`, written after `from`, is reached from it)")
+        };
         c.err(
             "E0403",
             v.select.order_by[0].expr.span,
             format!("the sort of paged view `{name}` cannot be served by an index"),
-            format!("order only by columns of `{tn}`, the first table of the view, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on a joined table is done in memory"),
+            format!("order only by columns of {whose}, written as plain columns (`order by x.name, x.id`); or use `limit n`: a sort on an expression or on another table is done in memory"),
         );
         return false;
     }
