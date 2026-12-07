@@ -392,7 +392,7 @@ Chaque paramètre sans défaut de l'action a un champ (`input`, `select`, `texta
 --- good home
 <form lingot-action="add_note"><input name="title"><button>Ajouter</button></form>
 # E0505 Chemin de gabarit inconnu ou mal typé
-Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.rows` dans un `{{#each}}` ; une énumération se compare à l'une de ses valeurs.
+Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.rows` dans un `{{#each}}` ; une énumération se compare à l'une de ses valeurs. `request.input.<champ>` et `request.error_field == '<champ>'` nomment un champ d'un formulaire de la page, jamais un mot de passe ni un fichier pour `request.input`.
 --- bad home
 {{notes.title}}
 --- good home

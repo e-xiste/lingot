@@ -32,4 +32,4 @@ page "/login" () render "login.html" layout "base.html";
 - Arguments : littéraux ou `session.user_id`, jamais un paramètre de page. Plusieurs `load` à la suite, une déclaration par gabarit.
 - Le nom (`me`) est lu par le gabarit commun, la page et leurs inclusions ; une page ne déclare pas un `load` du même nom.
 - Un gabarit ne compare pas par `<` ni `>` : projette le drapeau dans la vue (`p.role = 'admin' as admin`).
-- Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`. Les pages d'erreur (403, 404) ne passent pas par le gabarit.
+- Ce chargement ne protège rien : l'accès d'une page découle de ses propres `load`, ou de `authenticated`. Les pages d'erreur 4xx (page refusée, formulaire refusé, route inconnue : gabarit de `login_page`) s'y affichent avec ses seuls `load`, au statut inchangé ; un gabarit qui lit un `load` ou `params` de la page les laisse nues.

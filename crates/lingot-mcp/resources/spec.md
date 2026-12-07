@@ -56,7 +56,7 @@ predicate can_read(notebook_id id) as
     where m.notebook_id = :notebook_id and m.user_id = session.user_id);
 ```
 
-Prédicat : condition nommée, appelée `can_read(n.notebook_id)` ; pas de récursion. Expression nommée, de tout type : `function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';`, appelée `euros(sum(b.price))` (`14,92 €`).
+Prédicat : condition nommée, appelée `can_read(n.notebook_id)` ; pas de récursion. Expression nommée, de tout type : `function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';`, appelée `euros(sum(b.price))`.
 
 ```sql
 view notebook_notes(notebook_id id, pinned bool = null) as
@@ -80,7 +80,7 @@ view note_detail(note_id id) returns one as
 - Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
 - `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
 - Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `length(t)`, `coalesce(a, b)`, `only(t, 'ABC123')` (tout caractère de `t` est dans la liste), `starts_with(t, p)` (préfixe ; borné par l'index avec une égalité ou `scan` ; `:q` vide = `null`).
-- Recherche : `contains(t, motif)`, vrai si `motif` est une sous-chaîne de `t`, octet pour octet (`%`, `_` littéraux ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Filtre après lecture, jamais une borne d'index.
+- Recherche : `contains(t, motif)`, sous-chaîne octet pour octet (`%`, `_` littéraux ; `null` : `null`). Sans casse : `contains(lower(n.title), lower(:q))`. Filtre après lecture, jamais une borne d'index.
 - Suite : `from generate_series(0, 35) g` (ou `(a, b, pas)`), première source, alias obligatoire ; `g.value` est un `int`, bornes incluses. Plus de 1 000 valeurs ou pas ≤ 0 : `overflow`. `limit`, pas `page`. Jointures, `exists` et `array` s'y lient par `g.value` : `lingot://recettes/creneaux`.
 - Parcours déclaré : une vue sans égalité sur sa première table finit, après `limit n` / `page n`, par `scan (<table>)` : `... where s.active = true order by s.name, s.id limit 200 scan (services);`. `lingot://recettes/listes`.
 - `case when <cond> then a [when ...] [else b] end`, partout : mêmes types, `null` sans `else`, paresseux (`case when :d <> 0 then :n / :d else 0 end`).
@@ -137,7 +137,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
 - `load nom = vue(param => valeur, ...)` : arguments nommés, optionnels omis (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
-- L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`). Une page sans `load` est publique, sauf `authenticated`.
+- L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`), page d'erreur dans le `layout`. Une page sans `load` est publique, sauf `authenticated`.
 - Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit lui-même (utilisateur courant) se charge une fois pour ses pages : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
 
 ```sql
@@ -174,7 +174,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` réserve une 
 </form>
 ```
 
-Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défaut a le sien. Lingot ajoute la méthode, la cible et le jeton CSRF. Succès : redirection vers `lingot-then` (défaut : la page courante). Échec : retour à la page, `request.error` porte le code seul (`invalid_param`, sans le nom du champ).
+Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a le sien. Lingot ajoute méthode, cible, jeton CSRF. Succès : redirection vers `lingot-then` (défaut : cette page). Échec : retour à la page, `request.error` (code), `request.error_field` (champ), `request.input.<champ>` (saisie) : `lingot://recettes/formulaires`.
 
 ## Outils
 
@@ -184,8 +184,8 @@ Chaque champ `name` est un paramètre de l'action ; chaque paramètre sans défa
 
 - Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
-- Écriture refusée par sa règle : 403, ligne existante ou non. Par l'API : code `forbidden`. Par un formulaire : page 403 nue, sans `request.error` ; ne propose le formulaire qu'à qui a le droit.
-- `x is [not] null` filtre après la lecture de l'index.
+- Écriture refusée par sa règle : 403, ligne existante ou non. Par l'API : code `forbidden`. Par un formulaire : page 403, sans `request.error` ; ne propose le formulaire qu'à qui a le droit.
+- `x is [not] null` filtre après lecture de l'index.
 - Tri d'une énumération : ordre de déclaration. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
 - Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400. Un paramètre peut porter le nom de son type (`category category`).
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.

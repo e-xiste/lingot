@@ -386,7 +386,7 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 
 Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page. Une colonne à alias pointé se lit par son chemin entier : `{{b.service.name}}` (section « Forme des réponses de l'API »).
 
-Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée) et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
+Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée), `request.error_field` et `request.input.<champ>` (champ en cause et valeurs saisies de cet échec, section « Erreurs de formulaire et pages d'erreur ») et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
 
 Expressions de `#if` : un chemin (faux si `null`, `false`, chaîne vide ou liste vide), `==`, `!=`, `and`, `or`, `not`, et les littéraux.
 
@@ -412,7 +412,7 @@ Règles de sécurité, vérifiées à la compilation :
 - Il ajoute la méthode, la cible et le jeton CSRF.
 - Une case à cocher absente vaut `false`. Un champ vide vaut `null` pour un paramètre à défaut `null`.
 - Succès : redirection 303 vers `lingot-then` (par défaut, la page courante). `lingot-then` est calculé à l'affichage du formulaire : `request.result` n'y est pas lisible (E0507). Une action qui rend une valeur nommée `redirect` décide elle-même de la suite, par exemple pour ouvrir la ligne qu'elle vient de créer (section « Comptes et suites d'une action »).
-- Échec : redirection 303 vers la page d'origine ; `request.error` porte le code.
+- Échec : redirection 303 vers la page d'origine ; `request.error` porte le code, `request.error_field` le paramètre en cause quand il est connu, `request.input.<champ>` les valeurs saisies (ni mot de passe ni fichier).
 
 ### Protocole HTTP des formulaires et des erreurs
 
@@ -421,7 +421,7 @@ Ce que le serveur fait, utile pour tester une application sans navigateur :
 - Un formulaire `lingot-action="nom"` devient `POST /_action/nom` (`application/x-www-form-urlencoded`) avec trois champs cachés : `_csrf`, `_back` (la page d'origine) et `_then` (la valeur de `lingot-then`).
 - Le jeton `_csrf` est lié au cookie de session, ou, pour un visiteur anonyme, au cookie `lingot_anon` posé par la page. Pour poster à la main : charger la page, garder ses cookies, reprendre ses champs cachés.
 - Une case à cocher sans `value` envoie `on`, lu comme `true`.
-- Succès : 303 vers `_then`. Échec d'un `check` ou paramètre invalide : 303 vers `_back`, le code dans `request.error`.
+- Succès : 303 vers `_then`. Échec d'un `check` ou paramètre invalide : 303 vers `_back`, le code dans `request.error`. Code, champ et valeurs saisies voyagent dans le cookie signé `lingot_flash` (lié au navigateur, 60 secondes, effacé à la lecture), jamais dans l'URL.
 - Toute réponse d'erreur porte l'en-tête `X-Lingot-Error` (le code du `check`, ou `csrf`, `origin`, `policy`, `invalid_param`, `not_found`...). Une page d'erreur porte la raison dans `data-lingot-reason` et une phrase qui dit quoi corriger.
 - API : `{"error": {"code": "invalid_param", "param": "<nom>", "expected": "<forme attendue>"}}`. Autres codes : `invalid_json`, `invalid_cursor`, `unauthenticated`, `forbidden`, `not_found`, `method_not_allowed` (405, avec `Allow`), `body_too_large` (413, corps limité à 64 Kio), `unsupported_media_type` (415). Un paramètre répété ou inconnu est refusé.
 - Une vue `returns one` dont la règle dépend de la ligne répond 403, pas 404, pour une ligne absente : la règle est évaluée d'abord et ne révèle pas l'existence d'une ligne.
@@ -1658,3 +1658,40 @@ Une constante, un calcul, une valeur lue de l'élément d'un flux (`json_text(e.
 
 - `lingot access` : ligne `upserts: offers on conflict (owner, ref) do update set price, seen (a row with the same key is updated instead of inserted)`, clé `"upserts"` en JSON (absente sinon). `lingot explain` : ligne `Upsert ...` sous l'`insert` ; la borne `rows read at most` d'une ingestion compte une lecture de plus par élément.
 - Aucun code nouveau : E0110, E0202, E0207, E0216, E0219, E0305, E0902.
+
+## Erreurs de formulaire et pages d'erreur (7 décembre 2026)
+
+Deux défauts relevés par le POC du 5 décembre : un gabarit ne savait pas quel champ avait fait échouer un formulaire, ni réafficher ce qui avait été tapé ; une page refusée sortait de la mise en page de l'application.
+
+### Champ en cause et valeurs saisies
+
+```html
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+<form lingot-action="rename_notebook">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  {{#if request.error_field == 'name'}}<input name="name" value="{{request.input.name}}">{{else}}<input name="name" value="{{notebook.name}}">{{/if}}
+  <button>Renommer</button>
+</form>
+```
+
+Après l'échec d'une action postée par un formulaire, la page de retour (`_back`) lit, une fois, comme `request.error` :
+
+- `request.error_field` (`text`, `null` si inconnu) : le nom du paramètre en cause. Il est connu pour `invalid_param` (paramètre mal formé ou fichier requis absent), `file_empty` et `file_too_large` ; pour un `check ... else 'code'` qui ne lit qu'un paramètre (`length(:name) ...`) ; pour `unique_violation` quand, dans chaque contrainte `unique` que l'action peut violer, une seule colonne hors références (`id` et clés étrangères) reçoit un paramètre (`unique (owner, title)` désigne `title`) ; pour `email_invalid`, `email_taken` (l'adresse) et `password_too_short` (le mot de passe) des appels `auth_*`. Un code que deux instructions attribuent à deux champs différents, un `check` qui lit deux paramètres ou une variable `let`, une contrainte dont deux colonnes reçoivent un paramètre : pas de champ. Calculé à la compilation (`Action::fields`).
+- `request.input.<champ>` (`text`) : la valeur envoyée dans ce champ, telle que tapée. Jamais un mot de passe (paramètre `password` ou passé comme mot de passe à un appel `auth_*`), jamais un fichier.
+
+Vérifié à la compilation (E0505, aucun code nouveau) : `request.input.<champ>` et `request.error_field == '<champ>'` nomment un champ d'un formulaire `lingot-action` de la page (gabarit, mise en page et inclusions comprises) ; `request.input.<mot de passe ou fichier>` est refusé. `{{request.error_field}}` seul, ou comparé à un chemin, n'est pas contrôlé.
+
+Transport : dans le cookie signé du message (`lingot_flash`, lié à la session ou au cookie anonyme, `HttpOnly`, 60 secondes, effacé par la page qui le lit), jamais dans l'URL. Le cookie reste sous 4 Kio : au-delà d'environ 2,8 Kio de message, une valeur qui ne tient plus n'est pas réécrite (jamais coupée). Le code et le champ sont toujours là. Toute valeur est échappée à la sortie, comme toute interpolation. Si deux formulaires de la page ont un champ de même nom, les deux reçoivent la valeur.
+
+### Pages d'erreur dans la mise en page
+
+Une page d'erreur 4xx est rendue dans le gabarit `layout` de l'application, au même statut et avec les mêmes en-têtes (`X-Lingot-Error`, `Allow`) :
+
+- une page refusée (règle d'une vue : 403 ; `returns one` vide : 404 ; paramètre mal formé : 400 ; `check` d'une vue) : dans le `layout` de cette page ;
+- un formulaire refusé par la règle de son action (403) : dans le `layout` de la page d'où il vient (`_back`) ;
+- une route inconnue (404, y compris une route `operator` sans le secret, toujours identique à une route inconnue) : dans le `layout` de la page `login_page`, que tout visiteur peut voir.
+
+Le contenu est le titre et la phrase de la page nue (`<h1 data-lingot-status="403" data-lingot-reason="policy">403 Forbidden</h1><p>...</p>`) à la place de `{{> content}}`. Le gabarit est compilé une seconde fois, avec ses seuls `load` (déclaration `layout`, vues `public`, lues pour l'appelant) : rien de la page refusée n'y entre. Un `layout` qui lit un `load` ou un `params` de la page ne peut pas servir ainsi : ses pages d'erreur restent nues, sans erreur de compilation. `request.error`, `request.result` et `request.input` y sont vides, le message éventuel n'est pas consommé.
+
+Restent nues, parce qu'elles ne viennent pas d'une page de l'application ou qu'y rendre la mise en page coûterait une lecture de plus à un client fautif : les 500 (la base vient d'échouer), les refus du protocole (`csrf`, `origin`, 405, 413, 415, corps mal formé), les téléchargements (`download`), les fichiers `static/` absents, et tout ce qui est sous `/api/` (JSON). Pas de gabarit d'erreur propre à l'application : la mise en page suffit, et un gabarit de plus serait une construction de plus à apprendre.
+

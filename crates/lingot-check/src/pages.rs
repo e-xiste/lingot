@@ -86,6 +86,14 @@ struct TEnv<'a> {
     /// Le gabarit de la page (`render`), pour le nommer quand il arrive par
     /// `{{> content}}`.
     page_file: &'a str,
+    /// Mise en page d'erreur : `{{> content}}` devient [`Op::Slot`].
+    error_slot: bool,
+    /// Noms cités par `request.input.<nom>` (vrai) et comparés à
+    /// `request.error_field` (faux), jugés à la fin de la page contre ses
+    /// formulaires.
+    field_refs: std::cell::RefCell<Vec<(String, Span, bool)>>,
+    /// Champs des formulaires de la page : (nom, réécrit dans la page).
+    form_fields: Vec<(String, bool)>,
 }
 
 /// Pourquoi ce qu'une inclusion apporte ne peut pas porter de zone
@@ -156,9 +164,11 @@ pub fn compile_pages(
     actions: &[Option<Action>],
     templates: &HashMap<String, (Template, u32)>,
     config: Option<&Config>,
-) -> (Vec<Page>, Vec<Api>, Vec<Download>) {
+) -> (Vec<Page>, Vec<Api>, Vec<Download>, Vec<ErrorLayout>) {
     let mut out = Vec::new();
     let mut shapes: HashMap<String, String> = HashMap::new();
+    let mut error_layouts: Vec<ErrorLayout> = Vec::new();
+    let mut error_cache: HashMap<String, Option<usize>> = HashMap::new();
     // Ce que chaque gabarit commun charge pour ses pages.
     let mut layout_loads: HashMap<&str, &ast::LayoutDecl> = HashMap::new();
     for l in layouts {
@@ -428,6 +438,9 @@ pub fn compile_pages(
             blocks: 0,
             no_live: None,
             page_file: &p.render.0,
+            error_slot: false,
+            field_refs: Default::default(),
+            form_fields: Vec::new(),
         };
         let Some((page_tpl, _)) = find_template(c, templates, &p.render.0, p.render.1) else {
             continue;
@@ -456,9 +469,19 @@ pub fn compile_pages(
             c.errs.truncate(before_template);
         }
         let Some(ops) = ops else { continue };
-        if !ok {
+        if !field_refs_known(c, &env) || !ok {
             continue;
         }
+        // Mise en page des erreurs : une par fichier, préparée une fois.
+        let error_layout = match &p.layout {
+            Some((lname, _)) => *error_cache.entry(lname.clone()).or_insert_with(|| {
+                let tpl = &templates.get(lname)?.0;
+                let el = error_layout(c, lname, tpl, &loads, views, actions, templates)?;
+                error_layouts.push(el);
+                Some(error_layouts.len() - 1)
+            }),
+            None => None,
+        };
         out.push(Page {
             path: p.path.clone(),
             segs,
@@ -468,6 +491,7 @@ pub fn compile_pages(
             loads,
             template: merge_text(ops),
             nvars,
+            error_layout,
         });
     }
     if let Some(cfg) = config
@@ -939,7 +963,7 @@ pub fn compile_pages(
             });
         }
     }
-    (out, apis, dls)
+    (out, apis, dls, error_layouts)
 }
 
 /// Codes `else` des paramètres d'une page. Un paramètre qui en porte un a
@@ -1691,6 +1715,107 @@ fn view_args(
     (args, (cursor, limit), ok)
 }
 
+/// `request.input.<nom>` nomme un champ d'un formulaire de la page, ni mot
+/// de passe ni fichier ; `request.error_field == '<nom>'` compare à un champ
+/// d'un formulaire de la page. Faux après une erreur E0505.
+fn field_refs_known(c: &mut Compiler, env: &TEnv) -> bool {
+    let mut ok = true;
+    let mut names: Vec<&str> = env.form_fields.iter().map(|f| f.0.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    let list = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    for (name, span, input) in env.field_refs.borrow().iter() {
+        let field = env.form_fields.iter().filter(|f| f.0 == *name);
+        let (known, echoed) = field.fold((false, false), |(_, e), f| (true, e || f.1));
+        if *input && known && !echoed {
+            c.err(
+                "E0505",
+                *span,
+                format!("`request.input.{name}` is a password or a file: Lingot never writes it back into a page"),
+                format!("leave the field empty after an error (`<input type=\"password\" name=\"{name}\">`); test `{{{{#if request.error_field == '{name}'}}}}` to show which field to retype"),
+            );
+            ok = false;
+        } else if !known {
+            let what = if *input {
+                format!("`request.input.{name}`")
+            } else {
+                format!("`request.error_field` compared with '{name}'")
+            };
+            c.err(
+                "E0505",
+                *span,
+                format!("{what}: no form of this page has a field `{name}`"),
+                format!(
+                    "name a field of a `<form lingot-action>` of this page (layout and includes count); fields: {list}"
+                ),
+            );
+            ok = false;
+        }
+    }
+    ok
+}
+
+/// La mise en page `lname` préparée pour les pages d'erreur : ses seuls
+/// chargements (ceux de la déclaration `layout`, sans paramètre de page) et
+/// `{{> content}}` à la place de l'erreur. `None` si le gabarit lit autre
+/// chose que ces chargements (un chargement ou un paramètre de la page) :
+/// ses pages d'erreur restent nues. Aucune erreur n'est signalée ici, la
+/// compilation de la page l'a déjà fait.
+fn error_layout(
+    c: &mut Compiler,
+    lname: &str,
+    tpl: &Template,
+    page_loads: &[Load],
+    views: &[Option<View>],
+    actions: &[Option<Action>],
+    templates: &HashMap<String, (Template, u32)>,
+) -> Option<ErrorLayout> {
+    let loads: Vec<Load> = page_loads.iter().filter(|l| l.optional).cloned().collect();
+    let mut load_tys = Vec::with_capacity(loads.len());
+    for l in &loads {
+        let view = views.get(l.view)?.as_ref()?;
+        load_tys.push((
+            l.name.clone(),
+            if view.returns_one {
+                LoadTy::One(view.out.clone())
+            } else {
+                LoadTy::Rows(view.out.clone(), view.paged())
+            },
+        ));
+    }
+    let mut env = TEnv {
+        loads: load_tys,
+        params: &[],
+        vars: Vec::new(),
+        nvars: 0,
+        templates,
+        actions,
+        include_stack: Vec::new(),
+        in_then: false,
+        blocks: 0,
+        no_live: None,
+        page_file: lname,
+        error_slot: true,
+        field_refs: Default::default(),
+        form_fields: Vec::new(),
+    };
+    let before = c.errs.len();
+    let ops = compile_nodes(c, &mut env, tpl, &tpl.nodes, None);
+    let clean = c.errs.len() == before;
+    c.errs.truncate(before);
+    let ops = ops.filter(|_| clean)?;
+    Some(ErrorLayout {
+        file: lname.to_string(),
+        loads,
+        template: merge_text(ops),
+        nvars: env.nvars,
+    })
+}
+
 fn find_template<'t>(
     c: &mut Compiler,
     templates: &'t HashMap<String, (Template, u32)>,
@@ -1922,6 +2047,11 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
         ("session", [_, f]) if f == "user_id" => Some(Resolved::Scalar(Src::SessionUser, ColType::Id)),
         ("request", [_, f]) if f == "path" => Some(Resolved::Scalar(Src::RequestPath, ColType::Text)),
         ("request", [_, f]) if f == "error" => Some(Resolved::Scalar(Src::RequestError, ColType::Text)),
+        ("request", [_, f]) if f == "error_field" => Some(Resolved::Scalar(Src::RequestErrorField, ColType::Text)),
+        ("request", [_, i, name]) if i == "input" => {
+            env.field_refs.borrow_mut().push((name.clone(), span, true));
+            Some(Resolved::Scalar(Src::RequestInput(name.clone()), ColType::Text))
+        }
         ("request", [_, r, _]) if r == "result" && env.in_then => {
             c.err(
                 "E0507",
@@ -1943,6 +2073,8 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     "session.user_id",
                     "request.path",
                     "request.error",
+                    "request.error_field",
+                    "request.input.<field>",
                     "request.result.<name>",
                 ]
                 .map(String::from),
@@ -2018,6 +2150,9 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
                         );
                         return None;
                     };
+                    if let (Src::RequestErrorField, TExpr::Str(name)) = (&src, lit) {
+                        env.field_refs.borrow_mut().push((name.clone(), *sp, false));
+                    }
                     let v = match (lit, ty) {
                         (_, ColType::Json) => {
                             json_compared(c, *sp, p);
@@ -2246,6 +2381,7 @@ fn compile_nodes(
                             }
                             env.no_live = outer;
                         }
+                        None if env.error_slot => out.push(Op::Slot),
                         None => {
                             c.err(
                                 "E0506",
@@ -2365,6 +2501,11 @@ fn compile_nodes(
                             ),
                         );
                         ok = false;
+                    }
+                }
+                for f in &info.fields {
+                    if let Some(pi) = action.params.iter().position(|p| p.name == f.name) {
+                        env.form_fields.push((f.name.clone(), action.echoes(pi)));
                     }
                 }
                 for p in &action.params {

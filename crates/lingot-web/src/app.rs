@@ -540,26 +540,36 @@ fn error_page(status: StatusCode) -> Resp {
 /// quoi corriger.
 pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
     let title = status.canonical_reason().unwrap_or("Error");
+    let mut main = String::new();
+    main.push_str("<h1 data-lingot-status=\"");
+    main.push_str(status.as_str());
+    main.push_str("\" data-lingot-reason=\"");
+    esc_attr(reason, &mut main);
+    main.push_str("\">");
+    main.push_str(status.as_str());
+    main.push(' ');
+    esc_text(title, &mut main);
+    main.push_str("</h1>");
+    if !hint.is_empty() {
+        main.push_str("<p>");
+        esc_text(hint, &mut main);
+        main.push_str("</p>");
+    }
     let mut body = String::from("<!doctype html><html><head><meta charset=\"utf-8\"><title>");
     esc_text(title, &mut body);
-    body.push_str("</title></head><body><h1 data-lingot-status=\"");
-    body.push_str(status.as_str());
-    body.push_str("\" data-lingot-reason=\"");
-    esc_attr(reason, &mut body);
-    body.push_str("\">");
-    body.push_str(status.as_str());
-    body.push(' ');
-    esc_text(title, &mut body);
-    body.push_str("</h1>");
-    if !hint.is_empty() {
-        body.push_str("<p>");
-        esc_text(hint, &mut body);
-        body.push_str("</p>");
-    }
+    body.push_str("</title></head><body>");
+    body.push_str(&main);
     body.push_str("</body></html>");
     let fallback = status.as_str().to_string();
-    mark(html(status, body), if reason.is_empty() { &fallback } else { reason })
+    let mut r = mark(html(status, body), if reason.is_empty() { &fallback } else { reason });
+    r.extensions_mut().insert(ErrorMain(main));
+    r
 }
+
+/// Le titre et la phrase d'une page d'erreur, sans le document autour :
+/// ce que [`App::in_layout`] place dans la mise en page de l'application.
+#[derive(Clone)]
+struct ErrorMain(String);
 
 fn bad_param_page(b: &BadParam) -> Resp {
     error_why(
@@ -568,6 +578,11 @@ fn bad_param_page(b: &BadParam) -> Resp {
         &format!("parameter `{}`: expected {}", b.param, b.expected),
     )
 }
+
+/// Taille au plus du message d'un échec (code, champ, valeurs saisies),
+/// avant encodage : le cookie signé reste sous les 4 Kio qu'un navigateur
+/// garde.
+const FLASH_INPUT_BYTES: usize = 2800;
 
 const CSRF_HINT: &str = "missing or invalid CSRF token: GET the page that contains the form, keep the cookies it sets, and post the form's hidden `_csrf` field with them";
 
@@ -1066,6 +1081,109 @@ impl App {
         redirect(&live.program.config.login_page)
     }
 
+    /// Une page d'erreur 4xx rendue dans la mise en page d'erreur `layout`
+    /// de l'application : ses seuls chargements (vues `public`, lues pour
+    /// l'appelant), et le titre et la phrase de l'erreur à la place du
+    /// contenu. Statut et en-têtes inchangés ; rien de la page refusée.
+    /// Sans mise en page, ou si l'une de ses vues échoue : la page nue.
+    fn in_layout(&self, live: &Live, layout: Option<usize>, headers: &HeaderMap, path: &str, resp: Resp) -> Resp {
+        let program = &live.program;
+        let Some(el) = layout.and_then(|i| program.error_layouts.get(i)) else {
+            return resp;
+        };
+        if !resp.status().is_client_error() {
+            return resp;
+        }
+        let Some(ErrorMain(main)) = resp.extensions().get::<ErrorMain>().cloned() else {
+            return resp;
+        };
+        let real = now_micros();
+        let now = self.clock.at(real);
+        let Ok(r) = self.read(program) else {
+            return resp;
+        };
+        let Ok(client) = self.client(&r, headers, real) else {
+            return resp;
+        };
+        let spent = std::cell::Cell::new(0u64);
+        let mut loads = Vec::with_capacity(el.loads.len());
+        for load in &el.loads {
+            let mut prepared = Vec::with_capacity(1 + load.alts.len());
+            for (vi, srcs, _, _) in load.calls() {
+                let view = &program.views[vi];
+                let args = srcs
+                    .iter()
+                    .zip(&view.params)
+                    .map(|(a, def)| arg_value(a, def, &[], client.user))
+                    .collect::<Result<Vec<Value>, ExecError>>();
+                let Ok(args) = args else { return resp };
+                prepared.push((view, args));
+            }
+            let calls: Vec<ViewCall> = prepared
+                .iter()
+                .map(|(view, args)| ViewCall {
+                    view,
+                    params: args,
+                    cursor: None,
+                    limit: None,
+                })
+                .collect();
+            let (i, res) = run_view_first(&program.schema, &r, &calls, Caller::User(client.user), now, &spent);
+            loads.push(match res {
+                Ok(mut res) if prepared[i].0.returns_one && !res.rows.is_empty() => {
+                    LoadData::One(res.rows.swap_remove(0))
+                }
+                Ok(res) if !prepared[i].0.returns_one => LoadData::Rows(res.rows, res.next_cursor),
+                Ok(_) | Err(ExecError::NotFound) => LoadData::Rows(Vec::new(), None),
+                Err(ExecError::Failed(code)) if code == "too_costly" => LoadData::Rows(Vec::new(), None),
+                Err(_) => return resp,
+            });
+        }
+        // Un formulaire de la mise en page (déconnexion...) porte son jeton.
+        let mut new_anon = None;
+        let csrf = if has_form(&el.template) {
+            match client.binding {
+                Some(b) => self.csrf(b),
+                None => {
+                    let a = auth::b64_encode(&auth::random_bytes::<32>());
+                    let token = self.csrf(&a);
+                    new_anon = Some(a);
+                    token
+                }
+            }
+        } else {
+            String::new()
+        };
+        let body = Render {
+            program,
+            enums: &live.enums,
+            loads: &loads,
+            params: &[],
+            user: client.user,
+            path,
+            back: if safe_local(path) { path } else { "/" },
+            error: None,
+            result: &[],
+            error_field: None,
+            input: &[],
+            slot: &main,
+            csrf: &csrf,
+        }
+        .template(&el.template, el.nvars);
+        let (parts, _) = resp.into_parts();
+        let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
+        if let Some(a) = new_anon {
+            set_cookie(
+                &mut out,
+                ANON_COOKIE,
+                &a,
+                auth::SESSION_MICROS / 1_000_000,
+                client.secure,
+            );
+        }
+        out
+    }
+
     /// Traite une requête. Ne rend jamais d'erreur : tout échec devient une
     /// réponse HTTP.
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
@@ -1097,16 +1215,18 @@ impl App {
         };
         // La réponse d'une route inconnue : c'est aussi, à l'octet près, celle
         // d'une route `operator` sans le secret.
-        let no_route = || {
+        // Hors API, dans la mise en page de la page de connexion.
+        let no_route = |h: &HeaderMap| {
             if api_path {
                 api_error(&live, StatusCode::NOT_FOUND, "not_found")
             } else {
-                error_why(StatusCode::NOT_FOUND, "no_route", "")
+                let r = error_why(StatusCode::NOT_FOUND, "no_route", "");
+                self.in_layout(&live, live.program.fallback_layout, h, &path, r)
             }
         };
         let mut exec_us = 0u64;
         let mut resp = match live.router.find(&path, verb) {
-            Found::None => no_route(),
+            Found::None => no_route(req.headers()),
             // Sans le secret, les méthodes de l'opérateur n'existent pas.
             Found::WrongMethod { open, all } => {
                 let mask = if open != all && self.operator(&live, req.headers()) {
@@ -1114,16 +1234,20 @@ impl App {
                 } else {
                     open
                 };
-                if mask == 0 { no_route() } else { wrong_method(mask) }
+                if mask == 0 {
+                    no_route(req.headers())
+                } else {
+                    wrong_method(mask)
+                }
             }
             Found::Hit(Target::Api(i), _) if live.program.apis[i].operator && !self.operator(&live, req.headers()) => {
-                no_route()
+                no_route(req.headers())
             }
             Found::Hit(Target::Health, _) => base(StatusCode::OK, "text/plain; charset=utf-8", "ok"),
             // Sans le secret de l'opérateur : la réponse d'une route inconnue.
             Found::Hit(Target::Jobs, _) => {
                 if !self.operator(&live, req.headers()) {
-                    no_route()
+                    no_route(req.headers())
                 } else {
                     // Les appels sortants, puis sous `batches` les travaux
                     // par lots (`in batches`).
@@ -1152,7 +1276,7 @@ impl App {
             // suivants de son exécution, ou tous ceux d'un compte.
             Found::Hit(target @ (Target::BatchCancel | Target::BatchesCancel), params) => {
                 if !self.operator(&live, req.headers()) {
-                    no_route()
+                    no_route(req.headers())
                 } else {
                     let which = match target {
                         Target::BatchCancel => params
@@ -1199,7 +1323,7 @@ impl App {
                         ),
                     )
                 } else {
-                    error_why(StatusCode::NOT_FOUND, "no_route", "")
+                    no_route(req.headers())
                 }
             }
             Found::Hit(Target::Page(i), segs) => {
@@ -1459,7 +1583,7 @@ impl App {
             loads,
         } = match self.page_loads(live, idx, segs, query, headers, exec_us) {
             Ok(loaded) => loaded,
-            Err(resp) => return resp,
+            Err(resp) => return self.in_layout(live, page.error_layout, headers, path, resp),
         };
 
         // Message de la dernière action, lu une fois.
@@ -1474,12 +1598,17 @@ impl App {
             _ => None,
         };
         let (mut error, mut result) = (None, Vec::new());
+        let (mut error_field, mut input) = (None, Vec::new());
         if let Some(payload) = &flash {
             for (k, v) in parse_pairs(payload).unwrap_or_default() {
                 if k == "e" {
                     error = Some(v);
+                } else if k == "f" {
+                    error_field = Some(v);
                 } else if let Some(name) = k.strip_prefix("r.") {
                     result.push((name.to_string(), v));
+                } else if let Some(name) = k.strip_prefix("i.") {
+                    input.push((name.to_string(), v));
                 }
             }
         }
@@ -1518,6 +1647,9 @@ impl App {
             back: if safe_local(&back) { &back } else { "/" },
             error: error.as_deref(),
             result: &result,
+            error_field: error_field.as_deref(),
+            input: &input,
+            slot: "",
             csrf: &csrf,
         }
         .page(page);
@@ -2107,16 +2239,47 @@ impl App {
         let then = last(&pairs, "_then").filter(|p| safe_local(p)).unwrap_or(back);
 
         // `detail` : ce qui n'allait pas, dans `X-Lingot-Error` et le journal.
-        let fail = |code: &str, detail: &str| {
+        // `field` : le paramètre en cause, s'il est connu. Le message porte
+        // aussi les valeurs saisies, ni mot de passe ni fichier, pour que la
+        // page les réécrive : dans le cookie signé, jamais dans l'URL.
+        let fail = |code: &str, field: Option<&str>, detail: &str| {
             let mut resp = redirect(back);
             let mut payload = String::from("e=");
             pct_encode(code, &mut payload);
+            if let Some(f) = field {
+                payload.push_str("&f=");
+                pct_encode(f, &mut payload);
+            }
+            for (i, def) in action.params.iter().enumerate() {
+                let Some(v) = last(&pairs, &def.name).filter(|_| action.echoes(i)) else {
+                    continue;
+                };
+                let mut pair = String::from("&i.");
+                pct_encode(&def.name, &mut pair);
+                pair.push('=');
+                pct_encode(v, &mut pair);
+                // Le cookie reste sous la taille qu'un navigateur garde : une
+                // valeur qui ne tient plus n'est pas réécrite (jamais coupée).
+                if payload.len() + pair.len() <= FLASH_INPUT_BYTES {
+                    payload.push_str(&pair);
+                }
+            }
             self.flash(&mut resp, binding, &payload, client.secure);
             if detail.is_empty() {
                 mark(resp, code)
             } else {
                 mark(resp, &format!("{code}; {detail}"))
             }
+        };
+        // Un refus (règle, ligne absente) : dans la mise en page de la page
+        // d'où vient le formulaire.
+        let refused = |resp: Resp| {
+            let page = back.split('?').next().unwrap_or("/");
+            let layout = match live.router.find(page, Some(Verb::Get)) {
+                Found::Hit(Target::Page(i), _) => program.pages[i].error_layout,
+                _ => program.fallback_layout,
+            };
+            self.in_layout(live, layout, &headers, page, resp)
         };
         // Avant de dire ce qui n'allait pas dans un champ : la règle, quand
         // elle se juge avec les seuls champs valides. Un compte qu'elle
@@ -2145,8 +2308,8 @@ impl App {
                 self.clock.now(),
             )?;
             Some(match e {
-                ExecError::Failed(code) => fail(&code, ""),
-                e => exec_page(&e, &action.name),
+                ExecError::Failed(code) => fail(&code, None, ""),
+                e => refused(exec_page(&e, &action.name)),
             })
         };
         if stray_part {
@@ -2169,7 +2332,7 @@ impl App {
                 .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
                 .take(40)
                 .collect();
-            return fail("invalid_param", &format!("unknown field `{name}`"));
+            return fail("invalid_param", None, &format!("unknown field `{name}`"));
         }
         let mut params = Vec::with_capacity(action.params.len());
         for def in &action.params {
@@ -2188,16 +2351,22 @@ impl App {
                     None if def.required => {
                         return fail(
                             "invalid_param",
+                            Some(&def.name),
                             &format!("field `{}`: expected a file, required", def.name),
                         );
                     }
                     None => params.push(def.default.clone()),
                     Some(p) if p.data.is_empty() => {
-                        return fail("file_empty", &format!("field `{}`: the file has no content", def.name));
+                        return fail(
+                            "file_empty",
+                            Some(&def.name),
+                            &format!("field `{}`: the file has no content", def.name),
+                        );
                     }
                     Some(p) if p.data.len() > max_file => {
                         return fail(
                             "file_too_large",
+                            Some(&def.name),
                             &format!("field `{}`: {} bytes, the limit is {max_file}", def.name, p.data.len()),
                         );
                     }
@@ -2216,6 +2385,7 @@ impl App {
                     }
                     return fail(
                         "invalid_param",
+                        Some(&b.param),
                         &format!("field `{}`: expected {}", b.param, b.expected),
                     );
                 }
@@ -2271,9 +2441,9 @@ impl App {
                 }
                 resp
             }
-            Err(ExecError::Failed(code)) => fail(&code, ""),
+            Err(ExecError::Failed(code)) => fail(&code, action.field_of(&code), ""),
             Err(ExecError::Unauthenticated) => self.login_redirect(live),
-            Err(e) => exec_page(&e, &action.name),
+            Err(e) => refused(exec_page(&e, &action.name)),
         }
     }
 

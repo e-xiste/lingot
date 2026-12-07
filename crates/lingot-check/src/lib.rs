@@ -427,7 +427,7 @@ pub fn check(src: &SourceSet) -> Checked {
         compile::index_only(&c.schema, &mut v.query);
     }
 
-    let (pages, apis, downloads) = pages::compile_pages(
+    let (pages, apis, downloads, error_layouts) = pages::compile_pages(
         &mut c,
         &d.pages,
         &d.layouts,
@@ -467,6 +467,14 @@ pub fn check(src: &SourceSet) -> Checked {
         (rank(&a.file), &a.file, a.line, a.column, a.code).cmp(&(rank(&b.file), &b.file, b.line, b.column, b.code))
     });
     errors.dedup();
+    // Une route inconnue : la mise en page de la page de connexion, que tout
+    // visiteur peut voir.
+    let fallback_layout = config.as_ref().and_then(|cfg| {
+        pages
+            .iter()
+            .find(|p| p.path == cfg.login_page)
+            .and_then(|p| p.error_layout)
+    });
     let program = match (errors.is_empty(), config) {
         (true, Some(config)) => Some(Program {
             live: src.templates.iter().any(|t| t.1.contains("lingot-live")),
@@ -479,6 +487,8 @@ pub fn check(src: &SourceSet) -> Checked {
                 actions
             },
             schema: c.schema,
+            fallback_layout,
+            error_layouts,
             pages,
             apis,
             statics,
@@ -2123,6 +2133,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         .collect();
     secrets.sort_unstable();
     secrets.dedup();
+    let fields = error_fields(&c.schema, &stmts, &unit.auth, prm.len());
     Some(Action {
         name: a.name.name.clone(),
         params: prm,
@@ -2140,7 +2151,109 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         secrets,
         unscoped,
         aliases: unit.slot_names,
+        fields,
     })
+}
+
+/// Le champ fautif de chaque code d'erreur d'une action (`Action::fields`) :
+/// un `check` qui ne lit qu'un paramètre ; une contrainte `unique` dont une
+/// seule colonne, hors références, reçoit un paramètre ; l'adresse ou le mot
+/// de passe des appels `auth_*`. Un code que deux instructions attribuent à
+/// deux champs différents, ou à aucun, n'a pas de champ.
+fn error_fields(schema: &Schema, stmts: &[CStmt], auth: &AuthCalls, nparams: usize) -> Vec<(String, usize)> {
+    // Le seul paramètre que lit une expression : `Some(None)` si elle n'en
+    // lit aucun, `None` si elle en lit plusieurs ou lit une variable `let`.
+    let single = |e: &CExpr| -> Option<Option<usize>> {
+        let mut found: Option<usize> = None;
+        let mut many = false;
+        compile::visit_expr(e, &mut |x| {
+            if let CExpr::Param(i) = x {
+                if *i >= nparams || found.is_some_and(|f| f != *i) {
+                    many = true;
+                }
+                found = Some(*i);
+            }
+        });
+        (!many).then_some(found)
+    };
+    let mut seen: Vec<(String, Option<usize>)> = Vec::new();
+    let mut note = |code: &str, p: Option<usize>| match seen.iter_mut().find(|s| s.0 == code) {
+        Some(s) if s.1 != p => s.1 = None,
+        Some(_) => {}
+        None => seen.push((code.to_string(), p)),
+    };
+    // Le champ d'une contrainte `unique` : les colonnes qu'écrit
+    // l'instruction, hors références, reçoivent un seul paramètre.
+    // Le champ d'une contrainte `unique` : les colonnes qu'écrit
+    // l'instruction, hors références, reçoivent un seul paramètre.
+    fn unique_field<'e>(
+        t: &TableDef,
+        cols: &[KeyCol],
+        value: &dyn Fn(usize) -> Option<&'e CExpr>,
+        single: &dyn Fn(&CExpr) -> Option<Option<usize>>,
+    ) -> Option<usize> {
+        let mut field = None;
+        for k in cols {
+            if t.cols[k.col].references.is_some() || t.cols[k.col].ty == ColType::Id {
+                continue;
+            }
+            let Some(e) = value(k.col) else { continue };
+            match single(e) {
+                None => return None,
+                Some(None) => {}
+                Some(Some(p)) if field.is_some_and(|f| f != p) => return None,
+                Some(Some(p)) => field = Some(p),
+            }
+        }
+        field
+    }
+    for s in stmts {
+        match s {
+            // `invalid_param` se nomme à la lecture des champs.
+            CStmt::Check { code, .. } if code == "invalid_param" => {}
+            CStmt::Check { cond, code } => note(code, single(cond).flatten()),
+            CStmt::InsertValues {
+                table,
+                values,
+                on_conflict_nothing: false,
+                upsert,
+                ..
+            } => {
+                let t = &schema.tables[*table];
+                let value = |c: usize| match values.get(c) {
+                    Some(InsertValue::Expr(e)) => Some(e),
+                    _ => None,
+                };
+                for (ii, idx) in t.indexes.iter().enumerate() {
+                    if idx.unique && upsert.as_ref().is_none_or(|u| u.index != ii) {
+                        note("unique_violation", unique_field(t, &idx.cols, &value, &single));
+                    }
+                }
+            }
+            CStmt::Update { table, sets, .. } => {
+                let t = &schema.tables[*table];
+                let value = |c: usize| sets.iter().find(|s| s.0 == c).map(|s| &s.1);
+                for idx in t.indexes.iter().filter(|i| i.unique) {
+                    if idx.cols.iter().any(|k| value(k.col).is_some()) {
+                        note("unique_violation", unique_field(t, &idx.cols, &value, &single));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((email, password)) = auth.signup {
+        for code in ["email_invalid", "email_taken"] {
+            note(code, Some(email));
+        }
+        note("password_too_short", Some(password));
+    }
+    if let Some(password) = auth.set_password {
+        note("password_too_short", Some(password));
+    }
+    seen.into_iter()
+        .filter_map(|(code, p)| Some((code, p.filter(|p| *p < nparams)?)))
+        .collect()
 }
 
 /// E0218 : un mot de passe ne sort pas des appels `auth_*`. Il n'est lu
@@ -2247,7 +2360,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
               returns: Vec<(String, ColType)>,
               codes: &[&str]| Action {
         name: name.to_string(),
-        params,
+        params: params.clone(),
         nlets: 0,
         lets: Vec::new(),
         policy_text: match policy {
@@ -2266,6 +2379,18 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         secrets: Vec::new(),
         unscoped: Vec::new(),
         aliases: Vec::new(),
+        // Adresse et mot de passe : les seuls champs qu'un code désigne.
+        fields: codes
+            .iter()
+            .filter_map(|code| {
+                let name = match *code {
+                    "email_invalid" | "email_taken" => "email",
+                    "password_too_short" => "password",
+                    _ => return None,
+                };
+                Some((code.to_string(), params.iter().position(|p| p.name == name)?))
+            })
+            .collect(),
     };
     let mut out = vec![
         mk(
