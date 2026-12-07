@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Prépare les jeux de démonstration dans demo/seed/<app>/ (non versionné).
 
-Chaque compte préchargé reçoit un mot de passe aléatoire, jeté aussitôt : personne
-ne peut se connecter avec un compte du jeu ; un visiteur crée le sien.
+Les comptes de démonstration affichés sur le site (DEMO) prennent le mot de passe
+public DEMO_PASSWORD ; tous les autres comptes du jeu reçoivent un mot de passe
+aléatoire, jeté aussitôt. Tout est remis à zéro chaque nuit.
 
 Usage, depuis la racine du dépôt :
     python3 -I demo/prepare-seeds.py <jeu Réservations>   # par exemple acceptance-reservations/data/petit
@@ -13,13 +14,21 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED = os.path.join(ROOT, 'demo', 'seed')
 
 
+DEMO_PASSWORD = 'demo-lingot'
+DEMO = {
+    'admin01@example.test', 'staff01@example.test', 'client001@example.test',  # Réservations
+    'star@example.test', 'user2@example.test',  # Fil
+    'alice@example.test', 'bob@example.test',  # Notes
+}
+
+
 def scramble(path):
-    """Remplace la colonne password de auth_user.csv par des valeurs aléatoires."""
+    """Colonne password de auth_user.csv : DEMO_PASSWORD pour les comptes DEMO, aléatoire sinon."""
     with open(path, newline='') as f:
         rows = list(csv.DictReader(f))
         cols = list(rows[0].keys()) if rows else ['id', 'email', 'password']
     for r in rows:
-        r['password'] = secrets.token_urlsafe(18)
+        r['password'] = DEMO_PASSWORD if r['email'].lower() in DEMO else secrets.token_urlsafe(18)
     with open(path, 'w', newline='') as f:
         w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
@@ -68,8 +77,34 @@ def fil():
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 
+def notes():
+    """Deux comptes qui partagent un carnet, et un carnet personnel."""
+    out = fresh('notes')
+    t = '2026-12-01T09:00:00Z'
+    files = {
+        'auth_user': (['id', 'email', 'password'], [(1, 'alice@example.test', ''), (2, 'bob@example.test', '')]),
+        'notebooks': (['id', 'name', 'created_at'], [(1, 'Projet commun', t), (2, 'Carnet d\'Alice', t)]),
+        'members': (['id', 'notebook_id', 'user_id', 'role'],
+                    [(1, 1, 1, 'owner'), (2, 1, 2, 'editor'), (3, 2, 1, 'owner')]),
+        'notes': (['id', 'notebook_id', 'title', 'body', 'pinned', 'remind_on', 'created_at'], [
+            (1, 1, 'Ordre du jour', 'Point d\'avancement, démos, questions.', 'true', '2026-12-15', t),
+            (2, 1, 'Idées', 'Écrire une application en Lingot avec un agent.', 'false', '', t),
+            (3, 2, 'Courses', 'Pain, café, chocolat.', 'false', '', t),
+        ]),
+        'keywords': (['id', 'notebook_id', 'word'], [(1, 1, 'réunion'), (2, 1, 'idée')]),
+        'note_keywords': (['id', 'note_id', 'keyword_id'], [(1, 1, 1), (2, 2, 2)]),
+    }
+    for name, (cols, rows) in files.items():
+        with open(os.path.join(out, name + '.csv'), 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(cols)
+            w.writerows(rows)
+    return scramble(os.path.join(out, 'auth_user.csv'))
+
+
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     print('reservations :', reservations(sys.argv[1]), 'comptes')
     print('fil :', fil(), 'comptes')
+    print('notes :', notes(), 'comptes')

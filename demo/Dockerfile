@@ -14,6 +14,7 @@ COPY demo/fil/app /apps/fil/app
 COPY examples/notes/app /apps/notes/app
 COPY demo/seed/reservations /seed/reservations
 COPY demo/seed/fil /seed/fil
+COPY demo/seed/notes /seed/notes
 COPY demo/start.sh /start.sh
 # Derrière Caddy : un mandataire, et le port 8080 pour toutes.
 RUN for a in reservations fil notes; do \
