@@ -85,15 +85,49 @@ struct AppDir {
 }
 
 fn write_app(name: &str) -> AppDir {
+    write_app_with(name, SOURCE, "")
+}
+
+/// Une requête longue, pour les essais du contre-essai n° 23 : `slow` écrit
+/// mille lignes par ligne de `notes` dont `n` ne dépasse pas `k`.
+const SLOW: &str = "
+table big (id id primary key, n int not null);
+
+action fill_notes() as
+begin
+  insert into notes (n) select g.value from generate_series(1, 1000) g;
+end;
+policy fill_notes: operator;
+expose action fill_notes as post \"/_t/fill_notes\";
+
+action slow(k int) as
+begin
+  insert into big (n) select a.n from notes a join notes b on b.n > 0 where a.n <= :k;
+end;
+policy slow: operator;
+expose action slow as post \"/_t/slow\";
+
+action bigs() as
+begin
+  let c = select count(*) from big b;
+  return :c as c;
+end;
+policy bigs: operator;
+expose action bigs as post \"/_t/bigs\";
+";
+
+/// Écrit l'application `source` ; `server` : des lignes de plus pour la
+/// section `[server]` de `lingot.toml`.
+fn write_app_with(name: &str, source: &str, server: &str) -> AppDir {
     let dir = std::env::temp_dir().join(format!("lingot-cli-stop-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("app/templates")).unwrap();
     let port = free_port();
     let toml = format!(
-        "name = \"stop\"\n[server]\nport = {port}\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/stop.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n"
+        "name = \"stop\"\n[server]\nport = {port}\n{server}[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/stop.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n"
     );
     std::fs::write(dir.join("app/lingot.toml"), toml).unwrap();
-    std::fs::write(dir.join("app/app.lingot"), SOURCE).unwrap();
+    std::fs::write(dir.join("app/app.lingot"), source).unwrap();
     std::fs::write(dir.join("app/templates/login.html"), "<p>login</p>").unwrap();
     std::fs::write(dir.join("app/templates/board.html"), "<ul lingot-live></ul>").unwrap();
     AppDir { dir, port }
@@ -502,12 +536,18 @@ fn past_the_delay_the_busy_connection_is_cut_and_the_data_file_still_closed() {
     let stuck = stuck_request(server.port);
     server.signal("TERM");
     let (code, took) = server.wait(Duration::from_secs(10));
-    assert_eq!(code, Some(1), "{}", server.err());
+    // Contre-essai n° 23, C.3 : la base est fermée proprement, donc code 0
+    // (ce test affirmait le code 1) ; la ligne d'arrêt compte la connexion.
+    assert_eq!(code, Some(0), "{}", server.err());
     assert!(
         took >= Duration::from_millis(900) && took < Duration::from_secs(4),
         "{took:?}"
     );
-    assert!(server.said("1 connection(s) still busy"), "{}", server.err());
+    assert!(
+        server.said("lingot: stopped, the data file is closed; 1 connection(s) were cut: 1 had not sent a whole request 1 s after the signal, 0 still busy after 1 s\n"),
+        "{}",
+        server.err()
+    );
     // La requête coupée n'a pas reçu de réponse.
     assert!(!matches!(answer(stuck), Ok((200, _))));
 
@@ -515,6 +555,208 @@ fn past_the_delay_the_busy_connection_is_cut_and_the_data_file_still_closed() {
     assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
     assert_eq!(count(server.port, "/_t/noted", "{\"lo\":5,\"hi\":6}"), 1);
     assert_eq!(count(server.port, "/_t/noted", "{\"lo\":9,\"hi\":10}"), 0);
+    server.stop_cleanly();
+}
+
+// ---- 5 bis. Client lent, requête longue (contre-essai n° 23, C.3) ----
+
+/// Envoie `wire` un octet toutes les 300 ms sur `s`, jusqu'au refus du
+/// serveur. Rend la main quand la connexion est coupée.
+fn drip(mut s: TcpStream, wire: Vec<u8>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        for byte in wire {
+            if s.write_all(&[byte]).is_err() {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    })
+}
+
+#[test]
+fn a_slow_client_does_not_hold_the_stop_nor_fail_its_exit_code() {
+    let app = write_app("drip");
+    let mut server = Server::start(&app, &[]);
+    ok(server.port, "/_t/note", "{\"n\":5}");
+    // Trois connexions au compte-gouttes : les en-têtes, sans compte ni
+    // secret ; le corps d'un `POST` ; les en-têtes d'une seconde requête sur
+    // une connexion déjà servie (au repos pour hyper : fermée au signal).
+    let head = b"GET /login HTTP/1.1\r\nhost: localhost\r\nx-padding: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n";
+    let slow_head = drip(connect(server.port).unwrap(), head.to_vec());
+    let wire = request("/_t/note", &format!("{{\"n\":77{}}}", " ".repeat(64)));
+    let (sent, kept) = wire.split_at(wire.len() - 60);
+    let mut posting = connect(server.port).unwrap();
+    posting.write_all(sent.as_bytes()).unwrap();
+    let slow_body = drip(posting, kept.as_bytes().to_vec());
+    let mut served = connect(server.port).unwrap();
+    served
+        .write_all(b"GET /login HTTP/1.1\r\nhost: localhost\r\n\r\n")
+        .unwrap();
+    let mut first = [0u8; 12];
+    served.read_exact(&mut first).unwrap();
+    assert_eq!(&first, b"HTTP/1.1 200");
+    let slow_again = drip(served, head.to_vec());
+    std::thread::sleep(Duration::from_millis(700));
+
+    // Délai par défaut (10 s) : l'arrêt n'attend ces connexions qu'une
+    // seconde, et sort avec le code 0.
+    server.signal("TERM");
+    let (code, took) = server.wait(Duration::from_secs(30));
+    assert_eq!(code, Some(0), "{}", server.err());
+    assert!(
+        took >= Duration::from_millis(900) && took < Duration::from_secs(3),
+        "{took:?}: {}",
+        server.err()
+    );
+    assert!(
+        server.said("lingot: stopped, the data file is closed; 2 connection(s) were cut: 2 had not sent a whole request 1 s after the signal, 0 still busy after 10 s\n"),
+        "{}",
+        server.err()
+    );
+    for client in [slow_head, slow_body, slow_again] {
+        client.join().unwrap();
+    }
+
+    let server = Server::start(&app, &[]);
+    assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
+    assert_eq!(count(server.port, "/_t/noted", "{\"lo\":5,\"hi\":6}"), 1);
+    // La requête coupée n'a rien écrit.
+    assert_eq!(count(server.port, "/_t/noted", "{\"lo\":77,\"hi\":78}"), 0);
+    server.stop_cleanly();
+}
+
+/// L'application avec la requête longue, mille lignes dans `notes`, et le
+/// `k` qui fait durer `slow` trois secondes environ sur cette machine.
+fn slow_app(name: &str, env: &[(&str, &str)]) -> (AppDir, Server, i64) {
+    let source = format!("{SOURCE}{SLOW}");
+    let app = write_app_with(name, &source, "max_rows_read = 100000000\n");
+    let server = Server::start(&app, env);
+    ok(server.port, "/_t/fill_notes", "{}");
+    let began = Instant::now();
+    ok(server.port, "/_t/slow", "{\"k\":50}");
+    let per_k = began.elapsed().as_secs_f64() / 50.0;
+    let k = ((3.0 / per_k) as i64).clamp(50, 1000);
+    (app, server, k)
+}
+
+#[test]
+fn a_whole_request_being_processed_at_sigterm_is_answered_past_the_short_delay() {
+    let (app, mut server, k) = slow_app("long", &[("LINGOT_STOP_SECONDS", "120")]);
+    let before = count(server.port, "/_t/bigs", "{}");
+    // La requête est partie en entier ; le signal arrive pendant qu'elle
+    // s'exécute. Un client lent traîne à côté.
+    let mut long = connect(server.port).unwrap();
+    long.write_all(request("/_t/slow", &format!("{{\"k\":{k}}}")).as_bytes())
+        .unwrap();
+    let slow_head = drip(
+        connect(server.port).unwrap(),
+        b"GET /login HTTP/1.1\r\nhost: localhost\r\nx-padding: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\r\n\r\n".to_vec(),
+    );
+    std::thread::sleep(Duration::from_millis(200));
+    server.signal("TERM");
+    let signalled = Instant::now();
+    let (status, body) = answer(long).unwrap();
+    assert_eq!(status, 200, "{body}");
+    // Elle a duré plus que le délai court : c'est une requête en cours, elle
+    // a droit au délai entier.
+    let after = signalled.elapsed();
+    assert!(
+        after > Duration::from_secs(1),
+        "the request ended {after:?} after the signal"
+    );
+    let (code, _) = server.wait(Duration::from_secs(30));
+    assert_eq!(code, Some(0), "{}", server.err());
+    assert!(
+        server.said(
+            "1 connection(s) were cut: 1 had not sent a whole request 1 s after the signal, 0 still busy after 120 s\n"
+        ),
+        "{}",
+        server.err()
+    );
+    slow_head.join().unwrap();
+
+    // L'écriture acquittée est là.
+    let server = Server::start(&app, &[]);
+    assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
+    assert_eq!(count(server.port, "/_t/bigs", "{}"), before + k * 1000);
+    server.stop_cleanly();
+}
+
+#[test]
+fn a_whole_request_still_running_past_the_delay_is_cut_and_the_exit_code_is_0() {
+    let (app, mut server, k) = slow_app("over", &[("LINGOT_STOP_SECONDS", "1")]);
+    let mut long = connect(server.port).unwrap();
+    long.write_all(request("/_t/slow", &format!("{{\"k\":{k}}}")).as_bytes())
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    server.signal("TERM");
+    let (code, _) = server.wait(Duration::from_secs(60));
+    // La connexion est coupée au bout du délai ; l'écriture en cours finit,
+    // la base est fermée : code 0, et la ligne d'arrêt le dit.
+    assert_eq!(code, Some(0), "{}", server.err());
+    assert!(
+        server.said("lingot: stopped, the data file is closed; 1 connection(s) were cut: 0 had not sent a whole request 1 s after the signal, 1 still busy after 1 s\n"),
+        "{}",
+        server.err()
+    );
+    assert!(!matches!(answer(long), Ok((200, _))));
+
+    let server = Server::start(&app, &[]);
+    assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
+    server.stop_cleanly();
+}
+
+// ---- 5 ter. `lingot migrate` interrompu (contre-essai n° 23, C.5) ----
+
+#[test]
+fn lingot_migrate_interrupted_says_that_nothing_was_written() {
+    let (app, server, k) = slow_app("migrate", &[]);
+    ok(server.port, "/_t/slow", &format!("{{\"k\":{k}}}"));
+    let rows = count(server.port, "/_t/bigs", "{}");
+    server.stop_cleanly();
+    // Une vue de plus : un index de `big` à construire, sur toutes ses lignes.
+    let wider = format!(
+        "{SOURCE}{SLOW}\nview by_n(n int) as select b.id from big b where b.n = :n order by b.id limit 10;\npolicy by_n: operator;\n"
+    );
+    std::fs::write(app.dir.join("app/app.lingot"), wider).unwrap();
+    let migrate = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_lingot"))
+            .args(["migrate", "app"])
+            .args(args)
+            .current_dir(&app.dir)
+            .env("TEST_TOKEN", SECRET)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    };
+    for (name, code, args) in [("TERM", 143, &[][..]), ("INT", 130, &[]), ("TERM", 143, &["--dry-run"])] {
+        let child = migrate(args);
+        std::thread::sleep(Duration::from_millis(300));
+        let status = Command::new("kill")
+            .arg(format!("-{name}"))
+            .arg(child.id().to_string())
+            .status()
+            .unwrap();
+        assert!(status.success(), "the migration ended before the signal");
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "SIG{name} {args:?}: {err}");
+        assert!(err.ends_with("lingot: interrupted, nothing was written\n"), "{err}");
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("migrated"));
+    }
+    // Rien n'est écrit : le plan est entier, puis s'applique.
+    let out = migrate(&[]).wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        text.contains("rebuild indexes of big") && text.contains("migrated in"),
+        "{text}"
+    );
+    let server = Server::start(&app, &[]);
+    assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
+    assert_eq!(count(server.port, "/_t/bigs", "{}"), rows);
     server.stop_cleanly();
 }
 

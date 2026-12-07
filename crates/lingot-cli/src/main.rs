@@ -139,9 +139,14 @@ fn serve(app: &str, mode: lingot_web::Mode) -> ExitCode {
 
 /// `lingot migrate <app> [--dry-run]` : affiche le plan qui mène la base au
 /// schéma de la source, et l'applique. `--dry-run` déroule le plan sur les
-/// lignes sans rien écrire.
+/// lignes sans rien écrire. Interrompue par SIGTERM ou SIGINT avant sa
+/// validation, la commande n'a rien écrit : elle le dit et sort avec le code
+/// 143 ou 130.
 fn migrate(app: &str, dry_run: bool) -> ExitCode {
     let started = std::time::Instant::now();
+    // SIGTERM ou SIGINT avant la validation : rien n'est écrit, et la
+    // commande le dit.
+    let interrupt = lingot_web::Interrupt::watch();
     let program = match lingot_web::load_program(Path::new(app)) {
         Ok(p) => p,
         Err(e) => {
@@ -162,7 +167,7 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
         lingot_web::SchemaMode::Apply
     };
     let seconds = |started: std::time::Instant| started.elapsed().as_secs_f64();
-    match lingot_web::migrate_schema(&store, &program, mode) {
+    match lingot_web::migrate_schema_gated(&store, &program, mode, &|| interrupt.committing()) {
         Ok(done) => {
             for line in &done.plan {
                 println!("{line}");

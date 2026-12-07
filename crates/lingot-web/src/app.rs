@@ -1467,13 +1467,20 @@ impl App {
         let expected = announced.unwrap_or(limit as u64);
         let total = BODY_GRACE + Duration::from_secs(expected / BODY_MIN_RATE);
         let deadline = tokio::time::Instant::now() + total;
+        // Posée par le serveur : l'arrêt sait si la requête est arrivée.
+        let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
         let mut body = Limited::new(req.into_body(), limit);
         let mut out = Vec::with_capacity(announced.unwrap_or(0) as usize);
         loop {
             let wait = BODY_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
             match tokio::time::timeout(wait, body.frame()).await {
                 Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
-                Ok(None) => return Ok(Bytes::from(out)),
+                Ok(None) => {
+                    if let Some(phase) = phase {
+                        phase.received();
+                    }
+                    return Ok(Bytes::from(out));
+                }
                 Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
                 Ok(Some(Ok(frame))) => {
                     if let Ok(data) = frame.into_data() {

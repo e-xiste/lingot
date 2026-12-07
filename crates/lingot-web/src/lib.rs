@@ -25,6 +25,8 @@ pub use lingot_store::migrate::{Mode as SchemaMode, Outcome as Migration, Refusa
 use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -75,11 +77,22 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
 /// sans écrire (`--dry-run`). Les déclarations `migrate` de la source disent
 /// ce qui peut être supprimé ou renommé.
 pub fn migrate_schema(store: &Store, program: &Program, mode: SchemaMode) -> Result<Migration, Refusal> {
+    migrate_schema_gated(store, program, mode, &|| ())
+}
+
+/// Comme `migrate_schema`. `gate` est appelé juste avant la validation qui
+/// écrit la migration (voir `lingot_store::migrate::sync_gated`).
+pub fn migrate_schema_gated(
+    store: &Store,
+    program: &Program,
+    mode: SchemaMode,
+    gate: &dyn Fn(),
+) -> Result<Migration, Refusal> {
     // Relevé avant de migrer : les travaux par lots en attente dont
     // l'instruction, une table ou un index n'est plus le même sont clos par
     // le serveur sans être exécutés. Le plan le dit.
     let closing = batches::stale_notice(store, program, "will be");
-    let mut done = lingot_store::migrate::sync(store, &program.schema, &program.migrations, mode)?;
+    let mut done = lingot_store::migrate::sync_gated(store, &program.schema, &program.migrations, mode, gate)?;
     if !done.plan.is_empty() {
         done.plan.extend(closing);
     }
@@ -348,7 +361,7 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
 /// Sert l'application sur `listener` jusqu'à l'arrêt du processus. Les
 /// travaux planifiés vivent le temps de cet appel : ils s'arrêtent avec lui.
 pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::io::Result<()> {
-    serve_until(app, listener, std::future::pending(), Duration::ZERO).await;
+    let _ = serve_until(app, listener, std::future::pending(), Duration::ZERO).await;
     Ok(())
 }
 
@@ -357,6 +370,15 @@ pub async fn serve_on(app: Arc<App>, listener: tokio::net::TcpListener) -> std::
 /// quelques millisecondes, et l'arrêt entier tient dans les délais usuels
 /// des lanceurs (30 s pour Kubernetes, 90 s pour systemd).
 pub const STOP_GRACE: Duration = Duration::from_secs(10);
+
+/// Délai laissé, à l'arrêt, à une connexion dont la requête n'est pas encore
+/// arrivée en entier (en-têtes ou corps incomplets au moment du signal). Un
+/// client honnête finit d'envoyer en quelques millisecondes ; un client qui
+/// envoie au compte-gouttes ne retient pas l'arrêt.
+pub const STOP_UNREAD: Duration = Duration::from_secs(1);
+
+/// Marge laissée aux connexions pour se fermer une fois leur délai écoulé.
+const STOP_SLACK: Duration = Duration::from_millis(500);
 
 /// Délai de plus, après celui des requêtes, pour finir l'écriture en cours
 /// et fermer la base. Passé ce délai le processus sort sans fermer : le
@@ -372,30 +394,97 @@ pub fn stop_grace() -> Duration {
         .map_or(STOP_GRACE, Duration::from_secs)
 }
 
+/// Où en est la requête que sert une connexion : ce que l'arrêt lui doit.
+pub(crate) struct Phase(AtomicU8);
+
+/// Aucune requête reçue : connexion au repos, en-têtes en cours de lecture,
+/// ou réponse précédente déjà partie.
+const WAITING: u8 = 0;
+/// En-têtes lus, corps encore attendu.
+const RECEIVING: u8 = 1;
+/// Requête reçue en entier : elle est traitée, ou sa réponse part.
+const SERVING: u8 = 2;
+
+impl Phase {
+    /// Le corps de la requête est arrivé en entier.
+    pub(crate) fn received(&self) {
+        self.0.store(SERVING, Ordering::Relaxed);
+    }
+}
+
+/// Le corps d'une réponse, qui note la fin de sa requête quand hyper le
+/// lâche : la réponse est alors écrite, ou la connexion est finie.
+struct Tracked<B> {
+    inner: B,
+    phase: Arc<Phase>,
+}
+
+impl<B> Drop for Tracked<B> {
+    fn drop(&mut self) {
+        self.phase.0.store(WAITING, Ordering::Relaxed);
+    }
+}
+
+impl<B: hyper::body::Body + Unpin> hyper::body::Body for Tracked<B> {
+    type Data = B::Data;
+    type Error = B::Error;
+
+    fn poll_frame(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Result<hyper::body::Frame<B::Data>, B::Error>>> {
+        Pin::new(&mut self.get_mut().inner).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.inner.is_end_stream()
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+/// Connexions coupées par un arrêt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cut {
+    /// Leur requête n'était pas arrivée en entier `STOP_UNREAD` après le
+    /// signal : rien n'en a été acquitté.
+    pub unread: usize,
+    /// Leur requête, reçue en entier, n'a pas fini dans le délai.
+    pub busy: usize,
+}
+
 /// Sert l'application sur `listener` jusqu'à ce que `stop` aboutisse, puis
 /// arrête le serveur dans l'ordre :
 /// 1. plus aucune connexion n'est acceptée ; les travaux de fond
 ///    (planifications, appels sortants, lots) n'entament plus rien ; les flux
 ///    `lingot-live` se terminent ;
 /// 2. chaque connexion finit la requête qu'elle sert puis se ferme, dans la
-///    limite de `grace` ;
+///    limite de `grace` ; une connexion dont la requête n'est pas arrivée en
+///    entier (en-têtes ou corps) n'a que `STOP_UNREAD` pour la finir ;
 /// 3. le fil d'écriture valide ce qu'il a reçu, puis se termine.
 ///
 /// Au retour plus aucune écriture n'est en cours ni ne commencera : la base
-/// peut être fermée (`Store::close`). Rend le nombre de connexions encore
-/// occupées à la fin du délai ; leurs requêtes n'aboutiront pas.
+/// peut être fermée (`Store::close`). Rend les connexions coupées ; leurs
+/// requêtes n'ont pas reçu de réponse.
 pub async fn serve_until(
     app: Arc<App>,
     listener: tokio::net::TcpListener,
     stop: impl Future<Output = ()>,
     grace: Duration,
-) -> usize {
+) -> Cut {
     let schedules = schedule::start(app.clone());
     let effects = effects::start(app.clone());
     let batches = batches::start(app.clone());
     // Chaque connexion tient un émetteur jusqu'à sa fin : la réception rend
     // `None` quand il n'en reste aucune.
     let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
+    // Connexions coupées à l'arrêt : celles dont la requête n'arrivait pas,
+    // celles dont la requête n'a pas fini. Chaque connexion se range
+    // elle-même dans l'un ou l'autre, jamais les deux.
+    let cut = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
+    let unread_grace = STOP_UNREAD.min(grace);
     tokio::pin!(stop);
     loop {
         let accepted = tokio::select! {
@@ -415,16 +504,31 @@ pub async fn serve_until(
         let app = app.clone();
         let alive = alive.clone();
         let mut stopping = app.stopping.subscribe();
+        let cut = cut.clone();
         tokio::spawn(async move {
             let _alive = alive;
-            let service = service_fn(move |req| {
+            let phase = Arc::new(Phase(AtomicU8::new(WAITING)));
+            let seen = phase.clone();
+            let service = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
                 let app = app.clone();
+                let phase = seen.clone();
                 async move {
+                    // Les en-têtes sont lus. Sans corps, la requête est là en
+                    // entier ; sinon elle le sera quand `App` aura lu le
+                    // corps, et le dira par cette extension.
+                    let whole = hyper::body::Body::is_end_stream(req.body());
+                    phase
+                        .0
+                        .store(if whole { SERVING } else { RECEIVING }, Ordering::Relaxed);
+                    req.extensions_mut().insert(phase.clone());
                     let resp = match live::route(&app, &req, peer.ip()) {
                         Some(r) => r,
                         None => live::full(app.handle(req, peer.ip()).await),
                     };
-                    Ok::<_, std::convert::Infallible>(resp)
+                    // Une réponse est prête, corps lu ou non (refus avant de
+                    // le lire) : elle part.
+                    phase.received();
+                    Ok::<_, std::convert::Infallible>(resp.map(|inner| Tracked { inner, phase }))
                 }
             });
             let mut builder = http1::Builder::new();
@@ -442,8 +546,29 @@ pub async fn serve_until(
                 () = stopped => {
                     // La requête en cours reçoit sa réponse, puis la connexion
                     // se ferme ; une connexion au repos se ferme tout de suite.
+                    let deadline = tokio::time::Instant::now() + grace;
                     conn.as_mut().graceful_shutdown();
-                    let _ = conn.await;
+                    tokio::select! {
+                        _ = conn.as_mut() => return,
+                        () = tokio::time::sleep(unread_grace) => {}
+                    }
+                    // Une requête qui n'est toujours pas arrivée en entier
+                    // (en-têtes ou corps au compte-gouttes) ne retient pas
+                    // l'arrêt : la connexion est lâchée. Rien n'en a été
+                    // acquitté.
+                    if phase.0.load(Ordering::Relaxed) != SERVING {
+                        cut.0.fetch_add(1, Ordering::Relaxed);
+                        return;
+                    }
+                    // Une requête reçue en entier a le délai entier. Passé
+                    // ce délai la connexion est lâchée : pas de réponse, même
+                    // si son écriture, déjà remise au fil d'écriture, aboutit.
+                    tokio::select! {
+                        _ = conn.as_mut() => {}
+                        () = tokio::time::sleep_until(deadline) => {
+                            cut.1.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
                 }
             }
         });
@@ -454,14 +579,19 @@ pub async fn serve_until(
     // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
     // sortant interrompu repart au démarrage suivant.
     drop((schedules, effects, batches));
-    let busy = alive.downgrade();
+    let left = alive.downgrade();
     drop(alive);
-    let cut = match tokio::time::timeout(grace, all_closed.recv()).await {
+    // Chaque connexion se ferme d'elle-même au plus tard à la fin du délai ;
+    // la marge couvre une tâche que le runtime n'a pas encore reprise.
+    let late = match tokio::time::timeout(grace + STOP_SLACK, all_closed.recv()).await {
         Ok(_) => 0,
-        Err(_) => busy.strong_count(),
+        Err(_) => left.strong_count(),
     };
     app.writer.stop().await;
-    cut
+    Cut {
+        unread: cut.0.load(Ordering::Relaxed),
+        busy: cut.1.load(Ordering::Relaxed) + late,
+    }
 }
 
 /// Aboutit au premier SIGTERM ou SIGINT, en l'annonçant. Dès lors, un
@@ -538,9 +668,83 @@ fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<
     })
 }
 
+/// SIGTERM ou SIGINT pendant une commande qui écrit en une seule transaction
+/// (`lingot migrate`) : tant que la validation n'a pas commencé, le signal
+/// écrit `lingot: interrupted, nothing was written` et sort avec le code
+/// habituel (143 pour SIGTERM, 130 pour SIGINT). Une fois la validation
+/// commencée, le signal est ignoré : la commande finit.
+pub struct Interrupt {
+    /// Faux : rien n'est écrit. Vrai : la validation a commencé. Le verrou
+    /// départage le signal et la validation : celui qui le prend d'abord
+    /// décide, l'autre attend.
+    committing: Arc<std::sync::Mutex<bool>>,
+}
+
+impl Interrupt {
+    /// Commence à guetter les signaux. Rend la main quand ils sont guettés.
+    pub fn watch() -> Interrupt {
+        let committing = Arc::new(std::sync::Mutex::new(false));
+        #[cfg(unix)]
+        {
+            let seen = committing.clone();
+            let (ready, watching) = mpsc::channel::<()>();
+            let spawned = std::thread::Builder::new()
+                .name("lingot-interrupt".into())
+                .spawn(move || {
+                    use tokio::signal::unix::{SignalKind, signal};
+                    let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
+                        return;
+                    };
+                    rt.block_on(async {
+                        let (Ok(mut term), Ok(mut int)) =
+                            (signal(SignalKind::terminate()), signal(SignalKind::interrupt()))
+                        else {
+                            return;
+                        };
+                        let _ = ready.send(());
+                        loop {
+                            let code = tokio::select! {
+                                _ = term.recv() => 143,
+                                _ = int.recv() => 130,
+                            };
+                            let committing = match seen.lock() {
+                                Ok(c) => c,
+                                Err(p) => p.into_inner(),
+                            };
+                            if !*committing {
+                                // Le verrou est tenu jusqu'à la sortie : la
+                                // validation ne peut plus commencer.
+                                eprintln!("lingot: interrupted, nothing was written");
+                                std::process::exit(code);
+                            }
+                        }
+                    });
+                });
+            // Sans ce fil, un signal arrête la commande comme avant, sans
+            // message.
+            if spawned.is_ok() {
+                let _ = watching.recv();
+            }
+        }
+        Interrupt { committing }
+    }
+
+    /// À appeler juste avant la validation : dès lors un signal n'interrompt
+    /// plus la commande. Ne rend pas la main si un signal l'a déjà fait.
+    pub fn committing(&self) {
+        let mut committing = match self.committing.lock() {
+            Ok(c) => c,
+            Err(p) => p.into_inner(),
+        };
+        *committing = true;
+    }
+}
+
 /// Commandes `lingot serve` et `lingot dev` : bloque jusqu'à l'arrêt, sur
 /// SIGTERM ou SIGINT. La base est fermée avant le retour, quelle que soit
-/// l'issue : le démarrage suivant n'a rien à réparer.
+/// l'issue : le démarrage suivant n'a rien à réparer. `Ok` dès que la base
+/// est fermée proprement, même si des connexions ont été coupées : la ligne
+/// d'arrêt les compte.
 pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
     let app = prepare(app_dir, mode)?;
     let port = app.live().program.config.port;
@@ -564,7 +768,7 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
                 if mode == Mode::Dev {
                     watch(app.clone(), app_dir.to_path_buf());
                 }
-                Ok::<usize, String>(serve_until(app.clone(), listener, stop, grace).await)
+                Ok::<Cut, String>(serve_until(app.clone(), listener, stop, grace).await)
             });
             // Le fil d'écriture est arrêté, ou n'a jamais rien reçu (port
             // pris) : aucune écriture en cours, la fermeture est immédiate.
@@ -578,13 +782,15 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
             Ok(cut)
         });
     match served? {
-        0 => {
-            eprintln!("lingot: stopped");
-            Ok(())
-        }
-        cut => Err(format!(
-            "stopped, the data file is closed; {cut} connection(s) still busy after {} s were cut",
+        Cut { unread: 0, busy: 0 } => eprintln!("lingot: stopped"),
+        cut => eprintln!(
+            "lingot: stopped, the data file is closed; {} connection(s) were cut: {} had not sent a whole request {} s after the signal, {} still busy after {} s",
+            cut.unread + cut.busy,
+            cut.unread,
+            STOP_UNREAD.min(grace).as_secs(),
+            cut.busy,
             grace.as_secs()
-        )),
+        ),
     }
+    Ok(())
 }
