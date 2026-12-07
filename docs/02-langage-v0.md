@@ -1116,6 +1116,7 @@ Liste complète des codes :
 | E0105 | Erreur lexicale (caractère inconnu, chaîne non fermée, commentaire `/* */`) |
 | E0106 | Imbrication ou condition trop grande |
 | E0107 | Fichier source illisible |
+| E0108 | Fichier statique refusé |
 | E0110 | Construction SQL hors du sous-ensemble |
 | E0120 | Syntaxe de gabarit |
 | E0130 | `lingot.toml` invalide |
@@ -1140,6 +1141,8 @@ Liste complète des codes :
 | E0219 | Usage invalide d'un `file` |
 | E0220 | Alias pointé (`as objet.clé`) invalide |
 | E0221 | `check` de vue invalide |
+| E0222 | `on delete set null` sur une colonne `not null` |
+| E0223 | Usage invalide d'un `json` |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -1153,6 +1156,8 @@ Liste complète des codes :
 | E0405 | `returns one` sur une vue qui peut rendre plusieurs lignes |
 | E0406 | `scan (...)` mal placé ou inutile |
 | E0407 | `generate_series` invalide |
+| E0408 | `json_each` invalide |
+| E0409 | Ligne désignée par `json_id` sans lien avec l'utilisateur |
 | E0501 | Interpolation ou balise interdite |
 | E0502 | URL non admise |
 | E0503 | Champ de formulaire inconnu |
@@ -1163,6 +1168,8 @@ Liste complète des codes :
 | E0508 | Page ou route de page invalide |
 | E0509 | Fichier statique inconnu ou interpolé |
 | E0510 | `else` d'un paramètre invalide |
+| E0511 | Déclaration `layout` invalide |
+| E0512 | Zone `lingot-live` invalide |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -1170,10 +1177,20 @@ Liste complète des codes :
 | E0605 | `download` invalide |
 | E0606 | `returns` invalide sur un `expose` |
 | E0607 | `or` entre vues invalide |
+| E0608 | `rows only` sans liste simple |
+| E0701 | Déclaration `migrate` invalide |
+| E0801 | Déclaration `effect` invalide |
+| E0802 | `perform` invalide |
+| E0803 | `secret(...)` hors d'un en-tête d'effet |
+| E0901 | `in batches` mal placé |
+| E0902 | Instruction qui ne peut pas s'exécuter `in batches` |
+| E0903 | `update ... in batches` déplace les lignes qu'il parcourt |
+| E0904 | `insert ... in batches` sans `on conflict do nothing` |
 
 Règles d'accès vérifiées en plus de la présence d'une règle :
 
 - E0304 : une règle écrite comme expression dépend de `session.user_id`, directement, par un prédicat ou par `exists (...)`. `policy v: :a = :a;` est refusée.
+- E0409 : dans une action qui n'est pas `operator`, une ligne désignée par `json_id` est liée à l'utilisateur (section « `json_id` », 7 décembre 2026).
 - E0305 : dans une action qui n'est pas `operator`, chaque `update`, chaque `delete` et chaque `auth_set_password` vise une ligne que la règle contrôle, ou une table nommée par `unscoped (...)`. La règle complète est la section « Contrôle des écritures (6 décembre 2026) ». Une valeur lue par `let ... = select`, calculée par `let nom = <expr>` ou rendue par `auth_login` ne désigne rien. Une dérogation `unscoped` inutile, ou posée sur une vue ou une unité `operator`, est refusée par le même code.
 
 ## 8. Hors v0
@@ -1340,6 +1357,7 @@ effect send_mail(to text, subject text) as
 - Livraison : après validation, 8 appels de front (`[effects] concurrency`), 10 secondes par appel (`[effects] timeout_seconds`). 2xx : `then`. 4xx sauf 408 et 429, 3xx : `else` sans reprise. Sinon reprise après 10 s, 1 min, 5 min, 30 min, puis 2 h, jusqu'à `retry` tentatives, puis `else`. Au moins une fois ; en-tête `Idempotency-Key`.
 - `then` et `else` nomment une action `operator` (mêmes contraintes qu'une action planifiée) ; arguments : paramètres de l'effet, littéraux, `response.status`, `response.body` (65 536 octets au plus). La clôture du travail et l'action sont une seule transaction.
 - `GET /_lingot/jobs` (opérateur) : compteurs et cent derniers travaux, sans leurs paramètres.
+- Si l'action `then` échoue (un `check`, `too_costly`, une contrainte, `not_json` posé par `check :doc is not null`), la transaction est annulée et le travail passe `failed`, avec une ligne de journal `action <nom> failed: <code>` : `else` n'est pas appelé et rien n'est repris. L'échec est celui de l'action, pas de l'appel (ajout du 7 décembre 2026, rapport n° 30).
 
 ## Trois ajouts tirés du réseau social d'essai (7 décembre 2026)
 
@@ -1540,5 +1558,29 @@ Précisions après le second contre-essai du rapport n° 28 (7 décembre 2026) :
 - `from json_each(j, '/p') e` (alias sans `as`) n'est admis qu'en première source du `select` d'un `insert ... select` d'action ; ailleurs (vue, `let`, `exists`, `array`, règle, `check`) : E0408. `j` est un `json` constant pour l'instruction (paramètre, variable ou calcul sur eux, jamais une colonne : E0408), lu une fois ; le pointeur suit la règle de `json_text` (E0223), `''` désigne le document entier.
 - Colonnes : `e.value` (`json`, jamais nul ; un élément `null` donne le document `null`) et `e.index` (`int`, depuis 0) ; toute autre : E0202. `j` nul ou pointeur qui ne désigne pas un tableau : aucune ligne.
 - Plus de 10 000 éléments : 400 `too_costly` avant toute lecture, rien n'est écrit ; chaque élément compte dans `max_rows_read`. La borne vaut par source.
-- `where` sur `e`, `exists (...)`, `order by e.index` (ordre de la source, sans tri) ; jointure seulement par égalité sur `id` ou sur toutes les colonnes d'un `unique` (sinon E0408) ; `in batches` refusé (E0902) ; seul `on conflict do nothing`.
+- `where` sur `e`, `exists (...)`, `order by e.index` (ordre de la source, sans tri) ; jointure seulement par égalité sur `id` (lu de l'élément par `json_id`, voir la section suivante) ou sur toutes les colonnes d'un `unique` (sinon E0408) ; `in batches` refusé (E0902) ; seul `on conflict do nothing`.
 - `explain` : `JsonEach over :doc at '/offers', at most 10000 rows` ; `lingot access` : `ingests: json_each over :doc at '/offers', at most 10000 rows, into offers` (clé `ingests`). `json_each` n'est pas un nom de table (E0209).
+
+### `json_id` : désigner une ligne existante depuis un flux (7 décembre 2026, après le rapport n° 30)
+
+Avant cet ajout, aucun élément d'un flux ne pouvait désigner une ligne existante : `json_int` rend un `int`, et `x.id = json_int(...)` est une E0205. La correction proposée d'E0408 elle-même ne compilait pas.
+
+```lingot
+action attach(doc json) as
+begin
+  insert into items (list_id, title, pos)
+    select x.id, coalesce(json_text(e.value, '/title'), ''), e.index
+    from json_each(:doc, '/items') e
+    join lists x on x.id = json_id(e.value, '/list_id')
+    where x.owner = session.user_id;
+end;
+policy attach: authenticated;
+```
+
+- `json_id(j, '/p')` rend un `id` : un entier JSON strictement positif, sans signe, point ni exposant, dans la plage des identifiants (64 bits non signés). Absent, `null`, d'un autre type (`"12"` compris), nul, négatif, décimal (`12.0`, `1e1`) ou hors plage : `null`. Même pointeur littéral et mêmes erreurs que les autres lectures `json_*` (E0223, E0204).
+- **Une seule place** : `x.id = json_id(e.value, '/p')` (ou `json_id(...) = x.id`), terme de premier niveau de la condition `on` de la table jointe `x`, sous `json_each`, `e` étant l'alias du `json_each`. Partout ailleurs (valeur insérée, `where`, autre colonne que la clé de `x`, clé d'une autre table, autre document que `e.value`, sous `or`, vue, `let`, `check`, `values`, effet) : E0223, dont la correction montre la jointure. On écrit ensuite `x.id`, la clé de la ligne trouvée, jamais la valeur lue. Raison : E0305 ne contrôle pas un `insert` ; écrire directement une clé lue dans un flux rattacherait des lignes au parent d'un autre utilisateur.
+- **Ligne de l'utilisateur (E0409)** : hors action `operator`, l'étape `x` est liée à l'utilisateur au sens de « Contrôle des écritures » : une égalité de premier niveau `x.<compte> = session.user_id`, un `exists` corrélé non nié qui la relie à une étape liée à l'utilisateur, ou une chaîne d'égalités de premier niveau entre colonnes identifiantes de même domaine vers une table jointe qui l'est (la jointure qui remplace l'`exists`). Le calcul est celui d'E0305 (`writes.rs`), sans second code. Un élément qui nomme la ligne d'un autre, une ligne absente ou un `id` invalide ne donne aucune ligne : la jointure le filtre, sans erreur. `or` ne lie pas. Une action `public` n'a pas d'utilisateur : E0409. La dérogation `unscoped (...)` ne vise que les écritures et ne couvre pas une ligne désignée.
+- E0409 est un code nouveau plutôt qu'E0305 : la ligne désignée n'est pas écrite, et `unscoped` ne s'y applique pas.
+- `lingot access` : `ingests: json_each over :doc at '/items', at most 10000 rows, into items, each element naming a row of lists by json_id`.
+- `lingot explain` d'une action dont chaque requête est un `insert ... select` mené par `json_each`, aux tables jointes une ligne au plus et sans `exists`, affiche la borne : `rows read at most: 20000` (10 000 éléments, plus une ligne par table jointe et par élément). Sinon, comme avant, `data dependent`.
+- La correction proposée d'E0408 montre `join t x on x.id = json_id(e.value, '/t_id') where x.<compte> = session.user_id` quand la table a une colonne de compte, et compile telle quelle.

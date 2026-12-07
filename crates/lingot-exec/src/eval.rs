@@ -407,6 +407,11 @@ fn json_read(read: &JsonRead, doc: &str) -> Value {
             lingot_store::value::parse_decimal(at, s).map_or(Value::Null, Value::Int)
         }
         (JsonKind::Get, _) => Value::text(at),
+        // Un identifiant : entier strictement positif, sans signe, point ni
+        // exposant, dans la plage des clés (`u64`).
+        (JsonKind::Id, b'1'..=b'9') if !at.contains(['.', 'e', 'E']) => {
+            at.parse::<u64>().map_or(Value::Null, Value::Id)
+        }
         _ => Value::Null,
     }
 }

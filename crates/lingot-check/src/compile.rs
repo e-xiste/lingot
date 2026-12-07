@@ -178,6 +178,11 @@ pub struct Compiler<'a> {
     /// Signatures des effets déclarés : l'indice est celui que `perform`
     /// désigne.
     pub effects: Vec<crate::effects::Sig>,
+    /// Positions des appels `json_id` admis : chacun est le membre d'une
+    /// égalité `x.id = json_id(e.value, '/p')` de la condition `on` d'une
+    /// table jointe sous `json_each` (voir `json_id_joins`). Tout autre appel
+    /// est refusé (E0223).
+    pub json_id_at: Vec<Span>,
 }
 
 /// Clé de tri demandée par `order by`.
@@ -244,6 +249,9 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 
 /// Ce qu'on fait d'un `json` : le ranger, le passer, le rendre, ou le lire
 /// par une fonction `json_*`.
+/// Correction proposée pour un `json_id` hors de sa seule place.
+pub const JSON_ID_FIX: &str = "read an `id` from a stream only to name an existing row, by a join under `json_each`, and write that row's `id`: `insert into items (parent_id, title) select x.id, json_text(e.value, '/title') from json_each(:doc, '/items') e join parents x on x.id = json_id(e.value, '/parent_id') where x.owner = session.user_id;` (an element whose row is absent or not the user's gives no row); a value, a `where`, a view, a `let` or an effect never takes `json_id`";
+
 pub const JSON_FIX: &str = "a `json` value is stored, passed and returned as is; read a part of it with a literal JSON Pointer (RFC 6901): `json_text(j, '/a/0/b')` (a `text`), `json_int(j, '/n')` (an `int`), `json_decimal(j, '/price', 2)` (a `decimal(2)`), `json_bool(j, '/ok')` (a `bool`), `json_get(j, '/items')` (a `json`); each gives `null` when the path is absent, holds JSON `null` or a value of another type, and the value it gives is compared, sorted or grouped like any other";
 
 /// Ce qu'on fait d'un fichier, et rien d'autre.
@@ -1597,6 +1605,7 @@ impl<'a> Compiler<'a> {
             "json_int" => Some(JsonKind::Int),
             "json_bool" => Some(JsonKind::Bool),
             "json_get" => Some(JsonKind::Get),
+            "json_id" => Some(JsonKind::Id),
             _ => match args[2].kind {
                 ExprKind::Int(s) if (1..=i64::from(value::DECIMAL_MAX_SCALE)).contains(&s) => {
                     Some(JsonKind::Decimal(s as u8))
@@ -1616,6 +1625,18 @@ impl<'a> Compiler<'a> {
         if doc.ty != Some(ColType::Json) || matches!(doc.e, CExpr::Const(Value::Null)) {
             let g = doc.ty.filter(|_| !matches!(doc.e, CExpr::Const(Value::Null)));
             self.mismatch(args[0].span, &format!("first argument of `{name}`"), ColType::Json, g);
+            return None;
+        }
+        // `json_id` ne sert qu'à désigner la ligne d'une table jointe sous
+        // `json_each` : une valeur lue d'un flux n'est jamais écrite comme
+        // clé (un `insert` n'est pas soumis à E0305).
+        if name == "json_id" && !self.json_id_at.contains(&e.span) {
+            self.err(
+                "E0223",
+                e.span,
+                "`json_id` is only allowed as `x.id = json_id(e.value, '/path')` in the `on` of a table joined under `json_each`",
+                JSON_ID_FIX,
+            );
             return None;
         }
         let ((pointer, tokens), kind) = (pointer?, kind?);
@@ -2003,7 +2024,7 @@ impl<'a> Compiler<'a> {
                     nullable,
                 })
             }
-            "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" => {
+            "json_text" | "json_int" | "json_decimal" | "json_bool" | "json_get" | "json_id" => {
                 self.json_read(unit, scopes, penv, e, name, args, aggs)
             }
             "lower" | "length" | "upper" | "trim" => {
@@ -2705,6 +2726,13 @@ impl<'a> Compiler<'a> {
             }
             true
         };
+        // `x.id = json_id(e.value, '/p')` dans la condition `on` d'une table
+        // jointe sous `json_each` : la seule place de `json_id`.
+        if series.as_ref().is_some_and(|g| g.each.is_some()) {
+            for j in &sel.joins {
+                json_id_joins(&j.on, &j.table.alias.name, &sel.from.alias.name, &mut self.json_id_at);
+            }
+        }
         // Rang de la première table jointe parmi les sources : la suite n'en
         // est pas une.
         let first_join = usize::from(series.is_none());
@@ -3466,7 +3494,13 @@ impl<'a> Compiler<'a> {
                 "E0408",
                 span,
                 format!("`json_each` joins `{tn}`, which may give several rows per element"),
-                format!("join a table under `json_each` only by equality on its `id` or on every column of a `unique` constraint, one row at most per element (`join {tn} x on x.id = json_int(e.value, '/{tn}_id')`); to test other rows, write `exists (select 1 from {tn} x where ...)` in `where`"),
+                {
+                    let key = match crate::writes::owner_col(&self.schema, st.table) {
+                        Some(o) => format!("`join {tn} x on x.id = json_id(e.value, '/{tn}_id') where x.{o} = session.user_id`"),
+                        None => format!("`join {tn} x on x.id = json_id(e.value, '/{tn}_id')`, in an `operator` action or with a `where` that ties `x` to the user"),
+                    };
+                    format!("join a table under `json_each` only by equality on its `id` or on every column of a `unique` constraint, one row at most per element ({key}); to test other rows, write `exists (select 1 from {tn} x where ...)` in `where`")
+                },
             );
             ok = false;
         }
@@ -5682,5 +5716,36 @@ pub fn select_param_uses(s: &Select, out: &mut Vec<(String, Span, bool)>) {
         .chain(s.order_by.iter().map(|o| &o.expr));
     for e in exprs {
         param_uses(e, out);
+    }
+}
+
+/// Relève, dans la condition `on` de la table jointe `alias`, les appels
+/// `json_id(<each>.value, '/p')` comparés par égalité à `alias.id` (dans un
+/// sens ou dans l'autre), au premier niveau de la conjonction.
+fn json_id_joins(on: &Expr, alias: &str, each: &str, out: &mut Vec<Span>) {
+    match &on.kind {
+        ExprKind::And(a, b) => {
+            json_id_joins(a, alias, each, out);
+            json_id_joins(b, alias, each, out);
+        }
+        ExprKind::Cmp(ast::CmpOp::Eq, a, b) => {
+            for (k, v) in [(a, b), (b, a)] {
+                let key = matches!(&k.kind, ExprKind::Column { table: Some(t), name } if t == alias && name == "id");
+                if let ExprKind::Call {
+                    name,
+                    args,
+                    star: false,
+                    filter: None,
+                } = &v.kind
+                    && key
+                    && name == "json_id"
+                    && args.len() == 2
+                    && matches!(&args[0].kind, ExprKind::Column { table: Some(t), name } if t == each && name == "value")
+                {
+                    out.push(v.span);
+                }
+            }
+        }
+        _ => {}
     }
 }

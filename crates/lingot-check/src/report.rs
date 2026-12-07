@@ -1151,8 +1151,18 @@ fn ingests(p: &Program, a: &Action) -> Vec<String> {
         .filter_map(|st| match st {
             CStmt::InsertSelect { table, query, .. } => {
                 let each = query.series.as_ref()?.each.as_ref()?;
+                // Les tables dont un élément désigne une ligne par `json_id`.
+                let named: Vec<&str> = crate::writes::json_id_steps(query)
+                    .iter()
+                    .map(|(_, t)| p.schema.tables[*t].name.as_str())
+                    .collect();
+                let named = if named.is_empty() {
+                    String::new()
+                } else {
+                    format!(", each element naming a row of {} by json_id", named.join(", "))
+                };
                 Some(format!(
-                    "json_each over {} at '{}', at most {JSON_EACH_MAX_ROWS} rows, into {}",
+                    "json_each over {} at '{}', at most {JSON_EACH_MAX_ROWS} rows, into {}{named}",
                     ex.expr(&each.doc, &names),
                     each.pointer,
                     p.schema.tables[*table].name
@@ -1992,6 +2002,46 @@ fn bound(q: &Query) -> Option<u64> {
     Some(total)
 }
 
+/// Borne des lignes lues par une action d'ingestion simple : chacune de ses
+/// requêtes est un `insert ... select` mené par `json_each` dont chaque
+/// table jointe rend une ligne au plus et qu'aucun `exists` ne suit ; sa
+/// règle et ses autres instructions ne lisent aucune table. Chaque élément
+/// compte pour une ligne, chaque table jointe pour une de plus. Sinon,
+/// `None` (la borne dépend des données).
+fn ingest_bound(a: &Action) -> Option<u64> {
+    let reads = |e: &CExpr| {
+        let mut t = BTreeSet::new();
+        expr_tables(e, &mut t);
+        !t.is_empty()
+    };
+    if let Policy::Expr(e) = &a.policy
+        && reads(e)
+    {
+        return None;
+    }
+    let mut total = 0u64;
+    for st in &a.stmts {
+        match st {
+            CStmt::InsertSelect { query: q, .. } => {
+                q.series.as_ref()?.each.as_ref()?;
+                let simple = q.pre.iter().chain(q.series_exprs()).all(|e| !reads(e))
+                    && q.steps
+                        .iter()
+                        .all(|s| s.single() && s.on.iter().chain(&s.post).all(|e| !reads(e)))
+                    && q.project.iter().all(|e| !reads(e));
+                if !simple {
+                    return None;
+                }
+                total += JSON_EACH_MAX_ROWS as u64 * (1 + q.steps.len() as u64);
+            }
+            CStmt::LetSelect { .. } | CStmt::Update { .. } | CStmt::Delete { .. } => return None,
+            CStmt::Check { cond: e, .. } | CStmt::Let { expr: e, .. } if reads(e) => return None,
+            _ => {}
+        }
+    }
+    (total > 0).then_some(total)
+}
+
 /// Plan d'une vue.
 pub fn explain(p: &Program, view: &str) -> Option<Explain> {
     let vi = p.view(view)?;
@@ -2183,7 +2233,7 @@ pub fn explain_action(p: &Program, action: &str) -> Option<Explain> {
     Some(Explain {
         plan: ex.lines,
         indexes: ex.indexes.into_iter().collect(),
-        rows_read_bound: None,
+        rows_read_bound: ingest_bound(a),
         full_scan: a.policy == Policy::Operator && !scans.is_empty(),
         declared_scan: false,
     })

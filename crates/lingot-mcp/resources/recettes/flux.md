@@ -29,9 +29,12 @@ end;
 policy ingest: operator;
 ```
 
-- `json_each(j, '/p') e`, alias sans `as`, seulement en première source du `select` d'un `insert ... select` d'action (E0408 ailleurs). `j` : paramètre, variable ou calcul sur eux. Colonnes : `e.value` (`json`) et `e.index` (`int`, depuis 0).
-- Pas un tableau (absent, objet, `null`) : zéro ligne. Plus de 10 000 éléments : 400 `too_costly`, rien n'est écrit ; chaque élément compte dans `max_rows_read`.
-- Jointure seulement par égalité sur un `id` ou un `unique` ; `exists (...)` permis ; `in batches` refusé.
-- Colonne `not null` : le `where ... is not null` ne suffit pas au typage, ajoute `coalesce`.
-- Toujours `check :doc is not null` : une réponse de plus de 65 536 octets ou non JSON donne `response.json` nul, donc zéro ligne sans erreur. Un flux plus long se lit par pages (`query (page => :page)`).
-- Pas de mise à jour depuis le flux : seul `on conflict do nothing` existe.
+- `json_each(j, '/p') e` (sans `as`) : première source d'un `insert ... select` d'action seulement (E0408). `j` : paramètre, variable ou calcul sur eux. `e.value` (`json`), `e.index` (`int`, depuis 0).
+- Pas un tableau : zéro ligne. Plus de 10 000 éléments : 400 `too_costly`, rien d'écrit ; chaque élément compte dans `max_rows_read`.
+- Jointure par égalité sur un `id` ou un `unique` ; `exists (...)` permis ; pas de `in batches`.
+- Rattacher à une ligne existante : `join lists x on x.id = json_id(e.value, '/list_id') where x.owner = session.user_id`, puis `x.id` dans les valeurs. `json_id` n'a pas d'autre place (E0223) ; hors `operator`, la ligne est à l'utilisateur (E0409). Un `id` d'autrui ou invalide : aucune ligne.
+- Colonne `not null` : ajoute `coalesce`.
+- `check :doc is not null` : une réponse non JSON ou de plus de 65 536 octets donne `response.json` nul. Flux long : par pages.
+- Si `ingest` échoue (`check`, `too_costly`), le travail passe `failed` sans `else` ni reprise.
+- Une ingestion écrit ~150 000 lignes/s : réserve-la à `operator` ou à un compte, jamais `public`.
+- Seul `on conflict do nothing`.

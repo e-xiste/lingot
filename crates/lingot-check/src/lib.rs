@@ -139,13 +139,14 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 28] = [
+const BUILTIN_FUNCS: [&str; 29] = [
     "round",
     "json_text",
     "json_int",
     "json_decimal",
     "json_bool",
     "json_get",
+    "json_id",
     "contains",
     "starts_with",
     "only",
@@ -390,6 +391,7 @@ pub fn check(src: &SourceSet) -> Checked {
         view_scan: compile::ViewScan::No,
         paged_view: false,
         effects: Vec::new(),
+        json_id_at: Vec::new(),
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -1965,6 +1967,37 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     ),
                     "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` is never checked",
                 );
+                covered = false;
+            }
+        }
+    }
+    // Une ligne désignée par `json_id` est une ligne de l'utilisateur
+    // (E0409) : un `insert` n'est pas soumis à E0305, et un flux ne rattache
+    // rien au parent d'un autre. `operator` en est dispensé.
+    if policy != Policy::Operator {
+        for st in &stmts {
+            let CStmt::InsertSelect { query, .. } = st else {
+                continue;
+            };
+            for (slot, table) in writes::json_id_steps(query) {
+                let public = policy == Policy::Public;
+                if !public && writes::user_linked(&c.schema, query, slot) {
+                    continue;
+                }
+                let tn = c.schema.tables[table].name.clone();
+                let msg = if public {
+                    format!(
+                        "action `{}` is `public`: the rows of `{tn}` it names by `json_id` cannot be tied to a user",
+                        a.name.name
+                    )
+                } else {
+                    format!(
+                        "action `{}` names rows of `{tn}` by `json_id` that are not tied to the user",
+                        a.name.name
+                    )
+                };
+                let fix = writes::json_id_fix(&c.schema, &a.name.name, table, public);
+                c.err("E0409", a.name.span, msg, fix);
                 covered = false;
             }
         }

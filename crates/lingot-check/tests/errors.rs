@@ -405,6 +405,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0409",
+            "table marks (id id primary key, note_id id not null references notes(id) on delete cascade); action a(doc json) as begin insert into marks (note_id) select n.id from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/note'); end; policy a: authenticated;",
+            HOME,
+            TOML,
+        ),
         ("E0501", "", "<p onclick=\"x()\">a</p>", TOML),
         (
             "E0502",

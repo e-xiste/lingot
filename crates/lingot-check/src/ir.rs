@@ -293,6 +293,10 @@ pub enum JsonKind {
     Bool,
     /// `json_get` : le sous-document, sous forme compacte.
     Get,
+    /// `json_id` : un entier strictement positif dans la plage des
+    /// identifiants. Admis seulement dans `x.id = json_id(e.value, '/p')`,
+    /// condition d'une jointure sous `json_each`.
+    Id,
 }
 
 impl JsonKind {
@@ -303,6 +307,7 @@ impl JsonKind {
             JsonKind::Decimal(_) => "json_decimal",
             JsonKind::Bool => "json_bool",
             JsonKind::Get => "json_get",
+            JsonKind::Id => "json_id",
         }
     }
 
@@ -314,6 +319,7 @@ impl JsonKind {
             JsonKind::Decimal(s) => ColType::Decimal(s),
             JsonKind::Bool => ColType::Bool,
             JsonKind::Get => ColType::Json,
+            JsonKind::Id => ColType::Id,
         }
     }
 }
