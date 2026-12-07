@@ -39,7 +39,7 @@
 //!   `BATCHES_PENDING_HARD_MAX` en tout.
 
 use crate::action::write_whole;
-use crate::eval::{Exec, ExecError, Slots};
+use crate::eval::{Exec, ExecError, Slots, check_policy};
 use crate::jobs::{self, Cursor, State, Stored, put_stored, put_text, read_u64};
 use lingot_check::ir::*;
 use lingot_store::schema::{TREE_BATCHES, TREE_BATCHES_QUEUE, TREE_META};
@@ -52,6 +52,9 @@ use std::time::{Duration, Instant};
 /// Code d'un travail dont l'action ou l'instruction n'existe plus telle
 /// qu'elle était quand il a été inscrit.
 pub const NO_LONGER_DECLARED: &str = "no longer declared";
+/// Code d'un travail dont la règle d'accès, rejugée avant un lot, ne tient
+/// plus (rapport n° 35, M1).
+pub const FORBIDDEN: &str = "forbidden";
 /// Code d'un travail clos par l'opérateur.
 pub const CANCELLED: &str = "cancelled by the operator";
 /// Code d'un travail qui a parcouru plus de lignes que sa table menante n'en
@@ -935,6 +938,21 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
         .as_operator(job.operator)
         .sharing(&spent);
     let mut s = Slots::new(action.nslots);
+    // La règle d'accès est rejugée à chaque lot, dans sa transaction, pour
+    // le compte d'origine (rapport n° 35, M1) : un membre retiré pendant le
+    // travail n'écrit ni ne lit plus rien. Échec : le travail est clos
+    // `forbidden` sans écrire ce lot, et les suivants de l'exécution avec
+    // lui. Une exécution `operator` (jeton, planification, suite d'effet)
+    // n'a pas d'utilisateur à rejuger.
+    if !job.operator {
+        let judge = Exec::new(schema, w, &values, job.user, clock_now).sharing(&spent);
+        match check_policy(&judge, &action.policy, &mut s) {
+            Ok(()) => {}
+            Err(ExecError::Store(e)) => return Err(ExecError::Store(e)),
+            Err(_) => return failed(w, &job, FORBIDDEN),
+        }
+        s = Slots::new(action.nslots);
+    }
     match run_batch(&ex, &mut s, stmt, &job.cursor, job.bound, limits) {
         Ok((rows, cursor, finished, walked)) => {
             let changed = w.mark() != mark;

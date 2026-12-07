@@ -112,12 +112,35 @@ pub fn fingerprint(schema: &Schema, action: &Action, si: usize) -> u128 {
     ((u128::from(hi) << 64) | u128::from(lo)).max(1)
 }
 
-/// Fixe l'empreinte de chaque instruction `in batches` du programme.
+/// Fixe l'empreinte de chaque instruction `in batches` du programme. Le
+/// travail garde aussi les paramètres que lit la règle d'accès : elle est
+/// rejugée à chaque lot (rapport n° 35, M1).
 pub fn seal(schema: &Schema, actions: &mut [Action]) {
     for a in actions {
+        let mut by_policy: Vec<usize> = Vec::new();
+        if let Policy::Expr(e) = &a.policy {
+            crate::compile::visit_expr(e, &mut |x| {
+                if let CExpr::Param(i) = x
+                    && !by_policy.contains(i)
+                {
+                    by_policy.push(*i);
+                }
+            });
+        }
         for si in 0..a.stmts.len() {
             if a.stmts[si].batch().is_none() {
                 continue;
+            }
+            if let CStmt::InsertSelect { batch: Some(b), .. }
+            | CStmt::Update { batch: Some(b), .. }
+            | CStmt::Delete { batch: Some(b), .. } = &mut a.stmts[si]
+            {
+                for i in &by_policy {
+                    if !b.reads.contains(i) {
+                        b.reads.push(*i);
+                    }
+                }
+                b.reads.sort_unstable();
             }
             let print = fingerprint(schema, a, si);
             if let CStmt::InsertSelect { batch: Some(b), .. }
