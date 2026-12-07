@@ -147,8 +147,8 @@ pub enum Stmt {
         expr: Expr,
         span: Span,
     },
-    /// `auth_set_password(<id>, :password);` : un appel d'authentification
-    /// écrit comme instruction.
+    /// `auth_set_password(<id>, :password);`, `auth_revoke_tokens(<id>,
+    /// <libellé>);` : un appel d'authentification écrit comme instruction.
     Call {
         name: Ident,
         args: Vec<Expr>,

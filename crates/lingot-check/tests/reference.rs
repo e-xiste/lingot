@@ -18,7 +18,8 @@ fn program() -> Program {
 fn reference_checks_without_error() {
     let p = program();
     assert_eq!(p.views.len(), 8);
-    assert_eq!(p.actions.len(), 4 + 11);
+    // Cinq actions intégrées depuis `auth_revoke_tokens`.
+    assert_eq!(p.actions.len(), 5 + 11);
     assert_eq!(p.pages.len(), 8);
     assert_eq!(p.apis.len(), 3);
     assert_eq!(p.config.port, 8080);

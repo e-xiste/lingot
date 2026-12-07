@@ -188,7 +188,7 @@ policy a: authenticated;
 action a() as begin insert into notes (owner, title) values (session.user_id, 'Sans titre'); end;
 policy a: authenticated;
 # E0217 Appel `auth_*` ou `random_token()` mal placé
-Dans une action seulement, sous ces formes : `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<compte>, :password);`, `let token = random_token();`. L'adresse et le mot de passe sont des paramètres `text` de l'action, passés tels quels (ni `trim(...)`, ni littéral, ni variable `let`). Un seul `auth_signup` ou `auth_login` par action. Déconnexion, jetons d'API : actions intégrées.
+Dans une action, sous ces formes : `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<compte>, :password);`, `auth_revoke_tokens(<compte>, <libellé>);`, `let token = random_token();`. Adresse et mot de passe : paramètres `text` de l'action, passés tels quels (ni `trim(...)`, ni littéral, ni variable `let`). Un seul `auth_signup` ou `auth_login` par action. Déconnexion, jetons d'API : actions intégrées.
 --- bad lingot
 action enter(email text, password text) as begin let u = auth_login(lower(:email), :password); end;
 policy enter: public;
@@ -429,7 +429,7 @@ expose view my_notes as get "/api/notes";
 --- good lingot
 expose view my_notes as get "/api/notes";
 # E0603 Exposition invalide
-Une vue s'expose en `get`, une action en `post`, `put` ou `delete` (`clock_read` en `get`, `clock_set` en `put` ou `post`). Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` ne s'exposent pas, ni une action qui appelle `auth_signup` ou `auth_login` (une session s'ouvre par un formulaire).
+Une vue s'expose en `get`, une action en `post`, `put` ou `delete` (`clock_read` en `get`, `clock_set` en `put` ou `post`). Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` intégrées ne s'exposent pas, sauf `auth_revoke_tokens`, ni une action qui appelle `auth_signup` ou `auth_login` (une session s'ouvre par un formulaire).
 --- bad lingot
 expose view my_notes as post "/api/notes";
 --- good lingot

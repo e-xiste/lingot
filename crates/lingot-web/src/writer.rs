@@ -59,6 +59,12 @@ pub enum Write {
         user: u64,
         label: String,
     },
+    /// Supprime les jetons d'API du compte : ceux de ce libellé, tous sans
+    /// libellé.
+    RevokeTokens {
+        user: u64,
+        label: Option<String>,
+    },
     /// Suite d'un appel sortant, écrite par le livreur.
     Job(JobWrite),
     /// Un lot du travail par lots `id` (`in batches`). Toujours seul dans sa
@@ -283,6 +289,11 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         }
         Write::CreateToken { user, label } => Written {
             token: Some(auth::create_token(w, user, &label)?),
+            ..Default::default()
+        },
+        Write::RevokeTokens { user, label } => Written {
+            // La valeur rendue : `revoked`.
+            values: vec![Value::Int(auth::revoke_tokens(w, user, label.as_deref())? as i64)],
             ..Default::default()
         },
         Write::Job(JobWrite::Retry {

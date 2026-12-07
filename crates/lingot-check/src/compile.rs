@@ -228,7 +228,7 @@ pub const FILE_FIX: &str = "a `file` is read only by `file_name(f)`, `file_size(
 /// Correction proposée quand une durée arrive là où une valeur se stocke, se
 /// rend ou se compare à un nombre.
 /// Les seules formes des appels d'authentification.
-const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);` and `auth_set_password(<account id>, :password);`; `auth_logout` and `auth_create_token` are built-in actions reached by a form (`<form lingot-action=\"auth_logout\">`)";
+const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = auth_signup(:email, :password);`, `let uid = auth_login(:email, :password);`, `auth_set_password(<account id>, :password);` and `auth_revoke_tokens(<account id>, <label>);`; `auth_logout` and `auth_create_token` are built-in actions reached by a form (`<form lingot-action=\"auth_logout\">`)";
 
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
@@ -3473,7 +3473,8 @@ impl<'a> Compiler<'a> {
         Some(CStmt::Let { param, expr: t.e })
     }
 
-    /// Appel `auth_*` écrit comme instruction : seul `auth_set_password`.
+    /// Appel `auth_*` écrit comme instruction : `auth_set_password` et
+    /// `auth_revoke_tokens`.
     fn auth_stmt(
         &mut self,
         unit: &mut Unit,
@@ -3527,6 +3528,59 @@ impl<'a> Compiler<'a> {
                 unit.secrets.push(unit.params[password].name.clone());
                 Self::add_codes(codes, &["password_too_short", "not_found"]);
                 Some(CStmt::SetPassword { user: t.e })
+            }
+            "auth_revoke_tokens" => {
+                if args.len() != 2 {
+                    self.err(
+                        "E0217",
+                        span,
+                        format!("`{f}` takes 2 arguments, found {}", args.len()),
+                        "write `auth_revoke_tokens(<account id>, <label>);`: `auth_revoke_tokens(session.user_id, :label);` revokes the caller's tokens that carry this label, `auth_revoke_tokens(session.user_id, null);` all of them",
+                    );
+                    return None;
+                }
+                let mut scopes = Vec::new();
+                let user = self.expr(unit, &mut scopes, &PEnv::Unit, &args[0], Some(ColType::Id), &mut None);
+                let label = self.expr(unit, &mut scopes, &PEnv::Unit, &args[1], Some(ColType::Text), &mut None);
+                let (user, label) = (user?, label?);
+                if user.ty != Some(ColType::Id) {
+                    self.mismatch(
+                        args[0].span,
+                        "first argument of `auth_revoke_tokens`",
+                        ColType::Id,
+                        user.ty,
+                    );
+                    return None;
+                }
+                // Le libellé : un texte, ou `null` pour tous les jetons.
+                if label.ty.is_some_and(|t| t != ColType::Text) {
+                    self.mismatch(
+                        args[1].span,
+                        "second argument of `auth_revoke_tokens`",
+                        ColType::Text,
+                        label.ty,
+                    );
+                    return None;
+                }
+                for (arg, e) in [(&args[0], &user.e), (&args[1], &label.e)] {
+                    let mut tables = BTreeSet::new();
+                    expr_tables(e, &mut tables);
+                    if !tables.is_empty() {
+                        self.err(
+                            "E0217",
+                            arg.span,
+                            "an argument of `auth_revoke_tokens` cannot be a query",
+                            "read it first: `let uid = select m.user_id from members m where m.id = :member_id;` then `auth_revoke_tokens(:uid, null);`",
+                        );
+                        return None;
+                    }
+                }
+                unit.auth.revoke_tokens = true;
+                Self::add_codes(codes, &["not_found"]);
+                Some(CStmt::RevokeTokens {
+                    user: user.e,
+                    label: label.e,
+                })
             }
             "auth_signup" | "auth_login" => {
                 self.err(

@@ -702,12 +702,13 @@ pub fn compile_pages(
             );
             continue;
         }
-        if builtin.is_some_and(|b| !b.is_clock()) {
+        // `auth_revoke_tokens` s'expose : un jeton sert à se révoquer.
+        if builtin.is_some_and(|b| !b.is_clock() && b != Builtin::RevokeTokens) {
             c.err(
                 "E0603",
                 e.name.span,
-                "built-in `auth_*` actions cannot be exposed",
-                "the API authenticates with tokens created by `auth_create_token` on a page",
+                format!("built-in action `{}` cannot be exposed", e.name.name),
+                "the API authenticates with tokens created by `auth_create_token` on a page; the only built-in `auth_*` action a route can carry is `auth_revoke_tokens`",
             );
             continue;
         }
