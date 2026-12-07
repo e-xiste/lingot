@@ -262,12 +262,15 @@ struct Stream {
 }
 
 impl Stream {
-    /// `query` : `?page=%2Fposts`, ou vide pour un flux sans page.
-    async fn open(port: u16, query: &str) -> Stream {
+    /// `query` : `?page=%2Fposts`. `cookie` : la session du visiteur.
+    async fn open(port: u16, query: &str, cookie: Option<&str>) -> Stream {
         let mut tcp = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        tcp.write_all(format!("GET /_lingot/live{query} HTTP/1.1\r\nhost: localhost:{port}\r\n\r\n").as_bytes())
-            .await
-            .unwrap();
+        let cookie = cookie.map_or(String::new(), |c| format!("cookie: {c}\r\n"));
+        tcp.write_all(
+            format!("GET /_lingot/live{query} HTTP/1.1\r\nhost: localhost:{port}\r\n{cookie}\r\n").as_bytes(),
+        )
+        .await
+        .unwrap();
         let mut s = Stream {
             tcp,
             seen: String::new(),
@@ -283,7 +286,12 @@ impl Stream {
 
     /// Le flux de la page servie à `path`.
     async fn of(port: u16, path: &str) -> Stream {
-        Stream::open(port, &format!("?page={}", path.replace('/', "%2F"))).await
+        Stream::open(port, &format!("?page={}", path.replace('/', "%2F")), None).await
+    }
+
+    /// Le flux de la page servie à `path`, pour le visiteur de cette session.
+    async fn of_user(port: u16, path: &str, cookie: &str) -> Stream {
+        Stream::open(port, &format!("?page={}", path.replace('/', "%2F")), Some(cookie)).await
     }
 
     /// Lit ce qui arrive pendant `d` au plus ; rend dès qu'un morceau est lu.
@@ -425,8 +433,14 @@ async fn the_writer_reports_the_tables_really_written() {
     let session = w.session.clone().unwrap();
     let w = write(&app, Write::OpenSession { user: 1 }).await.unwrap();
     assert_eq!(tables(&app, &w), none);
-    let w = write(&app, Write::CloseSession { token: session }).await.unwrap();
+    let close = Write::CloseSession {
+        token: session,
+        user: Some(1),
+    };
+    let w = write(&app, close).await.unwrap();
     assert_eq!(tables(&app, &w), none);
+    // Une session fermée : aucune table, mais le compte est nommé.
+    assert_eq!(w.signed_out, [1]);
     let token = Write::CreateToken {
         user: 1,
         label: "ci".into(),
@@ -455,39 +469,34 @@ async fn a_write_tells_only_the_pages_that_read_its_table() {
     let (port, app) = (s.port, &s.app);
     let mut posts = Stream::of(port, "/posts").await;
     let mut likes = Stream::of(port, "/likes").await;
-    // Sans page, ou pour un chemin qui n'est pas une page : toute écriture.
-    let mut bare = Stream::open(port, "").await;
+    // Sans page, ou pour un chemin qui n'est pas une page : plus de flux
+    // « toute écriture » (rapport n° 24). Ce serveur est en mode `dev` : le
+    // flux s'ouvre, et ne reçoit que les rechargements.
+    let mut bare = Stream::open(port, "", None).await;
     let mut lost = Stream::of(port, "/nope").await;
 
     call(app, "like", vec![Value::Int(1)]).await;
     likes.wait(1).await;
-    bare.wait(1).await;
-    lost.wait(1).await;
     assert_eq!(posts.listen(SOON).await, 0, "{:?}", posts.seen);
 
     call(app, "add_post", vec![Value::Null]).await;
     posts.wait(1).await;
-    bare.wait(2).await;
-    lost.wait(2).await;
     assert_eq!(likes.listen(AFTER_QUIET).await, 1, "{:?}", likes.seen);
 
     // Une action qui ne touche aucune ligne ne prévient personne.
     call(app, "relike", vec![Value::Id(999)]).await;
     call(app, "like", vec![Value::Int(1)]).await;
-    assert_eq!(bare.listen(AFTER_QUIET).await, 2, "{:?}", bare.seen);
-    assert_eq!((likes.listen(SOON).await, posts.listen(SOON).await), (1, 1));
-    // Ni une session ouverte.
+    assert_eq!((likes.listen(AFTER_QUIET).await, posts.listen(SOON).await), (1, 1));
+    // Ni un compte créé, ni une session ouverte : ces pages ne lisent pas
+    // `auth_user`.
     let signup = Write::Signup {
         email: "ana@example.org".into(),
         hash: "x".into(),
     };
     write(app, signup).await.unwrap();
-    bare.wait(3).await;
     write(app, Write::OpenSession { user: 1 }).await.unwrap();
-    assert_eq!(bare.listen(AFTER_QUIET).await, 3, "{:?}", bare.seen);
-    // Ces pages ne dépendent pas de l'appelant : un compte créé ne les
-    // concerne pas.
-    assert_eq!((likes.listen(SOON).await, posts.listen(SOON).await), (1, 1));
+    assert_eq!((likes.listen(AFTER_QUIET).await, posts.listen(SOON).await), (1, 1));
+    assert_eq!((bare.listen(SOON).await, lost.listen(SOON).await), (0, 0));
 }
 
 // ---- 3. Cascade et `set null` ----
@@ -546,7 +555,8 @@ async fn a_page_is_told_when_the_table_of_its_access_rule_changes() {
     assert_eq!((status, body.contains("<li>k</li>")), (200, true), "{body}");
 
     // La requête de la vue ne lit que `settings` ; sa règle lit `members`.
-    let mut secret = Stream::of(port, "/secret").await;
+    // La page exige une session : son flux aussi.
+    let mut secret = Stream::of_user(port, "/secret", &cookie).await;
     let mut posts = Stream::of(port, "/posts").await;
     call(app, "drop_member", vec![Value::Id(1)]).await;
     secret.wait(1).await;
@@ -556,13 +566,14 @@ async fn a_page_is_told_when_the_table_of_its_access_rule_changes() {
     // La table que la requête lit prévient toujours.
     call(app, "add_setting", vec![Value::text("k2")]).await;
     secret.wait(2).await;
-    // La page dépend de l'appelant : un compte créé la prévient.
+    // La page dépend de l'appelant, mais ne lit pas `auth_user` : le compte
+    // créé par un autre ne la prévient pas (rapport n° 24).
     let signup = Write::Signup {
         email: "bob@example.org".into(),
         hash: "x".into(),
     };
     write(app, signup).await.unwrap();
-    secret.wait(3).await;
+    assert_eq!(secret.listen(AFTER_QUIET).await, 2, "{:?}", secret.seen);
     assert_eq!(posts.listen(SOON).await, 0, "{:?}", posts.seen);
 }
 
@@ -686,8 +697,11 @@ view pin_list() as select p.id, p.n as name from pins p order by p.id limit 100 
 policy pin_list: public;
 page \"/pins\" () load l = pin_list() render \"list.html\";
 ";
-    // Ouvert avant que la page existe : toute écriture, puis ses tables.
+    // Ouvert avant que la page existe (mode `dev`) : aucune écriture, puis
+    // les tables de la page.
     let mut pins = Stream::of(port, "/pins").await;
+    call(app, "like", vec![Value::Int(9)]).await;
+    assert_eq!(pins.listen(SOON).await, 0, "{:?}", pins.seen);
     std::fs::write(s.dir.join("app.lingot"), format!("{SOURCE}{more}")).unwrap();
     lingot_web::reload(app, &s.dir).unwrap();
     pins.wait(1).await;

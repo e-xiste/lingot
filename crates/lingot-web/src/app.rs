@@ -110,7 +110,7 @@ pub struct Live {
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
     /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
     /// connexion avant toute validation de ses paramètres.
-    page_session: Vec<bool>,
+    pub(crate) page_session: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
@@ -310,6 +310,11 @@ fn cookie_header(h: &HeaderMap) -> &[u8] {
     h.get(header::COOKIE).map_or(&[], |v| v.as_bytes())
 }
 
+/// La valeur du cookie de session d'une requête, sans la juger.
+pub(crate) fn session_cookie(h: &HeaderMap) -> Option<&str> {
+    cookie(cookie_header(h), SESSION_COOKIE)
+}
+
 const ERROR_HEADER: header::HeaderName = header::HeaderName::from_static("x-lingot-error");
 
 /// Marque une réponse de son code d'erreur ou de la raison du refus : lisible
@@ -490,7 +495,7 @@ fn error_page(status: StatusCode) -> Resp {
 
 /// Page d'erreur avec sa raison (`data-lingot-reason`) et une phrase qui dit
 /// quoi corriger.
-fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
+pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
     let title = status.canonical_reason().unwrap_or("Error");
     let mut body = String::from("<!doctype html><html><head><meta charset=\"utf-8\"><title>");
     esc_text(title, &mut body);
@@ -941,6 +946,13 @@ impl App {
             binding,
             secure,
         })
+    }
+
+    /// Le compte de la session `token` (valeur du cookie), jugée à l'heure
+    /// réelle comme pour toute requête. `None` : inconnue, fermée ou expirée.
+    pub(crate) fn session_user(&self, program: &Program, token: &str) -> Result<Option<u64>, ExecError> {
+        let r = self.read(program).map_err(ExecError::Store)?;
+        auth::session_user(&r, token, now_micros())
     }
 
     fn login_redirect(&self, live: &Live) -> Resp {
@@ -1655,7 +1667,11 @@ impl App {
                 self.writer.send(program.clone(), Write::OpenSession { user }).await
             }
             Some(Builtin::Logout) => match session {
-                Some(token) => self.writer.send(program.clone(), Write::CloseSession { token }).await,
+                Some(token) => {
+                    self.writer
+                        .send(program.clone(), Write::CloseSession { token, user })
+                        .await
+                }
                 None => Ok(Written::default()),
             },
             Some(Builtin::CreateToken) => {

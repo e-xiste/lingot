@@ -946,65 +946,22 @@ pub fn view_reads(v: &View) -> BTreeSet<usize> {
     reads
 }
 
-/// La vue rend-elle autre chose selon l'appelant ? Vrai si sa règle n'est
-/// pas `public`, ou si `session.user_id` figure quelque part dans sa requête
-/// ou ses `check`.
-fn view_sees_caller(v: &View) -> bool {
-    let mut seen = v.policy != Policy::Public;
-    let mut look = |e: &CExpr| seen |= *e == CExpr::SessionUser;
-    crate::compile::visit_query(&v.query, &mut look);
-    for k in &v.checks {
-        crate::compile::visit_expr(&k.cond, &mut look);
-    }
-    seen
-}
-
-/// Le gabarit lit-il `session.user_id` ?
-fn template_sees_caller(ops: &[Op]) -> bool {
-    fn cond(c: &Cond) -> bool {
-        match c {
-            Cond::Truthy(s) | Cond::Eq(s, _) => *s == Src::SessionUser,
-            Cond::EqSrc(a, b) => *a == Src::SessionUser || *b == Src::SessionUser,
-            Cond::Const(_) => false,
-            Cond::Not(a) => cond(a),
-            Cond::And(a, b) | Cond::Or(a, b) => cond(a) || cond(b),
-        }
-    }
-    ops.iter().any(|op| match op {
-        Op::Text(_) => false,
-        Op::Out { src, .. } => *src == Src::SessionUser,
-        Op::If { cond: c, then, els } => cond(c) || template_sees_caller(then) || template_sees_caller(els),
-        Op::Each { src, body, els, .. } => {
-            *src == Src::SessionUser || template_sees_caller(body) || template_sees_caller(els)
-        }
-        Op::Form { attrs, then, .. } => {
-            template_sees_caller(attrs) || then.as_deref().is_some_and(template_sees_caller)
-        }
-    })
-}
-
 /// Tables dont dépend le rendu d'une page : celles que lisent les vues de
 /// ses `load` (ceux du `layout` en font partie), toutes les vues d'un `or`
 /// comprises, avec leurs règles d'accès, leurs `check` et leurs
-/// sous-requêtes (`view_reads`, le calcul de `lingot access`). Une page dont
-/// le rendu dépend de l'appelant (page `authenticated`, vue non `public`,
-/// `session.user_id` dans une vue, un argument ou le gabarit) est tenue pour
-/// lire aussi `auth_user` : ce qu'elle montre change quand un compte naît.
+/// sous-requêtes (`view_reads`, le calcul de `lingot access`).
 ///
 /// Sert au direct : une page n'est prévenue que des écritures dans ces
-/// tables. En cas de doute, une table de trop vaut mieux qu'une de moins.
+/// tables. `auth_user` n'y figure que si une vue, une règle ou un prédicat la
+/// lit vraiment : qu'une page dépende de l'appelant (`authenticated`,
+/// `session.user_id`) ne la lie pas aux comptes des autres, sinon toute
+/// inscription ferait relire toutes les pages de compte (rapport n° 24).
 pub fn page_reads(p: &Program, page: &Page) -> BTreeSet<usize> {
     let mut reads = BTreeSet::new();
-    let mut caller = page.authenticated || template_sees_caller(&page.template);
     for l in &page.loads {
-        for (vi, args, _, _) in l.calls() {
-            let v = &p.views[vi];
-            reads.extend(view_reads(v));
-            caller |= view_sees_caller(v) || args.contains(&ArgSrc::SessionUser);
+        for (vi, ..) in l.calls() {
+            reads.extend(view_reads(&p.views[vi]));
         }
-    }
-    if caller {
-        reads.insert(lingot_store::schema::TABLE_AUTH_USER);
     }
     reads
 }

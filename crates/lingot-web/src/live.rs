@@ -11,22 +11,27 @@
 //! (`lingot_check::report::page_reads`). À chaque validation, le fil
 //! d'écriture donne les tables réellement écrites (`Commit::tables`) : seuls
 //! les signaux des pages qui en lisent une sont levés, et les flux des autres
-//! pages ne sont pas même réveillés. Un flux sans page reconnue reçoit toute
-//! écriture, comme avant.
+//! pages ne sont pas même réveillés.
+//!
+//! Qui peut ouvrir un flux (rapport n° 24) : le flux d'une page qui exige une
+//! session exige une session valide (401 sinon) ; un chemin qui n'est pas une
+//! page n'a pas de flux (404 en `serve`). Un flux ouvert avec une session
+//! connaît son compte : il est prévenu quand une session de ce compte est
+//! fermée (`auth_logout`, `auth_set_password`), et lui seul.
 
-use crate::app::{App, Resp};
-use crate::router::{Found, Router, Target};
+use crate::app::{App, Live, Resp};
+use crate::router::{Found, Target};
 use crate::writer::Commit;
 use http_body_util::Full;
 use hyper::body::{Bytes, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
 use lingot_check::ir::{Method as Verb, Program};
+use std::collections::HashMap;
 use std::net::IpAddr;
 use std::pin::Pin;
-use std::sync::Arc;
-use std::sync::RwLock;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -38,6 +43,8 @@ pub const SCRIPT: &str = include_str!("live.js");
 pub const SCRIPT_TAG: &str = "<script src=\"/_lingot/live.js\" defer></script>";
 /// Flux ouverts en même temps ; au-delà, 503.
 pub const MAX_STREAMS: usize = 10_000;
+/// Longueur maximale, en octets, du chemin donné par `?page=` ; au-delà, 400.
+pub const MAX_PAGE_PATH: usize = 2048;
 /// Délai minimal entre deux événements d'un flux : les écritures
 /// rapprochées n'en font qu'un. Le premier part sans attendre ; celles qui
 /// arrivent pendant le délai en font un second à son terme, jamais perdu :
@@ -52,8 +59,6 @@ pub struct Topics {
     /// Par page, dans l'ordre de `Program::pages` : les tables que son rendu
     /// lit, triées, et son signal.
     pages: Vec<(Vec<usize>, watch::Sender<u64>)>,
-    /// Signal des flux ouverts sans page reconnue : toute écriture.
-    any: watch::Sender<u64>,
 }
 
 impl Topics {
@@ -67,14 +72,12 @@ impl Topics {
                     (reads.into_iter().collect(), watch::channel(0).0)
                 })
                 .collect(),
-            any: watch::channel(0).0,
         }
     }
 
     /// Lève le signal des pages qui lisent l'une des tables `written`
-    /// (triées), et celui des flux sans page.
+    /// (triées).
     fn written(&self, written: &[usize]) {
-        self.any.send_modify(|n| *n += 1);
         for (reads, signal) in &self.pages {
             if reads.iter().any(|t| written.binary_search(t).is_ok()) {
                 signal.send_modify(|n| *n += 1);
@@ -82,14 +85,9 @@ impl Topics {
         }
     }
 
-    /// S'abonne au signal de la page servie à `path`. Sans chemin, ou si le
-    /// chemin n'est pas celui d'une page : au signal de toute écriture.
-    fn subscribe(&self, router: &Router, path: Option<&str>) -> watch::Receiver<u64> {
-        let page = path.and_then(|p| match router.find(p, Some(Verb::Get)) {
-            Found::Hit(Target::Page(i), _) => self.pages.get(i),
-            _ => None,
-        });
-        page.map_or(&self.any, |p| &p.1).subscribe()
+    /// S'abonne au signal de la page de rang `page`.
+    fn subscribe(&self, page: usize) -> Option<watch::Receiver<u64>> {
+        self.pages.get(page).map(|p| p.1.subscribe())
     }
 }
 
@@ -101,6 +99,10 @@ pub struct Hub {
     /// la source changée. Un flux qui le reçoit se réabonne aussi : sa page
     /// est cherchée dans le programme du moment.
     everyone: watch::Sender<u64>,
+    /// Un signal par compte qui a au moins un flux ouvert, levé quand une
+    /// session du compte est fermée. L'entrée naît avec le premier flux du
+    /// compte et part avec le dernier.
+    accounts: Mutex<HashMap<u64, watch::Sender<u64>>>,
 }
 
 impl Hub {
@@ -108,6 +110,7 @@ impl Hub {
         Hub {
             topics: RwLock::new(topics),
             everyone: watch::channel(0).0,
+            accounts: Mutex::new(HashMap::new()),
         }
     }
 
@@ -120,7 +123,8 @@ impl Hub {
     }
 
     /// Une validation : prévient les pages qui lisent une table écrite, ou
-    /// toutes. Appelé par le fil d'écriture, sous le verrou du schéma : les
+    /// toutes ; et les flux des comptes dont une session a été fermée, eux
+    /// seuls. Appelé par le fil d'écriture, sous le verrou du schéma : les
     /// indices de `commit.tables` sont ceux des signaux en place.
     pub fn committed(&self, commit: &Commit) {
         if commit.everything {
@@ -132,26 +136,133 @@ impl Hub {
             };
             topics.written(&commit.tables);
         }
+        if !commit.signed_out.is_empty() {
+            let accounts = self.accounts();
+            for user in &commit.signed_out {
+                if let Some(signal) = accounts.get(user) {
+                    signal.send_modify(|n| *n += 1);
+                }
+            }
+        }
     }
 
     /// Prévient tous les flux, quelle que soit leur page.
     pub fn everyone(&self) {
         self.everyone.send_modify(|n| *n += 1);
     }
+
+    fn accounts(&self) -> MutexGuard<'_, HashMap<u64, watch::Sender<u64>>> {
+        match self.accounts.lock() {
+            Ok(a) => a,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// Nombre de comptes qui ont un flux ouvert.
+    pub fn accounts_listening(&self) -> usize {
+        self.accounts().len()
+    }
+}
+
+/// L'abonnement d'un flux au signal de son compte. Lâché, il retire l'entrée
+/// du compte si ce flux était le dernier.
+struct Account {
+    hub: Arc<Hub>,
+    user: u64,
+    signal: watch::Receiver<u64>,
+}
+
+impl Account {
+    fn new(hub: &Arc<Hub>, user: u64) -> Account {
+        let signal = hub
+            .accounts()
+            .entry(user)
+            .or_insert_with(|| watch::channel(0).0)
+            .subscribe();
+        Account {
+            hub: hub.clone(),
+            user,
+            signal,
+        }
+    }
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        // Sous le verrou, aucun flux ne s'abonne. Notre récepteur vit
+        // encore : s'il est le seul, ce flux est le dernier du compte.
+        let mut accounts = self.hub.accounts();
+        if accounts.get(&self.user).is_some_and(|s| s.receiver_count() <= 1) {
+            accounts.remove(&self.user);
+        }
+    }
 }
 
 /// Le chemin de page d'une requête `GET /_lingot/live?page=<chemin>`.
-fn page_param(query: Option<&str>) -> Option<String> {
-    crate::text::parse_pairs(query?)?
-        .into_iter()
-        .find(|(k, _)| k == "page")
-        .map(|(_, v)| v)
+/// `Err` : plus long que `MAX_PAGE_PATH`.
+fn page_param(query: Option<&str>) -> Result<Option<String>, ()> {
+    let page = query
+        .and_then(crate::text::parse_pairs)
+        .and_then(|pairs| pairs.into_iter().find(|(k, _)| k == "page"))
+        .map(|(_, v)| v);
+    match page {
+        Some(p) if p.len() > MAX_PAGE_PATH => Err(()),
+        page => Ok(page),
+    }
 }
 
-/// Abonne un flux au signal de sa page dans le programme servi.
-fn subscribe(app: &App, page: Option<&str>) -> watch::Receiver<u64> {
-    let live = app.live();
-    live.topics.subscribe(&live.router, page)
+/// Le rang de la page servie à `path`, trouvée comme le routeur trouve la
+/// page d'une requête `GET`.
+fn resolve(live: &Live, path: &str) -> Option<usize> {
+    match live.router.find(path, Some(Verb::Get)) {
+        Found::Hit(Target::Page(i), _) => Some(i),
+        _ => None,
+    }
+}
+
+/// La page de rang `page` renvoie-t-elle un anonyme à la connexion ?
+fn needs_session(live: &Live, page: usize) -> bool {
+    live.page_session.get(page).copied().unwrap_or(true)
+}
+
+/// Ce qu'un flux suit. Il ne garde pas le chemin demandé s'il n'en a pas
+/// besoin : en `serve` le programme ne change pas, le rang de la page suffit.
+struct Follow {
+    /// La page, dans le programme servi. `None` (mode `dev` seulement) : le
+    /// chemin n'est pas une page pour l'instant.
+    page: Option<usize>,
+    /// Mode `dev` : le chemin demandé (`MAX_PAGE_PATH` octets au plus), pour
+    /// chercher la page dans le programme rechargé.
+    path: Option<String>,
+    /// Le cookie de la session du flux, valide à l'ouverture.
+    session: Option<String>,
+}
+
+impl Follow {
+    /// Abonne le flux au signal de sa page dans le programme servi. `None` :
+    /// pas de page à ce chemin, ou une page qui exige une session quand le
+    /// flux n'en a pas. Il ne reçoit alors que ce qui concerne tout le monde
+    /// (rechargement, horloge).
+    fn subscribe(&mut self, app: &App) -> Option<watch::Receiver<u64>> {
+        let live = app.live();
+        if let Some(path) = &self.path {
+            self.page = resolve(&live, path);
+        }
+        let page = self.page?;
+        if self.session.is_none() && needs_session(&live, page) {
+            return None;
+        }
+        live.topics.subscribe(page)
+    }
+}
+
+/// Attend le prochain signal. Faux : l'émetteur n'est plus. Sans abonnement,
+/// n'aboutit jamais.
+async fn changed(signal: Option<&mut watch::Receiver<u64>>) -> bool {
+    match signal {
+        Some(s) => s.changed().await.is_ok(),
+        None => std::future::pending().await,
+    }
 }
 
 /// Corps d'une réponse : entier, ou flux d'événements.
@@ -226,11 +337,21 @@ fn busy() -> Response<Body> {
     r
 }
 
+/// Un refus d'ouvrir le flux : la page d'erreur ordinaire, jamais gardée en
+/// cache.
+fn refused(status: StatusCode, reason: &str, hint: &str) -> Response<Body> {
+    let mut r = full(crate::app::error_why(status, reason, hint));
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 /// Les deux routes du direct, servies seulement si un gabarit de
 /// l'application porte `lingot-live`. `None` : la requête suit son cours.
 pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Response<Body>> {
     let path = req.uri().path();
-    if !(path == "/_lingot/live" || path == "/_lingot/live.js") || !app.live().program.live {
+    let live = app.live();
+    if !(path == "/_lingot/live" || path == "/_lingot/live.js") || !live.program.live {
         return None;
     }
     let script = path == "/_lingot/live.js";
@@ -243,8 +364,43 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
         return Some(r);
     }
+    // Qui peut ouvrir ce flux : décidé avant de prendre une place.
+    let Ok(asked) = page_param(req.uri().query()) else {
+        return Some(refused(
+            StatusCode::BAD_REQUEST,
+            "invalid_param",
+            "`page` is longer than 2048 bytes: give the path of the page, as the script served by Lingot does",
+        ));
+    };
+    let page = asked.as_deref().and_then(|p| resolve(&live, p));
+    // En `serve`, pas de flux hors d'une page : le script envoie toujours le
+    // chemin de la sienne. En `dev`, le flux s'ouvre quand même : il reçoit
+    // les rechargements, et suit la page si elle naît à ce chemin.
+    if page.is_none() && !app.dev {
+        return Some(refused(StatusCode::NOT_FOUND, "no_route", ""));
+    }
+    // La session, lue comme pour toute requête.
+    let (user, session) = match crate::app::session_cookie(req.headers()) {
+        Some(token) => match app.session_user(&live.program, token) {
+            Ok(Some(user)) => (Some(user), Some(token.to_string())),
+            Ok(None) => (None, None),
+            Err(_) => return Some(busy()),
+        },
+        None => (None, None),
+    };
+    // Une page qui renvoie un anonyme à la connexion ne lui ouvre pas de
+    // flux : il n'observe pas le rythme des écritures de ses tables.
+    if session.is_none() && page.is_some_and(|i| needs_session(&live, i)) {
+        return Some(refused(StatusCode::UNAUTHORIZED, "unauthenticated", ""));
+    }
+    let mut follow = Follow {
+        page,
+        path: asked.filter(|_| app.dev),
+        session,
+    };
     // Un client ne prend pas toutes les places.
-    let client = crate::app::client_addr(app.live().program.config.proxies, req.headers(), peer);
+    let client = crate::app::client_addr(live.program.config.proxies, req.headers(), peer);
+    drop(live);
     {
         let Ok(mut clients) = app.live_clients.lock() else {
             return Some(busy());
@@ -261,11 +417,12 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
     if app.live_streams.load(Ordering::Relaxed) > MAX_STREAMS {
         return Some(busy());
     }
-    let page = page_param(req.uri().query());
     // Dans cet ordre : un rechargement survenu après la lecture du
     // programme est vu par `everyone`, et le flux se réabonne.
     let mut everyone = app.hub.everyone.subscribe();
-    let mut topic = subscribe(app, page.as_deref());
+    // Abonné avant de répondre : une session fermée ensuite est vue.
+    let mut account = user.map(|u| Account::new(&app.hub, u));
+    let mut topic = follow.subscribe(app);
     let mut stopping = app.stopping.subscribe();
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     tokio::spawn(async move {
@@ -281,20 +438,30 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             return;
         }
         loop {
+            let mut signed_out = false;
             let line: &'static [u8] = tokio::select! {
-                changed = topic.changed() => {
+                alive = changed(topic.as_mut()) => {
                     // Signaux remplacés par un rechargement : le flux suit
                     // sa page dans le nouveau programme, et prévient.
-                    if changed.is_err() {
-                        topic = subscribe(&app, page.as_deref());
+                    if !alive {
+                        topic = follow.subscribe(&app);
                     }
+                    b"data: 1\n\n"
+                }
+                alive = changed(account.as_mut().map(|a| &mut a.signal)) => {
+                    // Une session du compte a été fermée : la page relit, et
+                    // elle est renvoyée à la connexion si c'était la sienne.
+                    if !alive {
+                        account = None;
+                    }
+                    signed_out = true;
                     b"data: 1\n\n"
                 }
                 changed = everyone.changed() => match changed {
                     Ok(()) => {
                         // Abonné avant d'émettre : une écriture d'ici à la
                         // relecture de la page a son événement.
-                        topic = subscribe(&app, page.as_deref());
+                        topic = follow.subscribe(&app);
                         b"data: 1\n\n"
                     }
                     Err(_) => return,
@@ -305,6 +472,24 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             };
             if tx.send(Bytes::from_static(line)).await.is_err() {
                 return;
+            }
+            // La session de ce flux est-elle celle qu'on vient de fermer ?
+            // Alors il n'a plus de compte, et le flux d'une page qui exige
+            // une session se termine après avoir prévenu : il n'observe plus
+            // rien. Une lecture ratée le termine aussi, le script rouvrira.
+            if signed_out && let Some(token) = &follow.session {
+                let live = app.live();
+                match app.session_user(&live.program, token) {
+                    Ok(Some(_)) => {}
+                    Ok(None) => {
+                        follow.session = None;
+                        account = None;
+                        if follow.page.is_some_and(|i| needs_session(&live, i)) {
+                            return;
+                        }
+                    }
+                    Err(_) => return,
+                }
             }
             // Les écritures de la seconde qui suit ne font qu'un événement,
             // émis à son terme : les signaux gardent ce qui arrive entre-temps.
