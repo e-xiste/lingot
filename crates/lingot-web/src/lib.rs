@@ -6,6 +6,7 @@ mod batches;
 pub mod client;
 pub mod clock;
 mod effects;
+mod limiter;
 pub mod live;
 pub mod multipart;
 pub mod render;
