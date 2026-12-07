@@ -399,6 +399,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        (
+            "E0408",
+            "view v(doc json) as select e.index from json_each(:doc, '/items') e limit 10; policy v: public;",
+            HOME,
+            TOML,
+        ),
         ("E0501", "", "<p onclick=\"x()\">a</p>", TOML),
         (
             "E0502",

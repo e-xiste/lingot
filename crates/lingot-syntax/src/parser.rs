@@ -1656,8 +1656,19 @@ impl<'a> Parser<'a> {
         }
         self.expect_kw("from", "a select reads from a table: `select ... from table alias`")?;
         let mut series = None;
-        let from = if self.is_kw("generate_series") && matches!(self.peek_at(1), Tok::LParen) {
-            let form = "write `from generate_series(<first>, <last>) g` or `from generate_series(<first>, <last>, <step>) g`, then read `g.value`";
+        let each = self.is_kw("json_each");
+        let from = if (self.is_kw("generate_series") || each) && matches!(self.peek_at(1), Tok::LParen) {
+            let (form, no_as) = if each {
+                (
+                    "write `from json_each(<document>, '/path') e`, then read `e.value` (a `json`) and `e.index` (an `int`)",
+                    "write the alias without `as`: `json_each(:doc, '/items') e`",
+                )
+            } else {
+                (
+                    "write `from generate_series(<first>, <last>) g` or `from generate_series(<first>, <last>, <step>) g`, then read `g.value`",
+                    "write the alias without `as`: `generate_series(0, 35) g`",
+                )
+            };
             let table = self.ident("a table name")?;
             self.bump();
             let mut args = Vec::new();
@@ -1671,7 +1682,7 @@ impl<'a> Parser<'a> {
             }
             self.expect(Tok::RParen, form)?;
             if self.is_kw("as") {
-                return self.unexpected("an alias", "write the alias without `as`: `generate_series(0, 35) g`");
+                return self.unexpected("an alias", no_as);
             }
             let alias = match self.peek() {
                 Tok::Word { text, .. } if !RESERVED.contains(&text.as_str()) && text != "join" && text != "left" => {
@@ -1813,6 +1824,16 @@ impl<'a> Parser<'a> {
             return self.unsupported(
                 "a subquery in `from`",
                 "read from tables only; use `exists (...)` or `array(select ...)` for nested data",
+            );
+        }
+        if self.is_kw("json_each") && matches!(self.peek_at(1), Tok::LParen) {
+            let span = self.span();
+            return self.fail(
+                "E0408",
+                span,
+                "`json_each` is only the first source of a `from`".into(),
+                "start from the document's list: `insert into t (...) select ... from json_each(:doc, '/items') e`"
+                    .into(),
             );
         }
         if self.is_kw("generate_series") && matches!(self.peek_at(1), Tok::LParen) {

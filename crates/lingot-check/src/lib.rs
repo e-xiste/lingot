@@ -589,6 +589,14 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                 "choose another name for the table",
             );
         }
+        if t.name.name == "json_each" {
+            c.err(
+                "E0209",
+                t.name.span,
+                "`json_each` is the built-in source of the elements of a JSON array, not a table name",
+                "choose another name for the table",
+            );
+        }
         if c.schema.table(&t.name.name).is_some() {
             c.err(
                 "E0207",

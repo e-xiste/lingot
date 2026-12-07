@@ -50,6 +50,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0405", "`returns one` view may return several rows"),
     ("E0406", "misplaced or useless `scan (...)`"),
     ("E0407", "invalid `generate_series`"),
+    ("E0408", "invalid `json_each`"),
     ("E0501", "forbidden interpolation"),
     ("E0502", "non-literal URL"),
     ("E0503", "unknown form field"),

@@ -26,6 +26,9 @@ pub struct Alias {
     /// L'alias d'une suite `generate_series` : une seule colonne, `value`.
     /// `table` ne désigne alors rien.
     pub series: bool,
+    /// L'alias d'une source `json_each` (`series` est alors vrai aussi) :
+    /// deux colonnes, `value` (un `json`) et `index` (un `int`).
+    pub each: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -292,7 +295,7 @@ pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
 /// Emplacements référencés par une expression, sous-requêtes comprises.
 pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
     match e {
-        CExpr::Col { slot, .. } | CExpr::SeriesValue(slot) => {
+        CExpr::Col { slot, .. } | CExpr::SeriesValue(slot) | CExpr::EachValue(slot) | CExpr::EachIndex(slot) => {
             if !out.contains(slot) {
                 out.push(*slot);
             }
@@ -1707,6 +1710,29 @@ impl<'a> Compiler<'a> {
             Some(q) => {
                 for sc in scopes.iter().rev() {
                     if let Some(a) = sc.aliases.iter().find(|a| a.name == q) {
+                        if a.each {
+                            return match name {
+                                "value" => Some(Typed {
+                                    e: CExpr::EachValue(a.slot),
+                                    ty: Some(ColType::Json),
+                                    nullable: false,
+                                }),
+                                "index" => Some(Typed {
+                                    e: CExpr::EachIndex(a.slot),
+                                    ty: Some(ColType::Int),
+                                    nullable: false,
+                                }),
+                                _ => {
+                                    self.err(
+                                        "E0202",
+                                        span,
+                                        format!("`json_each` has no column `{name}`"),
+                                        format!("a `json_each` row has two columns: `{q}.value`, the element (a `json`: read its parts with `json_text({q}.value, '/key')`), and `{q}.index`, its rank from 0 (an `int`)"),
+                                    );
+                                    None
+                                }
+                            };
+                        }
                         if a.series {
                             if name == "value" {
                                 return Some(Typed {
@@ -2330,7 +2356,12 @@ impl<'a> Compiler<'a> {
         // n'existent, elle ne peut lire aucune colonne.
         let mut series = None;
         if let Some(args) = &sel.series {
-            match self.series(unit, scopes, penv, sel, args, mode) {
+            let built = if sel.from.table.name == "json_each" {
+                self.json_each(unit, scopes, penv, sel, args, mode)
+            } else {
+                self.series(unit, scopes, penv, sel, args, mode)
+            };
+            match built {
                 Some(g) => {
                     scope.aliases.push(Alias {
                         name: sel.from.alias.name.clone(),
@@ -2338,6 +2369,7 @@ impl<'a> Compiler<'a> {
                         slot: g.slot,
                         nullable: false,
                         series: true,
+                        each: g.each.is_some(),
                     });
                     series = Some(g);
                 }
@@ -2370,6 +2402,7 @@ impl<'a> Compiler<'a> {
                 slot,
                 nullable: false,
                 series: false,
+                each: false,
             });
             sources.push(Source {
                 slot,
@@ -2504,6 +2537,98 @@ impl<'a> Compiler<'a> {
             last,
             step,
             filter: Vec::new(),
+            each: None,
+        })
+    }
+
+    /// `from json_each(j, '/p') e` : une ligne par élément du tableau que
+    /// le pointeur littéral désigne. Admis seulement en tête du `select` d'un
+    /// `insert ... select` : c'est une source d'écritures, pas de lectures.
+    /// `j` est un `json` constant pour la requête (paramètre, variable,
+    /// calcul sur eux) ; il est lu une fois.
+    fn json_each(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sel: &Select,
+        args: &[Expr],
+        mode: SelMode,
+    ) -> Option<Series> {
+        let span = sel.from.table.span;
+        let form = "write `from json_each(<document>, '/path') e`: one row per element of the array at that JSON Pointer, `e.value` (a `json`) and `e.index` (an `int`, from 0)";
+        if mode != SelMode::InsertSelect {
+            self.err(
+                "E0408",
+                span,
+                "`json_each` is only allowed as the source of an `insert ... select` in an action",
+                "ingest the list in an action: `insert into t (a, b) select json_text(e.value, '/a'), json_int(e.value, '/b') from json_each(:doc, '/items') e on conflict do nothing;`; a view, a `let` or a subquery reads tables: store the elements first, or read one part of the document with `json_get`",
+            );
+            return None;
+        }
+        if args.len() != 2 {
+            self.err(
+                "E0408",
+                span,
+                format!("`json_each` takes 2 arguments, found {}", args.len()),
+                form,
+            );
+            return None;
+        }
+        let doc = self.expr(unit, scopes, penv, &args[0], Some(ColType::Json), &mut None);
+        let pointer = match &args[1].kind {
+            ExprKind::Str(p) => match lingot_syntax::json::pointer(p) {
+                Some(tokens) => Some((p.clone(), tokens)),
+                None => {
+                    self.err(
+                        "E0223",
+                        args[1].span,
+                        format!("'{p}' is not a JSON Pointer"),
+                        "a JSON Pointer (RFC 6901) is empty (the whole document) or starts with `/`, one `/` before each key or array index: `'/items'`; inside a key write `~1` for `/` and `~0` for `~` (`'/a~1b'` reads the key `a/b`)",
+                    );
+                    None
+                }
+            },
+            _ => {
+                self.err(
+                    "E0223",
+                    args[1].span,
+                    "the path of `json_each` must be a literal in quotes",
+                    "write the JSON Pointer itself: `json_each(:doc, '/items')`, or `''` for a document that is itself the array; a parameter or a computed path is not accepted",
+                );
+                None
+            }
+        };
+        let doc = doc?;
+        if doc.ty != Some(ColType::Json) || matches!(doc.e, CExpr::Const(Value::Null)) {
+            let got = doc.ty.filter(|_| !matches!(doc.e, CExpr::Const(Value::Null)));
+            self.mismatch(args[0].span, "first argument of `json_each`", ColType::Json, got);
+            return None;
+        }
+        let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+        slots_of(&doc.e, &mut slots);
+        expr_tables(&doc.e, &mut tables);
+        if !slots.is_empty() || !tables.is_empty() {
+            self.err(
+                "E0408",
+                args[0].span,
+                "the document of `json_each` reads a row: it must be the same for the whole statement",
+                "pass the document as a parameter of the action (`doc json = null`), or read it first into a variable: `let d = select x.data from t x where x.id = :id;` then `json_each(:d, '/items')`",
+            );
+            return None;
+        }
+        let (pointer, tokens) = pointer?;
+        Some(Series {
+            slot: unit.slot(),
+            first: CExpr::Const(Value::Int(0)),
+            last: CExpr::Const(Value::Int(0)),
+            step: None,
+            filter: Vec::new(),
+            each: Some(Box::new(JsonEach {
+                doc: doc.e,
+                pointer,
+                tokens,
+            })),
         })
     }
 
@@ -2975,7 +3100,13 @@ impl<'a> Compiler<'a> {
         let order_served = order.is_empty()
             || single_row
             || match &series {
-                Some(g) => matches!(order.as_slice(), [k] if k.e == Some(CExpr::SeriesValue(g.slot)) && !k.desc),
+                Some(g) => {
+                    let rank = match g.each {
+                        Some(_) => CExpr::EachIndex(g.slot),
+                        None => CExpr::SeriesValue(g.slot),
+                    };
+                    matches!(order.as_slice(), [k] if k.e.as_ref() == Some(&rank) && !k.desc)
+                }
                 None => order_tail_used,
             };
 
@@ -3308,6 +3439,24 @@ impl<'a> Compiler<'a> {
                 ok = false;
             }
         }
+        // Sous `json_each`, une table jointe rend une ligne au plus par
+        // élément : l'ingestion écrit une ligne par élément, jamais plus.
+        if series.as_ref().is_some_and(|g| g.each.is_some())
+            && let Some(st) = steps.iter().find(|st| !st.single())
+        {
+            let span = sources
+                .iter()
+                .find(|x| x.slot == st.slot)
+                .map_or(sel.from.table.span, |x| x.span);
+            let tn = self.schema.tables[st.table].name.clone();
+            self.err(
+                "E0408",
+                span,
+                format!("`json_each` joins `{tn}`, which may give several rows per element"),
+                format!("join a table under `json_each` only by equality on its `id` or on every column of a `unique` constraint, one row at most per element (`join {tn} x on x.id = json_int(e.value, '/{tn}_id')`); to test other rows, write `exists (select 1 from {tn} x where ...)` in `where`"),
+            );
+            ok = false;
+        }
         if !ok {
             return None;
         }
@@ -3596,6 +3745,7 @@ impl<'a> Compiler<'a> {
                 slot,
                 nullable: false,
                 series: false,
+                each: false,
             }],
             bare: true,
         }];
@@ -4298,6 +4448,11 @@ impl<'a> Compiler<'a> {
                 "aggregates",
                 "remove the aggregate or `group by`: read the value first with `let n = select count(*) ...;`, or remove `in batches`",
             ))
+        } else if q.series.as_ref().is_some_and(|g| g.each.is_some()) {
+            Some((
+                "reads `json_each`, a list held by the action",
+                "a `json_each` gives at most 10000 rows, read from a document the action already holds: remove `in batches`",
+            ))
         } else if q.series.is_some() {
             Some((
                 "reads `generate_series`, which no index orders",
@@ -4808,6 +4963,7 @@ impl<'a> Compiler<'a> {
                                 slot,
                                 nullable: false,
                                 series: false,
+                                each: false,
                             }],
                             bare: true,
                         }];
@@ -5109,7 +5265,12 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 /// L'expression dépend-elle d'un paramètre, de la session ou d'une colonne ?
 fn varies(e: &CExpr) -> bool {
     match e {
-        CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } | CExpr::SeriesValue(_) => true,
+        CExpr::Param(_)
+        | CExpr::SessionUser
+        | CExpr::Col { .. }
+        | CExpr::SeriesValue(_)
+        | CExpr::EachValue(_)
+        | CExpr::EachIndex(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
@@ -5125,7 +5286,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         return Some(CExpr::GroupKey(i));
     }
     Some(match e {
-        CExpr::Col { .. } | CExpr::SeriesValue(_) => return None,
+        CExpr::Col { .. } | CExpr::SeriesValue(_) | CExpr::EachValue(_) | CExpr::EachIndex(_) => return None,
         CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::StartsWith(a, b) => CExpr::StartsWith(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Only(a, b) => CExpr::Only(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
