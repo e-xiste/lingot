@@ -3,6 +3,7 @@
 
 pub mod action;
 pub mod auth;
+pub mod batches;
 pub mod bind;
 pub mod effects;
 pub mod eval;

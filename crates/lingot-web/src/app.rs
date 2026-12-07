@@ -278,6 +278,9 @@ pub struct App {
     /// Réveille le livreur des appels sortants après une validation qui
     /// touche sa file.
     pub(crate) effects_wake: Arc<tokio::sync::Notify>,
+    /// Réveille l'exécution des travaux par lots (`in batches`) après une
+    /// validation qui en inscrit.
+    pub(crate) batches_wake: Arc<tokio::sync::Notify>,
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -761,15 +764,25 @@ impl App {
         let base = Arc::new(RwLock::new(live.program.clone()));
         let effects_wake = Arc::new(tokio::sync::Notify::new());
         let wake = effects_wake.clone();
-        let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |changed, effects| {
-            g.fetch_add(1, Ordering::Release);
-            if changed {
-                notify.send_modify(|n| *n += 1);
-            }
-            if effects {
-                wake.notify_one();
-            }
-        });
+        let batches_wake = Arc::new(tokio::sync::Notify::new());
+        let wake_batches = batches_wake.clone();
+        let writer = Writer::start(
+            store.clone(),
+            clock.clone(),
+            base.clone(),
+            move |changed, effects, batches| {
+                g.fetch_add(1, Ordering::Release);
+                if changed {
+                    notify.send_modify(|n| *n += 1);
+                }
+                if effects {
+                    wake.notify_one();
+                }
+                if batches {
+                    wake_batches.notify_one();
+                }
+            },
+        );
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Arc::new(App {
             store,
@@ -795,6 +808,7 @@ impl App {
             schedule_runs: AtomicU64::new(0),
             schedule_failures: AtomicU64::new(0),
             effects_wake,
+            batches_wake,
         }))
     }
 
@@ -831,6 +845,7 @@ impl App {
         // aussi.
         self.live_changed.notify_one();
         self.effects_wake.notify_one();
+        self.batches_wake.notify_one();
     }
 
     /// La requête porte-t-elle le secret de l'opérateur ? Vrai si et
@@ -957,7 +972,17 @@ impl App {
                 if !self.operator(&live, req.headers()) {
                     no_route()
                 } else {
-                    match crate::effects::report(self) {
+                    // Les appels sortants, puis sous `batches` les travaux
+                    // par lots (`in batches`).
+                    let report = crate::effects::report(self).and_then(|mut body| {
+                        let batches = crate::batches::report(self)?;
+                        body.pop();
+                        body.push_str(",\"batches\":");
+                        body.push_str(&batches);
+                        body.push('}');
+                        Ok(body)
+                    });
+                    match report {
                         Ok(body) => json(StatusCode::OK, body),
                         Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
                     }

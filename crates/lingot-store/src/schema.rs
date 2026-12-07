@@ -23,7 +23,14 @@ pub const TREE_JOBS_DUE: usize = 7;
 /// l'instant, l'identifiant. Le livreur y prend son tour à chaque effet :
 /// un effet engorgé ne retarde pas les autres.
 pub const TREE_JOBS_BY_EFFECT: usize = 8;
-pub const SYS_TREES: [&str; 9] = [
+/// Travaux par lots (`in batches`) : clé = identifiant du travail (8 octets,
+/// gros-boutiste), valeur = le travail encodé, curseur compris.
+pub const TREE_BATCHES: usize = 9;
+/// File des travaux par lots en attente : clé = identifiant de l'exécution
+/// d'action qui les a inscrits, puis identifiant du travail ; valeur vide.
+/// Le premier travail de chaque exécution est le seul à pouvoir avancer.
+pub const TREE_BATCHES_QUEUE: usize = 10;
+pub const SYS_TREES: [&str; 11] = [
     "meta",
     "journal",
     "auth/pw",
@@ -33,6 +40,8 @@ pub const SYS_TREES: [&str; 9] = [
     "jobs",
     "jobs/due",
     "jobs/by-effect",
+    "batches",
+    "batches/queue",
 ];
 
 /// Indice de la table intégrée `auth_user`.

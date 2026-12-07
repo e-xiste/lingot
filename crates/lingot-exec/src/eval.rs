@@ -69,6 +69,12 @@ impl Slots {
         self.rows[slot].id
     }
 
+    /// Clé d'index de la dernière ligne lue dans la table menante d'une
+    /// requête paginée : le curseur de la suite.
+    pub fn lead_key(&self) -> &[u8] {
+        &self.lead_key
+    }
+
     /// Lie un emplacement à une ligne déjà lue.
     pub fn bind(&mut self, slot: usize, table: usize, id: u64, row: &[u8]) {
         let r = &mut self.rows[slot];
@@ -116,6 +122,9 @@ pub struct Exec<'a, R: Reader> {
     /// (instructions d'une action, vues d'une page) : le budget vaut pour
     /// leur somme.
     shared: Option<&'a Cell<u64>>,
+    /// Parcours par morceaux (`chunk`) : lignes que la table menante peut
+    /// encore rendre. `None` : sans limite.
+    pace: Cell<Option<u64>>,
 }
 
 /// Budget de lecture d'une exécution quand la configuration n'en dit rien.
@@ -369,6 +378,19 @@ impl<'a, R: Reader> Exec<'a, R> {
             rows_read: Cell::new(0),
             budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
             shared: None,
+            pace: Cell::new(None),
+        }
+    }
+
+    /// La table menante peut-elle rendre une ligne de plus ? La compte.
+    fn admit(&self) -> bool {
+        match self.pace.get() {
+            None => true,
+            Some(0) => false,
+            Some(n) => {
+                self.pace.set(Some(n - 1));
+                true
+            }
         }
     }
 
@@ -754,6 +776,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                     let Ok(idb) = <[u8; 8]>::try_from(k) else {
                         return Ok(true);
                     };
+                    if track && !self.admit() {
+                        go = false;
+                        return Ok(false);
+                    }
                     let row = &mut s.rows[st.slot];
                     row.buf.clear();
                     row.buf.extend_from_slice(v);
@@ -814,6 +840,10 @@ impl<'a, R: Reader> Exec<'a, R> {
                         let Ok(idb) = <[u8; 8]>::try_from(src) else {
                             return Ok(true);
                         };
+                        if track && !self.admit() {
+                            go = false;
+                            return Ok(false);
+                        }
                         let row = &mut s.rows[st.slot];
                         if st.index_only {
                             // La clé porte tout ce que la requête lit : on en
@@ -924,6 +954,31 @@ impl<'a, R: Reader> Exec<'a, R> {
             self.drive(q, s, &mut |_, s| Ok(f(s)), None)?;
         }
         Ok(())
+    }
+
+    /// Parcourt un morceau d'une requête à curseur (`q.page`) : au plus
+    /// `rows` lignes de sa table menante, après `cursor`. `f` reçoit chaque
+    /// ligne complète (jointures et filtres passés). Rend le nombre de lignes
+    /// lues dans la table menante, qu'elles aient passé les filtres ou non :
+    /// moins que `rows`, le parcours est fini ; sinon `s.lead_key()` est le
+    /// curseur de la suite.
+    #[allow(clippy::type_complexity)]
+    pub fn chunk(
+        &self,
+        q: &Query,
+        s: &mut Slots,
+        cursor: Option<&[u8]>,
+        rows: u64,
+        f: &mut dyn FnMut(&Exec<'_, R>, &mut Slots) -> Result<(), ExecError>,
+    ) -> Result<u64, ExecError> {
+        if q.page.is_none() || !self.all(&q.pre, s)? {
+            return Ok(0);
+        }
+        self.pace.set(Some(rows));
+        let done = self.drive(q, s, &mut |ex, s| f(ex, s).map(|()| true), cursor);
+        let left = self.pace.replace(None).unwrap_or(0);
+        done?;
+        Ok(rows - left)
     }
 
     pub fn exists(&self, q: &Query, s: &mut Slots) -> Result<bool, ExecError> {

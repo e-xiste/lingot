@@ -14,6 +14,11 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use tokio::sync::oneshot;
 
+/// Un lot sur tant est validé avec `fsync`, même sans autre écriture : la
+/// base ne rend les pages libérées qu'à une validation durable, et une panne
+/// ne refait jamais plus que ces lots.
+pub const BATCH_SYNC_EVERY: u32 = 16;
+
 pub enum Write {
     Action {
         action: usize,
@@ -53,6 +58,14 @@ pub enum Write {
     },
     /// Suite d'un appel sortant, écrite par le livreur.
     Job(JobWrite),
+    /// Un lot du travail par lots `id` (`in batches`). Toujours seul dans sa
+    /// transaction : une écriture ordinaire n'attend jamais deux lots.
+    Batch {
+        id: u64,
+    },
+    /// N'écrit rien : une validation ordinaire, donc durable, qui rend
+    /// durables les lots validés avant elle.
+    Sync,
 }
 
 /// Ce que le livreur écrit dans la file après une tentative.
@@ -104,6 +117,11 @@ pub struct Written {
     /// L'action `then` ou `else` d'un travail a échoué avec ce code : le
     /// travail est `failed`.
     pub job_error: Option<String>,
+    /// Des travaux par lots ont été inscrits : leur exécution est réveillée
+    /// après la validation.
+    pub batches: bool,
+    /// Ce qu'a fait le lot d'un `Write::Batch`.
+    pub batch: Option<lingot_exec::batches::Progress>,
 }
 
 type Reply = oneshot::Sender<Result<Written, ExecError>>;
@@ -150,6 +168,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 session,
                 changed,
                 wake: done.performed > 0,
+                batches: done.batched > 0,
                 ..Default::default()
             }
         }
@@ -168,6 +187,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                 values: done.values,
                 changed: w.mark() != before,
                 wake: done.performed > 0,
+                batches: done.batched > 0,
                 ..Default::default()
             }
         }
@@ -256,6 +276,7 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
                     Ok(done) => {
                         out.changed = w.mark() != before;
                         out.wake = done.performed > 0;
+                        out.batches = done.batched > 0;
                     }
                     // La base elle-même a failli : rien n'est écrit, le
                     // travail reste en attente.
@@ -275,7 +296,18 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
         }
         Write::Job(JobWrite::Purge) => {
             jobs::purge(w, now)?;
+            lingot_exec::batches::purge(w, now)?;
             Written::default()
+        }
+        Write::Sync => Written::default(),
+        Write::Batch { id } => {
+            let done = lingot_exec::batches::run_one(w, program, id, Default::default(), now)?;
+            Written {
+                // Chaque lot validé signale comme toute écriture.
+                changed: done.changed,
+                batch: Some(done),
+                ..Default::default()
+            }
         }
     })
 }
@@ -291,21 +323,43 @@ pub fn same_schema(base: &Arc<Program>, program: &Program) -> bool {
 
 impl Writer {
     /// Démarre le fil d'écriture. `on_commit` est appelé après chaque
-    /// validation réussie, avec deux signaux : une écriture que la source
-    /// peut lire, et un mouvement de la file des appels sortants.
+    /// validation réussie, avec trois signaux : une écriture que la source
+    /// peut lire, un mouvement de la file des appels sortants, et des
+    /// travaux par lots inscrits.
     pub fn start(
         store: Arc<Store>,
         clock: Arc<Clock>,
         base: Arc<std::sync::RwLock<Arc<Program>>>,
-        on_commit: impl Fn(bool, bool) + Send + 'static,
+        on_commit: impl Fn(bool, bool, bool) + Send + 'static,
     ) -> Writer {
         let (tx, rx) = mpsc::channel::<Job>();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
-            while let Ok(first) = rx.recv() {
+            // Un lot (`in batches`) rencontré en regroupant des écritures :
+            // il attend la transaction suivante, qui sera la sienne.
+            let mut held: Option<Job> = None;
+            // Lots validés sans `fsync` depuis la dernière validation durable.
+            let mut unsynced = 0u32;
+            loop {
+                let first = match held.take() {
+                    Some(j) => j,
+                    None => match rx.recv() {
+                        Ok(j) => j,
+                        Err(_) => break,
+                    },
+                };
+                // Un lot ne partage sa transaction avec aucune écriture :
+                // celles qui attendent passent après lui sans attendre le
+                // suivant, et il ne retarde pas leur validation.
+                let alone = matches!(first.write, Write::Batch { .. });
                 let mut jobs = vec![first];
-                while jobs.len() < MAX_BATCH
+                while !alone
+                    && jobs.len() < MAX_BATCH
                     && let Ok(j) = rx.try_recv()
                 {
+                    if matches!(j.write, Write::Batch { .. }) {
+                        held = Some(j);
+                        break;
+                    }
                     jobs.push(j);
                 }
                 let mut replies: Vec<(Reply, Result<Written, ExecError>)> = Vec::with_capacity(jobs.len());
@@ -315,7 +369,14 @@ impl Writer {
                     Ok(b) => b,
                     Err(p) => p.into_inner(),
                 };
-                let committed: Result<(), StoreError> = store.write(true, |w| {
+                // Un lot se valide sans `fsync` : son curseur est dans sa
+                // transaction, donc après une panne le travail reprend au
+                // dernier lot durable, et chaque ligne reste traitée une
+                // fois. La validation durable suivante (toute écriture
+                // ordinaire, ou un lot sur `BATCH_SYNC_EVERY`) l'emporte.
+                let durable = !alone || unsynced + 1 >= BATCH_SYNC_EVERY;
+                unsynced = if durable { 0 } else { unsynced + 1 };
+                let committed: Result<(), StoreError> = store.write(durable, |w| {
                     for job in jobs {
                         if !same_schema(&current, &job.program) {
                             replies.push((job.reply, Err(ExecError::Store(StoreError(RELOADED.into())))));
@@ -337,7 +398,7 @@ impl Writer {
                 match committed {
                     Ok(()) => {
                         let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r)| r.as_ref().is_ok_and(f));
-                        on_commit(any(|w| w.changed), any(|w| w.wake));
+                        on_commit(any(|w| w.changed), any(|w| w.wake), any(|w| w.batches));
                         for (reply, res) in replies {
                             let _ = reply.send(res);
                         }
