@@ -399,9 +399,56 @@ pub fn account_covered(schema: &Schema, policy: &Policy, created: &[(usize, usiz
     }
 }
 
+/// Étapes d'une requête dont la ligne est désignée par `json_id` (la
+/// condition `x.id = json_id(e.value, '/p')` d'une jointure sous
+/// `json_each`) : (emplacement, table).
+pub fn json_id_steps(q: &Query) -> Vec<(usize, usize)> {
+    let is_id = |x: &CExpr| matches!(x, CExpr::Json(r, _) if r.kind == JsonKind::Id);
+    q.steps
+        .iter()
+        .filter(|s| {
+            matches!(&s.access, Access::Point { id } if crate::compile::any_expr(id, &is_id))
+                || s.on.iter().any(|x| crate::compile::any_expr(x, &is_id))
+        })
+        .map(|s| (s.slot, s.table))
+        .collect()
+}
+
+/// Vrai si l'étape `slot` est liée à l'utilisateur (même définition que pour
+/// une écriture : égalité de premier niveau avec `session.user_id`, `exists`
+/// corrélé), ou reliée à une étape qui l'est par des égalités de premier
+/// niveau entre colonnes identifiantes (la jointure qui remplace l'`exists`).
+pub fn user_linked(schema: &Schema, q: &Query, slot: usize) -> bool {
+    let eqs = top_eqs(q);
+    let user = user_steps(schema, q, &eqs);
+    linked(schema, q, &eqs, &[slot], &user)
+}
+
+/// Correction proposée pour une ligne désignée par `json_id` sans lien avec
+/// l'utilisateur (E0409).
+pub fn json_id_fix(schema: &Schema, action: &str, table: usize, public: bool) -> String {
+    let tn = &schema.tables[table].name;
+    let tie = match owner_col(schema, table) {
+        Some(o) => format!(
+            "keep only the user's rows of `{tn}`: add `where x.{o} = session.user_id` (`x` being the alias joined by `json_id`)"
+        ),
+        None => format!(
+            "keep only the rows of `{tn}` the user may use: add `where exists (select 1 from <members> m where m.<{tn}_id> = x.id and m.<user_id> = session.user_id)` (`x` being the alias joined by `json_id`), or join the table that holds the owner and compare it to `session.user_id`"
+        ),
+    };
+    let start = if public {
+        format!("a `public` action has no user: write `policy {action}: authenticated;` (or a rule), then ")
+    } else {
+        String::new()
+    };
+    format!(
+        "{start}{tie}; an element naming another user's row then gives no row. A feed trusted to name any row is read by an `operator` action: `policy {action}: operator;`"
+    )
+}
+
 /// Colonne de `table` qui porte un compte : `references auth_user(id)` ou
 /// `default session.user_id`.
-fn owner_col(schema: &Schema, table: usize) -> Option<&str> {
+pub(crate) fn owner_col(schema: &Schema, table: usize) -> Option<&str> {
     schema.tables[table]
         .cols
         .iter()

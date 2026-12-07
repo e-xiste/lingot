@@ -51,6 +51,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0406", "misplaced or useless `scan (...)`"),
     ("E0407", "invalid `generate_series`"),
     ("E0408", "invalid `json_each`"),
+    ("E0409", "row named by `json_id` not tied to the user"),
     ("E0501", "forbidden interpolation"),
     ("E0502", "non-literal URL"),
     ("E0503", "unknown form field"),

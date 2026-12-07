@@ -1022,6 +1022,19 @@ Le type `json` tient pour l'échappement et la forme du JSON. Corrigés :
 
 Non fait : `e.value` d'un `json_each` reste le document `null` pour un élément `null` (documenté ainsi, « jamais nul ») : le ranger dans une colonne crée un document `null` que les entrées ne produisent plus. B1 à B4 et B7 à B10 laissés (bas).
 
+### Après le rapport n° 30 (7 décembre 2026, binaire 51848d0, testeur sous-agent)
+
+- **M1, aucun élément d'un flux ne pouvait désigner une ligne existante.** La correction proposée d'E0408 (`x.id = json_int(...)`) donnait E0205. Ajout de `json_id(j, '/p')` (type `id` : entier JSON strictement positif, sans signe, point ni exposant, dans `u64` ; sinon `null`). Règle la plus stricte, pour la sécurité : sa **seule place** est `x.id = json_id(e.value, '/p')` (ou symétrique), terme de premier niveau de la condition `on` de la table jointe `x` sous `json_each` ; partout ailleurs E0223, avec une correction qui montre la jointure. Raison : E0305 ne contrôle pas un `insert` ; écrire une clé lue dans un flux rattacherait des lignes au parent d'un autre. Mise en œuvre : le compilateur relève, avant de compiler les conditions `on`, les positions des appels admis (`json_id_joins`) ; `json_read` refuse tout autre appel.
+- **Ligne de l'utilisateur : nouveau code E0409** plutôt qu'E0305. La ligne désignée n'est pas écrite, et la dérogation `unscoped` (qui ne vise que des écritures) ne doit pas la couvrir. Le calcul réutilise `writes.rs` : `user_steps` (égalité de premier niveau avec `session.user_id`, `exists` corrélé) et `linked` (chaîne d'égalités de premier niveau entre colonnes identifiantes de même domaine). J'admets ce lien par jointure en plus de la définition stricte « dans le `where` » : `join lists x on x.id = m.list_id where x.owner = session.user_id` dit la même chose que l'`exists` corrélé, et `top_terms` compte déjà le `on` d'une jointure interne (pas celui d'un `left join`). `operator` en est dispensé ; une action `public` est refusée (pas d'utilisateur) ; `unscoped` ne dispense pas.
+- La correction d'E0408 montre `join t x on x.id = json_id(e.value, '/t_id') where x.<compte> = session.user_id` quand la table a une colonne de compte (`owner_col`), sinon la jointure seule « dans une action `operator` ou avec un `where` qui lie `x` ». Test qui applique la correction telle quelle et compile (`the_fix_of_e0408_names_json_id_and_compiles`), de même pour la correction d'E0223.
+- `lingot access` : `ingests: ..., into items, each element naming a row of lists by json_id`.
+- **B4** : `explain` d'une action dont chaque requête est un `insert ... select` mené par `json_each` (tables jointes à une ligne au plus, sans `exists`, règle et autres instructions sans lecture de table) affiche `rows read at most: N`, N = 10 000 × (1 + tables jointes). Sinon `data dependent`, comme avant. Le tableau des codes de `docs/02` reçoit tous les codes qui y manquaient (E0108, E0222, E0223, E0408, E0409, E0511, E0512, E0608, E0701, E0801 à E0803, E0901 à E0904).
+- **B3** : écrit dans la section effets de `docs/02` et la recette `flux` : une suite `then` qui échoue (`check`, `too_costly`, contrainte) clôt le travail en `failed`, sans `else` ni reprise.
+- **B1** : la recette `flux` dit qu'une ingestion ouverte à tout compte écrit environ 150 000 lignes/s, et qu'elle se réserve à `operator` ou à un compte.
+- Ressource `spec.md` inchangée (19 498 octets) : le détail est dans la recette `flux` et la fiche E0409.
+
+Non fait : B2 (énumération de comptes par `join auth_user u on u.email = ...` dans une action publique : rien de nouveau dans les règles, `json_each` n'en multiplie que le débit) ; aucune limite de débit propre à une ingestion (la recette conseille de la réserver) ; `order by e.index desc` reste un tri en mémoire, non écrit.
+
 ## Démos en ligne des applications écrites en Lingot (7 décembre 2026)
 
 Demandé par l'utilisateur : rendre accessibles depuis le site les applications testées.

@@ -352,12 +352,20 @@ policy v: public;
 view v(step int) as select g.value from generate_series(1, 10, :step) g order by g.value limit 10;
 policy v: public;
 # E0408 `json_each` invalide
-`from json_each(j, '/p') e` : en tête d'un `insert ... select` d'action seulement (ni vue, ni `let`, ni sous-requête). `e.value` (`json`), `e.index` (`int`). Pointeur littéral ; jointure par clé unique ; pas de `in batches` ; 10 000 éléments au plus (`too_costly`).
+`from json_each(j, '/p') e` : en tête d'un `insert ... select` d'action seulement (ni vue, ni `let`, ni sous-requête). `e.value` (`json`), `e.index` (`int`). Pointeur littéral ; jointure par clé unique (`x.id = json_id(e.value, '/p')`, voir E0409) ; pas de `in batches` ; 10 000 éléments au plus (`too_costly`).
 --- bad lingot
 view v(doc json) as select e.index from json_each(:doc, '/a') e limit 9;
 policy v: public;
 --- good lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
+policy a: authenticated;
+# E0409 Ligne désignée par `json_id` sans lien avec l'utilisateur
+`json_id` (un `id`) ne sert qu'à joindre sous `json_each` : `join t x on x.id = json_id(e.value, '/p')`, puis `x.id`. Hors `operator`, le `where` lie `x` à l'utilisateur (`x.owner = session.user_id` ou `exists` corrélé). Ailleurs : E0223. `lingot://recettes/flux`.
+--- bad lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
+policy a: authenticated;
+--- good lingot
+action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
 # E0501 Interpolation ou balise interdite
 `<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>` ou `<base>` sont refusés. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
