@@ -1398,3 +1398,13 @@ insert into feed (owner_id, post_id)
 ## Arrêt du serveur (7 décembre 2026)
 
 `lingot serve` et `lingot dev` s'arrêtent sur SIGTERM ou SIGINT : plus de nouvelle connexion, les requêtes en cours finissent (10 s au plus, variable `LINGOT_STOP_SECONDS`), la base est fermée, `lingot: stopped`, code 0. Un second signal sort aussitôt (code 1). Après un arrêt brutal, le démarrage vérifie le fichier de données et l'annonce.
+
+### Bornes des écritures par lots (7 décembre 2026, après le rapport n° 23)
+
+- Une instruction `in batches` ne traite que les lignes de sa table menante qui existaient quand elle a commencé : à l'action pour la première qui laisse un travail, à la fin de la précédente pour les suivantes de la même exécution. Les lignes nées ensuite sont lues, comptées dans le budget du lot, et écartées.
+- Un travail qui a parcouru plus de deux fois le nombre d'identifiants jamais attribués à sa table menante, plus 1 000, est clos `failed: walked more rows than the table ever held` (deux `update` qui se renvoient les mêmes lignes).
+- 100 travaux en attente au plus par compte (`session.user_id` de l'exécution), 10 000 en tout : `batches_backlog`. Les exécutions sans compte (planifiées, opérateur, suites d'effet) ne connaissent que le plafond global.
+- Tour de rôle : par compte, puis par exécution dans le compte ; les exécutions sans compte forment un groupe.
+- Un `update ... in batches` suit un index qui ne porte, après les colonnes que son `where` fixe ou borne, aucune colonne qu'il modifie ; Lingot en déduit un au besoin. E0903 seulement si le `where` borne une colonne modifiée. Un index né sur une table touchée clôt les travaux en attente.
+- Opérateur : `DELETE /_lingot/jobs/batches/{id}` clôt le travail et les suivants de son exécution (`failed: cancelled by the operator`, lots faits gardés), `DELETE /_lingot/jobs/batches?user={id}` (ou `none`) ceux d'un compte ; réponse `{"cancelled": N}`. `GET /_lingot/jobs?state=pending|done|failed&user={id}|none` ; chaque travail porte `user`, la section `batches` porte `accounts`.
+- `lingot migrate` (et `--dry-run`) annonce les travaux en attente qu'il clora ; `serve` et `dev` l'écrivent au démarrage et au rechargement.

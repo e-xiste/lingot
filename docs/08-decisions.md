@@ -819,3 +819,9 @@ Mesuré par moi sur la base de 7,3 Go : arrêt en 0,05 s, redémarrage en 0,2 s 
 Dépendance : la `feature` `signal` de tokio, déjà présent ; elle amène `signal-hook-registry` et `errno` dans `Cargo.lock`. Raison : recevoir SIGTERM sans `unsafe`.
 
 Non vérifié : arrêt avec des milliers de connexions ouvertes ; signal pendant une migration à chaud en `dev` ; hors Unix. Les appels sortants en cours sont abandonnés et repartent au démarrage avec la même `Idempotency-Key`.
+
+Corrections du rapport n° 23 (même jour), écrites par un sous-agent, détaillées dans `docs/02-langage-v0.md` : borne par identifiant (un travail ne traite que les lignes qui existaient), plafond de 100 travaux par compte, tour de rôle par compte, clôture par l'opérateur, index suivi sans colonne modifiée, annonce dans le plan de migration. Le sous-agent a trouvé un second travail sans fin que la borne ne couvrait pas (deux `update` qui modifient chacun la colonne que l'autre suit) et ajouté une garde sur le nombre de lignes parcourues. Vérifié par moi sur la base de 7,3 Go : diffusion à 50 000 abonnés en 3 s, annulation d'un travail en cours (2 760 lignes gardées), route refusée sans l'en-tête. 502 tests. Non revérifié par le testeur à cette heure.
+
+Limites consignées : la file change de forme (clé par compte), sans retour vers un binaire plus ancien ; la position du tour de rôle vit en mémoire ; des écritures ordinaires qui insèrent sans cesse devant le curseur peuvent encore prolonger un travail ; pas de pagination au-delà de cent travaux listés.
+
+Test aligné : une chaîne exacte de `crates/lingot-web/tests/batches.rs` gagne `,"accounts":[]`.
