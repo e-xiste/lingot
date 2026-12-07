@@ -1128,7 +1128,7 @@ Mesure (binaire de cette entrée, `--release`, base Todo complète : `gen-data -
 | Avant, régime établi (voir plus bas) | | 746 | 19,0 ms | 37,9 ms | 60,0 ms |
 | Pendant (copie de 6,82 s) | | 773 | 17,9 ms | 46,2 ms | 100,7 ms |
 
-Les écritures ne sont pas bloquées : débit inchangé, queue un peu plus longue (p99 de +6 à +8 ms). Le fichier de données passe de 285 à 570 Mo pendant la copie : redb ne réutilise pas les pages libérées après l'instantané. Observation sans lien avec la sauvegarde (vérifiée sans elle, base restaurée) : le débit d'écriture de ce banc tombe de moitié après environ 15 000 insertions sur la base d'un million de tâches, puis reste stable ; cause non cherchée.
+Les écritures ne sont pas bloquées : débit inchangé, queue un peu plus longue (p99 de +6 à +8 ms). Le fichier de données passe de 285 à 570 Mo pendant la copie : redb ne réutilise pas les pages libérées après l'instantané. Observation sans lien avec la sauvegarde (vérifiée sans elle, base restaurée) : le débit d'écriture de ce banc tombe de moitié après environ 15 000 insertions sur la base d'un million de tâches, puis reste stable ; cause : le disque, pas Lingot (voir « Chute du débit d'écriture sous charge continue »).
 
 Non fait : pas de sauvegarde incrémentale ni de rotation des fichiers de `backup_dir` (l'opérateur les retire) ; pas de `--json` pour les trois commandes ; `restore` vers un chemin de données absent crée la base à l'endroit relatif au dossier courant (même limite que B5 du rapport n° 32 : la sortie le dit par « there was no previous data file ») ; la route ne dit pas l'avancement d'une copie longue. Pas encore attaqué par un testeur.
 
@@ -1168,3 +1168,34 @@ Contre-essai des n° 31 et 32 et attaque de l'upsert. Le budget de 64 Mio tient 
 - Rejeu des variantes du testeur (`cc/`, erreurs du seul fichier ajouté, binaire courant contre 3c89acf) : aucune variante refusée avant n'est admise. Passent à E0205 : `d_coal_let`, `d_max2`, `d_maxsel2`, `d_upd_coal`, `d_ups_excl2`, `d_ups_jsonsel`, `d_ups_owner`, `d_ups_tbl` ; à E0409 : `e409_authfix`, `e409_parent_exists`, `e409_selfmember` ; à E0409 et E0305 : `u_entries_each_member_noro`, `u_entries_each_selfmember`, `u_parent_exists` ; `s_exid` passe d'E0205 à E0216 (B7). L'application `app/` du testeur ne compile plus (ses voies d'attaque `ups_parent_exists`, `ingest_cards`, `upsert_cards`, `ups_entries`, `ing_selfmember`...).
 
 Question ouverte, non traitée (hors décision) : **E0305 garde le même défaut par la règle.** `policy a: exists (select 1 from lists mine where mine.parent = :list_id and mine.owner = session.user_id)` contrôle `:list_id` pour le domaine `lists` ; elle couvre `update entries ... where list_id = :list_id` et un upsert `values (:list_id, ...)` sur `unique (list_id, ref)` (variantes `u_entries_parent`, `u_entries_selfmember_param`, action `ups_parent` du testeur). C'est le cas (C), commun à tout `update` : le corriger demande la même règle dans `controls` (la table de la règle porte elle-même le compte et compare `:p` à sa clé), au prix des applications qui contrôlent un conteneur par une table de membres (Notes, Réservations).
+
+## Chute du débit d'écriture sous charge continue (7 décembre 2026)
+
+Observation (banc de la sauvegarde à chaud) : 16 connexions insèrent en continu sur la Todo d'un million de tâches ; vers 1 650 insertions/s (p50 9 ms), puis environ 750/s (p50 19 ms) après 15 000 à 40 000 insertions, et ainsi de suite. **Cause : le disque (fsync), ni Lingot ni redb.** Aucune correction dans le code.
+
+Banc : binaire release, action d'opérateur `insert into tasks` (`/_t/add`, 16 fils Python), base importée par `lingot import` puis copiée avant chaque passage. Machine de développement partagée (autres agents qui compilent), btrfs `compress=zstd:1,ssd,discard=async` sur un Samsung 970 EVO Plus 2 To. Outils et sorties : `/tmp/claude-1000/s/715765760276/scratchpad/perf/` (`tools/run.sh`, `tools/load2.py`, `tools/fsyncbench.py`), hors du dépôt.
+
+| Passage (60 000 insertions, sauf mention) | Débit | p50 | p99 | Chute |
+|---|---|---|---|---|
+| Base pleine, disque (btrfs, copie sur écriture) | 1 700/s puis 780 à 880/s | 8,6 puis 19 ms | 18 puis 33 ms | oui, vers 37 000 |
+| Base pleine, tmpfs (`/dev/shm`) | 7 442/s (7 900 à 6 500) | 1,84 ms | 6,7 ms | non |
+| Base pleine, disque, dossier `chattr +C` (sans copie sur écriture) | 2 133/s | 7,1 ms | 14,9 ms | non sur 28 s |
+| Base des seules listes (10 000 lignes), disque | 254 puis 950/s | 17,5 ms | 82 ms | lente dès le départ |
+| Base pleine, relancée juste après une chute (20 000) | 760/s | 19,5 ms | 39 ms | lente dès le départ |
+| Même base, après deux minutes sans écriture (20 000) | 1 590/s | 9,3 ms | 20 ms | non |
+
+Ce qui est établi :
+
+- **Le temps passe dans la validation.** Instrumentation temporaire de `Store::write` (retirée) : préparation de la transaction 0,002 ms, exécution des écritures 0,17 à 0,22 ms par validation, **validation redb (`fsync` compris) 4,5 ms puis 9 à 10 ms** au moment de la chute. Le nombre d'écritures par validation (environ 8), les octets écrits par validation (≈ 150 Ko, `/proc/<pid>/io`) et le nombre d'appels `write` ne changent pas : la même validation coûte deux fois plus cher.
+- **Rien de Lingot ni de redb ne dérive.** Sur tmpfs, même binaire, même programme, même base et mêmes index, même croissance du fichier (285 à 570 Mo : redb double sa région quand elle est pleine, sur disque comme en mémoire), pas de chute. Les variables du code (index, cache, regroupement, pages libérées, compactage) ne sont donc pas en cause ; elles n'ont pas été passées une à une.
+- **Ce n'est pas le fichier.** La lenteur suit un redémarrage, une copie neuve sans partage d'extents (`cp --reflink=never`, 3 extents) du fichier ralenti, et même la base importée d'origine tant que la machine n'a pas reposé ; deux minutes sans écriture la font disparaître. La fragmentation (2 000 à 13 000 extents pendant un passage) n'explique rien.
+- **Reproduit sans Lingot.** `fsyncbench.py` réécrit 40 pages de 4 Kio au hasard d'une copie de la base puis appelle `fsync`, en boucle : sur btrfs, 6 ms par validation pendant 15 à 20 s, puis 10 à 12 ms ; sur un fichier `chattr +C`, 3,5 ms pendant 30 s, puis 7,7 ms. La chute est seulement retardée sans copie sur écriture. Une validation btrfs forcée (`sync -f`) à 6 s ne la déclenche pas ; elle n'est donc pas liée au cycle de transaction de btrfs.
+- **Corrélée à la température du contrôleur.** La sonde 2 du disque (`/sys/class/hwmon/hwmon2/temp3_input`) passe de 61 à 74 °C pendant un passage ; les trois chutes relevées tombent quand elle atteint 69 à 71 °C, et la reprise suit le refroidissement. La température « composite » reste vers 55 °C, loin du seuil annoncé (85 °C). Sans droits root, ni `nvme smart-log` ni `smartctl` ne lisent les compteurs de régulation thermique : le lien thermique est une hypothèse forte, pas une preuve. Le rejet asynchrone de btrfs (`discard=async`, des milliers d'extents en attente, alimentés aussi par les autres processus) brouille encore le tableau.
+
+Pistes, aucune dans le code :
+
+- Confirmer avec `sudo nvme smart-log /dev/nvme0` avant et après un passage (`Thermal Management T1/T2 Trans Count` et leurs durées), et refaire le banc sur une machine dédiée, disque refroidi.
+- Mesures du POC : relever la température du disque avec chaque série, laisser reposer entre deux passages, rapporter le régime établi et pas seulement les premières secondes. Un débit d'écriture mesuré sur cette machine en moins de vingt secondes est un débit à froid.
+- Sur btrfs, un dossier de données `chattr +C` (posé avant la création de la base) gagne environ 25 % par validation et retarde la chute ; il retire en revanche les sommes de contrôle et la compression de btrfs pour ce fichier (redb garde les siennes). À documenter pour l'exploitation si on le recommande ; Lingot ne le pose pas lui-même (il faudrait un `ioctl`, donc de l'`unsafe` ou une dépendance, pour un réglage qui relève de l'hôte).
+- Le coût d'une validation domine dès que `fsync` ralentit : le regroupement du fil d'écriture absorbe déjà la charge (environ 8 écritures par validation pour 16 connexions). Rien à gagner côté Lingot sans relâcher la durabilité, ce que la spécification exclut.
+
