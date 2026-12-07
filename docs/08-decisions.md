@@ -951,3 +951,16 @@ N1 (bas), corrigé : une valeur de jeton de moins de huit octets (base abîmée 
 ### Limite de connexion en fenêtre glissante (7 décembre 2026)
 
 La limite comptait par minute d'horloge : à cheval sur deux minutes, deux fois la limite d'essais de mot de passe passaient en deux secondes (vu en stabilisant le test `login_redirects_by_role_and_keeps_the_attempt_limit`). Remplacée par une fenêtre glissante exacte : les instants des `n` derniers échecs par (adresse, client), `n` ≤ 1 000 (borne de la configuration). Mémoire au pire : 10 000 clés de 1 000 instants avant nettoyage, soit 80 Mo pour une configuration à 1 000 ; 800 Ko avec la valeur par défaut. Tests unitaires `login_window` dans `crates/lingot-web/src/app.rs`. Le contournement ajouté au test de connexion le même jour est retiré : sa cause n'existe plus. Pas encore attaqué par un testeur.
+
+### Rapport n° 28 (7 décembre 2026, binaire 2fba91a, testeur sous-agent)
+
+Tient : la rafale à cheval sur une minute est close (10 essais vérifiés en série de :58,5 à :01,5, contre 20 avec a5bf3a5) ; seize variantes d'adresse, aucune ne contourne ; action intégrée et action déclarée partagent le compteur ; blocage d'un tiers impossible depuis un autre client ; `X-Forwarded-For` ignoré sans `proxies` ; une connexion réussie ne remet rien à zéro.
+
+Défauts antérieurs au changement, en cours de correction (sous-agent) :
+- **H1** : contrôle et enregistrement de l'échec non atomiques (contrôle, hachage, enregistrement) : 50 requêtes parallèles sur un couple donnent 50 mots de passe vérifiés avec une limite de 10.
+- **H2** : file de hachage encombrée par un autre client (12 000 adresses inconnues) : 1 932 essais vérifiés en 63 s sur un couple limité à 10.
+- **M1** : clé du limiteur = adresse entière (jusqu'à 64 Ko) : 1,24 Go avec 9 000 adresses de 60 Ko. Mon estimation « 80 Mo au pire » était fausse.
+- **M2** : avec `proxies = 1`, `ip:port` dans `X-Forwarded-For` est jugé illisible et remplacé par l'adresse du mandataire, d'où un compteur partagé par tous.
+- **Bas** : IPv6 sans regroupement par /64 ; documentation périmée (corrigée : `docs/02-langage-v0.md` section 1, `docs/03-architecture-v0.md`).
+
+Conception retenue : réservation de la tentative avant le hachage, rendue en cas de succès ; file de hachage bornée ; clé = empreinte de l'adresse ; adresse de plus de 254 octets refusée sans hachage ; `ip:port` lu ; IPv6 regroupé par /64.

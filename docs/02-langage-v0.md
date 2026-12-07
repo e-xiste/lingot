@@ -35,7 +35,7 @@ path = "data/todo.redb"
 
 - `[server] proxies = n` (0 à 4, 0 par défaut) : nombre de mandataires de confiance devant Lingot. L'adresse du client est alors la n-ième entrée de `X-Forwarded-For` en partant de la fin, celle qu'a écrite le mandataire le plus éloigné ; les entrées plus à gauche viennent du client et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
 - `[server] max_rows_read = n` (1 000 à 100 000 000, 200 000 par défaut) : lignes qu'une vue ou une action peut lire (section « Budget de lecture »).
-- `[auth] login_attempts_per_minute = n` (1 à 1000, 10 par défaut) : échecs de connexion admis par minute, par adresse e-mail et par client. Seuls les échecs comptent ; la limite atteinte, `auth_login` rend `rate_limited` jusqu'à la minute suivante.
+- `[auth] login_attempts_per_minute = n` (1 à 1000, 10 par défaut) : échecs de connexion admis par minute, par adresse e-mail et par client. Seuls les échecs comptent, sur les soixante dernières secondes ; la limite atteinte, `auth_login` rend `rate_limited` jusqu'à ce que le plus ancien de ces échecs sorte de la fenêtre.
 
 ## 2. Lexique
 

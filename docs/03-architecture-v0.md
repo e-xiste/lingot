@@ -126,7 +126,7 @@ Les routes sont connues à la compilation : pages, actions de formulaire (`POST 
 - Jeton CSRF par session, ajouté par le compilateur à chaque formulaire, comparé en temps constant.
 - Jetons d'API : valeur aléatoire montrée une fois, seule son empreinte SHA-256 est stockée.
 - Les adresses e-mail sont mises en minuscules à l'inscription et à la connexion.
-- Limitation des tentatives de connexion par adresse : 10 par minute.
+- Limitation des tentatives de connexion par adresse e-mail et par client : 10 échecs par fenêtre glissante de soixante secondes par défaut (`[auth] login_attempts_per_minute`).
 
 ### Gabarits
 
