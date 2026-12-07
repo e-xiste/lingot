@@ -11,6 +11,10 @@
 //! La file des hachages est partagée par client : un client tient au plus
 //! `HASH_PLACES_PER_CLIENT` places, et une requête qui trouve la file pleine
 //! attend une place au plus `HASH_QUEUE_WAIT`, dans l'ordre d'arrivée.
+//!
+//! En IPv6, le client est le /64, mais un abonné en reçoit souvent un /48
+//! (65 536 /64) : les places de file et les inscriptions sont aussi bornées
+//! par /48 (second contre-essai du rapport n° 28).
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::Hash;
@@ -54,6 +58,22 @@ pub(crate) const HASH_QUEUE_FLOOR: usize = 64;
 /// un visiteur plus de `HASH_QUEUE_WAIT` (voir ce dernier).
 pub(crate) const HASH_PLACES_PER_CLIENT: usize = 10;
 
+/// Places de la file des hachages qu'un même /48 IPv6 tient à la fois, tous
+/// ses /64 ensemble. Au-delà, la requête suivante de l'un d'eux reçoit
+/// `rate_limited` tout de suite.
+///
+/// Vingt, deux fois les places d'un client : un /64 garde toutes ses places
+/// même quand un second /64 du même /48 est occupé (un foyer, une petite
+/// entreprise), et un /48 entier ne pèse que deux clients IPv4. Il faut donc
+/// au moins quatre /48 distincts pour remplir la file de 64 places, et, pour
+/// faire attendre un visiteur plus de `HASH_QUEUE_WAIT`, la moitié autant de
+/// /48 que de clients IPv4 (une vingtaine au lieu d'une quarantaine sur huit
+/// cœurs) : là où il suffisait d'un abonné. Plus large, un /48 pèserait plus
+/// lourd ; plus étroit, deux /64 voisins se gêneraient. Un fournisseur qui
+/// découpe un /48 en /56 pour plusieurs abonnés leur fait partager ces
+/// vingt places : c'est le choix strict.
+pub(crate) const HASH_PLACES_PER_GROUP: usize = 2 * HASH_PLACES_PER_CLIENT;
+
 /// Attente au plus d'une place quand la file est pleine, puis `rate_limited`.
 ///
 /// Une seconde : la file se vide de `cœurs / 24 ms` hachages par seconde,
@@ -91,6 +111,15 @@ pub(crate) fn client_block(ip: IpAddr) -> IpAddr {
     }
 }
 
+/// Le groupe d'un client IPv6 : son préfixe /48. Aucun en IPv4 (ni pour une
+/// adresse IPv4 écrite en IPv6) : le client IPv4 reste l'adresse seule.
+pub(crate) fn client_group(ip: IpAddr) -> Option<IpAddr> {
+    match ip.to_canonical() {
+        IpAddr::V6(v6) => Some(IpAddr::V6(Ipv6Addr::from(u128::from(v6) & !(u128::MAX >> 48)))),
+        IpAddr::V4(_) => None,
+    }
+}
+
 /// Tient les instants des derniers échecs d'une adresse (au plus `limit`) et
 /// dit si la limite est atteinte : `limit` échecs dans la dernière minute.
 pub(crate) fn over_limit(fails: &mut VecDeque<i64>, now: i64, limit: usize, failed: bool) -> bool {
@@ -107,7 +136,7 @@ pub(crate) fn over_limit(fails: &mut VecDeque<i64>, now: i64, limit: usize, fail
 }
 
 /// Échecs et tentatives en cours par couple (adresse, client), et
-/// inscriptions tentées par client.
+/// inscriptions tentées par client et par /48.
 #[derive(Default)]
 pub(crate) struct LoginLimiter {
     fails: HashMap<LimitKey, VecDeque<i64>>,
@@ -116,6 +145,9 @@ pub(crate) struct LoginLimiter {
     /// Instants des inscriptions tentées dans la fenêtre, par client.
     signups: HashMap<IpAddr, VecDeque<i64>>,
     next_signup_sweep: usize,
+    /// Instants des inscriptions tentées dans la fenêtre, par /48 IPv6.
+    signup_groups: HashMap<IpAddr, VecDeque<i64>>,
+    next_signup_group_sweep: usize,
 }
 
 impl LoginLimiter {
@@ -130,11 +162,25 @@ impl LoginLimiter {
 
     /// Compte une inscription tentée par `client` (IPv4, ou /64) à l'instant
     /// `now`. Faux si le client en a déjà tenté `limit` dans la dernière
-    /// minute : la tentative n'est alors pas comptée. Une inscription
-    /// comptée ne se rend jamais, qu'elle réussisse ou non.
+    /// minute, ou, en IPv6, si son /48 en a déjà tenté `limit` : la
+    /// tentative n'est alors comptée nulle part. Même limite par /48 que par
+    /// client : un abonné IPv6 n'obtient pas plus qu'une adresse IPv4. Une
+    /// inscription comptée ne se rend jamais, qu'elle réussisse ou non.
     pub(crate) fn signup(&mut self, client: IpAddr, now: i64, limit: usize) -> bool {
         sweep(&mut self.signups, &mut self.next_signup_sweep, now);
-        take(&mut self.signups, client_block(client), now, limit)
+        sweep(&mut self.signup_groups, &mut self.next_signup_group_sweep, now);
+        let block = client_block(client);
+        let group = client_group(client);
+        if !has_room(&mut self.signups, &block, now, limit)
+            || group.is_some_and(|g| !has_room(&mut self.signup_groups, &g, now, limit))
+        {
+            return false;
+        }
+        take(&mut self.signups, block, now, limit);
+        if let Some(g) = group {
+            take(&mut self.signup_groups, g, now, limit);
+        }
+        true
     }
 
     /// Rend la place réservée à l'instant `at` : la tentative a réussi. Si
@@ -151,6 +197,13 @@ impl LoginLimiter {
     fn len(&self) -> usize {
         self.fails.len()
     }
+}
+
+/// Vrai si moins de `limit` instants de `key` sont dans la fenêtre qui finit
+/// à `now`. Ne prend rien.
+fn has_room<K: Hash + Eq>(map: &mut HashMap<K, VecDeque<i64>>, key: &K, now: i64, limit: usize) -> bool {
+    map.get_mut(key)
+        .is_none_or(|times| !over_limit(times, now, limit.max(1), false))
 }
 
 /// Prend une place pour `key` dans la fenêtre qui finit à `now`, si moins de
@@ -184,13 +237,32 @@ fn sweep<K: Hash + Eq>(map: &mut HashMap<K, VecDeque<i64>>, next: &mut usize, no
     *next = (2 * map.len()).max(SWEEP_FLOOR);
 }
 
-/// File des hachages : des places globales (bornées) et des places par
-/// client (au plus `per_client`).
+/// File des hachages : des places globales (bornées), des places par
+/// client (au plus `per_client`) et, en IPv6, par /48 (au plus `per_group`).
 pub(crate) struct HashQueue {
     global: Arc<tokio::sync::Semaphore>,
-    clients: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    places: Arc<Mutex<Places>>,
     per_client: usize,
+    per_group: usize,
     wait: Duration,
+}
+
+/// Places tenues par client et par /48. Un client ou un /48 sans place n'a
+/// pas d'entrée.
+#[derive(Default)]
+struct Places {
+    clients: HashMap<IpAddr, usize>,
+    groups: HashMap<IpAddr, usize>,
+}
+
+/// Rend une place de `key` ; retire l'entrée quand il n'en reste aucune.
+fn give_back(map: &mut HashMap<IpAddr, usize>, key: &IpAddr) {
+    if let Some(n) = map.get_mut(key) {
+        *n -= 1;
+        if *n == 0 {
+            map.remove(key);
+        }
+    }
 }
 
 /// Place dans la file des hachages, rendue quand elle est lâchée : à la fin
@@ -200,46 +272,47 @@ pub(crate) struct HashTicket {
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
 
-/// Une des places d'un client, rendue quand elle est lâchée, y compris
-/// pendant l'attente d'une place globale.
+/// Une des places d'un client, et de son /48 en IPv6, rendue quand elle est
+/// lâchée, y compris pendant l'attente d'une place globale.
 struct ClientPlace {
-    clients: Arc<Mutex<HashMap<IpAddr, usize>>>,
+    places: Arc<Mutex<Places>>,
     client: IpAddr,
+    group: Option<IpAddr>,
 }
 
 impl Drop for ClientPlace {
     fn drop(&mut self) {
-        let mut clients = match self.clients.lock() {
+        let mut places = match self.places.lock() {
             Ok(c) => c,
             Err(p) => p.into_inner(),
         };
-        if let Some(n) = clients.get_mut(&self.client) {
-            *n -= 1;
-            if *n == 0 {
-                clients.remove(&self.client);
-            }
+        give_back(&mut places.clients, &self.client);
+        if let Some(g) = &self.group {
+            give_back(&mut places.groups, g);
         }
     }
 }
 
 impl HashQueue {
-    /// `max` places en tout, `per_client` par client, `wait` d'attente au
-    /// plus quand la file est pleine.
-    pub(crate) fn new(max: usize, per_client: usize, wait: Duration) -> HashQueue {
+    /// `max` places en tout, `per_client` par client, `per_group` par /48
+    /// IPv6, `wait` d'attente au plus quand la file est pleine.
+    pub(crate) fn new(max: usize, per_client: usize, per_group: usize, wait: Duration) -> HashQueue {
         HashQueue {
             global: Arc::new(tokio::sync::Semaphore::new(max)),
-            clients: Arc::new(Mutex::new(HashMap::new())),
+            places: Arc::new(Mutex::new(Places::default())),
             per_client: per_client.max(1),
+            per_group: per_group.max(1),
             wait,
         }
     }
 
     /// Une place pour `client` (compté comme le limiteur : IPv4, ou /64).
-    /// Rien tout de suite si le client tient déjà toutes ses places ; sinon
+    /// Rien tout de suite si le client, ou son /48 en IPv6, tient déjà toutes
+    /// ses places ; sinon
     /// attend une place globale au plus `wait`, dans l'ordre d'arrivée, sans
     /// verrou tenu pendant l'attente. Rien si l'attente expire.
     pub(crate) async fn ticket(&self, client: IpAddr) -> Option<HashTicket> {
-        let place = self.client_place(client_block(client))?;
+        let place = self.client_place(client)?;
         let permit = tokio::time::timeout(self.wait, self.global.clone().acquire_owned())
             .await
             .ok()?
@@ -250,25 +323,40 @@ impl HashQueue {
         })
     }
 
-    fn client_place(&self, client: IpAddr) -> Option<ClientPlace> {
-        let mut clients = match self.clients.lock() {
+    /// Prend une place du client et une de son /48, les deux ou aucune,
+    /// sous un seul verrou.
+    fn client_place(&self, ip: IpAddr) -> Option<ClientPlace> {
+        let client = client_block(ip);
+        let group = client_group(ip);
+        let mut guard = match self.places.lock() {
             Ok(c) => c,
             Err(p) => p.into_inner(),
         };
-        let n = clients.entry(client).or_insert(0);
-        if *n >= self.per_client {
+        let places = &mut *guard;
+        if places.clients.get(&client).is_some_and(|&n| n >= self.per_client)
+            || group.is_some_and(|g| places.groups.get(&g).is_some_and(|&n| n >= self.per_group))
+        {
             return None;
         }
-        *n += 1;
+        *places.clients.entry(client).or_insert(0) += 1;
+        if let Some(g) = group {
+            *places.groups.entry(g).or_insert(0) += 1;
+        }
         Some(ClientPlace {
-            clients: self.clients.clone(),
+            places: self.places.clone(),
             client,
+            group,
         })
     }
 
     #[cfg(test)]
     fn clients(&self) -> usize {
-        self.clients.lock().unwrap().len()
+        self.places.lock().unwrap().clients.len()
+    }
+
+    #[cfg(test)]
+    fn groups(&self) -> usize {
+        self.places.lock().unwrap().groups.len()
     }
 }
 
@@ -372,7 +460,7 @@ mod tests {
     #[tokio::test]
     async fn the_hash_queue_is_bounded() {
         // Sans attente, trois places, trois clients distincts.
-        let q = HashQueue::new(3, 10, Duration::ZERO);
+        let q = HashQueue::new(3, 10, 20, Duration::ZERO);
         let mut held = Vec::new();
         for c in ["203.0.113.1", "203.0.113.2", "203.0.113.3"] {
             held.push(q.ticket(c.parse().unwrap()).await.unwrap());
@@ -393,7 +481,7 @@ mod tests {
     /// la file. Un /64 est un seul client.
     #[tokio::test]
     async fn a_client_holds_at_most_its_places() {
-        let q = HashQueue::new(64, 4, Duration::from_secs(30));
+        let q = HashQueue::new(64, 4, 8, Duration::from_secs(30));
         let mut held = Vec::new();
         for _ in 0..4 {
             held.push(q.ticket(ip("198.51.100.7")).await.unwrap());
@@ -423,7 +511,7 @@ mod tests {
     /// attend tient sa place de client, et la rend si elle abandonne.
     #[tokio::test]
     async fn a_full_queue_waits_then_gives_up() {
-        let q = Arc::new(HashQueue::new(2, 4, Duration::from_millis(300)));
+        let q = Arc::new(HashQueue::new(2, 4, 8, Duration::from_millis(300)));
         let a = q.ticket(ip("203.0.113.1")).await.unwrap();
         let _b = q.ticket(ip("203.0.113.2")).await.unwrap();
         // Une place se libère après 100 ms : la requête en attente l'obtient.
@@ -471,6 +559,60 @@ mod tests {
             assert!(l.signup(ip("2001:db8:1:2::1"), i, 3));
         }
         assert!(!l.signup(ip("2001:db8:1:2::abcd"), 5, 3));
-        assert!(l.signup(ip("2001:db8:1:3::1"), 5, 3));
+        // Aligné après le second contre-essai du rapport n° 28 : un autre /64
+        // du même /48 est désormais refusé avec lui ; celui-ci est dans un
+        // autre /48.
+        assert!(l.signup(ip("2001:db8:2:3::1"), 5, 3));
+    }
+
+    /// Quarante /64 d'un même /48 ne tiennent ensemble que `per_group`
+    /// places, refusées tout de suite au-delà ; un autre /48 et une adresse
+    /// IPv4 passent. Une place rendue par un /64 sert à un autre /64 du /48.
+    #[tokio::test]
+    async fn a_48_block_holds_at_most_its_places() {
+        let q = HashQueue::new(1000, 10, 20, Duration::from_secs(30));
+        let mut held = Vec::new();
+        let mut refused = 0;
+        let started = std::time::Instant::now();
+        for i in 1..=40u16 {
+            for _ in 0..10 {
+                match q.ticket(ip(&format!("2001:db8:77:{i:x}::1"))).await {
+                    Some(t) => held.push(t),
+                    None => refused += 1,
+                }
+            }
+        }
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(held.len(), 20);
+        assert_eq!(refused, 380);
+        assert!(q.ticket(ip("2001:db8:78:1::1")).await.is_some());
+        assert!(q.ticket(ip("198.51.100.9")).await.is_some());
+        // Un /64 au-delà de ses places est refusé même si son /48 en a.
+        drop(held.split_off(10));
+        assert!(q.ticket(ip("2001:db8:77:1::2")).await.is_none());
+        assert!(q.ticket(ip("2001:db8:77:ff::1")).await.is_some());
+        drop(held);
+        assert_eq!((q.clients(), q.groups()), (0, 0));
+        // L'IPv4, même écrite en IPv6, n'a pas de groupe.
+        assert_eq!(client_group(ip("::ffff:203.0.113.7")), None);
+        assert_eq!(client_group(ip("2001:db8:77:ffff:1::1")), Some(ip("2001:db8:77::")));
+    }
+
+    /// La limite d'inscription compte aussi par /48, avec la même limite ;
+    /// un refus par le /48 n'est compté ni pour le /64 ni pour le /48.
+    #[test]
+    fn signups_are_limited_per_48_block() {
+        let mut l = LoginLimiter::default();
+        for i in 0..5u16 {
+            assert!(l.signup(ip(&format!("2001:db8:aa:{i:x}::1")), i64::from(i), 5));
+        }
+        assert!(!l.signup(ip("2001:db8:aa:ff::1"), 10, 5));
+        assert!(l.signup(ip("2001:db8:ab::1"), 10, 5));
+        assert!(l.signup(ip("203.0.113.9"), 10, 5));
+        // Une minute après la première, une place se libère, une seule.
+        assert!(l.signup(ip("2001:db8:aa:ff::1"), LOGIN_WINDOW, 5));
+        assert!(!l.signup(ip("2001:db8:aa:fe::1"), LOGIN_WINDOW, 5));
+        // Le /64 refusé n'a rien compté : il n'a qu'une inscription.
+        assert_eq!(l.signups[&client_block(ip("2001:db8:aa:ff::1"))].len(), 1);
     }
 }

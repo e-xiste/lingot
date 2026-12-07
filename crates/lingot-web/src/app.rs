@@ -3,8 +3,8 @@
 
 use crate::clock::Clock;
 use crate::limiter::{
-    HASH_PLACES_PER_CLIENT, HASH_QUEUE_WAIT, HashQueue, HashTicket, LimitKey, LoginLimiter, MAX_LOGIN_EMAIL,
-    hash_queue_bound, limit_key,
+    HASH_PLACES_PER_CLIENT, HASH_PLACES_PER_GROUP, HASH_QUEUE_WAIT, HashQueue, HashTicket, LimitKey, LoginLimiter,
+    MAX_LOGIN_EMAIL, hash_queue_bound, limit_key,
 };
 #[cfg(test)]
 use crate::limiter::{LOGIN_WINDOW, over_limit};
@@ -910,7 +910,12 @@ impl App {
             dev,
             dev_error: RwLock::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
-            hash_queue: HashQueue::new(hash_queue_bound(cores), HASH_PLACES_PER_CLIENT, HASH_QUEUE_WAIT),
+            hash_queue: HashQueue::new(
+                hash_queue_bound(cores),
+                HASH_PLACES_PER_CLIENT,
+                HASH_PLACES_PER_GROUP,
+                HASH_QUEUE_WAIT,
+            ),
             generation,
             log,
             clock,
@@ -1678,8 +1683,9 @@ impl App {
     }
 
     /// Une place dans la file des hachages pour le client `peer`, sinon
-    /// `rate_limited` : tout de suite si ce client tient déjà toutes ses
-    /// places, après `HASH_QUEUE_WAIT` si la file reste pleine.
+    /// `rate_limited` : tout de suite si ce client, ou son /48 en IPv6,
+    /// tient déjà toutes ses places, après `HASH_QUEUE_WAIT` si la file
+    /// reste pleine.
     async fn hash_ticket(&self, peer: IpAddr) -> Result<HashTicket, ExecError> {
         self.hash_queue
             .ticket(peer)
@@ -1777,10 +1783,13 @@ impl App {
     /// Contrôle une inscription et hache son mot de passe hors du fil
     /// d'écriture. Rend l'adresse en minuscules et le hachage.
     ///
-    /// Toute tentative compte dans la limite d'inscription du client, avant
-    /// tout contrôle : une adresse prise ou un mot de passe trop court
-    /// comptent aussi (le plus strict ; cela borne aussi la recherche
-    /// d'adresses inscrites par `email_taken`).
+    /// La tentative prend d'abord sa place dans la file des hachages (place
+    /// du client et de son /48, puis place globale) : un refus pour place
+    /// ou file pleine ne compte pas dans la limite d'inscription (second
+    /// contre-essai du rapport n° 28, B7). Une fois la place obtenue, toute
+    /// tentative compte, avant tout contrôle : une adresse prise ou un mot
+    /// de passe trop court comptent aussi (le plus strict ; cela borne aussi
+    /// la recherche d'adresses inscrites par `email_taken`).
     async fn prepare_signup(
         &self,
         program: &Program,
@@ -1788,13 +1797,13 @@ impl App {
         password: String,
         peer: IpAddr,
     ) -> Result<(String, String), ExecError> {
+        let ticket = self.hash_ticket(peer).await?;
         self.signup_allowed(program, peer)?;
         let email = auth::check_signup(email, &password, program.config.password_min_length)?;
         let known = auth::find_user(&self.read(program)?, &program.schema, &email)?;
         if known.is_some() {
             return Err(ExecError::Failed("email_taken".into()));
         }
-        let ticket = self.hash_ticket(peer).await?;
         let hash = self.hash(ticket, move || auth::hash_password(&password)).await?;
         Ok((email, hash))
     }

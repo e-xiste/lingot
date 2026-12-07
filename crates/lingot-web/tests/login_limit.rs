@@ -2,7 +2,9 @@
 //! n° 28 du testeur) : réservation avant le hachage, file de hachage bornée,
 //! clé bornée, `X-Forwarded-For` avec port, clients IPv6 par /64. Puis le
 //! contre-essai : places de la file par client, attente bornée d'une place,
-//! limite d'inscription par client.
+//! limite d'inscription par client. Puis le second contre-essai : places et
+//! inscriptions bornées aussi par /48 en IPv6, inscription comptée une fois
+//! sa place obtenue.
 //!
 //! La Todo de référence est servie avec `[server] proxies = 1` : chaque test
 //! choisit son client par `X-Forwarded-For`.
@@ -543,4 +545,127 @@ async fn signups_are_limited_per_client() {
     // Le compte refusé n'existe pas.
     let r = login(port, "198.51.100.72", "u10%40example.org", PASSWORD).await;
     assert_eq!(r.error(), "invalid_credentials", "{}", r.head);
+}
+
+/// P1 (second contre-essai) : quarante /64 d'un même /48, dix requêtes en
+/// vol chacun, ne tiennent ensemble que les places de leur /48
+/// (`HASH_PLACES_PER_GROUP`, vingt ; le compte exact est vérifié par
+/// `limiter::tests::a_48_block_holds_at_most_its_places`). Le reste est
+/// refusé tout de suite, et un visiteur IPv4 obtient toutes ses connexions.
+/// Sans l'agrégat par /48, chaque /64 restait dans ses dix places : aucun
+/// refus immédiat, 400 requêtes en vol, et un visiteur refusé au bout d'une
+/// seconde d'attente.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_ipv6_subscriber_cannot_hold_the_hash_queue() {
+    let port = start("ipv6-48").await;
+    signup(port, "bob%40example.org").await;
+    let clients: Vec<&'static str> = (1..=40)
+        .map(|i| &*Box::leak(format!("2001:db8:77:{i:x}::1").into_boxed_str()))
+        .collect();
+    let floods: Vec<_> = clients.iter().map(|c| flood(port, c, PLACES_PER_CLIENT, 4)).collect();
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    let mut signed_in = 0;
+    let mut errors = Vec::new();
+    for _ in 0..10 {
+        let r = login(port, "198.51.100.63", "bob%40example.org", PASSWORD).await;
+        if r.signed_in() {
+            signed_in += 1;
+        } else {
+            errors.push(r.error().to_string());
+        }
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    for f in floods {
+        for (k, v) in f.await.unwrap() {
+            *seen.entry(k).or_insert(0) += v;
+        }
+    }
+    assert_eq!(signed_in, 10, "{errors:?}; floods: {seen:?}");
+    // Le /48 est refusé au-delà de ses places, sans attendre, mais servi.
+    let at_once = seen.get("rate_limited at once").copied().unwrap_or(0);
+    let served = seen.get("invalid_credentials").copied().unwrap_or(0);
+    assert!(at_once > served, "{seen:?}");
+    assert!(served > 0, "{seen:?}");
+    // Un /64 d'un autre /48 n'est pas touché.
+    let r = login(port, "2001:db8:78:1::1", "bob%40example.org", PASSWORD).await;
+    assert!(r.signed_in(), "{}", r.head);
+}
+
+/// P2 (second contre-essai) : la limite d'inscription compte aussi par /48.
+/// Des /64 tous différents d'un même /48 sont refusés au-delà de la limite ;
+/// un autre /48 et une adresse IPv4 ne sont pas touchés. Sans l'agrégat, le
+/// contre-essai créait 684 comptes en 15 s sans refus.
+#[tokio::test(flavor = "multi_thread")]
+async fn signups_are_limited_per_48_block() {
+    let port = start_with("signups-48", "signups_per_minute = 10\n").await;
+    for i in 0..10 {
+        let client = format!("2001:db8:aa:{i:x}::1");
+        let r = signup_from(port, &client, &format!("w{i}%40example.org")).await;
+        assert!(r.signed_in(), "{client}: {}", r.head);
+    }
+    for i in 10..13 {
+        let client = format!("[2001:db8:aa:{i:x}::1]:443");
+        let r = signup_from(port, &client, &format!("w{i}%40example.org")).await;
+        assert_eq!(r.error(), "rate_limited", "{client}: {}", r.head);
+    }
+    let r = signup_from(port, "2001:db8:ab:1::1", "x0%40example.org").await;
+    assert!(r.signed_in(), "{}", r.head);
+    let r = signup_from(port, "198.51.100.73", "x1%40example.org").await;
+    assert!(r.signed_in(), "{}", r.head);
+}
+
+/// B7 (second contre-essai) : une inscription refusée faute de place de
+/// client n'est pas décomptée de `signups_per_minute`. Soixante-dix
+/// inscriptions simultanées d'une adresse, limite 60 : seules celles qui ont
+/// obtenu une place comptent, et des inscriptions séquentielles passent
+/// ensuite jusqu'à la limite, pas au-delà. Sans la correction, la rafale
+/// prenait les soixante tentatives de la minute.
+#[tokio::test(flavor = "multi_thread")]
+async fn signups_refused_for_a_place_are_not_counted() {
+    const LIMIT: usize = 60;
+    let port = start_with("signups-burst", &format!("signups_per_minute = {LIMIT}\n")).await;
+    let me = "198.51.100.74";
+    let (cookie, token) = csrf(port, "/signup").await;
+    let mut streams = Vec::new();
+    for _ in 0..70 {
+        streams.push(TcpStream::connect(("127.0.0.1", port)).await.unwrap());
+    }
+    let mut tasks = Vec::new();
+    for (i, mut s) in streams.into_iter().enumerate() {
+        let body = format!("_csrf={token}&_back=%2Fsignup&_then=%2F&email=b{i}%40example.org&password={PASSWORD}");
+        let req = request(
+            port,
+            "POST",
+            "/_action/auth_signup",
+            &[FORM, ("cookie", &cookie), ("x-forwarded-for", me)],
+            &body,
+        );
+        tasks.push(tokio::spawn(async move {
+            s.write_all(req.as_bytes()).await.unwrap();
+            let r = read(s).await.0;
+            if r.signed_in() {
+                "created".to_string()
+            } else {
+                r.error().to_string()
+            }
+        }));
+    }
+    let mut seen = std::collections::BTreeMap::new();
+    for t in tasks {
+        *seen.entry(t.await.unwrap()).or_insert(0) += 1;
+    }
+    let created = seen.get("created").copied().unwrap_or(0);
+    let refused = seen.get("rate_limited").copied().unwrap_or(0);
+    assert_eq!(created + refused, 70, "{seen:?}");
+    // La rafale dépasse les places du client : des refus pour place, et
+    // moins de comptes créés que la limite.
+    assert!((PLACES_PER_CLIENT..LIMIT).contains(&created), "{seen:?}");
+    // Seules les inscriptions créées ont compté : les suivantes passent
+    // jusqu'à la limite, puis la suivante est refusée.
+    for i in created..LIMIT {
+        let r = signup_from(port, me, &format!("s{i}%40example.org")).await;
+        assert!(r.signed_in(), "{i} after {seen:?}: {}", r.head);
+    }
+    let r = signup_from(port, me, "over%40example.org").await;
+    assert_eq!(r.error(), "rate_limited", "{}", r.head);
 }
