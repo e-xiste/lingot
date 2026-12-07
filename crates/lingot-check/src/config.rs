@@ -27,6 +27,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         timezone: "UTC".into(),
         proxies: 0,
         login_attempts_per_minute: crate::ir::DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE,
+        signups_per_minute: crate::ir::DEFAULT_SIGNUPS_PER_MINUTE,
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
@@ -213,6 +214,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "auth.signups_per_minute" => match val.parse::<u32>() {
+                Ok(n) if (1..=1000).contains(&n) => cfg.signups_per_minute = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`signups_per_minute` must be a number between 1 and 1000".into(),
+                        "write `signups_per_minute = 10`",
+                    );
+                    ok = false;
+                }
+            },
             "auth.login_page" => match as_str(val) {
                 Some(s) if s.starts_with('/') => cfg.login_page = s,
                 _ => {
@@ -328,7 +340,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
                 );
                 ok = false;
             }

@@ -914,6 +914,11 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         u64::from(DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE),
     );
     num(
+        "[auth] signups_per_minute",
+        u64::from(c.signups_per_minute),
+        u64::from(DEFAULT_SIGNUPS_PER_MINUTE),
+    );
+    num(
         "[auth] password_min_length",
         c.password_min_length as u64,
         DEFAULT_PASSWORD_MIN_LENGTH as u64,
