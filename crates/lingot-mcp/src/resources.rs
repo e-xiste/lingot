@@ -33,6 +33,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/decimaux.md"),
     ),
     (
+        "json",
+        "Documents JSON : type json, lecture d'un champ, réponse JSON d'un service extérieur",
+        include_str!("../resources/recettes/json.md"),
+    ),
+    (
         "lots",
         "Écrire ou supprimer des milliers de lignes sans retenir les autres écritures : in batches",
         include_str!("../resources/recettes/lots.md"),

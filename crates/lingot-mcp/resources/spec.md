@@ -28,9 +28,9 @@ invalid_param = "invalid"
 
 ## Lexique et types
 
-Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`from date`, `:from`, `from => :from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Utilisateur courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
+Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`from date`, `:from`, `from => :from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes entre apostrophes (`''` pour une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
-Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), énumérations. `null` possible sauf `not null`.
+Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), `json` (`lingot://recettes/json`), énumérations. `null` possible sauf `not null`.
 
 ## Déclarations
 
@@ -94,7 +94,7 @@ view note_detail(note_id id) returns one as
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) arrête la vue ou l'action : 400 `too_costly`.
+Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)` ; une égalité avec un littéral seul ne suffit pas. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`join profiles a on a.user_id = p.author_id where a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sur une table jointe ou une expression : `limit`, qui borne le résultat, pas la lecture. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as

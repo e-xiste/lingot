@@ -1178,7 +1178,7 @@ Règles d'accès vérifiées en plus de la présence d'une règle :
 
 ## 8. Hors v0
 
-Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, JSON en colonne, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), effets externes, JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
+Ces éléments sont refusés par E0110 ou n'existent pas : durées en mois ou en années, `interval` comme type de colonne ou de paramètre, `union`, `with`, fonctions de fenêtrage, `having`, `distinct`, sous-requêtes autres que `exists`, `array` et l'agrégat par ligne, jointures non équi, nombres flottants, fichiers hors de la section « Fichiers téléversés », tâches planifiées autres que `schedule` (section « L'opérateur »), JavaScript côté navigateur, tests écrits en Lingot, TLS intégré, sous-ensemble TypeScript pour les actions.
 
 ## Budget de lecture (6 décembre 2026)
 
@@ -1521,3 +1521,14 @@ Précisions après le second contre-essai du rapport n° 28 (7 décembre 2026) :
 - Une inscription n'est comptée qu'une fois sa place dans la file obtenue : un refus faute de place ou parce que la file reste pleine ne compte pas. Ensuite elle compte avant tout contrôle (une adresse prise compte).
 - Les échecs de connexion restent comptés par couple (adresse, client), le client étant le /64.
 - Limite connue : une quarantaine de clients distincts gardant chacun dix hachages en vol font attendre un visiteur plus d'une seconde, qui reçoit alors `rate_limited`. Une attaque répartie sur beaucoup d'adresses se bloque en amont (mandataire, pare-feu).
+
+## Type `json` (7 décembre 2026)
+
+- `json` : type de colonne et de paramètre (vue, action, page). Un document JSON valide (RFC 8259, toute racine), rangé compact dans l'ordre des clés reçu, nombres gardés tels qu'écrits ; clé en double refusée à toute profondeur ; 65 536 octets compacts et 33 niveaux d'imbrication au plus. Une colonne `json` peut être nulle.
+- Entrées : par l'API JSON, la valeur telle quelle (une chaîne JSON reste une chaîne) ; par formulaire, chaîne de requête ou import, le texte est analysé ; invalide, en double ou trop long : `invalid_param` (un corps de plus de 64 Kio reçoit d'abord 413 `body_too_large`). Un littéral affecté à un `json` est vérifié à la compilation.
+- Sorties : JSON brut dans une réponse d'API ; texte compact échappé dans un gabarit.
+- Lectures par un pointeur JSON littéral (RFC 6901) : `json_text(j, p)` (`text`), `json_int(j, p)` (`int`, entier sans `.` ni exposant dans i64), `json_decimal(j, p, s)` (`decimal(s)`, au plus `s` décimales, sans exposant ni arrondi), `json_bool(j, p)` (`bool`), `json_get(j, p)` (`json`). Absent, `null` ou d'un autre type : `null`. Noms réservés (E0207).
+- Refus (E0223, usage invalide d'un `json`) : comparaison, `in`, tri, `group by`, `min`/`max`, `||`, arithmétique, `lpad` ; index, `unique`, clé étrangère ; un `json` dans un `where` ou une condition de jointure hors des fonctions `json_*` (même `is null`) ; chemin non littéral ou invalide. `coalesce`, `case` et `count` sont permis.
+- Effets : `response.json` est le corps analysé, ou `null` s'il n'est pas du JSON valide en UTF-8, a des clés en double ou dépasse 65 536 octets (là où `response.body` est tronqué) ; il ne va qu'à un paramètre `x json = null`.
+- Ajouter une colonne `json` est une migration ordinaire ; changer un type vers ou depuis `json` est refusé.
+- Format des données : 2. Un binaire au format 1 refuse d'ouvrir une base écrite par celui-ci, sans rien écrire.

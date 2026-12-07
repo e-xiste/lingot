@@ -235,6 +235,16 @@ policy v: authenticated;
 table drafts (id id primary key, note_id id not null references notes(id) on delete set null);
 --- good lingot
 table drafts (id id primary key, note_id id references notes(id) on delete set null);
+# E0223 Usage invalide d'un `json`
+Un `json` ne se compare, ne se trie ni ne s'indexe. Lis-en une partie par un pointeur littéral : `json_text(j, '/a/0/b')`, `json_int`, `json_decimal(j, '/p', 2)`, `json_bool`, `json_get` ; `null` si absent ou d'un autre type. `lingot://recettes/json`.
+--- bad lingot
+table feeds (id id primary key, owner id not null references auth_user(id) on delete cascade, data json);
+view v() as select f.id from feeds f where f.owner = session.user_id order by f.data limit 10;
+policy v: authenticated;
+--- good lingot
+table feeds (id id primary key, owner id not null references auth_user(id) on delete cascade, data json);
+view v() as select f.id, json_text(f.data, '/t') as t from feeds f where f.owner = session.user_id order by f.id limit 10;
+policy v: authenticated;
 # E0301 Vue ou action sans règle
 Refus par défaut : chaque vue et chaque action a exactement une `policy`.
 --- bad lingot

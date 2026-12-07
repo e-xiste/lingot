@@ -494,6 +494,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0223",
+            "table feeds (id id primary key, owner id not null references auth_user(id) on delete cascade, data json); view v() as select f.id from feeds f where f.owner = session.user_id order by f.data limit 10; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
             "E0510",
             "page \"/day\" (day date else 'bad_day') render \"login.html\";",
             HOME,

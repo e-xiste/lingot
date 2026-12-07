@@ -19,7 +19,7 @@ Dans une action : `perform send_mail(to => :email, subject => 'Bienvenue');`, 10
 - Clauses dans cet ordre : `query (k => v)`, `header` (plusieurs), `json (k => v)` (objet plat), `retry n` (1 à 20), `then`, `else`. Aussi `get`, `put`, `delete`.
 - URL littérale `https://` (`http://` vers `localhost`, `127.0.0.1` seulement) ; `{param}` dans le chemin. Valeur de `query`, `json`, `then`, `else` : un paramètre ou un littéral, sans calcul.
 - `secret('NOM')` : dans un `header` seulement, lu dans la variable d'environnement `LINGOT_SECRET_NOM` ; absente, `lingot serve` ne démarre pas. Jamais de jeton en littéral.
-- `then` : après une réponse 2xx ; `else` : échec définitif (4xx, redirection, tentatives épuisées). Arguments : paramètres, littéraux, `response.status` (0 sans réponse), `response.body` (texte, 65 536 octets au plus ; écrit par le service distant). Actions `operator`. Si `then` échoue, rien n'est repris : pas de `check` qui refuse.
+- `then` : après une réponse 2xx ; `else` : échec définitif (4xx, redirection, tentatives épuisées). Arguments : paramètres, littéraux, `response.status` (0 sans réponse), `response.body` (texte, 65 536 octets au plus ; écrit par le service distant), `response.json` (`lingot://recettes/json`). Actions `operator`. Si `then` échoue, rien n'est repris : pas de `check` qui refuse.
 - Reprises (5xx, 408, 429, sans réponse) : 10 s, 1 min, 5 min, 30 min, puis 2 h. Livré au moins une fois, en-tête `Idempotency-Key`.
 - Les paramètres d'un travail restent 7 jours dans la base : pas de mot de passe.
 - Suivi : `GET /_lingot/jobs` (en-tête de l'opérateur). Erreurs : E0801 à E0803.
