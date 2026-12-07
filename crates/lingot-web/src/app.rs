@@ -1313,7 +1313,7 @@ impl App {
             // ne choisit aucun chemin.
             Found::Hit(Target::Backup, _) => {
                 if !self.operator(&live, req.headers()) {
-                    no_route()
+                    no_route(req.headers())
                 } else {
                     let config = &live.program.config;
                     match crate::backup::take(self, &config.backup_dir, &config.name).await {
