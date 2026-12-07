@@ -1496,3 +1496,7 @@ Précisions après le rapport n° 27 (7 décembre 2026) :
 - L'index des jetons par compte se juge à ses comptes : il est tenu pour juste quand il porte sa marque et a autant d'entrées que l'arbre des jetons (plus la marque), deux nombres que redb garde sans parcours. Sinon il est vidé et refait à la première écriture de jeton. Aucune marque extérieure (modèle, `meta`) n'intervient : un binaire plus ancien qui crée un jeton sans entrée change toujours les comptes.
 - Un refus d'ouverture dit « no data was changed » : redb peut réécrire l'en-tête du fichier, aucune donnée n'est touchée.
 - Ne revenez pas à un binaire plus ancien : depuis le format 1 il refuse la base, et les binaires publiés avant lui peuvent encore perdre des travaux par lots en attente s'ils se succèdent.
+
+### Limite de connexion en fenêtre glissante (7 décembre 2026)
+
+`[auth] login_attempts_per_minute` (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes, et non plus par minute d'horloge : la connexion est refusée (`rate_limited`) tant que le `n`-ième échec le plus récent date de moins d'une minute. Une connexion réussie ne remet rien à zéro.

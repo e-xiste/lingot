@@ -429,17 +429,6 @@ async fn login_redirects_by_role_and_keeps_the_attempt_limit() {
         assert!(r.cookie("lingot_session").is_none());
     }
     // Dix échecs par minute et par adresse, comme l'action intégrée...
-    // La limite compte par minute d'horloge : onze tentatives à cheval sur
-    // deux minutes ne seraient pas bloquées. Assez de marge, ou la minute
-    // suivante (défaut du test, 7 décembre 2026).
-    let into_minute = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis()
-        % 60_000;
-    if into_minute > 50_000 {
-        tokio::time::sleep(std::time::Duration::from_millis((60_000 - into_minute + 200) as u64)).await;
-    }
     for _ in 0..10 {
         let r = sign_in(port, "target%40example.org", "mauvais-mot").await;
         assert_eq!(r.header("x-lingot-error"), Some("invalid_credentials"), "{}", r.head);

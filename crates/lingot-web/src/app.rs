@@ -252,7 +252,7 @@ pub struct App {
     pub base: Arc<RwLock<Arc<Program>>>,
     pub writer: Writer,
     secret: [u8; 32],
-    limiter: Mutex<HashMap<(String, IpAddr), (i64, u32)>>,
+    limiter: Mutex<HashMap<(String, IpAddr), std::collections::VecDeque<i64>>>,
     /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
     uploads: tokio::sync::Semaphore,
     /// Envois en cours par client (cookie de session ou anonyme).
@@ -750,6 +750,62 @@ fn limit_from_text(raw: &str, max: u64) -> Result<Option<u64>, BadParam> {
 
 fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     pairs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+/// Fenêtre de la limite de connexion : une minute, en microsecondes.
+const LOGIN_WINDOW: i64 = 60_000_000;
+
+/// Tient les instants des derniers échecs d'une adresse (au plus `limit`) et
+/// dit si la limite est atteinte : `limit` échecs dans la dernière minute.
+fn over_limit(fails: &mut std::collections::VecDeque<i64>, now: i64, limit: usize, failed: bool) -> bool {
+    while fails.front().is_some_and(|&first| now - first >= LOGIN_WINDOW) {
+        fails.pop_front();
+    }
+    if failed {
+        fails.push_back(now);
+        while fails.len() > limit {
+            fails.pop_front();
+        }
+    }
+    fails.len() >= limit
+}
+
+#[cfg(test)]
+mod login_window {
+    use super::{LOGIN_WINDOW, over_limit};
+    use std::collections::VecDeque;
+
+    const S: i64 = 1_000_000;
+
+    #[test]
+    fn ten_failures_across_a_minute_boundary_are_blocked() {
+        // L'ancien compte par minute d'horloge remettait tout à zéro à 60 s :
+        // dix échecs à 59 s puis dix à 61 s passaient.
+        let mut f = VecDeque::new();
+        for _ in 0..9 {
+            assert!(!over_limit(&mut f, 59 * S, 10, true));
+        }
+        assert!(over_limit(&mut f, 59 * S, 10, true));
+        assert!(over_limit(&mut f, 61 * S, 10, false));
+        // Toujours bloqué juste avant la minute écoulée depuis ces échecs…
+        assert!(over_limit(&mut f, 59 * S + LOGIN_WINDOW - 1, 10, false));
+        // … et libre à la minute pile.
+        assert!(!over_limit(&mut f, 59 * S + LOGIN_WINDOW, 10, false));
+    }
+
+    #[test]
+    fn spread_failures_slide_out_one_by_one() {
+        let mut f = VecDeque::new();
+        for i in 0..10 {
+            over_limit(&mut f, i * 6 * S, 10, true);
+        }
+        assert_eq!(f.len(), 10);
+        // À 60 s le premier échec (0 s) sort : neuf dans la minute.
+        assert!(!over_limit(&mut f, 60 * S, 10, false));
+        // Un échec de plus et c'est de nouveau bloqué, pas avant.
+        assert!(over_limit(&mut f, 60 * S, 10, true));
+        assert!(f.len() <= 10);
+    }
 }
 
 impl App {
@@ -1588,22 +1644,20 @@ impl App {
     /// Limite de connexion : seuls les échecs comptent. `failed` : enregistre
     /// un échec ; sinon, dit si la limite de la minute est atteinte.
     fn login_limit(&self, email: &str, peer: IpAddr, now: i64, limit: u32, failed: bool) -> bool {
-        let minute = now / 60_000_000;
+        // Fenêtre glissante exacte : les instants des `limit` derniers
+        // échecs. Bloqué tant que le plus ancien d'entre eux date de moins
+        // d'une minute. Une minute d'horloge laissait jusqu'à deux fois la
+        // limite en deux secondes, à cheval sur deux minutes (7 décembre
+        // 2026).
+        let limit = limit.max(1) as usize;
         let mut map = match self.limiter.lock() {
             Ok(m) => m,
             Err(p) => p.into_inner(),
         };
         if map.len() > 10_000 {
-            map.retain(|_, v| v.0 == minute);
+            map.retain(|_, v| v.back().is_some_and(|&last| now - last < LOGIN_WINDOW));
         }
-        let e = map.entry((email.to_string(), peer)).or_insert((minute, 0));
-        if e.0 != minute {
-            *e = (minute, 0);
-        }
-        if failed {
-            e.1 += 1;
-        }
-        e.1 >= limit
+        over_limit(map.entry((email.to_string(), peer)).or_default(), now, limit, failed)
     }
 
     async fn hash<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ExecError> {
