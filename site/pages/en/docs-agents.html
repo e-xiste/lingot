@@ -2,7 +2,7 @@ path: /docs/agents/
 section: docs
 title: Connect an AI agent to Lingot
 h1: Connect an agent
-description: Lingot's MCP server gives an AI agent the language specification, a complete example, recipes and the checking tools.
+description: Lingot's MCP server gives an AI agent the language specification, a complete example, twenty-five recipes, one sheet per error and the checking tools.
 ---
 <p class="lede">Lingot is not meant to be written by hand. The binary ships an MCP server that gives an agent everything it needs: the language, an example, recipes and the tools to correct itself.</p>
 
@@ -21,6 +21,7 @@ claude mcp add lingot -- /path/to/lingot mcp
   }
 }
 ```
+<p>Specification, example, recipes and error sheets are compiled into the binary: they always match the version that checks the source.</p>
 
 <h2 id="resources">What the agent can read</h2>
 <div class="table-scroll">
@@ -28,9 +29,43 @@ claude mcp add lingot -- /path/to/lingot mcp
 <thead><tr><th>Resource</th><th>Content</th></tr></thead>
 <tbody>
 <tr><th><code>lingot://spec</code></th><td>The language specification, in under 20,000 bytes. To be read first.</td></tr>
-<tr><th><code>lingot://exemples/notes</code></th><td>A whole application: shared notebooks, roles, keywords, reminders, API.</td></tr>
-<tr><th><code>lingot://recettes/&lt;topic&gt;</code></th><td>Seven recipes: aggregates, API, authentication, collections, forms, pagination, sharing.</td></tr>
-<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>The details of a compiler error and its fix.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>A whole application, every file with its path: shared notebooks, roles, keywords, reminders, API. To be read second.</td></tr>
+<tr><th><code>lingot://recettes/&lt;topic&gt;</code></th><td>Twenty-five recipes, one per need (table below).</td></tr>
+<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>One sheet per compiler error code, from E0101 to E0904: cause, faulty example, corrected example.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 id="recipes">The recipes</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Topic</th><th>Content</th></tr></thead>
+<tbody>
+<tr><th><code>pagination</code></th><td>Paginated view, "next page" link, filters kept.</td></tr>
+<tr><th><code>partage</code></th><td>Membership table, read and write predicates, rules.</td></tr>
+<tr><th><code>agregats</code></th><td>Counters per group with <code>count(...) filter</code> and <code>left join</code>.</td></tr>
+<tr><th><code>collections</code></th><td><code>array(select ...)</code> for nested rows.</td></tr>
+<tr><th><code>formulaires</code></th><td>Action, form, displayed error, field at fault, result read once.</td></tr>
+<tr><th><code>gabarit-commun</code></th><td>Current user and menu in the shared layout: <code>layout ... load</code>.</td></tr>
+<tr><th><code>auth</code></th><td>Sign-up and login pages with the provided actions.</td></tr>
+<tr><th><code>comptes</code></th><td>Sign-up with a profile, login that picks the next page.</td></tr>
+<tr><th><code>mot-de-passe</code></th><td>Forgotten or changed password: <code>random_token()</code>, <code>auth_set_password</code>.</td></tr>
+<tr><th><code>api</code></th><td><code>expose</code>, token, response and error shapes.</td></tr>
+<tr><th><code>api-contrat</code></th><td>JSON contract: nested objects, an action answered by a view, renamed codes.</td></tr>
+<tr><th><code>verifications</code></th><td>Rejecting a parameter in a view: <code>check ... else</code> before the <code>select</code>.</td></tr>
+<tr><th><code>listes</code></th><td>Catalog and admin list with <code>scan (...)</code>, search, total per day.</td></tr>
+<tr><th><code>creneaux</code></th><td>Free slots of a day: <code>generate_series</code> and a bounded <code>not exists</code>.</td></tr>
+<tr><th><code>decimaux</code></th><td>Prices, rates, measures: <code>decimal(s)</code>, <code>round</code>, division.</td></tr>
+<tr><th><code>json</code></th><td><code>json</code> type, reading a field, JSON response of an outside service.</td></tr>
+<tr><th><code>flux</code></th><td>One row per element of a JSON array: <code>json_each</code>, <code>json_id</code>.</td></tr>
+<tr><th><code>upsert</code></th><td>Updating the row already present: <code>on conflict (k) do update</code>.</td></tr>
+<tr><th><code>fichiers</code></th><td>Uploaded file: <code>file</code> type, form, list, <code>download</code>.</td></tr>
+<tr><th><code>direct</code></th><td>Page updated without reloading: <code>lingot-live</code>.</td></tr>
+<tr><th><code>operateur</code></th><td><code>operator</code> rule, secret header, frozen clock, scheduling.</td></tr>
+<tr><th><code>effets</code></th><td>Calling an outside service: <code>effect</code>, <code>perform</code>, retries, secrets.</td></tr>
+<tr><th><code>lots</code></th><td>Writing or deleting thousands of rows without holding the others: <code>in batches</code>.</td></tr>
+<tr><th><code>migrations</code></th><td>Changing the schema of a filled database: <code>lingot migrate</code>, <code>migrate</code> declarations.</td></tr>
+<tr><th><code>exploitation</code></th><td>Serving, importing CSV, backing up, trying over HTTP.</td></tr>
 </tbody>
 </table>
 </div>
@@ -38,22 +73,25 @@ claude mcp add lingot -- /path/to/lingot mcp
 <h2 id="tools">What the agent can run</h2>
 <div class="table-scroll">
 <table>
-<thead><tr><th>Tool</th><th>Role</th></tr></thead>
+<thead><tr><th>Tool</th><th>Arguments</th><th>Role</th></tr></thead>
 <tbody>
-<tr><th><code>lingot_check</code></th><td>Checks the source. Every error has a code, a position and a <code>fix</code> field.</td></tr>
-<tr><th><code>lingot_explain</code></th><td>Shows the plan of a view: indexes used, maximum rows read.</td></tr>
-<tr><th><code>lingot_access</code></th><td>Lists, for every view and action, its access rule and the tables it touches.</td></tr>
-<tr><th><code>lingot_dev</code></th><td>Serves the application and reloads it on every change, to try it over HTTP.</td></tr>
+<tr><th><code>lingot_check</code></th><td><code>path</code></td><td>Checks the source. Returns <code>{ok, total, errors}</code>: at most 20 errors, each with a code, a position and a <code>fix</code> field; <code>total</code> counts them all.</td></tr>
+<tr><th><code>lingot_explain</code></th><td><code>path</code>, <code>view</code></td><td>Shows the plan of a view: steps, indexes used, worst-case rows read (<code>null</code> when it depends on the data).</td></tr>
+<tr><th><code>lingot_access</code></th><td><code>path</code></td><td>The review report: for every view and action, its rule, the tables read and written, its exemptions, what ties its rows to the caller, its routes; then the predicates, the routes and the security settings.</td></tr>
+<tr><th><code>lingot_dev</code></th><td><code>path</code>, <code>command</code> (<code>start</code>, <code>stop</code>, <code>status</code>)</td><td>Serves the application and reloads it on every change, to try it over HTTP. One server per session. Returns the address, the data file path and the last error.</td></tr>
 </tbody>
 </table>
 </div>
+<p><code>lingot_explain</code>, <code>lingot_access</code> and <code>lingot_dev</code> require a source without errors: the agent runs <code>lingot_check</code> first.</p>
 
 <h2 id="prompt">A starting prompt</h2>
 <p>Give the agent your requirements and instructions along these lines:</p>
 ```text
 Write this application in Lingot in the app/ folder.
-First read lingot://spec, then lingot://exemples/notes.
-Run lingot_check after every change and fix what the fix field says.
+First read lingot://spec, then lingot://exemples/notes,
+and the recipe that matches each need (lingot://recettes/...).
+Run lingot_check after every change and fix what the fix field says;
+lingot://erreurs/<code> details an error.
 When lingot_check returns no error, serve the application with lingot_dev
 and try every requirement over HTTP.
 ```
@@ -62,6 +100,6 @@ and try every requirement over HTTP.
 <h2 id="review">What is left for you to review</h2>
 <p>The source stays short and readable. Two readings are enough to audit it:</p>
 <ul>
-<li><strong>The access rules.</strong> <code>lingot access app</code> lists them all, with the tables each view and each action touches.</li>
+<li><strong>The access rules.</strong> <code>lingot access app</code> lists them all, with the tables each view and each action touches, and starts with what needs a look (<code>review first</code>): public units, exemptions, declared scans. See <a href="/docs/access/#review">reviewing security</a>.</li>
 <li><strong>The plans.</strong> <code>lingot explain app &lt;view&gt;</code> shows what each screen really reads.</li>
 </ul>

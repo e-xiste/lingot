@@ -2,7 +2,7 @@ path: /docs/agents/
 section: docs
 title: Brancher un agent IA sur Lingot
 h1: Brancher un agent
-description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, des recettes et les outils de vérification.
+description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, vingt-cinq recettes, une fiche par erreur et les outils de vérification.
 ---
 <p class="lede">Lingot n'est pas fait pour être écrit à la main. Le binaire embarque un serveur MCP qui donne à un agent tout ce qu'il lui faut : le langage, un exemple, des recettes et les outils pour se corriger.</p>
 
@@ -19,6 +19,7 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
   }
 }
 ```
+<p>Spécification, exemple, recettes et fiches d'erreur sont compilés dans le binaire : ils correspondent toujours à la version qui vérifie la source.</p>
 
 <h2 id="ressources">Ce que l'agent peut lire</h2>
 <div class="table-scroll">
@@ -26,9 +27,43 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <thead><tr><th>Ressource</th><th>Contenu</th></tr></thead>
 <tbody>
 <tr><th><code>lingot://spec</code></th><td>La spécification du langage, en moins de 20 000 octets. À lire en premier.</td></tr>
-<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière : carnets partagés, rôles, mots-clés, rappels, API.</td></tr>
-<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Sept recettes : agrégats, API, authentification, collections, formulaires, pagination, partage.</td></tr>
-<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>Le détail d'une erreur du compilateur et sa correction.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière, tous fichiers avec leur chemin : carnets partagés, rôles, mots-clés, rappels, API. À lire en second.</td></tr>
+<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Vingt-cinq recettes, une par besoin (tableau ci-dessous).</td></tr>
+<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>Une fiche par code d'erreur du compilateur, de E0101 à E0904 : cause, exemple fautif, exemple corrigé.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 id="recettes">Les recettes</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Sujet</th><th>Contenu</th></tr></thead>
+<tbody>
+<tr><th><code>pagination</code></th><td>Vue paginée, lien « page suivante », filtres conservés.</td></tr>
+<tr><th><code>partage</code></th><td>Table de membres, prédicats de lecture et d'écriture, règles.</td></tr>
+<tr><th><code>agregats</code></th><td>Compteurs par groupe avec <code>count(...) filter</code> et <code>left join</code>.</td></tr>
+<tr><th><code>collections</code></th><td><code>array(select ...)</code> pour des lignes imbriquées.</td></tr>
+<tr><th><code>formulaires</code></th><td>Action, formulaire, erreur affichée, champ en cause, résultat lu une fois.</td></tr>
+<tr><th><code>gabarit-commun</code></th><td>Utilisateur courant et menu dans le gabarit commun : <code>layout ... load</code>.</td></tr>
+<tr><th><code>auth</code></th><td>Pages d'inscription et de connexion avec les actions fournies.</td></tr>
+<tr><th><code>comptes</code></th><td>Inscription avec profil, connexion qui choisit la page suivante.</td></tr>
+<tr><th><code>mot-de-passe</code></th><td>Mot de passe oublié ou changé : <code>random_token()</code>, <code>auth_set_password</code>.</td></tr>
+<tr><th><code>api</code></th><td><code>expose</code>, jeton, formes des réponses et des erreurs.</td></tr>
+<tr><th><code>api-contrat</code></th><td>Contrat JSON : objets imbriqués, réponse d'une action par une vue, codes renommés.</td></tr>
+<tr><th><code>verifications</code></th><td>Refuser un paramètre dans une vue : <code>check ... else</code> avant le <code>select</code>.</td></tr>
+<tr><th><code>listes</code></th><td>Catalogue et liste d'administration avec <code>scan (...)</code>, recherche, total par jour.</td></tr>
+<tr><th><code>creneaux</code></th><td>Créneaux libres d'une journée : <code>generate_series</code> et <code>not exists</code> borné.</td></tr>
+<tr><th><code>decimaux</code></th><td>Prix, taux, mesures : <code>decimal(s)</code>, <code>round</code>, division.</td></tr>
+<tr><th><code>json</code></th><td>Type <code>json</code>, lecture d'un champ, réponse JSON d'un service extérieur.</td></tr>
+<tr><th><code>flux</code></th><td>Une ligne par élément d'un tableau JSON : <code>json_each</code>, <code>json_id</code>.</td></tr>
+<tr><th><code>upsert</code></th><td>Mettre à jour la ligne déjà présente : <code>on conflict (k) do update</code>.</td></tr>
+<tr><th><code>fichiers</code></th><td>Fichier téléversé : type <code>file</code>, formulaire, liste, <code>download</code>.</td></tr>
+<tr><th><code>direct</code></th><td>Page mise à jour sans rechargement : <code>lingot-live</code>.</td></tr>
+<tr><th><code>operateur</code></th><td>Règle <code>operator</code>, en-tête secret, horloge figée, planification.</td></tr>
+<tr><th><code>effets</code></th><td>Appeler un service extérieur : <code>effect</code>, <code>perform</code>, reprises, secrets.</td></tr>
+<tr><th><code>lots</code></th><td>Écrire ou supprimer des milliers de lignes sans retenir les autres : <code>in batches</code>.</td></tr>
+<tr><th><code>migrations</code></th><td>Changer le schéma d'une base remplie : <code>lingot migrate</code>, déclarations <code>migrate</code>.</td></tr>
+<tr><th><code>exploitation</code></th><td>Servir, importer des CSV, sauvegarder, essayer par HTTP.</td></tr>
 </tbody>
 </table>
 </div>
@@ -36,22 +71,25 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <h2 id="outils">Ce que l'agent peut lancer</h2>
 <div class="table-scroll">
 <table>
-<thead><tr><th>Outil</th><th>Rôle</th></tr></thead>
+<thead><tr><th>Outil</th><th>Arguments</th><th>Rôle</th></tr></thead>
 <tbody>
-<tr><th><code>lingot_check</code></th><td>Vérifie la source. Chaque erreur a un code, une position et un champ <code>fix</code>.</td></tr>
-<tr><th><code>lingot_explain</code></th><td>Montre le plan d'une vue : index utilisés, lignes lues au plus.</td></tr>
-<tr><th><code>lingot_access</code></th><td>Liste, pour chaque vue et action, sa règle d'accès et les tables touchées.</td></tr>
-<tr><th><code>lingot_dev</code></th><td>Sert l'application et la recharge à chaque changement, pour l'essayer par HTTP.</td></tr>
+<tr><th><code>lingot_check</code></th><td><code>path</code></td><td>Vérifie la source. Rend <code>{ok, total, errors}</code> : au plus 20 erreurs, chacune avec un code, une position et un champ <code>fix</code> ; <code>total</code> les compte toutes.</td></tr>
+<tr><th><code>lingot_explain</code></th><td><code>path</code>, <code>view</code></td><td>Montre le plan d'une vue : étapes, index utilisés, lignes lues au pire (<code>null</code> quand cela dépend des données).</td></tr>
+<tr><th><code>lingot_access</code></th><td><code>path</code></td><td>Le rapport de relecture : pour chaque vue et action, sa règle, les tables lues et écrites, ses dérogations, ce qui lie ses lignes à l'appelant, ses routes ; puis les prédicats, les routes et les réglages de sécurité.</td></tr>
+<tr><th><code>lingot_dev</code></th><td><code>path</code>, <code>command</code> (<code>start</code>, <code>stop</code>, <code>status</code>)</td><td>Sert l'application et la recharge à chaque changement, pour l'essayer par HTTP. Un serveur par session. Rend l'adresse, le chemin du fichier de données et la dernière erreur.</td></tr>
 </tbody>
 </table>
 </div>
+<p><code>lingot_explain</code>, <code>lingot_access</code> et <code>lingot_dev</code> exigent une source sans erreur : l'agent passe d'abord <code>lingot_check</code>.</p>
 
 <h2 id="consigne">Une consigne de départ</h2>
 <p>Donnez à l'agent votre cahier des charges et une consigne de ce genre :</p>
 ```text
 Écris cette application en Lingot dans le dossier app/.
-Lis d'abord lingot://spec puis lingot://exemples/notes.
-Lance lingot_check après chaque modification et corrige d'après le champ fix.
+Lis d'abord lingot://spec puis lingot://exemples/notes,
+et la recette qui correspond à chaque besoin (lingot://recettes/...).
+Lance lingot_check après chaque modification et corrige d'après le champ fix ;
+lingot://erreurs/<code> détaille une erreur.
 Quand lingot_check ne rend plus d'erreur, sers l'application avec lingot_dev
 et essaie chaque exigence par HTTP.
 ```
@@ -60,6 +98,6 @@ et essaie chaque exigence par HTTP.
 <h2 id="relire">Ce qu'il vous reste à relire</h2>
 <p>La source reste courte et lisible. Deux lectures suffisent à l'auditer :</p>
 <ul>
-<li><strong>Les règles d'accès.</strong> <code>lingot access app</code> les liste toutes, avec les tables que chaque vue et chaque action touchent.</li>
+<li><strong>Les règles d'accès.</strong> <code>lingot access app</code> les liste toutes, avec les tables que chaque vue et chaque action touchent, et commence par ce qui demande un regard (<code>review first</code>) : unités publiques, dérogations, parcours déclarés. Voir <a href="/docs/access/#relire">relire la sécurité</a>.</li>
 <li><strong>Les plans.</strong> <code>lingot explain app &lt;vue&gt;</code> montre ce que chaque écran lit réellement.</li>
 </ul>

@@ -2,9 +2,9 @@ path: /docs/commands/
 section: docs
 title: Commandes de Lingot et mise en production
 h1: Commandes et production
-description: Les commandes du binaire lingot, l'import de données CSV, les sauvegardes et ce qu'il faut savoir avant de servir une application.
+description: Les commandes du binaire lingot, la configuration lingot.toml, les migrations de schéma, l'import de données CSV, les sauvegardes et ce qu'il faut savoir avant de servir une application.
 ---
-<p class="lede">Un seul binaire fait tout : vérifier la source, expliquer une vue, servir l'application et charger des données.</p>
+<p class="lede">Un seul binaire fait tout : vérifier la source, expliquer une vue, relire la sécurité, servir l'application, migrer et sauvegarder la base.</p>
 
 <h2 id="commandes">Les commandes</h2>
 <div class="table-scroll">
@@ -12,12 +12,12 @@ description: Les commandes du binaire lingot, l'import de données CSV, les sauv
 <thead><tr><th>Commande</th><th>Rôle</th></tr></thead>
 <tbody>
 <tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction.</td></tr>
-<tr><th><code>lingot explain &lt;app&gt; &lt;vue&gt; [--json]</code></th><td>Montre le plan d'une vue et les index déduits.</td></tr>
-<tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Liste les règles d'accès et les tables touchées.</td></tr>
+<tr><th><code>lingot explain &lt;app&gt; &lt;vue|action&gt; [--json]</code></th><td>Montre le plan d'une vue ou d'une action : index utilisés, lignes lues au pire.</td></tr>
+<tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Rend le <a href="/docs/access/#relire">rapport de relecture</a> : règles, tables lues et écrites, routes, dérogations, réglages de sécurité.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
-<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
 <tr><th><code>lingot verify-backup &lt;fichier&gt;</code></th><td>Contrôle une sauvegarde et compte ses lignes par table.</td></tr>
@@ -26,28 +26,99 @@ description: Les commandes du binaire lingot, l'import de données CSV, les sauv
 </table>
 </div>
 
+<h2 id="configuration">Configuration</h2>
+<p><code>lingot.toml</code>, à la racine de l'application. Seul <code>name</code> est obligatoire ; une clé inconnue ou hors bornes est une erreur E0130.</p>
+```toml
+name = "notes"
+
+[server]
+port = 8080
+timezone = "Europe/Paris"
+proxies = 1
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/notes.redb"
+```
+<div class="table-scroll">
+<table>
+<thead><tr><th>Clé</th><th>Défaut</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>[server] port</code></th><td>8080</td><td>Port d'écoute.</td></tr>
+<tr><th><code>[server] timezone</code></th><td>UTC</td><td>Fuseau IANA de <code>today()</code>, <code>extract</code> et <code>date(...)</code>.</td></tr>
+<tr><th><code>[server] proxies</code></th><td>0</td><td>Mandataires de confiance devant Lingot (0 à 4) : l'adresse du client est lue dans <code>X-Forwarded-For</code>.</td></tr>
+<tr><th><code>[server] max_rows_read</code></th><td>200 000</td><td>Lignes qu'une vue ou une action peut lire (1 000 à 100 000 000).</td></tr>
+<tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Page déclarée où renvoyer un visiteur anonyme.</td></tr>
+<tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Longueur minimale d'un mot de passe (1 à 128).</td></tr>
+<tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Échecs de connexion admis par adresse et par client, sur une minute glissante.</td></tr>
+<tr><th><code>[auth] signups_per_minute</code></th><td>300</td><td>Inscriptions admises par client sur une minute glissante.</td></tr>
+<tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Fichier de données, relatif au dossier d'où le processus est lancé.</td></tr>
+<tr><th><code>[data] backup_dir</code></th><td><code>backups</code> à côté du fichier</td><td>Où le serveur écrit une sauvegarde à chaud.</td></tr>
+<tr><th><code>[uploads] max_file_bytes</code></th><td>2 Mio</td><td>Taille maximale d'un fichier téléversé (jusqu'à 32 Mio).</td></tr>
+<tr><th><code>[effects] concurrency</code></th><td>8</td><td>Appels sortants de front (1 à 64).</td></tr>
+<tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Durée d'un appel sortant (1 à 120).</td></tr>
+<tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absents</td><td>Nom de la variable qui porte le secret de l'<a href="/docs/runtime/#operateur">opérateur</a>, et l'en-tête qui le présente. Les deux ou aucun.</td></tr>
+<tr><th><code>[api.errors]</code></th><td>vide</td><td>Renomme des codes d'erreur du serveur dans le JSON (<a href="/docs/data/#forme">forme des réponses</a>).</td></tr>
+</tbody>
+</table>
+</div>
+<p>Variables d'environnement :</p>
+<ul>
+<li><code>LINGOT_LOG=off</code> coupe le journal des requêtes de <code>serve</code>.</li>
+<li><code>LINGOT_CACHE_MB</code> règle le cache du stockage, 512 Mo par défaut.</li>
+<li><code>LINGOT_STOP_SECONDS</code> borne l'attente des requêtes en cours à l'arrêt, 10 s par défaut.</li>
+<li><code>LINGOT_SECRET_&lt;NOM&gt;</code> porte la valeur de <code>secret('NOM')</code> d'un effet externe ; absente, <code>serve</code> ne démarre pas.</li>
+<li>La variable nommée par <code>[operator] token_env</code> porte le secret de l'opérateur ; <code>lingot.toml</code> n'en a que le nom.</li>
+</ul>
+
 <h2 id="dev">Développer</h2>
-<p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend l'état du rechargement en JSON, pour un agent qui attend que sa modification soit servie.</p>
-<p>Quand une table change alors que la base contient des lignes, <code>dev</code> migre la base seul et affiche ce qu'il a fait. <code>serve</code> ne migre jamais : il refuse de démarrer et affiche le plan. <code>lingot migrate app --dry-run</code> montre ce plan et le contrôle sur les lignes sans rien écrire, <code>lingot migrate app</code> l'applique en une transaction. Une table ou une colonne ajoutée passe seule ; une suppression ou un renommage se déclare dans la source (<code>migrate drop column notes.body;</code>, <code>migrate rename table lists to notebooks;</code>). Un changement de type est refusé.</p>
+<p><code>lingot dev</code> surveille le dossier de l'application. Si la source devient fautive, la version précédente continue de répondre (en-tête <code>X-Lingot-Dev: stale</code>) et l'erreur s'affiche dans le terminal. <code>GET /_lingot/dev/status</code> rend <code>{"stale": false, "reloads": 3, "errors": ""}</code>, pour un agent qui attend que sa modification soit servie : <code>reloads</code> augmente à chaque rechargement appliqué.</p>
+<p><code>lingot dev</code> applique seul les migrations du schéma et affiche ce qu'il a fait.</p>
 
 <h2 id="serve">Servir</h2>
 ```sh
 lingot serve app
 ```
 <ul>
-<li>Le port et le chemin du fichier de données viennent de <code>lingot.toml</code>. Le chemin est relatif au dossier d'où le processus est lancé.</li>
-<li><code>serve</code> écrit une ligne par requête sur la sortie standard ; <code>LINGOT_LOG=off</code> les coupe.</li>
-<li><code>LINGOT_CACHE_MB</code> règle le cache du stockage, 512 Mo par défaut.</li>
+<li><code>serve</code> écrit une ligne par requête sur la sortie standard : horodatage, méthode, chemin, statut, durées, et le code d'erreur le cas échéant. Les mots de passe n'y figurent jamais.</li>
 <li>Lingot sert du HTTP/1.1 sans TLS : placez un mandataire devant lui, et déclarez-le par <code>proxies = 1</code> dans <code>[server]</code>. Lingot lit alors l'adresse du client dans <code>X-Forwarded-For</code>, sans croire les entrées que le client a pu écrire.</li>
-<li><code>[auth] login_attempts_per_minute</code> règle le nombre d'échecs de connexion admis par minute, par adresse e-mail et par client (10 par défaut).</li>
-<li><code>serve</code> refuse de démarrer si le schéma de la source diffère de celui du fichier de données.</li>
+<li><code>serve</code> refuse de démarrer si le schéma de la source diffère de celui du fichier de données : il affiche le plan, et <code>lingot migrate</code> l'applique.</li>
+<li>Toute réponse d'erreur porte l'en-tête <code>X-Lingot-Error</code> avec son code ; une page d'erreur dit quoi corriger.</li>
+<li>Routes du système : <code>GET /_lingot/health</code> répond <code>ok</code> ; <code>/_lingot/live</code> sert la <a href="/docs/runtime/#direct">mise à jour en direct</a> ; <code>/_lingot/jobs</code> le <a href="/docs/runtime/#travaux">suivi des travaux</a>, à l'opérateur.</li>
+</ul>
+
+<h2 id="arret">Arrêter</h2>
+<p><code>serve</code> et <code>dev</code> s'arrêtent sur SIGTERM ou SIGINT : plus de nouvelle connexion, les requêtes en cours finissent (10 s au plus), la base est fermée, <code>lingot: stopped</code>, code 0. Un second signal sort aussitôt (code 1). Après un arrêt brutal, le démarrage vérifie le fichier de données et l'annonce.</p>
+
+<h2 id="migrations">Migrer le schéma</h2>
+<p>La source est la vérité : il n'y a pas de fichier de migration. Lingot range dans la base le modèle de ses tables et le compare à la source.</p>
+```sh
+lingot migrate app --dry-run
+lingot migrate app
+```
+```lingot
+migrate drop table drafts;
+migrate drop column notes.body;
+migrate rename table lists to notebooks;
+migrate rename column notes.title to name;
+```
+<ul>
+<li><code>--dry-run</code> déroule le plan et le contrôle sur les lignes sans rien garder ; sans lui, le plan s'applique en une transaction, tout ou rien.</li>
+<li>Passe seul : table nouvelle, colonne nouvelle (remplie par son défaut ou <code>null</code>), valeur ajoutée en fin d'énumération, <code>not null</code> ou <code>references</code> retiré, index changés.</li>
+<li>Se déclare dans la source : table ou colonne supprimée ou renommée. <code>drop</code> nomme ce que la source n'a plus ; <code>rename</code> va d'un nom qu'elle n'a plus vers un nom qu'elle déclare. Une déclaration déjà appliquée est ignorée et peut rester.</li>
+<li>Vérifié sur les lignes, refusé avec un exemple : <code>not null</code>, <code>references</code> ou <code>unique</code> ajouté que des lignes violent ; colonne <code>not null</code> nouvelle sans défaut sur une table remplie.</li>
+<li>Refusé : changement de type (ajoutez une colonne, recopiez, retirez l'ancienne) ; valeur d'énumération retirée, renommée ou déplacée ; toute déclaration sur <code>auth_user</code>.</li>
+<li>La migration se fait serveur arrêté.</li>
 </ul>
 
 <h2 id="import">Importer des données</h2>
 ```sh
 lingot import app --dir donnees/
 ```
-<p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés. Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import.</p>
+<p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés ; un champ vide vaut <code>null</code>, une colonne absente prend son défaut. Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import. Une colonne <code>file</code> ne s'importe pas.</p>
 <p>Pour repartir de zéro, supprimez le fichier de données.</p>
 
 <h2 id="sauvegarde">Sauvegarder et restaurer</h2>
@@ -57,11 +128,14 @@ lingot verify-backup sauvegardes/lundi.redb
 lingot restore app sauvegardes/lundi.redb
 ```
 <p>Une sauvegarde est un instantané : la copie voit toutes les actions terminées avant son début et aucune après, et ni les lectures ni les écritures ne l'attendent. Le fichier est écrit sous un nom temporaire, synchronisé, puis nommé ; une sauvegarde ne remplace jamais un fichier existant.</p>
-<p>Pendant que <code>lingot serve</code> tourne, seul le serveur peut ouvrir le fichier de données : <code>lingot backup</code> lui demande donc la copie par la socket Unix qu'il ouvre à côté de la base (<code>.&lt;fichier&gt;.sock</code>, mode <code>0600</code>). Ce sont les droits du système de fichiers qui authentifient : la commande tourne sous le compte du serveur, sans secret ni port. Le serveur écrit la copie dans <code>[data] backup_dir</code> (par défaut <code>backups</code> à côté du fichier de données, créé en <code>0700</code>), sous un nom imprévisible qu'il choisit ; la commande vérifie ce nom, puis déplace la copie sous le nom donné. Sauvegardes et bases restaurées sont en <code>0600</code>.</p>
-<p><code>lingot restore</code> ne s'exécute que serveur arrêté. Il refuse un fichier abîmé, une sauvegarde écrite par un binaire plus récent et une sauvegarde dont les tables ou les index diffèrent de la source : restaurez alors avec la source de la sauvegarde, puis lancez <code>lingot migrate</code>. L'ancien fichier de données est gardé sous <code>&lt;fichier&gt;.before-restore-&lt;instant&gt;</code>.</p>
+<p>Pendant que <code>lingot serve</code> tourne, seul le serveur peut ouvrir le fichier de données : <code>lingot backup</code> lui demande donc la copie par la socket Unix qu'il ouvre à côté de la base (<code>.&lt;fichier&gt;.sock</code>, mode <code>0600</code>). Ce sont les droits du système de fichiers qui authentifient : la commande tourne sous le compte du serveur, sans secret ni port. Le serveur écrit la copie dans <code>[data] backup_dir</code> (créé en <code>0700</code>), sous un nom imprévisible qu'il choisit ; la commande vérifie ce nom, puis déplace la copie sous le nom donné. Sauvegardes et bases restaurées sont en <code>0600</code> : elles portent les hachages des mots de passe.</p>
+<p><code>lingot restore</code> ne s'exécute que serveur arrêté. Il refuse un fichier abîmé, une sauvegarde écrite par un binaire plus récent et une sauvegarde dont les tables ou les index diffèrent de la source : restaurez alors avec la source de la sauvegarde, puis lancez <code>lingot migrate</code>. L'ancien fichier de données est gardé sous <code>&lt;fichier&gt;.before-restore-&lt;instant&gt;</code>. La restauration ramène les sessions et les jetons de l'instant de la sauvegarde.</p>
+
+<h2 id="format">Changer de binaire</h2>
+<p>Chaque base porte son format de données. Un binaire refuse, sans rien écrire, une base d'un format plus récent que le sien : <code>serve</code>, <code>dev</code>, <code>migrate</code> et <code>import</code> s'arrêtent avec un message qui donne les deux formats. Passez à un binaire plus récent, jamais à un plus ancien ; faites une sauvegarde avant.</p>
 
 <h2 id="fuseau">Fuseau horaire</h2>
-<p><code>now()</code> et les <code>timestamp</code> sont en UTC. <code>today()</code> suit le fuseau de l'application :</p>
+<p><code>now()</code> et les <code>timestamp</code> sont en UTC. <code>today()</code>, <code>extract</code> et <code>date(...)</code> suivent le fuseau de l'application :</p>
 ```toml
 [server]
 port = 8080
@@ -70,7 +144,8 @@ timezone = "Europe/Paris"
 
 <h2 id="limites">Limites connues</h2>
 <ul>
-<li>Une seule transaction d'écriture à la fois.</li>
+<li>Une seule transaction d'écriture à la fois ; les écritures longues passent par <a href="/docs/runtime/#lots"><code>in batches</code></a>.</li>
 <li>Une migration arrête le service : elle se fait serveur éteint, et ne change pas le type d'une colonne.</li>
+<li>Pas de TLS intégré, pas de liste des jetons d'API d'un compte.</li>
 </ul>
 <p>Le <a href="{{github}}/blob/main/docs/journal-de-bord.md">journal de bord</a> tient la liste des défauts ouverts, et les <a href="{{github}}/issues">tickets GitHub</a> sont ouverts aux retours.</p>

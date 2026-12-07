@@ -1,0 +1,154 @@
+path: /docs/runtime/
+section: docs
+title: Live updates, operator and background jobs in Lingot
+h1: Live, operator and jobs
+description: Pages updated live with no JavaScript to write, routes reserved for whoever runs the application, an adjustable clock, scheduled actions, outgoing HTTP calls and batched writes.
+---
+<p class="lede">What happens outside an ordinary request: a page that keeps itself up to date, an operator who empties an outbox or freezes the clock, an action that comes back every hour, an email sent after commit, a hundred-thousand-row write that blocks nobody.</p>
+
+<h2 id="live">Live updates</h2>
+<p>Mark the area to keep up to date; there is nothing else to write.</p>
+```html
+<h1>Today's bookings</h1>
+<ul lingot-live>
+  {{#each bookings.rows as b}}
+  <li>{{b.start}} {{b.client}} ({{b.status}})</li>
+  {{else}}
+  <li>No bookings.</li>
+  {{/each}}
+</ul>
+```
+<ul>
+<li>When an action writes a row to a table the page reads (through its views, their subqueries and their rules), the area shows the new rows without reloading the page. Wherever the write comes from: form, API, scheduled action, another visitor.</li>
+<li>Lingot adds its own script to the page, the only one it serves (<code>/_lingot/live.js</code>). The application still sends no JavaScript, and <code>&lt;script&gt;</code> stays rejected in a template.</li>
+<li>The signal carries no data. The browser re-reads the current page, under its access rules, and replaces the content of each area. The stream only opens for whoever can read the page; if it is no longer accessible (session closed, access removed), the page reloads.</li>
+<li><code>lingot-live</code> is a bare attribute, on the element that wraps what changes. Several areas per page, never inside an <code>{{#if}}</code>, an <code>{{#each}}</code> or another area, even through an include (E0512).</li>
+<li>An area being typed into waits for the field to lose focus; a hidden tab waits to be shown; at most one re-read per second.</li>
+<li>Limits: 10,000 open streams, 64 per client address; the number of areas must not depend on the data; nothing changes outside an area (title, form messages). A page may miss a signal when only time passes (<code>now()</code>).</li>
+</ul>
+
+<h2 id="operator">The operator</h2>
+<p>The operator runs the application: empties an outbox, starts a background job, sets the clock of a test bench. The operator has no account and no session, and shows a secret only the deployment knows.</p>
+```toml
+[operator]
+token_env = "OPS_TOKEN"   # name of the environment variable, never the secret
+header = "X-Ops-Token"    # HTTP header, starts with X-
+```
+```lingot
+view outbox_all() as
+  select o.id, o.recipient, o.body from outbox o order by o.id limit 1000;
+policy outbox_all: operator;
+expose view outbox_all as get "/_ops/outbox";
+
+action purge_outbox() as
+begin
+  let n = delete from outbox where sent = true and sent_at <= now() - interval '30 days';
+  return :n as deleted;
+end;
+policy purge_outbox: operator;
+expose action purge_outbox as delete "/_ops/outbox";
+schedule purge_outbox every interval '1 hour';
+
+expose action clock_set as put "/_ops/clock";
+expose action clock_read as get "/_ops/clock";
+```
+<ul>
+<li>A request goes through if the header, present once, equals the environment variable (read at startup, defined and not empty). Otherwise the response is a 404, exactly that of an unknown route.</li>
+<li>An <code>operator</code> unit is only reached through <code>expose</code> (on any path outside <code>/_action/</code>, <code>/_lingot/</code>, <code>/static/</code> and the pages) and <code>schedule</code>: no <code>load</code>, no form. <code>session.user_id</code> is <code>null</code> there.</li>
+<li>It may read a whole table without <code>scan</code>, and its <code>where</code> is optional. <code>lingot explain</code> and <code>lingot access</code> point it out. A view keeps <code>limit</code>, <code>page</code> or <code>returns one</code>.</li>
+<li><code>let n = update ...;</code> and <code>let n = delete ...;</code> return the number of rows touched, in any action.</li>
+</ul>
+
+<h2 id="clock">The clock</h2>
+<p>With <code>[operator]</code>, two built-in actions exist, with no <code>policy</code> to write: <code>clock_set</code> (as <code>put</code> or <code>post</code>) and <code>clock_read</code> (as <code>get</code>). Both answer <code>{"now": "2027-03-01T08:00:00Z", "fixed": true}</code>.</p>
+<ul>
+<li><code>{"now": "2027-03-01T08:00:00Z"}</code> freezes the clock; <code>{"now": null}</code> makes it real again. It may go backwards.</li>
+<li>It applies to <code>now()</code>, <code>today()</code>, column defaults and every computation in the source. Sessions, tokens, the login limit and logs keep real time.</li>
+<li>The state is in memory: the clock is real at every startup.</li>
+</ul>
+
+<h2 id="schedule">Scheduled actions</h2>
+<ul>
+<li><code>schedule &lt;action&gt; every interval '&lt;n&gt; &lt;unit&gt;';</code>, from one second to one day. The action is declared by the application, its rule is <code>operator</code>, it has no mandatory parameter and is scheduled only once (E0604).</li>
+<li><code>lingot serve</code> and <code>lingot dev</code> run it at its interval, the first time one interval after startup, through the same write thread as requests.</li>
+<li>A failure is written to standard error (<code>lingot: schedule `purge_outbox` failed: &lt;code&gt;</code>) and stops nothing. A run that takes too long skips the next deadline.</li>
+<li>While the clock is frozen, no automatic run; the exposed action can still be called by hand.</li>
+</ul>
+
+<h2 id="effects">External effects</h2>
+<p>An <code>effect</code> declares an outgoing HTTP call; an action queues it with <code>perform</code>. It leaves after the action commits: if the action fails, nothing leaves.</p>
+```lingot
+effect send_mail(to text, subject text) as
+  post "https://api.mail.example/v1/messages"
+  header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
+  json (to => :to, subject => :subject)
+  retry 5
+  then mail_done(to => :to, status => response.status)
+  else mail_failed(to => :to, status => response.status);
+
+action invite(email text) as
+begin
+  insert into invitations (email) values (lower(trim(:email)));
+  perform send_mail(to => lower(trim(:email)), subject => 'Invitation');
+end;
+policy invite: authenticated;
+
+action mail_done(to text, status int) as
+begin
+  update invitations set sent = true where email = :to;
+end;
+policy mail_done: operator;
+
+action mail_failed(to text, status int) as
+begin
+  update invitations set failed = true where email = :to;
+end;
+policy mail_failed: operator;
+```
+<ul>
+<li>Clauses in this order: <code>query (...)</code>, <code>header</code> (several), <code>json (...)</code>, <code>retry n</code> (1 to 20, 5 by default), <code>then</code>, <code>else</code>. Methods <code>get</code>, <code>post</code>, <code>put</code>, <code>delete</code>.</li>
+<li>The URL is a literal in <code>https://</code> (<code>http://</code> to the local machine only), with <code>{param}</code> in the path.</li>
+<li><code>secret('MAIL_KEY')</code> only exists in an effect's <code>header</code>; the value comes from the <code>LINGOT_SECRET_MAIL_KEY</code> variable. Never a token in clear in the source.</li>
+<li>Delivery: 8 concurrent calls and 10 seconds per call (<code>[effects] concurrency</code>, <code>timeout_seconds</code>). A 2xx response: <code>then</code>. A 4xx (except 408 and 429) or a redirect: <code>else</code>, without retry. Otherwise, retries after 10 s, 1 min, 5 min, 30 min then 2 h, up to <code>retry</code> attempts, then <code>else</code>.</li>
+<li>Delivered at least once, with an <code>Idempotency-Key</code> header: the remote service can deduplicate.</li>
+<li><code>then</code> and <code>else</code> name <code>operator</code> actions, which receive parameters of the effect, literals, <code>response.status</code>, <code>response.body</code> or <code>response.json</code>. If they fail, the job is closed as failed, without retry.</li>
+<li>At most 100 <code>perform</code> per run (<code>too_many_effects</code>). A job's parameters stay 7 days in the database: never pass a password.</li>
+</ul>
+
+<h2 id="batches">Batched writes</h2>
+<p>An action is one transaction, and a single thread writes: inserting 50,000 rows in it would hold every other write. <code>in batches</code> ends an <code>insert ... select</code>, an <code>update</code> or a <code>delete</code> and splits it.</p>
+```lingot
+action publish(body text) as
+begin
+  let post_id = insert into posts (author_id, body)
+                values (session.user_id, :body) returning id;
+  insert into feed (owner_id, post_id)
+    select f.follower_id, :post_id from follows f
+    where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+policy publish: authenticated;
+```
+<ul>
+<li>The first batch (1,000 rows or 20 ms) is written in the action. The rest follows after commit, batch by batch, with other writes passing in between; it resumes after a server stop.</li>
+<li>Batches keep the parameters, the <code>let</code> values, <code>session.user_id</code> and the time of the action. They only process rows that existed when the statement started.</li>
+<li>The query is walked like a <code>page</code> view: no <code>limit</code>, aggregate or ordering outside an index (E0902). An <code>update</code> does not modify the column it walks (E0903). Into a table with <code>unique</code>: <code>on conflict do nothing</code> (E0904).</li>
+<li>A row refused after the response stops the job; batches already done stay. 100 pending jobs per account, 10,000 in total: beyond that, <code>batches_backlog</code>.</li>
+<li>To delete a row with many dependents: delete each dependent table first <code>in batches</code>, then the row.</li>
+</ul>
+
+<h2 id="jobs">Following jobs</h2>
+<p>Effects and batches are jobs, stored in the database. The operator follows them over HTTP, with the operator header:</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Route</th><th>Role</th></tr></thead>
+<tbody>
+<tr><th><code>GET /_lingot/jobs</code></th><td>Counters and latest jobs, without their parameters. Filters <code>?state=pending|done|failed</code> and <code>?user=&lt;id&gt;|none</code>.</td></tr>
+<tr><th><code>DELETE /_lingot/jobs/batches/{id}</code></th><td>Closes a batch job and the following ones of its run; batches already done stay.</td></tr>
+<tr><th><code>DELETE /_lingot/jobs/batches?user={id}</code></th><td>Closes an account's batch jobs. Response <code>{"cancelled": N}</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>A job whose statement changed in the source is closed. <code>lingot migrate</code> announces the pending jobs it will close. Closed jobs are purged after 7 days.</p>

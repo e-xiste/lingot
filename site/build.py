@@ -24,7 +24,9 @@ KEYWORDS = (
     "limit page insert update delete into values set returning table enum view action policy "
     "predicate expose render layout load begin end check else let return returns one "
     "primary key references unique default cascade restrict conflict do nothing filter "
-    "public authenticated get post status asc desc nulls first last true false array"
+    "public authenticated get post status asc desc nulls first last true false array "
+    "put case when then operator unscoped schedule every interval scan max function "
+    "effect perform retry header download migrate drop rename column batches excluded"
 ).split()
 
 LINGOT = re.compile(
@@ -85,6 +87,9 @@ LANGS = {
         "docs": [
             ("/docs/", "Get started"),
             ("/docs/language/", "The language"),
+            ("/docs/access/", "Access and accounts"),
+            ("/docs/data/", "Data and API"),
+            ("/docs/runtime/", "Live, operator, jobs"),
             ("/docs/agents/", "Connect an agent"),
             ("/docs/commands/", "Commands and production"),
         ],
@@ -104,6 +109,9 @@ LANGS = {
         "docs": [
             ("/docs/", "Démarrer"),
             ("/docs/language/", "Le langage"),
+            ("/docs/access/", "Accès et comptes"),
+            ("/docs/data/", "Données et API"),
+            ("/docs/runtime/", "Direct, opérateur, tâches"),
             ("/docs/agents/", "Brancher un agent"),
             ("/docs/commands/", "Commandes et production"),
         ],

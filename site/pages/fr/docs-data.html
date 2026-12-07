@@ -1,0 +1,237 @@
+path: /docs/data/
+section: docs
+title: Données et API JSON avec Lingot
+h1: Données et API
+description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit et budgets.
+---
+<p class="lede">Ce qui va au-delà d'une liste paginée : catalogues et listes d'administration, créneaux calculés, contrat JSON écrit d'avance, prix exacts, documents reçus d'un partenaire.</p>
+
+<h2 id="requetes">Requêtes avancées</h2>
+```lingot
+-- Catalogue public : l'index (active, name, id) sert le filtre et le tri.
+view catalogue() as
+  select s.id, s.name, s.price from services s
+  where s.active = true
+  order by s.name, s.id limit 200 scan (services);
+policy catalogue: public;
+
+-- Liste d'administration paginée, avec recherche.
+view all_bookings(q text = null) as
+  select b.id, b.client, s.name as service, b.start
+  from bookings b join services s on s.id = b.service_id
+  where (:q is null or contains(lower(b.client), lower(:q))
+                    or contains(lower(s.name), lower(:q)))
+  order by b.start desc, b.id page 20 scan (bookings);
+policy all_bookings: is_staff();
+
+-- Total par jour, le plus fort d'abord.
+view revenue(staff_id id) as
+  select date(b.start) as day, sum(b.price) as total, count(*) as n
+  from bookings b where b.staff_id = :staff_id
+  group by date(b.start) order by total desc, day limit 100;
+policy revenue: is_staff();
+```
+<ul>
+<li><strong>Parcours déclaré.</strong> Une vue qui doit lire toute sa première table le déclare en dernier : <code>scan (&lt;table&gt;)</code>. Lingot choisit l'index qui sert les égalités à des littéraux puis le tri ; une vue <code>page</code> reste paginée par curseur. Les tables jointes et les sous-requêtes restent atteintes par une égalité. Pas de <code>scan</code> de précaution : une table déjà bornée est refusée (E0406).</li>
+<li><strong>Tri et groupement par expression.</strong> <code>group by date(b.start)</code>, <code>order by total desc</code>, <code>order by b.price * b.qty desc</code>. Un tri qu'un index ne sert pas se fait en mémoire : la vue porte <code>limit</code>, jamais <code>page</code>, et <code>limit</code> borne le résultat, pas la lecture.</li>
+<li><strong>Table jointe fixée par une clé unique.</strong> <code>from posts p join profiles a on a.user_id = p.author_id where a.handle = :handle</code> lit d'abord la ligne de <code>profiles</code>, puis pagine <code>posts</code> comme sous <code>p.author_id = ...</code>.</li>
+<li><strong>Recherche.</strong> <code>contains</code> est un filtre après lecture, jamais une borne : une recherche sans résultat lit toute la plage. <code>starts_with(x.w, :q)</code> sur une colonne indexée est un intervalle, comme une paire d'inégalités.</li>
+</ul>
+
+<h3 id="suites">Suites : <code>generate_series</code></h3>
+```lingot
+view free_slots(staff_id id, day date) as
+  select :day + interval '9 hours' + g.value * interval '30 minutes' as start
+  from generate_series(0, 17) g
+  where not exists (select 1 from bookings b
+    where b.staff_id = :staff_id
+      and b.start = :day + interval '9 hours' + g.value * interval '30 minutes')
+  order by g.value limit 18;
+policy free_slots: public;
+```
+<ul>
+<li><code>generate_series(a, b[, pas])</code>, en première source, avec un alias : une colonne <code>g.value</code> (<code>int</code>), bornes incluses. Bornes et pas sont des constantes de la requête, jamais nulles.</li>
+<li>Plus de 1 000 valeurs, ou un pas nul ou négatif : la requête échoue avec <code>overflow</code>.</li>
+<li>En tête d'une vue à <code>limit</code>, d'un <code>array(select ...)</code>, d'un <code>insert ... select</code> ou d'un <code>let</code>. Jamais dans un <code>exists</code>, une règle ni un <code>check</code>. Les tables se lient à <code>g.value</code> par une égalité, ou par des bornes calculées comme ici.</li>
+</ul>
+
+<h2 id="api">Exposer une API</h2>
+```lingot
+expose view my_notebooks as get "/api/notebooks";
+expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
+expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
+expose action rename_note as put "/api/notes/{id}";
+expose action delete_note as delete "/api/notes/{id}";
+expose view all_bookings or my_bookings as get "/api/bookings";
+```
+<ul>
+<li>Une vue s'expose en <code>get</code>, une action en <code>post</code>, <code>put</code> ou <code>delete</code>, sous sa règle. Le chemin commence par <code>/api/</code>.</li>
+<li>Paramètres : segments du chemin, puis chaîne de requête (<code>get</code>, <code>delete</code>) ou corps JSON (<code>post</code>, <code>put</code>, avec <code>Content-Type: application/json</code> ; un corps vide vaut <code>{}</code>). Un paramètre inconnu ou répété est refusé. Une route <code>delete</code> refuse un corps (415).</li>
+<li>Authentification : <code>Authorization: Bearer &lt;jeton&gt;</code> ; les cookies sont ignorés. Sur une route qui n'est pas <code>public</code>, un appel sans jeton reçoit 401 avant toute validation.</li>
+<li>Réponses : <code>{"rows": [...], "next_cursor": ...}</code> pour une liste, un objet pour <code>returns one</code> et pour le <code>return</code> d'une action (<code>{}</code> sans <code>return</code>). <code>expose view v as get "..." rows only;</code> rend <code>{"rows": [...]}</code> pour une vue à <code>limit</code>.</li>
+<li><code>or</code> : la première vue dont la règle admet l'appelant répond (le personnel voit tout, un client les siennes). Deux à quatre vues, mêmes colonnes, même forme, mêmes paramètres.</li>
+<li>Types JSON : nombre pour <code>id</code> et <code>int</code>, booléen, chaîne pour <code>text</code>, <code>date</code>, <code>timestamp</code>, <code>decimal</code> et les énumérations, le document tel quel pour <code>json</code>.</li>
+</ul>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Statut</th><th>Code</th><th>Cause</th></tr></thead>
+<tbody>
+<tr><th>400</th><td><code>invalid_param</code></td><td>paramètre absent, inconnu ou mal formé ; la réponse porte <code>param</code> et <code>expected</code></td></tr>
+<tr><th>400</th><td>le code du <code>check</code></td><td>un <code>check</code> d'action ou de vue a échoué (ou son <code>status</code> : 403, 404, 409, 422)</td></tr>
+<tr><th>400</th><td><code>invalid_json</code>, <code>invalid_cursor</code>, <code>too_costly</code></td><td>corps illisible, curseur d'une autre requête, budget dépassé</td></tr>
+<tr><th>401</th><td><code>unauthenticated</code></td><td>jeton absent ou invalide</td></tr>
+<tr><th>403</th><td><code>forbidden</code></td><td>règle refusée</td></tr>
+<tr><th>404</th><td><code>not_found</code></td><td>vue <code>returns one</code> sans ligne, ou route inconnue</td></tr>
+<tr><th>405, 413, 415</th><td><code>method_not_allowed</code>, <code>body_too_large</code>, <code>unsupported_media_type</code></td><td>mauvaise méthode (avec <code>Allow</code>), corps de plus de 64 Kio, corps non JSON</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="forme">Forme des réponses</h2>
+<p>Quand un contrat JSON est écrit d'avance, ces constructions donnent la forme attendue sans toucher aux réponses existantes.</p>
+```lingot
+view staff_bookings(staff_id id, since date = null) as
+  check :since is null or :since >= today() - 365 else 'too_far_back' status 422
+  select b.id, b.start, s.id as service.id, s.name as service.name,
+         c.name as client.name
+  from bookings b join services s on s.id = b.service_id
+    left join clients c on c.id = b.client_id
+  where b.staff_id = :staff_id
+    and (:since is null or b.start >= :since + interval '0 seconds')
+  order by b.start, b.id page 50 max 100;
+
+view booking(id id) returns one as
+  select b.id, b.start, s.name as service.name
+  from bookings b join services s on s.id = b.service_id
+  where b.id = :id and b.client_id = session.user_id;
+
+expose view staff_bookings as get "/api/staff/{staff_id}/bookings";
+expose action create_booking as post "/api/bookings" status 201 returns booking(id => id);
+```
+<ul>
+<li><strong>Objets imbriqués.</strong> <code>s.name as service.name</code> rend <code>{"id": 41, "service": {"id": 3, "name": "Coupe"}, "client": {"name": null}}</code>. Un seul niveau ; l'objet prend la place de sa première clé. Après un <code>left join</code> sans ligne, l'objet reste et ses valeurs sont <code>null</code>. Gabarit : <code>{{b.service.name}}</code>.</li>
+<li><strong>Taille de page choisie.</strong> <code>page 50 max 100</code> : l'appelant passe <code>?limit=20</code> (1 à 100, sinon <code>invalid_param</code>). Une page la transmet par <code>limit int = null</code> et <code>limit =&gt; :limit</code>. Le curseur reste valable d'une taille à l'autre.</li>
+<li><strong>Conditions d'entrée.</strong> Jusqu'à huit <code>check ... else '&lt;code&gt;' [status n]</code> entre <code>as</code> et <code>select</code>, sans <code>;</code>. Ils sont jugés après la règle et répondent un code au lieu d'une liste vide. Une page qui charge la vue affiche la page d'erreur du statut.</li>
+<li><strong>Réponse par une vue.</strong> <code>returns booking(id =&gt; id)</code> : une fois l'action validée, le corps est celui de <code>GET</code> sur cette vue <code>returns one</code>, lue sous sa propre règle. <code>id</code> (sans <code>:</code>) est une valeur du <code>return</code> ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond, mais l'action a eu lieu.</li>
+<li><strong>Listes calculées.</strong> <code>array(select ... from generate_series(0, 35) g where ... order by g.value limit 36) as slots</code> rend une liste dans l'objet. Une seule expression sans alias rend une liste de valeurs (<code>["...", "..."]</code>).</li>
+</ul>
+<p>Un contrat qui nomme autrement les codes du serveur les renomme dans <code>lingot.toml</code>. Les codes des <code>check</code>, écrits par l'auteur, ne se renomment pas. Le statut ne change pas, et l'en-tête <code>X-Lingot-Error</code> et le journal gardent le code d'origine.</p>
+```toml
+[api.errors]
+invalid_param = "invalid"
+unauthenticated = "unauthorized"
+```
+
+<h2 id="decimaux">Nombres décimaux</h2>
+```lingot
+table articles (
+  id    id primary key,
+  name  text not null,
+  price decimal(2) not null,
+  rate  decimal(4) not null default 0.2,
+  stock int not null default 1
+);
+
+view by_price(lo decimal(2) = 0, hi decimal(2) = 1000000) as
+  select a.id, a.name, a.price,
+         round(a.price * a.rate, 2) as tax,
+         a.price * a.stock as value
+  from articles a
+  where a.price between :lo and :hi
+  order by a.price, a.id page 20 scan (articles);
+policy by_price: public;
+```
+<ul>
+<li><code>decimal(s)</code>, <code>s</code> de 1 à 9 : un nombre exact, jamais un flottant. Il se trie, s'indexe et se pagine comme un entier.</li>
+<li>Entrée : <code>12.5</code>, <code>-0.05</code> ; ni exposant, ni virgule, ni espace. Plus de <code>s</code> décimales : <code>invalid_param</code>, jamais d'arrondi. Sortie : toujours <code>s</code> décimales (<code>12.50</code>), une chaîne en JSON.</li>
+<li><code>+</code>, <code>-</code> et les comparaisons entre décimaux de même échelle, ou avec un <code>int</code>. <code>decimal * int</code> garde l'échelle ; <code>decimal * decimal</code> les additionne. <code>round(x, n)</code> change d'échelle (au plus proche, moitié loin de zéro).</li>
+<li>Division : seulement <code>round(a / b, n)</code>. <code>sum</code>, <code>min</code>, <code>max</code> gardent l'échelle et ne débordent qu'au total final.</li>
+</ul>
+
+<h2 id="json">Documents JSON</h2>
+```lingot
+table offers (
+  id    id primary key,
+  ref   text not null,
+  title text,
+  raw   json not null,
+  unique (ref)
+);
+
+action save_offer(ref text, doc json = null) as
+begin
+  check :doc is not null else 'not_json';
+  insert into offers (ref, title, raw)
+  values (:ref, json_text(:doc, '/title'), :doc);
+end;
+policy save_offer: operator;
+
+view offer(id id) returns one as
+  select o.id, o.title, o.raw, json_int(o.raw, '/stock') as stock
+  from offers o where o.id = :id;
+policy offer: public;
+```
+<ul>
+<li><code>json</code> est un type de colonne et de paramètre : un document valide, 64 Kio et 33 niveaux au plus, clés en double refusées. L'API le reçoit et le rend tel quel ; un gabarit l'affiche en texte échappé.</li>
+<li>Lecture d'une partie par un pointeur JSON littéral : <code>json_text</code>, <code>json_int</code>, <code>json_decimal(j, '/p', 2)</code>, <code>json_bool</code>, <code>json_get</code> (un <code>json</code>), <code>json_id</code> (une clé, voir ci-dessous). Absent, <code>null</code> ou d'un autre type : <code>null</code>.</li>
+<li>La valeur lue se compare et se trie ; le document lui-même jamais (E0223) : ni comparaison, ni tri, ni index, ni <code>||</code>.</li>
+<li>Le document <code>null</code> est la valeur nulle. La réponse d'un <a href="/docs/runtime/#effets">effet externe</a> arrive dans <code>response.json</code>.</li>
+</ul>
+
+<h2 id="flux">Ingérer un flux : <code>json_each</code></h2>
+```lingot
+action import_items(doc json) as
+begin
+  insert into items (list_id, title, pos)
+    select x.id, coalesce(json_text(e.value, '/title'), ''), e.index
+    from json_each(:doc, '/items') e
+    join lists x on x.id = json_id(e.value, '/list_id')
+    where x.owner = session.user_id;
+end;
+policy import_items: authenticated;
+```
+<ul>
+<li><code>from json_each(j, '/p') e</code> : une ligne par élément du tableau, <code>e.value</code> (<code>json</code>) et <code>e.index</code> (depuis 0). Seulement en tête du <code>select</code> d'un <code>insert ... select</code> d'action (E0408).</li>
+<li>Plus de 10 000 éléments : 400 <code>too_costly</code>, rien n'est écrit. Chaque élément compte dans le budget de lecture.</li>
+<li><code>json_id(e.value, '/p')</code> n'a qu'une place : la condition <code>on</code> d'une table jointe, <code>x.id = json_id(...)</code>. On écrit ensuite <code>x.id</code>, jamais la valeur lue. Un élément qui nomme la ligne d'un autre, une ligne absente ou un identifiant invalide ne donne aucune ligne, sans erreur.</li>
+<li><strong>E0409.</strong> Hors <code>operator</code>, chaque table que l'ingestion lit est à l'utilisateur par elle-même : <code>x.owner = session.user_id</code>, ou un <code>exists</code> sur sa clé depuis une <a href="/docs/access/#autorite">table d'autorité</a>. Une table partagée sans colonne de compte se déclare (<code>unscoped (t)</code>), et l'auteur répond alors du contrôle. Une action <code>public</code> n'ingère rien.</li>
+</ul>
+
+<h2 id="upsert">Mettre à jour sur conflit</h2>
+```lingot
+table prices (
+  id    id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  ref   text not null,
+  price decimal(2),
+  seen  int not null default 0,
+  unique (owner, ref)
+);
+
+action sync(doc json = null) as
+begin
+  insert into prices (ref, price)
+  select coalesce(json_text(e.value, '/ref'), ''), json_decimal(e.value, '/price', 2)
+  from json_each(:doc, '/items') e
+  where json_text(e.value, '/ref') is not null
+  on conflict (owner, ref) do update
+    set price = coalesce(excluded.price, prices.price), seen = prices.seen + 1;
+end;
+policy sync: authenticated;
+```
+<ul>
+<li>La cible <code>(owner, ref)</code> est exactement une contrainte <code>unique</code> de la table, jamais <code>id</code>. Sans cible, seul <code>on conflict do nothing</code> existe.</li>
+<li><code>set</code> lit <code>excluded.c</code> (la ligne proposée, défauts compris), <code>prices.c</code> (la ligne présente), les paramètres et variables ; pas de sous-requête, ni la clé, ni un <code>file</code>. Un <code>where</code> facultatif après <code>set</code> laisse la ligne telle quelle quand il est faux.</li>
+<li>Deux lignes de même clé dans une instruction : <code>unique_violation</code>, toute l'action est défaite.</li>
+<li>La mise à jour suit le <a href="/docs/access/#ecritures">contrôle des écritures</a> : une colonne de la clé reçoit <code>session.user_id</code> (ici par son défaut), un paramètre que la règle contrôle, l'<code>id</code> créé par l'action ou la clé d'une table jointe qui est à l'utilisateur. Sinon un compte écraserait la ligne d'un autre.</li>
+</ul>
+
+<h2 id="budgets">Budgets</h2>
+<p>Les règles de compilation disent comment une requête lit ; ces bornes disent combien. Un dépassement arrête la vue ou l'action avec 400 <code>too_costly</code>, et une action est annulée.</p>
+<ul>
+<li><strong>Lignes lues</strong> : 200 000 par vue ou par action (<code>[server] max_rows_read</code>, de 1 000 à 100 000 000). Les règles et les vues d'un <code>or</code> partagent le budget de la requête. Un tri en mémoire ne garde que ses <code>limit</code> meilleures lignes.</li>
+<li><strong>Octets JSON parcourus</strong> : 64 Mio par requête, non réglable.</li>
+<li><strong>Suppression</strong> : 100 000 lignes dépendantes au plus (<code>cascade</code> et <code>set null</code>).</li>
+<li><strong>Suites</strong> : 1 000 valeurs ; <strong>flux</strong> : 10 000 éléments ; <strong>calculs</strong> : <code>overflow</code> au-delà de 64 bits, et pour un texte produit de plus de 64 Kio.</li>
+<li>Les unités <code>operator</code> n'ont pas de budget de lignes. Pour écrire beaucoup de lignes sans tout retenir, voir <a href="/docs/runtime/#lots"><code>in batches</code></a>.</li>
+</ul>

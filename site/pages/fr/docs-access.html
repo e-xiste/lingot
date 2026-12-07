@@ -1,0 +1,213 @@
+path: /docs/access/
+section: docs
+title: Accès, écritures et comptes dans Lingot
+h1: Accès et comptes
+description: Règles d'accès, contrôle des écritures, tables d'autorité, inscription et connexion dans une action, mots de passe, jetons d'API et limites de connexion.
+---
+<p class="lede">Lingot refuse par défaut : une vue ou une action sans règle ne compile pas, et une action ne modifie que des lignes que sa règle contrôle. Cette page dit ce que le compilateur vérifie, et comment écrire les comptes.</p>
+
+<h2 id="regles">Règles d'accès</h2>
+```lingot
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy catalogue:      public;
+```
+<ul>
+<li>Forme : <code>policy &lt;vue ou action&gt;: public | authenticated | operator | &lt;condition&gt; [unscoped (t1, ...)];</code>. Exactement une par vue et par action.</li>
+<li>Une condition lit les paramètres, <code>session.user_id</code>, des prédicats et des <code>exists (...)</code>. Elle doit dépendre de l'utilisateur : <code>policy v: :a = :a;</code> est refusée (E0304). Une condition implique <code>authenticated</code>.</li>
+<li>La règle est jugée avant tout le reste, dans la transaction de l'action : un appelant refusé n'apprend rien (401 ou 403, jamais le code d'un <code>check</code>). Une écriture refusée répond 403, que la ligne existe ou non.</li>
+<li><code>operator</code> réserve une unité à l'exploitant, qui se présente par un en-tête secret : voir <a href="/docs/runtime/#operateur">l'opérateur</a>.</li>
+</ul>
+
+<h2 id="ecritures">Contrôle des écritures</h2>
+<p>Promesse : une action ne modifie (<code>update</code>, <code>delete</code>, mise à jour sur conflit, changement de mot de passe) que des lignes que sa règle contrôle. Sinon <code>lingot check</code> rend E0305, avec une correction qui nomme la table et la colonne. Une action <code>public</code> suit la même règle.</p>
+<p>Une écriture est couverte quand son <code>where</code> porte, reliée par <code>and</code>, l'une de ces égalités sur la ligne écrite :</p>
+<ul>
+<li><strong>La ligne est à l'utilisateur</strong> : <code>owner = session.user_id</code>, sur une colonne de compte (<code>references auth_user(id)</code> ou <code>default session.user_id</code>).</li>
+<li><strong>La règle contrôle le paramètre</strong> : <code>notebook_id = :notebook_id</code>, quand la règle vérifie <code>:notebook_id</code> pour la même table (ici <code>notebooks</code>). Le droit sur le conteneur vaut pour son contenu.</li>
+<li><strong>Un <code>exists</code> relie la ligne à l'utilisateur</strong> : <code>and can_edit(notebook_id)</code>, corrélé à la ligne par une clé étrangère.</li>
+<li><strong>La ligne vient d'être créée</strong> : <code>id = :x</code>, où <code>:x</code> vient d'un <code>let x = insert ... returning id</code> de la même action.</li>
+</ul>
+```lingot
+action clear_pinned(notebook_id id) as
+begin
+  update notes set pinned = false where notebook_id = :notebook_id;
+end;
+policy clear_pinned: can_edit(:notebook_id);
+
+action rename_note(id id, title text) as
+begin
+  update notes set title = :title where id = :id and can_edit(notebook_id);
+end;
+policy rename_note: authenticated;
+
+action delete_my_note(id id) as
+begin
+  delete from notes where id = :id and author_id = session.user_id;
+end;
+policy delete_my_note: authenticated;
+```
+<ul>
+<li>Un paramètre désigne une table : une règle qui contrôle <code>:id</code> pour <code>items</code> ne couvre pas <code>delete from orders where id = :id</code>. Le message le dit en nommant les deux tables.</li>
+<li>Dans une règle à <code>or</code>, chaque branche contrôle le paramètre, ou est un contrôle de rôle (<code>is_owner(:id) or is_admin()</code> contrôle <code>:id</code>). <code>... or session.user_id is not null</code> ne contrôle rien.</li>
+<li>Ne couvrent rien : <code>is not null</code>, <code>&lt;&gt;</code>, un <code>or</code> dans le <code>where</code>, un calcul, un <code>case</code>, une valeur lue par <code>let ... = select</code> ou calculée par <code>let nom = expr</code>, un <code>id</code> sans <code>references</code>.</li>
+<li>La valeur écrite n'est pas contrôlée : donner sa ligne à un autre (<code>set owner = :other</code>) reste possible. <code>insert</code> n'est pas contrôlé par cette règle, mais les <a href="#autorite">tables d'autorité</a> en tiennent compte.</li>
+</ul>
+
+<h2 id="unscoped">Dérogation <code>unscoped</code></h2>
+```lingot
+action buy(item_id id) as
+begin
+  update stock set qty = qty - 1 where item_id = :item_id and qty > 0;
+  insert into orders (item_id) values (:item_id);
+end;
+policy buy: authenticated unscoped (stock);
+```
+<p>Une ligne qui n'appartient à personne (le stock d'un vendeur, un compteur partagé, un jeton de réinitialisation, l'action d'un administrateur) se déclare après la règle : <code>unscoped (t1, t2)</code>. Les <code>update</code> et <code>delete</code> de l'action sur ces tables ne sont plus soumis au contrôle ; l'auteur en répond.</p>
+<ul>
+<li>Pas de dérogation de précaution : une table que l'action n'écrit pas, déjà couverte ou nommée deux fois est refusée, avec la correction « remove it from <code>unscoped</code> ». Refusée aussi sur une vue et sur une règle <code>operator</code>.</li>
+<li>Pour un changement de mot de passe hors du compte courant : <code>unscoped (auth_user)</code>.</li>
+<li><code>lingot access</code> liste chaque dérogation en tête de son rapport, sous <code>review first</code>.</li>
+</ul>
+
+<h2 id="autorite">Tables d'autorité</h2>
+<p>Une règle s'appuie souvent sur une table de membres : <code>can_edit</code> lit <code>members</code>. Cette table ne prouve quelque chose que si personne ne peut y écrire librement. Si une action laisse chacun s'inscrire dans n'importe quel carnet, <code>can_edit(:notebook_id)</code> ne contrôle plus rien.</p>
+<p>Lingot suit donc chaque <strong>colonne identifiante</strong> (une colonne <code>references T(id)</code>, ou une colonne de compte <code>default session.user_id</code>). Elle est <strong>de confiance</strong> si chaque écriture de cette colonne, dans toute l'application, y met une valeur sûre :</p>
+<ul>
+<li><code>null</code>, ou l'<code>id</code> d'une ligne que l'action vient de créer ;</li>
+<li>un paramètre que la règle de l'action contrôle pour la même table ;</li>
+<li><code>session.user_id</code>, pour une colonne de compte ;</li>
+<li>la clé (ou une colonne de confiance) d'une ligne que l'instruction atteint et qui est à l'utilisateur ;</li>
+<li>un <code>coalesce</code> ou un <code>case</code> dont chaque valeur est sûre.</li>
+</ul>
+<p>Une colonne de compte peut recevoir un autre utilisateur si la même ligne est ancrée par une autre référence contrôlée : le propriétaire d'un carnet y ajoute un membre.</p>
+```lingot
+action share(notebook_id id, user_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, :user_id, 'reader');
+end;
+policy share: can_edit(:notebook_id);
+```
+<p>Une règle, un <code>exists</code> de <code>where</code> et une ingestion <code>json_each</code> ne s'appuient que sur des colonnes de confiance. Ajoutez une action qui écrit librement la référence, et ce qui s'appuyait dessus est refusé :</p>
+```lingot
+-- Chacun peut s'inscrire dans n'importe quel carnet :
+-- members.notebook_id n'est plus de confiance, et can_edit ne couvre plus rien.
+action join_notebook(notebook_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, session.user_id, 'reader');
+end;
+policy join_notebook: authenticated;
+```
+<ul>
+<li>L'erreur (E0305, ou E0409 pour une ingestion) nomme la colonne et l'écriture qui l'écarte : l'action ajoutée, son fichier et sa ligne. La correction commence par contrôler cette écriture.</li>
+<li>Dans une action qui porte <code>unscoped (t)</code>, les colonnes identifiantes de <code>t</code> qu'un <code>update</code> écrit ne sont pas sûres.</li>
+<li>Le calcul porte sur toute l'application : ajouter une action peut faire refuser la règle d'une autre.</li>
+<li><code>lingot access</code> a une section <code>authority</code> : <code>trusted: ...</code>, puis une ligne <code>not trusted: &lt;table&gt;.&lt;colonne&gt;: &lt;écriture&gt;</code> par colonne écartée.</li>
+<li>Limites : seules les colonnes identifiantes sont suivies, pas une colonne de rôle (un membre qui réécrit son propre rôle passe) ; un droit tiré d'un contenu survit au retrait du membre qui l'a créé. Appuyez une règle sur la table qui porte l'autorité, pas sur un contenu.</li>
+</ul>
+
+<h2 id="comptes">Inscription et connexion dans une action</h2>
+<p>Les formulaires <code>auth_signup</code> et <code>auth_login</code> suffisent pour un compte nu. Pour créer un profil avec le compte, ou choisir la page qui suit la connexion, une action les appelle :</p>
+```lingot
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/welcome' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'staff' then '/staff' else '/account' end as redirect;
+end;
+policy sign_in: public;
+```
+<ul>
+<li>Compte et profil : les deux ou aucun. La session s'ouvre si toute l'action réussit. Mêmes contrôles et mêmes codes que les actions fournies : <code>email_invalid</code>, <code>email_taken</code>, <code>password_too_short</code>, <code>invalid_credentials</code>, <code>rate_limited</code>.</li>
+<li>Pendant l'action, <code>session.user_id</code> garde sa valeur d'avant l'appel : utilisez <code>:uid</code>.</li>
+<li>Formes fixes : l'adresse et le mot de passe sont des paramètres passés tels quels ; un seul <code>auth_signup</code> ou <code>auth_login</code> par action.</li>
+<li><strong>Le mot de passe ne sort pas</strong> (E0218) : ni <code>return</code>, ni écriture, ni comparaison, ni journal. Seule lecture admise : <code>check length(:password) &gt;= 12 else 'weak';</code>.</li>
+<li>L'<code>:uid</code> d'<code>auth_signup</code> désigne une ligne créée par l'action ; celui d'<code>auth_login</code> ne désigne rien.</li>
+<li>Une telle action ne s'expose pas en API (la session vit dans un cookie) et ne se planifie pas.</li>
+</ul>
+
+<h2 id="mot-de-passe">Mot de passe oublié ou changé</h2>
+```lingot
+action forgot_password(email text) as
+begin
+  let token = random_token();
+  insert into password_resets (user_id, token, expires_at)
+    select u.id, :token, now() + interval '30 minutes'
+    from auth_user u where u.email = lower(trim(:email));
+  insert into outbox (recipient, body)
+    select u.email, '/reset?token=' || :token
+    from auth_user u where u.email = lower(trim(:email));
+end;
+policy forgot_password: public;
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r
+            where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token' status 404;
+  delete from password_resets where user_id = :uid;
+  auth_set_password(:uid, :password);
+  return '/login' as redirect;
+end;
+policy reset_password: public unscoped (password_resets, auth_user);
+```
+<ul>
+<li><code>let t = random_token();</code> rend 43 caractères imprévisibles (32 octets du générateur du système). C'est sa seule forme. Un jeton rangé dans une table y est en clair : donnez-lui une expiration courte et supprimez-le à l'usage.</li>
+<li><code>auth_set_password(&lt;compte&gt;, :password);</code> remplace le mot de passe et ferme toutes les sessions du compte. Le compte est <code>session.user_id</code>, un paramètre que la règle contrôle, le compte créé par l'action, ou n'importe quel compte sous <code>unscoped (auth_user)</code>. Compte absent : <code>not_found</code>.</li>
+<li>Une adresse inconnue n'écrit rien et répond pareil. L'envoi de <code>outbox</code> revient à un programme de l'exploitant (<a href="/docs/runtime/#operateur">opérateur</a>) ou à un <a href="/docs/runtime/#effets">effet externe</a>.</li>
+</ul>
+
+<h2 id="jetons">Jetons d'API</h2>
+```lingot
+action change_password(password text) as
+begin
+  auth_set_password(session.user_id, :password);
+  auth_revoke_tokens(session.user_id, null);
+  return '/login' as redirect;
+end;
+policy change_password: authenticated;
+
+expose action auth_revoke_tokens as delete "/api/tokens";
+```
+<ul>
+<li>Un utilisateur crée un jeton par un formulaire <code>auth_create_token</code> (champ <code>label</code>) ; la page suivante le lit une seule fois dans <code>request.result.token</code>. Il l'envoie ensuite dans <code>Authorization: Bearer ...</code>.</li>
+<li><code>auth_revoke_tokens</code> supprime les jetons du compte courant qui portent ce libellé, tous si le libellé est vide. Par formulaire, par l'API (<code>DELETE /api/tokens?label=ci</code>, seule action <code>auth_*</code> qui s'expose) ou dans une action, sous les mêmes contrôles qu'<code>auth_set_password</code>.</li>
+<li>Un changement de mot de passe ferme les sessions mais garde les jetons : révoquez-les dans la même action si besoin.</li>
+</ul>
+
+<h2 id="sessions">Sessions et limites de connexion</h2>
+<ul>
+<li>Une session dure trente jours à compter de la connexion. Les sessions expirées sont purgées au fil de l'eau.</li>
+<li><code>[auth] login_attempts_per_minute</code> (10 par défaut) compte les échecs par adresse e-mail et par client sur les soixante dernières secondes ; au-delà, <code>rate_limited</code>. Une réussite ne remet rien à zéro.</li>
+<li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>
+<li>Le hachage des mots de passe passe par une file bornée, avec au plus 10 demandes à la fois par client (l'adresse IPv4, ou le préfixe /64 en IPv6) : une rafale reçoit <code>rate_limited</code> au lieu de retenir le serveur.</li>
+<li>Derrière un mandataire, déclarez-le (<code>[server] proxies = 1</code>) pour que le client soit la bonne adresse.</li>
+</ul>
+
+<h2 id="relire">Relire la sécurité</h2>
+<p><code>lingot access app</code> rend un rapport qui suffit à relire la sécurité sans ouvrir toute la source. Il commence par <code>review first</code> : unités <code>public</code>, vues ouvertes à tout compte et non bornées, écritures <code>unscoped</code>, parcours déclarés, colonnes dont une règle ne peut pas dépendre, réglages écartés du défaut.</p>
+<ul>
+<li>Pour chaque vue et action : sa règle, les tables lues et écrites, ses routes (page, API, formulaire, <code>schedule</code>), ses dérogations, et pour une vue la ligne <code>scope</code>, qui dit ce qui lie les lignes rendues à l'appelant.</li>
+<li><code>scope</code> vaut <code>user</code> (bornée par une colonne de compte), <code>references</code>, <code>partial</code>, <code>conditional</code> ou <code>none</code>. Seul <code>user</code> est un constat ; les autres veulent dire « non prouvé par la forme de la requête » et demandent de lire la règle.</li>
+<li>Puis les prédicats, toutes les routes avec leurs règles, la section <code>authority</code> et les réglages de sécurité de <code>lingot.toml</code>. <code>--json</code> rend la même chose en tableau.</li>
+</ul>
