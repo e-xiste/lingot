@@ -932,9 +932,30 @@ pub struct Action {
     /// Alias de chaque table lue : (emplacement, alias). `lingot explain` et
     /// `lingot access` les citent quand une table est lue deux fois.
     pub aliases: Vec<(usize, String)>,
+    /// Champ fautif de chaque code d'erreur, quand il est connu : (code,
+    /// rang du paramètre). Un `check` qui ne lit qu'un paramètre, une
+    /// contrainte `unique` dont une seule colonne, hors références, reçoit
+    /// un paramètre. Un code ambigu n'y figure pas. Lu par
+    /// `request.error_field`.
+    pub fields: Vec<(String, usize)>,
 }
 
 impl Action {
+    /// Le paramètre fautif d'un code d'erreur, s'il est connu.
+    pub fn field_of(&self, code: &str) -> Option<&str> {
+        let i = self.fields.iter().find(|f| f.0 == code)?.1;
+        self.params.get(i).map(|p| p.name.as_str())
+    }
+
+    /// Le paramètre de rang `i` peut-il être réécrit dans la page de retour
+    /// (`request.input.<nom>`) ? Ni un mot de passe (secret, ou nommé
+    /// `password` comme celui des actions intégrées), ni un fichier.
+    pub fn echoes(&self, i: usize) -> bool {
+        self.params
+            .get(i)
+            .is_some_and(|p| p.ty != ColType::File && p.name != "password" && !self.secrets.contains(&i))
+    }
+
     /// Statut HTTP d'un code d'erreur de cette action, par l'API.
     pub fn status_of(&self, code: &str) -> u16 {
         self.statuses.iter().find(|s| s.0 == code).map_or(400, |s| s.1)
@@ -1038,6 +1059,20 @@ pub struct Page {
     pub template: Vec<Op>,
     /// Nombre de variables de boucle.
     pub nvars: usize,
+    /// Mise en page de ses pages d'erreur (rang dans
+    /// `Program::error_layouts`).
+    pub error_layout: Option<usize>,
+}
+
+/// La mise en page d'un `layout` préparée pour les pages d'erreur : ses
+/// seuls chargements, et `{{> content}}` devenu [`Op::Slot`]. Rien de la
+/// page refusée n'y entre.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ErrorLayout {
+    pub file: String,
+    pub loads: Vec<Load>,
+    pub template: Vec<Op>,
+    pub nvars: usize,
 }
 
 /// `download "<chemin>" (...) from <vue>(...)` : route `GET` qui rend en
@@ -1126,6 +1161,11 @@ pub enum Src {
     RequestPath,
     RequestError,
     RequestResult(String),
+    /// `request.error_field` : le paramètre en cause du dernier échec.
+    RequestErrorField,
+    /// `request.input.<nom>` : la valeur saisie dans ce champ lors du
+    /// dernier échec (ni mot de passe, ni fichier).
+    RequestInput(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1166,6 +1206,9 @@ pub enum Op {
         attrs: Vec<Op>,
         then: Option<Vec<Op>>,
     },
+    /// Place du contenu dans une mise en page d'erreur : le titre et la
+    /// phrase de l'erreur.
+    Slot,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1183,6 +1226,10 @@ pub struct Program {
     pub statics: Vec<StaticFile>,
     /// Travaux planifiés par `schedule`.
     pub schedules: Vec<Schedule>,
+    /// Mises en page des pages d'erreur, une par `layout` utilisable.
+    pub error_layouts: Vec<ErrorLayout>,
+    /// Celle d'une route inconnue : la mise en page de la page de connexion.
+    pub fallback_layout: Option<usize>,
     /// Déclarations `migrate` : ce que la migration du schéma a le droit de
     /// supprimer ou de renommer.
     pub migrations: Vec<lingot_store::migrate::Directive>,

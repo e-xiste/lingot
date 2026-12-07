@@ -23,6 +23,13 @@ pub struct Render<'a> {
     pub back: &'a str,
     pub error: Option<&'a str>,
     pub result: &'a [(String, String)],
+    /// `request.error_field` : le paramètre en cause du dernier échec.
+    pub error_field: Option<&'a str>,
+    /// `request.input.<nom>` : les valeurs saisies lors du dernier échec.
+    pub input: &'a [(String, String)],
+    /// HTML de l'erreur placé par [`Op::Slot`] (bâti par le serveur, déjà
+    /// échappé). Vide hors d'une page d'erreur.
+    pub slot: &'a str,
     pub csrf: &'a str,
 }
 
@@ -30,9 +37,14 @@ static NULL: Value = Value::Null;
 
 impl<'a> Render<'a> {
     pub fn page(&self, page: &'a Page) -> String {
+        self.template(&page.template, page.nvars)
+    }
+
+    /// Rendu d'un gabarit compilé : une page, ou une mise en page d'erreur.
+    pub fn template(&self, template: &'a [Op], nvars: usize) -> String {
         let mut out = String::with_capacity(8192);
-        let mut vars: Vec<&'a [Value]> = vec![&[]; page.nvars];
-        self.ops(&page.template, &mut vars, &mut out);
+        let mut vars: Vec<&'a [Value]> = vec![&[]; nvars];
+        self.ops(template, &mut vars, &mut out);
         out
     }
 
@@ -52,6 +64,13 @@ impl<'a> Render<'a> {
             Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),
             Src::RequestPath => Cow::Owned(Value::text(self.path)),
             Src::RequestError => Cow::Owned(self.error.map_or(Value::Null, Value::text)),
+            Src::RequestErrorField => Cow::Owned(self.error_field.map_or(Value::Null, Value::text)),
+            Src::RequestInput(name) => Cow::Owned(
+                self.input
+                    .iter()
+                    .find(|(k, _)| k == name)
+                    .map_or(Value::Null, |(_, v)| Value::text(v)),
+            ),
             Src::RequestResult(name) => Cow::Owned(
                 self.result
                     .iter()
@@ -147,6 +166,7 @@ impl<'a> Render<'a> {
                         self.ops(body, vars, out);
                     }
                 }
+                Op::Slot => out.push_str(self.slot),
                 Op::Form { action, attrs, then } => {
                     out.push_str("<form method=\"post\" action=\"/_action/");
                     out.push_str(&self.program.actions[*action].name);
