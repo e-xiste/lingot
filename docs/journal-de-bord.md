@@ -346,3 +346,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 425 tests cargo ; binaire 5,5 Mo (3,8 avant TLS) ; spec 19 499 octets, 22 ressources MCP ; un appel `https://` réel et un certificat expiré refusé, essayés à la main.
 - **Écarts** : trois dépendances ajoutées pour TLS.
 - **Questions ouvertes** : nom supprimé puis réutilisé sur une base en retard (migrations) ; lecture du JSON d'une réponse ; attaque des effets par le testeur.
+
+## Rapport n° 21 et troisième sujet d'épreuve (7 décembre 2026)
+
+- **Fait** : file des effets équitable, plafonnée, paramètres par nom (rapport n° 21 et contre-essai) ; cahier des charges du réseau social réduit ; premier jet par un agent neuf ; mesures sur un million de messages.
+- **Mesures** : 427 tests cargo ; écritures simples 157 par seconde à 1 connexion, 15 777 à 256 ; réseau social : fil d'accueil 44 242 requêtes par seconde (99e centile 3 ms) sur 30,5 millions de lignes de fil, publication 2 305 par seconde (33 ms), diffusion à 50 000 abonnés en 25 s sans retenir les autres écritures plus de 362 ms.
+- **Écarts** : écritures concurrentes et vues maintenues à l'écriture retirées de l'ordre de travail, sur mesure ; un commit poussé avant lecture d'une suite faussée par une collision de port (suite repassée : 312/312).
+- **Questions ouvertes** : travaux par lots ; signal du direct par table ; nom supprimé puis réutilisé (migrations) ; forme du point d'extension ; interface riche.

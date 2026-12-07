@@ -715,3 +715,32 @@ Tests alignés, délibérément : `crates/lingot-exec/src/jobs.rs` (le test « a
 Documenté dans la recette, laissé tel quel : `then` qui échoue après un appel réussi ne reprend rien et n'appelle pas `else` ; `response.body` est écrit par le service distant ; pas de `perform` sous condition. Ouverts : `lingot access` ne dit pas quels arguments de `then` viennent de la réponse, ni qu'un `perform` est atteignable par `public` ; `Idempotency-Key` repart de 1 sur une base neuve ; un travail en attente inscrit par le binaire 1b0f941 n'est pas dans le nouvel échéancier (aucune base de production n'existe).
 
 Contre-essai du même jour (binaire 953f4aa) : les deux corrections tiennent (plafond exact à 10 000 sous 16 clients, compteur juste après arrêts brutaux et migration, valeurs suivant leur nom). Reste trouvé : deux effets engorgés prenaient les huit places (quatre chacun) et un effet sain attendait un délai d'appel. Corrigé : une place libre est réservée aux effets qui n'ont aucun appel en cours, dès que la source déclare plusieurs effets. Non revérifié par le testeur. Ouverts : un effet retiré avec 10 000 travaux en attente ne les clôt qu'au rythme de la livraison ; la purge à 7 jours n'a pas été observée.
+
+### Troisième sujet d'épreuve : le réseau social réduit, premier jet (7 décembre 2026)
+
+Un agent Claude Opus neuf, avec la seule documentation servie aux agents, a écrit `docs/10-reseau-cahier-des-charges.md` : 489 lignes de source et 216 de gabarits, 5 appels à `check` dont 2 en erreur, environ 30 minutes (chiffres de l'agent). Toutes les fonctions sont livrées et essayées par lui sur un petit jeu ; pas de suite d'acceptation, donc pas de taux de réussite. Non essayés : la mise à jour en direct dans un navigateur, les pages HTML des abonnés.
+
+Mesuré par moi sur le jeu complet (100 000 comptes, 1 000 000 de messages, 2 000 000 d'abonnements, 30,5 millions de lignes de fil, fichier de 7,3 Go ; import en 13 min 54 s, dont le hachage de 100 000 mots de passe), `ab`, 64 connexions gardées, pages HTML avec session :
+
+| Parcours | Requêtes par seconde | 99e centile | Cible |
+|---|---|---|---|
+| Fil d'accueil | 44 242 | 3 ms | 20 ms |
+| Profil du compte aux 1 000 messages | 43 128 | 3 ms | 20 ms |
+| Profil ordinaire | 79 208 | 2 ms | 20 ms |
+| Page d'un message | 119 417 | 1 ms | 20 ms |
+| Notifications | 126 236 | 1 ms | |
+| Recherche par préfixe | 110 915 | 1 ms | |
+| Publier, compte ordinaire | 2 305 | 33 ms | 100 ms |
+
+Publier depuis le compte aux 50 000 abonnés : réponse en 5 à 12 ms ; pendant la diffusion, les autres écritures (8 connexions) gardent un 99e centile de 291 ms et un maximum de 362 ms (cible : 1 s) ; le message arrive chez le premier abonné en 1,1 s et chez le dernier en 25 s.
+
+**Ce que l'essai tranche.** Le fil d'actualité s'écrit sans « vues maintenues à l'écriture » : la copie à l'écriture, par `insert ... select`, suffit et se lit en 3 ms. Ce chantier quitte la feuille de route tant qu'une application ne le réclame pas. Ce qui manque est autour :
+
+1. **Travaux par lots.** Diffuser à 50 000 abonnés dans une seule transaction prenait 4 à 8,5 s et retenait toutes les écritures. L'agent a écrit à la main une diffusion par lots de 2 000 par seconde (deux tables de travail, une action planifiée), qui double les écritures et plafonne à 25 s. Il faut une construction : une action qui se poursuit par lots en arrière-plan.
+2. **Grosses suppressions.** Supprimer un message aimé 50 000 fois retient les écritures plusieurs secondes ; au-delà du budget de lignes, la suppression échoue. Même remède.
+3. **Signal du direct par table** : pendant une diffusion, toutes les pages ouvertes se relisent chaque seconde.
+4. **Trois manques du langage**, en cours de correction : vue paginée atteinte par la clé unique d'une table jointe (`/u/{handle}`), `on delete set null`, `starts_with`.
+5. `if` dans une action ; `exists` dans une projection ; lire une table de travail sans écrire une vue.
+6. Documentation : `id` exigé à l'import, `serve` qui refuse après un changement d'index, `127.0.0.1` admis (corrigés) ; `limit` dans `insert ... select`, `unscoped` (à faire).
+
+Limites de cette mesure : un seul jet, un seul agent ; `ab` sur la même machine que le serveur ; fil lu pour deux comptes seulement ; pas de mélange lectures et écritures ; la recopie d'un identifiant dans les messages (contournement du manque n° 4) avantage les lectures de profil.
