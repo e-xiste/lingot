@@ -45,6 +45,11 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 async fn start(name: &str) -> u16 {
+    start_with(name, "").await
+}
+
+/// Comme `start`, avec des lignes ajoutées sous `[auth]`.
+async fn start_with(name: &str, auth: &str) -> u16 {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let dir = std::env::temp_dir().join(format!("lingot-web-limit-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -52,6 +57,7 @@ async fn start(name: &str) -> u16 {
     let toml = std::fs::read_to_string(dir.join("app/lingot.toml")).unwrap();
     let toml = toml.replace("[server]\n", "[server]\nproxies = 1\n");
     assert!(toml.contains("proxies = 1"), "{toml}");
+    let toml = toml.replace("[auth]\n", &format!("[auth]\n{auth}"));
     std::fs::write(dir.join("app/lingot.toml"), toml).unwrap();
     let program = lingot_web::load_program(&dir.join("app")).unwrap();
     let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
@@ -512,10 +518,12 @@ async fn signup_from(port: u16, client: &str, email: &str) -> Resp {
 
 /// Inscription limitée par client : dix tentatives par minute (réussies ou
 /// non), puis `rate_limited` ; un autre client n'est pas touché. Le
-/// contre-essai créait 1869 comptes en 12 s depuis une adresse.
+/// contre-essai créait 1869 comptes en 12 s depuis une adresse. La limite
+/// est réglée à dix : le défaut est passé à 300 (les suites d'acceptation
+/// inscrivent jusqu'à 125 comptes par minute depuis une adresse).
 #[tokio::test(flavor = "multi_thread")]
 async fn signups_are_limited_per_client() {
-    let port = start("signups").await;
+    let port = start_with("signups", "signups_per_minute = 10\n").await;
     let me = "198.51.100.70";
     for i in 0..9 {
         let r = signup_from(port, me, &format!("u{i}%40example.org")).await;

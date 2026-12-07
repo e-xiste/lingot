@@ -35,6 +35,7 @@ path = "data/todo.redb"
 
 - `[server] proxies = n` (0 à 4, 0 par défaut) : nombre de mandataires de confiance devant Lingot. L'adresse du client est alors la n-ième entrée de `X-Forwarded-For` en partant de la fin, celle qu'a écrite le mandataire le plus éloigné ; les entrées plus à gauche viennent du client et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
 - `[server] max_rows_read = n` (1 000 à 100 000 000, 200 000 par défaut) : lignes qu'une vue ou une action peut lire (section « Budget de lecture »).
+- `[auth] signups_per_minute = n` (1 à 1000, 300 par défaut) : tentatives d'inscription admises par client sur les soixante dernières secondes, réussies ou non (une adresse prise compte). Au-delà : `rate_limited`.
 - `[auth] login_attempts_per_minute = n` (1 à 1000, 10 par défaut) : échecs de connexion admis par minute, par adresse e-mail et par client. Seuls les échecs comptent, sur les soixante dernières secondes ; la limite atteinte, `auth_login` rend `rate_limited` jusqu'à ce que le plus ancien de ces échecs sorte de la fenêtre.
 
 ## 2. Lexique
@@ -1074,7 +1075,7 @@ Trois limites à connaître pour lire cette ligne (formulées par l'agent testeu
 
 **3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
 
-**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
+**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
 
 `--json` rend un tableau. Les entrées de vues et d'actions viennent d'abord, avec leurs clés d'avant (`name`, `kind`, `policy`, `reads`, `writes`, et selon le cas `scans`, `declared_scans`, `auth`, `unscoped`, `or`) et, en plus, `scope` (`{"kind", "by": [...], "where": [...]}`, vues), `routes`, `form` (actions) et `api`. Suivent des éléments d'autres `kind` : `predicate` (`name`, `params`, `body`), `route` (`name`, `via`, `method`, `path`, `policy`, `targets` : `[{"kind", "name", "policy", "role"}]`, `role` valant `load <nom>`, `alternative` ou `response`, absent pour la cible même) et `setting` (`name`, `value`, `default`). Qui ne veut que les vues et les actions filtre sur `kind`.
 
@@ -1507,3 +1508,8 @@ Précisions après le rapport n° 28 (7 décembre 2026) :
 - La file vaut aussi pour l'inscription et le changement de mot de passe, qui peuvent donc rendre `rate_limited`.
 - La clé du limiteur est l'empreinte SHA-256 de l'adresse normalisée et le client. Une adresse de plus de 254 octets reçoit `invalid_credentials` sans hachage.
 - Le client est l'adresse IPv4, ou le préfixe /64 en IPv6 (`::ffff:a.b.c.d` compte comme IPv4). `X-Forwarded-For` lit `ip`, `ip:port`, `[v6]` et `[v6]:port` ; une entrée illisible donne l'adresse du mandataire.
+
+Précisions après le contre-essai du rapport n° 28 (7 décembre 2026) :
+
+- Une demande de hachage (connexion, inscription, changement de mot de passe) prend d'abord une des places de son client (IPv4, ou /64 en IPv6) : au plus 10 à la fois, en attente ou en cours ; au-delà, `rate_limited` tout de suite. Elle prend ensuite une place dans la file globale ; file pleine, elle attend au plus une seconde, dans l'ordre d'arrivée, puis `rate_limited`. L'attente ne tient ni verrou ni place de hachage ; une requête abandonnée rend sa place de client.
+- L'inscription compte avant tout contrôle dans `[auth] signups_per_minute` (300 par défaut). Une tentative refusée pour la limite n'est pas comptée ; une tentative comptée n'est jamais rendue.

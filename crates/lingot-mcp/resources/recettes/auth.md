@@ -32,7 +32,7 @@ page "/login" ()  render "login.html" layout "base.html";
 ```
 
 - `auth_signup` et `auth_login` ouvrent la session. Codes : `email_invalid`, `email_taken`, `password_too_short`, `invalid_credentials`, `rate_limited`.
-- `rate_limited` : après 10 échecs dans la minute pour une adresse e-mail et un client, même le bon mot de passe est refusé jusqu'à la minute suivante. Réglage : `[auth] login_attempts_per_minute`.
+- `rate_limited` : après 10 échecs en 60 s pour une adresse e-mail et un client, même le bon mot de passe est refusé. Réglages : `[auth] login_attempts_per_minute`, et `signups_per_minute` (300) pour l'inscription.
 - Derrière un mandataire, écris `[server] proxies = 1` (le nombre de mandataires, 0 à 4), sinon tous les visiteurs comptent pour un seul client. Sans mandataire, laisse 0 : sinon `X-Forwarded-For` forgé lève la limite.
 - Les actions `auth_*` n'ont pas de `policy` : n'en écris pas.
 - Profil créé à l'inscription, page selon le rôle : `lingot://recettes/comptes`. Mot de passe oublié ou changé : `lingot://recettes/mot-de-passe`.

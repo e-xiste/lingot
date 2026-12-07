@@ -115,7 +115,7 @@ pub const DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE: u32 = 10;
 /// Une personne s'inscrit une fois ; dix par minute laissent passer un
 /// réseau entier derrière une adresse (NAT) et ramènent une inscription en
 /// masse depuis un client à 600 comptes par heure au plus.
-pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 10;
+pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 300;
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de

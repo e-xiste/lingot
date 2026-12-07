@@ -883,13 +883,13 @@ fn proxy_and_login_limit_are_checked() {
     }
 }
 
-/// `[auth] signups_per_minute` (contre-essai du rapport n° 28) : dix par
-/// défaut, de 1 à 1000.
+/// `[auth] signups_per_minute` (contre-essai du rapport n° 28) : 300 par
+/// défaut (d'abord dix, relevé pour les suites d'acceptation), de 1 à 1000.
 #[test]
 fn signup_limit_is_checked() {
     let with = |auth: &str| TOML.replace("password_min_length = 8", &format!("password_min_length = 8\n{auth}"));
     let config = check(&app("", HOME, TOML)).program.unwrap().config;
-    assert_eq!(config.signups_per_minute, 10);
+    assert_eq!(config.signups_per_minute, 300);
     let res = check(&app("", HOME, &with("signups_per_minute = 1000")));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
     assert_eq!(res.program.unwrap().config.signups_per_minute, 1000);
