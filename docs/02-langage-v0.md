@@ -1427,3 +1427,15 @@ Remplace « le signal est global » de la section `lingot-live`.
 - `?user=` ou `?state=` répété sur `/_lingot/jobs` : 400 `invalid_param`.
 - Arrêt : une connexion dont la requête n'est pas arrivée en entier 1 s après le signal est coupée ; seule une requête reçue en entier a droit à `LINGOT_STOP_SECONDS`. Code 0 dès que la base est fermée, même si des connexions ont été coupées (la ligne d'arrêt les compte). Code 1 : second signal, délai total dépassé, fermeture ratée.
 - `lingot migrate` interrompu avant sa validation : `lingot: interrupted, nothing was written`, code 143 ou 130.
+
+### Direct : précisions après le rapport n° 24 (7 décembre 2026)
+
+Remplacent, dans les deux sections précédentes : « n'exige pas de session », « plus `auth_user` si le rendu dépend de l'appelant », « un flux sans `page` reçoit toute écriture », et « un mot de passe changé, une session fermée » parmi ce qui ne compte pas.
+
+- Une page lit les tables des vues de ses `load`, avec leurs sous-requêtes, leurs `check` et leur règle ; `auth_user` seulement si l'une d'elles la lit. L'inscription d'un tiers ne prévient plus les pages de compte.
+- `GET /_lingot/live?page=<chemin>` résout le chemin comme le routeur. Si la page renvoie un anonyme à la connexion, le flux exige une session valide : sinon 401, sans flux. Seule la session est jugée, pas la règle complète de chaque vue.
+- En `serve`, un chemin qui n'est pas une page, ou `page` absent : 404. Il n'existe plus de flux « toute écriture ». En `dev`, un tel flux s'ouvre, ne reçoit que rechargements et changements d'horloge, et s'abonne à sa page si un rechargement la fait naître.
+- `page` de plus de 2 048 octets : 400.
+- Après `auth_set_password` ou `auth_logout`, les flux du compte, et eux seuls, sont prévenus ; le flux d'une page à session dont la session vient d'être fermée se termine. La relecture est redirigée, le script recharge la page.
+- Script `lingot-live 3` : sur un refus à l'ouverture du flux, il relit la page une fois (rechargement si elle est redirigée ou refusée), puis retente le flux toutes les 10 s.
+- Les jetons d'API restent valables après un changement de mot de passe, et rien ne permet d'en révoquer un : manque connu.
