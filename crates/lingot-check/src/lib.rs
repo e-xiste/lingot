@@ -1374,9 +1374,62 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
             .collect();
         authority::compute(&c.schema, &sites, c.files)
     };
+    // Les colonnes qui rangent les lignes de leur table derrière une règle
+    // (rapport n° 37) : un `insert` n'y dépose qu'une valeur contrôlée.
+    let guards = {
+        let mut reads: Vec<authority::Read> = Vec::new();
+        for v in views.iter().flatten() {
+            let names: Vec<&str> = v.params.iter().map(|p| p.name.as_str()).collect();
+            reads.push(authority::Read {
+                query: &v.query,
+                policy: &v.policy,
+                policy_text: &v.policy_text,
+                names: names.clone(),
+                by: format!("view `{}`", v.name),
+            });
+            if let Policy::Expr(e) = &v.policy {
+                for q in authority::policy_reads(e) {
+                    reads.push(authority::Read {
+                        query: q,
+                        policy: &v.policy,
+                        policy_text: &v.policy_text,
+                        names: names.clone(),
+                        by: format!("the policy of view `{}`", v.name),
+                    });
+                }
+            }
+        }
+        for (i, _, p) in &pending {
+            let Some(act) = &actions[*i] else { continue };
+            let names: Vec<&str> = act.params.iter().chain(&act.lets).map(|p| p.name.as_str()).collect();
+            if let Policy::Expr(e) = &act.policy {
+                for q in authority::policy_reads(e) {
+                    reads.push(authority::Read {
+                        query: q,
+                        policy: &act.policy,
+                        policy_text: &p.rule_text,
+                        names: names.clone(),
+                        by: format!("the policy of action `{}`", act.name),
+                    });
+                }
+            }
+            for st in &act.stmts {
+                if let CStmt::LetSelect { query, .. } | CStmt::InsertSelect { query, .. } = st {
+                    reads.push(authority::Read {
+                        query,
+                        policy: &act.policy,
+                        policy_text: &p.rule_text,
+                        names: names.clone(),
+                        by: format!("action `{}`", act.name),
+                    });
+                }
+            }
+        }
+        authority::guards(&c.schema, &reads, &trust)
+    };
     for (i, a, p) in &pending {
         let ok = match &actions[*i] {
-            Some(act) => check_writes(c, a, act, p, &trust),
+            Some(act) => check_writes(c, a, act, p, &trust, &guards),
             None => true,
         };
         if !ok {
@@ -2016,6 +2069,7 @@ fn check_writes(
     act: &Action,
     pending: &Pending,
     trust: &authority::Trust,
+    guards: &[authority::Guard],
 ) -> bool {
     let stmts = &act.stmts;
     let nparams = act.params.len();
@@ -2173,8 +2227,7 @@ fn check_writes(
     }
     // Une ingestion `json_each` ne rattache rien à une ligne d'autrui et ne
     // lit rien d'une ligne d'autrui (E0409) : chaque table qu'elle lit est à
-    // l'utilisateur par elle-même (`ingest.rs`). Un `insert` n'est pas soumis
-    // à E0305. `operator` en est dispensé.
+    // l'utilisateur par elle-même (`ingest.rs`). `operator` en est dispensé.
     if act.policy != Policy::Operator {
         // Les `insert ... select` menés par `json_each`, dans l'ordre de la
         // source : pour la position, l'alias et la forme du `where`.
@@ -2280,6 +2333,35 @@ fn check_writes(
             }
         }
     }
+    // Ligne déposée dans un conteneur gardé (rapport n° 37) : un `insert`
+    // qui met une valeur non sûre pour `D` dans `M.c`, quand une lecture
+    // range les lignes de `M` par `c` derrière une règle. Seule issue sans
+    // contrôler la valeur : `unscoped (D)`.
+    for dep in trust.deposits(&a.name.name) {
+        let Some(d) = authority::guarded_domain(&c.schema, dep.table, dep.col) else {
+            continue;
+        };
+        let Some(g) = guards.iter().find(|g| g.table == dep.table && g.col == dep.col) else {
+            continue;
+        };
+        if let Some(i) = unscoped.iter().position(|t| *t == d) {
+            used[i] = true;
+            continue;
+        }
+        // Une conséquence d'une colonne écartée par un autre dépôt refusé :
+        // seule la cause est nommée.
+        if !dep.root
+            && trust.causes_flagged(dep.deps, |t, col| {
+                authority::guarded_domain(&c.schema, t, col).is_some()
+                    && guards.iter().any(|g| g.table == t && g.col == col)
+            })
+        {
+            continue;
+        }
+        let (msg, fix) = deposit_error(c, &a.name.name, act, rule_text, d, &dep, g, trust);
+        c.err("E0305", a.name.span, msg, fix);
+        covered = false;
+    }
     if act.policy != Policy::Operator {
         // Pas de dérogation de précaution : chacune répond à une écriture
         // que la règle ne couvre pas.
@@ -2290,16 +2372,136 @@ fn check_writes(
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, and no `json_each` feed that reads rows of `{tn}` not tied to the user",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, no `json_each` feed that reads rows of `{tn}` not tied to the user, and no `insert` that puts a value of `{tn}` its policy does not control into a column that a view or a policy keeps behind its rule",
                         a.name.name
                     ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, or for a shared table read by a feed; an `insert` that creates a row is never checked",
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, for a shared table read by a feed, or for rows any user may put into a container kept behind a rule; an `insert` whose values the policy controls is never refused",
                 );
                 covered = false;
             }
         }
     }
     covered
+}
+
+/// Message et correction d'un `insert` qui dépose une ligne dans un
+/// conteneur gardé (rapport n° 37). La correction contrôle la valeur comme
+/// le fait la lecture qui garde le conteneur (sa règle, le paramètre
+/// renommé), ajoutée à la règle de l'action ; sinon par la colonne de
+/// propriétaire du conteneur ; sinon celle de l'écriture elle-même. Puis la
+/// dérogation `unscoped (D)`.
+#[allow(clippy::too_many_arguments)]
+fn deposit_error(
+    c: &Compiler,
+    an: &str,
+    act: &Action,
+    rule_text: &str,
+    d: usize,
+    dep: &authority::Deposit,
+    g: &authority::Guard,
+    trust: &authority::Trust,
+) -> (String, String) {
+    let schema = &c.schema;
+    let mn = &schema.tables[dep.table].name;
+    let cn = &schema.tables[dep.table].cols[dep.col].name;
+    let dn = &schema.tables[d].name;
+    let account = d == TABLE_AUTH_USER;
+    let shows = if account {
+        format!(
+            "{} keeps the rows of `{mn}` of an account for that account alone (by `{mn}.{cn}`, under its policy `{}`): the row would land among another user's rows",
+            g.by, g.rule
+        )
+    } else {
+        format!(
+            "{} keeps the rows of `{mn}` of a row of `{dn}` behind its policy `{}` (by `{mn}.{cn}`): the row would land in a row of `{dn}` of another user, among rows only the users that policy proves may see",
+            g.by, g.rule
+        )
+    };
+    let (note, first) = if dep.root {
+        (String::new(), String::new())
+    } else {
+        trust.note(schema, dep.deps).unwrap_or_default()
+    };
+    let msg = format!("{}, and {shows}{note}", dep.text);
+    let with_unscoped = |rule: String| {
+        if act.unscoped.is_empty() {
+            rule
+        } else {
+            let names: Vec<&str> = act.unscoped.iter().map(|t| schema.tables[*t].name.as_str()).collect();
+            format!("{rule} unscoped ({})", names.join(", "))
+        }
+    };
+    let control = match (dep.param, account) {
+        (Some(p), false) => {
+            let renamed = g
+                .param
+                .as_deref()
+                .filter(|q| g.rule_params.len() == 1 && g.rule_params[0] == *q)
+                .map(|q| rename_param(&g.rule, q, p));
+            let cand = renamed.or_else(|| {
+                writes::owner_col(schema, d)
+                    .map(|o| format!("exists (select 1 from {dn} x where x.id = :{p} and x.{o} = session.user_id)"))
+            });
+            match cand {
+                Some(cand) => {
+                    let rule = match act.policy {
+                        Policy::Expr(_) if rule_text.contains(" or ") => format!("({rule_text}) and {cand}"),
+                        Policy::Expr(_) => format!("{rule_text} and {cand}"),
+                        _ => cand,
+                    };
+                    format!(
+                        "in action `{an}`, control `:{p}` for `{dn}` as {} does: `policy {an}: {};`",
+                        g.by,
+                        with_unscoped(rule)
+                    )
+                }
+                None => dep.fix.to_string(),
+            }
+        }
+        _ => dep.fix.to_string(),
+    };
+    let escape = if act.policy == Policy::Operator {
+        None
+    } else if account {
+        Some(format!(
+            "if any user may give such a row to any account, say so: `policy {an}: {};` (listed by `lingot access` under `review first`): you then answer yourself for what lands there",
+            writes::unscoped_with(schema, rule_text, &act.unscoped, d)
+        ))
+    } else {
+        Some(format!(
+            "if any user may put rows into `{mn}` of any row of `{dn}` (a request to join, an inbox), say so: `policy {an}: {};` (listed by `lingot access` under `review first`): you then answer yourself for what lands there",
+            writes::unscoped_with(schema, rule_text, &act.unscoped, d)
+        ))
+    };
+    // Une écriture qui n'est non sûre que parce qu'une autre colonne est
+    // écartée : la correction ne vise que la cause (rapport n° 35, M3).
+    let fix = match (dep.root, escape) {
+        (false, Some(e)) if !first.is_empty() => format!("{first}{e}"),
+        (false, None) if !first.is_empty() => first.trim_end_matches("; or ").to_string(),
+        (_, Some(e)) => format!("{first}{control}; or {e}"),
+        (_, None) => format!("{first}{control}"),
+    };
+    (msg, fix)
+}
+
+/// Le texte d'une règle où le paramètre `:from` devient `:to`.
+fn rename_param(rule: &str, from: &str, to: &str) -> String {
+    let pat = format!(":{from}");
+    let mut out = String::new();
+    let mut rest = rule;
+    while let Some(i) = rest.find(&pat) {
+        let after = &rest[i + pat.len()..];
+        out.push_str(&rest[..i]);
+        if after.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_') {
+            out.push_str(&pat);
+        } else {
+            out.push(':');
+            out.push_str(to);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Le champ fautif de chaque code d'erreur d'une action (`Action::fields`) :

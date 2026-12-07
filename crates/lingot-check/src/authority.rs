@@ -101,6 +101,15 @@ use std::collections::HashMap;
 
 /// Une écriture qui écarte une colonne, lisible.
 struct Bad {
+    /// L'action qui écrit.
+    action: String,
+    /// Un `insert` (valeurs proposées d'une mise à jour sur conflit
+    /// comprises) : une ligne nouvelle, déposée par l'action.
+    insert: bool,
+    /// Le paramètre déclaré de l'action que l'écriture met dans la colonne.
+    param: Option<String>,
+    /// L'action porte `unscoped (D)`, `D` étant le domaine de la colonne.
+    exempt: bool,
     col: (usize, usize),
     /// L'écriture, son action, sa position et ce qui la rend non sûre.
     text: String,
@@ -914,6 +923,8 @@ struct Unsafe<'a> {
     /// Un `update` ou un `do update` qui réattribue une ligne à un autre
     /// compte (rapport n° 36, MA).
     reassign: bool,
+    /// Un `insert` : la ligne est nouvelle.
+    insert: bool,
     /// La colonne lue que l'écriture recopie : (table, colonne, la ligne est
     /// atteinte).
     read: Option<(usize, usize, bool)>,
@@ -996,6 +1007,7 @@ fn unsafe_writes<'a>(
                     value: None,
                     unscoped: true,
                     reassign: false,
+                    insert: false,
                     read: None,
                     deps: Vec::new(),
                     story: None,
@@ -1073,6 +1085,7 @@ fn unsafe_writes<'a>(
                 value,
                 unscoped: false,
                 reassign,
+                insert: others.is_some(),
                 read,
                 deps,
                 story,
@@ -1293,6 +1306,13 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
         }
     };
     Bad {
+        action: act.name.clone(),
+        insert: u.insert,
+        param: match u.value {
+            Some(CExpr::Param(p)) if *p < act.params.len() => names.get(*p).map(|n| n.to_string()),
+            _ => None,
+        },
+        exempt: act.unscoped.contains(&d),
         col: (u.table, u.col),
         text,
         fix,
@@ -1300,6 +1320,273 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
         launched: false,
         deps: Vec::new(),
     }
+}
+
+/// Un `insert` de l'action qui met une valeur non sûre dans une colonne
+/// identifiante (rapport n° 37) : de quoi juger s'il dépose une ligne dans
+/// un conteneur gardé.
+pub struct Deposit<'t> {
+    pub table: usize,
+    pub col: usize,
+    /// L'écriture, son action, sa position et ce qui la rend non sûre.
+    pub text: &'t str,
+    /// Comment la contrôler (correction de l'écriture elle-même).
+    pub fix: &'t str,
+    /// Le paramètre déclaré écrit, s'il y en a un.
+    pub param: Option<&'t str>,
+    /// Non sûre même si toutes les colonnes étaient de confiance.
+    pub root: bool,
+    /// Colonnes écartées dont dépend son jugement (si elle n'est pas une
+    /// cause première).
+    pub deps: &'t [(usize, usize)],
+}
+
+impl Trust {
+    /// Les causes premières de l'écart des colonnes `deps` sont toutes des
+    /// `insert` refusés pour eux-mêmes (`flagged`) : l'écriture qui n'en est
+    /// que la conséquence n'a pas à être nommée (rapport n° 35, M3 : jamais
+    /// l'écriture légitime écartée par contrecoup).
+    pub fn causes_flagged(&self, deps: &[(usize, usize)], flagged: impl Fn(usize, usize) -> bool) -> bool {
+        let mut roots: Vec<&Bad> = Vec::new();
+        for k in deps {
+            for b in self.roots_of(*k) {
+                if !roots.iter().any(|o| std::ptr::eq(*o, b)) {
+                    roots.push(b);
+                }
+            }
+        }
+        !roots.is_empty() && roots.iter().all(|b| b.insert && !b.exempt && flagged(b.col.0, b.col.1))
+    }
+
+    /// Les `insert` non sûrs de l'action, colonne par colonne.
+    pub fn deposits(&self, action: &str) -> Vec<Deposit<'_>> {
+        self.bad
+            .iter()
+            .filter(|b| b.insert && b.action == action)
+            .map(|b| Deposit {
+                table: b.col.0,
+                col: b.col.1,
+                text: &b.text,
+                fix: &b.fix,
+                param: b.param.as_deref(),
+                root: b.root,
+                deps: &b.deps,
+            })
+            .collect()
+    }
+}
+
+/// Domaine d'une colonne pour la règle du conteneur gardé : celui d'une
+/// colonne identifiante, pourvu qu'il ne soit pas `auth_user`, ou
+/// `auth_user` pour une colonne de compte `default session.user_id`
+/// (rapport n° 37). Une colonne `references auth_user(id)` sans ce défaut
+/// adresse un compte (notification, message, invitation) : son flot relève
+/// d'une limite de débit.
+pub fn guarded_domain(schema: &Schema, table: usize, col: usize) -> Option<usize> {
+    let d = id_domain(schema, table, col)?;
+    (d != TABLE_AUTH_USER || schema.tables[table].cols[col].default == DefaultKind::SessionUser).then_some(d)
+}
+
+/// Une lecture faite derrière une règle : vue (une page et une mise en page
+/// ne lisent que par des vues), règle d'accès d'une vue ou d'une action
+/// (prédicats développés), `select` d'une action.
+pub struct Read<'a> {
+    pub query: &'a Query,
+    pub policy: &'a Policy,
+    pub policy_text: &'a str,
+    /// Paramètres et variables de l'unité, par rang.
+    pub names: Vec<&'a str>,
+    /// Qui lit : « view `entries_of` », « the policy of action `x` ».
+    pub by: String,
+}
+
+/// Une colonne qui range les lignes de sa table derrière une règle : une
+/// lecture atteint une ligne de la table **par cette colonne**, depuis une
+/// racine sûre de sa règle.
+#[derive(Clone, Debug)]
+pub struct Guard {
+    pub table: usize,
+    pub col: usize,
+    pub by: String,
+    pub rule: String,
+    /// Le paramètre que la règle contrôle et que la lecture compare à la
+    /// colonne, s'il y en a un.
+    pub param: Option<String>,
+    /// Les paramètres que nomme la règle.
+    pub rule_params: Vec<String>,
+}
+
+/// Les requêtes qu'une lecture parcourt : la sienne, ses `exists` non niés
+/// de premier niveau, ses `array(...)` et sous-requêtes de valeur, de
+/// proche en proche.
+fn queries_of<'q>(q: &'q Query, out: &mut Vec<&'q Query>) {
+    out.push(q);
+    let mut subs: Vec<&'q Query> = Vec::new();
+    for t in crate::writes::top_terms(q) {
+        if let CExpr::Exists { query, negated: false } = t {
+            subs.push(query);
+        }
+    }
+    for e in &q.project {
+        crate::compile::visit_expr_ref(e, &mut |x| {
+            if let CExpr::Array(s) | CExpr::Scalar(s) = x {
+                subs.push(s);
+            }
+        });
+    }
+    for s in subs {
+        queries_of(s, out);
+    }
+}
+
+/// Les `exists` non niés d'une règle d'accès, où qu'ils soient.
+pub fn policy_reads(e: &CExpr) -> Vec<&Query> {
+    let mut out = Vec::new();
+    crate::compile::visit_expr_ref(e, &mut |x| {
+        if let CExpr::Exists { query, negated: false } = x {
+            out.push(&**query);
+        }
+    });
+    out
+}
+
+/// Les colonnes gardées de l'application (rapport n° 37). Le contrôle d'un
+/// paramètre par la règle de la lecture se juge sur l'intention de l'auteur,
+/// toutes colonnes de confiance (sinon une table de membres écrite
+/// librement ferait disparaître la garde même qu'elle devait porter). Une
+/// chaîne d'égalités, elle, ne passe que par des colonnes de confiance (ou
+/// des clés) : un conteneur atteint par une colonne que chacun écrit
+/// librement (`b.service_id` d'une réservation à soi) est choisi librement,
+/// il ne garde rien. Une règle `public` ou `operator` ne garde rien.
+pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
+    let all = Trust::all(schema);
+    // Une colonne de confiance, sans la noter parmi les colonnes consultées.
+    let sure = |t: usize, c: usize| c == 0 || trust.ok.get(t).and_then(|x| x.get(c)).copied().unwrap_or(true);
+    let mut out: Vec<Guard> = Vec::new();
+    for r in reads {
+        if !matches!(r.policy, Policy::Expr(_) | Policy::Authenticated) {
+            continue;
+        }
+        let rule_params: Vec<String> = {
+            let mut v: Vec<String> = Vec::new();
+            if let Policy::Expr(e) = r.policy {
+                crate::compile::visit_expr(e, &mut |x| {
+                    if let CExpr::Param(p) = x
+                        && let Some(n) = r.names.get(*p)
+                        && !v.iter().any(|m| m == n)
+                    {
+                        v.push(n.to_string());
+                    }
+                });
+            }
+            v
+        };
+        let mut qs = Vec::new();
+        queries_of(r.query, &mut qs);
+        let steps: Vec<(usize, usize)> = qs
+            .iter()
+            .flat_map(|q| q.steps.iter().map(|s| (s.slot, s.table)))
+            .collect();
+        let table_of = |slot: usize| steps.iter().find(|s| s.0 == slot).map(|s| s.1);
+        let eqs: Vec<crate::writes::TopEq> = qs.iter().flat_map(|q| top_eqs(q)).collect();
+        let controlled = |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.domain == d);
+        // Égalités entre deux colonnes de lignes de la lecture : (a, b).
+        let pairs: Vec<((usize, usize, usize), (usize, usize, usize))> = eqs
+            .iter()
+            .filter_map(|e| match *e.rhs {
+                CExpr::Col { slot, col } => table_of(slot).map(|t| ((e.slot, e.table, e.col), (slot, t, col))),
+                _ => None,
+            })
+            .collect();
+        // Racines : une ligne désignée par un paramètre que la règle
+        // contrôle, ou une colonne de compte égale à `session.user_id`.
+        let roots: Vec<(usize, usize)> = eqs
+            .iter()
+            .filter(|e| match e.rhs {
+                CExpr::Param(p) => {
+                    domain(schema, e.table, e.col).is_some_and(|d| d != TABLE_AUTH_USER && controlled(*p, d))
+                }
+                CExpr::SessionUser => crate::writes::is_session_eq(schema, e),
+                _ => false,
+            })
+            .map(|e| (e.slot, e.col))
+            .collect();
+        // Lignes atteintes sans passer par l'étape `skip` ni par la colonne
+        // `cut` (emplacement, colonne).
+        let reach = |skip: Option<usize>, cut: Option<(usize, usize)>| {
+            let mut reached: Vec<usize> = roots
+                .iter()
+                .filter(|r| Some(r.0) != skip && Some(**r) != cut)
+                .map(|r| r.0)
+                .collect();
+            let mut grown = true;
+            while grown {
+                grown = false;
+                for (a, b) in &pairs {
+                    if Some(a.0) == skip
+                        || Some(b.0) == skip
+                        || Some((a.0, a.2)) == cut
+                        || Some((b.0, b.2)) == cut
+                        || !crate::writes::same_row(schema, (a.1, a.2), (b.1, b.2))
+                    {
+                        continue;
+                    }
+                    for (x, xc, y) in [(a.0, (a.1, a.2), b.0), (b.0, (b.1, b.2), a.0)] {
+                        if reached.contains(&x) && !reached.contains(&y) && sure(xc.0, xc.1) {
+                            reached.push(y);
+                            grown = true;
+                        }
+                    }
+                }
+            }
+            reached
+        };
+        // La ligne de `M` n'est atteinte que par `c` : sinon `c` ne la range
+        // pas (une ligne déjà à l'utilisateur par son propre compte).
+        let only_by = |slot: usize, col: usize| !reach(None, Some((slot, col))).contains(&slot);
+        let mut add = |table: usize, col: usize, param: Option<String>| {
+            if !out.iter().any(|g| g.table == table && g.col == col) {
+                out.push(Guard {
+                    table,
+                    col,
+                    by: r.by.clone(),
+                    rule: r.policy_text.to_string(),
+                    param,
+                    rule_params: rule_params.clone(),
+                });
+            }
+        };
+        for e in &eqs {
+            let Some(d) = guarded_domain(schema, e.table, e.col) else {
+                continue;
+            };
+            if !only_by(e.slot, e.col) {
+                continue;
+            }
+            match e.rhs {
+                CExpr::Param(p) if controlled(*p, d) => add(e.table, e.col, r.names.get(*p).map(|n| n.to_string())),
+                CExpr::SessionUser if d == TABLE_AUTH_USER => add(e.table, e.col, None),
+                _ => {}
+            }
+        }
+        for (a, b) in &pairs {
+            for (m, u) in [(a, b), (b, a)] {
+                let Some(d) = guarded_domain(schema, m.1, m.2) else {
+                    continue;
+                };
+                if d != TABLE_AUTH_USER
+                    && m.0 != u.0
+                    && read_domain(schema, u.1, u.2) == Some(d)
+                    && sure(u.1, u.2)
+                    && reach(Some(m.0), None).contains(&u.0)
+                    && only_by(m.0, m.2)
+                {
+                    add(m.1, m.2, None);
+                }
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
