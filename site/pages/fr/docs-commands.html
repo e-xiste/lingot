@@ -2,7 +2,7 @@ path: /docs/commands/
 section: docs
 title: Commandes de Lingot et mise en production
 h1: Commandes et production
-description: Les commandes du binaire lingot, la configuration lingot.toml, les migrations de schéma, l'import de données CSV, les sauvegardes et ce qu'il faut savoir avant de servir une application.
+description: Les commandes du binaire lingot, la configuration lingot.toml, les migrations de schéma, l'import et l'export de données CSV, les sauvegardes et ce qu'il faut savoir avant de servir une application.
 ---
 <p class="lede">Un seul binaire fait tout : vérifier la source, expliquer une vue, relire la sécurité, servir l'application, migrer et sauvegarder la base.</p>
 
@@ -18,6 +18,7 @@ description: Les commandes du binaire lingot, la configuration lingot.toml, les 
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
+<tr><th><code>lingot export &lt;app&gt; &lt;dossier&gt;</code></th><td>Écrit les lignes de la base en CSV, dans le format de <code>import</code>, sans aucun secret.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
 <tr><th><code>lingot verify-backup &lt;fichier&gt;</code></th><td>Contrôle une sauvegarde et compte ses lignes par table.</td></tr>
@@ -120,6 +121,15 @@ lingot import app --dir donnees/
 ```
 <p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés ; un champ vide vaut <code>null</code>, une colonne absente prend son défaut. Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import. Une colonne <code>file</code> ne s'importe pas.</p>
 <p>Pour repartir de zéro, supprimez le fichier de données.</p>
+
+<h2 id="export">Exporter des données</h2>
+```sh
+lingot export app export-lundi/
+lingot import app --dir export-lundi/
+```
+<p><code>lingot export</code> écrit un fichier <code>&lt;table&gt;.csv</code> par table, dans le format que lit <code>lingot import</code>, et un manifeste <code>lingot-export.csv</code> qui donne, par table, le nombre de lignes et le prochain <code>id</code>. Importé dans une base vide de la même source, l'export redonne les mêmes lignes, les mêmes valeurs, les mêmes <code>id</code> et les mêmes compteurs : un <code>null</code> reste <code>null</code>, le texte vide s'écrit <code>""</code>, et les <code>id</code> des lignes supprimées ne reviennent pas. Un fichier tronqué ou modifié est refusé à l'import.</p>
+<p>Un export ne contient aucun secret : ni hachage de mot de passe, ni session, ni jeton d'API, ni la clé du serveur, ni le journal. <code>auth_user.csv</code> porte <code>id,email,created_at</code> : après un import, chaque compte doit choisir un nouveau mot de passe. Le contenu des fichiers téléversés n'est pas exporté ; une table qui a une colonne <code>file not null</code> est laissée de côté, et la commande le dit. Pour tout garder, faites une <a href="#sauvegarde">sauvegarde</a>.</p>
+<p>Le dossier ne doit pas exister ou doit être vide. L'export s'écrit dans un dossier temporaire voisin, en <code>0700</code>, fichiers en <code>0600</code>, puis prend son nom d'un seul renommage : une erreur ne laisse aucun fichier. Serveur en marche, la commande lit une sauvegarde à chaud prise par la socket du serveur, puis la retire : toutes les tables sont celles d'un même instant, et les écritures continuent. Une base d'un million de tâches s'exporte en moins d'une seconde serveur arrêté, en sept secondes à chaud.</p>
 
 <h2 id="sauvegarde">Sauvegarder et restaurer</h2>
 ```sh

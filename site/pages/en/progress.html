@@ -54,7 +54,7 @@ description: What is done, what is in progress and what remains before a complet
 <h3>3. Make operations possible</h3>
 <ul class="road">
 <li><span class="tag tag-done">Done</span>Hot backup and restore.</li>
-<li><span class="tag tag-todo">To do</span>Data export.</li>
+<li><span class="tag tag-done">Done</span>Data export.</li>
 <li><span class="tag tag-done">Done</span>Batched writes (<code>in batches</code>): a large write no longer holds the others.</li>
 <li><span class="tag tag-todo">To do</span>Production configuration: TLS, zero-downtime upgrade. Clean shutdown and secrets are done.</li>
 <li><span class="tag tag-todo">To do</span>Observability: metrics, structured logs, slow requests.</li>
@@ -93,6 +93,7 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>7 December 2026</dt>
+<dd><p><strong>Data export.</strong> <code>lingot export</code> writes every table as CSV, in the format <code>lingot import</code> reads back: imported into an empty database, the export gives back the same rows, values, ids and counters. No secret leaves: no password hash, no session, no token, no server key. A million tasks export in 0.8 s with the server stopped, in 6.6 s hot, without slowing writes. <a href="/docs/commands/#export">Exporting data</a>.</p></dd>
 <dd><p><strong>Hot backup.</strong> <code>lingot backup</code> copies the database while the server runs, without blocking reads or writes: a million tasks in 6 s, write throughput unchanged during the copy. <code>lingot restore</code> checks format and schema, and keeps the old database aside. The server writes the copy to a folder it picks, on the operator's request only. The tester found nothing severe but three medium defects, being fixed: the command handed the operator's secret to any process listening on the port, a restore to a missing database took no lock, and copies were readable by every account on the machine. Fixed: the command talks to the server over a Unix socket reserved to its account, with no secret at all; restore always takes the lock; copies are born readable by their owner only.</p></dd>
 <dd><p><strong>Two POC defects fixed.</strong> A refused form can now tell which field is at fault and show again what was typed, except passwords and files, without putting anything in the address. A refused or missing page is shown inside the application's layout, revealing nothing of the refused page.</p></dd>
 <dd><p><strong>JSON read cost bounded.</strong> The tester's counter-test showed that a row re-read by a join or a subquery could make each read scan 64 KiB: an anonymous request still held the write thread for 47 s. Each request now has a budget of 64 MiB of JSON text scanned; beyond it, it stops within a tenth of a second and writes nothing. A page of 1,000 rows that each read a 64 KiB document to the end still passes.</p></dd>

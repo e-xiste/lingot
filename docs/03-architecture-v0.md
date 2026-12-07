@@ -27,7 +27,7 @@ Une lecture traverse le serveur, le routeur, l'exécuteur et redb en lecture seu
 |---|---|---|
 | `lingot-syntax` | Analyse lexicale et syntaxique des `.lingot` et des gabarits, AST, positions | rien |
 | `lingot-check` | Résolution des noms, typage, règles d'accès, choix des index, plans, catalogue d'erreurs | `lingot-syntax` |
-| `lingot-store` | redb : encodage des lignes et des clés, tables, index, journal, compteurs, import CSV | redb |
+| `lingot-store` | redb : encodage des lignes et des clés, tables, index, journal, compteurs, import et export CSV, sauvegarde | redb |
 | `lingot-exec` | Interprétation des plans de vues et des actions, évaluation des règles | `lingot-check`, `lingot-store` |
 | `lingot-web` | Serveur hyper, routeur, sessions, authentification, formulaires, rendu des gabarits, passerelle JSON | `lingot-exec` |
 | `lingot-cli` | Binaire `lingot` et ses commandes | tous |
@@ -160,6 +160,10 @@ Pas de TLS dans le v0 : le serveur écoute en HTTP. La compression des réponses
 ## Import
 
 `lingot import <app> --dir <dossier>` lit un fichier `<table>.csv` par table, avec en-tête. Les `id` sont fournis par le fichier et les compteurs sont ajustés. `auth_user.csv` porte `id,email,password` en clair : les mots de passe sont hachés à l'import, en parallèle. L'import écrit par lots et construit les index à la fin.
+
+## Export (7 décembre 2026)
+
+`lingot export <app> <dossier>` (module `lingot_store::export`) lit une transaction de lecture redb et parcourt l'arbre de chaque table dans l'ordre des clés : chaque ligne est lue colonne par colonne dans ses octets (le texte sans copie), écrite en CSV dans un tampon d'un mégaoctet, sans passer par les index. Les fichiers naissent dans un dossier temporaire voisin, en `0600`, synchronisés ; le manifeste `lingot-export.csv` s'écrit en dernier ; le dossier est renommé sous le nom demandé. Serveur en marche, redb n'admet pas un second processus : la commande demande une sauvegarde à chaud par la socket du serveur (même chemin que `lingot backup`), sous le nom d'un fichier temporaire de sauvegarde de `backup_dir` (retiré par `sweep_orphans` si la commande est tuée), l'exporte, puis la retire. `lingot import` reconnaît le manifeste et lit alors le dossier de façon exacte (`null`, texte vide, compteurs, nombre de lignes).
 
 ## Ce qui est mesuré dès le v0
 

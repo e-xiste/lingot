@@ -54,7 +54,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h3>3. Rendre l'exploitation possible</h3>
 <ul class="road">
 <li><span class="tag tag-done">Fait</span>Sauvegarde et restauration à chaud.</li>
-<li><span class="tag tag-todo">À faire</span>Export des données.</li>
+<li><span class="tag tag-done">Fait</span>Export des données.</li>
 <li><span class="tag tag-done">Fait</span>Écritures par lots (<code>in batches</code>) : une grosse écriture ne retient plus les autres.</li>
 <li><span class="tag tag-todo">À faire</span>Configuration de production : TLS, mise à jour sans coupure. L'arrêt propre et les secrets sont faits.</li>
 <li><span class="tag tag-todo">À faire</span>Observabilité : métriques, journaux structurés, requêtes lentes.</li>
@@ -93,6 +93,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>7 décembre 2026</dt>
+<dd><p><strong>Export des données.</strong> <code>lingot export</code> écrit toutes les tables en CSV, dans le format que relit <code>lingot import</code> : réimporté dans une base vide, l'export redonne les mêmes lignes, valeurs, identifiants et compteurs. Aucun secret n'en sort : ni hachage de mot de passe, ni session, ni jeton, ni clé du serveur. Un million de tâches s'exporte en 0,8 s serveur arrêté, en 6,6 s à chaud, sans ralentir les écritures. <a href="/docs/commands/#export">Exporter des données</a>.</p></dd>
 <dd><p><strong>Sauvegarde à chaud.</strong> <code>lingot backup</code> copie la base pendant que le serveur tourne, sans bloquer ni lectures ni écritures : un million de tâches en 6 s, débit d'écriture inchangé pendant la copie. <code>lingot restore</code> contrôle format et schéma, et garde l'ancienne base de côté. Le serveur écrit la copie dans un dossier qu'il choisit, sur demande de l'opérateur seulement. Le testeur n'a rien trouvé de grave, mais trois défauts moyens, en cours de correction : la commande confiait le secret de l'opérateur à tout processus qui écoutait sur le port, une restauration vers une base absente ne prenait pas de verrou, et les copies étaient lisibles par tous les comptes de la machine. Corrigé : la commande parle au serveur par une socket Unix réservée à son compte, sans aucun secret ; la restauration prend toujours le verrou ; les copies naissent lisibles par le seul propriétaire.</p></dd>
 <dd><p><strong>Deux défauts du POC corrigés.</strong> Un formulaire refusé peut maintenant dire quel champ est en cause et réafficher ce qui a été tapé, sauf mots de passe et fichiers, sans rien mettre dans l'adresse. Une page refusée ou introuvable s'affiche dans la mise en page de l'application, sans rien montrer de la page refusée.</p></dd>
 <dd><p><strong>Coût des lectures JSON borné.</strong> Le contre-essai du testeur a montré qu'une ligne relue par une jointure ou une sous-requête pouvait faire parcourir 64 Kio à chaque lecture : une requête anonyme tenait encore le fil d'écriture 47 s. Chaque requête a maintenant un budget de 64 Mio de texte JSON parcouru ; au-delà, elle s'arrête en un dixième de seconde sans rien écrire. Une page de 1 000 lignes qui lit chacune un document de 64 Kio jusqu'au bout passe toujours.</p></dd>
