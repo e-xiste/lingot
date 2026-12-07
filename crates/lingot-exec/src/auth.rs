@@ -9,9 +9,9 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use lingot_check::ir::{Schema, Value};
 use lingot_store::rows::id_key;
 use lingot_store::schema::{
-    TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER,
+    TABLE_AUTH_USER, TREE_AUTH_PW, TREE_AUTH_SESSIONS, TREE_AUTH_TOKENS, TREE_AUTH_TOKENS_BY_USER, TREE_META,
 };
-use lingot_store::{Reader, WriteError, WriteTx, encode_key_part, insert_row};
+use lingot_store::{Reader, StoreError, WriteError, WriteTx, encode_key_part, insert_row};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -242,6 +242,12 @@ pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i
 
 /// Ouvre une session et rend la valeur du cookie. Seule son empreinte est
 /// stockée : une copie de la base ne donne aucune session.
+///
+/// Chaque session ouverte en examine `SWEEP_AT_LOGIN` autres et retire les
+/// expirées : la purge suit le rythme des connexions. Un tour complet d'un
+/// arbre de `S` sessions prend au plus `S / 4` connexions ; à rythme
+/// constant, l'arbre ne dépasse donc pas quarante jours de connexions
+/// (trente de validité, dix pour le tour), quel que soit ce rythme.
 pub fn create_session(w: &WriteTx, user: u64, now: i64) -> Result<String, ExecError> {
     let id: [u8; 32] = random_bytes();
     let token = b64_encode(&id);
@@ -249,7 +255,77 @@ pub fn create_session(w: &WriteTx, user: u64, now: i64) -> Result<String, ExecEr
     val[..8].copy_from_slice(&user.to_be_bytes());
     val[8..].copy_from_slice(&now.to_be_bytes());
     w.put(TREE_AUTH_SESSIONS, &sha256(token.as_bytes()), &val)?;
+    sweep_sessions(w, now, SWEEP_AT_LOGIN)?;
     Ok(token)
+}
+
+/// Sessions examinées par le balayage à chaque session ouverte.
+pub const SWEEP_AT_LOGIN: usize = 4;
+/// Sessions examinées par le balayage de fond (purge périodique du serveur,
+/// toutes les dix minutes) : quelques millisecondes du fil d'écriture.
+pub const SWEEP_PASS: usize = 10_000;
+/// Clé, dans `meta`, de la dernière session examinée par le balayage.
+const SWEEP_KEY: &[u8] = b"auth:sessions:sweep";
+
+/// Une session expirée : sa valeur a la forme connue, et elle a été créée il
+/// y a plus de `SESSION_MICROS` (la règle de `session_user`). Une valeur
+/// d'une autre forme n'est jamais retirée.
+fn session_expired(v: &[u8], now: i64) -> bool {
+    let Ok(created) = <[u8; 8]>::try_from(&v[8.min(v.len())..]) else {
+        return false;
+    };
+    v.len() == 16 && now - i64::from_be_bytes(created) > SESSION_MICROS
+}
+
+/// Bilan d'un passage du balayage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Sweep {
+    pub examined: usize,
+    pub removed: usize,
+}
+
+/// Balayage des sessions expirées. L'arbre est rangé par empreinte de jeton
+/// (aléatoire) : ni par compte ni par date. Le balayage le parcourt donc
+/// par tranches, dans l'ordre des clés, en reprenant après la dernière clé
+/// examinée (gardée dans `meta`) ; arrivé au bout, il repart du début au
+/// passage suivant. Un passage examine `budget` sessions au plus et ne
+/// retire que les expirées.
+pub fn sweep_sessions(w: &WriteTx, now: i64, budget: usize) -> Result<Sweep, StoreError> {
+    if budget == 0 {
+        return Ok(Sweep::default());
+    }
+    let mut cursor = Vec::new();
+    let resumed = w.get(TREE_META, SWEEP_KEY, &mut cursor)?;
+    let lo = if resumed {
+        std::ops::Bound::Excluded(cursor.as_slice())
+    } else {
+        std::ops::Bound::Unbounded
+    };
+    let mut done = Sweep::default();
+    let mut gone: Vec<Vec<u8>> = Vec::new();
+    let mut last = Vec::new();
+    w.scan(TREE_AUTH_SESSIONS, lo, std::ops::Bound::Unbounded, &mut |k, v| {
+        done.examined += 1;
+        if session_expired(v, now) {
+            gone.push(k.to_vec());
+        }
+        last.clear();
+        last.extend_from_slice(k);
+        Ok(done.examined < budget)
+    })?;
+    for k in &gone {
+        w.del(TREE_AUTH_SESSIONS, k)?;
+    }
+    done.removed = gone.len();
+    if done.examined < budget {
+        // Au bout de l'arbre : le passage suivant repart du début.
+        if resumed {
+            w.del(TREE_META, SWEEP_KEY)?;
+        }
+    } else {
+        w.put(TREE_META, SWEEP_KEY, &last)?;
+    }
+    Ok(done)
 }
 
 pub fn session_user(r: &impl Reader, token: &str, now: i64) -> Result<Option<u64>, ExecError> {
@@ -484,5 +560,144 @@ mod tests {
         for bad in ["", "a", "@b", "a@", "a b@c.d", "a@b@c", "a@.b", "a@b.", "a\n@b.c"] {
             assert!(!valid_email(bad), "{bad}");
         }
+    }
+
+    /// Une base aux seuls arbres système, dans un dossier temporaire.
+    fn store(name: &str) -> (lingot_store::Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lingot-auth-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let trees: Vec<String> = lingot_store::schema::SYS_TREES.iter().map(|t| t.to_string()).collect();
+        let store = lingot_store::Store::open(&dir.join("db.redb"), &trees, 1 << 20).unwrap();
+        (store, dir)
+    }
+
+    /// Écrit une session à la main : empreinte, compte, création.
+    fn put_session(w: &WriteTx, key: [u8; 32], user: u64, created: i64) {
+        let mut val = [0u8; 16];
+        val[..8].copy_from_slice(&user.to_be_bytes());
+        val[8..].copy_from_slice(&created.to_be_bytes());
+        w.put(TREE_AUTH_SESSIONS, &key, &val).unwrap();
+    }
+
+    fn sessions(store: &lingot_store::Store) -> Vec<Vec<u8>> {
+        let r = store.read().unwrap();
+        let mut out = Vec::new();
+        r.scan(
+            TREE_AUTH_SESSIONS,
+            std::ops::Bound::Unbounded,
+            std::ops::Bound::Unbounded,
+            &mut |k, _| {
+                out.push(k.to_vec());
+                Ok(true)
+            },
+        )
+        .unwrap();
+        out
+    }
+
+    const NOW: i64 = 1_800_000_000_000_000;
+
+    #[test]
+    fn the_sweep_removes_expired_sessions_only_and_in_bounded_slices() {
+        let (store, dir) = store("sweep");
+        // 300 sessions : un tiers expiré, un tiers à la limite exacte (encore
+        // valide), un tiers récent.
+        let mut expired = Vec::new();
+        let mut valid = Vec::new();
+        store
+            .write(true, |w| -> Result<(), StoreError> {
+                for i in 0..300u32 {
+                    let key = sha256(&i.to_be_bytes());
+                    let created = match i % 3 {
+                        0 => NOW - SESSION_MICROS - 1,
+                        1 => NOW - SESSION_MICROS,
+                        _ => NOW - 1_000_000,
+                    };
+                    put_session(w, key, 7, created);
+                    if i % 3 == 0 { expired.push(key) } else { valid.push(key) }
+                }
+                // Une valeur d'une autre forme n'est jamais retirée.
+                w.put(TREE_AUTH_SESSIONS, &[0u8; 32], b"odd")?;
+                Ok(())
+            })
+            .unwrap();
+        let total = sessions(&store).len();
+        assert_eq!(total, 301);
+
+        // Tranches de 64 : chaque passage examine 64 sessions au plus ; le
+        // tour complet en prend ceil(301 / 64) = 5, et retire tout l'expiré.
+        let mut passes = Vec::new();
+        loop {
+            let done = store.write(true, |w| sweep_sessions(w, NOW, 64)).unwrap();
+            assert!(done.examined <= 64, "{done:?}");
+            passes.push(done);
+            if done.examined < 64 {
+                break;
+            }
+        }
+        assert_eq!(passes.len(), 5, "{passes:?}");
+        assert_eq!(passes.iter().map(|p| p.examined).sum::<usize>(), total);
+        assert_eq!(passes.iter().map(|p| p.removed).sum::<usize>(), expired.len());
+        let left = sessions(&store);
+        assert_eq!(left.len(), total - expired.len());
+        for k in &expired {
+            assert!(!left.contains(&k.to_vec()));
+        }
+        for k in &valid {
+            assert!(left.contains(&k.to_vec()), "a valid session was removed");
+        }
+        assert!(left.contains(&vec![0u8; 32]));
+        // Au bout, le curseur est retiré : le passage suivant repart du début.
+        let r = store.read().unwrap();
+        assert!(!r.contains(TREE_META, SWEEP_KEY).unwrap());
+        drop(r);
+        let again = store.write(true, |w| sweep_sessions(w, NOW, 1000)).unwrap();
+        assert_eq!(
+            again,
+            Sweep {
+                examined: left.len(),
+                removed: 0
+            }
+        );
+
+        // Une microseconde plus tard, les sessions « à la limite » ont expiré.
+        let later = store.write(true, |w| sweep_sessions(w, NOW + 1, 1000)).unwrap();
+        assert_eq!(later.removed, 100);
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn opening_a_session_sweeps_a_few_others() {
+        let (store, dir) = store("login");
+        store
+            .write(true, |w| -> Result<(), StoreError> {
+                for i in 0..20u32 {
+                    put_session(w, sha256(&i.to_be_bytes()), 3, NOW - SESSION_MICROS - 1);
+                }
+                Ok(())
+            })
+            .unwrap();
+        // Chaque connexion examine `SWEEP_AT_LOGIN` sessions : quelques
+        // connexions suffisent à tout purger, sans parcours de l'arbre.
+        let mut tokens = Vec::new();
+        for _ in 0..15 {
+            let token = store
+                .write(true, |w| -> Result<String, ExecError> { create_session(w, 9, NOW) })
+                .unwrap();
+            tokens.push(token);
+        }
+        let r = store.read().unwrap();
+        for t in &tokens {
+            assert_eq!(
+                session_user(&r, t, NOW).unwrap(),
+                Some(9),
+                "a fresh session was removed"
+            );
+        }
+        drop(r);
+        assert_eq!(sessions(&store).len(), tokens.len(), "expired sessions are left");
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

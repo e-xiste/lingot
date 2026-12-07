@@ -10,17 +10,25 @@
 
 use crate::codec::RowLayout;
 use crate::db::{Reader, Store, StoreError, WriteTx};
+use crate::format;
 use crate::import::{IndexError, rebuild_table_indexes};
 use crate::rows::id_key;
-use crate::schema::{DefaultKind, OnDelete, Schema, TREE_FILES, TREE_META};
+use crate::schema::{DefaultKind, OnDelete, Schema, TREE_FILES, TREE_META, is_application_tree};
 use crate::value::{ColType, Value, day_of, now_micros, write_text};
 use std::ops::Bound;
 
 const KEY_TABLES: &[u8] = b"schema:tables";
 const KEY_INDEXES: &[u8] = b"schema:indexes";
 const KEY_MODEL: &[u8] = b"schema:model";
-/// Première ligne du modèle enregistré.
-const MODEL_HEAD: &str = "lingot-model 1";
+/// Première ligne du modèle enregistré. La forme 2 est celle de la 1 ; seule
+/// la tête change : les binaires d'avant `DATA_FORMAT`, qui ne relisent que
+/// la forme 1, prennent un modèle de forme 2 pour un modèle absent, et ne
+/// vident alors aucun arbre qu'ils ne connaissent pas (ils comparent la base
+/// à leur propre schéma). C'est la seule protection possible contre eux :
+/// ils ne lisent pas le format de la base.
+const MODEL_HEAD: &str = "lingot-model 2";
+/// Têtes relues : la forme 1 est celle des bases d'avant `DATA_FORMAT`.
+const MODEL_HEADS: [&str; 2] = ["lingot-model 1", MODEL_HEAD];
 
 /// Une déclaration `migrate` de la source.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -250,7 +258,7 @@ impl Model {
     /// Forme texte, une ligne par élément :
     ///
     /// ```text
-    /// lingot-model 1
+    /// lingot-model 2
     /// enum color
     ///   value red
     /// table notes
@@ -298,7 +306,7 @@ impl Model {
     /// Relit la forme texte. `None` : ce n'est pas un modèle de cette version.
     pub fn parse(text: &str) -> Option<Model> {
         let mut lines = text.lines();
-        if lines.next()? != MODEL_HEAD {
+        if !MODEL_HEADS.contains(&lines.next()?) {
             return None;
         }
         let mut m = Model::default();
@@ -1022,9 +1030,11 @@ fn apply(w: &WriteTx, cx: &Ctx, plan: &Plan) -> Result<(), Stop> {
         }
     }
 
-    // Arbres de l'ancien modèle que la source n'a plus : vidés.
+    // Arbres de table ou d'index de l'ancien modèle que la source n'a plus :
+    // vidés. Un arbre système inconnu a déjà fait refuser (`unknown_system_trees`) :
+    // il n'est jamais vidé.
     for name in &old.trees {
-        if !schema.trees.contains(name) {
+        if !schema.trees.contains(name) && is_application_tree(name) {
             w.clear(cx.tree(name)?)?;
         }
     }
@@ -1066,6 +1076,18 @@ pub fn recorded_model(store: &Store) -> Result<Option<Model>, StoreError> {
     Ok(meta(&r, KEY_MODEL)?.as_deref().and_then(Model::parse))
 }
 
+/// Arbres système du modèle enregistré que ce binaire ne connaît pas : ni
+/// arbre de table ou d'index de l'application (`is_application_tree`), ni
+/// arbre du schéma de la source (qui contient tous les arbres système de ce
+/// binaire). Ils viennent d'un binaire plus récent.
+pub fn unknown_system_trees<'a>(old: &'a Model, schema: &Schema) -> Vec<&'a str> {
+    old.trees
+        .iter()
+        .filter(|t| !is_application_tree(t) && !schema.trees.contains(t))
+        .map(String::as_str)
+        .collect()
+}
+
 const DIFFER: &str = "the tables declared by the source differ from the tables of the data file";
 
 /// Met la base au schéma de la source, selon `mode`, et enregistre le schéma.
@@ -1099,6 +1121,15 @@ pub fn sync_gated(
         && old_indexes.as_deref() == Some(indexes_fp.as_str())
         && old_model.as_deref() == Some(model_text.as_str())
     {
+        // Rien à migrer ; une base d'avant le format le reçoit.
+        if mode != Mode::DryRun {
+            let r = store.read()?;
+            let lower = format::recorded(&r)? < format::DATA_FORMAT;
+            drop(r);
+            if lower {
+                store.write(true, |w| format::raise(w).map(|_| ()))?;
+            }
+        }
         return Ok(Outcome::default());
     }
     let old = match old_model.as_deref().and_then(Model::parse) {
@@ -1122,6 +1153,19 @@ pub fn sync_gated(
             model
         }
     };
+
+    // Avant toute écriture, même celle qui crée les arbres de l'ancien modèle.
+    let unknown = unknown_system_trees(&old, schema);
+    if !unknown.is_empty() {
+        return Err(Refusal::new(
+            format!(
+                "the data file holds system tree(s) {} that this lingot binary (data format {}) does not know: a newer lingot binary wrote this data file, and this one would empty them; nothing was written",
+                unknown.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", "),
+                format::DATA_FORMAT
+            ),
+            "use the lingot binary that wrote this data file, or a newer one",
+        ));
+    }
 
     let mut trees = schema.trees.clone();
     let old_trees = old.trees.iter().cloned();
@@ -1167,6 +1211,7 @@ fn run(
         for (key, text) in stamps {
             w.put(TREE_META, key, text.as_bytes())?;
         }
+        format::raise(w)?;
         w.forget_undo();
         Ok(())
     };
@@ -1187,7 +1232,7 @@ fn run(
             // Base vide : rien à migrer, le schéma de la source s'installe.
             store.write(true, |w| -> Result<(), StoreError> {
                 for name in &cx.old.trees {
-                    if !cx.schema.trees.contains(name) {
+                    if !cx.schema.trees.contains(name) && is_application_tree(name) {
                         w.clear(cx.tree(name)?)?;
                     }
                 }
@@ -1398,12 +1443,15 @@ mod tests {
         let m = Model::of(&s);
         let text = m.to_text();
         assert!(
-            text.starts_with("lingot-model 1\nenum color\n  value red\n  value blue\n"),
+            text.starts_with("lingot-model 2\nenum color\n  value red\n  value blue\n"),
             "{text}"
         );
         assert!(text.contains("table notes\n  column id id not null\n  column title text not null\n  column color enum:color\n  column owner id not null references auth_user\n"), "{text}");
         assert!(text.contains("tree t/notes\n"), "{text}");
-        assert_eq!(Model::parse(&text), Some(m));
+        assert_eq!(Model::parse(&text), Some(m.clone()));
+        // La forme 1, celle des bases d'avant `DATA_FORMAT`, se relit encore.
+        let v1 = text.replacen("lingot-model 2", "lingot-model 1", 1);
+        assert_eq!(Model::parse(&v1), Some(m));
         assert_eq!(Model::parse("something else"), None);
         assert_eq!(Model::parse("lingot-model 1\ntable t\n  column id blob\n"), None);
         assert_eq!(Model::parse("lingot-model 1\n  column id id\n"), None);
@@ -1729,5 +1777,174 @@ mod tests {
             })
             .unwrap();
         assert_eq!(id, Some(1));
+    }
+
+    fn recorded_format(b: &Base) -> u64 {
+        format::recorded(&b.store.read().unwrap()).unwrap()
+    }
+
+    /// Tout le contenu des arbres `trees`, dans l'ordre.
+    fn dump(store: &Store, trees: &[String]) -> Vec<(String, Vec<u8>, Vec<u8>)> {
+        let r = store.read().unwrap();
+        let mut out = Vec::new();
+        for (i, name) in trees.iter().enumerate() {
+            r.scan(i, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+                out.push((name.clone(), k.to_vec(), v.to_vec()));
+                Ok(true)
+            })
+            .unwrap();
+        }
+        out
+    }
+
+    /// Écrit le format directement dans le fichier, sans passer par `Store`
+    /// (qui refuserait de l'ouvrir).
+    fn force_format(path: &std::path::Path, to: u64) {
+        let db = redb::Database::create(path).unwrap();
+        let w = db.begin_write().unwrap();
+        {
+            let mut t = w
+                .open_table(redb::TableDefinition::<&[u8], &[u8]>::new("meta"))
+                .unwrap();
+            t.insert(format::KEY_FORMAT, to.to_le_bytes().as_slice()).unwrap();
+        }
+        w.commit().unwrap();
+    }
+
+    #[test]
+    fn a_new_data_file_is_born_at_the_current_format() {
+        let s = notes_v1();
+        let b = base("born", &s);
+        assert_eq!(recorded_format(&b), format::DATA_FORMAT);
+    }
+
+    #[test]
+    fn a_newer_data_format_is_refused_before_any_write() {
+        let s = notes_v1();
+        let b = base("newer", &s);
+        let newer = format::DATA_FORMAT + 1;
+        b.store
+            .write(true, |w| w.put(TREE_META, format::KEY_FORMAT, &newer.to_le_bytes()))
+            .unwrap();
+        let before = dump(&b.store, &s.trees);
+        b.store.close().unwrap();
+
+        // Une source qui ajouterait un arbre : l'ouverture le créerait.
+        let mut wider = s.clone();
+        wider.trees.push("t/extra".into());
+        let Err(e) = Store::open(&b.path, &wider.trees, 1 << 20) else {
+            panic!("a data file of a newer format was opened");
+        };
+        assert!(e.0.contains(&format!("data format {newer}")), "{e}");
+        assert!(
+            e.0.contains(&format!("({})", format::DATA_FORMAT)),
+            "the message names the format of the binary: {e}"
+        );
+        assert!(
+            e.0.contains(&format!(
+                "use a lingot binary of format {newer} or newer; nothing was written"
+            )),
+            "{e}"
+        );
+
+        // Rouverte par un binaire de ce format (le test l'imite en remettant
+        // le format), aucun arbre n'a bougé, et l'arbre de trop n'existe pas.
+        // (Les octets du fichier, eux, changent : redb récrit son en-tête à
+        // chaque ouverture.)
+        force_format(&b.path, format::DATA_FORMAT);
+        let store = Store::open(&b.path, &s.trees, 1 << 20).unwrap();
+        let mut after = dump(&store, &s.trees);
+        for e in after.iter_mut() {
+            if e.0 == "meta" && e.1 == format::KEY_FORMAT {
+                e.2 = newer.to_le_bytes().to_vec();
+            }
+        }
+        assert_eq!(after, before);
+        store.close().unwrap();
+        let db = redb::Database::create(&b.path).unwrap();
+        let r = redb::ReadableDatabase::begin_read(&db).unwrap();
+        assert!(
+            r.open_table(redb::TableDefinition::<&[u8], &[u8]>::new("t/extra"))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_data_file_without_format_opens_and_receives_it() {
+        let s = notes_v1();
+        let b = base("unformatted", &s);
+        // Comme une base écrite avant le format : ni format, ni modèle de
+        // forme 2.
+        let v1 = Model::of(&s).to_text().replacen(MODEL_HEAD, "lingot-model 1", 1);
+        b.store
+            .write(true, |w| -> Result<(), StoreError> {
+                w.del(TREE_META, format::KEY_FORMAT)?;
+                w.put(TREE_META, KEY_MODEL, v1.as_bytes())
+            })
+            .unwrap();
+        assert_eq!(recorded_format(&b), 0);
+        b.store.close().unwrap();
+        let store = Store::open(&b.path, &s.trees, 1 << 20).unwrap();
+        let b = Base {
+            store,
+            path: b.path.clone(),
+        };
+        // `--dry-run` n'écrit rien, pas même le format.
+        sync(&b.store, &s, &[], Mode::DryRun).unwrap();
+        assert_eq!(recorded_format(&b), 0);
+        let done = sync(&b.store, &s, &[], Mode::Refuse).unwrap();
+        assert!(done.plan.is_empty(), "{:?}", done.plan);
+        assert_eq!(recorded_format(&b), format::DATA_FORMAT);
+        assert_eq!(rows(&b, &s, "notes").len(), 3);
+        assert_eq!(recorded_model(&b.store).unwrap().unwrap(), Model::of(&s));
+        let text = meta(&b.store.read().unwrap(), KEY_MODEL).unwrap().unwrap();
+        assert!(text.starts_with(MODEL_HEAD), "{text}");
+
+        // Même schéma, modèle à jour : le format manquant s'inscrit aussi.
+        b.store
+            .write(true, |w| w.del(TREE_META, format::KEY_FORMAT).map(|_| ()))
+            .unwrap();
+        sync(&b.store, &s, &[], Mode::Refuse).unwrap();
+        assert_eq!(recorded_format(&b), format::DATA_FORMAT);
+
+        // Le format ne descend jamais.
+        let newer = format::DATA_FORMAT + 7;
+        b.store
+            .write(true, |w| w.put(TREE_META, format::KEY_FORMAT, &newer.to_le_bytes()))
+            .unwrap();
+        b.store.write(true, |w| format::raise(w).map(|_| ())).unwrap();
+        assert_eq!(recorded_format(&b), newer);
+    }
+
+    #[test]
+    fn an_unknown_system_tree_is_refused_and_kept() {
+        let s = notes_v1();
+        let b = base("unknown", &s);
+        // Un binaire plus récent, du même format par erreur, a un arbre
+        // système de plus, rempli, et l'a inscrit dans le modèle.
+        let mut newer = s.clone();
+        newer.trees.push("auth/future".into());
+        let future = newer.trees.len() - 1;
+        reopen(&b, &newer);
+        sync(&b.store, &newer, &[], Mode::Apply).unwrap();
+        b.store.write(true, |w| w.put(future, b"k", b"precious")).unwrap();
+        let before = dump(&b.store, &newer.trees);
+
+        // Ce binaire-ci ne le connaît pas : refus, en tout mode, rien vidé.
+        reopen(&b, &s);
+        for mode in [Mode::Refuse, Mode::Apply, Mode::DryRun] {
+            let e = sync(&b.store, &s, &[], mode).unwrap_err();
+            assert!(e.message.contains("`auth/future`"), "{e}");
+            assert!(e.message.contains("nothing was written"), "{e}");
+            assert!(e.fix.contains("newer"), "{e}");
+        }
+        reopen(&b, &newer);
+        assert_eq!(dump(&b.store, &newer.trees), before);
+        assert_eq!(recorded_model(&b.store).unwrap().unwrap(), Model::of(&newer));
+        assert_eq!(unknown_system_trees(&Model::of(&newer), &s), ["auth/future"]);
+        // Un arbre d'index que la source retire n'est pas un arbre système.
+        let mut indexed = s.clone();
+        indexed.trees.push("i/notes/title".into());
+        assert!(unknown_system_trees(&Model::of(&indexed), &s).is_empty());
     }
 }

@@ -120,6 +120,17 @@ impl Store {
             }
         });
         let db = builder.create(path)?;
+        // Le format se lit avant toute écriture de Lingot : une base d'un
+        // binaire plus récent est refusée telle quelle, sans même un arbre
+        // créé. (redb a pu écrire avant : sa réparation d'un fichier mal
+        // fermé ; elle ne touche pas au contenu des arbres.)
+        let fresh = match read_format(&db)? {
+            None => true,
+            Some(found) => {
+                crate::format::check(found)?;
+                false
+            }
+        };
         let store = Store {
             shared: RwLock::new(Shared {
                 db: Some(db),
@@ -127,6 +138,11 @@ impl Store {
             }),
         };
         store.set_trees(trees)?;
+        // Base neuve : elle naît au format de ce binaire.
+        let meta = crate::schema::SYS_TREES[crate::schema::TREE_META];
+        if fresh && trees.get(crate::schema::TREE_META).is_some_and(|t| t == meta) {
+            store.write(true, |w| crate::format::raise(w).map(|_| ()))?;
+        }
         Ok(store)
     }
 
@@ -223,6 +239,24 @@ impl Store {
                 Err(e)
             }
         }
+    }
+}
+
+/// Le format inscrit dans `meta`, lu sans rien créer. `None` : pas d'arbre
+/// `meta` (fichier neuf) ; `Some(0)` : base d'avant le format.
+fn read_format(db: &Database) -> Result<Option<u64>, StoreError> {
+    let txn = db.begin_read()?;
+    let meta = crate::schema::SYS_TREES[crate::schema::TREE_META];
+    let table = match txn.open_table(def(meta)) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    match table.get(crate::format::KEY_FORMAT)? {
+        None => Ok(Some(0)),
+        Some(v) => crate::format::decode(v.value())
+            .map(Some)
+            .ok_or_else(|| StoreError(crate::format::unreadable())),
     }
 }
 

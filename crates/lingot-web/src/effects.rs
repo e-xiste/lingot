@@ -43,7 +43,8 @@ pub(crate) fn start(app: Arc<App>) -> Guard {
 
 /// Attente la plus longue entre deux lectures de l'échéancier.
 const TICK: Duration = Duration::from_secs(60);
-/// Intervalle entre deux purges des travaux terminés.
+/// Intervalle entre deux purges des travaux terminés (et balayages des
+/// sessions expirées).
 const PURGE_EVERY: Duration = Duration::from_secs(600);
 
 async fn run(app: Arc<App>) {
