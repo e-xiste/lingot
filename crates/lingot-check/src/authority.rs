@@ -1131,6 +1131,8 @@ fn unsafe_writes<'a>(
 
 /// Une écriture : (action, rang de l'écriture, table, colonne).
 type WriteKey = (usize, usize, usize, usize);
+/// Colonne d'une ligne lue : (emplacement, table, colonne).
+type SlotCol = (usize, usize, usize);
 
 /// Une écriture, le tour du point fixe où elle est devenue non sûre, et les
 /// colonnes écartées consultées à ce tour.
@@ -1491,7 +1493,7 @@ pub fn guards(schema: &Schema, reads: &[Read], trust: &Trust) -> Vec<Guard> {
         let eqs: Vec<crate::writes::TopEq> = qs.iter().flat_map(|q| top_eqs(q)).collect();
         let controlled = |p: usize, d: usize| policy_controls(schema, r.policy, p, &all).iter().any(|c| c.domain == d);
         // Égalités entre deux colonnes de lignes de la lecture : (a, b).
-        let pairs: Vec<((usize, usize, usize), (usize, usize, usize))> = eqs
+        let pairs: Vec<(SlotCol, SlotCol)> = eqs
             .iter()
             .filter_map(|e| match *e.rhs {
                 CExpr::Col { slot, col } => table_of(slot).map(|t| ((e.slot, e.table, e.col), (slot, t, col))),

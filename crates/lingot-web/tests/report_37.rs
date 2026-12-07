@@ -284,7 +284,7 @@ fn proposed_rule(src: &str) -> String {
     for (file, html) in TEMPLATES {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
-    let e = lingot_web::load_program(&dir).err().expect("refused");
+    let e = lingot_web::load_program(&dir).expect_err("refused");
     let _ = std::fs::remove_dir_all(&dir);
     e.split('`')
         .find(|s| s.starts_with("policy add_any: is_member"))
