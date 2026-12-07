@@ -302,6 +302,15 @@ struct Client<'a> {
     secure: bool,
 }
 
+/// Ce que le rendu d'une page a lu avant de bâtir le HTML.
+struct Loaded<'h, 'p> {
+    client: Client<'h>,
+    params: Vec<Value>,
+    /// Le code du premier paramètre mal formé qui porte `else 'code'`.
+    soft: Option<&'p str>,
+    loads: Vec<LoadData>,
+}
+
 fn header_str(h: &HeaderMap, name: header::HeaderName) -> &str {
     h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("")
 }
@@ -1155,17 +1164,43 @@ impl App {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn page(
+    /// Ce que la page de rang `idx` répondrait à cet appelant s'il la
+    /// demandait à ce chemin et avec cette chaîne de requête, quand ce n'est
+    /// pas son rendu : la redirection vers la connexion, ou la page d'erreur
+    /// (paramètre refusé, règle d'une vue, `returns one` sans ligne, `check`).
+    /// `None` : la page serait rendue.
+    ///
+    /// C'est le jugement du rendu lui-même (`page_loads`), paramètres et vues
+    /// des `load` compris, sans bâtir le HTML : l'ouverture d'un flux du
+    /// direct s'en sert, et coûte donc les lectures d'un rendu de la page.
+    pub(crate) fn page_refusal(
         &self,
         live: &Live,
         idx: usize,
-        path: &str,
         segs: &[&str],
         query: &str,
         headers: &HeaderMap,
+    ) -> Option<Resp> {
+        let judge = || self.page_loads(live, idx, segs, query, headers, &mut 0).err();
+        if self.block_reads {
+            tokio::task::block_in_place(judge)
+        } else {
+            judge()
+        }
+    }
+
+    /// La première moitié du rendu d'une page : la session, les paramètres,
+    /// puis les vues des `load` sous leurs règles. `Err` : la réponse qui
+    /// remplace le rendu.
+    fn page_loads<'h, 'p>(
+        &self,
+        live: &'p Live,
+        idx: usize,
+        segs: &[&str],
+        query: &str,
+        headers: &'h HeaderMap,
         exec_us: &mut u64,
-    ) -> Resp {
+    ) -> Result<Loaded<'h, 'p>, Resp> {
         let program = &live.program;
         let page = &program.pages[idx];
         // La session se juge à l'heure réelle ; les vues lisent l'horloge de
@@ -1173,10 +1208,10 @@ impl App {
         let real = now_micros();
         let now = self.clock.at(real);
         let Ok(r) = self.read(program) else {
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(error_page(StatusCode::INTERNAL_SERVER_ERROR));
         };
         let Ok(client) = self.client(&r, headers, real) else {
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+            return Err(error_page(StatusCode::INTERNAL_SERVER_ERROR));
         };
         // Un anonyme sur une page qui exige une session n'apprend rien de la
         // forme attendue : la connexion avant tout 400.
@@ -1184,13 +1219,13 @@ impl App {
         // Paramètres : segments du chemin, puis chaîne de requête.
         let Some(pairs) = parse_pairs(query) else {
             if anon {
-                return self.login_redirect(live);
+                return Err(self.login_redirect(live));
             }
-            return error_why(
+            return Err(error_why(
                 StatusCode::BAD_REQUEST,
                 "bad_query",
                 "the query string is not valid percent-encoded UTF-8",
-            );
+            ));
         };
         let (params, mut soft) = match url_params(
             &page.params,
@@ -1201,11 +1236,11 @@ impl App {
             &page.else_codes,
         ) {
             Ok(p) => p,
-            Err(_) if anon => return self.login_redirect(live),
-            Err(resp) => return resp,
+            Err(_) if anon => return Err(self.login_redirect(live)),
+            Err(resp) => return Err(resp),
         };
         if page.authenticated && client.user.is_none() {
-            return self.login_redirect(live);
+            return Err(self.login_redirect(live));
         }
         let started = Instant::now();
         // Les vues d'une page partagent un seul budget de lecture.
@@ -1256,8 +1291,8 @@ impl App {
                         view,
                         run_view_sharing(&program.schema, &r, view, &args, caller, cursor, limit, now, &spent),
                     ),
-                    Err(_) if anon => return self.login_redirect(live),
-                    Err(resp) => return resp,
+                    Err(_) if anon => return Err(self.login_redirect(live)),
+                    Err(resp) => return Err(resp),
                 }
             } else {
                 // `or` : la première vue dont la règle admet l'appelant.
@@ -1265,8 +1300,8 @@ impl App {
                 for (vi, srcs, cursor, limit) in load.calls() {
                     match prepare(vi, srcs, cursor, limit) {
                         Ok(p) => prepared.push(p),
-                        Err(_) if anon => return self.login_redirect(live),
-                        Err(resp) => return resp,
+                        Err(_) if anon => return Err(self.login_redirect(live)),
+                        Err(resp) => return Err(resp),
                     }
                 }
                 let calls: Vec<ViewCall> = prepared
@@ -1294,12 +1329,41 @@ impl App {
                 Err(ExecError::Failed(code)) if load.optional && code == "too_costly" => {
                     loads.push(LoadData::Rows(Vec::new(), None))
                 }
-                Err(ExecError::Unauthenticated) => return self.login_redirect(live),
-                Err(e) => return view_page(&e, view),
+                Err(ExecError::Unauthenticated) => return Err(self.login_redirect(live)),
+                Err(e) => return Err(view_page(&e, view)),
             }
         }
         *exec_us = started.elapsed().as_micros() as u64;
-        drop(r);
+        Ok(Loaded {
+            client,
+            params,
+            soft,
+            loads,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn page(
+        &self,
+        live: &Live,
+        idx: usize,
+        path: &str,
+        segs: &[&str],
+        query: &str,
+        headers: &HeaderMap,
+        exec_us: &mut u64,
+    ) -> Resp {
+        let program = &live.program;
+        let page = &program.pages[idx];
+        let Loaded {
+            client,
+            params,
+            soft,
+            loads,
+        } = match self.page_loads(live, idx, segs, query, headers, exec_us) {
+            Ok(loaded) => loaded,
+            Err(resp) => return resp,
+        };
 
         // Message de la dernière action, lu une fois.
         // Une relecture en direct ne consomme pas le message d'une action.
