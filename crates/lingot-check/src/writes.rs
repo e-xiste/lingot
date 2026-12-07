@@ -59,6 +59,10 @@
 //! Les prédicats sont développés à la compilation : la règle n'en contient
 //! plus, seulement leur corps.
 //!
+//! **Une mise à jour sur conflit** (`insert ... on conflict (k) do update`)
+//! écrit la ligne dont la clé `unique` vaut la clé proposée : elle est jugée
+//! comme `update T set ... where k1 = v1 and ...`, voir `upsert_covered`.
+//!
 //! **`auth_set_password(compte, ...)`** est couvert si `compte` est
 //! `session.user_id`, un `:p` que la règle compare à `session.user_id`, ou
 //! le compte créé par `auth_signup` dans l'action. Changer le mot de passe
@@ -348,7 +352,7 @@ pub fn write_covered(
     nparams: usize,
     q: &Query,
 ) -> Result<(), Uncovered> {
-    let (slot, table) = (q.steps[0].slot, q.steps[0].table);
+    let slot = q.steps[0].slot;
     let eqs = top_eqs(q);
     // (A) et (B) : la ligne écrite est liée à l'utilisateur.
     if user_steps(schema, q, &eqs).contains(&slot) {
@@ -356,32 +360,145 @@ pub fn write_covered(
     }
     let mut why = Uncovered::default();
     for e in eqs.iter().filter(|e| e.slot == slot) {
-        let (CExpr::Param(p), Some(d)) = (e.rhs, domain(schema, table, e.col)) else {
-            continue;
-        };
-        // (D)
-        if let Some(c) = created.iter().find(|c| c.0 == *p) {
-            if c.1 == d {
-                return Ok(());
-            }
-            why.created_other.get_or_insert(*c);
-            continue;
-        }
-        // (C)
-        let ctl = policy_controls(schema, policy, *p);
-        if ctl.iter().any(|c| c.domain == d) {
+        if param_covers(schema, policy, created, nparams, e, &mut why) {
             return Ok(());
         }
-        if *p < nparams {
-            if let (None, Some(c)) = (why.other, ctl.first()) {
-                why.other = Some((c.table, c.col));
-                why.by_param = Some((e.col, *p));
-            } else if why.by_param.is_none() {
-                why.by_param = Some((e.col, *p));
+    }
+    Err(why)
+}
+
+/// (C) et (D) pour une égalité `colonne = :p` de la ligne écrite ; note dans
+/// `why` de quoi écrire la correction.
+fn param_covers(
+    schema: &Schema,
+    policy: &Policy,
+    created: &[(usize, usize)],
+    nparams: usize,
+    e: &TopEq,
+    why: &mut Uncovered,
+) -> bool {
+    let (CExpr::Param(p), Some(d)) = (e.rhs, domain(schema, e.table, e.col)) else {
+        return false;
+    };
+    // (D)
+    if let Some(c) = created.iter().find(|c| c.0 == *p) {
+        if c.1 == d {
+            return true;
+        }
+        why.created_other.get_or_insert(*c);
+        return false;
+    }
+    // (C)
+    let ctl = policy_controls(schema, policy, *p);
+    if ctl.iter().any(|c| c.domain == d) {
+        return true;
+    }
+    if *p < nparams {
+        if let (None, Some(c)) = (why.other, ctl.first()) {
+            why.other = Some((c.table, c.col));
+            why.by_param = Some((e.col, *p));
+        } else if why.by_param.is_none() {
+            why.by_param = Some((e.col, *p));
+        }
+    }
+    false
+}
+
+/// Applique la règle à la mise à jour sur conflit d'un `insert` (`on
+/// conflict (k) do update`). La ligne mise à jour est celle dont la clé
+/// `unique` vaut la clé proposée : c'est l'écriture `update T set ... where
+/// k1 = v1 and k2 = v2`, et elle est jugée comme telle. `key` donne, pour
+/// chaque colonne de la contrainte, la valeur insérée (`session.user_id`
+/// pour un défaut `session.user_id`, l'expression du `select` pour un
+/// `insert ... select`, `None` pour un défaut d'horloge). Elle est couverte
+/// si une colonne de la clé reçoit :
+///
+/// - (A) `session.user_id`, la colonne portant un compte ;
+/// - (C) ou (D) `:p`, comme l'égalité `colonne = :p` d'un `update` ;
+/// - (E) sous `insert ... select` (`q`), la colonne `x.c` d'une étape `x` du
+///   `select` : soit `x.c` désigne la même ligne que la colonne (même
+///   domaine, `x.id` pour une clé étrangère) et l'étape `x` est liée à
+///   l'utilisateur (au sens de `user_linked`, celui de `json_id`) ; soit
+///   `x.c` est un compte que le `select` égale à `session.user_id` au
+///   premier niveau, et la colonne porte un compte.
+///
+/// Un calcul, une constante, une valeur lue de l'élément d'un flux ne
+/// couvrent rien : le flux nommerait la ligne d'un autre.
+pub fn upsert_covered(
+    schema: &Schema,
+    policy: &Policy,
+    created: &[(usize, usize)],
+    nparams: usize,
+    table: usize,
+    key: &[(usize, Option<&CExpr>)],
+    q: Option<&Query>,
+) -> Result<(), Uncovered> {
+    let mut why = Uncovered::default();
+    for &(col, value) in key {
+        let Some(rhs) = value else { continue };
+        let e = TopEq {
+            slot: usize::MAX,
+            table,
+            col,
+            rhs,
+        };
+        // (A)
+        if is_session_eq(schema, &e) || param_covers(schema, policy, created, nparams, &e, &mut why) {
+            return Ok(());
+        }
+        // (E)
+        if let (Some(q), CExpr::Col { slot, col: c2 }) = (q, rhs)
+            && let Some(step) = q.steps.iter().find(|s| s.slot == *slot)
+        {
+            if same_row(schema, (table, col), (step.table, *c2)) && user_linked(schema, q, *slot) {
+                return Ok(());
+            }
+            let account = TopEq {
+                rhs: &CExpr::SessionUser,
+                ..e
+            };
+            if is_session_eq(schema, &account)
+                && top_eqs(q)
+                    .iter()
+                    .any(|t| t.slot == *slot && t.col == *c2 && is_session_eq(schema, t))
+            {
+                return Ok(());
             }
         }
     }
     Err(why)
+}
+
+/// Correction proposée pour une mise à jour sur conflit non couverte.
+pub fn upsert_fix(schema: &Schema, action: &str, rule: &str, unscoped: &[usize], table: usize, index: usize) -> String {
+    let t = &schema.tables[table];
+    let tn = &t.name;
+    let key: Vec<&str> = t.indexes[index]
+        .cols
+        .iter()
+        .map(|k| t.cols[k.col].name.as_str())
+        .collect();
+    let key = key.join(", ");
+    let mut ways: Vec<String> = Vec::new();
+    match owner_col(schema, table) {
+        Some(o) if !key.split(", ").any(|k| k == o) => ways.push(format!(
+            "if a row of `{tn}` belongs to the user in `{tn}.{o}`, make the key the user's: declare `unique ({o}, {key})` in `table {tn}`, insert `session.user_id` into `{o}`, and write `on conflict ({o}, {key}) do update ...`"
+        )),
+        Some(o) => ways.push(format!(
+            "insert `session.user_id` into `{tn}.{o}`: the row found is then the user's"
+        )),
+        None => ways.push(format!(
+            "put in the key of `{tn}` a column that names the user's row: a column `references auth_user(id)` that receives `session.user_id`, or a column whose value is a parameter the policy controls, or `x.id` of a row of the user joined in the `select`"
+        )),
+    }
+    ways.push(format!(
+        "if the rows of `{tn}` are shared (a catalogue fed by everyone), say so: `policy {action}: {};` (the exemption is listed by `lingot access`)",
+        unscoped_with(schema, rule, unscoped, table)
+    ));
+    format!(
+        "{}. Without it, a user would overwrite another user's row by inserting a row with the same key `({key})`",
+        ways.join("; ")
+    )
 }
 
 /// Applique la règle au compte visé par `auth_set_password` ou

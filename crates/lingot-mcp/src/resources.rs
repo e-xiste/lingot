@@ -43,6 +43,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/flux.md"),
     ),
     (
+        "upsert",
+        "Mettre à jour la ligne déjà présente sous la même clé unique : on conflict (k) do update",
+        include_str!("../resources/recettes/upsert.md"),
+    ),
+    (
         "lots",
         "Écrire ou supprimer des milliers de lignes sans retenir les autres écritures : in batches",
         include_str!("../resources/recettes/lots.md"),

@@ -1913,6 +1913,62 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
             c.err("E0305", a.name.span, msg, fix);
             covered = false;
         }
+        // Une mise à jour sur conflit écrit une ligne existante : celle dont
+        // la clé `unique` vaut la clé proposée (`writes::upsert_covered`).
+        for st in &stmts {
+            let (table, values, upsert, query) = match st {
+                CStmt::InsertValues {
+                    table,
+                    values,
+                    upsert: Some(u),
+                    ..
+                } => (*table, values, u, None),
+                CStmt::InsertSelect {
+                    table,
+                    defaults,
+                    upsert: Some(u),
+                    query,
+                    ..
+                } => (*table, defaults, u, Some(query)),
+                _ => continue,
+            };
+            let session = CExpr::SessionUser;
+            let key: Vec<(usize, Option<&CExpr>)> = c.schema.tables[table].indexes[upsert.index]
+                .cols
+                .iter()
+                .map(|k| {
+                    let v = match &values[k.col] {
+                        InsertValue::Expr(e) => Some(e),
+                        InsertValue::SessionUser => Some(&session),
+                        InsertValue::FromSelect(i) => query.and_then(|q| q.project.get(*i)),
+                        InsertValue::Now | InsertValue::Today => None,
+                    };
+                    (k.col, v)
+                })
+                .collect();
+            if writes::upsert_covered(&c.schema, &policy, &created, nparams, table, &key, query).is_ok() {
+                continue;
+            }
+            if let Some(i) = unscoped.iter().position(|t| *t == table) {
+                used[i] = true;
+                continue;
+            }
+            let t = &c.schema.tables[table];
+            let cols: Vec<&str> = t.indexes[upsert.index]
+                .cols
+                .iter()
+                .map(|k| t.cols[k.col].name.as_str())
+                .collect();
+            let msg = format!(
+                "action `{}` updates on conflict rows of `{}` found by `({})`, which its policy `{policy_text}` does not control",
+                a.name.name,
+                t.name,
+                cols.join(", ")
+            );
+            let fix = writes::upsert_fix(&c.schema, &a.name.name, &rule_text, &unscoped, table, upsert.index);
+            c.err("E0305", a.name.span, msg, fix);
+            covered = false;
+        }
         // Même règle pour le compte dont l'action change le mot de passe ou
         // révoque les jetons.
         for st in &stmts {
@@ -1962,10 +2018,10 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled",
                         a.name.name
                     ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` is never checked",
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover; an `insert` that creates a row is never checked",
                 );
                 covered = false;
             }
@@ -2067,10 +2123,16 @@ fn secret_leaks(c: &mut Compiler, a: &ast::ActionDecl, policy: Option<&ast::Poli
     for st in &a.body {
         match st {
             Stmt::Check { cond, .. } => u.expr(cond, true),
-            Stmt::Insert(ins) => match &ins.source {
-                InsertSource::Values(vals) => vals.iter().for_each(|v| u.expr(v, false)),
-                InsertSource::Select(sel) => u.select(sel),
-            },
+            Stmt::Insert(ins) => {
+                match &ins.source {
+                    InsertSource::Values(vals) => vals.iter().for_each(|v| u.expr(v, false)),
+                    InsertSource::Select(sel) => u.select(sel),
+                }
+                if let Some(up) = &ins.upsert {
+                    up.sets.iter().for_each(|(_, v)| u.expr(v, false));
+                    up.cond.iter().for_each(|v| u.expr(v, false));
+                }
+            }
             Stmt::Let { select, .. } => u.select(select),
             // Dans un appel `auth_*`, seul le dernier argument est un mot de
             // passe : l'adresse et le compte sont lus comme toute valeur.

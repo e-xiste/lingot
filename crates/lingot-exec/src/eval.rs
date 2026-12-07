@@ -542,7 +542,7 @@ impl<'a, R: Reader> Exec<'a, R> {
     /// que soit la requête : une jointure peu sélective, un parcours déclaré
     /// filtré, un agrégat sur une grande plage s'arrêtent ici au lieu de
     /// tenir un cœur.
-    fn read_one(&self) -> Result<(), ExecError> {
+    pub(crate) fn read_one(&self) -> Result<(), ExecError> {
         let mut n = self.rows_read.get() + 1;
         self.rows_read.set(n);
         if let Some(spent) = self.shared {

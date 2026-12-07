@@ -4569,6 +4569,236 @@ impl<'a> Compiler<'a> {
         Some(Batch { reads, print: 0 })
     }
 
+    /// `on conflict (cible) do update set ... [where ...]` d'un `insert` dans
+    /// `ti`. La cible nomme exactement les colonnes d'une contrainte `unique`
+    /// (dans un ordre quelconque) ; `set` ne change ni `id`, ni une colonne
+    /// de la cible, ni un `file` ; les valeurs ne lisent que la ligne
+    /// présente (`<table>.col`), la ligne proposée (`excluded.col`), les
+    /// paramètres et les variables, sans sous-requête.
+    fn upsert(&mut self, unit: &mut Unit, ti: usize, up: &ast::Upsert) -> Option<Upsert> {
+        let t = self.schema.tables[ti].clone();
+        let tn = t.name.clone();
+        let uniques: Vec<String> = t
+            .indexes
+            .iter()
+            .filter(|ix| ix.unique)
+            .map(|ix| {
+                let cols: Vec<&str> = ix.cols.iter().map(|k| t.cols[k.col].name.as_str()).collect();
+                format!("`({})`", cols.join(", "))
+            })
+            .collect();
+        let target_fix = if uniques.is_empty() {
+            format!(
+                "table `{tn}` has no `unique` constraint: declare the key in the table (`unique (a, b)`), or write a plain `update {tn} set ... where id = :id`"
+            )
+        } else {
+            format!(
+                "name exactly the columns of a `unique` constraint of `{tn}`: {}",
+                uniques.join(", ")
+            )
+        };
+        if tn == "excluded" {
+            self.err(
+                "E0216",
+                up.span,
+                "table `excluded` cannot use `on conflict ... do update`: `excluded` names the proposed row",
+                "rename the table",
+            );
+            return None;
+        }
+        let mut target: Vec<usize> = Vec::new();
+        for c in &up.target {
+            match t.col(&c.name) {
+                Some(0) => {
+                    self.err(
+                        "E0216",
+                        c.span,
+                        "`on conflict (id)` never happens: `id` is assigned by Lingot",
+                        target_fix.clone(),
+                    );
+                    return None;
+                }
+                Some(ci) if target.contains(&ci) => {
+                    self.err(
+                        "E0207",
+                        c.span,
+                        format!("column `{}` is listed twice in the conflict target", c.name),
+                        "list each column once",
+                    );
+                    return None;
+                }
+                Some(ci) => target.push(ci),
+                None => {
+                    let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                    self.err(
+                        "E0202",
+                        c.span,
+                        format!("table `{tn}` has no column `{}`", c.name),
+                        format!("columns of `{tn}`: {cols}"),
+                    );
+                    return None;
+                }
+            }
+        }
+        let Some(index) = t.indexes.iter().position(|ix| {
+            ix.unique && ix.cols.len() == target.len() && ix.cols.iter().all(|k| target.contains(&k.col))
+        }) else {
+            let named: Vec<&str> = up.target.iter().map(|c| c.name.as_str()).collect();
+            self.err(
+                "E0216",
+                up.span,
+                format!(
+                    "`on conflict ({})` does not name a `unique` constraint of `{tn}`",
+                    named.join(", ")
+                ),
+                target_fix,
+            );
+            return None;
+        };
+        let cur = unit.slot();
+        let excluded = unit.slot();
+        let scope = || Scope {
+            aliases: vec![
+                Alias {
+                    name: tn.clone(),
+                    table: ti,
+                    slot: cur,
+                    nullable: false,
+                    series: false,
+                    each: false,
+                },
+                Alias {
+                    name: "excluded".into(),
+                    table: ti,
+                    slot: excluded,
+                    nullable: false,
+                    series: false,
+                    each: false,
+                },
+            ],
+            bare: false,
+        };
+        let mut none: Option<&mut Vec<AggSpec>> = None;
+        let mut ok = true;
+        let mut sets: Vec<(usize, CExpr)> = Vec::new();
+        let mut exprs: Vec<(Span, CExpr)> = Vec::new();
+        for (col, e) in &up.sets {
+            let Some(c) = t.col(&col.name) else {
+                let cols = t.cols.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ");
+                self.err(
+                    "E0202",
+                    col.span,
+                    format!("table `{tn}` has no column `{}`", col.name),
+                    format!("columns of `{tn}`: {cols}"),
+                );
+                ok = false;
+                continue;
+            };
+            if c == 0 {
+                self.err("E0216", col.span, "`id` cannot be changed", "remove `id` from `set`");
+                ok = false;
+                continue;
+            }
+            if target.contains(&c) {
+                self.err(
+                    "E0216",
+                    col.span,
+                    format!("`{}` is part of the conflict target: the row keeps its key", col.name),
+                    format!(
+                        "remove `{}` from `set`: the row found already has the proposed value",
+                        col.name
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            if t.cols[c].ty == ColType::File {
+                self.err(
+                    "E0219",
+                    col.span,
+                    format!(
+                        "`on conflict ... do update` cannot set the `file` column `{}`",
+                        col.name
+                    ),
+                    format!(
+                        "replace a file with a plain `update {tn} set {} = :file where ...`; {FILE_FIX}",
+                        col.name
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            if sets.iter().any(|(x, _)| *x == c) {
+                self.err(
+                    "E0207",
+                    col.span,
+                    format!("column `{}` is set twice", col.name),
+                    "set each column once",
+                );
+                ok = false;
+                continue;
+            }
+            let hint = t.cols[c].ty;
+            let mut scopes = vec![scope()];
+            match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(hint), &mut none) {
+                Some(v) if self.assignable(ti, c, &v, e.span) => {
+                    exprs.push((e.span, v.e.clone()));
+                    sets.push((c, v.e));
+                }
+                _ => ok = false,
+            }
+        }
+        let mut cond = None;
+        if let Some(e) = &up.cond {
+            let mut scopes = vec![scope()];
+            match self.expr(unit, &mut scopes, &PEnv::Unit, e, Some(ColType::Bool), &mut none) {
+                Some(v) if self.want_bool(&v, e.span, "`where` of `do update`") => {
+                    exprs.push((e.span, v.e.clone()));
+                    cond = Some(v.e);
+                }
+                _ => ok = false,
+            }
+        }
+        // Ni sous-requête, ni `excluded.id` : la ligne proposée n'est pas
+        // insérée, elle n'a pas d'identifiant.
+        for (span, v) in &exprs {
+            let mut sub = false;
+            let mut new_id = false;
+            visit_expr_ref(v, &mut |x| match x {
+                CExpr::Exists { .. } | CExpr::Array(_) | CExpr::Scalar(_) => sub = true,
+                CExpr::Col { slot, col: 0 } if *slot == excluded => new_id = true,
+                _ => {}
+            });
+            if sub {
+                self.err(
+                    "E0216",
+                    *span,
+                    "`do update` reads no other row: no `exists`, `array` or subquery here",
+                    format!(
+                        "compute from `excluded.<col>`, `{tn}.<col>`, parameters and variables; read another row first with `let v = select ...;` and use `:v`"
+                    ),
+                );
+                ok = false;
+            }
+            if new_id {
+                self.err(
+                    "E0216",
+                    *span,
+                    "`excluded.id` does not exist: the proposed row is not inserted",
+                    format!("use `{tn}.id`, the `id` of the row found"),
+                );
+                ok = false;
+            }
+        }
+        ok.then_some(Upsert {
+            index,
+            cur,
+            excluded,
+            sets,
+            cond,
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     pub fn statements(
         &mut self,
@@ -4810,12 +5040,12 @@ impl<'a> Compiler<'a> {
                     }
                     let mut let_param = None;
                     if let (Some(name), Some(ret)) = (&ins.let_name, &ins.returning) {
-                        if ins.on_conflict_nothing || sel_query.is_some() {
+                        if ins.on_conflict_nothing || ins.upsert.is_some() || sel_query.is_some() {
                             self.err(
                                 "E0216",
                                 name.span,
                                 "`let` needs an insert that always creates exactly one row",
-                                "use `insert ... values (...)` without `on conflict do nothing`",
+                                "use `insert ... values (...)` without `on conflict`; to read the row of an `on conflict ... do update`, read it after: `let v = select x.id from t x where <the unique key>;`",
                             );
                             stmt_ok = false;
                         }
@@ -4862,6 +5092,16 @@ impl<'a> Compiler<'a> {
                             }
                         }
                     }
+                    let upsert = match &ins.upsert {
+                        Some(up) => match self.upsert(unit, ti, up) {
+                            Some(u) => Some(Box::new(u)),
+                            None => {
+                                stmt_ok = false;
+                                None
+                            }
+                        },
+                        None => None,
+                    };
                     if !stmt_ok {
                         ok = false;
                         continue;
@@ -4886,6 +5126,16 @@ impl<'a> Compiler<'a> {
                             continue;
                         };
                         let tn = self.schema.tables[ti].name.clone();
+                        if upsert.is_some() {
+                            self.err(
+                                "E0902",
+                                bspan,
+                                format!("`insert into {tn} ... on conflict ... do update` cannot run `in batches`"),
+                                "remove `in batches`: the statement then updates the rows it finds in the action; or write `on conflict do nothing in batches` to skip the rows that exist",
+                            );
+                            ok = false;
+                            continue;
+                        }
                         let mut read = BTreeSet::new();
                         query_tables(q, &mut read);
                         if read.contains(&ti) {
@@ -4938,12 +5188,14 @@ impl<'a> Compiler<'a> {
                             defaults: full,
                             query,
                             on_conflict_nothing: ins.on_conflict_nothing,
+                            upsert,
                             batch,
                         },
                         None => CStmt::InsertValues {
                             table: ti,
                             values: full,
                             on_conflict_nothing: ins.on_conflict_nothing,
+                            upsert,
                             let_param,
                         },
                     });
