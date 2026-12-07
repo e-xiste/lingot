@@ -96,6 +96,8 @@ fn body_code(s: StatusCode) -> &'static str {
 pub struct Live {
     pub program: Arc<Program>,
     pub router: Router,
+    /// Signaux du direct de ce programme, un par page.
+    pub topics: Arc<crate::live::Topics>,
     pub enums: Vec<Vec<String>>,
     /// Positions des segments paramètres de chaque page : indice du paramètre.
     page_path_params: Vec<Vec<usize>>,
@@ -190,6 +192,7 @@ impl Live {
             .map(|f| Bytes::copy_from_slice(&f.body))
             .collect();
         Live {
+            topics: Arc::new(crate::live::Topics::new(&program)),
             program: Arc::new(program),
             router,
             enums,
@@ -234,8 +237,9 @@ pub struct LogLine {
 
 pub struct App {
     pub store: Arc<Store>,
-    /// Compteur des écritures validées, pour les flux `lingot-live`.
-    pub changes: tokio::sync::watch::Sender<u64>,
+    /// Signaux des flux `lingot-live` : quelles pages prévenir d'une
+    /// écriture validée.
+    pub hub: Arc<crate::live::Hub>,
     /// Flux `lingot-live` ouverts.
     pub live_streams: std::sync::atomic::AtomicUsize,
     /// Flux `lingot-live` ouverts par adresse de client.
@@ -764,35 +768,28 @@ impl App {
         let generation = Arc::new(AtomicU64::new(0));
         let g = generation.clone();
         let clock = Arc::new(Clock::new());
-        let (changes, _) = tokio::sync::watch::channel(0u64);
-        let notify = changes.clone();
         let live = Arc::new(Live::with_secrets(program, operator_token, secrets));
+        let hub = Arc::new(crate::live::Hub::new(live.topics.clone()));
+        let notify = hub.clone();
         let base = Arc::new(RwLock::new(live.program.clone()));
         let effects_wake = Arc::new(tokio::sync::Notify::new());
         let wake = effects_wake.clone();
         let batches_wake = Arc::new(tokio::sync::Notify::new());
         let wake_batches = batches_wake.clone();
-        let writer = Writer::start(
-            store.clone(),
-            clock.clone(),
-            base.clone(),
-            move |changed, effects, batches| {
-                g.fetch_add(1, Ordering::Release);
-                if changed {
-                    notify.send_modify(|n| *n += 1);
-                }
-                if effects {
-                    wake.notify_one();
-                }
-                if batches {
-                    wake_batches.notify_one();
-                }
-            },
-        );
+        let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |commit| {
+            g.fetch_add(1, Ordering::Release);
+            notify.committed(commit);
+            if commit.wake {
+                wake.notify_one();
+            }
+            if commit.batches {
+                wake_batches.notify_one();
+            }
+        });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         Ok(Arc::new(App {
             store,
-            changes,
+            hub,
             live_streams: std::sync::atomic::AtomicUsize::new(0),
             live_clients: Mutex::new(HashMap::new()),
             live: RwLock::new(live),
@@ -871,6 +868,9 @@ impl App {
     pub fn set_live(&self, live: Live) {
         self.reloads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let live = Arc::new(live);
+        // Les signaux du direct sont ceux du nouveau programme : ses pages,
+        // ses tables.
+        self.hub.set(live.topics.clone());
         match self.live.write() {
             Ok(mut l) => *l = live,
             Err(p) => *p.into_inner() = live,

@@ -1,3 +1,4 @@
+// lingot-live 2 : le flux est ouvert pour la page courante (`?page=`).
 (function () {
   "use strict";
   function zones(doc) { return doc.querySelectorAll("[lingot-live]"); }
@@ -44,7 +45,9 @@
   });
   var opened = false;
   function listen() {
-    var source = new EventSource("/_lingot/live");
+    // Le flux est ouvert pour cette page : le serveur ne la prévient que
+    // des écritures dans les tables qu'elle lit.
+    var source = new EventSource("/_lingot/live?page=" + encodeURIComponent(location.pathname));
     source.onmessage = refresh;
     source.onopen = function () { if (opened) refresh(); opened = true; };
     source.onerror = function () {

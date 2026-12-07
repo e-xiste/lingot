@@ -31,6 +31,24 @@ impl From<StoreError> for WriteError {
     }
 }
 
+/// Les tables de `s` écrites dans `w` depuis le dernier appel, dans l'ordre
+/// du schéma : celles dont l'arbre des lignes ou un index a reçu une
+/// écriture qui n'a pas été défaite. C'est le journal de la transaction qui
+/// le dit, pas l'instruction : une insertion ignorée, un `update` ou un
+/// `delete` sans ligne n'écrivent rien ; une cascade et un `set null`
+/// comptent pour la table enfant. Les arbres système (sessions, files de
+/// travaux, journal) ne sont d'aucune table.
+pub fn take_written(w: &WriteTx, s: &Schema) -> Vec<usize> {
+    let trees = w.take_written();
+    let hit = |tree: usize| trees.binary_search(&tree).is_ok();
+    (0..s.tables.len())
+        .filter(|&ti| {
+            let t = &s.tables[ti];
+            hit(t.tree) || t.indexes.iter().any(|i| hit(i.tree))
+        })
+        .collect()
+}
+
 pub fn id_key(id: u64) -> [u8; 8] {
     id.to_be_bytes()
 }

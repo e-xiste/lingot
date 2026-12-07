@@ -384,6 +384,8 @@ pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
     for a in &q.aggs {
         a.arg.iter().chain(&a.filter).for_each(|x| expr_tables(x, out));
     }
+    // Une clé de tri est une expression comme une autre.
+    q.sort.iter().for_each(|k| expr_tables(&k.expr, out));
 }
 
 fn flatten_and(e: CExpr, out: &mut Vec<CExpr>) {
@@ -4591,7 +4593,7 @@ pub fn policy_params(policy: &Policy) -> Vec<usize> {
 }
 
 /// Visite toutes les expressions d'une requête, sous-requêtes comprises.
-fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
+pub(crate) fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
     let mut each = |e: &CExpr| visit_expr(e, f);
     q.pre.iter().chain(q.series_exprs()).for_each(&mut each);
     for s in &q.steps {
@@ -4645,7 +4647,7 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
     }
 }
 
-fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
+pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
     f(e);
     match e {
         CExpr::Lower(a)
