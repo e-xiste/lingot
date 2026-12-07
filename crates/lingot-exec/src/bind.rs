@@ -27,6 +27,10 @@ pub fn expected(def: &ParamDef, enums: &[Vec<String>]) -> String {
         ColType::Interval => "interval".to_string(),
         ColType::File => "file (`<input type=\"file\">` in a multipart form)".to_string(),
         ColType::Enum(e) => format!("one of: {}", enums[e as usize].join(", ")),
+        ColType::Decimal(s) => format!(
+            "decimal({s}): digits, then optionally a point and 1 to {s} digit(s), like 12.{}; no exponent, space, comma or thousands separator",
+            &"505050505"[..usize::from(s.min(2))]
+        ),
     };
     if def.required { format!("{ty}, required") } else { ty }
 }
@@ -73,11 +77,14 @@ pub fn param_from_text(
 }
 
 /// Valeur d'un paramètre à partir d'un corps JSON. Les types sont stricts :
-/// nombre pour `id` et `int`, booléen pour `bool`, chaîne pour le reste.
+/// nombre pour `id` et `int`, booléen pour `bool`, chaîne pour le reste. Un
+/// décimal arrive en chaîne (`"12.50"`) ou en nombre (`12.5`) : le nombre est
+/// lu sur son texte, tel qu'écrit, jamais par un flottant.
 pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) -> Result<Value, BadParam> {
     let json_bad = || {
         let kind = match def.ty {
             ColType::Id | ColType::Int => "JSON number",
+            ColType::Decimal(_) => "JSON string or number",
             ColType::Bool => "JSON boolean",
             _ => "JSON string",
         };
@@ -95,7 +102,7 @@ pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) 
             }
         }
         Some(Json::Bool(b)) if def.ty == ColType::Bool => Ok(Value::Bool(*b)),
-        Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int) => {
+        Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int | ColType::Decimal(_)) => {
             parse_text(def.ty, n, enums).ok_or_else(json_bad)
         }
         Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
@@ -120,6 +127,13 @@ pub fn json_value(v: &Value, ty: &Ty, enums: &[Vec<String>], out: &mut String) {
                 json_value(r.first().unwrap_or(&Value::Null), &Ty::Scalar(*t), enums, out);
             }
             out.push(']');
+        }
+        // Un décimal sort en chaîne, avec toutes ses décimales : un nombre
+        // JSON passerait par un flottant chez qui le lit.
+        (Value::Int(_), Ty::Scalar(t @ ColType::Decimal(_))) => {
+            out.push('"');
+            write_text(v, *t, enums, out);
+            out.push('"');
         }
         (Value::Id(_) | Value::Int(_) | Value::Bool(_), Ty::Scalar(t)) => write_text(v, *t, enums, out),
         (_, Ty::Scalar(t)) => {

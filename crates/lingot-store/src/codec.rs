@@ -14,7 +14,8 @@ fn fixed_size(ty: ColType) -> Option<usize> {
     match ty {
         // Une durée n'est jamais une colonne ; l'arme existe pour que le
         // `match` reste exhaustif, et la range comme un `int`.
-        ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => Some(8),
+        // Un décimal est un entier mis à l'échelle : la place d'un `int`.
+        ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval | ColType::Decimal(_) => Some(8),
         ColType::Date => Some(4),
         ColType::Bool | ColType::Enum(_) => Some(1),
         ColType::Text | ColType::File => None,
@@ -196,7 +197,7 @@ impl RowLayout {
                 };
                 match self.types[col] {
                     ColType::Id => Value::Id(u64::from_le_bytes(b8(off))),
-                    ColType::Int | ColType::Interval => Value::Int(i64::from_le_bytes(b8(off))),
+                    ColType::Int | ColType::Interval | ColType::Decimal(_) => Value::Int(i64::from_le_bytes(b8(off))),
                     ColType::Timestamp => Value::Ts(i64::from_le_bytes(b8(off))),
                     ColType::Date => {
                         Value::Date(i32::from_le_bytes([row[off], row[off + 1], row[off + 2], row[off + 3]]))
@@ -315,7 +316,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
             }
         }
         let width = match spec.ty {
-            ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval => 8,
+            ColType::Id | ColType::Int | ColType::Timestamp | ColType::Interval | ColType::Decimal(_) => 8,
             ColType::Date => 4,
             ColType::Bool | ColType::Enum(_) => 1,
             ColType::Text | ColType::File => return false,
@@ -332,7 +333,7 @@ pub fn decode_key(cols: &[KeyCol], key: &[u8], vals: &mut [Value]) -> bool {
         }
         vals[spec.col] = match spec.ty {
             ColType::Id => Value::Id(n),
-            ColType::Int | ColType::Interval => Value::Int((n ^ (1 << 63)) as i64),
+            ColType::Int | ColType::Interval | ColType::Decimal(_) => Value::Int((n ^ (1 << 63)) as i64),
             ColType::Timestamp => Value::Ts((n ^ (1 << 63)) as i64),
             ColType::Date => Value::Date(((n as u32) ^ (1 << 31)) as i32),
             ColType::Bool => Value::Bool(n != 0),
@@ -383,7 +384,7 @@ mod tests {
                 1 => u64::MAX - rng.next() % 3,
                 _ => rng.next(),
             }),
-            ColType::Int | ColType::Interval => Value::Int(match rng.next() % 4 {
+            ColType::Int | ColType::Interval | ColType::Decimal(_) => Value::Int(match rng.next() % 4 {
                 0 => (rng.next() % 5) as i64 - 2,
                 1 => i64::MIN + (rng.next() % 3) as i64,
                 2 => i64::MAX - (rng.next() % 3) as i64,
@@ -693,5 +694,72 @@ mod tests {
             nulls_first: false,
         }];
         assert!(!key_decodable(&text));
+    }
+
+    /// Un `decimal(s)` se range et s'ordonne comme l'entier mis à l'échelle :
+    /// l'ordre des octets de la clé est l'ordre numérique, négatifs compris,
+    /// et la ligne comme la clé se relisent à l'identique.
+    #[test]
+    fn decimal_keys_sort_numerically() {
+        use crate::value::parse_decimal;
+        let texts = [
+            "-92233720368547758.08",
+            "-1000.00",
+            "-3.00",
+            "-0.50",
+            "-0.01",
+            "0.00",
+            "0.01",
+            "0.05",
+            "0.50",
+            "9.99",
+            "10.00",
+            "12.50",
+            "100.00",
+            "92233720368547758.07",
+        ];
+        let vals: Vec<Value> = texts.iter().map(|t| Value::Int(parse_decimal(t, 2).unwrap())).collect();
+        for desc in [false, true] {
+            let spec = KeyCol {
+                col: 1,
+                ty: ColType::Decimal(2),
+                nullable: false,
+                desc,
+                nulls_first: false,
+            };
+            let keys: Vec<Vec<u8>> = vals
+                .iter()
+                .map(|v| {
+                    let mut k = Vec::new();
+                    encode_key_part(&mut k, &spec, v);
+                    k
+                })
+                .collect();
+            for w in keys.windows(2) {
+                assert!(if desc { w[0] > w[1] } else { w[0] < w[1] }, "{desc}");
+            }
+            for (k, v) in keys.iter().zip(&vals) {
+                let mut back = vec![Value::Null; 2];
+                assert!(decode_key(&[spec], k, &mut back));
+                assert_eq!(&back[1], v);
+            }
+        }
+        // Dans une ligne : huit octets, comme un `int`, et la même ligne.
+        let dec = RowLayout::new(&[ColType::Id, ColType::Decimal(2), ColType::Text, ColType::Decimal(9)]);
+        let int = RowLayout::new(&[ColType::Id, ColType::Int, ColType::Text, ColType::Int]);
+        let mut rng = Rng(5);
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        for _ in 0..2_000 {
+            let row = vec![
+                Value::Id(3),
+                random_value(&mut rng, ColType::Decimal(2), true),
+                random_value(&mut rng, ColType::Text, true),
+                random_value(&mut rng, ColType::Decimal(9), true),
+            ];
+            dec.encode(&row, &mut a);
+            int.encode(&row, &mut b);
+            assert_eq!(a, b);
+            assert_eq!(dec.decode(&a, 3), row);
+        }
     }
 }

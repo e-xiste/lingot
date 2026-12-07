@@ -127,8 +127,19 @@ pub struct Checked {
     pub errors: Vec<Diagnostic>,
 }
 
-const BUILTIN_TYPES: [&str; 8] = ["id", "int", "bool", "text", "date", "timestamp", "interval", "file"];
-const BUILTIN_FUNCS: [&str; 22] = [
+const BUILTIN_TYPES: [&str; 9] = [
+    "id",
+    "int",
+    "decimal",
+    "bool",
+    "text",
+    "date",
+    "timestamp",
+    "interval",
+    "file",
+];
+const BUILTIN_FUNCS: [&str; 23] = [
+    "round",
     "contains",
     "starts_with",
     "only",
@@ -882,7 +893,7 @@ fn column_default(c: &mut Compiler, e: &ast::Expr, ty: ColType, not_null: bool) 
             }
             DefaultKind::Const(Value::Null)
         }
-        ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => match c.literal(e, Some(ty)) {
+        ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_) => match c.literal(e, Some(ty)) {
             Some(t) if t.ty == Some(ty) => match t.e {
                 CExpr::Const(v) => DefaultKind::Const(v),
                 _ => DefaultKind::None,
@@ -1152,7 +1163,7 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
             Some(e) => {
                 if !matches!(
                     e.kind,
-                    ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_)
+                    ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_)
                 ) {
                     c.err(
                         "E0215",

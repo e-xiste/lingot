@@ -160,6 +160,76 @@ impl<'a> Parser<'a> {
         )
     }
 
+    /// Un type : un mot, ou `decimal(s)`. Le nom rendu pour un décimal est
+    /// `decimal(2)`, parenthèses comprises : l'échelle fait partie du type.
+    fn type_name(&mut self, what: &str) -> PResult<Ident> {
+        let mut ty = self.ident(what)?;
+        if ty.name != "decimal" || !matches!(self.peek(), Tok::LParen) {
+            return Ok(ty);
+        }
+        let fix = "write `decimal(s)` with `s` from 1 to 9, the number of digits after the point: `decimal(2)`";
+        self.bump();
+        let scale = match self.peek().clone() {
+            Tok::Int(s) => s.parse::<u8>().ok().filter(|n| (1..=9).contains(n)),
+            _ => None,
+        };
+        let Some(scale) = scale else {
+            if matches!(self.peek(), Tok::Int(_)) && matches!(self.peek_at(1), Tok::RParen) {
+                let (span, found) = (self.span(), self.peek().show());
+                return self.fail(
+                    "E0101",
+                    span,
+                    format!("{found} is not a scale of `decimal`"),
+                    format!("{fix}; store a whole number in an `int`"),
+                );
+            }
+            return self.unexpected("a number of decimals", fix);
+        };
+        self.bump();
+        if matches!(self.peek(), Tok::Comma) {
+            return self.unexpected(
+                "`)`",
+                "`decimal` takes one number, the digits after the point, and no precision: `decimal(2)`, not `decimal(10, 2)`",
+            );
+        }
+        self.expect(Tok::RParen, fix)?;
+        ty.name = format!("decimal({scale})");
+        Ok(ty)
+    }
+
+    /// Littéral décimal : la valeur sans la virgule et le nombre de décimales.
+    fn decimal(&mut self, text: &str, negative: bool, span: Span) -> PResult<ExprKind> {
+        let shown = if negative { format!("-{text}") } else { text.to_string() };
+        let (int, frac) = text.split_once('.').unwrap_or((text, ""));
+        if frac.len() > 9 {
+            return self.fail(
+                "E0101",
+                span,
+                format!(
+                    "number {shown} has {} digits after the point; a decimal has 9 at most",
+                    frac.len()
+                ),
+                "write at most 9 digits after the point".into(),
+            );
+        }
+        // Accumulé en négatif : la plus petite valeur se lit sans débordement.
+        let mut n = Some(0i64);
+        for c in int.bytes().chain(frac.bytes()) {
+            n = n
+                .and_then(|n| n.checked_mul(10))
+                .and_then(|n| n.checked_sub(i64::from(c - b'0')));
+        }
+        match if negative { n } else { n.and_then(i64::checked_neg) } {
+            Some(n) => Ok(ExprKind::Dec(n, frac.len() as u8)),
+            None => self.fail(
+                "E0101",
+                span,
+                format!("number {shown} does not fit in a decimal"),
+                "a decimal is stored on 64 bits: use fewer digits".into(),
+            ),
+        }
+    }
+
     /// Erreur E0110 : construction SQL hors du sous-ensemble.
     fn unsupported<T>(&mut self, what: &str, fix: &str) -> PResult<T> {
         let span = self.span();
@@ -435,11 +505,15 @@ impl<'a> Parser<'a> {
 
     fn column_decl(&mut self) -> PResult<ColumnDecl> {
         let name = self.ident("a column name")?;
-        let ty = self.ident("a column type")?;
+        let ty = self.type_name("a column type")?;
         if matches!(self.peek(), Tok::LParen) {
             return self.unsupported(
                 "a type with a size",
-                "use `text` (or `int`) and validate the size in actions: `check length(:p) between 1 and 200 else 'code';`",
+                if matches!(ty.name.as_str(), "numeric" | "number" | "float" | "double" | "real" | "money") {
+                    "use `decimal(s)`, an exact number with `s` digits after the point (1 to 9): `price decimal(2)`; or `int`"
+                } else {
+                    "use `text` (or `int`) and validate the size in actions: `check length(:p) between 1 and 200 else 'code';`"
+                },
             );
         }
         let mut col = ColumnDecl {
@@ -538,7 +612,7 @@ impl<'a> Parser<'a> {
             } else {
                 self.ident("a parameter name")?
             };
-            let ty = self.ident("a parameter type")?;
+            let ty = self.type_name("a parameter type")?;
             let default = if self.eat(&Tok::Eq) {
                 Some(self.primary()?)
             } else if self.is_kw("default") {
@@ -1914,7 +1988,7 @@ impl<'a> Parser<'a> {
 
     /// Moins unaire. Devant un littéral, `primary` lit un nombre négatif.
     fn unary(&mut self) -> PResult<Expr> {
-        if matches!(self.peek(), Tok::Minus) && !matches!(self.peek_at(1), Tok::Int(_)) {
+        if matches!(self.peek(), Tok::Minus) && !matches!(self.peek_at(1), Tok::Int(_) | Tok::Dec(_)) {
             self.arith_term()?;
             self.enter()?;
             let span = self.bump().span;
@@ -2066,9 +2140,17 @@ impl<'a> Parser<'a> {
                     }
                 }
             }
+            Tok::Dec(s) => {
+                self.bump();
+                self.decimal(&s, false, span)?
+            }
             Tok::Minus => {
                 self.bump();
                 match self.peek().clone() {
+                    Tok::Dec(s) => {
+                        self.bump();
+                        self.decimal(&s, true, span)?
+                    }
                     Tok::Int(s) => {
                         self.bump();
                         match format!("-{s}").parse::<i64>() {

@@ -154,6 +154,9 @@ fn type_name(schema: &Schema, ty: ColType) -> String {
             Some((name, _)) => format!("enum:{name}"),
             None => "enum:".into(),
         },
+        // L'échelle fait partie du type : la changer est un changement de
+        // type, que la migration refuse.
+        ColType::Decimal(s) => format!("decimal({s})"),
     }
 }
 
@@ -169,6 +172,13 @@ fn col_type(ty: &str) -> Option<ColType> {
         "timestamp" => ColType::Timestamp,
         "file" => ColType::File,
         t if t.starts_with("enum:") => ColType::Enum(0),
+        t if t.starts_with("decimal(") => {
+            let scale: u8 = t.strip_prefix("decimal(")?.strip_suffix(')')?.parse().ok()?;
+            if !(1..=crate::value::DECIMAL_MAX_SCALE).contains(&scale) {
+                return None;
+            }
+            ColType::Decimal(scale)
+        }
         _ => return None,
     })
 }

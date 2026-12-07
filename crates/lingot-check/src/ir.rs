@@ -211,9 +211,19 @@ pub enum CExpr {
     /// Un opérande nul donne nul ; un débordement ou une division par zéro
     /// arrête l'exécution (`overflow`, `division_by_zero`).
     Arith(ArithOp, Box<CExpr>, Box<CExpr>),
+    /// `round(a * b, s)` et `round(a / b, s)` sur des décimaux (ou des
+    /// `int`) : le produit ou le quotient exact, calculé sur 128 bits, puis
+    /// arrondi au plus proche, la moitié loin de zéro. Un opérande nul donne
+    /// nul ; un résultat hors des 64 bits ou une division par zéro arrête
+    /// l'exécution (`overflow`, `division_by_zero`).
+    Round(RoundOp, Box<CExpr>, Box<CExpr>),
     /// Littéral `interval '...'`, en microsecondes. Vaut un `Value::Int` ;
     /// distinct de `Const` pour que le plan l'affiche comme une durée.
     Interval(i64),
+    /// Constante décimale : la valeur mise à l'échelle et son échelle. Vaut
+    /// un `Value::Int` ; distincte de `Const` pour que le plan l'affiche avec
+    /// sa virgule.
+    Decimal(i64, u8),
     /// Fonction du temps ou du texte à un argument ; un argument nul donne nul.
     Unary(UnOp, Box<CExpr>),
     /// `a || b || ...`, aplati : chaque partie est un texte, au besoin par
@@ -238,6 +248,16 @@ pub enum CExpr {
     Agg(usize),
     /// Clé de groupe, dans une requête groupée.
     GroupKey(usize),
+}
+
+/// Calcul arrondi de `CExpr::Round`. `to` est l'échelle du résultat, telle
+/// qu'écrite dans `round(..., to)`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoundOp {
+    /// `a * b / 10^drop`.
+    Mul { drop: u8, to: u8 },
+    /// `a * 10^shift / b` ; `shift` négatif : `a / (b * 10^-shift)`.
+    Div { shift: i8, to: u8 },
 }
 
 /// Champ lu par `extract`.
@@ -306,6 +326,13 @@ pub enum UnOp {
     /// `lpad(text, n, 'c')` : complète à gauche jusqu'à `n` caractères, sans
     /// jamais tronquer.
     Lpad(u8, char),
+    /// Multiplie par `10^k`, exactement : un `int` promu là où un
+    /// `decimal(k)` est attendu, ou `round(x, s)` vers plus de décimales. Un
+    /// résultat hors des 64 bits arrête l'exécution (`overflow`).
+    Scale(u8),
+    /// `round(x, to)` vers moins de décimales : divise par `10^drop`, arrondi
+    /// au plus proche, la moitié loin de zéro.
+    Round { drop: u8, to: u8 },
     /// `file_name(file)` : le nom d'affichage, jamais un chemin.
     FileName,
     /// `file_size(file)` : la taille en octets.

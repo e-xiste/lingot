@@ -1628,7 +1628,7 @@ fn view_args(
                     args[pi] = ArgSrc::SessionUser;
                 }
             }
-            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => {
+            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_) => {
                 match c.literal(ae, Some(vp.ty)) {
                     Some(t) if t.ty == Some(vp.ty) => {
                         if let CExpr::Const(v) = t.e {
@@ -2023,6 +2023,22 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
                             })?)
                         }
                         (TExpr::Int(n), ColType::Int) => Value::Int(*n),
+                        // Un décimal se compare à un nombre entier, ou à
+                        // sa forme texte entre apostrophes : `'9.99'`.
+                        (TExpr::Int(n), ColType::Decimal(s)) if n.checked_mul(lingot_store::value::pow10(s)).is_some() => {
+                            Value::Int(*n * lingot_store::value::pow10(s))
+                        }
+                        (TExpr::Str(t), ColType::Decimal(s)) => {
+                            Value::Int(lingot_store::value::parse_decimal(t, s).or_else(|| {
+                                c.err(
+                                    "E0505",
+                                    *sp,
+                                    format!("'{t}' is not a `decimal({s})`"),
+                                    format!("write the number in quotes with at most {s} digit(s) after the point, for example '9.5', or a whole number without quotes"),
+                                );
+                                None
+                            })?)
+                        }
                         (TExpr::Int(n), ColType::Id) if *n >= 0 => Value::Id(*n as u64),
                         (TExpr::Bool(b), ColType::Bool) => Value::Bool(*b),
                         (TExpr::Null, _) => {

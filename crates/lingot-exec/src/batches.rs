@@ -698,6 +698,8 @@ fn values_of(job: &BatchJob, action: &Action, batch: &Batch, enums: &[Vec<String
                 Value::Enum(enums.get(e as usize)?.iter().position(|x| x == s)? as u8)
             }
             (Stored::Enum(_), _) => return None,
+            (Stored::Dec(n, s), ColType::Decimal(d)) if *s == d => Value::Int(*n),
+            (Stored::Dec(..), _) => return None,
         };
     }
     Some(out)

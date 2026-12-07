@@ -99,6 +99,10 @@ pub fn target(effect: &Effect, params: &[Value], enums: &[Vec<String>]) -> Resul
 fn json_scalar(v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) {
     match v {
         Value::Null | Value::List(_) | Value::File(_) => out.push_str("null"),
+        // Un décimal part en chaîne, exact : `"12.50"`.
+        Value::Int(_) if matches!(ty, ColType::Decimal(_)) => {
+            out.push_str(&json_str(&text_of(v, ty, enums)));
+        }
         Value::Bool(_) | Value::Int(_) | Value::Id(_) => write_text(v, ty, enums, out),
         Value::Text(_) | Value::Date(_) | Value::Ts(_) | Value::Enum(_) => {
             out.push_str(&json_str(&text_of(v, ty, enums)));
@@ -462,5 +466,31 @@ mod tests {
         assert!(got.bytes().all(|b| b == b'a'));
         // Un texte court et mal formé reste vide.
         assert_eq!(body_text(&[b'a', 0xc3]), "");
+    }
+
+    /// Un paramètre décimal part avec toutes ses décimales : en chaîne dans
+    /// le corps JSON, tel quel dans l'URL et dans un en-tête.
+    #[test]
+    fn a_decimal_parameter_leaves_exact() {
+        let e = Effect {
+            params: vec![def("amount", ColType::Decimal(2)), def("rate", ColType::Decimal(4))],
+            path: vec![EffectSeg::Lit("/pay/".into()), EffectSeg::Param(0)],
+            query: vec![("rate".into(), EffectValue::Param(1))],
+            headers: vec![("X-Amount".into(), vec![EffectText::Param(0)])],
+            json: Some(vec![
+                ("amount".into(), EffectValue::Param(0)),
+                ("rate".into(), EffectValue::Param(1)),
+            ]),
+            secrets: Vec::new(),
+            ..effect()
+        };
+        let params = [Value::Int(-1250), Value::Int(550)];
+        let out = build(&e, &params, &[], &|_| None).unwrap();
+        assert_eq!(out.target, "/pay/-12.50?rate=0.0550");
+        assert_eq!(out.headers, [("X-Amount".to_string(), "-12.50".to_string())]);
+        assert_eq!(
+            String::from_utf8(out.body.unwrap()).unwrap(),
+            "{\"amount\":\"-12.50\",\"rate\":\"0.0550\"}"
+        );
     }
 }

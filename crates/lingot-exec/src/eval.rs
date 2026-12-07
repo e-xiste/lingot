@@ -4,7 +4,7 @@
 use lingot_check::ir::*;
 use lingot_store::schema::IndexDef;
 use lingot_store::tz::{self, Tz};
-use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, write_text};
+use lingot_store::value::{DATE_MAX, DATE_MIN, TS_MAX, TS_MIN, civil_from_days, pow10, round_div, write_text};
 use lingot_store::{Reader, StoreError, encode_key_part, encode_text_prefix, prefix_end};
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -293,8 +293,31 @@ fn unary(op: UnOp, v: Value, tz: Option<&Tz>) -> Result<Value, ExecError> {
             })
         }
         (UnOp::Extract(part), Value::Date(d)) => Value::Int(day_part(part, i64::from(d))),
+        // Décimaux : changement d'échelle, exact vers plus de décimales,
+        // arrondi (moitié loin de zéro) vers moins.
+        (UnOp::Scale(k), Value::Int(n)) => Value::Int(n.checked_mul(pow10(k)).ok_or_else(overflow)?),
+        (UnOp::Round { drop, .. }, Value::Int(n)) => {
+            Value::Int(round_div(i128::from(n), i128::from(pow10(drop))).ok_or_else(overflow)?)
+        }
         _ => Value::Null,
     })
+}
+
+/// `round(a * b, s)` et `round(a / b, s)` : le produit ou le quotient exact
+/// sur 128 bits, arrondi au plus proche, la moitié loin de zéro. Les
+/// échelles viennent de la compilation. Un opérande nul donne nul.
+fn round(op: RoundOp, x: Value, y: Value) -> Result<Value, ExecError> {
+    let (Value::Int(a), Value::Int(b)) = (x, y) else {
+        return Ok(Value::Null);
+    };
+    let (a, b) = (i128::from(a), i128::from(b));
+    let (num, den) = match op {
+        RoundOp::Mul { drop, .. } => (a * b, i128::from(pow10(drop))),
+        RoundOp::Div { .. } if b == 0 => return Err(division_by_zero()),
+        RoundOp::Div { shift, .. } if shift >= 0 => (a * i128::from(pow10(shift as u8)), b),
+        RoundOp::Div { shift, .. } => (a, b * i128::from(pow10(shift.unsigned_abs()))),
+    };
+    round_div(num, den).map(Value::Int).ok_or_else(overflow)
 }
 
 /// Texte calculé, dans la limite de taille : au-delà, même voie que le
@@ -494,7 +517,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                 let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
                 arith(*op, x, y)?
             }
+            CExpr::Round(op, a, b) => {
+                let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
+                round(*op, x, y)?
+            }
             CExpr::Interval(micros) => Value::Int(*micros),
+            CExpr::Decimal(n, _) => Value::Int(*n),
             CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
                 (_, Value::Null) => Value::Null,
                 (UnOp::Upper, Value::Text(t)) => computed_text(t.to_uppercase())?,

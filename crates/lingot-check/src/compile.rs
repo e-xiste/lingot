@@ -204,9 +204,21 @@ struct Source {
 fn lit_kind(e: &Expr) -> bool {
     matches!(
         e.kind,
-        ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_)
+        ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_)
     )
 }
+
+/// Chiffres après la virgule d'un type numérique : 0 pour un `int`.
+fn scale_of(ty: Option<ColType>) -> Option<u8> {
+    match ty {
+        Some(ColType::Int) => Some(0),
+        Some(ColType::Decimal(s)) => Some(s),
+        _ => None,
+    }
+}
+
+/// Ce qu'on fait de deux décimaux d'échelles différentes.
+const DECIMAL_FIX: &str = "decimals: `+`, `-` and comparisons need the same scale on both sides (an `int` is promoted): change a scale with `round(x, s)` (exact toward more digits, rounds half away from zero toward fewer; `round(x, 0)` is an `int`); `decimal * int` keeps the scale, `decimal * decimal` adds the scales (9 at most); a division is written `round(a / b, s)`";
 
 pub fn type_name(schema: &Schema, ty: ColType) -> String {
     match ty {
@@ -219,6 +231,7 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
         ColType::Enum(e) => schema.enums[e as usize].0.clone(),
         ColType::Interval => "interval".into(),
         ColType::File => "file".into(),
+        ColType::Decimal(s) => format!("decimal({s})"),
     }
 }
 
@@ -285,6 +298,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -302,6 +316,7 @@ pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
         CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => query_slots(query, out),
         CExpr::Const(_)
         | CExpr::Interval(_)
+        | CExpr::Decimal(..)
         | CExpr::Param(_)
         | CExpr::SessionUser
         | CExpr::Now
@@ -345,6 +360,7 @@ pub fn expr_tables(e: &CExpr, out: &mut BTreeSet<usize>) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -424,6 +440,14 @@ impl<'a> Compiler<'a> {
             "date" => ColType::Date,
             "timestamp" => ColType::Timestamp,
             "file" => ColType::File,
+            // L'analyseur rend `decimal(s)` d'un seul tenant, `s` de 1 à 9.
+            other if other.starts_with("decimal(") => {
+                let scale = other.strip_prefix("decimal(")?.strip_suffix(')')?.parse::<u8>().ok()?;
+                if !(1..=value::DECIMAL_MAX_SCALE).contains(&scale) {
+                    return None;
+                }
+                ColType::Decimal(scale)
+            }
             other => {
                 if let Some(i) = self.schema.enums.iter().position(|e| e.0 == other) {
                     ColType::Enum(i as u16)
@@ -435,8 +459,11 @@ impl<'a> Compiler<'a> {
                         "boolean" => "use `bool`",
                         "varchar" | "string" | "char" | "uuid" => "use `text`",
                         "datetime" | "timestamptz" => "use `timestamp`",
-                        "float" | "double" | "real" | "decimal" | "numeric" => {
-                            "there are no floating-point numbers; use `int` (store cents)"
+                        "decimal" => {
+                            "a decimal says how many digits follow the point: write `decimal(2)` (1 to 9); it is exact, never a floating-point number"
+                        }
+                        "float" | "double" | "real" | "numeric" | "money" => {
+                            "there are no floating-point numbers; use `decimal(s)`, an exact number with `s` digits after the point (`price decimal(2)`), or `int`"
                         }
                         "json" | "jsonb" => "there is no JSON column; use tables and columns",
                         "interval" => {
@@ -445,7 +472,9 @@ impl<'a> Compiler<'a> {
                         "blob" | "bytea" | "binary" | "bytes" | "image" | "attachment" => {
                             "use `file`: an uploaded file, with its name, size and content"
                         }
-                        _ => "types are `id`, `int`, `bool`, `text`, `date`, `timestamp`, `file` or a declared `enum`",
+                        _ => {
+                            "types are `id`, `int`, `decimal(s)`, `bool`, `text`, `date`, `timestamp`, `file` or a declared `enum`"
+                        }
                     };
                     self.err("E0208", id.span, format!("unknown type `{other}`"), hint);
                     return None;
@@ -472,7 +501,54 @@ impl<'a> Compiler<'a> {
                 }
                 (Value::Id(*n as u64), ColType::Id)
             }
+            // Un nombre entier là où un décimal est attendu : la même valeur,
+            // à son échelle.
+            (ExprKind::Int(n), Some(ColType::Decimal(s))) => {
+                match n.checked_mul(value::pow10(s)) {
+                    Some(v) => (Value::Int(v), ColType::Decimal(s)),
+                    None => {
+                        self.err(
+                        "E0205",
+                        e.span,
+                        format!("{n} does not fit in a `decimal({s})`"),
+                        format!("a `decimal({s})` is stored on 64 bits with {s} digits after the point: use a smaller value"),
+                    );
+                        return None;
+                    }
+                }
+            }
             (ExprKind::Int(n), _) => (Value::Int(*n), ColType::Int),
+            // Un littéral décimal prend l'échelle attendue s'il a au plus
+            // autant de décimales ; sans décimal attendu, la sienne.
+            (ExprKind::Dec(n, k), h) => {
+                let s = match h {
+                    Some(ColType::Decimal(s)) => s,
+                    _ => *k,
+                };
+                let mut shown = String::new();
+                value::format_decimal(*n, *k, &mut shown);
+                if *k > s {
+                    self.err(
+                        "E0205",
+                        e.span,
+                        format!("`{shown}` has {k} digits after the point, but a `decimal({s})` is expected"),
+                        format!("write at most {s} digit(s) after the point; nothing is rounded silently: to round a computed value write `round(x, {s})`"),
+                    );
+                    return None;
+                }
+                match n.checked_mul(value::pow10(s - *k)) {
+                    Some(v) => (Value::Int(v), ColType::Decimal(s)),
+                    None => {
+                        self.err(
+                            "E0205",
+                            e.span,
+                            format!("`{shown}` does not fit in a `decimal({s})`"),
+                            format!("a `decimal({s})` is stored on 64 bits with {s} digits after the point: use a smaller value"),
+                        );
+                        return None;
+                    }
+                }
+            }
             (ExprKind::Str(s), Some(ColType::Enum(en))) => {
                 let vals = &self.enum_vals[en as usize];
                 match vals.iter().position(|v| v == s) {
@@ -533,10 +609,32 @@ impl<'a> Compiler<'a> {
             format!("{what}: expected `{w}`, found `{g}`"),
             if got == Some(ColType::Interval) {
                 INTERVAL_FIX.to_string()
+            } else if let (ColType::Decimal(s), Some(ColType::Decimal(_))) = (want, got) {
+                format!("change the scale explicitly: `round(<value>, {s})`; {DECIMAL_FIX}")
+            } else if let (ColType::Int, Some(ColType::Decimal(_))) = (want, got) {
+                format!("a decimal never becomes an `int` silently: write `round(<value>, 0)`; {DECIMAL_FIX}")
             } else {
                 format!("use a value of type `{w}`; types never convert implicitly")
             },
         );
+    }
+
+    /// Un `int` là où un `decimal(s)` est attendu : la même valeur, à cette
+    /// échelle. Exact ; une valeur trop grande arrête l'exécution
+    /// (`overflow`).
+    fn promote(&mut self, unit: &mut Unit, t: Typed, s: u8) -> Typed {
+        unit.arith = true;
+        let e = match t.e {
+            CExpr::Const(Value::Int(n)) if n.checked_mul(value::pow10(s)).is_some() => {
+                CExpr::Decimal(n * value::pow10(s), s)
+            }
+            e => CExpr::Unary(UnOp::Scale(s), Box::new(e)),
+        };
+        Typed {
+            e,
+            ty: Some(ColType::Decimal(s)),
+            nullable: t.nullable,
+        }
     }
 
     pub(crate) fn want_bool(&mut self, t: &Typed, span: Span, what: &str) -> bool {
@@ -577,6 +675,12 @@ impl<'a> Compiler<'a> {
             );
             return None;
         }
+        // Un `int` là où un décimal est attendu est promu, sans perte.
+        if let (Some(ColType::Decimal(s)), Some(ColType::Int)) = (hint, t.ty)
+            && !matches!(t.e, CExpr::Const(Value::Null))
+        {
+            return Some(self.promote(unit, t, s));
+        }
         Some(t)
     }
 
@@ -591,7 +695,15 @@ impl<'a> Compiler<'a> {
         aggs: &mut Option<&mut Vec<AggSpec>>,
     ) -> Option<Typed> {
         match &e.kind {
-            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Str(_) => self.literal(e, hint),
+            ExprKind::Null | ExprKind::Bool(_) | ExprKind::Int(_) | ExprKind::Dec(..) | ExprKind::Str(_) => {
+                let mut t = self.literal(e, hint)?;
+                // Dans une expression, une constante décimale porte son
+                // échelle : le plan l'affiche avec sa virgule.
+                if let (CExpr::Const(Value::Int(n)), Some(ColType::Decimal(s))) = (&t.e, t.ty) {
+                    t.e = CExpr::Decimal(*n, s);
+                }
+                Some(t)
+            }
             ExprKind::Param(name) => match penv {
                 PEnv::Pred(map) => match map.get(name) {
                     Some(t) => Some(t.clone()),
@@ -799,20 +911,20 @@ impl<'a> Compiler<'a> {
             }
             ExprKind::Neg(inner) => {
                 let t = self.expr(unit, scopes, penv, inner, None, aggs)?;
-                if t.ty != Some(ColType::Int) || matches!(t.e, CExpr::Const(Value::Null)) {
+                if scale_of(t.ty).is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                     let g = t.ty.map(|x| self.tname(x)).unwrap_or_else(|| "null".into());
                     self.err(
                         "E0205",
                         inner.span,
-                        format!("cannot negate `{g}`: unary `-` applies to an `int`"),
-                        "negate an `int` value; to go back in time subtract days from a date: `today() - 7`",
+                        format!("cannot negate `{g}`: unary `-` applies to an `int` or a decimal"),
+                        "negate an `int` or a decimal value; to go back in time subtract days from a date: `today() - 7`",
                     );
                     return None;
                 }
                 unit.arith = true;
                 Some(Typed {
                     e: CExpr::Arith(ArithOp::Sub, Box::new(CExpr::Const(Value::Int(0))), Box::new(t.e)),
-                    ty: Some(ColType::Int),
+                    ty: t.ty,
                     nullable: t.nullable,
                 })
             }
@@ -1012,7 +1124,7 @@ impl<'a> Compiler<'a> {
         let ty = t.ty?;
         let fix = match ty {
             ColType::Text => return Some(t),
-            ColType::Int | ColType::Date | ColType::Timestamp | ColType::Enum(_) => {
+            ColType::Int | ColType::Date | ColType::Timestamp | ColType::Enum(_) | ColType::Decimal(_) => {
                 return Some(Typed {
                     e: CExpr::Unary(UnOp::ToText(ty), Box::new(t.e)),
                     ty: Some(ColType::Text),
@@ -1040,7 +1152,7 @@ impl<'a> Compiler<'a> {
             "E0205",
             span,
             format!("{what}: `{g}` does not convert to `text`"),
-            format!("{fix}; only `text`, `int`, `date`, `timestamp` and enum values are joined"),
+            format!("{fix}; only `text`, `int`, decimal, `date`, `timestamp` and enum values are joined"),
         );
         None
     }
@@ -1069,7 +1181,13 @@ impl<'a> Compiler<'a> {
     ) -> Option<Typed> {
         // Un littéral texte à côté d'une date se lit comme une date :
         // `:d - '2026-01-01'`. Un nombre reste un `int`.
-        let date_hint = |t: &Typed| t.ty.filter(|x| *x == ColType::Date);
+        // À côté d'un décimal, pour `+` et `-`, un nombre prend son échelle
+        // (`x.price + 1`, `x.price - 0.5`) ; pour `*`, il garde la sienne.
+        let date_hint = |t: &Typed| {
+            t.ty.filter(|x| {
+                *x == ColType::Date || (matches!(x, ColType::Decimal(_)) && matches!(op, ArithOp::Add | ArithOp::Sub))
+            })
+        };
         let (a, b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs);
             let a = self.expr(unit, scopes, penv, l, b.as_ref().and_then(date_hint), aggs);
@@ -1079,7 +1197,7 @@ impl<'a> Compiler<'a> {
             let b = self.expr(unit, scopes, penv, r, a.as_ref().and_then(date_hint), aggs);
             (a, b)
         };
-        let (mut a, b) = (a?, b?);
+        let (mut a, mut b) = (a?, b?);
         for (t, x) in [(&a, l), (&b, r)] {
             if t.ty.is_none() || matches!(t.e, CExpr::Const(Value::Null)) {
                 self.err(
@@ -1092,10 +1210,55 @@ impl<'a> Compiler<'a> {
             }
         }
         use ArithOp::{Add, Mul, Sub};
-        use ColType::{Date, Int, Interval, Timestamp};
+        use ColType::{Date, Decimal, Int, Interval, Timestamp};
         let mut wall = false;
         let ty = match (op, a.ty?, b.ty?) {
             (_, Int, Int) => Int,
+            (Add | Sub, Decimal(x), Decimal(y)) if x == y => Decimal(x),
+            (Add | Sub, Decimal(x), Int) => {
+                b = self.promote(unit, b, x);
+                Decimal(x)
+            }
+            (Add | Sub, Int, Decimal(y)) => {
+                a = self.promote(unit, a, y);
+                Decimal(y)
+            }
+            (Mul, Decimal(x), Int) | (Mul, Int, Decimal(x)) => Decimal(x),
+            (Mul, Decimal(x), Decimal(y)) if x + y <= value::DECIMAL_MAX_SCALE => Decimal(x + y),
+            (_, ta @ (Decimal(_) | Int), tb @ (Decimal(_) | Int)) => {
+                let (na, nb) = (self.tname(ta), self.tname(tb));
+                let (msg, fix) = match (op, ta, tb) {
+                    (Add | Sub, Decimal(x), Decimal(y)) => (
+                        format!("cannot apply `{}` to `{na}` and `{nb}`: the scales differ", op.symbol()),
+                        format!(
+                            "bring one side to the scale of the other with `round`: `round(<the {} value>, {})` is exact; {DECIMAL_FIX}",
+                            if x < y { &na } else { &nb },
+                            x.max(y)
+                        ),
+                    ),
+                    (Mul, Decimal(x), Decimal(y)) => (
+                        format!(
+                            "`{na} * {nb}` would have {} digits after the point; a decimal has 9 at most",
+                            x + y
+                        ),
+                        format!(
+                            "reduce one operand first with `round(<value>, s)` so that the two scales add up to 9 at most; {DECIMAL_FIX}"
+                        ),
+                    ),
+                    (ArithOp::Div, ..) => (
+                        format!("cannot apply `/` to `{na}` and `{nb}`: a division with a decimal says how it rounds"),
+                        format!(
+                            "write `round(a / b, s)`, `s` being the digits kept after the point: the exact quotient rounded half away from zero (`round(a / b, 0)` is an `int`); {DECIMAL_FIX}"
+                        ),
+                    ),
+                    _ => (
+                        format!("cannot apply `%` to `{na}` and `{nb}`"),
+                        format!("`%` applies to two `int` values only; {DECIMAL_FIX}"),
+                    ),
+                };
+                self.err("E0205", span, msg, fix);
+                return None;
+            }
             (Add | Sub, Date, Int) | (Add, Int, Date) => Date,
             (Sub, Date, Date) => Int,
             (Mul, Int, Interval) | (Mul, Interval, Int) => Interval,
@@ -1126,7 +1289,7 @@ impl<'a> Compiler<'a> {
                         "an `id` names a row and is not a number: compute with `int` columns and parameters"
                     }
                     _ => {
-                        "`+`, `-`, `*`, `/` and `%` apply to `int` values; `date + int`, `date - int` and `date - date` count days; `timestamp ± interval` moves an instant"
+                        "`+`, `-`, `*`, `/` and `%` apply to `int` values, `+`, `-` and `*` to decimals too; `date + int`, `date - int` and `date - date` count days; `timestamp ± interval` moves an instant"
                     }
                 };
                 self.err(
@@ -1162,7 +1325,7 @@ impl<'a> Compiler<'a> {
         r: &Expr,
         aggs: &mut Option<&mut Vec<AggSpec>>,
     ) -> Option<(Typed, Typed)> {
-        let (a, b) = if lit_kind(l) && !lit_kind(r) {
+        let (mut a, b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs)?;
             let a = self.expr(unit, scopes, penv, l, b.ty, aggs)?;
             (a, b)
@@ -1182,6 +1345,11 @@ impl<'a> Compiler<'a> {
                 return None;
             }
         }
+        // Un `int` comparé à un décimal est promu à son échelle (le côté
+        // droit l'est déjà, par le type attendu).
+        if let (Some(ColType::Int), Some(ColType::Decimal(s))) = (a.ty, b.ty) {
+            a = self.promote(unit, a, s);
+        }
         if a.ty != b.ty {
             let (ta, tb) = (self.tname(a.ty?), self.tname(b.ty?));
             self.err(
@@ -1190,6 +1358,12 @@ impl<'a> Compiler<'a> {
                 format!("cannot compare `{ta}` with `{tb}`"),
                 if a.ty == Some(ColType::Interval) || b.ty == Some(ColType::Interval) {
                     format!("write the other side as a duration too: `interval '2 hours'`; {INTERVAL_FIX}")
+                } else if let (Some(ColType::Decimal(x)), Some(ColType::Decimal(y))) = (a.ty, b.ty) {
+                    format!(
+                        "bring one side to the scale of the other with `round`: `round(<the {} value>, {})` is exact; {DECIMAL_FIX}",
+                        if x < y { &ta } else { &tb },
+                        x.max(y)
+                    )
                 } else {
                     format!("both sides must have the same type; declare the parameter or column as `{ta}`")
                 },
@@ -1197,6 +1371,101 @@ impl<'a> Compiler<'a> {
             return None;
         }
         Some((a, b))
+    }
+
+    /// `round(x, s)` : `x` à `s` chiffres après la virgule (`s` littéral, de
+    /// 0 à 9 ; 0 rend un `int`). Vers plus de décimales : exact. Vers moins :
+    /// au plus proche, la moitié loin de zéro. `round(a / b, s)` est la seule
+    /// division d'un décimal : le quotient exact, arrondi de la même façon.
+    /// `round(a * b, s)` arrondit le produit exact.
+    fn round(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        args: &[Expr],
+        aggs: &mut Option<&mut Vec<AggSpec>>,
+    ) -> Option<Typed> {
+        let sig = "round(value, digits)";
+        if args.len() != 2 {
+            self.err(
+                "E0204",
+                e.span,
+                format!("`round` takes 2 argument(s), found {}", args.len()),
+                format!("write `{sig}`, for example `round(x.price * x.rate, 2)` or `round(:total / :n, 2)`"),
+            );
+            return None;
+        }
+        let to = match args[1].kind {
+            ExprKind::Int(n) if (0..=i64::from(value::DECIMAL_MAX_SCALE)).contains(&n) => n as u8,
+            _ => {
+                self.err(
+                    "E0205",
+                    args[1].span,
+                    "second argument of `round` must be a literal whole number between 0 and 9",
+                    format!("write `{sig}` with the digits kept after the point as a number: `round(x, 2)`; `round(x, 0)` gives an `int`; a parameter or a computed number of digits is not accepted"),
+                );
+                return None;
+            }
+        };
+        let out = if to == 0 { ColType::Int } else { ColType::Decimal(to) };
+        let numeric = |this: &mut Self, t: &Typed, x: &Expr, what: &str| -> Option<u8> {
+            match scale_of(t.ty).filter(|_| !matches!(t.e, CExpr::Const(Value::Null))) {
+                Some(s) => Some(s),
+                None => {
+                    let g = t.ty.map(|x| this.tname(x)).unwrap_or_else(|| "null".into());
+                    this.err(
+                        "E0205",
+                        x.span,
+                        format!("{what} of `round`: expected a decimal or an `int`, found `{g}`"),
+                        format!("write `{sig}` with a decimal or an `int` value; {DECIMAL_FIX}"),
+                    );
+                    None
+                }
+            }
+        };
+        unit.arith = true;
+        if let ExprKind::Arith(ArithOp::Div, l, r) = &args[0].kind {
+            let a = self.expr(unit, scopes, penv, l, None, aggs);
+            let b = self.expr(unit, scopes, penv, r, None, aggs);
+            let (a, b) = (a?, b?);
+            let sa = numeric(self, &a, l, "dividend");
+            let sb = numeric(self, &b, r, "divisor");
+            let (sa, sb) = (sa?, sb?);
+            unit.div = true;
+            return Some(Typed {
+                e: CExpr::Round(
+                    RoundOp::Div {
+                        shift: to as i8 + sb as i8 - sa as i8,
+                        to,
+                    },
+                    Box::new(a.e),
+                    Box::new(b.e),
+                ),
+                ty: Some(out),
+                nullable: a.nullable || b.nullable,
+            });
+        }
+        let t = self.expr(unit, scopes, penv, &args[0], None, aggs)?;
+        let from = numeric(self, &t, &args[0], "first argument")?;
+        let e = if to == from {
+            t.e
+        } else if to > from {
+            CExpr::Unary(UnOp::Scale(to - from), Box::new(t.e))
+        } else {
+            let drop = from - to;
+            match t.e {
+                // Le produit exact, sur 128 bits, puis l'arrondi.
+                CExpr::Arith(ArithOp::Mul, a, b) => CExpr::Round(RoundOp::Mul { drop, to }, a, b),
+                x => CExpr::Unary(UnOp::Round { drop, to }, Box::new(x)),
+            }
+        };
+        Some(Typed {
+            e,
+            ty: Some(out),
+            nullable: t.nullable,
+        })
     }
 
     fn column(&mut self, scopes: &[Scope], table: Option<&str>, name: &str, span: Span) -> Option<Typed> {
@@ -1550,6 +1819,7 @@ impl<'a> Compiler<'a> {
                     nullable: a.nullable || b.nullable,
                 })
             }
+            "round" => self.round(unit, scopes, penv, e, args, aggs),
             "coalesce" => {
                 if !arity(self, 2, "coalesce(a, b)") {
                     return None;
@@ -1600,11 +1870,12 @@ impl<'a> Compiler<'a> {
                     match name {
                         "count" => (AggFunc::Count, Some(t.e), ColType::Int, false),
                         "sum" => {
-                            if aty != ColType::Int {
+                            // La somme de décimaux garde leur échelle.
+                            if scale_of(Some(aty)).is_none() {
                                 self.mismatch(args[0].span, "argument of `sum`", ColType::Int, Some(aty));
                                 return None;
                             }
-                            (AggFunc::Sum, Some(t.e), ColType::Int, true)
+                            (AggFunc::Sum, Some(t.e), aty, true)
                         }
                         "min" => (AggFunc::Min, Some(t.e), aty, true),
                         _ => (AggFunc::Max, Some(t.e), aty, true),
@@ -1651,7 +1922,7 @@ impl<'a> Compiler<'a> {
                         e.span,
                         format!("unknown function or predicate `{name}`"),
                         format!(
-                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `length(text)`, `contains(text, pattern)`, `starts_with(text, prefix)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
+                            "functions: `now()`, `today()`, `date(timestamp)`, `extract(field from value)`, `lower(text)`, `upper(text)`, `trim(text)`, `lpad(value, n, 'c')`, `round(value, digits)`, `length(text)`, `contains(text, pattern)`, `starts_with(text, prefix)`, `only(text, characters)`, `coalesce(a, b)`, `file_name(file)`, `file_size(file)`, `file_type(file)`; aggregates: `count`, `sum`, `min`, `max`; predicates: {}",
                             if preds.is_empty() { "none declared".to_string() } else { preds.join(", ") }
                         ),
                     );
@@ -4581,7 +4852,7 @@ fn varies(e: &CExpr) -> bool {
     match e {
         CExpr::Param(_) | CExpr::SessionUser | CExpr::Col { .. } | CExpr::SeriesValue(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) => varies(a),
-        CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) => varies(a) || varies(b),
+        CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
         CExpr::Case(whens, els) => whens.iter().any(|(c, v)| varies(c) || varies(v)) || varies(els),
         _ => false,
@@ -4608,6 +4879,7 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         CExpr::Coalesce(a, b) => CExpr::Coalesce(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Cmp(op, a, b) => CExpr::Cmp(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Arith(op, a, b) => CExpr::Arith(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
+        CExpr::Round(op, a, b) => CExpr::Round(*op, Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::And(v) => CExpr::And(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Or(v) => CExpr::Or(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
         CExpr::Concat(v) => CExpr::Concat(v.iter().map(|x| regroup(x, group_by)).collect::<Option<Vec<_>>>()?),
@@ -4682,6 +4954,7 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -4713,6 +4986,7 @@ pub(crate) fn visit_expr(e: &CExpr, f: &mut dyn FnMut(&CExpr)) {
         CExpr::Coalesce(a, b)
         | CExpr::Cmp(_, a, b)
         | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
         | CExpr::Contains(a, b)
         | CExpr::StartsWith(a, b)
         | CExpr::Only(a, b) => {
@@ -4951,6 +5225,7 @@ pub fn param_uses(e: &Expr, out: &mut Vec<(String, Span, bool)>) {
         ExprKind::Null
         | ExprKind::Bool(_)
         | ExprKind::Int(_)
+        | ExprKind::Dec(..)
         | ExprKind::Str(_)
         | ExprKind::SessionUserId
         | ExprKind::Column { .. }
