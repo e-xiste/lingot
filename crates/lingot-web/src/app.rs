@@ -2,6 +2,9 @@
 //! formulaires d'action, API JSON).
 
 use crate::clock::Clock;
+use crate::limiter::{HashQueue, HashTicket, LimitKey, LoginLimiter, MAX_LOGIN_EMAIL, hash_queue_bound, limit_key};
+#[cfg(test)]
+use crate::limiter::{LOGIN_WINDOW, over_limit};
 use crate::multipart;
 use crate::render::{LoadData, Render};
 use crate::router::{Found, Router, Target, allow};
@@ -252,7 +255,9 @@ pub struct App {
     pub base: Arc<RwLock<Arc<Program>>>,
     pub writer: Writer,
     secret: [u8; 32],
-    limiter: Mutex<HashMap<(String, IpAddr), std::collections::VecDeque<i64>>>,
+    /// Limite de connexion : échecs et tentatives en cours par couple
+    /// (empreinte de l'adresse, client).
+    limiter: Mutex<LoginLimiter>,
     /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
     uploads: tokio::sync::Semaphore,
     /// Envois en cours par client (cookie de session ou anonyme).
@@ -267,7 +272,12 @@ pub struct App {
     /// précédente reste servie).
     pub dev_error: RwLock<Option<String>>,
     /// Hachages Argon2 simultanés : un par cœur, pour borner la mémoire.
-    hash_slots: tokio::sync::Semaphore,
+    /// Une place est tenue jusqu'à la fin du hachage, même si la requête est
+    /// abandonnée entre-temps.
+    hash_slots: Arc<tokio::sync::Semaphore>,
+    /// Hachages admis (en attente ou en cours), bornés : au-delà, refus
+    /// immédiat (`rate_limited`).
+    hash_queue: HashQueue,
     /// Incrémenté à chaque validation d'écriture.
     pub generation: Arc<AtomicU64>,
     pub log: Option<mpsc::Sender<LogLine>>,
@@ -338,7 +348,10 @@ fn mark(mut r: Resp, why: &str) -> Resp {
 /// Adresse du client. Avec `proxies = n`, c'est la n-ième entrée de
 /// `X-Forwarded-For` en partant de la fin : celle qu'a écrite le mandataire
 /// de confiance le plus éloigné. Les entrées plus à gauche viennent du client
-/// et ne sont pas crues. Sans entrée lisible, l'adresse de la connexion.
+/// et ne sont pas crues. Une entrée `ip:port` ou `[v6]:port` (certains
+/// mandataires ajoutent le port) vaut son adresse. Sans entrée lisible
+/// (absente, `unknown`...), l'adresse de la connexion : celle du mandataire,
+/// partagée par tous ses visiteurs.
 pub(crate) fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> IpAddr {
     if proxies == 0 {
         return peer;
@@ -353,8 +366,24 @@ pub(crate) fn client_addr(proxies: usize, headers: &HeaderMap, peer: IpAddr) -> 
     entries
         .len()
         .checked_sub(proxies)
-        .and_then(|i| entries[i].parse().ok())
+        .and_then(|i| forwarded_ip(entries[i]))
         .unwrap_or(peer)
+}
+
+/// Une entrée de `X-Forwarded-For` : `ip`, `ip:port`, `[v6]` ou `[v6]:port`.
+fn forwarded_ip(entry: &str) -> Option<IpAddr> {
+    entry
+        .parse::<IpAddr>()
+        .ok()
+        .or_else(|| entry.parse::<std::net::SocketAddr>().ok().map(|a| a.ip()))
+        .or_else(|| {
+            entry
+                .strip_prefix('[')?
+                .strip_suffix(']')?
+                .parse::<std::net::Ipv6Addr>()
+                .ok()
+                .map(IpAddr::V6)
+        })
 }
 
 fn is_api(path: &str) -> bool {
@@ -752,24 +781,6 @@ fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     pairs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-/// Fenêtre de la limite de connexion : une minute, en microsecondes.
-const LOGIN_WINDOW: i64 = 60_000_000;
-
-/// Tient les instants des derniers échecs d'une adresse (au plus `limit`) et
-/// dit si la limite est atteinte : `limit` échecs dans la dernière minute.
-fn over_limit(fails: &mut std::collections::VecDeque<i64>, now: i64, limit: usize, failed: bool) -> bool {
-    while fails.front().is_some_and(|&first| now - first >= LOGIN_WINDOW) {
-        fails.pop_front();
-    }
-    if failed {
-        fails.push_back(now);
-        while fails.len() > limit {
-            fails.pop_front();
-        }
-    }
-    fails.len() >= limit
-}
-
 #[cfg(test)]
 mod login_window {
     use super::{LOGIN_WINDOW, over_limit};
@@ -886,14 +897,15 @@ impl App {
             base,
             writer,
             secret,
-            limiter: Mutex::new(HashMap::new()),
+            limiter: Mutex::new(LoginLimiter::default()),
             uploads: tokio::sync::Semaphore::new(UPLOAD_BUDGET_KIB),
             upload_slots: Mutex::new(HashMap::new()),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
             dev_error: RwLock::new(None),
-            hash_slots: tokio::sync::Semaphore::new(cores),
+            hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
+            hash_queue: HashQueue::new(hash_queue_bound(cores)),
             generation,
             log,
             clock,
@@ -1641,34 +1653,60 @@ impl App {
         }
     }
 
-    /// Limite de connexion : seuls les échecs comptent. `failed` : enregistre
-    /// un échec ; sinon, dit si la limite de la minute est atteinte.
-    fn login_limit(&self, email: &str, peer: IpAddr, now: i64, limit: u32, failed: bool) -> bool {
-        // Fenêtre glissante exacte : les instants des `limit` derniers
-        // échecs. Bloqué tant que le plus ancien d'entre eux date de moins
-        // d'une minute. Une minute d'horloge laissait jusqu'à deux fois la
-        // limite en deux secondes, à cheval sur deux minutes (7 décembre
-        // 2026).
-        let limit = limit.max(1) as usize;
-        let mut map = match self.limiter.lock() {
-            Ok(m) => m,
+    /// Réserve la place d'une tentative de connexion dans la fenêtre
+    /// glissante (voir `LoginLimiter::reserve`). Faux : limite atteinte.
+    fn login_reserve(&self, key: LimitKey, at: i64, limit: u32) -> bool {
+        let mut l = match self.limiter.lock() {
+            Ok(l) => l,
             Err(p) => p.into_inner(),
         };
-        if map.len() > 10_000 {
-            map.retain(|_, v| v.back().is_some_and(|&last| now - last < LOGIN_WINDOW));
-        }
-        over_limit(map.entry((email.to_string(), peer)).or_default(), now, limit, failed)
+        l.reserve(key, at, limit as usize)
     }
 
-    async fn hash<T: Send + 'static>(&self, f: impl FnOnce() -> T + Send + 'static) -> Result<T, ExecError> {
+    /// Rend la place d'une tentative réussie.
+    fn login_release(&self, key: &LimitKey, at: i64) {
+        let mut l = match self.limiter.lock() {
+            Ok(l) => l,
+            Err(p) => p.into_inner(),
+        };
+        l.release(key, at);
+    }
+
+    /// Une place dans la file des hachages, sinon `rate_limited` tout de
+    /// suite : le serveur a déjà plus de mots de passe à hacher qu'il n'en
+    /// traite en une fraction de seconde.
+    fn hash_ticket(&self) -> Result<HashTicket, ExecError> {
+        self.hash_queue
+            .ticket()
+            .ok_or_else(|| ExecError::Failed("rate_limited".into()))
+    }
+
+    /// Hache hors du fil des requêtes. La place de hachage et celle de la
+    /// file partent avec le travail : une requête abandonnée ne les rend
+    /// qu'à la fin du hachage déjà commencé.
+    async fn hash<T: Send + 'static>(
+        &self,
+        ticket: HashTicket,
+        f: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, ExecError> {
         let internal = || ExecError::Store(lingot_store::StoreError("hashing failed".into()));
-        let _slot = self.hash_slots.acquire().await.map_err(|_| internal())?;
-        tokio::task::spawn_blocking(f).await.map_err(|_| internal())
+        let slot = self.hash_slots.clone().acquire_owned().await.map_err(|_| internal())?;
+        tokio::task::spawn_blocking(move || {
+            let _held = (slot, ticket);
+            f()
+        })
+        .await
+        .map_err(|_| internal())
     }
 
     /// Vérifie un mot de passe hors du fil d'écriture, limite de tentatives
     /// comprise. Rend le compte et le hachage contrôlé. Une adresse inconnue
     /// coûte le même hachage qu'une adresse connue.
+    ///
+    /// Ordre (rapport n° 28) : une place dans la file des hachages, puis une
+    /// place dans la fenêtre, prise dans la même section critique que le
+    /// contrôle, puis le hachage. Une réussite rend sa place ; un échec la
+    /// garde, et une requête abandonnée en route aussi (le plus strict).
     async fn verify_login(
         &self,
         program: &Program,
@@ -1677,8 +1715,16 @@ impl App {
         peer: IpAddr,
     ) -> Result<(u64, String), ExecError> {
         let email = email.trim().to_lowercase();
-        let limit = program.config.login_attempts_per_minute;
-        if self.login_limit(&email, peer, now_micros(), limit, false) {
+        // Aucun compte ne porte une adresse plus longue : ni hachage ni
+        // entrée dans le limiteur. La réponse est plus rapide, mais elle ne
+        // dit que la longueur de l'adresse envoyée, qui n'est pas un secret.
+        if email.len() > MAX_LOGIN_EMAIL {
+            return Err(ExecError::Failed("invalid_credentials".into()));
+        }
+        let ticket = self.hash_ticket()?;
+        let key = limit_key(&email, peer);
+        let at = now_micros();
+        if !self.login_reserve(key, at, program.config.login_attempts_per_minute) {
             return Err(ExecError::Failed("rate_limited".into()));
         }
         let (found, stored) = {
@@ -1690,7 +1736,7 @@ impl App {
         };
         let checked = stored.clone();
         let ok = self
-            .hash(move || match stored {
+            .hash(ticket, move || match stored {
                 Some(h) => auth::verify_password(&password, &h),
                 None => {
                     auth::hash_password(&password);
@@ -1699,11 +1745,11 @@ impl App {
             })
             .await?;
         match (found, checked, ok) {
-            (Some(user), Some(hash), true) => Ok((user, hash)),
-            _ => {
-                self.login_limit(&email, peer, now_micros(), limit, true);
-                Err(ExecError::Failed("invalid_credentials".into()))
+            (Some(user), Some(hash), true) => {
+                self.login_release(&key, at);
+                Ok((user, hash))
             }
+            _ => Err(ExecError::Failed("invalid_credentials".into())),
         }
     }
 
@@ -1720,7 +1766,8 @@ impl App {
         if known.is_some() {
             return Err(ExecError::Failed("email_taken".into()));
         }
-        let hash = self.hash(move || auth::hash_password(&password)).await?;
+        let ticket = self.hash_ticket()?;
+        let hash = self.hash(ticket, move || auth::hash_password(&password)).await?;
         Ok((email, hash))
     }
 
@@ -1756,7 +1803,8 @@ impl App {
                 if password.chars().count() < program.config.password_min_length {
                     return Err(ExecError::Failed("password_too_short".into()));
                 }
-                input.new_hash = Some(self.hash(move || auth::hash_password(&password)).await?);
+                let ticket = self.hash_ticket()?;
+                input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
         }
         self.writer
@@ -2620,5 +2668,35 @@ mod tests {
         assert_eq!(client_addr(1, &HeaderMap::new(), peer), peer);
         assert_eq!(client_addr(2, &with(&["203.0.113.9"]), peer), peer);
         assert_eq!(client_addr(1, &with(&["unknown"]), peer), peer);
+    }
+
+    /// Rapport n° 28 (M2) : une entrée avec port n'est plus jugée illisible,
+    /// ce qui mettait tous les visiteurs sur l'adresse du mandataire.
+    #[test]
+    fn forwarded_entries_with_a_port_are_read() {
+        let peer: IpAddr = "10.0.0.1".parse().unwrap();
+        let with = |v: &str| {
+            let mut h = HeaderMap::new();
+            h.append("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+            h
+        };
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        assert_eq!(client_addr(1, &with("198.51.100.1:5555"), peer), ip("198.51.100.1"));
+        assert_eq!(client_addr(1, &with("[2001:db8::7]:443"), peer), ip("2001:db8::7"));
+        assert_eq!(client_addr(1, &with("[2001:db8::7]"), peer), ip("2001:db8::7"));
+        assert_eq!(
+            client_addr(1, &with("6.6.6.6:1, 198.51.100.1:5555"), peer),
+            ip("198.51.100.1")
+        );
+        // Toujours illisibles : l'adresse de la connexion.
+        for bad in [
+            "unknown",
+            "198.51.100.1:",
+            "[2001:db8::7",
+            "2001:db8::7]:443",
+            "_hidden",
+        ] {
+            assert_eq!(client_addr(1, &with(bad), peer), peer, "{bad}");
+        }
     }
 }
