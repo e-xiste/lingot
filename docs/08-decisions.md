@@ -1009,6 +1009,19 @@ Limites ouvertes, qui comptent pour le portail :
 
 Test vu instable une fois pendant la suite du sous-agent, sans lien : `batches_guard::two_jobs_that_feed_each_other…` (machine chargée) ; passé trois fois ensuite.
 
+### Après le rapport n° 29 (7 décembre 2026, binaire f028b0c, testeur sous-agent)
+
+Le type `json` tient pour l'échappement et la forme du JSON. Corrigés :
+
+- **M1, E0223 contournée dans les effets.** Un `json` passait en valeur d'en-tête (seul ou après `||`), en segment de chemin et en valeur de `query`. Règle retenue, la plus stricte : un `json` n'est jamais du texte d'effet ; E0223 aux trois places, avec la correction « lire un champ par `json_text(...)` dans l'action et le passer en `text` ». Le corps `json (...)` le reçoit toujours, inséré tel quel (déjà le comportement ; maintenant écrit dans la spécification).
+- **M2, chaque lecture `json_*` réanalysait tout le document** (arbre complet, une `String` par nombre). Correction à la racine plutôt qu'un budget : `json::at_text` cherche la cible dans la forme rangée, déjà vérifiée à l'entrée, en sautant ce qui précède sans allocation, et ne décode que la cible ; `json_get` rend le texte de la cible tel quel (une sous-partie d'une forme compacte est compacte). Complément du rapport n° 30 (H1) : une lecture dont le document ne dépend d'aucune ligne (paramètre, variable, littéral) est calculée une fois par exécution (mémo par nœud dans `Exec` ; les paramètres sont fixes pendant une exécution), y compris dans la projection d'un `json_each`. Pas de budget en octets : le coût restant est un parcours linéaire des octets, du même ordre que rendre le document brut.
+  Mesures (release, 300 documents de 65 401 octets, `limit 1000 scan`, 5 lectures par ligne) : vue `docs_j` (cibles en tête) 2,7 à 3,0 s → 7 à 11 ms ; 16 requêtes en parallèle 12,7 s → 0,05 s, requête triviale pendant l'inondation 9 s → 1 ms. Pire cas construit (cibles en fin de tableau de 32 700 éléments) : 2,7 à 2,9 s → 230 à 260 ms ; 16 en parallèle 21,3 s → 0,8 s ; requête triviale 8 s → 1 ms. Rapport n° 30, H1 (10 000 éléments, document de 65 534 octets, `json_text(:doc, '/src')` en fin de document lu dans la projection) : 24,6 s → 99 ms (756 ms avec `at_text` seul, sans le mémo). Test `reading_the_envelope_in_the_projection_is_done_once` (borne : 1 s).
+- **M3, le document `null` changeait de nature selon le canal.** Règle unique : le littéral JSON `null` à la racine est la valeur nulle de SQL partout (API, chaîne de requête, formulaire, chemin, import CSV, `response.json`). Requis : `invalid_param` ; facultatif : son défaut. Le littéral `'null'` affecté à un `json` devient une E0205 (« écrire `null` »). Un `null` intérieur reste. Test aligné : `text_inputs_are_parsed_and_stored_compact` attendait le document `null` d'un `null` par formulaire, la règle d'avant ; il attend maintenant le refus, et le défaut pour un paramètre facultatif.
+- **B5** : `group by` sur un `json` ne donne plus d'E0214 en plus de l'E0223 (les colonnes ne sont plus jugées quand une clé de groupe est refusée).
+- **B6** : une clé étrangère sur un `json` donne E0223, comme le dit la liste de la spécification. Test aligné : `keys_unique_and_foreign_keys_are_refused` attendait E0205.
+
+Non fait : `e.value` d'un `json_each` reste le document `null` pour un élément `null` (documenté ainsi, « jamais nul ») : le ranger dans une colonne crée un document `null` que les entrées ne produisent plus. B1 à B4 et B7 à B10 laissés (bas).
+
 ## Démos en ligne des applications écrites en Lingot (7 décembre 2026)
 
 Demandé par l'utilisateur : rendre accessibles depuis le site les applications testées.

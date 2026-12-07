@@ -76,7 +76,15 @@ pub fn param_from_text(
             }
         }
         Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
-        Some(s) => parse_text(def.ty, s, enums).ok_or_else(|| bad(def, enums)),
+        Some(s) => match parse_text(def.ty, s, enums) {
+            // Le document `null` d'un `json` est la valeur nulle, comme
+            // `{"j": null}` par l'API : défaut s'il est facultatif, refus
+            // s'il est requis (rapport n° 29, M3).
+            Some(Value::Null) if !def.required => Ok(def.default.clone()),
+            Some(Value::Null) => Err(bad(def, enums)),
+            Some(v) => Ok(v),
+            None => Err(bad(def, enums)),
+        },
     }
 }
 

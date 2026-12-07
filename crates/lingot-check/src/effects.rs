@@ -240,6 +240,25 @@ fn parse_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, String)> {
     })
 }
 
+/// Refuse (E0223) un paramètre `json` là où l'effet écrit du texte : en-tête,
+/// segment du chemin, valeur de `query` (rapport n° 29, M1). Seul le corps
+/// `json (...)` reçoit un document, inséré tel quel. Rend `true` si refusé.
+fn json_as_text(c: &mut Compiler, params: &[ParamDef], pi: usize, span: Span, place: &str) -> bool {
+    if params[pi].ty != ColType::Json {
+        return false;
+    }
+    let name = &params[pi].name;
+    c.err(
+        "E0223",
+        span,
+        format!("parameter `:{name}` is a `json` and cannot be {place} of an effect"),
+        format!(
+            "read a field with `json_text(...)` in the action and pass it as a `text` parameter of the effect: `perform e(r => json_text(:{name}, '/ref'))`; only the body takes the whole document: `json (doc => :{name})`"
+        ),
+    );
+    true
+}
+
 fn param_index(c: &mut Compiler, e: &ast::EffectDecl, params: &[ParamDef], name: &str, span: Span) -> Option<usize> {
     let found = params.iter().position(|p| p.name == name);
     if found.is_none() {
@@ -319,6 +338,11 @@ fn pairs(
             continue;
         }
         match pair_value(c, e, params, &p.value, what) {
+            Some(EffectValue::Param(pi))
+                if what == "query" && json_as_text(c, params, pi, p.value.span, "a `query` value") =>
+            {
+                ok = false
+            }
             Some(v) => out.push((p.key.clone(), v)),
             None => ok = false,
         }
@@ -367,6 +391,9 @@ fn header_parts(
                     format!("parameter `:{name}` may be null and cannot build a header"),
                     format!("declare `{name}` without the default `null`"),
                 );
+                return false;
+            }
+            if json_as_text(c, params, pi, value.span, "a header value") {
                 return false;
             }
             out.push(EffectText::Param(pi));
@@ -585,7 +612,15 @@ pub(crate) fn compile(
         let Some(params) = &sig.params else { continue };
         let mut ok = true;
         let url = match parse_url(&e.url.0, params) {
-            Ok(u) => Some(u),
+            Ok(u) => {
+                let mut fit = true;
+                for seg in &u.path {
+                    if let EffectSeg::Param(pi) = seg {
+                        fit &= !json_as_text(c, params, *pi, e.url.1, "a path segment");
+                    }
+                }
+                fit.then_some(u)
+            }
             Err((msg, fix)) => {
                 c.err("E0801", e.url.1, msg, fix);
                 None

@@ -165,6 +165,148 @@ pub fn pointer(p: &str) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Le texte du sous-document que désigne un pointeur déjà découpé, lu dans
+/// un document valide (une valeur `json` rangée) sans l'analyser : les
+/// valeurs qui précèdent sont sautées octet par octet, sans allocation, et
+/// rien n'est lu après la cible (rapport n° 29, M2 : chaque lecture `json_*`
+/// analysait tout le document). Même résultat que `parse` puis `Json::at` :
+/// première clé égale, indice sans zéro en tête. `None` si le pointeur ne
+/// désigne rien, ou si le texte n'a pas la forme attendue.
+pub fn at_text<'a>(doc: &'a str, tokens: &[String]) -> Option<&'a str> {
+    let b = doc.as_bytes();
+    let mut i = skip_ws(b, 0);
+    for t in tokens {
+        match *b.get(i)? {
+            b'{' => {
+                i = skip_ws(b, i + 1);
+                if b.get(i) == Some(&b'}') {
+                    return None;
+                }
+                loop {
+                    if b.get(i) != Some(&b'"') {
+                        return None;
+                    }
+                    let end = skip_string(b, i)?;
+                    let raw = &b[i + 1..end - 1];
+                    let same = if raw.contains(&b'\\') {
+                        P { b, i }.string().is_some_and(|k| k == *t)
+                    } else {
+                        raw == t.as_bytes()
+                    };
+                    i = skip_ws(b, end);
+                    if b.get(i) != Some(&b':') {
+                        return None;
+                    }
+                    i = skip_ws(b, i + 1);
+                    if same {
+                        break;
+                    }
+                    i = skip_ws(b, skip_value(b, i)?);
+                    match *b.get(i)? {
+                        b',' => i = skip_ws(b, i + 1),
+                        _ => return None,
+                    }
+                }
+            }
+            b'[' => {
+                let index = !t.is_empty() && t.bytes().all(|c| c.is_ascii_digit()) && (t == "0" || !t.starts_with('0'));
+                if !index {
+                    return None;
+                }
+                let n = t.parse::<usize>().ok()?;
+                i = skip_ws(b, i + 1);
+                if b.get(i) == Some(&b']') {
+                    return None;
+                }
+                // Les virgules du niveau du tableau comptent les éléments ;
+                // une passe, sans découper chaque valeur.
+                let (mut left, mut depth) = (n, 0usize);
+                while left > 0 {
+                    i += b
+                        .get(i..)?
+                        .iter()
+                        .position(|c| matches!(c, b'"' | b'{' | b'[' | b'}' | b']' | b','))?;
+                    match b[i] {
+                        b'"' => {
+                            i = skip_string(b, i)?;
+                            continue;
+                        }
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' if depth == 0 => return None,
+                        b'}' | b']' => depth -= 1,
+                        _ if depth == 0 => left -= 1,
+                        _ => {}
+                    }
+                    i += 1;
+                }
+                i = skip_ws(b, i);
+            }
+            _ => return None,
+        }
+    }
+    let end = skip_value(b, i)?;
+    doc.get(i..end)
+}
+
+fn skip_ws(b: &[u8], mut i: usize) -> usize {
+    while matches!(b.get(i), Some(b' ' | b'\t' | b'\n' | b'\r')) {
+        i += 1;
+    }
+    i
+}
+
+/// Fin (exclue) de la chaîne qui commence par le guillemet en `i`.
+fn skip_string(b: &[u8], mut i: usize) -> Option<usize> {
+    i += 1;
+    loop {
+        match *b.get(i)? {
+            b'"' => return Some(i + 1),
+            b'\\' => i += 2,
+            _ => i += 1,
+        }
+    }
+}
+
+/// Fin (exclue) de la valeur qui commence en `i`.
+fn skip_value(b: &[u8], i: usize) -> Option<usize> {
+    match *b.get(i)? {
+        b'"' => skip_string(b, i),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            let mut j = i;
+            loop {
+                // Saute d'un coup ce qui n'ouvre ni ne ferme rien.
+                j += b
+                    .get(j..)?
+                    .iter()
+                    .position(|c| matches!(c, b'"' | b'{' | b'[' | b'}' | b']'))?;
+                match b[j] {
+                    b'"' => {
+                        j = skip_string(b, j)?;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(j + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+        }
+        _ => {
+            let mut j = i;
+            while !matches!(b.get(j), None | Some(b',' | b']' | b'}' | b' ' | b'\t' | b'\n' | b'\r')) {
+                j += 1;
+            }
+            (j > i).then_some(j)
+        }
+    }
+}
+
 /// Imbrication maximale d'un document : tableaux et objets emboîtés.
 pub const MAX_DEPTH: usize = 32;
 
@@ -516,6 +658,16 @@ mod tests {
         assert_eq!(at("/"), Some(Json::Num("0".into())));
         assert_eq!(at("/n"), Some(Json::Null));
         assert_eq!(at(""), Some(doc.clone()));
+        // La lecture sans analyse rend le même sous-document, compact.
+        let text = canonical(r#"{"a":[{"b":"x"},2],"c/d":{"e~f":true},"":0,"n":null}"#).unwrap();
+        for p in ["", "/", "/a", "/a/0", "/a/0/b", "/a/1", "/c~1d", "/c~1d/e~0f", "/n"] {
+            let want = at(p).map(|j| {
+                let mut out = String::new();
+                j.write(&mut out);
+                out
+            });
+            assert_eq!(at_text(&text, &pointer(p).unwrap()).map(str::to_string), want, "{p}");
+        }
         for absent in [
             "/a/2",
             "/a/-",
@@ -527,6 +679,49 @@ mod tests {
             "/a/99999999999999999999999",
         ] {
             assert_eq!(at(absent), None, "{absent}");
+            assert_eq!(at_text(&text, &pointer(absent).unwrap()), None, "{absent}");
         }
+    }
+
+    /// `at_text` saute chaînes échappées, crochets dans les chaînes et
+    /// sous-documents imbriqués ; une clé échappée se compare décodée.
+    #[test]
+    fn at_text_skips_without_parsing() {
+        let doc = canonical(
+            r#"{"s":"a\"]}{[,b\\","ké":[[1,[2,{"x":"]"}]],-1.5e3,"z"],"t":{"u":[true,false,null]},"last":" "}"#,
+        )
+        .unwrap();
+        let tree = parse(doc.as_bytes()).unwrap();
+        for p in [
+            "/s",
+            "/ké",
+            "/ké/0",
+            "/ké/0/1/1/x",
+            "/ké/1",
+            "/ké/2",
+            "/ké/3",
+            "/t/u/2",
+            "/t/u/1",
+            "/last",
+            "/t/x",
+            "/s/0",
+            "/ké/0/0/0",
+        ] {
+            let tokens = pointer(p).unwrap();
+            let want = tree.at(&tokens).map(|j| {
+                let mut out = String::new();
+                j.write(&mut out);
+                out
+            });
+            assert_eq!(at_text(&doc, &tokens).map(str::to_string), want, "{p}");
+        }
+        // Un grand tableau : la cible en tête se lit sans parcourir la suite.
+        let big = format!("[7,{}]", vec!["1"; 30_000].join(","));
+        assert_eq!(at_text(&big, &pointer("/0").unwrap()), Some("7"));
+        assert_eq!(at_text(&big, &pointer("/30000").unwrap()), Some("1"));
+        assert_eq!(at_text(&big, &pointer("/30001").unwrap()), None);
+        // Racines scalaires.
+        assert_eq!(at_text("12", &[]), Some("12"));
+        assert_eq!(at_text("\"x\"", &pointer("/0").unwrap()), None);
     }
 }

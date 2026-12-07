@@ -697,7 +697,21 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                                 format!("write `references {}(id)`", r.table.name),
                             );
                         }
-                        if ty != ColType::Id {
+                        if ty == ColType::Json {
+                            // Rapport n° 29, B6 : la liste de E0223 nomme la
+                            // clé étrangère.
+                            c.err(
+                                "E0223",
+                                cd.ty.span,
+                                format!("column `{}` is a `json` and cannot be a foreign key", cd.name.name),
+                                format!(
+                                    "keep the reference in its own column of type `id`: `{}_id id references {}(id)`, and the document in a `json` column beside it; {}",
+                                    cd.name.name,
+                                    r.table.name,
+                                    compile::JSON_FIX
+                                ),
+                            );
+                        } else if ty != ColType::Id {
                             c.err(
                                 "E0205",
                                 cd.ty.span,

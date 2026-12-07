@@ -245,11 +245,13 @@ pub fn body_text(bytes: &[u8]) -> String {
 /// `response.json` : le corps entier, s'il tient dans `EFFECT_BODY_MAX`
 /// octets, est de l'UTF-8 et un document `json` valide (sans clé en
 /// double) ; sa forme compacte. `None` sinon : jamais un document tronqué.
+/// Le document `null` est la valeur nulle, comme par tout autre canal
+/// (rapport n° 29, M3).
 pub fn body_json(bytes: &[u8]) -> Option<String> {
     if bytes.len() > EFFECT_BODY_MAX {
         return None;
     }
-    lingot_syntax::json::canonical(std::str::from_utf8(bytes).ok()?)
+    lingot_syntax::json::canonical(std::str::from_utf8(bytes).ok()?).filter(|doc| doc != "null")
 }
 
 /// Vrai si l'action `then` ou `else` de l'effet reçoit `response.json` :
@@ -516,6 +518,9 @@ mod tests {
         let fits = format!("{{\"a\":1}}{}", " ".repeat(EFFECT_BODY_MAX - 7));
         assert_eq!(fits.len(), EFFECT_BODY_MAX);
         assert_eq!(body_json(fits.as_bytes()).as_deref(), Some("{\"a\":1}"));
+        // Le document `null` est la valeur nulle (rapport n° 29, M3).
+        assert_eq!(body_json(b" null "), None);
+        assert_eq!(body_json(b"[null]").as_deref(), Some("[null]"));
     }
 
     /// Un paramètre décimal part avec toutes ses décimales : en chaîne dans

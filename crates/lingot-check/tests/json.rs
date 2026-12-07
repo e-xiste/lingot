@@ -309,8 +309,68 @@ fn keys_unique_and_foreign_keys_are_refused() {
         },
         "references",
     );
-    assert_eq!(e.code, "E0205");
-    assert!(e.message.contains("`references`"), "{e:?}");
+    // Rapport n° 29, B6 : le code de la liste de la spécification (E0205
+    // avant).
+    assert_eq!(e.code, "E0223");
+    assert!(e.message.contains("foreign key"), "{e:?}");
+    assert!(e.fix.contains("doc_id id references auth_user(id)"), "{e:?}");
+}
+
+/// Rapport n° 29, B5 : une clé de groupe `json` donne une seule erreur, sans
+/// E0214 pour la colonne qui la répète.
+#[test]
+fn a_json_group_key_gives_one_error() {
+    refused(
+        "view v() as select a.data as d, count(*) as n from ads a where a.owner = session.user_id group by a.data limit 10;\npolicy v: authenticated;",
+        "E0223",
+        "`group by`",
+    );
+}
+
+/// Rapport n° 29, M1 : un `json` n'est ni un en-tête, ni un segment de
+/// chemin, ni une valeur de `query` d'un effet ; seul le corps le reçoit.
+#[test]
+fn an_effect_writes_a_json_only_in_its_body() {
+    for (effect, part) in [
+        (
+            "effect e(j json) as post \"https://partner.example/h\" header \"X-A\" = 'pre-' || :j;",
+            "a header value",
+        ),
+        (
+            "effect e(j json) as post \"https://partner.example/h\" header \"X-A\" = :j;",
+            "a header value",
+        ),
+        (
+            "effect e(j json) as get \"https://partner.example/x/{j}\";",
+            "a path segment",
+        ),
+        (
+            "effect e(j json) as get \"https://partner.example/q\" query (q => :j);",
+            "a `query` value",
+        ),
+    ] {
+        let e = refused(effect, "E0223", part);
+        assert!(e.message.contains("`:j` is a `json`"), "{e:?}");
+        assert!(e.fix.contains("json_text("), "{e:?}");
+    }
+    ok(
+        "effect e(j json, r text) as post \"https://partner.example/b/{r}\" query (r => :r) header \"X-R\" = :r json (doc => :j);",
+    );
+}
+
+/// Rapport n° 29, M3 : le littéral `'null'` d'un `json` serait la valeur
+/// nulle ; il s'écrit `null`.
+#[test]
+fn the_null_document_is_written_null() {
+    let e = refused(
+        "action put() as begin insert into ads (owner, title, data) values (session.user_id, 'x', 'null'); end;\npolicy put: authenticated;",
+        "E0205",
+        "JSON document `null`",
+    );
+    assert!(e.fix.contains("write `null` without quotes"), "{e:?}");
+    ok(
+        "action put() as begin insert into ads (owner, title, data) values (session.user_id, 'x', '[null]'); end;\npolicy put: authenticated;",
+    );
 }
 
 #[test]
