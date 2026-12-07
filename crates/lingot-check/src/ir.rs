@@ -58,14 +58,24 @@ pub const BATCH_MICROS: u64 = 20_000;
 /// Lignes lues entre deux regards sur l'horloge d'un lot : ce qui peut
 /// dépasser `BATCH_MICROS`.
 pub const BATCH_CHUNK_ROWS: u64 = 32;
-/// Travaux par lots en attente au plus ; au-delà, l'action qui en inscrit un
-/// échoue (`batches_backlog`).
+/// Travaux par lots en attente au-delà desquels l'action qui en inscrit un
+/// échoue (`batches_backlog`), sauf pour un compte qui n'en a aucun en
+/// attente (voir `BATCHES_RESERVED_PER_RUN`).
 pub const BATCHES_PENDING_MAX: u64 = 10_000;
-/// Travaux par lots en attente au plus pour un même compte
-/// (`session.user_id` de l'exécution) : un compte ne prend pas la file à lui
-/// seul. Les exécutions sans compte (planifiées, opérateur, suite d'un effet)
-/// ne sont bornées que par `BATCHES_PENDING_MAX`.
+/// Travaux par lots en attente au plus pour un même compte : un compte ne
+/// prend pas la file à lui seul. Le compte est `session.user_id` de
+/// l'exécution ; pour la suite d'un effet (`then`, `else`), celui de l'action
+/// qui a fait `perform`. Les exécutions sans compte (planifiées, opérateur,
+/// suite d'un effet lancé par l'une d'elles) ne sont bornées que par
+/// `BATCHES_PENDING_MAX`.
 pub const BATCHES_PENDING_PER_USER: u64 = 100;
+/// Travaux qu'une exécution inscrit encore quand `BATCHES_PENDING_MAX` est
+/// atteint, si son compte n'avait aucun travail en attente avant elle : des
+/// comptes qui remplissent la file n'en ferment pas l'entrée aux autres.
+pub const BATCHES_RESERVED_PER_RUN: u64 = 4;
+/// Travaux par lots en attente au plus, quoi qu'il arrive : la part réservée
+/// aux comptes sans travail en attente s'arrête là.
+pub const BATCHES_PENDING_HARD_MAX: u64 = 20_000;
 /// Préfixe de la variable d'environnement d'un `secret('NOM')`.
 pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
 

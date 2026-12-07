@@ -30,7 +30,13 @@
 //!   existaient quand elle a commencé (`BatchJob::bound`) : deux travaux qui
 //!   écrivent chacun la table que l'autre lit finissent ;
 //! - un compte n'a que `BATCHES_PENDING_PER_USER` travaux en attente, et le
-//!   tour de rôle passe par compte avant de passer par exécution.
+//!   tour de rôle passe par compte avant de passer par exécution ;
+//! - le compte d'un travail est celui de l'action ; pour la suite d'un effet
+//!   (`then`, `else`), celui de l'action qui a fait `perform` ;
+//! - la file pleine (`BATCHES_PENDING_MAX`) ne refuse que les comptes qui y
+//!   ont déjà des travaux et les exécutions sans compte : un compte qui n'en
+//!   a aucun inscrit encore `BATCHES_RESERVED_PER_RUN` travaux, jusqu'à
+//!   `BATCHES_PENDING_HARD_MAX` en tout.
 
 use crate::action::write_whole;
 use crate::eval::{Exec, ExecError, Slots};
@@ -65,8 +71,14 @@ pub struct BatchJob {
     pub label: String,
     /// Empreinte de l'instruction compilée.
     pub print: u128,
+    /// Compte auquel le travail est rattaché : plafond, tour de rôle, clôture
+    /// par l'opérateur. Pour une action ordinaire, son `session.user_id`, que
+    /// les lots lisent aussi. Pour une exécution `operator`, les lots lisent
+    /// `session.user_id` à `null`, et ce compte est `None`, sauf pour la
+    /// suite d'un effet : celui de l'action qui a fait `perform`.
     pub user: Option<u64>,
-    /// L'action s'exécutait pour l'opérateur ou le planificateur.
+    /// L'action s'exécutait pour l'opérateur ou le planificateur, ou comme
+    /// suite d'un effet.
     pub operator: bool,
     /// Heure de l'action : `now()` et `today()` de tous les lots.
     pub now: i64,
@@ -346,6 +358,7 @@ fn lead_of(stmt: &CStmt) -> Option<(usize, usize)> {
 
 /// Inscrit le travail de l'instruction `si` de `action`, dans la transaction
 /// de l'action. `values` : paramètres et variables de l'action à cet endroit.
+/// `user` : le compte auquel il est rattaché (`BatchJob::user`).
 /// `run` : l'exécution à laquelle il s'ajoute, `None` pour la commencer.
 /// `start` : ce que le premier lot, exécuté dans l'action, a déjà fait.
 /// Rend son identifiant.
@@ -367,11 +380,15 @@ pub fn enqueue(
     // Une file ne grossit pas sans borne : au-delà, l'action échoue en
     // entier, et l'appelant réessaie plus tard. Un compte n'en prend qu'une
     // part : les autres gardent leurs places.
-    let full = match user {
-        Some(u) => pending_of(w, u)? >= BATCHES_PENDING_PER_USER,
-        None => false,
+    let mine = match user {
+        Some(u) => pending_of(w, u)?,
+        None => 0,
     };
-    if full || pending(w)? >= BATCHES_PENDING_MAX {
+    let all = pending(w)?;
+    let refused = mine >= BATCHES_PENDING_PER_USER
+        || all >= BATCHES_PENDING_HARD_MAX
+        || (all >= BATCHES_PENDING_MAX && !reserved(w, user, mine, run)?);
+    if refused {
         return Err(ExecError::Failed("batches_backlog".into()));
     }
     let enums = schema.enum_values();
@@ -414,6 +431,31 @@ pub fn enqueue(
     };
     save(w, None, &job)?;
     Ok(id)
+}
+
+/// La file est pleine : cette exécution a-t-elle encore une place réservée ?
+/// Oui si son compte n'avait aucun travail en attente avant elle (ses `mine`
+/// travaux en attente sont tous ceux de l'exécution `run`) et qu'elle en a
+/// inscrit moins de `BATCHES_RESERVED_PER_RUN`. Jamais sans compte : la part
+/// réservée se mesure par compte.
+fn reserved(w: &WriteTx, user: Option<u64>, mine: u64, run: Option<u64>) -> Result<bool, StoreError> {
+    if user.is_none() || mine >= BATCHES_RESERVED_PER_RUN {
+        return Ok(false);
+    }
+    let Some(run) = run else { return Ok(mine == 0) };
+    // Les travaux de cette exécution : `mine` au plus sont lus.
+    let mut of_run = 0u64;
+    let (lo, hi) = (queue_key(user, run, 0), queue_key(user, run, u64::MAX));
+    w.scan(
+        TREE_BATCHES_QUEUE,
+        Bound::Included(&lo),
+        Bound::Included(&hi),
+        &mut |_, _| {
+            of_run += 1;
+            Ok(true)
+        },
+    )?;
+    Ok(of_run == mine)
 }
 
 /// Avancement d'un travail à son inscription.
@@ -487,8 +529,9 @@ impl Turn {
 /// à l'exécution qui suit sa dernière servie ; dans cette exécution, à son
 /// premier travail. Mille exécutions d'un compte ne prennent donc qu'un tour
 /// sur le nombre de comptes qui attendent. Les exécutions sans compte
-/// (opérateur, planifiées, suites d'effet) forment un groupe, servi comme un
-/// compte. Rend (compte, exécution, travail).
+/// (opérateur, planifiées, suites d'un effet lancé par l'une d'elles)
+/// forment un groupe, servi comme un compte. Rend (compte, exécution,
+/// travail).
 pub fn next(r: &impl Reader, turn: &Turn) -> Result<Option<(u64, u64, u64)>, StoreError> {
     let after = queue_key(Some(turn.user), u64::MAX, u64::MAX);
     let first = match first_from(r, Bound::Excluded(&after))? {
@@ -840,7 +883,10 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
     let mark = w.mark();
     // `[server] max_rows_read` vaut pour ce lot.
     let spent = Cell::new(0u64);
-    let ex = Exec::new(schema, w, &values, job.user, job.now)
+    // Une exécution `operator` n'a pas d'utilisateur, même rattachée à un
+    // compte (suite d'un effet) : `session.user_id` y vaut `null`.
+    let session = if job.operator { None } else { job.user };
+    let ex = Exec::new(schema, w, &values, session, job.now)
         .as_operator(job.operator)
         .sharing(&spent);
     let mut s = Slots::new(action.nslots);

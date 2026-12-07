@@ -156,11 +156,22 @@ fn job_json(j: &BatchJob, out: &mut String) {
 const LISTED: usize = 100;
 
 /// Lit `?state=pending|done|failed&user=<id>|none`. `None` : un paramètre
-/// inconnu ou une valeur qui ne se lit pas.
+/// inconnu, répété, ou une valeur qui ne se lit pas.
 pub(crate) fn filter(query: &str) -> Option<batches::Filter> {
     let mut f = batches::Filter::default();
     for pair in query.split('&').filter(|p| !p.is_empty()) {
-        match pair.split_once('=')? {
+        let (name, value) = pair.split_once('=')?;
+        // Un paramètre donné deux fois ne dit pas lequel compte : refusé,
+        // plutôt que de clore les travaux d'un autre compte que celui lu.
+        let twice = match name {
+            "state" => f.state.is_some(),
+            "user" => f.user.is_some(),
+            _ => false,
+        };
+        if twice {
+            return None;
+        }
+        match (name, value) {
             ("state", "pending") => f.state = Some(State::Pending),
             ("state", "done") => f.state = Some(State::Done),
             ("state", "failed") => f.state = Some(State::Failed),
