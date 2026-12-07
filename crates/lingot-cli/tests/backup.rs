@@ -673,3 +673,26 @@ fn leftovers_of_an_interrupted_backup_are_swept() {
     assert!(!dir.join(dead).exists());
     server.stop();
 }
+
+/// Rapport n° 35, B5 : un `backup_dir` où d'autres comptes peuvent écrire
+/// est signalé au démarrage, comme une base lisible par d'autres ; son
+/// mode n'est pas changé.
+#[test]
+fn a_backup_dir_open_to_other_accounts_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let app = write_app("opendir", SOURCE, "");
+    let dir = app.dir.join("data/backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    for (m, warned) in [(0o777, true), (0o770, true), (0o755, false), (0o700, false)] {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        let server = Server::start(&app);
+        let log = server.stderr.lock().unwrap().clone();
+        server.stop();
+        assert_eq!(
+            log.contains("chmod 700 data/backups") && log.contains("other users"),
+            warned,
+            "{m:o}: {log}"
+        );
+        assert_eq!(mode(&dir), m, "the mode was changed");
+    }
+}

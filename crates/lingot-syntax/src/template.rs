@@ -512,6 +512,8 @@ impl<'a> P<'a> {
         // Attribut que Lingot fixe lui-même dans un formulaire d'action.
         let mut fixed_by_lingot: Option<(String, Span)> = None;
         let mut has_method_or_action: Option<Span> = None;
+        // Premier attribut `type` d'un `<input>` : un second est refusé.
+        let mut type_seen = false;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -750,15 +752,41 @@ impl<'a> P<'a> {
                     field_name = Some((v, attr_span));
                 }
                 "type" => {
-                    is_checkbox = literal_value
-                        .as_deref()
-                        .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
-                    is_file =
-                        name == "input" && literal_value.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("file"));
-                    is_password = name == "input"
-                        && literal_value
-                            .as_deref()
-                            .is_none_or(|t| t.trim().eq_ignore_ascii_case("password"));
+                    // Après le rapport n° 35 : la valeur est lue comme le
+                    // navigateur la lit (références HTML décodées, casse
+                    // ignorée). Un navigateur garde le premier `type` : un
+                    // second est refusé, comme un `type` calculé, pour qu'un
+                    // champ masqué ne passe jamais pour un champ ordinaire.
+                    if name == "input" {
+                        if type_seen {
+                            return self.fail(
+                                "E0507",
+                                attr_span,
+                                "`<input>` has two `type` attributes: the browser keeps the first one, Lingot cannot tell which field it is",
+                                "keep a single `type` attribute on the `<input>`",
+                            );
+                        }
+                        if literal_value.is_none() {
+                            return self.fail(
+                                "E0507",
+                                attr_span,
+                                "the `type` of an `<input>` must be literal: Lingot must know whether the field is a password or a file",
+                                "write the type as a literal (`type=\"text\"`, `type=\"password\"`); for two kinds of field, write two `<input>` in `{{#if}}` and `{{else}}`",
+                            );
+                        }
+                        type_seen = true;
+                    }
+                    let decoded: Option<Option<String>> = literal_value.as_deref().map(decode_attr);
+                    let is = |want: &str| {
+                        decoded
+                            .as_ref()
+                            .is_some_and(|t| t.as_deref().is_some_and(|t| t.trim().eq_ignore_ascii_case(want)))
+                    };
+                    is_checkbox = is("checkbox");
+                    is_file = name == "input" && is("file");
+                    // Une référence que Lingot ne sait pas décoder : peut-être
+                    // un mot de passe (option stricte).
+                    is_password = name == "input" && (is("password") || decoded.as_ref().is_none_or(|t| t.is_none()));
                 }
                 "multiple" => has_multiple = Some(attr_span),
                 "enctype" | "formenctype" => fixed_by_lingot = Some((attr.clone(), attr_span)),
@@ -1116,6 +1144,54 @@ fn is_name(s: &str) -> bool {
         && !s.as_bytes()[0].is_ascii_digit()
 }
 
+/// Valeur d'attribut telle que la lit un navigateur : références numériques
+/// (`&#112;`, `&#x70;`, `;` final facultatif) et entités nommées courantes
+/// décodées. `None` si une référence n'est pas reconnue : l'appelant tient
+/// alors la valeur pour inconnue (après le rapport n° 35).
+pub fn decode_attr(raw: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        if let Some(num) = rest.strip_prefix('#') {
+            let (hex, digits) = match num.strip_prefix(['x', 'X']) {
+                Some(h) => (true, h),
+                None => (false, num),
+            };
+            let len = digits
+                .find(|c: char| {
+                    if hex {
+                        !c.is_ascii_hexdigit()
+                    } else {
+                        !c.is_ascii_digit()
+                    }
+                })
+                .unwrap_or(digits.len());
+            if len == 0 || len > 8 {
+                return None;
+            }
+            let n = u32::from_str_radix(&digits[..len], if hex { 16 } else { 10 }).ok()?;
+            out.push(char::from_u32(n)?);
+            rest = &digits[len..];
+            rest = rest.strip_prefix(';').unwrap_or(rest);
+            continue;
+        }
+        let end = rest.find(';')?;
+        out.push(match &rest[..end] {
+            "amp" => '&',
+            "lt" => '<',
+            "gt" => '>',
+            "quot" => '"',
+            "apos" => '\'',
+            _ => return None,
+        });
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 fn is_path(s: &str) -> bool {
     !s.is_empty() && s.split('.').all(is_name) && !matches!(s, "true" | "false" | "null" | "not" | "and" | "or")
 }
@@ -1279,5 +1355,25 @@ impl EP {
             Some(other) => Err(format!("unexpected {other:?} in condition")),
             None => Err("condition is incomplete".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod attr_tests {
+    use super::decode_attr;
+
+    #[test]
+    fn attribute_values_are_decoded_as_a_browser_reads_them() {
+        assert_eq!(decode_attr("password").as_deref(), Some("password"));
+        assert_eq!(decode_attr("&#112;assword").as_deref(), Some("password"));
+        assert_eq!(decode_attr("&#x50;ASSWORD").as_deref(), Some("PASSWORD"));
+        assert_eq!(decode_attr("&#X70;assword").as_deref(), Some("password"));
+        assert_eq!(decode_attr("&#112assword").as_deref(), Some("password"));
+        assert_eq!(decode_attr("a&amp;b&lt;").as_deref(), Some("a&b<"));
+        // Une référence inconnue ou mal formée : valeur inconnue.
+        assert_eq!(decode_attr("pass&shy;word"), None);
+        assert_eq!(decode_attr("&#;"), None);
+        assert_eq!(decode_attr("&#xD800;"), None);
+        assert_eq!(decode_attr("a & b"), None);
     }
 }

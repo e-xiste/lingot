@@ -107,7 +107,6 @@ const FAILED: &str = "backup_failed";
 /// nom rendu, puis déplace le fichier sous `dest`.
 #[cfg(unix)]
 fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Summary, BackupError> {
-    use std::io::{Read, Write};
     use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let config = &program.config;
     let socket = lingot_web::backup_socket_path(&config.data_path);
@@ -130,15 +129,9 @@ fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Su
             &"it is not a socket of the account that owns the data file",
         ));
     }
-    let mut conn = std::os::unix::net::UnixStream::connect(&socket).map_err(|e| unreachable(&e))?;
-    conn.set_write_timeout(Some(std::time::Duration::from_secs(5)))
-        .map_err(|e| unreachable(&e))?;
-    conn.write_all(format!("{}\n", lingot_web::BACKUP_REQUEST).as_bytes())
-        .map_err(|e| unreachable(&e))?;
-    let mut raw = Vec::new();
-    conn.take(512).read_to_end(&mut raw).map_err(|e| unreachable(&e))?;
-    let text = String::from_utf8_lossy(&raw);
-    let line = text.strip_suffix('\n').unwrap_or(&text);
+    let conn = std::os::unix::net::UnixStream::connect(&socket).map_err(|e| unreachable(&e))?;
+    let line = exchange(conn, &socket, SILENCE)?;
+    let line = line.as_str();
     let file = match line.split_once(' ') {
         Some(("ok", file)) => file,
         Some(("err", "backup_in_progress")) => {
@@ -163,6 +156,72 @@ fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Su
     })?;
     // Le fichier a été contrôlé à l'écriture ; on le relit pour le résumé.
     backup::inspect(dest)
+}
+
+/// Silence le plus long admis sur la socket, dans chaque sens (après le
+/// rapport n° 35 : une socket muette bloquait la commande sans fin). Le
+/// serveur envoie `wait` toutes les dix secondes pendant la copie : une
+/// longue sauvegarde n'est jamais prise pour un silence.
+#[cfg(unix)]
+const SILENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Longueur maximale d'une ligne de réponse.
+#[cfg(unix)]
+const LINE_MAX: usize = 512;
+
+/// Envoie la demande et rend la ligne finale de la réponse, sans sa fin de
+/// ligne (`ok <fichier>` ou `err <code>`, ou ce qu'une autre socket a dit),
+/// après avoir sauté les `wait`. Plus de `silence` sans un octet, dans un
+/// sens ou dans l'autre : `server_timeout`.
+#[cfg(unix)]
+fn exchange(
+    mut conn: std::os::unix::net::UnixStream,
+    socket: &Path,
+    silence: std::time::Duration,
+) -> Result<String, BackupError> {
+    use std::io::{Read, Write};
+    let timeout = || {
+        BackupError::new(
+            "server_timeout",
+            format!(
+                "the backup socket `{}` sent nothing for {} s; no backup was moved",
+                socket.display(),
+                silence.as_secs_f64()
+            ),
+            "check that the lingot server is running and answering (its error output, an HTTP request), restart it if it is stuck, then retry",
+        )
+    };
+    let io = |e: std::io::Error| {
+        if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+            timeout()
+        } else {
+            BackupError::new(
+                "server_unreachable",
+                format!("the backup socket `{}` failed: {e}", socket.display()),
+                "check that the lingot server is running, then retry",
+            )
+        }
+    };
+    conn.set_write_timeout(Some(silence)).map_err(io)?;
+    conn.set_read_timeout(Some(silence)).map_err(io)?;
+    conn.write_all(format!("{}\n", lingot_web::BACKUP_REQUEST).as_bytes())
+        .map_err(io)?;
+    let mut line: Vec<u8> = Vec::new();
+    let mut byte = [0u8; 1];
+    loop {
+        let n = conn.read(&mut byte).map_err(io)?;
+        if n == 0 || byte[0] == b'\n' {
+            if n == 1 && line == b"wait" {
+                line.clear();
+                continue;
+            }
+            return Ok(String::from_utf8_lossy(&line).into_owned());
+        }
+        line.push(byte[0]);
+        if line.len() >= LINE_MAX {
+            return Ok(String::from_utf8_lossy(&line).into_owned());
+        }
+    }
 }
 
 /// Le fichier que le serveur dit avoir écrit : un nom de sauvegarde de
@@ -268,4 +327,78 @@ pub fn verify(file: &str) -> ExitCode {
         return ExitCode::from(1);
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::os::unix::net::{UnixListener, UnixStream};
+    use std::time::Duration;
+
+    /// Une paire de sockets : la commande d'un côté, une fausse socket de
+    /// serveur de l'autre, qui lit la demande puis joue `play`.
+    fn talk(silence: Duration, play: impl FnOnce(UnixStream) + Send + 'static) -> Result<String, BackupError> {
+        let dir = std::env::temp_dir().join(format!(
+            "lingot-cli-exchange-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 64];
+            let _ = s.read(&mut buf);
+            play(s);
+        });
+        let conn = UnixStream::connect(&path).unwrap();
+        let got = exchange(conn, &path, silence);
+        server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        got
+    }
+
+    #[test]
+    fn a_silent_socket_ends_in_a_clear_error() {
+        let started = std::time::Instant::now();
+        // Muette jusqu'à ce que la commande abandonne (fin de lecture quand
+        // elle ferme), comme `fakesock.py silent` du testeur.
+        let got = talk(Duration::from_millis(300), |mut s| {
+            let _ = s.read(&mut [0u8; 1]);
+        });
+        let e = got.unwrap_err();
+        assert_eq!(e.code, "server_timeout", "{e}");
+        assert!(e.message.contains("sent nothing"), "{e}");
+        assert!(!e.fix.is_empty());
+        assert!(started.elapsed() < Duration::from_millis(850));
+    }
+
+    #[test]
+    fn wait_lines_keep_a_long_backup_alive() {
+        // Trois `wait` espacés de moins que le silence admis, mais dont la
+        // somme le dépasse : la réponse finale arrive.
+        let got = talk(Duration::from_millis(400), |mut s| {
+            for _ in 0..3 {
+                std::thread::sleep(Duration::from_millis(200));
+                s.write_all(b"wait\n").unwrap();
+            }
+            s.write_all(b"ok bk-x.redb\n").unwrap();
+        });
+        assert_eq!(got.unwrap(), "ok bk-x.redb");
+    }
+
+    #[test]
+    fn a_long_line_is_cut_and_an_unfinished_one_is_kept() {
+        let got = talk(Duration::from_secs(5), |mut s| {
+            let _ = s.write_all(&[b'x'; 2000]);
+        });
+        assert_eq!(got.unwrap().len(), LINE_MAX);
+        let got = talk(Duration::from_secs(5), |mut s| {
+            s.write_all(b"HTTP/1.1 200 OK").unwrap();
+        });
+        assert_eq!(got.unwrap(), "HTTP/1.1 200 OK");
+    }
 }
