@@ -914,3 +914,11 @@ Les trois corrections tiennent : seize suites de retour arrière, aucun jeton re
 - Le retour arrière d'un binaire reste non pris en charge : à refuser proprement par une version de format dans la base (feuille de route).
 
 Test corrigé pour un défaut du test lui-même (7 décembre 2026) : en intégration continue (commit 4e1d9a0), `a_whole_request_being_processed_at_sigterm_is_answered_past_the_short_delay` et `a_whole_request_still_running_past_the_delay_is_cut_and_the_exit_code_is_0` ont échoué parce que la requête « lente » de `crates/lingot-cli/tests/stop.rs` (un million de lignes au plus) finissait en 0,87 s après le signal sur cette machine : elle ne pouvait plus durer les trois secondes visées. Elle écrit maintenant quatre fois plus de lignes au plus ; les assertions sont inchangées (le compte attendu suit le nombre de lignes écrites).
+
+### Rapport n° 26 (7 décembre 2026, binaire f9d6613, testeur sous-agent)
+
+La session du testeur `lingot-c4` a disparu au redémarrage des sessions ; un sous-agent testeur a pris le relais, avec les mêmes règles (rien hors de `essais/`, port 8097, rapport `essais/rapport-testeur-26.md`).
+
+Aucun défaut grave. Tient : arrondis à mi-chemin loin de zéro, jamais `-0.00` ; bornes de 64 bits dans les deux sens ; somme exacte sur 99 999 lignes et débordement à 100 000 ; une trentaine d'entrées invalides par chemin, requête, formulaire, JSON et CSV, toutes `invalid_param`, jamais 500 ni arrondi ; curseur, `between`, `in`, unicité (`1.5`, `1.50`, `00012.50` même clé) ; migration ; recompte des lots rejoué avec 462b632 puis f9d6613 (0 en attente, 100 places rendues), cohérent après `kill -9`.
+
+Défauts, en cours de correction : M1 `sum` juge le débordement à chaque ligne, donc le résultat dépend de l'ordre de lecture (défaut antérieur, `int` compris) ; B1 comparaison avec un `int` trop grand rend `overflow` ; B2 paramètre de page `int` refusé pour un argument décimal de `load` ; B3 `function decimal` compile ; B5 correction proposée qui changerait la valeur ; B6 message d'un littéral trop grand dans un gabarit ; B7 l'API JSON accepte des nombres à zéros en tête (antérieur). B4 : `||` avec un décimal non documenté.
