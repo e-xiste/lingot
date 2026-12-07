@@ -65,17 +65,45 @@ pub trait Reader {
     fn scan(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError>;
 }
 
-pub struct Store {
-    db: Database,
+/// Ce que le verrou de `Store` protège. Une lecture ne prend que ce verrou,
+/// en partage, le temps d'ouvrir sa transaction : le même coût qu'avant la
+/// fermeture explicite, où il gardait déjà la liste des arbres.
+struct Shared {
+    /// `None` après `close` : la base est fermée, plus rien ne s'ouvre.
+    db: Option<Database>,
     /// Noms des arbres ; l'indice est l'identifiant utilisé par les plans.
     /// Remplaçable à chaud (mode `dev`) : une transaction garde la liste
     /// qu'elle a vue à son ouverture.
-    trees: RwLock<Arc<[String]>>,
+    trees: Arc<[String]>,
+}
+
+pub struct Store {
+    shared: RwLock<Shared>,
+}
+
+/// Erreur rendue par toute ouverture de transaction après `Store::close`.
+pub const CLOSED: &str = "the data file is closed (the server is stopping)";
+
+fn closed() -> StoreError {
+    StoreError(CLOSED.into())
 }
 
 impl Store {
     /// Ouvre ou crée la base et s'assure que tous les arbres existent.
     pub fn open(path: &Path, trees: &[String], cache_bytes: usize) -> Result<Store, StoreError> {
+        Self::open_reporting(path, trees, cache_bytes, || {})
+    }
+
+    /// Comme `open`. `on_repair` est appelé une fois, avant le travail, si le
+    /// fichier n'avait pas été fermé proprement : redb le relit alors en
+    /// entier pour reconstruire l'état de son allocateur, ce qui prend du
+    /// temps sur une grosse base.
+    pub fn open_reporting(
+        path: &Path,
+        trees: &[String],
+        cache_bytes: usize,
+        on_repair: impl Fn() + 'static,
+    ) -> Result<Store, StoreError> {
         if let Some(dir) = path.parent()
             && !dir.as_os_str().is_empty()
         {
@@ -83,42 +111,84 @@ impl Store {
         }
         let mut builder = Database::builder();
         builder.set_cache_size(cache_bytes);
+        // redb appelle ceci à chaque étape d'une réparation, et jamais pour un
+        // fichier fermé proprement ou neuf (`Database::new`, redb 5).
+        let told = std::cell::Cell::new(false);
+        builder.set_repair_callback(move |_| {
+            if !told.replace(true) {
+                on_repair();
+            }
+        });
         let db = builder.create(path)?;
         let store = Store {
-            db,
-            trees: RwLock::new(Arc::from(Vec::new())),
+            shared: RwLock::new(Shared {
+                db: Some(db),
+                trees: Arc::from(Vec::new()),
+            }),
         };
         store.set_trees(trees)?;
         Ok(store)
     }
 
-    fn trees(&self) -> Arc<[String]> {
-        match self.trees.read() {
-            Ok(t) => t.clone(),
-            Err(p) => p.into_inner().clone(),
+    fn shared(&self) -> std::sync::RwLockReadGuard<'_, Shared> {
+        match self.shared.read() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
         }
+    }
+
+    /// Ouvre une transaction d'écriture, avec la liste des arbres du moment.
+    /// Attend la fin de celle en cours : redb n'a qu'un écrivain.
+    fn begin_write(&self) -> Result<(WriteTransaction, Arc<[String]>), StoreError> {
+        let shared = self.shared();
+        let db = shared.db.as_ref().ok_or_else(closed)?;
+        Ok((db.begin_write()?, shared.trees.clone()))
     }
 
     /// Remplace la liste des arbres et crée ceux qui manquent.
     pub fn set_trees(&self, trees: &[String]) -> Result<(), StoreError> {
-        let txn = self.db.begin_write()?;
+        let (txn, _) = self.begin_write()?;
         for name in trees {
             txn.open_table(def(name))?;
         }
         txn.commit()?;
         let new: Arc<[String]> = trees.into();
-        match self.trees.write() {
-            Ok(mut t) => *t = new,
-            Err(p) => *p.into_inner() = new,
+        match self.shared.write() {
+            Ok(mut s) => s.trees = new,
+            Err(p) => p.into_inner().trees = new,
         }
         Ok(())
     }
 
     pub fn read(&self) -> Result<ReadTx, StoreError> {
-        let trees = self.trees();
-        let txn = self.db.begin_read()?;
+        let (txn, trees) = {
+            let shared = self.shared();
+            let db = shared.db.as_ref().ok_or_else(closed)?;
+            (db.begin_read()?, shared.trees.clone())
+        };
         let tables = (0..trees.len()).map(|_| OnceCell::new()).collect();
         Ok(ReadTx { txn, tables, trees })
+    }
+
+    /// Ferme la base : les validations sans `fsync` deviennent durables, et
+    /// redb inscrit l'état de son allocateur, de sorte que l'ouverture
+    /// suivante ne répare rien. Ensuite toute ouverture de transaction rend
+    /// l'erreur `CLOSED` ; une lecture encore ouverte rend une erreur à son
+    /// prochain accès au fichier. Sans effet la seconde fois.
+    ///
+    /// Aucune écriture ne doit être en cours : redb reporterait alors la
+    /// fermeture à la fin de cette écriture et le dirait par une erreur
+    /// (`Database::close`, redb 5). L'appelant arrête donc d'abord le fil
+    /// d'écriture.
+    pub fn close(&self) -> Result<(), StoreError> {
+        let db = match self.shared.write() {
+            Ok(mut s) => s.db.take(),
+            Err(p) => p.into_inner().db.take(),
+        };
+        match db {
+            Some(db) => Ok(db.close()?),
+            None => Ok(()),
+        }
     }
 
     /// Exécute `f` dans une transaction d'écriture, validée si `f` rend `Ok`.
@@ -128,8 +198,7 @@ impl Store {
         durable: bool,
         f: impl FnOnce(&WriteTx) -> Result<R, E>,
     ) -> Result<R, E> {
-        let trees = self.trees();
-        let mut txn = self.db.begin_write().map_err(StoreError::from)?;
+        let (mut txn, trees) = self.begin_write()?;
         if !durable {
             txn.set_durability(Durability::None).map_err(StoreError::from)?;
         }

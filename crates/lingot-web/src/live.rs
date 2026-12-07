@@ -139,9 +139,16 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
         return Some(busy());
     }
     let mut changes = app.changes.subscribe();
+    let mut stopping = app.stopping.subscribe();
     let (tx, rx) = mpsc::channel::<Bytes>(4);
     tokio::spawn(async move {
         let _slot = slot;
+        // À l'arrêt du serveur le flux se termine sans attendre : le script
+        // se reconnecte de lui-même (`retry`) au serveur suivant.
+        let stopped = async move {
+            let _ = stopping.wait_for(|s| *s).await;
+        };
+        tokio::pin!(stopped);
         if tx.send(Bytes::from_static(b"retry: 2000\n\n")).await.is_err() {
             return;
         }
@@ -153,6 +160,7 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
                 },
                 () = tokio::time::sleep(KEEP_ALIVE) => b": keep\n\n",
                 () = tx.closed() => return,
+                () = &mut stopped => return,
             };
             if tx.send(Bytes::from_static(line)).await.is_err() {
                 return;
@@ -161,6 +169,7 @@ pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Re
             tokio::select! {
                 () = tokio::time::sleep(QUIET) => {}
                 () = tx.closed() => return,
+                () = &mut stopped => return,
             }
         }
     });
