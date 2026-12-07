@@ -48,12 +48,13 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-todo">À faire</span>Recherche plein texte et géographique.</li>
 <li><span class="tag tag-todo">À faire</span>Connexion par un fournisseur d'identité (OIDC), traductions, exports de documents.</li>
 <li><span class="tag tag-todo">À faire</span>Interface riche : formulaires sans rechargement, sauvegarde automatique, composants fournis par Lingot (tableaux éditables, éditeur de texte, sélecteurs).</li>
-<li><span class="tag tag-todo">À faire</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
+<li><span class="tag tag-done">Fait</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
 </ul>
 
 <h3>3. Rendre l'exploitation possible</h3>
 <ul class="road">
-<li><span class="tag tag-todo">À faire</span>Sauvegarde et restauration à chaud, export des données.</li>
+<li><span class="tag tag-done">Fait</span>Sauvegarde et restauration à chaud.</li>
+<li><span class="tag tag-todo">À faire</span>Export des données.</li>
 <li><span class="tag tag-done">Fait</span>Écritures par lots (<code>in batches</code>) : une grosse écriture ne retient plus les autres.</li>
 <li><span class="tag tag-todo">À faire</span>Configuration de production : TLS, mise à jour sans coupure. L'arrêt propre et les secrets sont faits.</li>
 <li><span class="tag tag-todo">À faire</span>Observabilité : métriques, journaux structurés, requêtes lentes.</li>
@@ -92,6 +93,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>7 décembre 2026</dt>
+<dd><p><strong>Sauvegarde à chaud.</strong> <code>lingot backup</code> copie la base pendant que le serveur tourne, sans bloquer ni lectures ni écritures : un million de tâches en 6 s, débit d'écriture inchangé pendant la copie. <code>lingot restore</code> contrôle format et schéma, et garde l'ancienne base de côté. Le serveur écrit la copie dans un dossier qu'il choisit, sur demande de l'opérateur seulement.</p></dd>
+<dd><p><strong>Deux défauts du POC corrigés.</strong> Un formulaire refusé peut maintenant dire quel champ est en cause et réafficher ce qui a été tapé, sauf mots de passe et fichiers, sans rien mettre dans l'adresse. Une page refusée ou introuvable s'affiche dans la mise en page de l'application, sans rien montrer de la page refusée.</p></dd>
 <dd><p><strong>Coût des lectures JSON borné.</strong> Le contre-essai du testeur a montré qu'une ligne relue par une jointure ou une sous-requête pouvait faire parcourir 64 Kio à chaque lecture : une requête anonyme tenait encore le fil d'écriture 47 s. Chaque requête a maintenant un budget de 64 Mio de texte JSON parcouru ; au-delà, elle s'arrête en un dixième de seconde sans rien écrire. Une page de 1 000 lignes qui lit chacune un document de 64 Kio jusqu'au bout passe toujours.</p></dd>
 <dd><p><strong>Mettre à jour depuis un flux.</strong> <code>on conflict (ref) do update set price = excluded.price</code> met à jour la ligne déjà présente sous la même clé unique au lieu de l'ignorer : un catalogue de partenaire se resynchronise en une instruction, 2 500 lignes en 11 ms. Hors action d'opérateur, la mise à jour suit la même règle qu'un <code>update</code> : un compte ne peut pas écraser la ligne d'un autre en insérant une ligne en conflit. Une même clé deux fois dans un flux défait toute l'action.</p></dd>
 <dd><p><strong>Démos en ligne.</strong> Réservations, le réseau social Fil et l'exemple Notes tournent sur <a href="/demos/">la page Démos</a>, servis par le binaire courant et remis à zéro chaque nuit. On s'y inscrit librement, ou l'on se connecte avec les comptes de démonstration affichés sur la page.</p></dd>

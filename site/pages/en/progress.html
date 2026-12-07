@@ -48,12 +48,13 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-todo">To do</span>Full-text and geographic search.</li>
 <li><span class="tag tag-todo">To do</span>Sign-in through an identity provider (OIDC), translations, document exports.</li>
 <li><span class="tag tag-todo">To do</span>Rich interface: forms without a reload, autosave, components shipped by Lingot (editable tables, text editor, pickers).</li>
-<li><span class="tag tag-todo">To do</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
+<li><span class="tag tag-done">Done</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
 </ul>
 
 <h3>3. Make operations possible</h3>
 <ul class="road">
-<li><span class="tag tag-todo">To do</span>Hot backup and restore, data export.</li>
+<li><span class="tag tag-done">Done</span>Hot backup and restore.</li>
+<li><span class="tag tag-todo">To do</span>Data export.</li>
 <li><span class="tag tag-done">Done</span>Batched writes (<code>in batches</code>): a large write no longer holds the others.</li>
 <li><span class="tag tag-todo">To do</span>Production configuration: TLS, zero-downtime upgrade. Clean shutdown and secrets are done.</li>
 <li><span class="tag tag-todo">To do</span>Observability: metrics, structured logs, slow requests.</li>
@@ -92,6 +93,8 @@ description: What is done, what is in progress and what remains before a complet
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
 <dt>7 December 2026</dt>
+<dd><p><strong>Hot backup.</strong> <code>lingot backup</code> copies the database while the server runs, without blocking reads or writes: a million tasks in 6 s, write throughput unchanged during the copy. <code>lingot restore</code> checks format and schema, and keeps the old database aside. The server writes the copy to a folder it picks, on the operator's request only.</p></dd>
+<dd><p><strong>Two POC defects fixed.</strong> A refused form can now tell which field is at fault and show again what was typed, except passwords and files, without putting anything in the address. A refused or missing page is shown inside the application's layout, revealing nothing of the refused page.</p></dd>
 <dd><p><strong>JSON read cost bounded.</strong> The tester's counter-test showed that a row re-read by a join or a subquery could make each read scan 64 KiB: an anonymous request still held the write thread for 47 s. Each request now has a budget of 64 MiB of JSON text scanned; beyond it, it stops within a tenth of a second and writes nothing. A page of 1,000 rows that each read a 64 KiB document to the end still passes.</p></dd>
 <dd><p><strong>Updating from a feed.</strong> <code>on conflict (ref) do update set price = excluded.price</code> updates the row already present under the same unique key instead of ignoring it: a partner's catalogue resyncs in one statement, 2,500 rows in 11 ms. Outside an operator action, the update follows the same rule as an <code>update</code>: an account cannot overwrite another's row by inserting a conflicting one. The same key twice in a feed undoes the whole action.</p></dd>
 <dd><p><strong>Live demos.</strong> Bookings, the Fil social network and the Notes example run on <a href="/demos/">the Demos page</a>, served by the current binary and reset every night. Anyone can sign up, or log in with the demo accounts shown on the page.</p></dd>
