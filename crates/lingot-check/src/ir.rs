@@ -1239,6 +1239,22 @@ pub struct Program {
     pub predicates: Vec<PredicateText>,
     /// Appels sortants déclarés par `effect`.
     pub effects: Vec<Effect>,
+    /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
+    /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
+    pub authority: Vec<AuthorityCol>,
+}
+
+/// Une colonne qui désigne une ligne : une règle d'accès ne s'appuie sur
+/// elle que si elle est de confiance, c'est-à-dire si chaque écriture de
+/// l'application y met une valeur que son auteur contrôle.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityCol {
+    pub table: String,
+    pub column: String,
+    pub trusted: bool,
+    /// Pour une colonne écartée : l'écriture qui l'écarte, lisible
+    /// (`action new_list (actions.lingot:3) inserts :parent ...`).
+    pub why: Option<String>,
 }
 
 /// `effect <nom>(...) as <méthode> "<url>" ...` : un appel HTTP sortant. Le

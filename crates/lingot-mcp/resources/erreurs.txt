@@ -271,7 +271,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'un `update` ou `delete` porte en `and` : `colonne = session.user_id` ; un `exists` relié à la ligne, avec cette égalité ; `id = :p` (ou clé étrangère) si un `exists` de la règle compare `:p` à une colonne de même cible, avec cette égalité (chaque branche d'un `or`) ; ou `id = :x` d'un `let x = insert ... returning id`. Un compte : `session.user_id` seul. Administrateur, stock, jeton : `policy a: is_admin() unscoped (notes);`.
+Hors `operator`, le `where` d'un `update` ou `delete` porte en `and` : `colonne = session.user_id` ; un `exists` relié à la ligne, avec cette égalité ; `id = :p` (ou clé étrangère) si un `exists` de la règle compare `:p` à une colonne de même cible, idem (chaque branche d'un `or`) ; ou `id = :x` d'un `let x = insert ... returning id`. Un compte : `session.user_id` seul. Une colonne d'`exists` écrite librement ne relie rien (`lingot access`). Admin, stock : `policy a: is_admin() unscoped (notes);`.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;
@@ -360,7 +360,7 @@ policy v: public;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, coalesce(json_text(e.value, '/t'), '') from json_each(:doc, '/a') e; end;
 policy a: authenticated;
 # E0409 Table lue par un flux sans lien avec l'utilisateur
-Hors `operator`, chaque table lue sous `json_each` porte elle-même `x.<compte> = session.user_id` ; ni chaîne ni `exists` de membres. Table partagée : `operator`, ou `unscoped (t)` (listé par `lingot access`) : tu réponds du contrôle. `lingot://recettes/flux`.
+Hors `operator`, chaque table lue sous `json_each` porte `x.<compte> = session.user_id`, ou un `exists` sur `x.id` d'une table de membres aux écritures contrôlées, sans chaîne. Partagée : `operator`, ou `unscoped (t)` (tu réponds du contrôle). `lingot://recettes/flux`.
 --- bad lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n'); end;
 policy a: authenticated;

@@ -189,6 +189,9 @@ pub struct Compiler<'a> {
     /// Table de l'`insert ... select` en cours : la correction d'un
     /// `json_id` mal placé la cite.
     pub insert_target: Option<usize>,
+    /// Colonnes de confiance de l'application (`authority.rs`), calculées
+    /// une fois toutes les actions compilées.
+    pub authority: Vec<crate::ir::AuthorityCol>,
 }
 
 /// Clé de tri demandée par `order by`.

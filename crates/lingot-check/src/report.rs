@@ -1372,6 +1372,16 @@ pub fn access_json(p: &Program) -> String {
             targets.join(",")
         ));
     }
+    for a in &p.authority {
+        entries.push(format!(
+            "{{\"name\":{},\"kind\":\"authority\",\"trusted\":{}{}}}",
+            json_str(&format!("{}.{}", a.table, a.column)),
+            a.trusted,
+            a.why
+                .as_ref()
+                .map_or(String::new(), |w| format!(",\"why\":{}", json_str(w)))
+        ));
+    }
     for s in settings(p) {
         entries.push(format!(
             "{{\"name\":{},\"kind\":\"setting\",\"value\":{},\"default\":{}}}",
@@ -1385,7 +1395,7 @@ pub fn access_json(p: &Program) -> String {
 
 /// Ce qu'un relecteur regarde d'abord : les unités ouvertes, celles que rien
 /// ne cloisonne, les dispenses. Une ligne par famille, absente si vide.
-fn review_first(entries: &[AccessEntry], nsettings: usize) -> String {
+fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[AuthorityCol]) -> String {
     let reachable = |e: &&AccessEntry| !e.routes.is_empty();
     let names = |v: Vec<&AccessEntry>| v.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(", ");
     let scope = |e: &AccessEntry, kinds: &[&str]| e.scope.as_ref().is_some_and(|s| kinds.contains(&s.kind));
@@ -1466,6 +1476,14 @@ fn review_first(entries: &[AccessEntry], nsettings: usize) -> String {
             names(entries.iter().filter(|e| !e.unscoped.is_empty()).collect()),
         ),
         (
+            "columns a policy cannot rely on, written freely (see `authority`)",
+            untrusted
+                .iter()
+                .map(|a| format!("{}.{}", a.table, a.column))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
+        (
             "views with a declared `scan`",
             names(entries.iter().filter(|e| !e.declared_scans.is_empty()).collect()),
         ),
@@ -1489,8 +1507,36 @@ fn review_first(entries: &[AccessEntry], nsettings: usize) -> String {
     }
 }
 
+/// Section `authority` : les colonnes qui désignent une ligne (clés
+/// étrangères, colonnes de compte), celles sur lesquelles une règle peut
+/// s'appuyer et celles qu'une écriture libre écarte (`authority.rs`).
+fn authority_text(cols: &[AuthorityCol]) -> String {
+    if cols.is_empty() {
+        return String::new();
+    }
+    let mut out = "authority (columns a policy may tie a row to the user through)\n".to_string();
+    let trusted: Vec<String> = cols
+        .iter()
+        .filter(|a| a.trusted)
+        .map(|a| format!("{}.{}", a.table, a.column))
+        .collect();
+    if !trusted.is_empty() {
+        out.push_str(&format!("  trusted: {}\n", trusted.join(", ")));
+    }
+    for a in cols.iter().filter(|a| !a.trusted) {
+        out.push_str(&format!(
+            "  not trusted: {}.{}: {}\n",
+            a.table,
+            a.column,
+            a.why.as_deref().unwrap_or("written freely")
+        ));
+    }
+    out
+}
+
 pub fn access_text(p: &Program) -> String {
-    let mut out = review_first(&access(p), settings(p).len());
+    let untrusted: Vec<AuthorityCol> = p.authority.iter().filter(|a| !a.trusted).cloned().collect();
+    let mut out = review_first(&access(p), settings(p).len(), &untrusted);
     for e in access(p) {
         out.push_str(&format!("{} {}\n  policy: {}\n", e.kind, e.name, e.policy));
         if !e.reads.is_empty() {
@@ -1631,6 +1677,7 @@ pub fn access_text(p: &Program) -> String {
             out.push_str(&format!("  {}({}): {}\n", d.name, d.params, d.body));
         }
     }
+    out.push_str(&authority_text(&p.authority));
     let routes = routes(p);
     out.push_str("routes\n");
     let width = routes
