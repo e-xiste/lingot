@@ -376,3 +376,116 @@ async fn the_owner_still_invites_and_the_guest_writes() {
     let all = seen(port, "/_test/entries").await;
     assert!(all.contains("apres") && !all.contains("avant"), "{all}");
 }
+
+// ------------------------------------------------ déplacement (`update`)
+
+const MOVE: &str = "action add_entry(l id, t text) as
+begin
+  let e = insert into entries (list_id, title) values (:l, :t) returning id;
+  return :e as id;
+end;
+policy add_entry: is_member(:l);
+expose action add_entry as post \"/api/add_entry\";
+
+action move_entry(id id, other id) as
+begin
+  update entries set list_id = :other where id = :id;
+end;
+policy move_entry: exists (select 1 from entries e join members m on m.list_id = e.list_id where e.id = :id and m.user_id = session.user_id);
+expose action move_entry as post \"/api/move\";";
+
+#[tokio::test]
+async fn moving_a_row_into_another_users_list_is_refused_then_forbidden() {
+    // La forme d'attaque : Mallory déplace son entrée dans la liste de Bob.
+    let attack = format!("{BASE}\n{MOVE}");
+    refused_at_load(
+        "move",
+        &attack,
+        "the row would move into a row of `lists` of another user",
+    );
+    // La correction proposée, telle quelle.
+    let dir = std::env::temp_dir().join(format!("lingot-web-r37-movefix-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("app.lingot"), &attack).unwrap();
+    for (file, html) in TEMPLATES {
+        std::fs::write(dir.join("templates").join(file), html).unwrap();
+    }
+    let e = lingot_web::load_program(&dir).expect_err("refused");
+    let _ = std::fs::remove_dir_all(&dir);
+    let rule = e
+        .split('`')
+        .find(|s| s.starts_with("policy move_entry:") && s.contains("is_member(:other)"))
+        .unwrap_or_else(|| panic!("{e}"))
+        .to_string();
+    let old = MOVE.lines().find(|l| l.starts_with("policy move_entry:")).unwrap();
+    let fixed = attack.replace(old, &rule);
+    let s = start("move", &fixed).await;
+    let port = s.port;
+    let (bob, _) = account(port, "bob").await;
+    let (mallory, _) = account(port, "mallory").await;
+    let list = id_of(&post(port, &bob, "/api/lists", "{\"name\":\"B\"}").await.body);
+    let own = id_of(&post(port, &mallory, "/api/lists", "{\"name\":\"M\"}").await.body);
+    let own2 = id_of(&post(port, &mallory, "/api/lists", "{\"name\":\"M2\"}").await.body);
+    let r = post(
+        port,
+        &bob,
+        "/api/add_entry",
+        &format!("{{\"l\":{list},\"t\":\"courses\"}}"),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = post(
+        port,
+        &mallory,
+        "/api/add_entry",
+        &format!("{{\"l\":{own},\"t\":\"faux texte\"}}"),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let entry = id_of(&r.body);
+    let before = seen(port, "/_test/entries").await;
+    // Chez Bob : 403, rien n'est écrit.
+    let r = post(
+        port,
+        &mallory,
+        "/api/move",
+        &format!("{{\"id\":{entry},\"other\":{list}}}"),
+    )
+    .await;
+    assert_eq!(r.status, 403, "{}", r.body);
+    assert_eq!(seen(port, "/_test/entries").await, before);
+    let shown = send(
+        port,
+        "GET",
+        &format!("/api/entries/{list}"),
+        &[("authorization", &bob)],
+        "",
+    )
+    .await;
+    assert_eq!(shown.status, 200, "{}", shown.body);
+    assert!(
+        shown.body.contains("courses") && !shown.body.contains("faux texte"),
+        "{}",
+        shown.body
+    );
+    // Dans une autre liste à elle : admis.
+    let r = post(
+        port,
+        &mallory,
+        "/api/move",
+        &format!("{{\"id\":{entry},\"other\":{own2}}}"),
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let shown = send(
+        port,
+        "GET",
+        &format!("/api/entries/{own2}"),
+        &[("authorization", &mallory)],
+        "",
+    )
+    .await;
+    assert!(shown.body.contains("faux texte"), "{}", shown.body);
+}

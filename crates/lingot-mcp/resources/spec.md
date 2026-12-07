@@ -117,14 +117,14 @@ policy my_notebooks: authenticated;
 
 `policy <vue ou action>: public | authenticated | operator | <condition>;` **Chaque vue et chaque action a exactement une règle.** Une condition lit les paramètres, `session.user_id`, des prédicats, `exists (...)` ; elle doit dépendre de `session.user_id`.
 
-Écritures (E0305). Hors `operator`, `public` compris, le `where` de chaque `update` et `delete` porte, reliée par `and`, l'une de ces égalités sur la ligne écrite :
+Écritures (E0305). Hors `operator`, `public` compris, le `where` de chaque `update` et `delete` porte, en `and`, l'une de ces égalités sur la ligne écrite :
 
 - `<colonne de compte> = session.user_id` (colonne `references auth_user(id)` ou `default session.user_id`) ;
 - un `exists` relié à la ligne par une clé étrangère de même cible, et qui porte cette égalité : `and can_read(notebook_id)` ;
-- `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'un `or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
+- `<id ou clé étrangère> = :p`, si un `exists` de la règle compare `:p` à une colonne de même cible et porte l'égalité de session (chaque branche d'`or`) : `policy a: can_read(:notebook_id);` couvre `where notebook_id = :notebook_id` ;
 - `id = :x` d'un `let x = insert ... returning id` dans cette table.
 
-Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`.
+Une colonne qui relie un `exists` compte si chaque écriture y met une valeur contrôlée (`lingot access`) : ni ligne choisie par `then`/`schedule`, ni compte changé par `update`. Un `insert` ou `set` dans une table qu'une vue range sous sa règle y met une clé contrôlée, ou `unscoped (cible)`.
 
 Une écriture qui ne dépend pas de l'utilisateur se déclare : `policy a: is_admin() unscoped (stock);`. Ne comptent pas : `is not null`, `<>`, `or` dans le `where`, une valeur lue par `let ... = select`, un `id` sans `references`.
 

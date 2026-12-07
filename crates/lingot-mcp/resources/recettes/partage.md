@@ -34,7 +34,7 @@ policy create_note:    can_edit(:notebook_id);
 policy delete_note:    can_edit_note(:note_id);
 ```
 
-Insérer dans un carnet exige de contrôler `:notebook_id` (E0305) ; dépôt ouvert à tous : `unscoped (notebooks)`.
+Insérer ou déplacer dans un carnet exige de contrôler `:notebook_id` (E0305) ; ouvert à tous : `unscoped (notebooks)`.
 
 Le créateur devient propriétaire dans la même action :
 

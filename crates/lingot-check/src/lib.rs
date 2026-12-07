@@ -2333,9 +2333,10 @@ fn check_writes(
             }
         }
     }
-    // Ligne déposée dans un conteneur gardé (rapport n° 37) : un `insert`
-    // qui met une valeur non sûre pour `D` dans `M.c`, quand une lecture
-    // range les lignes de `M` par `c` derrière une règle. Seule issue sans
+    // Ligne déposée dans un conteneur gardé (rapport n° 37) : un `insert`,
+    // ou un `update` (`set` d'un `do update` compris) qui déplace une ligne,
+    // met une valeur non sûre pour `D` dans `M.c`, quand une lecture range
+    // les lignes de `M` par `c` derrière une règle. Seule issue sans
     // contrôler la valeur : `unscoped (D)`.
     for dep in trust.deposits(&a.name.name) {
         let Some(d) = authority::guarded_domain(&c.schema, dep.table, dep.col) else {
@@ -2372,10 +2373,10 @@ fn check_writes(
                     "E0305",
                     e.1,
                     format!(
-                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, no `json_each` feed that reads rows of `{tn}` not tied to the user, and no `insert` that puts a value of `{tn}` its policy does not control into a column that a view or a policy keeps behind its rule",
+                        "`unscoped` names `{tn}`, but action `{}` has no `update`, `delete`, `on conflict ... do update`, `auth_set_password` or `auth_revoke_tokens` on `{tn}` that its policy leaves uncontrolled, no `json_each` feed that reads rows of `{tn}` not tied to the user, and no `insert` or `update` that puts a value of `{tn}` its policy does not control into a column that a view or a policy keeps behind its rule",
                         a.name.name
                     ),
-                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, for a shared table read by a feed, or for rows any user may put into a container kept behind a rule; an `insert` whose values the policy controls is never refused",
+                    "remove it from `unscoped`: the exemption is only for a write the policy cannot cover, for a shared table read by a feed, or for rows any user may put or move into a container kept behind a rule; an `insert` or `update` whose values the policy controls is never refused",
                 );
                 covered = false;
             }
@@ -2406,14 +2407,17 @@ fn deposit_error(
     let cn = &schema.tables[dep.table].cols[dep.col].name;
     let dn = &schema.tables[d].name;
     let account = d == TABLE_AUTH_USER;
+    // Une ligne nouvelle « atterrit » ; une ligne existante (`update`, `set`
+    // d'un `do update`) est déplacée.
+    let (lands, into) = if dep.moved { ("move", "into") } else { ("land", "in") };
     let shows = if account {
         format!(
-            "{} keeps the rows of `{mn}` of an account for that account alone (by `{mn}.{cn}`, under its policy `{}`): the row would land among another user's rows",
+            "{} keeps the rows of `{mn}` of an account for that account alone (by `{mn}.{cn}`, under its policy `{}`): the row would {lands} among another user's rows",
             g.by, g.rule
         )
     } else {
         format!(
-            "{} keeps the rows of `{mn}` of a row of `{dn}` behind its policy `{}` (by `{mn}.{cn}`): the row would land in a row of `{dn}` of another user, among rows only the users that policy proves may see",
+            "{} keeps the rows of `{mn}` of a row of `{dn}` behind its policy `{}` (by `{mn}.{cn}`): the row would {lands} {into} a row of `{dn}` of another user, among rows only the users that policy proves may see",
             g.by, g.rule
         )
     };
@@ -2465,6 +2469,11 @@ fn deposit_error(
     } else if account {
         Some(format!(
             "if any user may give such a row to any account, say so: `policy {an}: {};` (listed by `lingot access` under `review first`): you then answer yourself for what lands there",
+            writes::unscoped_with(schema, rule_text, &act.unscoped, d)
+        ))
+    } else if dep.moved {
+        Some(format!(
+            "if any user may move rows of `{mn}` into any row of `{dn}`, say so: `policy {an}: {};` (listed by `lingot access` under `review first`): you then answer yourself for what lands there",
             writes::unscoped_with(schema, rule_text, &act.unscoped, d)
         ))
     } else {

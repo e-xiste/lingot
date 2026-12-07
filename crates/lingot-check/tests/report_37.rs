@@ -343,3 +343,152 @@ policy add_via_pin: exists (select 1 from pins p where p.list_id = :l and p.owne
     assert_eq!(res.errors.len(), 1, "{:#?}", res.errors);
     assert!(res.errors[0].message.starts_with("action `pin`"), "{:#?}", res.errors);
 }
+
+// ------------------------------------------------ ligne déplacée (`update`)
+//
+// Même règle pour le `set` d'un `update` et d'un `do update` : écrire dans
+// `M.c`, `M` gardée par `c`, une valeur non sûre pour `D` déplace une ligne
+// existante dans le conteneur gardé d'un autre.
+
+const EDITOR_OF_ENTRY: &str = "exists (select 1 from entries e join members m on m.list_id = e.list_id where e.id = :id and m.user_id = session.user_id and m.role in ('editor', 'owner'))";
+
+fn move_entry(rule: &str) -> String {
+    format!(
+        "action move_entry(id id, other id) as
+begin
+  update entries set list_id = :other where id = :id;
+end;
+policy move_entry: {rule};"
+    )
+}
+
+#[test]
+fn moving_a_row_into_a_guarded_container_is_refused() {
+    let e = refused(&move_entry(EDITOR_OF_ENTRY), "move_entry");
+    for part in [
+        "writes `:other` into `entries.list_id`, a value its policy",
+        "view `entries_of` keeps the rows of `entries` of a row of `lists` behind its policy `is_member(:list_id)` (by `entries.list_id`)",
+        "the row would move into a row of `lists` of another user",
+    ] {
+        assert!(e.message.contains(part), "{part}\n{e:?}");
+    }
+    for part in [
+        "control `:other` for `lists` as view `entries_of` does",
+        "and is_member(:other);`",
+        "if any user may move rows of `entries` into any row of `lists`",
+        "unscoped (lists);`",
+    ] {
+        assert!(e.fix.contains(part), "{part}\n{e:?}");
+    }
+    // La correction proposée, telle quelle, compile.
+    let rule = e
+        .fix
+        .split('`')
+        .find(|s| s.starts_with("policy move_entry:") && s.contains("is_member(:other)"))
+        .unwrap();
+    ok(&move_entry(EDITOR_OF_ENTRY).replace(&format!("policy move_entry: {EDITOR_OF_ENTRY};"), rule));
+}
+
+#[test]
+fn moving_a_row_into_a_controlled_container_is_admitted() {
+    ok(&move_entry(&format!("{EDITOR_OF_ENTRY} and is_editor(:other)")));
+    // L'opérateur appelé par son jeton déplace ce qu'il veut.
+    let mut src = app(&move_entry("operator"));
+    src.toml = Some(format!("{TOML}[operator]\ntoken_env = \"T\"\nheader = \"X-T\"\n"));
+    let res = check(&src);
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+}
+
+#[test]
+fn unscoped_on_the_container_declares_the_open_move() {
+    let p = ok(&move_entry(&format!("{EDITOR_OF_ENTRY} unscoped (lists)")));
+    let text = access_text(&p);
+    let review = text.split("\nview ").next().unwrap();
+    assert!(review.contains("move_entry"), "{review}");
+    // `unscoped` sur la table écrite exempte le choix de la ligne, pas sa
+    // destination.
+    let e = refused(
+        "action move_any(id id, other id) as begin update entries set list_id = :other where id = :id; end;
+policy move_any: authenticated unscoped (entries);",
+        "move_any",
+    );
+    assert!(e.message.contains("the row would move into a row of `lists`"), "{e:?}");
+    assert!(
+        e.fix
+            .contains("`policy move_any: authenticated unscoped (entries, lists);`"),
+        "{e:?}"
+    );
+    ok(
+        "action move_any(id id, other id) as begin update entries set list_id = :other where id = :id; end;
+policy move_any: authenticated unscoped (entries, lists);",
+    );
+}
+
+#[test]
+fn moving_a_row_of_an_unguarded_column_stays_free() {
+    ok("table pins (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, list_id id not null references lists(id) on delete cascade, note text not null);
+action repin(id id, l id) as begin update pins set list_id = :l where id = :id and owner = session.user_id; end;
+policy repin: authenticated;
+view pins_of(l id) as select p.id, p.note from pins p where p.list_id = :l order by p.id limit 100;
+policy pins_of: authenticated;");
+}
+
+const SLOTS: &str = "table slots (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  list_id id not null references lists(id) on delete cascade,
+  code text not null,
+  unique (owner, code)
+);
+view slots_of(list_id id) as select s.id, s.code from slots s where s.list_id = :list_id order by s.id limit 100;
+policy slots_of: is_member(:list_id);";
+
+#[test]
+fn the_update_part_of_an_upsert_is_judged_too() {
+    let src = format!(
+        "{SLOTS}
+action file_slot(l id, c text, other id) as begin
+  insert into slots (list_id, code) values (:l, :c) on conflict (owner, code) do update set list_id = :other;
+end;
+policy file_slot: is_editor(:l);"
+    );
+    let e = refused(&src, "file_slot");
+    assert!(e.message.contains("writes `:other` into `slots.list_id`"), "{e:?}");
+    assert!(e.message.contains("the row would move into a row of `lists`"), "{e:?}");
+    let rule = e
+        .fix
+        .split('`')
+        .find(|s| s.starts_with("policy file_slot:") && s.contains("is_member(:other)"))
+        .unwrap();
+    ok(&src.replace("policy file_slot: is_editor(:l);", rule));
+    // La valeur proposée, contrôlée : admis.
+    ok(&format!(
+        "{SLOTS}
+action file_same(l id, c text) as begin
+  insert into slots (list_id, code) values (:l, :c) on conflict (owner, code) do update set list_id = excluded.list_id;
+end;
+policy file_same: is_editor(:l);"
+    ));
+}
+
+#[test]
+fn giving_a_row_kept_for_its_account_is_refused() {
+    let src = "action give_note(id id, who id) as begin update notes set owner = :who where id = :id and owner = session.user_id; end;
+policy give_note: authenticated;
+view my_notes() as select n.id, n.title from notes n where n.owner = session.user_id order by n.id limit 100;
+policy my_notes: authenticated;";
+    let e = refused(src, "give_note");
+    assert!(
+        e.message.contains("the row would move among another user's rows"),
+        "{e:?}"
+    );
+    assert!(
+        e.fix
+            .contains("`policy give_note: authenticated unscoped (auth_user);`"),
+        "{e:?}"
+    );
+    ok(&src.replace(
+        "policy give_note: authenticated;",
+        "policy give_note: authenticated unscoped (auth_user);",
+    ));
+}

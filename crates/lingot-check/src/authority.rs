@@ -106,6 +106,9 @@ struct Bad {
     /// Un `insert` (valeurs proposées d'une mise à jour sur conflit
     /// comprises) : une ligne nouvelle, déposée par l'action.
     insert: bool,
+    /// Un `update` ou un `do update` qui met une valeur non sûre dans une
+    /// ligne existante (hors dérogation) : la ligne est déplacée.
+    moved: bool,
     /// Le paramètre déclaré de l'action que l'écriture met dans la colonne.
     param: Option<String>,
     /// L'action porte `unscoped (D)`, `D` étant le domaine de la colonne.
@@ -992,14 +995,12 @@ fn unsafe_writes<'a>(
         // contrôlée : ce qu'on y écrit n'est jamais sûr. Seuls `update` et
         // `do update` en relèvent (un `insert` crée sa ligne et n'est pas
         // soumis à E0305) ; on suppose la dérogation employée, comme le
-        // rapport de `lingot access`.
-        if act.unscoped.contains(&table) && (values.is_none() || upsert.is_some()) {
-            let written: Vec<usize> = match &values {
-                Some(_) => upsert.iter().flat_map(|u| u.sets.iter().map(|s| s.0)).collect(),
-                None => sets.iter().map(|s| s.0).collect(),
-            };
-            let written = written.into_iter().filter(|c| idcols.contains(c));
-            for col in written {
+        // rapport de `lingot access`. La valeur écrite par un `update` reste
+        // jugée : non sûre, c'est une ligne déplacée (conteneur gardé), et
+        // l'écriture est décrite par sa valeur.
+        let unscoped_update = values.is_none() && act.unscoped.contains(&table);
+        if let Some(u) = upsert.filter(|_| act.unscoped.contains(&table)) {
+            for col in u.sets.iter().map(|s| s.0).filter(|c| idcols.contains(c)) {
                 out.push(Unsafe {
                     table,
                     col,
@@ -1012,9 +1013,6 @@ fn unsafe_writes<'a>(
                     deps: Vec::new(),
                     story: None,
                 });
-            }
-            if values.is_none() {
-                continue;
             }
         }
         let mut ctx = Ctx {
@@ -1049,6 +1047,20 @@ fn unsafe_writes<'a>(
                 ctx.safe(v, d) || (d == TABLE_AUTH_USER && others.is_some_and(|o| ctx.anchored_insert(o)))
             };
             if ok {
+                if unscoped_update && others.is_none() {
+                    out.push(Unsafe {
+                        table,
+                        col,
+                        nth: k,
+                        value: None,
+                        unscoped: true,
+                        reassign: false,
+                        insert: false,
+                        read: None,
+                        deps: Vec::new(),
+                        story: None,
+                    });
+                }
                 return;
             }
             let mut deps = trust.missed.borrow().clone();
@@ -1310,6 +1322,7 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
     Bad {
         action: act.name.clone(),
         insert: u.insert,
+        moved: !u.insert && !u.unscoped,
         param: match u.value {
             Some(CExpr::Param(p)) if *p < act.params.len() => names.get(*p).map(|n| n.to_string()),
             _ => None,
@@ -1325,11 +1338,15 @@ fn describe(schema: &Schema, s: &Site, names: &[&str], u: &Unsafe, files: &[Stri
 }
 
 /// Un `insert` de l'action qui met une valeur non sûre dans une colonne
-/// identifiante (rapport n° 37) : de quoi juger s'il dépose une ligne dans
-/// un conteneur gardé.
+/// identifiante (rapport n° 37), ou un `update` (`set` d'un `do update`
+/// compris) qui en met une dans une ligne existante : de quoi juger s'il
+/// dépose ou déplace une ligne dans un conteneur gardé.
 pub struct Deposit<'t> {
     pub table: usize,
     pub col: usize,
+    /// Une ligne existante déplacée (`update`, `do update`), pas une ligne
+    /// nouvelle.
+    pub moved: bool,
     /// L'écriture, son action, sa position et ce qui la rend non sûre.
     pub text: &'t str,
     /// Comment la contrôler (correction de l'écriture elle-même).
@@ -1357,17 +1374,21 @@ impl Trust {
                 }
             }
         }
-        !roots.is_empty() && roots.iter().all(|b| b.insert && !b.exempt && flagged(b.col.0, b.col.1))
+        !roots.is_empty()
+            && roots
+                .iter()
+                .all(|b| (b.insert || b.moved) && !b.exempt && flagged(b.col.0, b.col.1))
     }
 
-    /// Les `insert` non sûrs de l'action, colonne par colonne.
+    /// Les `insert` et les `set` non sûrs de l'action, colonne par colonne.
     pub fn deposits(&self, action: &str) -> Vec<Deposit<'_>> {
         self.bad
             .iter()
-            .filter(|b| b.insert && b.action == action)
+            .filter(|b| (b.insert || b.moved) && b.action == action)
             .map(|b| Deposit {
                 table: b.col.0,
                 col: b.col.1,
+                moved: b.moved,
                 text: &b.text,
                 fix: &b.fix,
                 param: b.param.as_deref(),
