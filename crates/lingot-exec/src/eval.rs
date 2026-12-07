@@ -118,9 +118,17 @@ pub struct Exec<'a, R: Reader> {
     /// Lignes que l'exécution peut lire : au-delà, elle échoue avec le code
     /// `too_costly`. L'opérateur n'a pas de budget.
     budget: u64,
+    /// Octets de documents JSON parcourus par les lectures `json_*` et
+    /// `json_each` de cette exécution.
+    json_bytes: Cell<u64>,
+    /// Octets JSON que l'exécution peut parcourir (`JSON_BYTES_BUDGET`) :
+    /// au-delà, `too_costly`. L'opérateur n'a pas de budget.
+    json_budget: u64,
     /// Compteur partagé avec les autres exécutions de la même requête HTTP
-    /// (instructions d'une action, vues d'une page) : le budget vaut pour
-    /// leur somme.
+    /// (instructions d'une action, vues d'une page) : les budgets valent
+    /// pour leur somme. Il porte les deux comptes : les lignes dans les
+    /// 32 bits bas, les octets JSON dans les 32 bits hauts (voir
+    /// `SHARED_ROWS`). Les appelants ne font que le créer à zéro.
     shared: Option<&'a Cell<u64>>,
     /// Parcours par morceaux (`chunk`) : lignes que la table menante peut
     /// encore rendre. `None` : sans limite.
@@ -130,7 +138,9 @@ pub struct Exec<'a, R: Reader> {
     /// exécution, rangées sous l'adresse de leur nœud. Les paramètres ne
     /// changent pas pendant une exécution (rapport n° 30, H1 : une
     /// projection sur `json_each` relisait `:doc` pour chaque élément).
-    json_memo: RefCell<Vec<(usize, Value)>>,
+    /// La clé est (lecture, document lu) : un `case` dont seules les
+    /// conditions lisent une ligne garde une valeur par branche.
+    json_memo: RefCell<Vec<((usize, usize), Value)>>,
 }
 
 /// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
@@ -140,9 +150,40 @@ fn row_free(e: &CExpr) -> bool {
         CExpr::Const(_) | CExpr::Param(_) => true,
         CExpr::Json(_, a) => row_free(a),
         CExpr::Coalesce(a, b) => row_free(a) && row_free(b),
+        CExpr::Case(whens, els) => whens.iter().all(|(c, v)| row_free(c) && row_free(v)) && row_free(els),
         _ => false,
     }
 }
+
+/// Un `case` dont chaque branche (pas forcément chaque condition) ne lit
+/// aucune ligne : la lecture `json_*` de la branche retenue se calcule une
+/// fois par branche (rapport n° 31, B1 : `json_int(case when e.index >= 0
+/// then :doc end, '/n')` relisait le document pour chaque élément).
+fn row_free_branches(e: &CExpr) -> bool {
+    match e {
+        CExpr::Case(whens, els) => whens.iter().all(|(_, v)| row_free(v)) && row_free(els),
+        _ => false,
+    }
+}
+
+/// Octets de documents JSON qu'une exécution peut parcourir (lectures
+/// `json_*`, `json_each`), somme de toutes les exécutions d'une même requête
+/// comme pour les lignes. Rapport n° 31, H1 : une lecture sur une ligne
+/// relue (jointure, `exists` ou sous-requête corrélés) parcourt jusqu'à
+/// 64 Kio à chaque passage ; 200 000 passages tenaient un fil 47 à 55 s.
+/// 64 Mio : une page de 1 000 lignes (le plafond d'une vue) qui lit chacune
+/// un document de taille maximale jusqu'à son dernier octet. Débit mesuré
+/// du parcours en release : 450 Mo/s au pire (documents denses en
+/// crochets et en clés), soit 0,15 s au plus.
+pub const JSON_BYTES_BUDGET: u64 = 64 << 20;
+
+/// Le compteur partagé d'une requête porte les lignes lues dans ses 32 bits
+/// bas et les octets JSON parcourus dans ses 32 bits hauts. Les deux
+/// budgets d'un appelant ordinaire tiennent dans leur moitié (au plus
+/// 100 000 000 lignes, `JSON_BYTES_BUDGET` octets) ; l'opérateur, sans
+/// budget, ne compte pas ses octets JSON.
+const SHARED_ROWS: u64 = (1 << 32) - 1;
+const SHARED_JSON_SHIFT: u32 = 32;
 
 /// Budget de lecture d'une exécution quand la configuration n'en dit rien.
 pub const ROW_BUDGET_DEFAULT: u64 = 200_000;
@@ -378,10 +419,10 @@ fn round(op: RoundOp, x: Value, y: Value) -> Result<Value, ExecError> {
 /// (déjà vérifié à l'entrée) en sautant ce qui la précède, sans allocation ;
 /// seule une chaîne visée est décodée (rapport n° 29, M2). `json_get` rend
 /// le texte de la cible tel quel : la sous-partie d'une forme compacte est
-/// compacte.
-fn json_read(read: &JsonRead, doc: &str) -> Value {
+/// compacte. `at` est la cible trouvée par `json::at_text`.
+fn json_read(read: &JsonRead, at: Option<&str>) -> Value {
     use lingot_syntax::json::{self, Json};
-    let Some(at) = json::at_text(doc, &read.tokens) else {
+    let Some(at) = at else {
         return Value::Null;
     };
     let Some(&first) = at.as_bytes().first() else {
@@ -499,6 +540,8 @@ impl<'a, R: Reader> Exec<'a, R> {
             tz,
             rows_read: Cell::new(0),
             budget: ROW_BUDGET.load(std::sync::atomic::Ordering::Relaxed),
+            json_bytes: Cell::new(0),
+            json_budget: JSON_BYTES_BUDGET,
             shared: None,
             pace: Cell::new(None),
             json_memo: RefCell::new(Vec::new()),
@@ -534,6 +577,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         self.operator = operator;
         if operator {
             self.budget = u64::MAX;
+            self.json_budget = u64::MAX;
         }
         self
     }
@@ -546,13 +590,60 @@ impl<'a, R: Reader> Exec<'a, R> {
         let mut n = self.rows_read.get() + 1;
         self.rows_read.set(n);
         if let Some(spent) = self.shared {
-            n = spent.get() + 1;
-            spent.set(n);
+            let v = spent.get().wrapping_add(1);
+            spent.set(v);
+            n = v & SHARED_ROWS;
         }
         if n > self.budget {
             return Err(ExecError::Failed("too_costly".into()));
         }
         Ok(())
+    }
+
+    /// Compte des octets JSON parcourus. `json_each` compte avant
+    /// d'analyser ; une lecture `json_*`, après avoir trouvé sa cible (son
+    /// coût est borné par un document) et avant de la décoder.
+    fn json_spend(&self, bytes: usize) -> Result<(), ExecError> {
+        if self.json_budget == u64::MAX {
+            return Ok(());
+        }
+        let bytes = bytes as u64;
+        let mut n = self.json_bytes.get() + bytes;
+        self.json_bytes.set(n);
+        if let Some(spent) = self.shared {
+            let v = spent.get().saturating_add(bytes << SHARED_JSON_SHIFT);
+            spent.set(v);
+            n = v >> SHARED_JSON_SHIFT;
+        }
+        if n > self.json_budget {
+            return Err(ExecError::Failed("too_costly".into()));
+        }
+        Ok(())
+    }
+
+    /// Lecture `json_*` (nœud `e`) d'un document qui ne dépend d'aucune
+    /// ligne (`doc`) : calculée une fois par exécution.
+    fn json_once(&self, e: &CExpr, read: &JsonRead, doc: &CExpr, s: &mut Slots) -> Result<Value, ExecError> {
+        let key = (e as *const CExpr as usize, doc as *const CExpr as usize);
+        if let Some((_, v)) = self.json_memo.borrow().iter().find(|(k, _)| *k == key) {
+            return Ok(v.clone());
+        }
+        let v = match self.eval(doc, s)? {
+            Value::Text(text) => self.json_at(read, &text)?,
+            _ => Value::Null,
+        };
+        self.json_memo.borrow_mut().push((key, v.clone()));
+        Ok(v)
+    }
+
+    /// Une lecture `json_*`, comptée dans le budget d'octets JSON : le
+    /// texte parcouru va jusqu'à la fin de la cible ; une cible absente
+    /// compte le document entier (borne haute du parcours).
+    fn json_at(&self, read: &JsonRead, doc: &str) -> Result<Value, ExecError> {
+        let at = lingot_syntax::json::at_text(doc, &read.tokens);
+        let reach = at.map_or(doc.len(), |t| t.as_ptr() as usize - doc.as_ptr() as usize + t.len());
+        self.json_spend(reach)?;
+        Ok(json_read(read, at))
     }
 
     /// Évalue une expression. Logique à trois valeurs : `Null` est l'inconnu.
@@ -630,20 +721,23 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
             CExpr::Interval(micros) => Value::Int(*micros),
             CExpr::Decimal(n, _) => Value::Int(*n),
-            CExpr::Json(read, a) if row_free(a) => {
-                let key = e as *const CExpr as usize;
-                if let Some((_, v)) = self.json_memo.borrow().iter().find(|(k, _)| *k == key) {
-                    return Ok(v.clone());
-                }
-                let v = match self.eval(a, s)? {
-                    Value::Text(doc) => json_read(read, &doc),
-                    _ => Value::Null,
+            CExpr::Json(read, a) if row_free(a) => self.json_once(e, read, a, s)?,
+            CExpr::Json(read, a) if row_free_branches(a) => {
+                let CExpr::Case(whens, els) = &**a else {
+                    unreachable!("row_free_branches ne vaut que pour un case");
                 };
-                self.json_memo.borrow_mut().push((key, v.clone()));
-                v
+                // Mêmes règles que `case` : la première condition vraie.
+                let mut doc: &CExpr = els;
+                for (cond, value) in whens {
+                    if truthy(&self.eval(cond, s)?) {
+                        doc = value;
+                        break;
+                    }
+                }
+                self.json_once(e, read, doc, s)?
             }
             CExpr::Json(read, a) => match self.eval(a, s)? {
-                Value::Text(doc) => json_read(read, &doc),
+                Value::Text(doc) => self.json_at(read, &doc)?,
                 _ => Value::Null,
             },
             CExpr::Unary(op, a) => match (op, self.eval(a, s)?) {
@@ -1144,6 +1238,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         let Value::Text(doc) = self.eval(&each.doc, s)? else {
             return Ok(true);
         };
+        self.json_spend(doc.len())?;
         let Some(root) = json::parse(doc.as_bytes()) else {
             return Ok(true);
         };
