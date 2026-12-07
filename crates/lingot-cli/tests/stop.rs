@@ -123,6 +123,9 @@ expose action fill_notes as post \"/_t/fill_notes\";
 action slow(k int) as
 begin
   insert into big (n) select a.n from notes a join notes b on b.n > 0 where a.n <= :k;
+  insert into big (n) select a.n from notes a join notes b on b.n > 0 where a.n <= :k;
+  insert into big (n) select a.n from notes a join notes b on b.n > 0 where a.n <= :k;
+  insert into big (n) select a.n from notes a join notes b on b.n > 0 where a.n <= :k;
 end;
 policy slow: operator;
 expose action slow as post \"/_t/slow\";
@@ -674,6 +677,12 @@ fn a_slow_client_does_not_hold_the_stop_nor_fail_its_exit_code() {
     server.stop_cleanly();
 }
 
+/// Lignes que `slow` écrit pour chaque unité de `k` : quatre instructions de
+/// mille lignes. Une seule (un million de lignes au plus) finissait en moins
+/// d'une seconde sur la machine de l'intégration continue, et la requête
+/// « lente » ne l'était plus (7 décembre 2026, défaut du test).
+const SLOW_ROWS_PER_K: i64 = 4 * 1000;
+
 /// L'application avec la requête longue, mille lignes dans `notes`, et le
 /// `k` qui fait durer `slow` trois secondes environ sur cette machine.
 fn slow_app(name: &str, env: &[(&str, &str)]) -> (AppDir, Server, i64) {
@@ -727,7 +736,7 @@ fn a_whole_request_being_processed_at_sigterm_is_answered_past_the_short_delay()
     // L'écriture acquittée est là.
     let server = Server::start(&app, &[]);
     assert!(!server.said(REPAIR), "the data file was repaired: {}", server.err());
-    assert_eq!(count(server.port, "/_t/bigs", "{}"), before + k * 1000);
+    assert_eq!(count(server.port, "/_t/bigs", "{}"), before + k * SLOW_ROWS_PER_K);
     server.stop_cleanly();
 }
 
