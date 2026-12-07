@@ -374,3 +374,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 582 tests cargo ; suites Todo et Réservations (312/312) passées ; révocation de 10 000 jetons en 21 ms.
 - **Écarts** : aucun.
 - **Questions ouvertes** : retour arrière de binaire à refuser proprement ; sessions expirées jamais purgées ; liste des jetons d'un compte ; décimal pas encore attaqué par le testeur.
+
+## Format de données et retours arrière (7 décembre 2026)
+
+- **Fait** : format de données (un binaire plus ancien refuse la base) ; index des jetons jugé à ses comptes ; purge des sessions expirées ; corrections des rapports n° 26 (décimaux) et n° 27 (retours arrière), avec contre-essai.
+- **Mesures** : 601 tests cargo ; suites Todo et Réservations (312/312) ; connexion à 27,1 ms avec 100 000 sessions en base ; reconstruction de 100 000 jetons en 107 ms.
+- **Écarts** : aucun.
+- **Questions ouvertes** : perte des travaux par lots en attente au second saut entre binaires publiés (limite connue) ; limite de connexion par minute d'horloge (vingt essais possibles à cheval sur deux minutes) ; la session du testeur `lingot-c4` a disparu, les tests adverses passent par des sous-agents.

@@ -643,3 +643,46 @@ async fn a_token_written_by_an_older_binary_beside_a_kept_index_is_revoked() {
     assert_eq!(revoke(port, &o1, "").await, revoked(1));
     assert_eq!((valid(port, &o1).await, valid(port, &b0).await), (401, 200));
 }
+
+/// Contre-essai n° 27, N1 : une valeur de jeton trop courte (base abîmée)
+/// ne doit pas faire refaire l'index à chaque écriture de jeton.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_token_value_does_not_rebuild_the_index_each_time() {
+    let (s, app) = start("damaged").await;
+    let port = s.port;
+    let ana = signup(port, "ana").await;
+    let _ = token(port, &ana, "ci").await;
+    app.store
+        .write(true, |w| -> Result<(), lingot_store::StoreError> {
+            w.put(TREE_AUTH_TOKENS, &[7u8; 32], b"abc")?;
+            Ok(())
+        })
+        .unwrap();
+    // Première écriture : l'index est refait et compte la valeur abîmée.
+    let _ = token(port, &ana, "laptop").await;
+    let marked = |app: &App| {
+        let r = app.store.read().unwrap();
+        lingot_store::Reader::contains(
+            &r,
+            TREE_AUTH_TOKENS_BY_USER,
+            &[[0u8; 8].as_slice(), &[7u8; 32]].concat(),
+        )
+        .unwrap()
+    };
+    assert!(marked(&app));
+    // Les comptes sont égaux : l'index n'est plus refait à chaque écriture.
+    let r = app.store.read().unwrap();
+    let mut tokens = 0;
+    lingot_store::Reader::scan(
+        &r,
+        TREE_AUTH_TOKENS,
+        std::ops::Bound::Unbounded,
+        std::ops::Bound::Unbounded,
+        &mut |_, _| {
+            tokens += 1;
+            Ok(true)
+        },
+    )
+    .unwrap();
+    assert_eq!(index_state(&app), (tokens, true));
+}

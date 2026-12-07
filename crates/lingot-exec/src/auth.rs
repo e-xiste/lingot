@@ -438,9 +438,12 @@ fn ensure_token_index(w: &WriteTx) -> Result<(), ExecError> {
         std::ops::Bound::Unbounded,
         std::ops::Bound::Unbounded,
         &mut |k, v| {
-            if v.len() >= 8 {
-                keys.push([&v[..8], k].concat());
-            }
+            // Une valeur trop courte pour porter un compte (base abîmée ou
+            // forgée) est rangée sous le compte 0, qui n'existe pas : elle
+            // compte, et l'index ne se refait pas à chaque écriture
+            // (contre-essai n° 27, N1). Elle ne se révoque pas.
+            let who = v.get(..8).unwrap_or(&[0u8; 8]);
+            keys.push([who, k].concat());
             Ok(true)
         },
     )?;
