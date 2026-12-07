@@ -222,6 +222,41 @@ impl RowLayout {
     pub fn decode(&self, row: &[u8], id: u64) -> Vec<Value> {
         (0..self.types.len()).map(|c| self.get(row, id, c)).collect()
     }
+
+    /// La ligne a-t-elle exactement la forme qu'écrit `encode` : taille,
+    /// fins des colonnes variables croissantes et dans la ligne, texte
+    /// UTF-8, fichier complet, booléen 0 ou 1 ? `lingot restore` contrôle
+    /// ainsi chaque ligne d'une sauvegarde avant de l'accepter : une ligne
+    /// qui ne l'a pas ferait lire hors de ses octets.
+    pub fn is_well_formed(&self, row: &[u8]) -> bool {
+        let var_start = self.fixed_end + 4 * self.nvar;
+        if row.len() < var_start {
+            return false;
+        }
+        let mut prev = 0usize;
+        for k in 0..self.nvar {
+            let p = self.fixed_end + 4 * k;
+            let end = u32::from_le_bytes([row[p], row[p + 1], row[p + 2], row[p + 3]]) as usize;
+            if end < prev || end > row.len() - var_start {
+                return false;
+            }
+            prev = end;
+        }
+        if var_start + prev != row.len() {
+            return false;
+        }
+        (1..self.types.len()).all(|col| {
+            if self.is_null(row, col) {
+                return true;
+            }
+            match (self.types[col], self.slots[col]) {
+                (ColType::Text | ColType::Json, _) => self.text(row, col).is_some(),
+                (ColType::File, _) => self.file(row, col).is_some(),
+                (ColType::Bool, Slot::Fixed(off)) => row[off] <= 1,
+                _ => true,
+            }
+        })
+    }
 }
 
 /// Une colonne dans une clé d'index.
@@ -763,5 +798,49 @@ mod tests {
             assert_eq!(a, b);
             assert_eq!(dec.decode(&a, 3), row);
         }
+    }
+
+    #[test]
+    fn an_encoded_row_is_well_formed_and_a_damaged_one_is_not() {
+        let mut rng = Rng(0x5EED_1234_ABCD_0001);
+        let types = [
+            ColType::Id,
+            ColType::Text,
+            ColType::Int,
+            ColType::File,
+            ColType::Bool,
+            ColType::Json,
+            ColType::Date,
+        ];
+        let layout = RowLayout::new(&types);
+        let mut row = Vec::new();
+        for _ in 0..2_000 {
+            let vals: Vec<Value> = types.iter().map(|t| random_value(&mut rng, *t, true)).collect();
+            layout.encode(&vals, &mut row);
+            assert!(layout.is_well_formed(&row), "{vals:?}");
+            // Tronquée, allongée : refusée, sans lecture hors de la ligne.
+            assert!(!layout.is_well_formed(&row[..row.len() - 1]));
+            let mut longer = row.clone();
+            longer.push(0);
+            assert!(!layout.is_well_formed(&longer));
+        }
+        // Un booléen qui n'est ni 0 ni 1, un texte qui n'est pas UTF-8.
+        let flat = RowLayout::new(&[ColType::Id, ColType::Bool, ColType::Text]);
+        flat.encode(&[Value::Id(1), Value::Bool(true), Value::Text("é".into())], &mut row);
+        assert!(flat.is_well_formed(&row));
+        let mut bad = row.clone();
+        bad[1] = 2;
+        assert!(!flat.is_well_formed(&bad));
+        let mut bad = row.clone();
+        let n = bad.len();
+        bad[n - 1] = 0xff;
+        assert!(!flat.is_well_formed(&bad));
+        // N'importe quels octets : jamais de panique.
+        for len in 0..64 {
+            let junk: Vec<u8> = (0..len).map(|_| rng.next() as u8).collect();
+            let _ = layout.is_well_formed(&junk);
+            let _ = flat.is_well_formed(&junk);
+        }
+        assert!(!flat.is_well_formed(&[0xff]));
     }
 }

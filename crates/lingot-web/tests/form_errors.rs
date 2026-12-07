@@ -411,7 +411,9 @@ async fn a_password_is_named_but_never_written_back() {
     )
     .await;
     let payload = flash_payload(&r);
-    assert!(payload.contains("e=password_too_short"), "{payload}");
+    // Enregistrement `<longueur>:<clé><longueur>:<valeur>` (rapport n° 34 :
+    // plus d'encodage en pourcent dans le cookie).
+    assert!(payload.contains("1:e18:password_too_short"), "{payload}");
     assert!(
         !payload.contains("zq7"),
         "le mot de passe est dans le cookie : {payload}"

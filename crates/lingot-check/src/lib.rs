@@ -426,6 +426,7 @@ pub fn check(src: &SourceSet) -> Checked {
     for v in views.iter_mut().flatten().filter(|_| c.errs.is_empty()) {
         compile::index_only(&c.schema, &mut v.query);
     }
+    password_fields_are_secret(&mut actions, &templates);
 
     let (pages, apis, downloads, error_layouts) = pages::compile_pages(
         &mut c,
@@ -2268,6 +2269,28 @@ fn error_fields(schema: &Schema, stmts: &[CStmt], auth: &AuthCalls, nparams: usi
     seen.into_iter()
         .filter_map(|(code, p)| Some((code, p.filter(|p| *p < nparams)?)))
         .collect()
+}
+
+/// Un paramètre qu'un champ `type="password"` d'un gabarit envoie (ou d'un
+/// `type` qui n'est pas littéral) est secret, quel que soit son nom : jamais
+/// mis dans le cookie du message ni réécrit dans la page (E0505), jamais
+/// écrit au journal.
+fn password_fields_are_secret(actions: &mut [Option<ir::Action>], templates: &HashMap<String, (Template, u32)>) {
+    for (t, _) in templates.values() {
+        for form in &t.forms {
+            let Some(a) = actions.iter_mut().flatten().find(|a| a.name == form.action) else {
+                continue;
+            };
+            for f in form.fields.iter().filter(|f| f.password) {
+                if let Some(i) = a.params.iter().position(|p| p.name == f.name)
+                    && !a.secrets.contains(&i)
+                {
+                    a.secrets.push(i);
+                    a.secrets.sort_unstable();
+                }
+            }
+        }
+    }
 }
 
 /// E0218 : un mot de passe ne sort pas des appels `auth_*`. Il n'est lu

@@ -1,5 +1,5 @@
 //! Sauvegarde et restauration, sur le vrai binaire : `lingot backup` serveur
-//! arrêté ou en marche, `POST /_lingot/backup`, `lingot restore`,
+//! arrêté ou en marche (par la socket du serveur), `lingot restore`,
 //! `lingot verify-backup`.
 
 #![cfg(unix)]
@@ -304,63 +304,6 @@ fn a_hot_backup_during_writes_is_a_consistent_snapshot_and_restores() {
 }
 
 #[test]
-fn the_backup_route_needs_the_operator_token_and_writes_only_in_the_configured_folder() {
-    let app = write_app("route", SOURCE, "backup_dir = \"saves\"\n");
-    let server = Server::start(&app);
-    seed(app.port, 3);
-    let (missing, body404) = send(app.port, "POST", "/_lingot/nothing", None, "");
-    assert_eq!(missing, 404);
-    // Sans le secret, ou avec un faux : la réponse d'une route inconnue.
-    for token in [None, Some("wrong"), Some("")] {
-        let (status, body) = send(app.port, "POST", "/_lingot/backup", token, "");
-        assert_eq!((status, &body), (404, &body404), "{token:?}");
-        let (status, _) = send(app.port, "GET", "/_lingot/backup", token, "");
-        assert_eq!(status, 404, "{token:?}");
-    }
-    assert!(!app.dir.join("saves").exists());
-
-    // Un chemin glissé dans la requête est ignoré.
-    let elsewhere = app.dir.join("elsewhere.redb");
-    let body = format!("{{\"path\":\"{}\",\"file\":\"../x.redb\"}}", elsewhere.display());
-    let (status, answer) = send(
-        app.port,
-        "POST",
-        &format!("/_lingot/backup?path={}&file=..%2Fx.redb", elsewhere.display()),
-        Some(SECRET),
-        &body,
-    );
-    assert_eq!(status, 200, "{answer}");
-    assert!(!elsewhere.exists());
-    assert!(!app.dir.join("x.redb").exists());
-    let saves: Vec<PathBuf> = std::fs::read_dir(app.dir.join("saves"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .collect();
-    assert_eq!(saves.len(), 1, "{saves:?}");
-    let name = saves[0].file_name().unwrap().to_string_lossy().to_string();
-    assert!(name.starts_with("bk-") && name.ends_with(".redb"), "{name}");
-    assert!(answer.contains(&format!("\"file\":\"{name}\"")), "{answer}");
-    assert_eq!(number(&answer, "a"), 3, "{answer}");
-    assert_eq!(number(&answer, "format"), lingot_store::DATA_FORMAT, "{answer}");
-    // Avec le secret, la méthode est dite.
-    let (status, _) = send(app.port, "GET", "/_lingot/backup", Some(SECRET), "");
-    assert_eq!(status, 405);
-    // Deux demandes à la suite : deux fichiers distincts.
-    let (status, again) = send(app.port, "POST", "/_lingot/backup", Some(SECRET), "");
-    assert_eq!(status, 200, "{again}");
-    assert_eq!(std::fs::read_dir(app.dir.join("saves")).unwrap().count(), 2);
-
-    // `lingot backup` sans le secret, serveur en marche : refus qui le dit.
-    let out = lingot(&app, &["backup", "app", "x.redb"], None);
-    assert!(!out.status.success());
-    assert!(text(&out).contains("error[operator_token_missing]"), "{}", text(&out));
-    let out = lingot(&app, &["backup", "app", "x.redb"], Some("wrong"));
-    assert!(text(&out).contains("error[operator_refused]"), "{}", text(&out));
-    assert!(!app.dir.join("x.redb").exists());
-    server.stop();
-}
-
-#[test]
 fn restore_refuses_a_backup_of_another_schema_or_format_and_changes_nothing() {
     let app = write_app("refuse", SOURCE, "");
     let server = Server::start(&app);
@@ -451,5 +394,282 @@ fn a_data_file_left_open_by_kill_9_is_still_backed_up_and_replaced() {
     let server = Server::start(&app);
     let (_, now) = send(app.port, "POST", "/_t/counts", Some(SECRET), "");
     assert_eq!(number(&now, "a"), 7, "{now}");
+    server.stop();
+}
+
+// Après le rapport n° 34 : la route `POST /_lingot/backup` est retirée ;
+// `lingot backup` passe par la socket Unix du serveur, sans secret.
+
+fn mode(p: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+}
+
+fn socket_of(app: &AppDir) -> PathBuf {
+    app.dir.join("data/.bk.redb.sock")
+}
+
+/// Une copie de `data/bk.redb` faite serveur arrêté, sous `name`.
+fn cold_copy(app: &AppDir, name: &str) -> PathBuf {
+    let out = lingot(app, &["backup", "app", name], None);
+    assert!(out.status.success(), "{}", text(&out));
+    app.dir.join(name)
+}
+
+#[test]
+fn the_hot_backup_goes_through_a_private_socket_without_any_secret() {
+    use std::os::unix::fs::FileTypeExt;
+    let app = write_app("socket", SOURCE, "");
+    let server = Server::start(&app);
+    seed(app.port, 3);
+    let socket = socket_of(&app);
+    let meta = socket.symlink_metadata().unwrap();
+    assert!(meta.file_type().is_socket());
+    assert_eq!(mode(&socket), 0o600);
+    // La base neuve est privée elle aussi.
+    assert_eq!(mode(&app.dir.join("data/bk.redb")), 0o600);
+
+    // La route HTTP n'existe plus, même avec le secret.
+    let (_, unknown) = send(app.port, "POST", "/_lingot/nothing", None, "");
+    let (status, body) = send(app.port, "POST", "/_lingot/backup", Some(SECRET), "");
+    assert_eq!((status, &body), (404, &unknown));
+    assert!(!app.dir.join("data/backups").exists());
+
+    // Sans aucune variable d'environnement : la socket suffit.
+    let out = lingot(&app, &["backup", "app", "hot.redb"], None);
+    let said = text(&out);
+    assert!(out.status.success(), "{said}");
+    assert!(said.contains("hot, through the server's socket"), "{said}");
+    assert_eq!(rows(&said, "a"), 3);
+    assert_eq!(mode(&app.dir.join("hot.redb")), 0o600);
+    assert_eq!(mode(&app.dir.join("data/backups")), 0o700);
+    let left: Vec<_> = std::fs::read_dir(app.dir.join("data/backups")).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+    // Le serveur a écrit sous un nom imprévisible.
+    let log = server.stderr.lock().unwrap().clone();
+    let written = log
+        .lines()
+        .find_map(|l| l.strip_prefix("lingot: backup written to "))
+        .unwrap_or_else(|| panic!("{log}"));
+    let name = Path::new(written.split(' ').next().unwrap()).file_name().unwrap();
+    assert!(
+        lingot_store::backup::is_backup_name("bk", &name.to_string_lossy()),
+        "{log}"
+    );
+    // Deux sauvegardes à la suite : deux noms distincts, dans `backup_dir`.
+    let out = lingot(&app, &["backup", "app", "hot2.redb"], None);
+    assert!(out.status.success(), "{}", text(&out));
+    let log = server.stderr.lock().unwrap().clone();
+    let names: Vec<&str> = log
+        .lines()
+        .filter_map(|l| l.strip_prefix("lingot: backup written to "))
+        .map(|w| w.split(' ').next().unwrap())
+        .collect();
+    assert_eq!(names.len(), 2, "{log}");
+    assert_ne!(names[0], names[1]);
+    assert!(names.iter().all(|n| n.starts_with("data/backups/")), "{log}");
+
+    // Une demande malformée : refusée, rien n'est écrit.
+    {
+        let mut s = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        s.write_all(b"POST /_lingot/backup HTTP/1.1\r\n\r\n").unwrap();
+        let mut answer = String::new();
+        s.read_to_string(&mut answer).unwrap();
+        assert_eq!(answer, "err bad_request\n");
+    }
+    assert_eq!(std::fs::read_dir(app.dir.join("data/backups")).unwrap().count(), 0);
+
+    // Un dossier de destination absent : refus avant toute copie.
+    let out = lingot(&app, &["backup", "app", "absent/x.redb"], None);
+    assert!(text(&out).contains("error[backup_folder_missing]"), "{}", text(&out));
+    assert_eq!(std::fs::read_dir(app.dir.join("data/backups")).unwrap().count(), 0);
+
+    // La base tenue par le serveur n'est pas « une sauvegarde abîmée ».
+    let out = lingot(&app, &["verify-backup", "data/bk.redb"], None);
+    assert!(text(&out).contains("error[data_file_in_use]"), "{}", text(&out));
+    assert!(!text(&out).contains("not an intact backup"), "{}", text(&out));
+
+    // Arrêt propre : la socket est retirée.
+    server.stop();
+    assert!(socket.symlink_metadata().is_err());
+}
+
+/// Une socket factice à la place de celle du serveur : répond `answer` à
+/// chaque connexion.
+fn fake_socket(path: &Path, answer: &'static str) -> std::thread::JoinHandle<()> {
+    let _ = std::fs::remove_file(path);
+    let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+    std::thread::spawn(move || {
+        if let Ok((mut s, _)) = listener.accept() {
+            let mut buf = [0u8; 64];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(answer.as_bytes());
+        }
+    })
+}
+
+#[test]
+fn the_command_sends_nothing_to_the_port_and_moves_only_a_backup_of_its_folder() {
+    let app = write_app("fake", SOURCE, "");
+    let server = Server::start(&app);
+    seed(app.port, 2);
+    server.stop();
+    // La base est tenue sans socket (un serveur qui la vérifie encore, une
+    // autre commande) ; un autre processus écoute le port.
+    let held = redb::Database::open(app.dir.join("data/bk.redb")).unwrap();
+    let port = std::net::TcpListener::bind(("127.0.0.1", app.port)).unwrap();
+    port.set_nonblocking(true).unwrap();
+    let out = lingot(&app, &["backup", "app", "stolen.redb"], Some(SECRET));
+    let said = text(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("error[server_unreachable]"), "{said}");
+    assert!(said.contains(".bk.redb.sock"), "{said}");
+    assert!(port.accept().is_err(), "the command connected to the port");
+    assert!(!app.dir.join("stolen.redb").exists());
+
+    // Un faux serveur sur la socket : le nom qu'il donne est contrôlé avant
+    // tout déplacement.
+    std::fs::write(app.dir.join("precious.txt"), "precious").unwrap();
+    std::fs::create_dir_all(app.dir.join("data/backups")).unwrap();
+    let socket = socket_of(&app);
+    let bogus = "bk-20260101T000000Z-0123456789abcdef.redb";
+    std::os::unix::fs::symlink(app.dir.join("precious.txt"), app.dir.join("data/backups").join(bogus)).unwrap();
+    for answer in [
+        "ok ../../precious.txt\n",
+        "ok /etc/passwd\n",
+        "ok bk-20260101T000000Z-0123456789abcdef.redb\n",
+        "HTTP/1.1 200 OK\r\n\r\n{\"path\":\"precious.txt\"}",
+    ] {
+        let fake = fake_socket(&socket, answer);
+        let out = lingot(&app, &["backup", "app", "stolen.redb"], None);
+        fake.join().unwrap();
+        let said = text(&out);
+        assert!(said.contains("error[backup_failed]"), "{answer}: {said}");
+        assert!(
+            said.contains("nothing was moved") || said.contains("the server answered"),
+            "{said}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(app.dir.join("precious.txt")).unwrap(),
+            "precious"
+        );
+        assert!(!app.dir.join("stolen.redb").exists());
+    }
+    std::fs::remove_file(&socket).unwrap();
+    drop(held);
+}
+
+#[test]
+fn a_server_cannot_start_while_its_data_file_is_held() {
+    let app = write_app("held", SOURCE, "");
+    let server = Server::start(&app);
+    server.stop();
+    // Ce que fait `lingot restore` d'une base absente : il la crée et la
+    // tient jusqu'au renommage.
+    let held = redb::Database::open(app.dir.join("data/bk.redb")).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_lingot"))
+        .args(["serve", "app"])
+        .current_dir(&app.dir)
+        .env("TEST_TOKEN", SECRET)
+        .env("LINGOT_LOG", "off")
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(text(&out).contains("error[data_file_in_use]"), "{}", text(&out));
+    assert!(text(&out).contains("fix: "), "{}", text(&out));
+    drop(held);
+}
+
+#[test]
+fn restore_checks_every_row_and_keeps_files_private() {
+    let app = write_app("rows", SOURCE, "");
+    let server = Server::start(&app);
+    seed(app.port, 4);
+    server.stop();
+    let good = cold_copy(&app, "good.redb");
+    assert_eq!(mode(&good), 0o600);
+    let forge = |name: &str, change: &dyn Fn(&redb::WriteTransaction)| {
+        let p = app.dir.join(name);
+        std::fs::copy(&good, &p).unwrap();
+        let db = redb::Database::create(&p).unwrap();
+        let w = db.begin_write().unwrap();
+        change(&w);
+        w.commit().unwrap();
+        p
+    };
+    let table = |name| redb::TableDefinition::<&[u8], &[u8]>::new(name);
+    let bad_row = forge("bad-row.redb", &|w| {
+        let mut t = w.open_table(table("t/a")).unwrap();
+        t.insert(1u64.to_be_bytes().as_slice(), [0xffu8].as_slice()).unwrap();
+    });
+    let bad_key = forge("bad-key.redb", &|w| {
+        let mut t = w.open_table(table("t/b")).unwrap();
+        t.insert(b"xyz".as_slice(), [0u8; 9].as_slice()).unwrap();
+    });
+    let multimap = forge("multimap.redb", &|w| {
+        let def = redb::MultimapTableDefinition::<&[u8], &[u8]>::new("evil");
+        w.open_multimap_table(def)
+            .unwrap()
+            .insert(b"k".as_slice(), b"v".as_slice())
+            .unwrap();
+    });
+    let data = app.dir.join("data/bk.redb");
+    let before = file_bytes(&data);
+    for (p, why) in [(&bad_row, "row 1"), (&bad_key, "table `b`"), (&multimap, "multimap")] {
+        let out = lingot(&app, &["restore", "app", p.to_str().unwrap()], None);
+        let said = text(&out);
+        assert!(!out.status.success(), "{said}");
+        assert!(
+            said.contains("error[backup_unreadable]") && said.contains(why),
+            "{said}"
+        );
+        assert!(file_bytes(&data) == before, "the data file was changed");
+    }
+
+    // Une restauration réussie : la base et l'ancienne, privées.
+    std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let out = lingot(&app, &["restore", "app", "good.redb"], None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(mode(&data), 0o600);
+    let kept: Vec<PathBuf> = std::fs::read_dir(app.dir.join("data"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.to_string_lossy().contains("before-restore"))
+        .collect();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(mode(&kept[0]), 0o600);
+
+    // Une base que d'autres comptes peuvent lire : le serveur le dit.
+    std::fs::set_permissions(&data, std::os::unix::fs::PermissionsExt::from_mode(0o644)).unwrap();
+    let server = Server::start(&app);
+    let log = server.stderr.lock().unwrap().clone();
+    assert!(
+        log.contains("can be read by other users") && log.contains("chmod 600"),
+        "{log}"
+    );
+    server.stop();
+}
+
+#[test]
+fn leftovers_of_an_interrupted_backup_are_swept() {
+    let app = write_app("sweep", SOURCE, "");
+    let server = Server::start(&app);
+    server.stop();
+    let dir = app.dir.join("data/backups");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Un processus qui n'existe pas (au-delà de `pid_max`).
+    let dead = ".bk-20260101T000000Z-0123456789abcdef.redb.backup-4194399-0";
+    std::fs::write(dir.join(dead), b"partial").unwrap();
+    std::fs::write(dir.join("keep.txt"), b"mine").unwrap();
+    let out = lingot(&app, &["backup", "app", "c.redb"], None);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains(dead), "{}", text(&out));
+    assert!(!dir.join(dead).exists());
+    assert!(dir.join("keep.txt").exists());
+    // Au démarrage du serveur aussi.
+    std::fs::write(dir.join(dead), b"partial").unwrap();
+    let server = Server::start(&app);
+    assert!(server.stderr.lock().unwrap().contains(dead));
+    assert!(!dir.join(dead).exists());
     server.stop();
 }

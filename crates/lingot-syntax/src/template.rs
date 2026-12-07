@@ -74,6 +74,10 @@ pub struct FormField {
     pub checkbox: bool,
     /// `<input type="file">` : le champ d'un paramètre `file`.
     pub file: bool,
+    /// `<input type="password">` (ou d'un `type` qui n'est pas littéral) :
+    /// son paramètre est secret, jamais mis dans le cookie du message ni
+    /// réécrit dans la page.
+    pub password: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -501,6 +505,9 @@ impl<'a> P<'a> {
         let mut field_name: Option<(String, Span)> = None;
         let mut is_checkbox = false;
         let mut is_file = false;
+        // `type="password"`, ou un `type` qui n'est pas littéral : peut-être
+        // un mot de passe, jamais réécrit.
+        let mut is_password = false;
         let mut has_multiple: Option<Span> = None;
         // Attribut que Lingot fixe lui-même dans un formulaire d'action.
         let mut fixed_by_lingot: Option<(String, Span)> = None;
@@ -748,6 +755,10 @@ impl<'a> P<'a> {
                         .is_some_and(|t| t.eq_ignore_ascii_case("checkbox"));
                     is_file =
                         name == "input" && literal_value.as_deref().is_some_and(|t| t.eq_ignore_ascii_case("file"));
+                    is_password = name == "input"
+                        && literal_value
+                            .as_deref()
+                            .is_none_or(|t| t.trim().eq_ignore_ascii_case("password"));
                 }
                 "multiple" => has_multiple = Some(attr_span),
                 "enctype" | "formenctype" => fixed_by_lingot = Some((attr.clone(), attr_span)),
@@ -784,6 +795,7 @@ impl<'a> P<'a> {
                 span: fspan,
                 checkbox: is_checkbox,
                 file: is_file,
+                password: is_password,
             });
         }
         if let Some((attr, sp)) = fixed_by_lingot

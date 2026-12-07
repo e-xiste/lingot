@@ -24,8 +24,6 @@ pub enum Target {
     /// L'opérateur clôt les travaux par lots d'un compte :
     /// `DELETE /_lingot/jobs/batches?user={id}`.
     BatchesCancel,
-    /// L'opérateur demande une sauvegarde à chaud : `POST /_lingot/backup`.
-    Backup,
 }
 
 #[derive(Default)]
@@ -140,7 +138,6 @@ impl Router {
         r.add(&[Some("_lingot"), Some("jobs")], Method::Get, true, Target::Jobs);
         let batches = [Some("_lingot"), Some("jobs"), Some("batches")];
         r.add(&batches, Method::Delete, true, Target::BatchesCancel);
-        r.add(&[Some("_lingot"), Some("backup")], Method::Post, true, Target::Backup);
         r.add(
             &[batches[0], batches[1], batches[2], None],
             Method::Delete,
