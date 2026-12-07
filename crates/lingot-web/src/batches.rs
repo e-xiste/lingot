@@ -9,7 +9,8 @@
 //! - un lot à la fois, jamais d'attente entre deux lots : le lot suivant
 //!   n'entre dans la file du fil d'écriture qu'après la validation du
 //!   précédent, donc derrière les écritures arrivées entre-temps ;
-//! - à tour de rôle entre les exécutions d'action, un lot chacune ;
+//! - à tour de rôle entre les comptes, puis entre les exécutions d'un
+//!   compte, un lot chacune ;
 //! - au démarrage, les travaux laissés par un arrêt reprennent à leur
 //!   curseur ;
 //! - le lot s'exécute avec le programme servi : un travail dont
@@ -46,16 +47,26 @@ const TICK: Duration = Duration::from_secs(60);
 const RETRY: Duration = Duration::from_secs(1);
 
 async fn run(app: Arc<App>) {
-    // Dernière exécution servie : la suivante est prise après elle.
-    let mut last_run = 0u64;
+    // Où en est le tour de rôle.
+    let mut turn = batches::Turn::default();
+    // Le programme dont on a déjà dit ce qu'il clôt.
+    let mut announced: Option<Arc<lingot_check::ir::Program>> = None;
     // Des lots ont été validés depuis la dernière validation durable connue.
     let mut unsynced = false;
     loop {
         let program = app.live().program.clone();
-        match app.writer.send(program, Write::Batches { after: last_run }).await {
+        // Au démarrage et après chaque rechargement : les travaux en attente
+        // que cette source clôt sans les exécuter.
+        if !announced.as_ref().is_some_and(|p| Arc::ptr_eq(p, &program)) {
+            if let Some(line) = stale_notice(&app.store, &program, "are") {
+                eprintln!("lingot: batches: {line}");
+            }
+            announced = Some(program.clone());
+        }
+        match app.writer.send(program, Write::Batches { turn: turn.clone() }).await {
             Ok(w) => {
                 let group = w.group.unwrap_or_default();
-                last_run = group.last_run;
+                turn = group.turn;
                 for (id, done) in &group.done {
                     if let Some(code) = &done.error {
                         eprintln!("lingot: batches: {} (job {id}) failed: {code}", done.label);
@@ -93,6 +104,23 @@ async fn run(app: Arc<App>) {
     }
 }
 
+/// La ligne qui annonce les travaux en attente que `program` clôt sans les
+/// exécuter ; `None` s'il n'y en a pas. `verb` : `are` quand le serveur les
+/// clôt, `will be` dans un plan de migration.
+pub(crate) fn stale_notice(
+    store: &lingot_store::Store,
+    program: &lingot_check::ir::Program,
+    verb: &str,
+) -> Option<String> {
+    let n = store.read().and_then(|r| batches::stale(&r, program)).unwrap_or(0);
+    (n > 0).then(|| {
+        format!(
+            "{n} pending batch job(s) {verb} closed (`failed: {}`): their statement, or a table or an index it uses, is not what it was when they were queued; the rows they already wrote stay",
+            batches::NO_LONGER_DECLARED
+        )
+    })
+}
+
 fn timestamp(micros: i64) -> String {
     let mut s = String::new();
     write_text(&Value::Ts(micros), ColType::Timestamp, &[], &mut s);
@@ -101,9 +129,10 @@ fn timestamp(micros: i64) -> String {
 
 fn job_json(j: &BatchJob, out: &mut String) {
     out.push_str(&format!(
-        "{{\"id\":{},\"run\":{},\"action\":{},\"statement\":{},\"state\":\"{}\",\"rows\":{},\"batches\":{},\"error\":{},\"created_at\":{},\"finished_at\":{}}}",
+        "{{\"id\":{},\"run\":{},\"user\":{},\"action\":{},\"statement\":{},\"state\":\"{}\",\"rows\":{},\"batches\":{},\"error\":{},\"created_at\":{},\"finished_at\":{}}}",
         j.id,
         j.run,
+        j.user.map_or("null".to_string(), |u| u.to_string()),
         json_str(&j.action),
         json_str(&j.label),
         j.state.name(),
@@ -123,17 +152,46 @@ fn job_json(j: &BatchJob, out: &mut String) {
     ));
 }
 
-/// La part des travaux par lots dans `GET /_lingot/jobs` : compteurs par état
-/// et les cent derniers travaux. Aucune valeur gardée n'y figure.
-pub(crate) fn report(app: &App) -> Result<String, lingot_store::StoreError> {
+/// Travaux listés au plus par `GET /_lingot/jobs`.
+const LISTED: usize = 100;
+
+/// Lit `?state=pending|done|failed&user=<id>|none`. `None` : un paramètre
+/// inconnu ou une valeur qui ne se lit pas.
+pub(crate) fn filter(query: &str) -> Option<batches::Filter> {
+    let mut f = batches::Filter::default();
+    for pair in query.split('&').filter(|p| !p.is_empty()) {
+        match pair.split_once('=')? {
+            ("state", "pending") => f.state = Some(State::Pending),
+            ("state", "done") => f.state = Some(State::Done),
+            ("state", "failed") => f.state = Some(State::Failed),
+            ("user", "none") => f.user = Some(None),
+            ("user", id) => f.user = Some(Some(id.parse().ok().filter(|u| *u != 0)?)),
+            _ => return None,
+        }
+    }
+    Some(f)
+}
+
+/// La part des travaux par lots dans `GET /_lingot/jobs` : compteurs par
+/// état, les comptes qui ont le plus de travaux en attente, et les cent
+/// travaux les plus récents que `filter` retient. Aucune valeur gardée n'y
+/// figure.
+pub(crate) fn report(app: &App, filter: batches::Filter) -> Result<String, lingot_store::StoreError> {
     let r = app.store.read()?;
     let [pending, done, failed] = batches::counts(&r)?;
     let mut out = format!("{{\"pending\":{pending},\"done\":{done},\"failed\":{failed},\"jobs\":[");
-    for (i, j) in batches::recent(&r, 100)?.iter().enumerate() {
+    for (i, j) in batches::list(&r, filter, LISTED)?.iter().enumerate() {
         if i > 0 {
             out.push(',');
         }
         job_json(j, &mut out);
+    }
+    out.push_str("],\"accounts\":[");
+    for (i, (user, n)) in batches::pending_by_user(&r, LISTED)?.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&format!("{{\"user\":{user},\"pending\":{n}}}"));
     }
     out.push_str("]}");
     Ok(out)

@@ -61,6 +61,11 @@ pub const BATCH_CHUNK_ROWS: u64 = 32;
 /// Travaux par lots en attente au plus ; au-delà, l'action qui en inscrit un
 /// échoue (`batches_backlog`).
 pub const BATCHES_PENDING_MAX: u64 = 10_000;
+/// Travaux par lots en attente au plus pour un même compte
+/// (`session.user_id` de l'exécution) : un compte ne prend pas la file à lui
+/// seul. Les exécutions sans compte (planifiées, opérateur, suite d'un effet)
+/// ne sont bornées que par `BATCHES_PENDING_MAX`.
+pub const BATCHES_PENDING_PER_USER: u64 = 100;
 /// Préfixe de la variable d'environnement d'un `secret('NOM')`.
 pub const SECRET_ENV_PREFIX: &str = "LINGOT_SECRET_";
 

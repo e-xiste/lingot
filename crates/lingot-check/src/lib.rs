@@ -362,6 +362,7 @@ pub fn check(src: &SourceSet) -> Checked {
         predicates: HashMap::new(),
         reqs: BTreeSet::new(),
         frozen: false,
+        moving: None,
         // Configuration fautive : on ne reproche pas en plus l'absence de
         // `[operator]`.
         operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
@@ -792,6 +793,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
                 table: ti,
                 eq: vec![col],
                 tail: Vec::new(),
+                avoid: Vec::new(),
             });
         }
     }
@@ -919,6 +921,7 @@ fn link_children(schema: &mut Schema) {
                         table: ti,
                         eq: vec![ci],
                         tail: Vec::new(),
+                        avoid: Vec::new(),
                     },
                 )
             {

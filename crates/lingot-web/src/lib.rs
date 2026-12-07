@@ -75,7 +75,15 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
 /// sans écrire (`--dry-run`). Les déclarations `migrate` de la source disent
 /// ce qui peut être supprimé ou renommé.
 pub fn migrate_schema(store: &Store, program: &Program, mode: SchemaMode) -> Result<Migration, Refusal> {
-    lingot_store::migrate::sync(store, &program.schema, &program.migrations, mode)
+    // Relevé avant de migrer : les travaux par lots en attente dont
+    // l'instruction, une table ou un index n'est plus le même sont clos par
+    // le serveur sans être exécutés. Le plan le dit.
+    let closing = batches::stale_notice(store, program, "will be");
+    let mut done = lingot_store::migrate::sync(store, &program.schema, &program.migrations, mode)?;
+    if !done.plan.is_empty() {
+        done.plan.extend(closing);
+    }
+    Ok(done)
 }
 
 /// Compare le schéma du programme à celui enregistré dans la base, et

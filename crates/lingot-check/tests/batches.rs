@@ -357,3 +357,76 @@ schedule nightly every interval '1 hour';",
     );
     assert!(got.is_empty(), "{got:?}");
 }
+
+/// Rapport n° 23 : une vue triée par une colonne que l'`update` modifie
+/// faisait naître l'index que ses lots suivaient, et l'instruction était
+/// refusée (E0903) pour une cause située ailleurs.
+#[test]
+fn a_batched_update_follows_an_index_that_carries_no_column_it_sets() {
+    use lingot_check::ir::Access;
+    let update = "action demote() as\nbegin\n  update posts set rank = rank - 1, deleted = true where author_id = session.user_id in batches;\nend;\npolicy demote: authenticated;\n";
+    let view = "view ranked() as select p.id, p.rank from posts p where p.author_id = session.user_id order by p.rank, p.deleted, p.id page 20;\npolicy ranked: authenticated;\n";
+    for extra in [update.to_string(), format!("{view}{update}"), format!("{update}{view}")] {
+        let res = check(&source(&extra));
+        assert!(res.errors.is_empty(), "{extra}\n{:#?}", res.errors);
+        let p = res.program.unwrap();
+        let demote = &p.actions[p.action("demote").unwrap()];
+        let Some(CStmt::Update { table, query, sets, .. }) = demote.stmts.iter().find(|s| s.batch().is_some()) else {
+            panic!("no batched update");
+        };
+        let Access::Range { index, eq, .. } = &query.steps[0].access else {
+            panic!("not an index walk: {:?}", query.steps[0].access);
+        };
+        // Après le préfixe d'égalités, aucune colonne modifiée.
+        let followed = &p.schema.tables[*table].indexes[*index];
+        let after: Vec<usize> = followed.cols[eq.len()..].iter().map(|k| k.col).collect();
+        assert!(
+            after.iter().all(|c| sets.iter().all(|(set, _)| set != c)),
+            "{extra}\nfollows {}",
+            followed.name
+        );
+        // La vue garde son index trié.
+        if let Some(v) = p.views.iter().find(|v| v.name == "ranked") {
+            let Access::Range { index, .. } = &v.query.steps[0].access else {
+                panic!("the view does not use an index");
+            };
+            assert_eq!(p.schema.tables[*table].indexes[*index].name, "author_id+rank+deleted");
+        }
+    }
+    // Une contrainte `unique` dont l'instruction modifie la seconde colonne :
+    // l'index suivi ne porte que la première.
+    let got = codes(
+        "action regroup(who id) as\nbegin\n  update follows set follower_id = :who where followee_id = session.user_id in batches;\nend;\npolicy regroup: authenticated;",
+    );
+    assert!(got.is_empty(), "{got:?}");
+    // Le `where` lui-même borne la colonne modifiée : toujours refusé, avec
+    // ou sans la vue.
+    for view in ["", view] {
+        refused(
+            "E0903",
+            &format!(
+                "{view}action demote() as\nbegin\n  update posts set rank = rank - 1 where author_id = session.user_id and rank > 3 in batches;\nend;\npolicy demote: authenticated;"
+            ),
+        );
+    }
+}
+
+/// Le cas inverse : l'empreinte d'une instruction couvre les index de ses
+/// tables. Une vue qui en fait naître un change l'empreinte : un travail en
+/// attente est clos, jamais poursuivi avec le curseur d'un autre index.
+#[test]
+fn a_new_index_on_a_table_changes_the_fingerprint_of_its_batched_statements() {
+    let update = "action demote() as\nbegin\n  update posts set deleted = true where author_id = session.user_id in batches;\nend;\npolicy demote: authenticated;\n";
+    let view = "view ranked() as select p.id, p.rank from posts p where p.author_id = session.user_id order by p.rank, p.id page 20;\npolicy ranked: authenticated;\n";
+    let print = |extra: &str| {
+        let res = check(&source(extra));
+        assert!(res.errors.is_empty(), "{:#?}", res.errors);
+        let p = res.program.unwrap();
+        let a = &p.actions[p.action("demote").unwrap()];
+        a.stmts.iter().find_map(|s| s.batch()).unwrap().print
+    };
+    assert_ne!(print(update), print(&format!("{update}{view}")));
+    // Une vue qui n'ajoute aucun index à la table ne change rien.
+    let plain = "view mine() as select p.id from posts p where p.author_id = session.user_id limit 10;\npolicy mine: authenticated;\n";
+    assert_eq!(print(update), print(&format!("{update}{plain}")));
+}

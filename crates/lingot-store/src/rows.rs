@@ -56,18 +56,23 @@ fn counter_key(t: &TableDef) -> Vec<u8> {
     format!("seq:{}", t.name).into_bytes()
 }
 
+/// Le prochain identifiant que la table attribuera, sans le prendre. Toute
+/// ligne insérée ensuite par la source porte un identifiant au moins égal :
+/// le compteur ne recule jamais (`next_id`, `bump_counter`), et la source ne
+/// choisit pas ses identifiants. Seul un import à identifiants fournis,
+/// serveur arrêté, peut encore remplir un trou en dessous.
+pub fn peek_id(r: &impl Reader, t: &TableDef) -> Result<u64, StoreError> {
+    let mut buf = Vec::new();
+    Ok(match r.get(TREE_META, &counter_key(t), &mut buf)? {
+        true => <[u8; 8]>::try_from(buf.as_slice()).map_or(1, u64::from_le_bytes),
+        false => 1,
+    })
+}
+
 /// Prochain identifiant libre d'une table.
 pub fn next_id(w: &WriteTx, t: &TableDef) -> Result<u64, StoreError> {
-    let mut buf = Vec::new();
-    let key = counter_key(t);
-    let next = if w.get(TREE_META, &key, &mut buf)? && buf.len() == 8 {
-        let mut a = [0u8; 8];
-        a.copy_from_slice(&buf);
-        u64::from_le_bytes(a)
-    } else {
-        1
-    };
-    w.put(TREE_META, &key, &(next + 1).to_le_bytes())?;
+    let next = peek_id(w, t)?;
+    w.put(TREE_META, &counter_key(t), &(next + 1).to_le_bytes())?;
     Ok(next)
 }
 

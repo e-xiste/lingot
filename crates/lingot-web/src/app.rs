@@ -1008,17 +1008,61 @@ impl App {
                 } else {
                     // Les appels sortants, puis sous `batches` les travaux
                     // par lots (`in batches`).
-                    let report = crate::effects::report(self).and_then(|mut body| {
-                        let batches = crate::batches::report(self)?;
-                        body.pop();
-                        body.push_str(",\"batches\":");
-                        body.push_str(&batches);
-                        body.push('}');
-                        Ok(body)
-                    });
-                    match report {
-                        Ok(body) => json(StatusCode::OK, body),
-                        Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                    // `?state=` et `?user=` choisissent les travaux par lots
+                    // listés.
+                    match crate::batches::filter(req.uri().query().unwrap_or("")) {
+                        None => json_error(StatusCode::BAD_REQUEST, "invalid_param"),
+                        Some(filter) => {
+                            let report = crate::effects::report(self).and_then(|mut body| {
+                                let batches = crate::batches::report(self, filter)?;
+                                body.pop();
+                                body.push_str(",\"batches\":");
+                                body.push_str(&batches);
+                                body.push('}');
+                                Ok(body)
+                            });
+                            match report {
+                                Ok(body) => json(StatusCode::OK, body),
+                                Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                            }
+                        }
+                    }
+                }
+            }
+            // L'opérateur clôt des travaux par lots : un travail et les
+            // suivants de son exécution, ou tous ceux d'un compte.
+            Found::Hit(target @ (Target::BatchCancel | Target::BatchesCancel), params) => {
+                if !self.operator(&live, req.headers()) {
+                    no_route()
+                } else {
+                    let which = match target {
+                        Target::BatchCancel => params
+                            .first()
+                            .and_then(|p| p.parse().ok())
+                            .map(crate::writer::Cancel::Job),
+                        _ => match crate::batches::filter(req.uri().query().unwrap_or("")) {
+                            Some(lingot_exec::batches::Filter {
+                                state: None,
+                                user: Some(user),
+                            }) => Some(crate::writer::Cancel::User(user)),
+                            _ => None,
+                        },
+                    };
+                    match which {
+                        None => json_error(StatusCode::BAD_REQUEST, "invalid_param"),
+                        Some(which) => {
+                            let sent = self
+                                .writer
+                                .send(live.program.clone(), crate::writer::Write::CancelBatches(which))
+                                .await;
+                            match sent {
+                                Ok(w) => match w.cancelled {
+                                    Some(n) => json(StatusCode::OK, format!("{{\"cancelled\":{n}}}")),
+                                    None => json_error(StatusCode::NOT_FOUND, "not_found"),
+                                },
+                                Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                            }
+                        }
                     }
                 }
             }

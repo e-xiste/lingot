@@ -356,13 +356,13 @@ async fn step(app: &Arc<App>, id: u64) -> Progress {
 /// entre les exécutions. Rend l'identifiant du travail de chaque lot.
 async fn drain(app: &Arc<App>) -> Vec<u64> {
     let mut order = Vec::new();
-    let mut last = 0;
+    let mut turn = batches::Turn::default();
     loop {
-        let next = batches::next(&app.store.read().unwrap(), last).unwrap();
-        let Some((run, id)) = next else {
+        let next = batches::next(&app.store.read().unwrap(), &turn).unwrap();
+        let Some((user, run, id)) = next else {
             return order;
         };
-        last = run;
+        turn.served(user, run);
         step(app, id).await;
         order.push(id);
         assert!(order.len() < 100_000, "the queue never empties");
@@ -577,7 +577,10 @@ async fn an_action_cancelled_after_the_statement_leaves_no_job() {
     assert!(jobs(&s.app).is_empty());
     assert_eq!(int(&call(&s.app, "totals", vec![]).await[0]), 0);
     let r = report(s.port).await;
-    assert_eq!(r, "\"batches\":{\"pending\":0,\"done\":0,\"failed\":0,\"jobs\":[]}}");
+    assert_eq!(
+        r,
+        "\"batches\":{\"pending\":0,\"done\":0,\"failed\":0,\"jobs\":[],\"accounts\":[]}}"
+    );
 }
 
 // ---- 5. Ligne refusée au milieu d'un travail ----
@@ -1030,7 +1033,12 @@ async fn a_job_that_fails_in_a_group_undoes_only_its_own_batch() {
     let program = app.live().program.clone();
     let group = app
         .writer
-        .send(program, Write::Batches { after: 0 })
+        .send(
+            program,
+            Write::Batches {
+                turn: Default::default(),
+            },
+        )
         .await
         .unwrap()
         .group
@@ -1047,12 +1055,12 @@ async fn a_job_that_fails_in_a_group_undoes_only_its_own_batch() {
         group.done
     );
     // Jusqu'au bout, par groupes.
-    let mut after = group.last_run;
+    let mut turn = group.turn;
     loop {
         let program = app.live().program.clone();
         let g = app
             .writer
-            .send(program, Write::Batches { after })
+            .send(program, Write::Batches { turn })
             .await
             .unwrap()
             .group
@@ -1060,7 +1068,7 @@ async fn a_job_that_fails_in_a_group_undoes_only_its_own_batch() {
         if g.done.is_empty() {
             break;
         }
-        after = g.last_run;
+        turn = g.turn;
     }
     for owner in 1..=5u64 {
         let v = call(&app, "owner_counts", vec![Value::Id(owner)]).await;

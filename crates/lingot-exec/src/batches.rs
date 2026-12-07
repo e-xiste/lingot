@@ -8,8 +8,9 @@
 //! écritures ordinaires passent entre deux de ces transactions.
 //!
 //! Deux arbres : `batches` (identifiant croissant -> travail, curseur
-//! compris) et `batches/queue` (exécution, identifiant) pour les seuls
-//! travaux en attente. Trois compteurs par état vivent dans `meta`.
+//! compris) et `batches/queue` (compte, exécution, identifiant) pour les
+//! seuls travaux en attente. Trois compteurs par état vivent dans `meta`, et
+//! un compteur de travaux en attente par compte.
 //!
 //! Règles tenues ici :
 //! - le travail garde, par nom, les paramètres et les variables `let` que
@@ -24,7 +25,12 @@
 //!   suivants de son exécution (`failed`, avec le code) ; les lots déjà
 //!   validés restent ;
 //! - un travail dont l'instruction n'est plus celle du programme (empreinte
-//!   différente) est clos sans être exécuté.
+//!   différente) est clos sans être exécuté ;
+//! - une instruction ne traite que les lignes de sa table menante qui
+//!   existaient quand elle a commencé (`BatchJob::bound`) : deux travaux qui
+//!   écrivent chacun la table que l'autre lit finissent ;
+//! - un compte n'a que `BATCHES_PENDING_PER_USER` travaux en attente, et le
+//!   tour de rôle passe par compte avant de passer par exécution.
 
 use crate::action::write_whole;
 use crate::eval::{Exec, ExecError, Slots};
@@ -33,12 +39,18 @@ use lingot_check::ir::*;
 use lingot_store::schema::{TREE_BATCHES, TREE_BATCHES_QUEUE, TREE_META};
 use lingot_store::{Reader, StoreError, WriteTx};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ops::Bound;
 use std::time::{Duration, Instant};
 
 /// Code d'un travail dont l'action ou l'instruction n'existe plus telle
 /// qu'elle était quand il a été inscrit.
 pub const NO_LONGER_DECLARED: &str = "no longer declared";
+/// Code d'un travail clos par l'opérateur.
+pub const CANCELLED: &str = "cancelled by the operator";
+/// Code d'un travail qui a parcouru plus de lignes que sa table menante n'en
+/// a jamais compté : des lignes repassent sans cesse devant son curseur.
+pub const RUNAWAY: &str = "walked more rows than the table ever held";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BatchJob {
@@ -72,9 +84,17 @@ pub struct BatchJob {
     pub error: String,
     /// Instant où le travail a quitté l'état `pending` ; 0 avant.
     pub finished_at: i64,
+    /// Premier identifiant de la table menante que le travail ne traite pas :
+    /// celui qu'elle allait attribuer quand l'instruction a commencé. Les
+    /// lignes nées ensuite sont lues et écartées. 0 : pas encore fixée (le
+    /// travail attend la fin d'une instruction qui le précède, ou vient
+    /// d'une version qui ne la gardait pas) ; elle l'est à son premier lot.
+    pub bound: u64,
+    /// Lignes de la table menante parcourues par les lots hors de l'action.
+    pub walked: u64,
 }
 
-const VERSION: u8 = 1;
+const VERSION: u8 = 2;
 
 impl BatchJob {
     pub fn encode(&self) -> Vec<u8> {
@@ -88,6 +108,8 @@ impl BatchJob {
         out.extend_from_slice(&self.rows.to_le_bytes());
         out.extend_from_slice(&self.batches.to_le_bytes());
         out.extend_from_slice(&self.finished_at.to_le_bytes());
+        out.extend_from_slice(&self.bound.to_le_bytes());
+        out.extend_from_slice(&self.walked.to_le_bytes());
         put_text(&mut out, &self.action);
         put_text(&mut out, &self.label);
         put_text(&mut out, &self.error);
@@ -101,10 +123,13 @@ impl BatchJob {
         out
     }
 
-    /// `None` si les octets ne sont pas un travail de cette version.
+    /// `None` si les octets ne sont pas un travail d'une version connue. La
+    /// version 1 n'avait ni borne ni compte des lignes parcourues : un tel
+    /// travail se lit avec les deux à zéro.
     pub fn decode(id: u64, bytes: &[u8]) -> Option<BatchJob> {
         let mut c = Cursor(bytes);
-        if c.u8()? != VERSION {
+        let version = c.u8()?;
+        if version != 1 && version != VERSION {
             return None;
         }
         let state = State::from_code(c.u8()?)?;
@@ -121,6 +146,10 @@ impl BatchJob {
         let rows = c.i64()? as u64;
         let batches = c.u32()?;
         let finished_at = c.i64()?;
+        let (bound, walked) = match version {
+            1 => (0, 0),
+            _ => (c.i64()? as u64, c.i64()? as u64),
+        };
         let action = c.text()?;
         let label = c.text()?;
         let error = c.text()?;
@@ -150,6 +179,8 @@ impl BatchJob {
             batches,
             error,
             finished_at,
+            bound,
+            walked,
         })
     }
 }
@@ -167,31 +198,120 @@ fn bump(w: &WriteTx, state: State, by: i64) -> Result<(), StoreError> {
     w.put(TREE_META, counter(state), &n.saturating_add_signed(by).to_le_bytes())
 }
 
-fn queue_key(run: u64, id: u64) -> [u8; 16] {
-    let mut k = [0u8; 16];
-    k[..8].copy_from_slice(&run.to_be_bytes());
-    k[8..].copy_from_slice(&id.to_be_bytes());
+/// Préfixe des compteurs de travaux en attente par compte, dans `meta` ;
+/// l'identifiant du compte suit, sur 8 octets gros-boutistes.
+const USER_PENDING: &[u8] = b"batches:pending:";
+
+fn user_key(user: u64) -> Vec<u8> {
+    let mut k = USER_PENDING.to_vec();
+    k.extend_from_slice(&user.to_be_bytes());
     k
 }
 
-fn queue_entry(k: &[u8]) -> Option<(u64, u64)> {
-    let run = <[u8; 8]>::try_from(k.get(..8)?).ok()?;
-    let id = <[u8; 8]>::try_from(k.get(8..16)?).ok()?;
-    (k.len() == 16).then_some((u64::from_be_bytes(run), u64::from_be_bytes(id)))
+/// Travaux en attente du compte `user`.
+pub fn pending_of(r: &impl Reader, user: u64) -> Result<u64, StoreError> {
+    read_u64(r, &user_key(user))
+}
+
+/// Tient le compteur du compte ; les exécutions sans compte n'en ont pas. Un
+/// compteur nul est retiré : `meta` ne garde que les comptes qui attendent.
+fn bump_user(w: &WriteTx, user: Option<u64>, by: i64) -> Result<(), StoreError> {
+    let Some(user) = user else { return Ok(()) };
+    let key = user_key(user);
+    match read_u64(w, &key)?.saturating_add_signed(by) {
+        0 => w.del(TREE_META, &key).map(|_| ()),
+        n => w.put(TREE_META, &key, &n.to_le_bytes()),
+    }
+}
+
+/// Les comptes qui ont le plus de travaux en attente, `n` au plus : (compte,
+/// travaux), le plus chargé d'abord.
+pub fn pending_by_user(r: &impl Reader, n: usize) -> Result<Vec<(u64, u64)>, StoreError> {
+    let mut out = Vec::new();
+    let end = lingot_store::prefix_end(USER_PENDING);
+    let hi = match &end {
+        Some(e) => Bound::Excluded(e.as_slice()),
+        None => Bound::Unbounded,
+    };
+    r.scan(TREE_META, Bound::Included(USER_PENDING), hi, &mut |k, v| {
+        if let (Some(Ok(user)), Ok(count)) = (
+            k.strip_prefix(USER_PENDING).map(<[u8; 8]>::try_from),
+            <[u8; 8]>::try_from(v),
+        ) {
+            out.push((u64::from_be_bytes(user), u64::from_le_bytes(count)));
+        }
+        Ok(true)
+    })?;
+    out.sort_by_key(|(user, count)| (std::cmp::Reverse(*count), *user));
+    out.truncate(n);
+    Ok(out)
+}
+
+/// Clé de la file : le compte (0 : sans compte), l'exécution, le travail.
+/// Le tour passe d'un compte au suivant, puis, au sein d'un compte, d'une
+/// exécution à la suivante.
+fn queue_key(user: Option<u64>, run: u64, id: u64) -> [u8; 24] {
+    let mut k = [0u8; 24];
+    k[..8].copy_from_slice(&user.unwrap_or(0).to_be_bytes());
+    k[8..16].copy_from_slice(&run.to_be_bytes());
+    k[16..].copy_from_slice(&id.to_be_bytes());
+    k
+}
+
+/// (compte, exécution, travail) d'une clé de la file.
+fn queue_entry(k: &[u8]) -> Option<(u64, u64, u64)> {
+    let part = |at: usize| Some(u64::from_be_bytes(<[u8; 8]>::try_from(k.get(at..at + 8)?).ok()?));
+    (k.len() == 24).then_some((part(0)?, part(8)?, part(16)?))
+}
+
+/// Marque de la forme de la file dans `meta`.
+const FORMAT_KEY: &[u8] = b"batches:format";
+const FORMAT: u8 = 2;
+
+/// Met la file à la forme courante, une fois par base. La version précédente
+/// rangeait la file par (exécution, travail), sans compte, et ne comptait pas
+/// les travaux par compte : chaque entrée est récrite sous son compte et
+/// comptée. Les travaux eux-mêmes se lisent tels quels.
+fn ensure_format(w: &WriteTx) -> Result<(), StoreError> {
+    let mut buf = Vec::new();
+    if w.get(TREE_META, FORMAT_KEY, &mut buf)? && buf == [FORMAT] {
+        return Ok(());
+    }
+    let mut old: Vec<Vec<u8>> = Vec::new();
+    w.scan(TREE_BATCHES_QUEUE, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+        if k.len() == 16 {
+            old.push(k.to_vec());
+        }
+        Ok(true)
+    })?;
+    for k in old {
+        w.del(TREE_BATCHES_QUEUE, &k)?;
+        let id = u64::from_be_bytes(<[u8; 8]>::try_from(&k[8..]).unwrap_or_default());
+        // Une entrée sans travail en attente lisible n'a plus lieu d'être.
+        if let Some(job) = load(w, id)?.filter(|j| j.state == State::Pending) {
+            w.put(TREE_BATCHES_QUEUE, &queue_key(job.user, job.run, job.id), &[])?;
+            bump_user(w, job.user, 1)?;
+        }
+    }
+    w.put(TREE_META, FORMAT_KEY, &[FORMAT])
 }
 
 /// Écrit un travail. `old` : son état précédent, `None` pour un nouveau.
-/// Tient la file et les compteurs d'accord avec lui.
+/// Tient la file et les compteurs (par état, par compte) d'accord avec lui.
 fn save(w: &WriteTx, old: Option<State>, new: &BatchJob) -> Result<(), StoreError> {
     if old != Some(new.state) {
         if let Some(old) = old {
             bump(w, old, -1)?;
         }
         bump(w, new.state, 1)?;
-        match new.state {
-            State::Pending => w.put(TREE_BATCHES_QUEUE, &queue_key(new.run, new.id), &[])?,
-            _ => {
-                w.del(TREE_BATCHES_QUEUE, &queue_key(new.run, new.id))?;
+        let key = queue_key(new.user, new.run, new.id);
+        if new.state == State::Pending {
+            w.put(TREE_BATCHES_QUEUE, &key, &[])?;
+            bump_user(w, new.user, 1)?;
+        } else {
+            w.del(TREE_BATCHES_QUEUE, &key)?;
+            if old == Some(State::Pending) {
+                bump_user(w, new.user, -1)?;
             }
         }
     }
@@ -201,6 +321,27 @@ fn save(w: &WriteTx, old: Option<State>, new: &BatchJob) -> Result<(), StoreErro
 /// Travaux en attente.
 pub fn pending(r: &impl Reader) -> Result<u64, StoreError> {
     read_u64(r, counter(State::Pending))
+}
+
+/// La borne d'une instruction qui commence maintenant : le prochain
+/// identifiant de sa table menante. `u64::MAX` pour une instruction qui lit
+/// une ligne au plus (elle n'a pas de parcours).
+pub fn lead_bound(r: &impl Reader, schema: &Schema, stmt: &CStmt) -> Result<u64, StoreError> {
+    match lead_of(stmt) {
+        Some((table, _)) => lingot_store::rows::peek_id(r, &schema.tables[table]),
+        None => Ok(u64::MAX),
+    }
+}
+
+/// (table, emplacement) de la table menante d'une instruction parcourue par
+/// curseur.
+fn lead_of(stmt: &CStmt) -> Option<(usize, usize)> {
+    let (CStmt::InsertSelect { query, .. } | CStmt::Update { query, .. } | CStmt::Delete { query, .. }) = stmt else {
+        return None;
+    };
+    query.page?;
+    let lead = query.steps.get(query.lead())?;
+    Some((lead.table, lead.slot))
 }
 
 /// Inscrit le travail de l'instruction `si` de `action`, dans la transaction
@@ -222,9 +363,15 @@ pub fn enqueue(
     run: Option<u64>,
     start: Start,
 ) -> Result<u64, ExecError> {
+    ensure_format(w)?;
     // Une file ne grossit pas sans borne : au-delà, l'action échoue en
-    // entier, et l'appelant réessaie plus tard.
-    if pending(w)? >= BATCHES_PENDING_MAX {
+    // entier, et l'appelant réessaie plus tard. Un compte n'en prend qu'une
+    // part : les autres gardent leurs places.
+    let full = match user {
+        Some(u) => pending_of(w, u)? >= BATCHES_PENDING_PER_USER,
+        None => false,
+    };
+    if full || pending(w)? >= BATCHES_PENDING_MAX {
         return Err(ExecError::Failed("batches_backlog".into()));
     }
     let enums = schema.enum_values();
@@ -262,6 +409,8 @@ pub fn enqueue(
         batches: start.batches,
         error: String::new(),
         finished_at: 0,
+        bound: start.bound,
+        walked: 0,
     };
     save(w, None, &job)?;
     Ok(id)
@@ -273,16 +422,21 @@ pub struct Start {
     pub cursor: Vec<u8>,
     pub rows: u64,
     pub batches: u32,
+    /// Borne du travail (`BatchJob::bound`) ; 0 pour une instruction inscrite
+    /// entière derrière une autre : elle sera fixée quand son tour viendra.
+    pub bound: u64,
 }
 
 /// Le premier lot d'une instruction `in batches`, dans la transaction de
-/// l'action : rend (lignes écrites, curseur, fini).
+/// l'action : rend (lignes écrites, curseur, fini). `bound` : la borne de
+/// l'instruction, relevée juste avant.
 pub(crate) fn first_batch(
     ex: &Exec<'_, WriteTx>,
     s: &mut Slots,
     stmt: &CStmt,
+    bound: u64,
 ) -> Result<(u64, Vec<u8>, bool), ExecError> {
-    run_batch(ex, s, stmt, &[], Limits::default()).map(|(rows, cursor, finished, _)| (rows, cursor, finished))
+    run_batch(ex, s, stmt, &[], bound, Limits::default()).map(|(rows, cursor, finished, _)| (rows, cursor, finished))
 }
 
 pub fn load(r: &impl Reader, id: u64) -> Result<Option<BatchJob>, StoreError> {
@@ -293,7 +447,7 @@ pub fn load(r: &impl Reader, id: u64) -> Result<Option<BatchJob>, StoreError> {
     })
 }
 
-fn first_from(r: &impl Reader, lo: Bound<&[u8]>) -> Result<Option<(u64, u64)>, StoreError> {
+fn first_from(r: &impl Reader, lo: Bound<&[u8]>) -> Result<Option<(u64, u64, u64)>, StoreError> {
     let mut found = None;
     r.scan(TREE_BATCHES_QUEUE, lo, Bound::Unbounded, &mut |k, _| {
         found = queue_entry(k);
@@ -303,48 +457,133 @@ fn first_from(r: &impl Reader, lo: Bound<&[u8]>) -> Result<Option<(u64, u64)>, S
     Ok(found)
 }
 
-/// Le travail qui avance maintenant : le premier de l'exécution qui suit
-/// `after_run`, en revenant au début après la dernière. À tour de rôle entre
-/// les exécutions, un lot chacune : une diffusion énorme ne retarde pas une
-/// petite. Rend (exécution, travail).
-pub fn next(r: &impl Reader, after_run: u64) -> Result<Option<(u64, u64)>, StoreError> {
-    let from = queue_key(after_run, u64::MAX);
-    Ok(match first_from(r, Bound::Excluded(&from))? {
-        Some(found) => Some(found),
-        None => first_from(r, Bound::Unbounded)?,
-    })
+/// Où en est le tour de rôle : le dernier compte servi, et pour chaque
+/// compte sa dernière exécution servie. Vit en mémoire : après un
+/// redémarrage, le tour repart du début, sans rien perdre d'autre.
+#[derive(Clone, Debug, Default)]
+pub struct Turn {
+    user: u64,
+    runs: BTreeMap<u64, u64>,
+}
+
+/// Comptes dont le tour se souvient au plus : au-delà il oublie tout, et
+/// chacun repart de sa première exécution.
+const TURN_USERS_MAX: usize = 4096;
+
+impl Turn {
+    /// Note que l'exécution `run` du compte `user` (0 : sans compte) vient
+    /// d'être servie.
+    pub fn served(&mut self, user: u64, run: u64) {
+        self.user = user;
+        if self.runs.len() >= TURN_USERS_MAX && !self.runs.contains_key(&user) {
+            self.runs.clear();
+        }
+        self.runs.insert(user, run);
+    }
+}
+
+/// Le travail qui avance maintenant. Le tour passe au compte qui suit le
+/// dernier servi (en revenant au premier après le dernier) ; dans ce compte,
+/// à l'exécution qui suit sa dernière servie ; dans cette exécution, à son
+/// premier travail. Mille exécutions d'un compte ne prennent donc qu'un tour
+/// sur le nombre de comptes qui attendent. Les exécutions sans compte
+/// (opérateur, planifiées, suites d'effet) forment un groupe, servi comme un
+/// compte. Rend (compte, exécution, travail).
+pub fn next(r: &impl Reader, turn: &Turn) -> Result<Option<(u64, u64, u64)>, StoreError> {
+    let after = queue_key(Some(turn.user), u64::MAX, u64::MAX);
+    let first = match first_from(r, Bound::Excluded(&after))? {
+        Some(found) => found,
+        None => match first_from(r, Bound::Unbounded)? {
+            Some(found) => found,
+            None => return Ok(None),
+        },
+    };
+    let Some(last) = turn.runs.get(&first.0) else {
+        return Ok(Some(first));
+    };
+    let after = queue_key(Some(first.0), *last, u64::MAX);
+    Ok(Some(match first_from(r, Bound::Excluded(&after))? {
+        Some(found) if found.0 == first.0 => found,
+        _ => first,
+    }))
 }
 
 /// Clôt en échec le travail `job` et ceux qui le suivent dans son exécution :
 /// les instructions d'une action s'exécutent dans l'ordre, ou pas du tout.
-fn fail_run(w: &WriteTx, job: &BatchJob, code: &str, now: i64) -> Result<(), StoreError> {
+/// Rend le nombre de travaux clos.
+fn fail_run(w: &WriteTx, job: &BatchJob, code: &str, now: i64) -> Result<u64, StoreError> {
     let mut ids = Vec::new();
-    let (lo, hi) = (queue_key(job.run, job.id), queue_key(job.run, u64::MAX));
+    let (lo, hi) = (
+        queue_key(job.user, job.run, job.id),
+        queue_key(job.user, job.run, u64::MAX),
+    );
     w.scan(
         TREE_BATCHES_QUEUE,
         Bound::Included(&lo),
         Bound::Included(&hi),
         &mut |k, _| {
-            ids.extend(queue_entry(k).map(|e| e.1));
+            ids.extend(queue_entry(k).map(|e| e.2));
             Ok(true)
         },
     )?;
+    let mut closed = 0;
     for id in ids {
         match if id == job.id { Some(job.clone()) } else { load(w, id)? } {
-            Some(mut j) => {
-                let old = j.state;
+            Some(mut j) if j.state == State::Pending => {
                 j.state = State::Failed;
                 j.error = code.to_string();
                 j.finished_at = now;
-                save(w, Some(old), &j)?;
+                save(w, Some(State::Pending), &j)?;
+                closed += 1;
             }
-            // Entrée sans travail lisible : retirée de la file.
-            None => {
-                w.del(TREE_BATCHES_QUEUE, &queue_key(job.run, id))?;
+            // Entrée sans travail en attente lisible : retirée de la file.
+            _ => {
+                w.del(TREE_BATCHES_QUEUE, &queue_key(job.user, job.run, id))?;
             }
         }
     }
-    Ok(())
+    Ok(closed)
+}
+
+/// L'opérateur clôt le travail `id` et ceux qui le suivent dans son
+/// exécution (`failed`, `CANCELLED`) ; les lots déjà validés restent. Rend le
+/// nombre de travaux clos : 0 si le travail était déjà clos, `None` s'il
+/// n'existe pas.
+pub fn cancel(w: &WriteTx, id: u64, now: i64) -> Result<Option<u64>, StoreError> {
+    ensure_format(w)?;
+    Ok(match load(w, id)? {
+        Some(job) if job.state == State::Pending => Some(fail_run(w, &job, CANCELLED, now)?),
+        Some(_) => Some(0),
+        None => None,
+    })
+}
+
+/// L'opérateur clôt tous les travaux en attente du compte `user` (`None` :
+/// ceux des exécutions sans compte). Rend le nombre de travaux clos.
+pub fn cancel_user(w: &WriteTx, user: Option<u64>, now: i64) -> Result<u64, StoreError> {
+    ensure_format(w)?;
+    let mut ids = Vec::new();
+    let (lo, hi) = (queue_key(user, 0, 0), queue_key(user, u64::MAX, u64::MAX));
+    w.scan(
+        TREE_BATCHES_QUEUE,
+        Bound::Included(&lo),
+        Bound::Included(&hi),
+        &mut |k, _| {
+            ids.extend(queue_entry(k).map(|e| e.2));
+            Ok(true)
+        },
+    )?;
+    let mut closed = 0;
+    for id in ids {
+        if let Some(mut j) = load(w, id)?.filter(|j| j.state == State::Pending) {
+            j.state = State::Failed;
+            j.error = CANCELLED.to_string();
+            j.finished_at = now;
+            save(w, Some(State::Pending), &j)?;
+            closed += 1;
+        }
+    }
+    Ok(closed)
 }
 
 /// Bornes d'un lot.
@@ -421,22 +660,67 @@ fn values_of(job: &BatchJob, action: &Action, batch: &Batch, enums: &[Vec<String
     Some(out)
 }
 
+/// L'instruction du travail dans le programme, si elle y est à l'identique
+/// (même empreinte), avec les valeurs gardées remises à leur rang.
+fn declared<'p>(program: &'p Program, job: &BatchJob) -> Option<(&'p Action, &'p CStmt, Vec<Value>)> {
+    let a = program.actions.iter().find(|a| a.name == job.action)?;
+    let stmt = a.stmts.get(job.stmt as usize)?;
+    let batch = stmt.batch().filter(|b| b.print == job.print)?;
+    let values = values_of(job, a, batch, &program.schema.enum_values())?;
+    Some((a, stmt, values))
+}
+
+/// Travaux en attente que `program` clorait sans les exécuter : ceux dont
+/// l'instruction n'y est plus à l'identique, et ceux qui les suivent dans
+/// leur exécution. Sert à l'annoncer avant une migration ou au chargement
+/// d'une source.
+pub fn stale(r: &impl Reader, program: &Program) -> Result<u64, StoreError> {
+    let mut keys: Vec<(u64, u64)> = Vec::new();
+    r.scan(TREE_BATCHES_QUEUE, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+        // Les deux formes de la file rangent une exécution d'un seul tenant,
+        // ses travaux dans l'ordre : (exécution, travail) finit la clé.
+        let part = |back: usize| {
+            let at = k.len().checked_sub(back)?;
+            Some(u64::from_be_bytes(<[u8; 8]>::try_from(k.get(at..at + 8)?).ok()?))
+        };
+        if let (Some(run), Some(id)) = (part(16), part(8)) {
+            keys.push((run, id));
+        }
+        Ok(true)
+    })?;
+    let (mut n, mut dead) = (0, None);
+    for (run, id) in keys {
+        if dead == Some(run) {
+            n += 1;
+        } else if let Some(job) = load(r, id)?.filter(|j| j.state == State::Pending)
+            && declared(program, &job).is_none()
+        {
+            n += 1;
+            dead = Some(run);
+        }
+    }
+    Ok(n)
+}
+
 /// Un lot de l'instruction : rend (lignes écrites, nouveau curseur, fini,
-/// lignes parcourues dans la table menante).
+/// lignes parcourues dans la table menante). Une ligne menante dont
+/// l'identifiant atteint `bound` est lue, comptée, et écartée : elle est née
+/// après le début de l'instruction.
 fn run_batch(
     ex: &Exec<'_, WriteTx>,
     s: &mut Slots,
     stmt: &CStmt,
     cursor: &[u8],
+    bound: u64,
     limits: Limits,
 ) -> Result<(u64, Vec<u8>, bool, u64), ExecError> {
     let (CStmt::InsertSelect { query, .. } | CStmt::Update { query, .. } | CStmt::Delete { query, .. }) = stmt else {
         return Ok((0, Vec::new(), true, 0));
     };
     // Une ligne au plus : l'instruction entière, sans curseur.
-    if query.page.is_none() {
+    let Some((_, lead)) = lead_of(stmt) else {
         return Ok((write_whole(ex, s, stmt)?.unwrap_or(0), Vec::new(), true, 1));
-    }
+    };
     let started = Instant::now();
     let mut cursor = cursor.to_vec();
     let (mut walked, mut written) = (0u64, 0u64);
@@ -453,6 +737,9 @@ fn run_batch(
             } => {
                 let mut rows = Vec::new();
                 let read = ex.chunk(query, s, from, ask, &mut |ex, s| {
+                    if s.id(lead) >= bound {
+                        return Ok(());
+                    }
                     let mut row = Vec::with_capacity(query.project.len());
                     for e in &query.project {
                         row.push(ex.eval(e, s)?);
@@ -469,7 +756,9 @@ fn run_batch(
                 let slot = query.steps[0].slot;
                 let mut ids = Vec::new();
                 let read = ex.chunk(query, s, from, ask, &mut |_, s| {
-                    ids.push(s.id(slot));
+                    if s.id(lead) < bound {
+                        ids.push(s.id(slot));
+                    }
                     Ok(())
                 })?;
                 (read, crate::action::update_ids(ex, s, *table, slot, sets, ids)?)
@@ -478,7 +767,9 @@ fn run_batch(
                 let slot = query.steps[0].slot;
                 let mut ids = Vec::new();
                 let read = ex.chunk(query, s, from, ask, &mut |_, s| {
-                    ids.push(s.id(slot));
+                    if s.id(lead) < bound {
+                        ids.push(s.id(slot));
+                    }
                     Ok(())
                 })?;
                 (read, crate::action::delete_ids(ex, *table, ids)?)
@@ -505,13 +796,14 @@ fn run_batch(
 /// clôture. Une erreur de la base elle-même est rendue telle quelle : rien
 /// n'est écrit, le travail reste en attente.
 pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_now: i64) -> Result<Progress, ExecError> {
+    ensure_format(w)?;
     let Some(mut job) = load(w, id)?.filter(|j| j.state == State::Pending) else {
         return Ok(Progress::default());
     };
     let label = format!("action `{}`, `{}`", job.action, job.label);
     // Seul le premier travail de son exécution avance.
-    let head = queue_key(job.run, 0);
-    if first_from(w, Bound::Included(&head))? != Some((job.run, id)) {
+    let head = queue_key(job.user, job.run, 0);
+    if first_from(w, Bound::Included(&head))? != Some((job.user.unwrap_or(0), job.run, id)) {
         return Ok(Progress::default());
     }
     let failed = |w: &WriteTx, job: &BatchJob, code: &str| -> Result<Progress, ExecError> {
@@ -524,15 +816,27 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
         })
     };
     let schema = &program.schema;
-    let found = program.actions.iter().find(|a| a.name == job.action).and_then(|a| {
-        let stmt = a.stmts.get(job.stmt as usize)?;
-        let batch = stmt.batch().filter(|b| b.print == job.print)?;
-        let values = values_of(&job, a, batch, &schema.enum_values())?;
-        Some((a, stmt, values))
-    });
-    let Some((action, stmt, values)) = found else {
+    let Some((action, stmt, values)) = declared(program, &job) else {
         return failed(w, &job, NO_LONGER_DECLARED);
     };
+    // Son tour vient : l'instruction commence, sa borne est fixée. Elle voit
+    // ce que les instructions d'avant, dans son exécution, ont écrit.
+    if job.bound == 0 {
+        job.bound = lead_bound(w, schema, stmt)?;
+    }
+    // Garde contre un travail sans fin. La borne écarte les lignes nées
+    // après lui, mais une ligne d'avant peut repasser devant son curseur
+    // chaque fois qu'une autre écriture la déplace dans l'index suivi (deux
+    // `update` par lots qui modifient chacun la colonne que l'autre suit se
+    // relancent ainsi sans fin). Un parcours honnête lit chaque ligne une
+    // fois : au-delà de deux fois ce que la table a jamais compté, le
+    // travail est clos.
+    if let Some((table, _)) = lead_of(stmt) {
+        let ever = lingot_store::rows::peek_id(w, &schema.tables[table])?.saturating_sub(1);
+        if job.walked > ever.saturating_mul(2).saturating_add(BATCH_ROWS) {
+            return failed(w, &job, RUNAWAY);
+        }
+    }
     let mark = w.mark();
     // `[server] max_rows_read` vaut pour ce lot.
     let spent = Cell::new(0u64);
@@ -540,11 +844,12 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
         .as_operator(job.operator)
         .sharing(&spent);
     let mut s = Slots::new(action.nslots);
-    match run_batch(&ex, &mut s, stmt, &job.cursor, limits) {
+    match run_batch(&ex, &mut s, stmt, &job.cursor, job.bound, limits) {
         Ok((rows, cursor, finished, walked)) => {
             let changed = w.mark() != mark;
             job.rows += rows;
             job.batches += 1;
+            job.walked += walked;
             job.cursor = cursor;
             if finished {
                 job.state = State::Done;
@@ -574,30 +879,28 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
 pub struct Group {
     /// Un lot par travail servi, dans l'ordre : (travail, ce qu'il a fait).
     pub done: Vec<(u64, Progress)>,
-    /// Dernière exécution servie : le tour suivant part après elle.
-    pub last_run: u64,
+    /// Le tour après ces lots : la transaction suivante part de là.
+    pub turn: Turn,
 }
 
-/// Exécute dans la transaction `w` un lot de chaque exécution en attente, à
-/// tour de rôle à partir de celle qui suit `after_run`, tant que le total
-/// tient dans `limits` : les bornes d'un lot valent pour la transaction
-/// entière, donc une écriture ordinaire n'attend pas plus qu'avant. Un
-/// travail compte pour une ligne au moins. Un travail qui échoue ne défait
-/// que son propre lot ; les autres aboutissent.
+/// Exécute dans la transaction `w` un lot par tour, à partir de `turn` (voir
+/// `next` : un compte après l'autre, puis une exécution après l'autre), tant
+/// que le total tient dans `limits` : les bornes d'un lot valent pour la
+/// transaction entière, donc une écriture ordinaire n'attend pas plus
+/// qu'avant. Un travail compte pour une ligne au moins. Un travail qui échoue
+/// ne défait que son propre lot ; les autres aboutissent.
 pub fn run_group(
     w: &WriteTx,
     program: &Program,
-    after_run: u64,
+    turn: Turn,
     limits: Limits,
     clock_now: i64,
 ) -> Result<Group, ExecError> {
+    ensure_format(w)?;
     let started = Instant::now();
-    let mut group = Group {
-        done: Vec::new(),
-        last_run: after_run,
-    };
+    let mut group = Group { done: Vec::new(), turn };
     let mut left = limits.rows.max(1);
-    while let Some((run, id)) = next(w, group.last_run)? {
+    while let Some((user, run, id)) = next(w, &group.turn)? {
         let rest = Limits {
             rows: left,
             time: limits.time.saturating_sub(started.elapsed()),
@@ -609,11 +912,11 @@ pub fn run_group(
                 // Entrée de file sans travail à faire avancer : retirée,
                 // pour que le tour ne revienne pas sur elle sans fin.
                 if p.state.is_none() {
-                    w.del(TREE_BATCHES_QUEUE, &queue_key(run, id))?;
+                    w.del(TREE_BATCHES_QUEUE, &queue_key(Some(user), run, id))?;
                 }
                 left = left.saturating_sub(p.walked.max(1));
                 group.done.push((id, p));
-                group.last_run = run;
+                group.turn.served(user, run);
             }
             // La base elle-même refuse : ce lot est défait, ceux d'avant
             // sont entiers et restent.
@@ -660,6 +963,74 @@ pub fn recent(r: &impl Reader, n: u64) -> Result<Vec<BatchJob>, StoreError> {
     )?;
     out.reverse();
     Ok(out)
+}
+
+/// Ce que l'opérateur demande à voir de la liste des travaux.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub state: Option<State>,
+    /// `Some(None)` : les travaux des exécutions sans compte.
+    pub user: Option<Option<u64>>,
+}
+
+/// Travaux regardés au plus par une liste filtrée hors des travaux en
+/// attente : les plus récents.
+const LIST_SCAN_MAX: u64 = 100_000;
+
+/// Les `n` travaux les plus récents que `filter` retient, le plus récent
+/// d'abord. Les travaux en attente se lisent dans la file, donc tous, quel
+/// que soit le nombre de travaux clos gardés ; les autres sont cherchés parmi
+/// les `LIST_SCAN_MAX` derniers inscrits.
+pub fn list(r: &impl Reader, filter: Filter, n: usize) -> Result<Vec<BatchJob>, StoreError> {
+    if filter == Filter::default() {
+        return recent(r, n as u64);
+    }
+    let keep = |j: &BatchJob| filter.state.is_none_or(|s| j.state == s) && filter.user.is_none_or(|u| j.user == u);
+    let mut out = std::collections::VecDeque::new();
+    if filter.state == Some(State::Pending) {
+        let (lo, hi) = match filter.user {
+            Some(u) => (queue_key(u, 0, 0), queue_key(u, u64::MAX, u64::MAX)),
+            None => ([0u8; 24], [255u8; 24]),
+        };
+        let mut ids = Vec::new();
+        r.scan(
+            TREE_BATCHES_QUEUE,
+            Bound::Included(&lo),
+            Bound::Included(&hi),
+            &mut |k, _| {
+                ids.extend(queue_entry(k).map(|e| e.2));
+                Ok(true)
+            },
+        )?;
+        // Les plus récents : les plus grands identifiants.
+        ids.sort_unstable_by(|a, b| b.cmp(a));
+        for id in ids {
+            if out.len() == n {
+                break;
+            }
+            out.extend(load(r, id)?.filter(|j| keep(j)));
+        }
+        return Ok(out.into());
+    }
+    let from = read_u64(r, b"seq:batches")?.saturating_sub(LIST_SCAN_MAX);
+    r.scan(
+        TREE_BATCHES,
+        Bound::Included(&from.to_be_bytes()),
+        Bound::Unbounded,
+        &mut |k, v| {
+            if let Ok(id) = <[u8; 8]>::try_from(k)
+                && let Some(job) = BatchJob::decode(u64::from_be_bytes(id), v)
+                && keep(&job)
+            {
+                if out.len() == n {
+                    out.pop_back();
+                }
+                out.push_front(job);
+            }
+            Ok(true)
+        },
+    )?;
+    Ok(out.into())
 }
 
 /// Supprime les travaux clos depuis plus de sept jours, `PURGE_MAX` au plus.
@@ -710,6 +1081,8 @@ mod tests {
             batches: 2,
             error: String::new(),
             finished_at: 0,
+            bound: 3001,
+            walked: 4000,
         };
         let bytes = j.encode();
         assert_eq!(BatchJob::decode(9, &bytes), Some(j.clone()));
@@ -736,24 +1109,59 @@ mod tests {
     }
 
     #[test]
-    fn queue_keys_sort_by_run_then_job() {
+    fn a_job_of_the_previous_version_is_still_read() {
+        let j = BatchJob {
+            id: 4,
+            run: 4,
+            action: "publish".into(),
+            stmt: 1,
+            label: "insert into feed".into(),
+            print: 77,
+            user: Some(3),
+            operator: false,
+            now: 12,
+            names: vec!["post_id".into()],
+            values: vec![Stored::Id(12)],
+            state: State::Pending,
+            cursor: vec![1, 2],
+            rows: 1000,
+            batches: 1,
+            error: String::new(),
+            finished_at: 0,
+            bound: 0,
+            walked: 0,
+        };
+        // La version 1 : les mêmes octets sans la borne ni le compte des
+        // lignes parcourues (16 octets après `finished_at`).
+        let mut v1 = j.encode();
+        v1[0] = 1;
+        let at = 3 + 8 + 4 + 16 + 8 + 8 + 8 + 4 + 8;
+        v1.drain(at..at + 16);
+        assert_eq!(BatchJob::decode(4, &v1), Some(j));
+    }
+
+    #[test]
+    fn queue_keys_sort_by_account_then_run_then_job() {
         let mut keys = [
-            queue_key(2, 5),
-            queue_key(1, 9),
-            queue_key(2, 3),
-            queue_key(u64::MAX, 0),
+            queue_key(Some(2), 2, 5),
+            queue_key(Some(2), 1, 9),
+            queue_key(None, 7, 7),
+            queue_key(Some(1), 8, 8),
+            queue_key(Some(2), 2, 3),
         ];
         keys.sort();
         assert_eq!(
             keys,
             [
-                queue_key(1, 9),
-                queue_key(2, 3),
-                queue_key(2, 5),
-                queue_key(u64::MAX, 0)
+                queue_key(None, 7, 7),
+                queue_key(Some(1), 8, 8),
+                queue_key(Some(2), 1, 9),
+                queue_key(Some(2), 2, 3),
+                queue_key(Some(2), 2, 5),
             ]
         );
-        assert_eq!(queue_entry(&queue_key(2, 5)), Some((2, 5)));
-        assert_eq!(queue_entry(&[0; 15]), None);
+        assert_eq!(queue_entry(&queue_key(Some(2), 2, 5)), Some((2, 2, 5)));
+        assert_eq!(queue_entry(&queue_key(None, 2, 5)), Some((0, 2, 5)));
+        assert_eq!(queue_entry(&[0; 16]), None);
     }
 }

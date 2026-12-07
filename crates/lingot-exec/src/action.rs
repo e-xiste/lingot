@@ -336,8 +336,16 @@ fn run_body(
         // des instructions est gardé. Le travail vit dans la transaction :
         // une action défaite n'en laisse aucun.
         if let Some(batch) = stmt.batch() {
+            // La borne de l'instruction : elle ne traite que les lignes de
+            // sa table menante qui existent à cet instant. Une instruction
+            // inscrite entière derrière une autre reçoit la sienne quand son
+            // tour vient : elle voit ce que la précédente aura écrit.
+            let bound = match run {
+                None => crate::batches::lead_bound(w, schema, stmt)?,
+                Some(_) => 0,
+            };
             let first = match run {
-                None => Some(crate::batches::first_batch(&ex, &mut s, stmt)?),
+                None => Some(crate::batches::first_batch(&ex, &mut s, stmt, bound)?),
                 Some(_) => None,
             };
             let (rows, cursor, finished) = first.clone().unwrap_or_default();
@@ -357,6 +365,7 @@ fn run_body(
                         cursor,
                         rows,
                         batches: u32::from(first.is_some()),
+                        bound,
                     },
                 )?;
                 run.get_or_insert(id);
