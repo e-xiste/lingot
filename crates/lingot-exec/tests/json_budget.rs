@@ -28,21 +28,21 @@ fn reads(n: usize) -> String {
 fn source() -> String {
     format!(
         "
-table docs (id id primary key, shape int not null, raw json);
-table items (id id primary key, code text not null, raw json, unique (code));
+table docs (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, shape int not null, raw json);
+table items (id id primary key, owner id not null default session.user_id references auth_user(id) on delete cascade, code text not null, raw json, unique (code));
 table sink (id id primary key, k int, v int);
 
 action put(shape int, raw json) as
 begin
   insert into docs (shape, raw) values (:shape, :raw);
 end;
-policy put: public;
+policy put: authenticated;
 
 action put_item(code text, raw json) as
 begin
   insert into items (code, raw) values (:code, :raw);
 end;
-policy put_item: public;
+policy put_item: authenticated;
 
 view joined(s int) as
   select a.id, json_int(b.raw, '/n') + json_int(b.raw, '/n') as n
@@ -67,18 +67,19 @@ begin
   insert into sink (k, v)
   select e.index, 1
   from json_each(:doc, '') e
-  where exists (select 1 from docs d where d.shape = json_int(e.value, '') and json_int(d.raw, '/n') = 2);
+  where exists (select 1 from docs d where d.owner = session.user_id and d.shape = json_int(e.value, '') and json_int(d.raw, '/n') = 2);
 end;
-policy scan: public;
+policy scan: authenticated;
 
 action join_one(doc json) as
 begin
   insert into sink (k, v)
   select e.index, json_int(x.raw, '/n')
   from json_each(:doc, '') e
-  join items x on x.code = json_text(e.value, '');
+  join items x on x.code = json_text(e.value, '')
+  where x.owner = session.user_id;
 end;
-policy join_one: public;
+policy join_one: authenticated;
 
 action ingest(doc json) as
 begin
@@ -135,16 +136,21 @@ fn app(name: &str) -> App {
     let p = res.program.unwrap();
     let store = Store::open(&tmp(name).join("db.redb"), &p.schema.trees, 256 << 20).unwrap();
     let app = App { p, store };
+    assert_eq!(app.user("owner@example.test"), OWNER);
     let raw = big_doc(65_000);
     for _ in 0..40 {
-        app.act("put", &[Value::Int(1), raw.clone()], None).unwrap();
+        app.act("put", &[Value::Int(1), raw.clone()], Some(OWNER)).unwrap();
     }
-    app.act("put_item", &[text("c"), raw], None).unwrap();
+    app.act("put_item", &[text("c"), raw], Some(OWNER)).unwrap();
     app
 }
 
 /// Borne d'une exécution qui atteint le budget : bien moins d'une seconde
 /// en release (environ 0,1 s mesuré), 3 s dans le profil de test.
+/// Le compte qui range les documents et ingère : depuis le rapport n° 32, une
+/// ingestion ne lit que les lignes de l'utilisateur (E0409).
+const OWNER: u64 = 1;
+
 fn bound() -> Duration {
     if cfg!(debug_assertions) {
         Duration::from_secs(3)
@@ -178,12 +184,12 @@ fn reads_on_reread_rows_stop_at_the_json_budget() {
     // `exists` corrélé sur 10 000 éléments (avant : 47,7 s).
     let scan = doc(&format!("[{}]", vec!["1"; 10_000].join(",")));
     let t = Instant::now();
-    assert_eq!(app.act("scan", &[scan], None).err(), Some(costly.clone()));
+    assert_eq!(app.act("scan", &[scan], Some(OWNER)).err(), Some(costly.clone()));
     assert!(t.elapsed() < bound(), "scan {:?}", t.elapsed());
     // Jointure par une clé `unique` à un seul document, relu 10 000 fois.
     let join = doc(&format!("[{}]", vec!["\"c\""; 10_000].join(",")));
     let t = Instant::now();
-    assert_eq!(app.act("join_one", &[join], None).err(), Some(costly.clone()));
+    assert_eq!(app.act("join_one", &[join], Some(OWNER)).err(), Some(costly.clone()));
     assert!(t.elapsed() < bound(), "join_one {:?}", t.elapsed());
     assert!(app.fingerprint() == before, "a refused action wrote rows");
 }
