@@ -845,3 +845,24 @@ Corrections du contre-essai n° 23 (même jour, sous-agent ; conflit de fusion d
 Aucun signal manquant ni en trop sur une matrice de 32 écritures par 25 flux calculée à la main (prédicats, règles, cascade, `set null`, lots, suites d'effet, planifications) ; chemins comparés au routeur sur 35 formes ; corrections du contre-essai n° 23 confirmées ; six arrêts sous charge, 15 623 écritures acquittées, aucune perdue. Défauts, en cours de correction : toute inscription fait relire toutes les pages de compte (l'ajout implicite de `auth_user` aux pages qui dépendent de l'appelant) ; le flux ciblé est ouvert à un anonyme, qui observe le rythme des écritures d'une page qu'il ne peut pas lire ; `?page=` non borné en longueur (85 Kio gardés par flux) ; un mot de passe changé ne prévient pas les flux du compte. Laissés : un téléversement de plus d'une seconde en cours au signal d'arrêt est coupé ; des requêtes enchaînées sur une connexion sont abandonnées sans réponse (aucune n'a écrit). À vérifier : un jeton d'API resterait valide après un changement de mot de passe.
 
 Test instable trouvé par moi : `crates/lingot-cli/tests/stop.rs` choisit un port libre puis le relâche ; trois échecs « Address already in use » sur une passe complète, aucun quand le fichier tourne seul. En cours de correction.
+
+### Troisième sujet d'épreuve, second jet (7 décembre 2026)
+
+Même cahier, agent Claude Opus neuf, documentation servie telle qu'elle est après les ajouts du jour (binaire 5632e5c). Chiffres de l'agent : 9 min 30 s (premier jet : environ 30 min), 365 lignes de source et 213 de gabarits (489 et 216), 9 appels à `check` dont 3 en erreur (5 dont 2), 6 tables (10), aucune construction déclarée impossible (8 contournements au premier jet). Il a utilisé `in batches` pour la diffusion et les suppressions, `starts_with`, la page par `handle` sans recopie, et a essayé le direct dans un navigateur. Toujours pas de suite d'acceptation.
+
+Mesuré par moi sur le jeu complet (même procédure que le premier jet, import en 14 min 05 s) :
+
+| Parcours, 64 connexions | Premier jet | Second jet |
+|---|---|---|
+| Fil d'accueil, 99e centile | 3 ms | 3 à 4 ms |
+| Profil du compte aux 1 000 messages | 3 ms | 3 ms |
+| Page d'un message | 1 ms | 1 ms |
+| Publier, compte ordinaire | 33 ms | 33 à 38 ms |
+| Compte à 50 000 abonnés : abonné le plus tardif observé | 25 s | 3,5 s |
+| Autres écritures pendant la diffusion, 99e centile | 291 ms | 82 à 135 ms |
+| Autres écritures, maximum | 362 ms | 142 et 552 ms |
+| Supprimer le message diffusé à 50 000 | non traité | disparu en 6 s, autres écritures : 125 ms au 99e centile |
+
+Réserves : un jet par version, donc l'écart de durée mêle l'effet de la documentation et le hasard d'un essai ; les chiffres de durée et de lignes sont ceux des agents ; je n'ai observé l'arrivée de la diffusion que chez deux abonnés ; le formulaire de suppression a répondu en 1,6 s, non expliqué ; le maximum de 552 ms sur une passe non plus.
+
+Défauts relevés par l'agent et corrigés : message E0404 faux sur une sous-requête comparée (et `exists (...) as nom` absent de la spécification) ; une erreur dans le gabarit commun produisait onze E0506 trompeuses ; `starts_with` « borné par l'index » sans dire qu'il faut une égalité ou `scan` ; `authenticated unscoped (...)` non montré ; format d'un `timestamp` en CSV ; ce qui reste visible pendant un `delete ... in batches`. Non traités : une page ne charge pas une vue sous condition (deux pages pour la recherche) ; l'import ne calcule rien (le fil et les compteurs sont refaits en Python) ; le coût d'un `count` n'est pas affiché ; supprimer deux fois un message en cours de suppression décompte deux fois (défaut de l'application, que le langage n'empêche pas).

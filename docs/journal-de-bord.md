@@ -360,3 +360,10 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 478 tests cargo ; diffusion à 50 000 abonnés en 4,3 à 4,8 s (25 s à la main), autres écritures au 99e centile à 90–100 ms pendant ce temps.
 - **Écarts** : le langage est étendu (`in batches`, quatre codes E09xx) ; plafond de 100 000 lignes dépendantes par suppression.
 - **Questions ouvertes** : quotas par compte sur les travaux par lots ; arrêt propre (24 s de réouverture après un signal sur 7,3 Go) ; signal du direct par table.
+
+## Arrêt propre, direct ciblé, second jet du réseau social (7 décembre 2026)
+
+- **Fait** : bornes des écritures par lots (rapports n° 23 et contre-essai) ; arrêt propre ; direct ciblé par table ; second jet du troisième sujet.
+- **Mesures** : 528 tests cargo ; arrêt en 0,05 s et redémarrage en 0,2 s sur 7,3 Go ; second jet écrit en 9 min 30 s et 365 lignes (30 min et 489) ; diffusion à 50 000 abonnés en 3,5 s (25 s).
+- **Écarts** : aucun nouveau.
+- **Questions ouvertes** : corrections du rapport n° 24 en cours (direct : inscription, flux anonyme) ; chargement d'une vue sous condition ; import qui calcule ; test d'arrêt instable.
