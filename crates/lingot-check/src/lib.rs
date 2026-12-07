@@ -961,6 +961,16 @@ fn declare_names<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) {
     for p in &d.predicates {
         let kind = if p.value { "function" } else { "predicate" };
         reserved_prefix(c, &p.name, kind);
+        // `decimal(2)` est un type : un appel `decimal(...)` se lirait comme lui.
+        if p.name.name == "decimal" {
+            c.err(
+                "E0207",
+                p.name.span,
+                "`decimal` is reserved: `decimal(s)` is the type of fixed-point numbers",
+                format!("choose another {kind} name, for example `to_amount`"),
+            );
+            continue;
+        }
         if BUILTIN_FUNCS.contains(&p.name.name.as_str()) || c.predicates.contains_key(&p.name.name) {
             c.err(
                 "E0207",

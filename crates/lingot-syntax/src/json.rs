@@ -52,6 +52,52 @@ impl P<'_> {
         }
     }
 
+    /// Chiffres décimaux consécutifs ; rend leur nombre.
+    fn digits(&mut self) -> usize {
+        let start = self.i;
+        while matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
+            self.i += 1;
+        }
+        self.i - start
+    }
+
+    /// Un nombre selon la RFC 8259 : `-? (0 | [1-9][0-9]*) (. [0-9]+)?
+    /// ([eE] [+-]? [0-9]+)?`. Un zéro en tête suivi d'un chiffre (`007`,
+    /// `00012.50`) n'est pas du JSON.
+    fn number(&mut self) -> Option<()> {
+        if self.b.get(self.i) == Some(&b'-') {
+            self.i += 1;
+        }
+        match self.b.get(self.i)? {
+            b'0' => {
+                self.i += 1;
+                if matches!(self.b.get(self.i), Some(b'0'..=b'9')) {
+                    return None;
+                }
+            }
+            b'1'..=b'9' => {
+                self.digits();
+            }
+            _ => return None,
+        }
+        if self.b.get(self.i) == Some(&b'.') {
+            self.i += 1;
+            if self.digits() == 0 {
+                return None;
+            }
+        }
+        if matches!(self.b.get(self.i), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.b.get(self.i), Some(b'+' | b'-')) {
+                self.i += 1;
+            }
+            if self.digits() == 0 {
+                return None;
+            }
+        }
+        Some(())
+    }
+
     fn hex4(&mut self) -> Option<u32> {
         let s = std::str::from_utf8(self.b.get(self.i..self.i + 4)?).ok()?;
         self.i += 4;
@@ -166,9 +212,7 @@ impl P<'_> {
             }
             b'-' | b'0'..=b'9' => {
                 let start = self.i;
-                while matches!(self.b.get(self.i), Some(b'-' | b'+' | b'.' | b'e' | b'E' | b'0'..=b'9')) {
-                    self.i += 1;
-                }
+                self.number()?;
                 Some(Json::Num(std::str::from_utf8(&self.b[start..self.i]).ok()?.to_string()))
             }
             _ => None,
@@ -222,5 +266,34 @@ mod tests {
         }
         let deep = "[".repeat(100) + &"]".repeat(100);
         assert_eq!(parse(deep.as_bytes()), None);
+    }
+
+    /// RFC 8259 : ni zéro en tête, ni point sans chiffre, ni signe doublé
+    /// (rapport n° 26, B7 : `00012.50` et `007` étaient lus 12.50 et 7).
+    #[test]
+    fn numbers_follow_the_rfc() {
+        for bad in [
+            "00012.50", "007", "-007", "01", "-01.5", "12.", ".5", "-.5", "--1", "1..2", "1-2", "+1", "1e", "1e+",
+            "0x10", "-",
+        ] {
+            assert_eq!(parse(bad.as_bytes()), None, "{bad}");
+            assert_eq!(parse(format!("{{\"a\":{bad}}}").as_bytes()), None, "{bad}");
+        }
+        for good in [
+            "0",
+            "-0",
+            "0.5",
+            "-0.05",
+            "10",
+            "12.50",
+            "1e2",
+            "1E-2",
+            "2.5e+3",
+            "92233720368547758.07",
+        ] {
+            assert_eq!(parse(good.as_bytes()), Some(Json::Num(good.into())), "{good}");
+        }
+        // Le texte d'une chaîne n'est pas un nombre : ses zéros restent.
+        assert_eq!(parse(b"\"00012.50\""), Some(Json::Str("00012.50".into())));
     }
 }

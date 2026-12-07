@@ -695,6 +695,26 @@ fn exec_page(e: &ExecError, name: &str) -> Resp {
     error_why(exec_status(e), reason, &hint)
 }
 
+/// Valeur d'un argument de vue d'une page ou d'un `download`. Un paramètre
+/// `int` promu vers un décimal est mis à l'échelle exactement ; s'il ne tient
+/// pas sur 64 bits, l'appel s'arrête avec `overflow`, comme tout `int` promu
+/// dans une vue.
+fn arg_value(a: &ArgSrc, def: &ParamDef, params: &[Value], user: Option<u64>) -> Result<Value, ExecError> {
+    Ok(match a {
+        ArgSrc::Param(i) => params[*i].clone(),
+        ArgSrc::Scaled(i, s) => match &params[*i] {
+            Value::Int(n) => Value::Int(
+                n.checked_mul(lingot_store::value::pow10(*s))
+                    .ok_or_else(|| ExecError::Failed("overflow".into()))?,
+            ),
+            v => v.clone(),
+        },
+        ArgSrc::Const(v) => v.clone(),
+        ArgSrc::SessionUser => user.map_or(Value::Null, Value::Id),
+        ArgSrc::Default => def.default.clone(),
+    })
+}
+
 /// Page d'erreur d'une vue chargée par une page ou un `download`. Un `check`
 /// échoué rend la page du statut de ce `check`, son code pour raison.
 fn view_page(e: &ExecError, view: &View) -> Resp {
@@ -1250,16 +1270,15 @@ impl App {
             // Arguments, curseur et taille de page d'une vue du chargement.
             let mut prepare = |vi: usize, srcs: &[ArgSrc], cursor: Option<usize>, limit: Option<usize>| {
                 let view = &program.views[vi];
-                let args: Vec<Value> = srcs
+                let args = match srcs
                     .iter()
                     .zip(&view.params)
-                    .map(|(a, def)| match a {
-                        ArgSrc::Param(i) => params[*i].clone(),
-                        ArgSrc::Const(v) => v.clone(),
-                        ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
-                        ArgSrc::Default => def.default.clone(),
-                    })
-                    .collect();
+                    .map(|(a, def)| arg_value(a, def, &params, client.user))
+                    .collect::<Result<Vec<Value>, ExecError>>()
+                {
+                    Ok(args) => args,
+                    Err(e) => return Err(view_page(&e, view)),
+                };
                 let cursor = cursor.and_then(|pi| match &params[pi] {
                     Value::Text(t) => Some(&**t),
                     _ => None,
@@ -1491,17 +1510,16 @@ impl App {
             Err(_) if anon => return self.login_redirect(live),
             Err(resp) => return resp,
         };
-        let args: Vec<Value> = dl
+        let args = match dl
             .args
             .iter()
             .zip(&view.params)
-            .map(|(a, def)| match a {
-                ArgSrc::Param(i) => params[*i].clone(),
-                ArgSrc::Const(v) => v.clone(),
-                ArgSrc::SessionUser => client.user.map_or(Value::Null, Value::Id),
-                ArgSrc::Default => def.default.clone(),
-            })
-            .collect();
+            .map(|(a, def)| arg_value(a, def, &params, client.user))
+            .collect::<Result<Vec<Value>, ExecError>>()
+        {
+            Ok(args) => args,
+            Err(e) => return view_page(&e, view),
+        };
         let started = Instant::now();
         let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
         *exec_us = started.elapsed().as_micros() as u64;

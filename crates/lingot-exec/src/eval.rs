@@ -160,6 +160,39 @@ fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     }
 }
 
+/// Opérande d'une comparaison. Un nombre mis à l'échelle (`int` promu vers
+/// un décimal, `round(x, s)` vers plus de décimales) se compare exactement,
+/// sur 128 bits : une comparaison n'a pas de résultat qui déborde, et un
+/// `int` trop grand pour l'échelle est plus grand (ou plus petit) que tout
+/// décimal de 64 bits.
+enum Operand {
+    Value(Value),
+    Wide(i128),
+}
+
+impl Operand {
+    /// La valeur sur 64 bits, ou, hors des bornes, le côté où elle tombe :
+    /// `Err(true)` au-dessus de tout `int`, `Err(false)` en dessous.
+    fn narrow(self) -> Result<Value, bool> {
+        match self {
+            Operand::Value(v) => Ok(v),
+            Operand::Wide(w) => i64::try_from(w).map(Value::Int).map_err(|_| w > 0),
+        }
+    }
+}
+
+fn compare_operands(a: &Operand, b: &Operand) -> Option<Ordering> {
+    let wide = |o: &Operand| match o {
+        Operand::Wide(w) => Some(*w),
+        Operand::Value(Value::Int(n)) => Some(i128::from(*n)),
+        Operand::Value(_) => None,
+    };
+    match (a, b) {
+        (Operand::Value(x), Operand::Value(y)) => compare(x, y),
+        _ => Some(wide(a)?.cmp(&wide(b)?)),
+    }
+}
+
 /// Forme en octets d'une valeur, pour les clés de groupe.
 fn group_bytes(v: &Value, out: &mut Vec<u8>) {
     match v {
@@ -349,7 +382,10 @@ fn lpad(t: Box<str>, width: u8, pad: char) -> Result<Value, ExecError> {
 
 enum Acc {
     Count(u64),
-    Sum(Option<i64>),
+    /// Somme sur 128 bits : seul le total final est jugé, pour qu'il ne
+    /// dépende pas de l'ordre de lecture (donc de l'index choisi). 2^64 lignes
+    /// de 64 bits tiennent dans 128 bits : l'addition ne déborde jamais.
+    Sum(Option<i128>),
     Best(Value),
 }
 
@@ -599,8 +635,8 @@ impl<'a, R: Reader> Exec<'a, R> {
                 if unknown { Value::Null } else { Value::Bool(false) }
             }
             CExpr::Cmp(op, a, b) => {
-                let (x, y) = (self.eval(a, s)?, self.eval(b, s)?);
-                match compare(&x, &y) {
+                let (x, y) = (self.operand(a, s)?, self.operand(b, s)?);
+                match compare_operands(&x, &y) {
                     None => Value::Null,
                     Some(o) => Value::Bool(match op {
                         CmpOp::Eq => o == Ordering::Equal,
@@ -613,9 +649,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                 }
             }
             CExpr::IsNull(a, negated) => Value::Bool(self.eval(a, s)?.is_null() != *negated),
-            CExpr::InList(a, vals) => match self.eval(a, s)? {
-                Value::Null => Value::Null,
-                v => Value::Bool(vals.iter().any(|x| compare(&v, x) == Some(Ordering::Equal))),
+            CExpr::InList(a, vals) => match self.operand(a, s)? {
+                Operand::Value(Value::Null) => Value::Null,
+                v => Value::Bool(
+                    vals.iter()
+                        .any(|x| compare_operands(&v, &Operand::Value(x.clone())) == Some(Ordering::Equal)),
+                ),
             },
             CExpr::Exists { query, negated } => Value::Bool(self.exists(query, s)? != *negated),
             CExpr::Array(query) => Value::List(self.query(query, s, None)?.rows),
@@ -629,6 +668,18 @@ impl<'a, R: Reader> Exec<'a, R> {
             CExpr::Agg(i) => s.gaggs[*i].clone(),
             CExpr::GroupKey(i) => s.gkeys[*i].clone(),
         })
+    }
+
+    /// Évalue un opérande de comparaison : une mise à l'échelle se fait sur
+    /// 128 bits, sans débordement (voir `Operand`).
+    fn operand(&self, e: &CExpr, s: &mut Slots) -> Result<Operand, ExecError> {
+        if let CExpr::Unary(UnOp::Scale(k), x) = e {
+            return Ok(match self.eval(x, s)? {
+                Value::Int(n) => Operand::Wide(i128::from(n) * i128::from(pow10(*k))),
+                _ => Operand::Value(Value::Null),
+            });
+        }
+        Ok(Operand::Value(self.eval(e, s)?))
     }
 
     /// Forme texte d'une valeur dans une concaténation : celle de l'API JSON
@@ -667,7 +718,11 @@ impl<'a, R: Reader> Exec<'a, R> {
     ) -> Result<Option<(Vec<u8>, Vec<u8>, Option<Vec<u8>>)>, ExecError> {
         let mut prefix = Vec::with_capacity(32);
         for (i, e) in eq.iter().enumerate() {
-            let v = coerce(self.eval(e, s)?, idx.cols[i].ty);
+            // Une égalité avec un nombre hors des 64 bits ne trouve rien.
+            let Ok(v) = self.operand(e, s)?.narrow() else {
+                return Ok(None);
+            };
+            let v = coerce(v, idx.cols[i].ty);
             if v.is_null() {
                 return Ok(None);
             }
@@ -700,16 +755,23 @@ impl<'a, R: Reader> Exec<'a, R> {
             vstart.push(if kc.nulls_first { 0x01 } else { 0x00 });
         }
         let vend = prefix_end(&vstart);
-        let mut bound = |b: &Option<(CExpr, bool)>| -> Result<Option<Option<(Value, bool)>>, ExecError> {
+        // `lower` : borne basse (`x >= b`), haute sinon. Une borne hors des
+        // 64 bits (un `int` promu trop grand) est soit sans effet, soit
+        // impossible à satisfaire : jamais un débordement.
+        let mut bound = |b: &Option<(CExpr, bool)>, lower: bool| -> Result<Option<Option<(Value, bool)>>, ExecError> {
             Ok(match b {
                 None => Some(None),
-                Some((e, incl)) => {
-                    let v = coerce(self.eval(e, s)?, kc.ty);
-                    if v.is_null() { None } else { Some(Some((v, *incl))) }
-                }
+                Some((e, incl)) => match self.operand(e, s)?.narrow() {
+                    Ok(v) => {
+                        let v = coerce(v, kc.ty);
+                        if v.is_null() { None } else { Some(Some((v, *incl))) }
+                    }
+                    Err(above) if above != lower => Some(None),
+                    Err(_) => None,
+                },
             })
         };
-        let (Some(lo), Some(hi)) = (bound(lo)?, bound(hi)?) else {
+        let (Some(lo), Some(hi)) = (bound(lo, true)?, bound(hi, false)?) else {
             return Ok(None);
         };
         // En ordre décroissant, les rôles s'échangent dans l'espace des clés.
@@ -1158,7 +1220,7 @@ impl<'a, R: Reader> Exec<'a, R> {
                             (Acc::Count(n), _) => *n += 1,
                             (Acc::Sum(t), _) => {
                                 if let Value::Int(n) = v {
-                                    *t = Some(t.unwrap_or(0).checked_add(n).ok_or_else(overflow)?);
+                                    *t = Some(t.unwrap_or(0) + i128::from(n));
                                 }
                             }
                             (Acc::Best(b), f) => {
@@ -1192,11 +1254,14 @@ impl<'a, R: Reader> Exec<'a, R> {
             s.gaggs = accs
                 .into_iter()
                 .map(|a| match a {
-                    Acc::Count(n) => Value::Int(n as i64),
-                    Acc::Sum(t) => t.map_or(Value::Null, Value::Int),
-                    Acc::Best(v) => v,
+                    Acc::Count(n) => Ok(Value::Int(n as i64)),
+                    Acc::Sum(t) => match t {
+                        None => Ok(Value::Null),
+                        Some(t) => i64::try_from(t).map(Value::Int).map_err(|_| overflow()),
+                    },
+                    Acc::Best(v) => Ok(v),
                 })
-                .collect();
+                .collect::<Result<_, ExecError>>()?;
             let mut row = Vec::with_capacity(q.project.len());
             for e in &q.project {
                 row.push(self.eval(e, s)?);

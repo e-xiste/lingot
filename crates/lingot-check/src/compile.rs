@@ -528,11 +528,15 @@ impl<'a> Compiler<'a> {
                 let mut shown = String::new();
                 value::format_decimal(*n, *k, &mut shown);
                 if *k > s {
+                    let mut rounded = String::new();
+                    if let Some(r) = value::round_div(i128::from(*n), i128::from(value::pow10(*k - s))) {
+                        value::format_decimal(r, s, &mut rounded);
+                    }
                     self.err(
                         "E0205",
                         e.span,
                         format!("`{shown}` has {k} digits after the point, but a `decimal({s})` is expected"),
-                        format!("write at most {s} digit(s) after the point; nothing is rounded silently: to round a computed value write `round(x, {s})`"),
+                        format!("a `decimal({s})` holds at most {s} digit(s) after the point and nothing is rounded silently: write `{rounded}` only if that rounded value is what you mean; to keep `{shown}` exactly, give the receiving side {k} digits (declare it `decimal({k})`, or write `round(<value>, {k})` for a computed value)"),
                     );
                     return None;
                 }
@@ -598,6 +602,49 @@ impl<'a> Compiler<'a> {
             ty: Some(ty),
             nullable: false,
         })
+    }
+
+    /// `lit` est un littéral décimal plus fin que l'autre côté (`other`, de
+    /// type `ty`) d'un `+`, d'un `-` ou d'une comparaison : E0205, avec une
+    /// correction qui garde la valeur (l'autre littéral réécrit à la plus
+    /// grande échelle, ou `round` de l'autre côté). Rend `true` si refusé.
+    fn scale_clash(&mut self, lit: &Expr, other: &Expr, ty: Option<ColType>) -> bool {
+        let (ExprKind::Dec(n, k), Some(ColType::Decimal(s))) = (&lit.kind, ty) else {
+            return false;
+        };
+        let k = *k;
+        if k <= s {
+            return false;
+        }
+        let mut shown = String::new();
+        value::format_decimal(*n, k, &mut shown);
+        let fix = match other.kind {
+            ExprKind::Dec(m, j) => {
+                let (mut before, mut after) = (String::new(), String::new());
+                value::format_decimal(m, j, &mut before);
+                match m.checked_mul(value::pow10(k - j)) {
+                    Some(w) => {
+                        value::format_decimal(w, k, &mut after);
+                        format!(
+                            "write `{after}` instead of `{before}`: both sides then have {k} digits after the point, and no value changes"
+                        )
+                    }
+                    None => format!(
+                        "`{before}` does not fit with {k} digits after the point: write `{shown}` with {j} digit(s), knowing that this changes its value"
+                    ),
+                }
+            }
+            _ => format!(
+                "bring the other side to {k} digits: `round(<the decimal({s}) value>, {k})` is exact and keeps `{shown}` as written; {DECIMAL_FIX}"
+            ),
+        };
+        self.err(
+            "E0205",
+            lit.span,
+            format!("`{shown}` has {k} digits after the point, but a `decimal({s})` is expected"),
+            fix,
+        );
+        true
     }
 
     fn mismatch(&mut self, span: Span, what: &str, want: ColType, got: Option<ColType>) {
@@ -1190,11 +1237,19 @@ impl<'a> Compiler<'a> {
         };
         let (a, b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs);
-            let a = self.expr(unit, scopes, penv, l, b.as_ref().and_then(date_hint), aggs);
+            let hint = b.as_ref().and_then(date_hint);
+            if self.scale_clash(l, r, hint) {
+                return None;
+            }
+            let a = self.expr(unit, scopes, penv, l, hint, aggs);
             (a, b)
         } else {
             let a = self.expr(unit, scopes, penv, l, None, aggs);
-            let b = self.expr(unit, scopes, penv, r, a.as_ref().and_then(date_hint), aggs);
+            let hint = a.as_ref().and_then(date_hint);
+            if self.scale_clash(r, l, hint) {
+                return None;
+            }
+            let b = self.expr(unit, scopes, penv, r, hint, aggs);
             (a, b)
         };
         let (mut a, mut b) = (a?, b?);
@@ -1327,10 +1382,16 @@ impl<'a> Compiler<'a> {
     ) -> Option<(Typed, Typed)> {
         let (mut a, b) = if lit_kind(l) && !lit_kind(r) {
             let b = self.expr(unit, scopes, penv, r, None, aggs)?;
+            if self.scale_clash(l, r, b.ty) {
+                return None;
+            }
             let a = self.expr(unit, scopes, penv, l, b.ty, aggs)?;
             (a, b)
         } else {
             let a = self.expr(unit, scopes, penv, l, None, aggs)?;
+            if self.scale_clash(r, l, a.ty) {
+                return None;
+            }
             let b = self.expr(unit, scopes, penv, r, a.ty, aggs)?;
             (a, b)
         };
