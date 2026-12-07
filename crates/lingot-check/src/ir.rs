@@ -849,6 +849,10 @@ pub enum Seg {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArgSrc {
     Param(usize),
+    /// Paramètre `int` passé à un argument `decimal(s)` : la même valeur, à
+    /// cette échelle, exactement. Hors des 64 bits, l'appel s'arrête
+    /// (`overflow`), comme tout `int` promu.
+    Scaled(usize, u8),
     Const(Value),
     SessionUser,
     /// Argument absent : défaut de la vue.

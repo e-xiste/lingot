@@ -79,9 +79,13 @@ page \"/login\" () render \"login.html\";
 ";
 
 fn app(name: &str) -> (App, u64) {
+    app_with(name, SOURCE)
+}
+
+fn app_with(name: &str, source: &str) -> (App, u64) {
     let res = check(&SourceSet {
         toml: Some(TOML.into()),
-        files: vec![("app.lingot".into(), SOURCE.into())],
+        files: vec![("app.lingot".into(), source.into())],
         templates: vec![("login.html".into(), "<p>login</p>".into())],
         ..Default::default()
     });
@@ -260,18 +264,19 @@ fn overflow_and_division_by_zero_stop_the_view() {
     let big = add(&app, user, i64::MAX, 0, 2, Value::Null);
     assert_eq!(app.view("totals", &[], user), Err(overflow()));
     assert_eq!(calc(0, 0).map(|_| ()), Ok(()));
-    let _ = big;
     // Borne d'index promue (`:hi` est un `int`) : jusqu'à la dernière valeur
-    // qui tient ; au-delà, le débordement, pas un résultat faux.
+    // qui tient ; au-delà, la borne est plus grande que tout décimal et ne
+    // retient rien (rapport n° 26, B1 : elle répondait `overflow`).
     assert_eq!(
         app.view("priced", &[int(i64::MAX - 7), int(92_233_720_368_547_758)], user),
         Ok(vec![])
     );
+    let all = vec![vec![id(line), int(100)], vec![id(big), int(i64::MAX)]];
     assert_eq!(
         app.view("priced", &[int(0), int(92_233_720_368_547_759)], user),
-        Err(overflow())
+        Ok(all.clone())
     );
-    assert_eq!(app.view("priced", &[int(0), int(i64::MAX)], user), Err(overflow()));
+    assert_eq!(app.view("priced", &[int(0), int(i64::MAX)], user), Ok(all));
 }
 
 #[test]
@@ -573,4 +578,187 @@ fn a_queued_decimal_keeps_its_scale() {
     assert_eq!(back.values(&[def(ColType::Decimal(4), true)], &[]), None);
     assert_eq!(back.values(&[def(ColType::Int, true)], &[]), None);
     assert_eq!(job(Stored::Int(5)).values(&[def(ColType::Decimal(2), true)], &[]), None);
+}
+
+/// Rapport n° 26 : des sommes et des comparaisons aux bornes de 64 bits.
+const BOUNDS: &str = "
+table big (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  grp int not null,
+  v decimal(2) not null,
+  n int not null
+);
+action put(grp int, v decimal(2), n int) as
+begin
+  insert into big (owner, grp, v, n) values (session.user_id, :grp, :v, :n);
+end;
+policy put: authenticated;
+view grp_totals(g int) returns one as
+  select sum(b.v) as total, sum(b.n) as itotal, count(*) as rows_n
+  from big b where b.owner = session.user_id and b.grp = :g;
+policy grp_totals: authenticated;
+view below(n int) as
+  select b.id, b.v from big b where b.owner = session.user_id and b.v <= :n
+  order by b.v, b.id page 50;
+policy below: authenticated;
+view above(n int) as
+  select b.id, b.v from big b where b.owner = session.user_id and b.v > :n
+  order by b.v, b.id page 50;
+policy above: authenticated;
+view exact(n int) as
+  select b.id, b.v from big b where b.owner = session.user_id and b.v = :n
+  order by b.v, b.id page 50;
+policy exact: authenticated;
+view within(lo int, hi int) as
+  select b.id, b.v from big b where b.owner = session.user_id and b.v between :lo and :hi
+  order by b.v, b.id page 50;
+policy within: authenticated;
+view cmp(a decimal(2), n int) returns one as
+  select :a < :n as lt, :a <= :n as le, :a = :n as eq, :a <> :n as ne, :a > :n as gt, :a >= :n as ge,
+         :n > :a as rev, :a between :n and :n as btw, :a between 0 and :n as upto,
+         round(:a, 9) = round(:a, 9) as same
+  from big b where b.id = 1 and b.owner = session.user_id;
+policy cmp: authenticated;
+view plus(a decimal(2), n int) returns one as
+  select :a + :n as total from big b where b.id = 1 and b.owner = session.user_id;
+policy plus: authenticated;
+page \"/login\" () render \"login.html\";
+";
+
+/// M1 : le total d'un `sum` ne dépend pas de l'ordre de lecture. MAX, MAX,
+/// MIN et MIN, MAX, MAX ont le même total, qui tient sur 64 bits ; seule la
+/// somme partielle MAX + MAX en sortait. Même chose pour un `int`.
+#[test]
+fn a_sum_judges_only_its_total() {
+    let (app, user) = app_with("dec-sum-order", BOUNDS);
+    let put = |grp: i64, v: i64| {
+        app.act("put", &[int(grp), int(v), int(v)], Some(user)).unwrap();
+    };
+    for v in [i64::MAX, i64::MAX, i64::MIN] {
+        put(1, v);
+    }
+    for v in [i64::MIN, i64::MAX, i64::MAX] {
+        put(2, v);
+    }
+    // Total nul en passant par ±1,2·10^17 : l'ordre trié ne protégeait pas
+    // non plus (rapport : `GET /api/gs/60`).
+    for v in [
+        -6_000_000_000_000_000_000,
+        -6_000_000_000_000_000_000,
+        6_000_000_000_000_000_000,
+        6_000_000_000_000_000_000,
+    ] {
+        put(3, v);
+    }
+    let total = |g: i64| app.view("grp_totals", &[int(g)], user).map(|mut r| r.remove(0));
+    let want = vec![int(i64::MAX - 1), int(i64::MAX - 1), int(3)];
+    assert_eq!(total(1), Ok(want.clone()));
+    assert_eq!(total(2), Ok(want));
+    assert_eq!(total(3), Ok(vec![int(0), int(0), int(4)]));
+    // Un total qui ne tient pas sur 64 bits reste un débordement, dans un
+    // sens comme dans l'autre.
+    put(4, i64::MAX);
+    put(4, 1);
+    assert_eq!(total(4), Err(overflow()));
+    put(5, i64::MIN);
+    put(5, -1);
+    assert_eq!(total(5), Err(overflow()));
+    // Groupe vide : `null`, comme avant.
+    assert_eq!(total(6), Ok(vec![Value::Null, Value::Null, int(0)]));
+}
+
+/// B1 : comparer un décimal à un `int` trop grand pour son échelle est une
+/// comparaison exacte (vrai ou faux), filtrée ou bornée par l'index ; une
+/// addition qui déborde reste `overflow`.
+#[test]
+fn comparing_with_a_huge_int_never_overflows() {
+    let (app, user) = app_with("dec-cmp-huge", BOUNDS);
+    let mut ids = Vec::new();
+    for v in [i64::MIN, -5, 0, 500, i64::MAX] {
+        app.act("put", &[int(0), int(v), int(0)], Some(user)).unwrap();
+        ids.push(ids.len() as u64 + 1);
+    }
+    let rows = |name: &str, params: &[Value]| -> Vec<i64> {
+        app.view(name, params, user)
+            .unwrap_or_else(|e| panic!("{name} {params:?}: {e:?}"))
+            .into_iter()
+            .map(|r| match r[1] {
+                Value::Int(n) => n,
+                ref other => panic!("{other:?}"),
+            })
+            .collect()
+    };
+    let all = vec![i64::MIN, -5, 0, 500, i64::MAX];
+    // 92233720368547758 tient à l'échelle 2 ; 92233720368547759 non.
+    let fits = 92_233_720_368_547_758;
+    assert_eq!(rows("below", &[int(fits)]), all[..4]);
+    for huge in [fits + 1, i64::MAX] {
+        assert_eq!(rows("below", &[int(huge)]), all, "{huge}");
+        assert_eq!(rows("above", &[int(huge)]), Vec::<i64>::new(), "{huge}");
+        assert_eq!(rows("exact", &[int(huge)]), Vec::<i64>::new(), "{huge}");
+        assert_eq!(rows("within", &[int(0), int(huge)]), all[2..], "{huge}");
+        assert_eq!(rows("within", &[int(huge), int(huge)]), Vec::<i64>::new(), "{huge}");
+    }
+    for tiny in [-fits - 1, i64::MIN] {
+        assert_eq!(rows("below", &[int(tiny)]), Vec::<i64>::new(), "{tiny}");
+        assert_eq!(rows("above", &[int(tiny)]), all, "{tiny}");
+        assert_eq!(rows("exact", &[int(tiny)]), Vec::<i64>::new(), "{tiny}");
+        assert_eq!(rows("within", &[int(tiny), int(0)]), all[..3], "{tiny}");
+        assert_eq!(rows("within", &[int(tiny), int(i64::MAX)]), all, "{tiny}");
+    }
+    // Hors index : deux paramètres comparés.
+    let cmp = |a: i64, n: i64| app.view("cmp", &[int(a), int(n)], user).map(|mut r| r.remove(0));
+    let b = Value::Bool;
+    // lt, le, eq, ne, gt, ge, rev, btw, upto, same
+    assert_eq!(
+        cmp(500, i64::MAX),
+        Ok(vec![
+            b(true),
+            b(true),
+            b(false),
+            b(true),
+            b(false),
+            b(false),
+            b(true),
+            b(false),
+            b(true),
+            b(true)
+        ])
+    );
+    assert_eq!(
+        cmp(i64::MAX, fits + 1),
+        Ok(vec![
+            b(true),
+            b(true),
+            b(false),
+            b(true),
+            b(false),
+            b(false),
+            b(true),
+            b(false),
+            b(true),
+            b(true)
+        ])
+    );
+    assert_eq!(
+        cmp(-5, i64::MIN),
+        Ok(vec![
+            b(false),
+            b(false),
+            b(false),
+            b(true),
+            b(true),
+            b(true),
+            b(false),
+            b(false),
+            b(false),
+            b(true)
+        ])
+    );
+    // Une addition qui sort des 64 bits, elle, déborde.
+    let plus = |a: i64, n: i64| app.view("plus", &[int(a), int(n)], user).map(|mut r| r.remove(0));
+    assert_eq!(plus(500, i64::MAX), Err(overflow()));
+    assert_eq!(plus(0, fits + 1), Err(overflow()));
+    assert_eq!(plus(7, fits), Ok(vec![int(fits * 100 + 7)]));
 }

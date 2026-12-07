@@ -140,13 +140,19 @@ policy raise: operator;
 expose action raise as post \"/_test/raise\";
 
 page \"/login\" () render \"login.html\";
+-- Rapport n° 26, B2 : un paramètre de page `int` passé à un argument décimal.
+page \"/under/{n}\" (n int) load items = by_price(hi => :n) render \"under.html\";
 page \"/\" (lo decimal(2) = -1000000, hi decimal(2) = 1000000, cursor text = null)
   load items = by_price(lo => :lo, hi => :hi, cursor => :cursor)
   load totals = totals()
   render \"home.html\";
 ";
 
-const TEMPLATES: [(&str, &str); 2] = [
+const TEMPLATES: [(&str, &str); 3] = [
+    (
+        "under.html",
+        "<ul>{{#each items.rows as a}}<li>{{a.name}} {{a.price}}</li>{{/each}}</ul>",
+    ),
     (
         "login.html",
         "<form lingot-action=\"auth_login\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>",
@@ -649,5 +655,62 @@ async fn malformed_decimals_are_refused_never_rounded() {
     }
     let (rows, _) = all_pages(port, "hi=1000").await;
     assert_eq!(rows.len(), 1, "{rows:?}");
+    s.stop().await;
+}
+
+/// Rapport n° 26, B2 et B7 : un paramètre de page `int` est promu vers
+/// l'argument décimal d'un `load` (au-delà des 64 bits, `overflow`, comme tout
+/// `int` promu) ; un nombre JSON à zéros en tête est un JSON invalide, pour un
+/// décimal comme pour un `int`, alors que la chaîne `"00012.50"` reste admise.
+#[tokio::test(flavor = "multi_thread")]
+async fn page_ints_are_promoted_and_json_numbers_follow_the_rfc() {
+    let dir = case_dir("report-26");
+    let s = serve(&dir).await;
+    let port = s.port;
+    for (name, price) in [("a", "\"3.50\""), ("b", "12.5"), ("c", "\"00012.50\"")] {
+        let r = add(
+            port,
+            &format!("{{\"category\":\"c\",\"name\":\"{name}\",\"price\":{price}}}"),
+        )
+        .await;
+        assert_eq!(r.status, 200, "{price}: {}", r.body);
+    }
+    // B2 : `hi => :n`, `n int` ; 12 vaut 12.00.
+    let r = send(port, "GET", "/under/12", &[], "").await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    assert_eq!(items(&r, "ul"), ["a 3.50"]);
+    let r = send(port, "GET", "/under/13", &[], "").await;
+    assert_eq!(items(&r, "ul"), ["a 3.50", "b 12.50", "c 12.50"]);
+    let r = send(port, "GET", "/under/-1", &[], "").await;
+    assert_eq!((r.status, items(&r, "ul").len()), (200, 0));
+    // La dernière valeur qui tient à l'échelle 2, puis la première qui déborde.
+    let r = send(port, "GET", "/under/92233720368547758", &[], "").await;
+    assert_eq!((r.status, items(&r, "ul").len()), (200, 3), "{}", r.body);
+    for n in ["92233720368547759", "9223372036854775807", "-9223372036854775808"] {
+        let r = send(port, "GET", &format!("/under/{n}"), &[], "").await;
+        assert_eq!(
+            (r.status, r.header("x-lingot-error")),
+            (400, Some("overflow")),
+            "{n}: {}",
+            r.body
+        );
+    }
+    // B7 : zéros en tête dans un nombre JSON.
+    for body in [
+        "{\"category\":\"c\",\"name\":\"z1\",\"price\":00012.50}",
+        "{\"category\":\"c\",\"name\":\"z2\",\"price\":-01.5}",
+        "{\"category\":\"c\",\"name\":\"z3\",\"price\":1,\"stock\":007}",
+        "{\"category\":\"c\",\"name\":\"z4\",\"price\":1,\"stock\":00}",
+    ] {
+        let r = add(port, body).await;
+        assert_eq!(
+            (r.status, r.body.as_str()),
+            (400, "{\"error\":{\"code\":\"invalid_json\"}}"),
+            "{body}"
+        );
+    }
+    // Un zéro seul, ou devant le point, reste un nombre.
+    let r = add(port, "{\"category\":\"c\",\"name\":\"z5\",\"price\":0.5,\"stock\":0}").await;
+    assert_eq!(r.status, 200, "{}", r.body);
     s.stop().await;
 }

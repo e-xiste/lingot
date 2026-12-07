@@ -435,9 +435,13 @@ fn refused_expressions_name_round() {
         (
             "i.price + 0.005",
             "`0.005` has 3 digits after the point, but a `decimal(2)` is expected",
-            "`round(x, 2)`",
+            "`round(<the decimal(2) value>, 3)` is exact",
         ),
-        ("0.005 + i.price", "`0.005` has 3 digits", "`round(x, 2)`"),
+        (
+            "0.005 + i.price",
+            "`0.005` has 3 digits",
+            "`round(<the decimal(2) value>, 3)` is exact",
+        ),
         // Produit de plus de 9 décimales.
         (
             "i.rate * i.big",
@@ -550,7 +554,11 @@ fn refused_expressions_name_round() {
             "cannot compare `decimal(2)` with `decimal(4)`",
             "round",
         ),
-        ("i.price = 9.999", "`9.999` has 3 digits", "at most 2"),
+        (
+            "i.price = 9.999",
+            "`9.999` has 3 digits",
+            "`round(<the decimal(2) value>, 3)`",
+        ),
         ("i.price in (1, 2.555)", "`2.555` has 3 digits", "at most 2"),
         (
             "i.price in (1, 'x')",
@@ -750,4 +758,135 @@ fn value_functions_take_and_return_decimals() {
     assert_eq!(e.code, "E0205", "{e:?}");
     assert!(e.message.contains("expected `decimal(2)`, found `decimal(4)`"), "{e:?}");
     assert!(e.fix.contains("`round(<value>, 2)`"), "{e:?}");
+}
+
+/// Rapport n° 26, B2 : un paramètre de page `int` passé à l'argument
+/// `decimal(2)` d'un `load` est promu, comme un littéral ou un argument de
+/// fonction ; une autre échelle reste refusée.
+#[test]
+fn a_page_int_is_promoted_to_a_decimal_argument() {
+    let view = "view v(k int, p decimal(2)) as select i.id, i.price from items i where i.owner = session.user_id and i.qty = :k and i.price <= :p order by i.price, i.id page 10;
+        policy v: authenticated;";
+    let with_page = |page: &str| {
+        let mut set = app(&format!("{view}\n{page}"));
+        set.templates
+            .push(("p.html".into(), "{{#each r.rows as i}}{{i.price}}{{/each}}".into()));
+        check(&set)
+    };
+    let res = with_page("page \"/x/{p}\" (p int) load r = v(k => 1, p => :p) render \"p.html\";");
+    assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    let p = res.program.unwrap();
+    assert_eq!(
+        p.pages.iter().find(|x| x.path == "/x/{p}").unwrap().loads[0].args,
+        [
+            lingot_check::ir::ArgSrc::Const(Value::Int(1)),
+            lingot_check::ir::ArgSrc::Scaled(0, 2)
+        ]
+    );
+    // Un `int` nullable vers un paramètre requis : refusé pour la nullité,
+    // comme avant, pas pour le type.
+    let res = with_page("page \"/y\" (n int = null) load r = v(k => 1, p => :n) render \"p.html\";");
+    assert_eq!(res.errors.len(), 1, "{:#?}", res.errors);
+    assert!(res.errors[0].message.contains("may be null"), "{:#?}", res.errors);
+    // Une autre échelle, ou un décimal vers un `int` : toujours refusé.
+    for page in [
+        "page \"/x/{p}\" (p decimal(4)) load r = v(k => 1, p => :p) render \"p.html\";",
+        "page \"/x/{p}\" (p decimal(2)) load r = v(k => :p, p => :p) render \"p.html\";",
+    ] {
+        let res = with_page(page);
+        assert_eq!(res.errors.len(), 1, "{page}\n{:#?}", res.errors);
+        let e = &res.errors[0];
+        assert_eq!(e.code, "E0205", "{e:?}");
+        assert!(e.message.contains("expects"), "{e:?}");
+    }
+}
+
+/// Rapport n° 26, B3 : `decimal` est réservé, comme `round`, pour une
+/// fonction et un prédicat.
+#[test]
+fn decimal_is_not_a_function_name() {
+    for src in [
+        "function decimal(c int) as :c + 1;",
+        "predicate decimal(c int) as :c > 1;",
+        "function round(c int) as :c + 1;",
+    ] {
+        let e = one_error(src);
+        assert_eq!(e.code, "E0207", "{src}: {e:?}");
+        assert!(e.fix.contains("another"), "{src}: {e:?}");
+    }
+    let e = one_error("function decimal(c int) as :c + 1;");
+    assert!(e.message.contains("`decimal` is reserved"), "{e:?}");
+}
+
+/// Rapport n° 26, B5 : deux échelles qui se suivent. Le `fix` garde la
+/// valeur : l'autre littéral réécrit à la plus grande échelle, ou `round`
+/// de l'autre côté ; il ne propose moins de décimales qu'en disant que la
+/// valeur change.
+#[test]
+fn a_finer_literal_gets_a_fix_that_keeps_its_value() {
+    for (expr, fix) in [
+        ("1.5 + 1.25", "write `1.50` instead of `1.5`"),
+        ("1.5 - 1.25", "write `1.50` instead of `1.5`"),
+        ("-1.5 + 0.001", "write `-1.500` instead of `-1.5`"),
+        ("1.5 < 1.25", "write `1.50` instead of `1.5`"),
+        ("1.5 between 1.25 and 2", "write `1.50` instead of `1.5`"),
+        ("i.price + 0.005", "`round(<the decimal(2) value>, 3)` is exact"),
+        ("0.005 + i.price", "`round(<the decimal(2) value>, 3)` is exact"),
+        ("i.price < 0.005", "`round(<the decimal(2) value>, 3)` is exact"),
+    ] {
+        let e = one_error(&view(expr));
+        assert_eq!(e.code, "E0205", "{expr}: {e:?}");
+        assert!(e.fix.contains(fix), "{expr}: {}", e.fix);
+        assert!(!e.fix.contains("write at most"), "{expr}: {}", e.fix);
+    }
+    // Une colonne impose son échelle : la valeur arrondie est proposée, en
+    // disant qu'elle change ; la forme exacte aussi.
+    let e = one_error(&action("update items set price = 1.255 where id = :id;"));
+    assert_eq!(e.code, "E0205", "{e:?}");
+    assert!(
+        e.message
+            .contains("`1.255` has 3 digits after the point, but a `decimal(2)` is expected"),
+        "{e:?}"
+    );
+    assert!(
+        e.fix
+            .contains("write `1.26` only if that rounded value is what you mean"),
+        "{}",
+        e.fix
+    );
+    assert!(e.fix.contains("to keep `1.255` exactly"), "{}", e.fix);
+    let e = one_error(&action("update items set price = -1.255 where id = :id;"));
+    assert!(e.fix.contains("write `-1.26` only if"), "{}", e.fix);
+}
+
+/// Rapport n° 26, B6 : dans un gabarit, un nombre entier hors de l'échelle
+/// d'un décimal « ne tient pas » ; ce n'est pas un autre type.
+#[test]
+fn a_template_int_too_large_for_the_scale_does_not_fit() {
+    let src = "view list() as select i.id, i.price from items i where i.owner = session.user_id order by i.price, i.id page 10;
+        policy list: authenticated;
+        page \"/\" () load items = list() render \"home.html\";";
+    for (n, ok) in [
+        ("92233720368547758", true),
+        ("-92233720368547758", true),
+        ("92233720368547759", false),
+        ("-92233720368547759", false),
+        ("9223372036854775807", false),
+    ] {
+        let mut set = app(src);
+        set.templates.push((
+            "home.html".into(),
+            format!("{{{{#each items.rows as a}}}}{{{{#if a.price == {n}}}}}x{{{{/if}}}}{{{{/each}}}}"),
+        ));
+        let res = check(&set);
+        if ok {
+            assert!(res.errors.is_empty(), "{n}\n{:#?}", res.errors);
+            continue;
+        }
+        assert_eq!(res.errors.len(), 1, "{n}\n{:#?}", res.errors);
+        let e = &res.errors[0];
+        assert_eq!(e.code, "E0505", "{n}: {e:?}");
+        assert_eq!(e.message, format!("{n} does not fit in a `decimal(2)`"), "{e:?}");
+        assert!(e.fix.contains("64 bits"), "{e:?}");
+    }
 }

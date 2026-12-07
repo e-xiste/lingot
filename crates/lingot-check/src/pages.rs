@@ -1570,7 +1570,12 @@ fn view_args(
             ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
                 Some(ppi) => {
                     let pp = &params[ppi];
-                    if pp.ty != vp.ty {
+                    // Un `int` est promu vers un décimal, comme partout.
+                    let promoted = match (pp.ty, vp.ty) {
+                        (ColType::Int, ColType::Decimal(s)) => Some(s),
+                        _ => None,
+                    };
+                    if pp.ty != vp.ty && promoted.is_none() {
                         let (w, g) = (type_name(&c.schema, vp.ty), type_name(&c.schema, pp.ty));
                         c.err(
                             "E0205",
@@ -1597,7 +1602,10 @@ fn view_args(
                         );
                         ok = false;
                     } else {
-                        args[pi] = ArgSrc::Param(ppi);
+                        args[pi] = match promoted {
+                            Some(s) => ArgSrc::Scaled(ppi, s),
+                            None => ArgSrc::Param(ppi),
+                        };
                     }
                 }
                 None => {
@@ -2027,6 +2035,17 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
                         // sa forme texte entre apostrophes : `'9.99'`.
                         (TExpr::Int(n), ColType::Decimal(s)) if n.checked_mul(lingot_store::value::pow10(s)).is_some() => {
                             Value::Int(*n * lingot_store::value::pow10(s))
+                        }
+                        // Un nombre entier trop grand pour l'échelle : le
+                        // message des vues (« does not fit »), pas un type.
+                        (TExpr::Int(n), ColType::Decimal(s)) => {
+                            c.err(
+                                "E0505",
+                                *sp,
+                                format!("{n} does not fit in a `decimal({s})`"),
+                                format!("a `decimal({s})` is stored on 64 bits with {s} digits after the point: compare with a smaller value"),
+                            );
+                            return None;
                         }
                         (TExpr::Str(t), ColType::Decimal(s)) => {
                             Value::Int(lingot_store::value::parse_decimal(t, s).or_else(|| {
