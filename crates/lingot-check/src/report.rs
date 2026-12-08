@@ -7,6 +7,7 @@ use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
 use lingot_store::OnDelete;
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 
 /// Réécrit une expression source sur une ligne.
@@ -534,6 +535,92 @@ fn push_once(v: &mut Vec<String>, s: String) {
     }
 }
 
+/// Les comparaisons d'une colonne `id` ou `references` à une expression qui
+/// lit un paramètre, quel que soit l'opérateur et où qu'elles soient dans
+/// les conditions et les accès de `q` et de ses sous-requêtes : (emplacement,
+/// table, colonne, paramètre). Une sous-requête qui porte elle-même une
+/// égalité de premier niveau avec `session.user_id` n'est pas relevée : ce
+/// qu'elle lit par le paramètre est lié à l'appelant (rapport n° 38).
+fn param_reads(p: &Program, q: &Query, outer: &[(usize, usize)], out: &RefCell<Vec<(usize, usize, usize, usize)>>) {
+    let mut tables: Vec<(usize, usize)> = outer.to_vec();
+    tables.extend(q.steps.iter().map(|s| (s.slot, s.table)));
+    let skip = !outer.is_empty() && top_eqs(q).iter().any(|e| is_session_eq(&p.schema, e));
+    let record = |slot: usize, col: usize, rhs: &CExpr| {
+        let Some(t) = tables.iter().rev().find(|x| x.0 == slot).map(|x| x.1) else {
+            return;
+        };
+        if skip || !(col == 0 || p.schema.tables[t].cols.get(col).is_some_and(|c| c.references.is_some())) {
+            return;
+        }
+        fn params(e: &CExpr, out: &RefCell<Vec<usize>>) -> bool {
+            if let CExpr::Param(i) = e {
+                out.borrow_mut().push(*i);
+            }
+            crate::compile::any_child(e, &|x| params(x, out), &|_| false)
+        }
+        let ps = RefCell::new(Vec::new());
+        params(rhs, &ps);
+        for i in ps.into_inner() {
+            let x = (slot, t, col, i);
+            if !out.borrow().contains(&x) {
+                out.borrow_mut().push(x);
+            }
+        }
+    };
+    let sub = |query: &Query| {
+        param_reads(p, query, &tables, out);
+        false
+    };
+    fn walk(e: &CExpr, record: &dyn Fn(usize, usize, &CExpr), sub: &dyn Fn(&Query) -> bool) -> bool {
+        if let CExpr::Cmp(_, a, b) = e {
+            for (x, y) in [(a, b), (b, a)] {
+                if let CExpr::Col { slot, col } = **x {
+                    record(slot, col, y);
+                }
+            }
+        }
+        crate::compile::any_child(e, &|x| walk(x, record, sub), sub)
+    }
+    for s in &q.steps {
+        match &s.access {
+            Access::Point { id } => record(s.slot, 0, id),
+            Access::Scan => {}
+            Access::Range {
+                index,
+                eq,
+                eq_cols,
+                lo,
+                hi,
+                prefix,
+                ..
+            } => {
+                for (rhs, col) in eq.iter().zip(eq_cols) {
+                    record(s.slot, *col, rhs);
+                }
+                let next = p.schema.tables[s.table]
+                    .indexes
+                    .get(*index)
+                    .and_then(|ix| ix.cols.get(eq.len()))
+                    .map(|k| k.col);
+                if let Some(col) = next {
+                    for b in [lo.as_ref().map(|b| &b.0), hi.as_ref().map(|b| &b.0), prefix.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        record(s.slot, col, b);
+                    }
+                }
+            }
+            Access::Search { eq, eq_cols, .. } => {
+                for (rhs, col) in eq.iter().zip(eq_cols) {
+                    record(s.slot, *col, rhs);
+                }
+            }
+        }
+    }
+    crate::compile::each_query_cond(q, &|e| walk(e, &record, &sub));
+}
+
 fn view_scope(p: &Program, v: &View) -> Scope {
     let mut queries = Vec::new();
     data_queries(&v.query, &mut queries);
@@ -732,6 +819,20 @@ fn view_scope(p: &Program, v: &View) -> Scope {
     // que rien ne borne par l'appelant : tout compte la lit en devinant
     // l'identifiant.
     if v.policy == Policy::Authenticated {
+        // Rapport n° 38 : toute comparaison d'une colonne `id` ou
+        // `references` à une expression qui lit un paramètre, où qu'elle
+        // soit dans les conditions et les accès (sous `or`, dans un
+        // `exists`, sous `coalesce`, en borne d'intervalle), choisit aussi
+        // des lignes.
+        let deep = RefCell::new(Vec::new());
+        for q in &queries {
+            param_reads(p, q, &[], &deep);
+        }
+        for x in deep.into_inner() {
+            if !ruled.contains(&x.3) && x.3 < v.params.len() && !picked.contains(&x) {
+                picked.push(x);
+            }
+        }
         for &(slot, table, col, i) in &picked {
             if bound.contains(&slot) {
                 continue;
@@ -767,7 +868,10 @@ fn view_scope(p: &Program, v: &View) -> Scope {
     }
     let is_user = |e: &CExpr| *e == CExpr::SessionUser;
     scope.kind = if scope.by.is_empty() {
-        if !v.user_conds.is_empty() || any_query(&v.query, &is_user) {
+        if !v.user_conds.is_empty()
+            || any_query(&v.query, &is_user)
+            || v.checks.iter().any(|k| crate::compile::any_expr(&k.cond, &is_user))
+        {
             "conditional"
         } else {
             "none"

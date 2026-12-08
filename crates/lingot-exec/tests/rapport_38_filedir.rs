@@ -112,7 +112,6 @@ fn rewrite(path: &Path, from: &str, to: &str) {
 /// `import_file_ref` (référence déjà prise). Cas minimal : un export de deux
 /// avatars dont une ligne du CSV a été vidée.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_refused_file_count_leaves_nothing_written() {
     let p = program();
     let d = dir("count");
@@ -137,7 +136,6 @@ fn a_refused_file_count_leaves_nothing_written() {
 /// `max(next, 0)` en release. Attendu : `import_file_path` (référence hors
 /// bornes), comme pour `99999999999999999999`.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn the_largest_reference_is_refused_without_overflow() {
     let p = program();
     let d = dir("overflow");

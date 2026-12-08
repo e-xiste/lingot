@@ -280,87 +280,93 @@ pub fn import_dir_limited(
             }
         }
     }
-    for (ti, t) in schema.tables.iter().enumerate() {
-        let path = dir.join(format!("{}.csv", t.name));
-        let expected = manifest.as_ref().and_then(|m| m.tables[ti]);
-        let text = match std::fs::read_to_string(&path) {
-            Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if expected.is_some() {
-                    return Err(ImportError(format!(
-                        "{}.csv is missing, but {MANIFEST} lists it; the export is incomplete: export again",
-                        t.name
-                    )));
-                }
-                continue;
-            }
-            Err(e) => return Err(ImportError(format!("{}: {e}", path.display()))),
-        };
-        let file = format!("{}.csv", t.name);
-        let exact = Exact {
-            on: manifest.is_some(),
-            expected,
-        };
-        let n = store.write(false, |w| {
-            import_table(w, schema, ti, &file, &text, &enums, hash, exact, &mut files)
-        })?;
-        stats.push((t.name.clone(), n));
-    }
-    // Contrôle des clés étrangères, par valeurs distinctes de l'index.
-    {
-        let r = store.read()?;
-        for t in &schema.tables {
-            for (ci, col) in t.cols.iter().enumerate() {
-                let Some((parent, _)) = col.references else { continue };
-                let Some(ix) = t.indexes.iter().find(|ix| ix.cols[0].col == ci) else {
-                    continue;
-                };
-                let skip = if ix.cols[0].nullable { 1 } else { 0 };
-                let mut last: Option<[u8; 8]> = None;
-                let mut bad: Option<u64> = None;
-                let ptree = schema.tables[parent].tree;
-                r.scan(ix.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
-                    if ix.cols[0].nullable && k[0] != u8::from(ix.cols[0].nulls_first) {
-                        return Ok(true);
-                    }
-                    let mut a = [0u8; 8];
-                    a.copy_from_slice(&k[skip..skip + 8]);
-                    if last != Some(a) {
-                        last = Some(a);
-                        if !r.contains(ptree, &a)? {
-                            bad = Some(u64::from_be_bytes(a));
-                            return Ok(false);
-                        }
-                    }
-                    Ok(true)
-                })?;
-                if let Some(id) = bad {
-                    return Err(ImportError(format!(
-                        "{}.csv: column `{}` references missing {} id {id}",
-                        t.name, col.name, schema.tables[parent].name
-                    )));
-                }
-            }
-        }
-    }
-    // Un export compte ses fichiers : tous chargés, et le compteur reprend.
-    if let Some(e) = manifest.as_ref().and_then(|m| m.files) {
-        if e.rows != files.loaded {
-            return Err(ImportError(format!(
-                "{MANIFEST}: import_file_count: {} file(s) loaded, but `{MANIFEST_FILES}` says {}; the export is incomplete or was changed: export again",
-                files.loaded, e.rows
-            )));
-        }
-        files.next = files.next.max(e.next_id);
-    }
-    // Validation durable finale.
+    // Une seule transaction (rapport n° 38) : tout refus, jusqu'au contrôle
+    // des clés étrangères et au compte des fichiers, laisse la base telle
+    // qu'avant l'import. Les écritures passent sans journal d'annulation
+    // (`put_raw`) : la mémoire reste bornée par le cache de redb, pas par
+    // le nombre de lignes.
     store.write(true, |w| {
+        for (ti, t) in schema.tables.iter().enumerate() {
+            let path = dir.join(format!("{}.csv", t.name));
+            let expected = manifest.as_ref().and_then(|m| m.tables[ti]);
+            let text = match std::fs::read_to_string(&path) {
+                Ok(s) => s,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    if expected.is_some() {
+                        return Err(ImportError(format!(
+                            "{}.csv is missing, but {MANIFEST} lists it; the export is incomplete: export again",
+                            t.name
+                        )));
+                    }
+                    continue;
+                }
+                Err(e) => return Err(ImportError(format!("{}: {e}", path.display()))),
+            };
+            let file = format!("{}.csv", t.name);
+            let exact = Exact {
+                on: manifest.is_some(),
+                expected,
+            };
+            let n = import_table(w, schema, ti, &file, &text, &enums, hash, exact, &mut files)?;
+            w.flush_all()?;
+            stats.push((t.name.clone(), n));
+        }
+        check_references(w, schema)?;
+        // Un export compte ses fichiers : tous chargés, et le compteur reprend.
+        if let Some(e) = manifest.as_ref().and_then(|m| m.files) {
+            if e.rows != files.loaded {
+                return Err(ImportError(format!(
+                    "{MANIFEST}: import_file_count: {} file(s) loaded, but `{MANIFEST_FILES}` says {}; the export is incomplete or was changed: export again",
+                    files.loaded, e.rows
+                )));
+            }
+            files.next = files.next.max(e.next_id);
+        }
         if files.loaded > 0 || files.exact {
             w.put_raw(TREE_META, FILE_COUNTER, &files.next.to_le_bytes())?;
         }
-        w.put(TREE_META, b"imported_at", &now_micros().to_le_bytes())
+        w.put(TREE_META, b"imported_at", &now_micros().to_le_bytes())?;
+        Ok(())
     })?;
     Ok(stats)
+}
+
+/// Contrôle des clés étrangères, par valeurs distinctes de l'index.
+fn check_references(r: &WriteTx, schema: &Schema) -> Result<(), ImportError> {
+    for t in &schema.tables {
+        for (ci, col) in t.cols.iter().enumerate() {
+            let Some((parent, _)) = col.references else { continue };
+            let Some(ix) = t.indexes.iter().find(|ix| ix.cols[0].col == ci) else {
+                continue;
+            };
+            let skip = if ix.cols[0].nullable { 1 } else { 0 };
+            let mut last: Option<[u8; 8]> = None;
+            let mut bad: Option<u64> = None;
+            let ptree = schema.tables[parent].tree;
+            r.scan(ix.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, _| {
+                if ix.cols[0].nullable && k[0] != u8::from(ix.cols[0].nulls_first) {
+                    return Ok(true);
+                }
+                let mut a = [0u8; 8];
+                a.copy_from_slice(&k[skip..skip + 8]);
+                if last != Some(a) {
+                    last = Some(a);
+                    if !r.contains(ptree, &a)? {
+                        bad = Some(u64::from_be_bytes(a));
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            })?;
+            if let Some(id) = bad {
+                return Err(ImportError(format!(
+                    "{}.csv: column `{}` references missing {} id {id}",
+                    t.name, col.name, schema.tables[parent].name
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Lecture exacte d'un export : `on` quand le dossier a un manifeste.
@@ -614,7 +620,7 @@ fn load_file(
         }
         None => files.next,
     };
-    files.next = files.next.max(reference + 1);
+    files.next = files.next.max(reference.saturating_add(1));
     files.used.insert(reference);
     files.loaded += 1;
     w.put_raw(TREE_FILES, &id_key(reference), &loaded.content)?;

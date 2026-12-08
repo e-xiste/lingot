@@ -622,8 +622,11 @@ pub fn compile_pages(
                 && view.policy == Policy::Public
                 && view.user_conds.is_empty()
                 && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser))
-                && !crate::compile::any_query(&view.query, &is_user)
-                && !view.checks.iter().any(|k| crate::compile::any_expr(&k.cond, &is_user));
+                && !crate::compile::any_query_all(&view.query, &is_user)
+                && !view
+                    .checks
+                    .iter()
+                    .any(|k| crate::compile::any_expr_all(&k.cond, &is_user));
             dls.push(Download {
                 path: d.path.clone(),
                 segs,

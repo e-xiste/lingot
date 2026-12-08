@@ -3471,13 +3471,13 @@ fn compile_schedules(
 /// chacune de ses branches en dépend ; un `else` absent ou `false` refuse
 /// tout le monde et ne retire rien.
 fn on_user(e: &CExpr) -> bool {
-    compile::any_expr(e, &|n| match n {
+    match e {
         CExpr::SessionUser => true,
         CExpr::Case(whens, els) => {
             !whens.is_empty()
                 && whens.iter().all(|(_, v)| on_user(v))
                 && (on_user(els) || matches!(**els, CExpr::Const(Value::Null | Value::Bool(false))))
         }
-        _ => false,
-    })
+        _ => compile::any_child(e, &on_user, &|q| compile::each_query_cond(q, &on_user)),
+    }
 }

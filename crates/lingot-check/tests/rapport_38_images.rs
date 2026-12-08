@@ -72,7 +72,6 @@ fn witness_a_plain_left_join_on_the_caller_is_private() {
 /// demandent, ce que la décision « public seulement pour une image que tout
 /// appelant voit pareille » exclut (cas `/me/cover`).
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_caller_read_under_a_case_in_a_left_join_is_not_shared() {
     assert!(
         !shared(
@@ -85,7 +84,6 @@ fn a_caller_read_under_a_case_in_a_left_join_is_not_shared() {
 /// Même défaut par un `check` : l'anonyme reçoit 400, un compte reçoit
 /// l'image, et la route est dite `public`.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_check_on_the_caller_under_a_case_is_not_shared() {
     assert!(
         !shared(

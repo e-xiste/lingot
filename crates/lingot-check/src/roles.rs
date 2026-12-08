@@ -968,20 +968,38 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                     };
                     let ncols = schema.tables[*table].cols.len();
                     let mut anchors = Vec::new();
-                    let mut creator = false;
+                    // La ligne créatrice (rapport n° 38) : la ligne créée par
+                    // l'action doit être le conteneur du rôle. Chaque colonne
+                    // qui désigne un conteneur (ni `auth_user`, ni la table
+                    // elle-même) et reçoit une valeur la reçoit d'une ligne
+                    // créée, et l'une au moins ; sans conteneur écrit, un rôle
+                    // global : une colonne de compte reçoit un compte créé.
+                    let mut made_container = false;
+                    let mut other_container = false;
+                    let mut made_account = false;
                     for c in 1..ncols {
                         let Some(d) = id_domain(schema, *table, c) else {
                             continue;
                         };
-                        if let Some(CExpr::Param(p)) = expr_of(c) {
-                            if made.contains(&(*p, d)) {
-                                creator = true;
-                            }
-                            if d != TABLE_AUTH_USER && d != *table {
-                                anchors.push((*p, d));
+                        let e = expr_of(c);
+                        let is_made = matches!(e, Some(CExpr::Param(p)) if made.contains(&(*p, d)));
+                        if d == TABLE_AUTH_USER {
+                            made_account |= is_made;
+                        } else if d != *table {
+                            if is_made {
+                                made_container = true;
+                            } else if !matches!(e, None | Some(CExpr::Const(Value::Null))) {
+                                other_container = true;
                             }
                         }
+                        if let Some(CExpr::Param(p)) = e
+                            && d != TABLE_AUTH_USER
+                            && d != *table
+                        {
+                            anchors.push((*p, d));
+                        }
                     }
+                    let creator = !other_container && (made_container || made_account);
                     for c in (1..ncols).filter(|c| is_role(*table, *c)) {
                         if let Some(e) = expr_of(c) {
                             writes.push(Write {
@@ -1774,6 +1792,79 @@ fn given(
                     "write into `{}.{gn}` only the row of the user who gives the role, read in that statement or just before it (`{}`), and never change it afterwards; or, if roles may be detached from their giver, say so: `policy {}: {};`",
                     tb.name,
                     giver_let(schema, m, None, &[]),
+                    act.name,
+                    crate::writes::unscoped_with(schema, rule, &act.unscoped, m)
+                );
+                for &r in &role_cols {
+                    add(bad, i, m, r, text.clone(), fix.clone());
+                }
+            }
+        }
+        // Déplacer une ligne (rapport n° 38) : écrire la colonne de son
+        // conteneur ou de son compte la retire de son conteneur d'origine
+        // sans cascade, comme une rétrogradation.
+        let moved = |c: usize| c != g && id_domain(schema, m, c).is_some_and(|d| d != m);
+        for (i, s) in sites.iter().enumerate() {
+            let act = s.action;
+            if act.policy == Policy::Operator && s.launches.is_empty() {
+                continue;
+            }
+            let mut nth = 0;
+            for st in &act.stmts {
+                let cols: Vec<usize> = match st {
+                    CStmt::Update { table, sets, query, .. } if *table == m => {
+                        let slot = query.steps[0].slot;
+                        sets.iter()
+                            .filter(|(c, e)| {
+                                moved(*c) && !matches!(e, CExpr::Col { slot: s2, col } if *s2 == slot && col == c)
+                            })
+                            .map(|x| x.0)
+                            .collect()
+                    }
+                    CStmt::InsertValues {
+                        table, upsert: Some(u), ..
+                    }
+                    | CStmt::InsertSelect {
+                        table, upsert: Some(u), ..
+                    } if *table == m => u
+                        .sets
+                        .iter()
+                        .filter(|(c, e)| {
+                            moved(*c)
+                                && !matches!(e, CExpr::Col { slot, col } if col == c
+                                    && (*slot == u.cur
+                                        || (*slot == u.excluded
+                                            && schema.tables[m].indexes[u.index].cols.iter().any(|k| k.col == *c))))
+                        })
+                        .map(|x| x.0)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let this = nth;
+                if matches!(
+                    st,
+                    CStmt::InsertValues { .. }
+                        | CStmt::InsertSelect { .. }
+                        | CStmt::Update { .. }
+                        | CStmt::Delete { .. }
+                ) {
+                    nth += 1;
+                }
+                let Some(&c) = cols.first() else { continue };
+                let cn = &tb.cols[c].name;
+                let text = format!(
+                    "action `{}`{} writes into `{}.{cn}` of an existing row, in a table where a role given by a member goes with the giver's row (`{}.{gn}`): moving the row takes it out of its container without deleting it, so the cascade does not run and the roles it gave there would outlive its removal",
+                    act.name,
+                    at(sites, files, i, this),
+                    tb.name,
+                    tb.name
+                );
+                let rule = act.policy_text.split(" unscoped (").next().unwrap_or(&act.policy_text);
+                let fix = format!(
+                    "in action `{}`, delete the row instead (`delete from {} where ...;`), so that the cascade on `{}.{gn}` removes the roles it gave, then insert the new row; or, if those roles must outlive the move, say so: `policy {}: {};`",
+                    act.name,
+                    tb.name,
+                    tb.name,
                     act.name,
                     crate::writes::unscoped_with(schema, rule, &act.unscoped, m)
                 );

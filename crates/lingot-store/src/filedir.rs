@@ -81,7 +81,11 @@ pub fn segments(rel: &str, exact: bool) -> Result<(Vec<&str>, Option<u64>), File
         return Ok((segs, None));
     }
     let reference = match segs.as_slice() {
-        [_, r, _] if !r.starts_with('0') && r.bytes().all(|b| b.is_ascii_digit()) => r.parse::<u64>().ok(),
+        [_, r, _] if !r.starts_with('0') && r.bytes().all(|b| b.is_ascii_digit()) => {
+            // `u64::MAX` n'a pas de suivante : le compteur déborderait
+            // (rapport n° 38).
+            r.parse::<u64>().ok().filter(|r| *r < u64::MAX)
+        }
         _ => None,
     };
     match reference {

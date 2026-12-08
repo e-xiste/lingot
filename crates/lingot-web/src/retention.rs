@@ -49,8 +49,10 @@ pub async fn pass(app: &App) -> usize {
     pass_by(app, lingot_store::rows::PURGE_SLICE).await
 }
 
-/// Comme `pass`, par tranches de `budget` entrées (mesures).
+/// Comme `pass`, par tranches de `budget` entrées (mesures). Un budget nul
+/// vaut 1 : une tranche vide n'avancerait jamais (rapport n° 38).
 pub async fn pass_by(app: &App, budget: usize) -> usize {
+    let budget = budget.max(1);
     let mut removed = 0;
     let names: Vec<String> = {
         let live = app.live();

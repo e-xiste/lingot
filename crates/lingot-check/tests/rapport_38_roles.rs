@@ -106,7 +106,6 @@ fn refused(extra_cols: &str, extra: &str) {
 /// éprouvée par la règle, ou `auth_user` pour un rôle global), et qu'aucune
 /// autre colonne identifiante ne reçoit un paramètre non créé.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_row_created_in_an_unrelated_column_does_not_found_a_role() {
     refused(
         ",\n  via id references entries(id) on delete set null",
@@ -130,7 +129,6 @@ policy grab: is_member(:list_id);",
 /// qu'un rôle global (ligne dont il est la seule colonne identifiante), pas
 /// un rôle dans un conteneur désigné par un paramètre.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_new_account_does_not_found_a_role_in_an_existing_list() {
     refused(
         "",
@@ -161,7 +159,6 @@ policy join_as_owner: is_member(:list_id);",
 /// ligne comme une rétrogradation : refusée, correction « supprimer puis
 /// insérer » ou `unscoped`.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn moving_a_giver_row_to_another_list_is_a_removal_without_cascade() {
     refused(
         GIVER,

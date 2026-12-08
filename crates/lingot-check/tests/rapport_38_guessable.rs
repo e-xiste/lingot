@@ -63,7 +63,6 @@ fn flagged(view: &str) {
 
 /// `or` : deux carnets devinés au lieu d'un.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_guessed_id_under_or_is_flagged() {
     flagged(
         "view v(a id, b id) as select n.id, n.title from notes n
@@ -75,7 +74,6 @@ fn a_guessed_id_under_or_is_flagged() {
 /// ces notes ; « un `exists` ne rend rien » ne vaut que pour sa propre
 /// table.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_guessed_id_in_an_exists_that_picks_the_rows_is_flagged() {
     flagged(
         "view v(a id) as select n.id, n.title from notes n
@@ -86,7 +84,6 @@ fn a_guessed_id_in_an_exists_that_picks_the_rows_is_flagged() {
 /// Expression autour du paramètre : le plan y voit une égalité d'index
 /// (`scan (notes)` y est refusé comme inutile, E0406), le rapport non.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_guessed_id_inside_an_expression_is_flagged() {
     flagged(
         "view v(a id) as select n.id, n.title from notes n
@@ -96,7 +93,6 @@ fn a_guessed_id_inside_an_expression_is_flagged() {
 
 /// Intervalle réduit à un point : la même lecture qu'une égalité.
 #[test]
-#[ignore = "rapport 38 : défaut à corriger"]
 fn a_guessed_id_as_both_bounds_of_a_range_is_flagged() {
     flagged(
         "view v(a id) as select n.id, n.title from notes n

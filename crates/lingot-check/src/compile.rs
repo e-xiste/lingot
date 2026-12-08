@@ -319,40 +319,94 @@ const AUTH_FORMS: &str = "account calls are statements of an action: `let uid = 
 
 const INTERVAL_FIX: &str = "an `interval` only lives inside an expression: compare it with another interval (`now() - t.created_at >= interval '2 hours'`) or convert it to whole seconds with `extract(epoch from <interval>)`";
 
-/// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes comprises.
-/// Les opérandes d'une arithmétique, de `extract`, de `date(...)`, de `||`, de
-/// `upper`, de `trim` et de `lpad` ne comptent pas : ni `:id + 1` ni
-/// `upper(:code)` ne comptent, et `session.user_id`, de type `id`, n'y figure
-/// jamais (E0304).
+/// Vrai si `pred` tient pour un nœud de l'expression, sous-requêtes
+/// comprises : chaque sous-expression, à toute profondeur (rapport n° 38 :
+/// `case`, calculs, `||`, fonctions, lectures `json_*` en étaient exclus, et
+/// un `session.user_id` sous un `case` échappait au cache partagé).
 pub fn any_expr(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
-    if pred(e) {
-        return true;
-    }
+    pred(e) || any_child(e, &|x| any_expr(x, pred), &|q| any_query(q, pred))
+}
+
+/// Vrai si `f` tient pour une sous-expression directe de `e`, ou `fq` pour
+/// une de ses sous-requêtes. Le `match` nomme chaque variante, sans `_ =>` :
+/// une variante ajoutée à `CExpr` ne compile pas tant qu'elle n'est pas
+/// rangée ici.
+pub fn any_child(e: &CExpr, f: &dyn Fn(&CExpr) -> bool, fq: &dyn Fn(&Query) -> bool) -> bool {
     match e {
-        CExpr::Lower(a) | CExpr::Length(a) | CExpr::Not(a) | CExpr::IsNull(a, _) | CExpr::InList(a, _) => {
-            any_expr(a, pred)
-        }
-        CExpr::Coalesce(a, b) | CExpr::Cmp(_, a, b) => any_expr(a, pred) || any_expr(b, pred),
-        CExpr::And(v) | CExpr::Or(v) => v.iter().any(|x| any_expr(x, pred)),
-        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => any_query(query, pred),
-        _ => false,
+        CExpr::Lower(a)
+        | CExpr::Length(a)
+        | CExpr::Unary(_, a)
+        | CExpr::Not(a)
+        | CExpr::IsNull(a, _)
+        | CExpr::InList(a, _)
+        | CExpr::Json(_, a) => f(a),
+        CExpr::Coalesce(a, b)
+        | CExpr::Cmp(_, a, b)
+        | CExpr::Arith(_, a, b)
+        | CExpr::Round(_, a, b)
+        | CExpr::Contains(a, b)
+        | CExpr::StartsWith(a, b)
+        | CExpr::Only(a, b) => f(a) || f(b),
+        CExpr::And(v) | CExpr::Or(v) | CExpr::Concat(v) => v.iter().any(f),
+        CExpr::Case(whens, els) => whens.iter().any(|(c, v)| f(c) || f(v)) || f(els),
+        CExpr::Exists { query, .. } | CExpr::Array(query) | CExpr::Scalar(query) => fq(query),
+        CExpr::Const(_)
+        | CExpr::Param(_)
+        | CExpr::SessionUser
+        | CExpr::Col { .. }
+        | CExpr::Now
+        | CExpr::Today
+        | CExpr::SeriesValue(_)
+        | CExpr::EachValue(_)
+        | CExpr::EachIndex(_)
+        | CExpr::Distance(_)
+        | CExpr::Interval(_)
+        | CExpr::Decimal(..)
+        | CExpr::Agg(_)
+        | CExpr::GroupKey(_) => false,
     }
 }
 
-/// Vrai si `pred` tient pour un nœud des conditions et des accès de la requête.
+/// Vrai si `pred` tient pour un nœud des conditions et des accès de la
+/// requête (ce qui choisit les lignes), sous-requêtes comprises.
 pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
-    q.pre.iter().any(|x| any_expr(x, pred))
-        || q.series_exprs().any(|x| any_expr(x, pred))
+    each_query_cond(q, &|x| any_expr(x, pred))
+}
+
+/// Vrai si `pred` tient pour un nœud de toute la requête : conditions,
+/// accès, projection, groupement, agrégats et tri (comme `query_slots`).
+pub fn any_query_all(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
+    each_query_expr(q, &|x| any_expr_all(x, pred))
+}
+
+/// `any_expr`, mais une sous-requête est lue en entier (`any_query_all`).
+pub fn any_expr_all(e: &CExpr, pred: &dyn Fn(&CExpr) -> bool) -> bool {
+    pred(e) || any_child(e, &|x| any_expr_all(x, pred), &|q| any_query_all(q, pred))
+}
+
+/// Vrai si `f` tient pour une expression de premier niveau de la requête
+/// (sans descendre : `f` décide).
+pub fn each_query_expr(q: &Query, f: &dyn Fn(&CExpr) -> bool) -> bool {
+    each_query_cond(q, f)
+        || q.group_by.iter().chain(&q.project).any(f)
+        || q.aggs.iter().any(|a| a.arg.iter().chain(&a.filter).any(f))
+        || q.sort.iter().any(|k| f(&k.expr))
+}
+
+/// Vrai si `f` tient pour une condition ou un accès de premier niveau de la
+/// requête : ce qui choisit les lignes, pas ce qui en est rendu.
+pub fn each_query_cond(q: &Query, f: &dyn Fn(&CExpr) -> bool) -> bool {
+    q.pre.iter().any(f)
+        || q.series_exprs().any(f)
         || q.steps.iter().any(|s| {
             (match &s.access {
-                Access::Point { id } => any_expr(id, pred),
+                Access::Point { id } => f(id),
                 Access::Scan => false,
                 Access::Range { eq, lo, hi, prefix, .. } => {
-                    eq.iter().chain(prefix).any(|x| any_expr(x, pred))
-                        || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
+                    eq.iter().chain(prefix).any(f) || [lo, hi].into_iter().flatten().any(|b| f(&b.0))
                 }
-                Access::Search { .. } => s.access.exprs().into_iter().any(|x| any_expr(x, pred)),
-            }) || s.on.iter().chain(&s.post).any(|x| any_expr(x, pred))
+                Access::Search { .. } => s.access.exprs().into_iter().any(f),
+            }) || s.on.iter().chain(&s.post).any(f)
         })
 }
 
