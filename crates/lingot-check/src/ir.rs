@@ -45,6 +45,143 @@ pub struct Config {
     pub effects_concurrency: usize,
     /// `[effects] timeout_seconds` : délai d'un appel sortant, tout compris.
     pub effects_timeout_seconds: u64,
+    /// Sections `[oidc.<nom>]` : fournisseurs d'identité, dans l'ordre du
+    /// fichier. Vide sans section.
+    pub oidc: Vec<OidcProvider>,
+}
+
+/// Un fournisseur d'identité OpenID Connect (`[oidc.<nom>]`, 8 décembre
+/// 2026). Ne porte jamais le secret lui-même : seulement son nom, lu dans
+/// `LINGOT_SECRET_<secret>` au démarrage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OidcProvider {
+    /// Nom de la section : `/_lingot/oidc/<name>/start`.
+    pub name: String,
+    /// `issuer`, tel qu'écrit : comparé octet pour octet à `iss`.
+    pub issuer: String,
+    pub client_id: String,
+    /// Nom du secret du client (`client_secret = "NOM"`).
+    pub secret: String,
+    /// Portées demandées, `openid` et `email` comprises.
+    pub scopes: Vec<String>,
+    /// URL de retour enregistrée chez le fournisseur ; son chemin est
+    /// `/_lingot/oidc/<name>/callback`.
+    pub redirect_uri: String,
+    /// `allow_http = true` : `http://` admis pour un fournisseur de la boucle
+    /// locale (essais). Faux partout ailleurs.
+    pub allow_http: bool,
+}
+
+/// Fournisseurs d'identité déclarés au plus.
+pub const OIDC_PROVIDERS_MAX: usize = 8;
+
+/// Une URL `http(s)://hôte[:port]/chemin[?requête]` lue par
+/// [`parse_http_url`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpUrl {
+    pub https: bool,
+    /// En minuscules ; `::1` pour `[::1]`.
+    pub host: String,
+    pub port: u16,
+    /// Chemin et chaîne de requête, `/` au moins.
+    pub target: String,
+}
+
+impl HttpUrl {
+    /// L'hôte est la machine elle-même.
+    pub fn loopback(&self) -> bool {
+        matches!(self.host.as_str(), "localhost" | "127.0.0.1" | "::1")
+    }
+
+    /// Valeur de l'en-tête `Host`.
+    pub fn host_header(&self) -> String {
+        let host = if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        };
+        if self.port == if self.https { 443 } else { 80 } {
+            host
+        } else {
+            format!("{host}:{}", self.port)
+        }
+    }
+
+    /// Le chemin, sans la chaîne de requête.
+    pub fn path(&self) -> &str {
+        self.target.split('?').next().unwrap_or("/")
+    }
+}
+
+/// Lit une URL absolue `https://` ou `http://` : hôte nommé (ou `[::1]`),
+/// port facultatif, chemin et requête en ASCII visible, sans fragment ni
+/// `user@`. 2 048 octets au plus. `None` pour toute autre forme.
+pub fn parse_http_url(url: &str) -> Option<HttpUrl> {
+    if url.len() > 2048 || !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains('#') {
+        return None;
+    }
+    let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
+        (true, r)
+    } else {
+        (false, url.strip_prefix("http://")?)
+    };
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, target) = rest.split_at(end);
+    if authority.is_empty() || authority.contains(['@', '\\']) {
+        return None;
+    }
+    let (host, port_text) = if let Some(r) = authority.strip_prefix("[::1]") {
+        if !r.is_empty() && !r.starts_with(':') {
+            return None;
+        }
+        ("::1".to_string(), r.strip_prefix(':'))
+    } else if authority.starts_with('[') {
+        return None;
+    } else {
+        match authority.split_once(':') {
+            Some((h, p)) => (h.to_ascii_lowercase(), Some(p)),
+            None => (authority.to_ascii_lowercase(), None),
+        }
+    };
+    let host_ok = host == "::1"
+        || (host.len() <= 253
+            && host.split('.').all(|label| {
+                !label.is_empty()
+                    && label.len() <= 63
+                    && !label.starts_with('-')
+                    && !label.ends_with('-')
+                    && label.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            }));
+    if !host_ok {
+        return None;
+    }
+    let port = match port_text {
+        None => {
+            if https {
+                443
+            } else {
+                80
+            }
+        }
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => match p.parse::<u16>() {
+            Ok(n) if n > 0 => n,
+            _ => return None,
+        },
+        Some(_) => return None,
+    };
+    let target = if target.is_empty() {
+        "/".to_string()
+    } else if target.starts_with('?') {
+        format!("/{target}")
+    } else {
+        target.to_string()
+    };
+    Some(HttpUrl {
+        https,
+        host,
+        port,
+        target,
+    })
 }
 
 /// Défauts et bornes de la section `[effects]`.
@@ -1541,6 +1678,8 @@ impl Program {
             .effects
             .iter()
             .flat_map(|e| e.secrets.iter().map(String::as_str))
+            // Le secret du client de chaque fournisseur d'identité.
+            .chain(self.config.oidc.iter().map(|o| o.secret.as_str()))
             .collect();
         names.sort_unstable();
         names.dedup();

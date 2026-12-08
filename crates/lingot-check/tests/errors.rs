@@ -566,6 +566,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0514",
+            "",
+            "<a href=\"/_lingot/oidc/acme/start\">Acme</a>",
+            TOML,
+        ),
+        (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",
             HOME,

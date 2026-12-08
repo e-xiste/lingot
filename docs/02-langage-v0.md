@@ -2248,3 +2248,32 @@ policy ads_on_map: public;
 **Coût.** Une ligne écrite ajoute une entrée. La zone est couverte par au plus 32 cellules d'une grille à niveaux (courbe de Morton) ; chaque cellule lue, chaque entrée lue et chaque ligne chargée comptent dans `max_rows_read`. Par distance, la recherche lit des disques de rayon croissant à partir du point et s'arrête quand la page est pleine : la première page ne lit que le voisinage, la page `n` relit ce qui précède son curseur. Par récence, et pour un rectangle, toute la zone est lue puis rangée : une grande zone dans une ville dense peut rendre `too_costly`. Mesures dans `docs/08-decisions.md`.
 
 **Cycle de vie.** Ajouter une vue qui cherche par position dans une table déjà remplie change le schéma : `lingot serve` refuse et montre le plan (`rebuild indexes of <table>`), `lingot migrate` construit l'index. L'index n'est pas une donnée : sauvegarde et restauration le gardent, `lingot export` ne l'écrit pas, `lingot import` le reconstruit. Format de données inchangé (4). `lingot-live` suit : une page qui cherche dans `t` est prévenue par toute écriture de `t`.
+
+## Connexion par un fournisseur d'identité (OIDC) (8 décembre 2026)
+
+Rien dans la source : une section de `lingot.toml` par fournisseur, et un lien dans un gabarit. Lingot sert le flux du code d'autorisation d'OpenID Connect avec PKCE (S256), `state` et `nonce`, et vérifie lui-même le jeton d'identité.
+
+```toml
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # le nom du secret : LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+scopes = "openid email"           # facultatif ; défaut
+```
+
+```html
+<a href="/_lingot/oidc/google/start?then=/account">Continuer avec Google</a>
+```
+
+**Section `[oidc.<nom>]`** (E0130). Nom en minuscules (`[a-z][a-z0-9_]*`, 32 caractères), huit fournisseurs au plus. Obligatoires : `issuer` (URL sans chaîne de requête, comparée octet pour octet à l'`iss` de la découverte et du jeton), `client_id`, `client_secret` (le **nom** d'un secret, lu au démarrage dans `LINGOT_SECRET_<NOM>` comme pour un effet ; `lingot serve` ne démarre pas sans lui), `redirect_uri` (URL absolue de chemin `/_lingot/oidc/<nom>/callback`, à enregistrer chez le fournisseur). Facultatifs : `scopes` (séparées par une espace, `openid` et `email` comprises), `allow_http = true`, qui seul admet `http://` et seulement vers la machine locale (`localhost`, `127.0.0.1`, `[::1]`) : un fournisseur d'essai. `lingot access` liste chaque fournisseur parmi les réglages (`[oidc]`), avec le nom de la variable du secret.
+
+**Lien** (E0514). Un attribut d'URL `/_lingot/oidc/<nom>/start` nomme un fournisseur déclaré, chemin écrit en entier ; seule la chaîne de requête peut porter une interpolation. Paramètre unique, facultatif : `then`, la page où revenir, un chemin du même site (sinon `/`).
+
+**Compte.** Le compte est lié à l'identité (émetteur, `sub`), jamais à l'adresse. À la première connexion, Lingot crée un compte `auth_user` avec l'adresse que le fournisseur dit vérifiée (`email_verified: true`), sans mot de passe, sous les règles de l'inscription : limite `signups_per_minute` (une tentative compte avant tout contrôle), adresse unique. Une adresse déjà portée par un autre compte, même vérifiée, donne `email_taken` et aucune liaison : se connecter d'abord par mot de passe ne lie pas non plus (pas de liaison d'un compte existant en v0). L'adresse d'un compte lié ne suit pas les changements chez le fournisseur. Aucune action de l'application ne s'exécute à la connexion ; un profil se crée ensuite par un formulaire.
+
+**Session.** Comme après `auth_login` : une session neuve (celle que portait le navigateur est fermée), puis 303 vers `then`. `auth_logout` ferme la session locale, pas celle du fournisseur.
+
+**Échecs.** 303 vers `login_page`, le code dans `request.error` : `oidc_state` (`state` absent, inconnu, déjà servi, expiré après dix minutes, commencé par un autre navigateur ou chez un autre fournisseur), `oidc_denied` (le fournisseur rend `error`), `oidc_invalid` (jeton refusé : signature, algorithme autre que RS256 et ES256, clé inconnue, `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, `nonce`, `iss` de retour), `oidc_unavailable` (découverte, clés ou jeton injoignables ou refusés, PKCE refusé), `email_unverified`, `email_invalid`, `email_taken`, `rate_limited` (aussi au-delà de 30 connexions commencées par minute et par client). `X-Lingot-Error` porte le détail, sans code, jeton ni secret.
+
+Hors v0 : liaison d'une identité à un compte existant, déconnexion chez le fournisseur, jeton d'accès et `userinfo`, autres algorithmes (PS256, EdDSA), client public sans secret.

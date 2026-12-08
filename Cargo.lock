@@ -327,6 +327,7 @@ dependencies = [
  "lingot-exec",
  "lingot-store",
  "lingot-syntax",
+ "ring",
  "tokio",
  "tokio-rustls",
  "webpki-roots",

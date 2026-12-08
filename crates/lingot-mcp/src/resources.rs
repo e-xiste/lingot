@@ -88,6 +88,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/auth.md"),
     ),
     (
+        "oidc",
+        "Connexion par un fournisseur d'identité (OIDC) : [oidc.<nom>] dans lingot.toml, lien /_lingot/oidc/<nom>/start",
+        include_str!("../resources/recettes/oidc.md"),
+    ),
+    (
         "comptes",
         "Inscription avec profil, connexion avec redirection selon le rôle (auth_signup, auth_login dans une action)",
         include_str!("../resources/recettes/comptes.md"),

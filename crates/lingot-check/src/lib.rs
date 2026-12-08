@@ -320,10 +320,13 @@ pub fn check(src: &SourceSet) -> Checked {
     let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
     let statics = static_files(src, &mut errs);
     let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
+    // Liens de connexion des gabarits : (fichier, fournisseur, position).
+    let mut oidc_links: Vec<(u32, String, Span)> = Vec::new();
     for (i, (name, text)) in src.templates.iter().enumerate() {
         let file = (tpl_base + i) as u32;
         let (t, e) = parse_template(file, &files[file as usize], text);
         errs.extend(e);
+        oidc_links.extend(t.oidc.iter().map(|(n, sp)| (file, n.clone(), *sp)));
         for (wanted, span) in &t.statics {
             if !src.statics.iter().any(|s| s.0 == *wanted) {
                 let known: Vec<String> = src.statics.iter().map(|s| format!("`/static/{}`", s.0)).collect();
@@ -346,6 +349,29 @@ pub fn check(src: &SourceSet) -> Checked {
         templates.insert(name.clone(), (t, file));
     }
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
+    // Un lien de connexion nomme un fournisseur déclaré (E0514). Sans
+    // configuration lisible, son erreur suffit.
+    if let Some(cfg) = &config {
+        for (file, name, span) in &oidc_links {
+            if cfg.oidc.iter().any(|o| o.name == *name) {
+                continue;
+            }
+            let known: Vec<String> = cfg.oidc.iter().map(|o| format!("`{}`", o.name)).collect();
+            errs.push(Diagnostic::new(
+                "E0514",
+                &files[*file as usize],
+                *span,
+                format!("sign-in link names the identity provider `{name}`, which `lingot.toml` does not declare"),
+                if known.is_empty() {
+                    format!(
+                        "declare it in `lingot.toml`: `[oidc.{name}]` with `issuer`, `client_id`, `client_secret` (the name of a secret) and `redirect_uri`"
+                    )
+                } else {
+                    format!("use a declared provider ({}), or add `[oidc.{name}]` to `lingot.toml`", known.join(", "))
+                },
+            ));
+        }
+    }
 
     let mut d = Decls {
         enums: Vec::new(),

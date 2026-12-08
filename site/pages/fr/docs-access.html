@@ -2,7 +2,7 @@ path: /docs/access/
 section: docs
 title: Accès, écritures et comptes dans Lingot
 h1: Accès et comptes
-description: Règles d'accès, contrôle des écritures, tables d'autorité, insertions, inscription et connexion dans une action, mots de passe, jetons d'API et limites de connexion.
+description: Règles d'accès, contrôle des écritures, tables d'autorité, insertions, inscription et connexion dans une action, mots de passe, jetons d'API, limites de connexion et fournisseurs d'identité (OIDC).
 ---
 <p class="lede">Lingot refuse par défaut : une vue ou une action sans règle ne compile pas, et une action ne modifie que des lignes que sa règle contrôle. Cette page dit ce que le compilateur vérifie, et comment écrire les comptes.</p>
 
@@ -276,6 +276,27 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li><code>[auth] signups_per_minute</code> (300 par défaut) borne les inscriptions par client, réussies ou non.</li>
 <li>Le hachage des mots de passe passe par une file bornée, avec au plus 10 demandes à la fois par client (l'adresse IPv4, ou le préfixe /64 en IPv6) : une rafale reçoit <code>rate_limited</code> au lieu de retenir le serveur.</li>
 <li>Derrière un mandataire, déclarez-le (<code>[server] proxies = 1</code>) pour que le client soit la bonne adresse.</li>
+</ul>
+
+<h2 id="oidc">Connexion par un fournisseur d'identité (OIDC)</h2>
+<p>Un compte peut aussi se connecter par Google, Microsoft ou tout fournisseur OpenID Connect. Rien à écrire dans la source : une section de <code>lingot.toml</code> par fournisseur, et un lien dans la page de connexion.</p>
+```toml
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # le nom du secret : LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+```
+```html
+<a href="/_lingot/oidc/google/start?then=/account">Continuer avec Google</a>
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+```
+<ul>
+<li>Lingot sert le flux du code d'autorisation avec PKCE (S256), <code>state</code> et <code>nonce</code>, et vérifie lui-même le jeton d'identité : signature RS256 ou ES256 par les clés publiées du fournisseur, émetteur, audience, expiration, <code>nonce</code>. Tout autre algorithme est refusé.</li>
+<li>Le compte est lié à l'identité chez le fournisseur (émetteur et <code>sub</code>), <strong>jamais à l'adresse e-mail</strong>. La première connexion crée le compte avec l'adresse que le fournisseur dit vérifiée, sans mot de passe, sous la même limite que l'inscription. Une adresse déjà prise par un autre compte est refusée (<code>email_taken</code>) : personne ne prend un compte en déclarant son adresse chez un autre fournisseur.</li>
+<li>Succès : une session neuve, comme après un mot de passe, puis retour à <code>then</code> (un chemin du même site, sinon <code>/</code>). Échec : retour à la page de connexion avec <code>request.error</code> (<code>oidc_state</code>, <code>oidc_denied</code>, <code>oidc_invalid</code>, <code>oidc_unavailable</code>, <code>email_unverified</code>, <code>email_taken</code>, <code>rate_limited</code>).</li>
+<li><code>https://</code> seulement ; <code>allow_http = true</code> admet un fournisseur d'essai sur la machine locale. <code>lingot serve</code> ne démarre pas sans le secret. Un lien vers un fournisseur non déclaré ne compile pas (E0514), et <code>lingot access</code> liste les fournisseurs parmi les réglages.</li>
+<li>Pas encore : lier une identité à un compte existant, exécuter une action de l'application à la première connexion, se déconnecter chez le fournisseur.</li>
 </ul>
 
 <h2 id="relire">Relire la sécurité</h2>
