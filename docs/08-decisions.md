@@ -2244,3 +2244,21 @@ Binaire : 8 546 752 → 8 566 976 octets (+20 Kio).
 - `PR_SET_DUMPABLE 0` ne protège pas d'un administrateur, ni d'un processus de même compte qui lirait le fichier de données.
 
 **Ressources MCP.** `spec.md` inchangé (19 498 octets) ; recette `images` : « Formulaire entier ≤ `max_request_bytes` (E0130) » (1 939 octets) ; fiche E0130 : `max_request_bytes` ajouté à la liste des clés, payé par « variable majuscule » retiré (le message du compilateur le dit), sous 1 000 octets.
+
+## Composants d'interface : ExhaustiveUI et Tailwind 4 (8 décembre 2026)
+
+**Demande.** Le propriétaire veut des composants riches (formulaires, et les composants habituels d'un site), d'une vraie qualité d'interface, avec des options que l'agent déclare. Il demande de suivre ExhaustiveUI (sa bibliothèque Angular, MIT, fork de PrimeNG), qui s'appuie sur Tailwind 4. Le temps de chargement (SEO) et le poids du CSS et du JS comptent.
+
+**Thèmes.** Accord du propriétaire, le 8 décembre 2026, pour reprendre directement les paquets `themes` (jetons des préréglages Aura, Lara, Material, Nora) et `styles` (CSS de chaque composant) d'ExhaustiveUI. On garde les mentions de licence (e-xiste, OpenNG, PrimeTek).
+
+**Tailwind : Lingot produit lui-même le CSS, en Rust, à la compilation.** Le propriétaire m'a laissé juge. Raisons :
+- **Un seul binaire.** Exiger le CLI Tailwind ferait entrer Node dans la chaîne de construction et dans l'image.
+- **Pas de compilateur Tailwind 4 en Rust.** Le moteur Oxide de Tailwind 4 n'écrit pas en Rust la génération des classes, seulement leur repérage dans les fichiers.
+- **Un vocabulaire borné.** Lingot reprend les noms et les valeurs de Tailwind 4 (que les agents connaissent déjà, donc aucun vocabulaire à apprendre), mais seulement un sous-ensemble fermé et documenté.
+- **Refus à la compilation.** Une classe inconnue de ce sous-ensemble est une erreur de compilation, avec une correction proposée. On choisit l'option la plus stricte.
+- **Seules les classes employées.** La feuille ne contient que les classes présentes dans les gabarits, les jetons du thème employés et le CSS des composants employés. Elle est minifiée, précompressée, servie sous un nom haché et mise en cache pour toujours.
+- **Mêmes variables que Tailwind 4.** Les variables du thème suivent les conventions de Tailwind 4 (`--color-*`, `--spacing`, `--radius-*`) et sont reliées aux jetons d'ExhaustiveUI.
+
+**JavaScript.** Aucun sur une page sans composant interactif. Un composant ne charge que son propre module, et seulement sur les pages où il est employé. Chaque composant marche sans JavaScript : un formulaire s'envoie et une liste s'ouvre avec les éléments natifs.
+
+**Budgets vérifiés par `lingot check`.** Poids du CSS et du JS par page, et règles SEO de base : `title`, `h1`, `alt`, largeur et hauteur des images.
