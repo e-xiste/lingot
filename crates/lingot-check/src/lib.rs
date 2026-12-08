@@ -332,7 +332,12 @@ pub fn check(src: &SourceSet) -> Checked {
     let toml_file = files.len();
     files.push("lingot.toml".to_string());
     let msg_base = files.len();
-    files.extend(src.messages.iter().map(|m| format!("messages/{}", m.0)));
+    // Un dossier ou un lien y figure sous `nom/` : nommé sans la barre.
+    files.extend(
+        src.messages
+            .iter()
+            .map(|m| format!("messages/{}", m.0.strip_suffix('/').unwrap_or(&m.0))),
+    );
 
     let mut errs: Vec<Diagnostic> = Vec::new();
     for (name, cause) in &src.unreadable {
@@ -416,14 +421,17 @@ pub fn check(src: &SourceSet) -> Checked {
         .enumerate()
         .map(|(i, (n, t))| (n.clone(), t.clone(), (msg_base + i) as u32))
         .collect();
+    let unreadable: Vec<String> = src.unreadable.iter().map(|u| u.0.clone()).collect();
     let messages = i18n::load(
         config
             .as_ref()
             .map(|c| c.languages.as_slice())
             .filter(|l| !l.is_empty()),
+        config.is_none(),
         src.toml.as_deref(),
         toml_file as u32,
         &catalogs,
+        &unreadable,
         &templates,
         &files,
         &mut errs,
