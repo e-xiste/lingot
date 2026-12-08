@@ -94,17 +94,17 @@ pub(crate) fn signatures(c: &mut Compiler, decls: &[&ast::EffectDecl]) -> Vec<Si
     out
 }
 
-struct Url {
-    https: bool,
-    host: String,
-    port: u16,
-    path: Vec<EffectSeg>,
+pub(crate) struct Url {
+    pub(crate) https: bool,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) path: Vec<EffectSeg>,
 }
 
 const URL_FORM: &str = "write a literal URL such as `\"https://api.example.com/v1/items/{id}\"`: `https://`, a host name, an optional port, then a path whose `{name}` segments are parameters of the effect";
 
 /// Découpe l'URL littérale. Rend (message, correction) si elle est refusée.
-fn parse_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, String)> {
+pub(crate) fn parse_url(url: &str, params: &[ParamDef]) -> Result<Url, (String, String)> {
     let bad = |msg: String| Err((msg, URL_FORM.to_string()));
     let (https, rest) = if let Some(r) = url.strip_prefix("https://") {
         (true, r)

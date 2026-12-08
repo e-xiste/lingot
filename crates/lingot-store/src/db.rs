@@ -289,6 +289,12 @@ impl ReadTx {
         let t = self.txn.open_table(def(&self.trees[tree]))?;
         Ok(self.tables[tree].get_or_init(|| t))
     }
+
+    /// Nombre d'entrées d'un arbre, sans parcours (redb le garde dans la
+    /// racine de l'arbre). Sert à la supervision (sessions enregistrées).
+    pub fn len(&self, tree: usize) -> Result<u64, StoreError> {
+        Ok(self.table(tree)?.len()?)
+    }
 }
 
 fn scan_table<T: ReadableTable<Bytes, Bytes>>(

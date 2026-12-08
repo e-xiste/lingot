@@ -180,7 +180,7 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert et recharge. Servir, importer : `lingot://recettes/exploitation`, schéma : `lingot://recettes/migrations`.
+`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert. Recettes `lingot://recettes/exploitation` (servir, importer), `migrations` (schéma), `supervision`.
 
 ## Précisions
 

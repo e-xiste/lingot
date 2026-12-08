@@ -36,7 +36,11 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
         effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
+        monitor_alerts: None,
     };
+    // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
+    let mut alerts_line: Option<usize> = None;
+    let mut alerts = AlertKeys::default();
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)
     let mut token_env: Option<String> = None;
     let mut op_header: Option<String> = None;
@@ -64,17 +68,22 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "operator" {
                 op_line.get_or_insert(ln);
             }
+            if section == "monitor.alerts" {
+                alerts_line.get_or_insert(ln);
+            }
             if !matches!(
                 section.as_str(),
-                "server" | "auth" | "data" | "operator" | "uploads" | "effects" | "api.errors"
+                "server" | "auth" | "data" | "operator" | "uploads" | "effects" | "api.errors" | "monitor.alerts"
             ) {
                 fail(
                     ln,
                     format!("unknown section `[{section}]`"),
                     if section == "api" {
                         "the only section of the API is `[api.errors]`, with one `server_code = \"new_name\"` per line"
+                    } else if section == "monitor" {
+                        "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]` and `[api.errors]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]` and `[monitor.alerts]`"
                     },
                 );
                 ok = false;
@@ -373,11 +382,91 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "monitor.alerts.webhook" => match as_str(val).map(|u| (crate::effects::parse_url(&u, &[]), u)) {
+                Some((Ok(url), raw)) => {
+                    let path: String = url
+                        .path
+                        .iter()
+                        .map(|s| match s {
+                            crate::ir::EffectSeg::Lit(l) => l.as_str(),
+                            crate::ir::EffectSeg::Param(_) => "",
+                        })
+                        .collect();
+                    alerts.webhook = Some((raw, url.https, url.host, url.port, path));
+                }
+                Some((Err((msg, _)), _)) => {
+                    fail(
+                        ln,
+                        format!("`webhook`: {}", msg.replace("effect URL", "URL")),
+                        "write `webhook = \"https://hooks.example.com/lingot\"`: `https://`, a host, an optional port and a fixed path, without `{param}`, query string or fragment (`http://` only for `localhost`)",
+                    );
+                    ok = false;
+                }
+                None => {
+                    fail(
+                        ln,
+                        "`webhook` must be a quoted URL".into(),
+                        "write `webhook = \"https://hooks.example.com/lingot\"`",
+                    );
+                    ok = false;
+                }
+            },
+            "monitor.alerts.secret" => match as_str(val) {
+                Some(s)
+                    if s.starts_with(|c: char| c.is_ascii_uppercase())
+                        && s.len() <= 64
+                        && s.bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') =>
+                {
+                    alerts.secret = Some(s)
+                }
+                _ => {
+                    fail(
+                        ln,
+                        "`secret` must be the quoted name of a secret: uppercase letters, digits and `_`, starting with a letter".into(),
+                        "write `secret = \"ALERTS\"` and set `LINGOT_SECRET_ALERTS` in the environment: it is sent as `Authorization: Bearer <value>`",
+                    );
+                    ok = false;
+                }
+            },
+            "monitor.alerts.error_rate_percent" => match val.parse::<u32>() {
+                Ok(n) if (1..=100).contains(&n) => alerts.error_rate = Some(n),
+                _ => {
+                    fail(
+                        ln,
+                        "`error_rate_percent` must be a number between 1 and 100".into(),
+                        "write `error_rate_percent = 5`: alert when more than 5 % of the requests of the last 5 minutes answered 5xx",
+                    );
+                    ok = false;
+                }
+            },
+            "monitor.alerts.p95_ms" => match val.parse::<u64>() {
+                Ok(n) if (1..=600_000).contains(&n) => alerts.p95_ms = Some(n),
+                _ => {
+                    fail(
+                        ln,
+                        "`p95_ms` must be a number of milliseconds between 1 and 600000".into(),
+                        "write `p95_ms = 500`: alert when a route's p95 latency stays above 500 ms for 3 minutes",
+                    );
+                    ok = false;
+                }
+            },
+            "monitor.alerts.jobs_pending" => match val.parse::<u64>() {
+                Ok(n) if (1..=10_000_000).contains(&n) => alerts.jobs_pending = Some(n),
+                _ => {
+                    fail(
+                        ln,
+                        "`jobs_pending` must be a number between 1 and 10000000".into(),
+                        "write `jobs_pending = 1000`: alert when more than 1000 outgoing calls and batch jobs wait",
+                    );
+                    ok = false;
+                }
+            },
             _ => {
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the section `[api.errors]`",
                 );
                 ok = false;
             }
@@ -410,6 +499,40 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             ok = false;
         }
     }
+    if let Some(ln) = alerts_line {
+        let thresholds = alerts.error_rate.is_some() || alerts.p95_ms.is_some() || alerts.jobs_pending.is_some();
+        match alerts.webhook.take() {
+            Some((webhook, https, host, port, path)) if thresholds => {
+                cfg.monitor_alerts = Some(crate::ir::MonitorAlerts {
+                    webhook,
+                    https,
+                    host,
+                    port,
+                    path,
+                    secret: alerts.secret.take(),
+                    error_rate_percent: alerts.error_rate,
+                    p95_ms: alerts.p95_ms,
+                    jobs_pending: alerts.jobs_pending,
+                })
+            }
+            // Une clé fautive a déjà son erreur.
+            _ if !ok => {}
+            webhook => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    FILE,
+                    Span::new(file, ln as u32 + 1, 1),
+                    if webhook.is_none() {
+                        "section `[monitor.alerts]` has no `webhook`".to_string()
+                    } else {
+                        "section `[monitor.alerts]` has no threshold".to_string()
+                    },
+                    "give `webhook = \"https://...\"` and at least one of `error_rate_percent`, `p95_ms`, `jobs_pending`, or remove the section (the monitor itself needs no configuration)",
+                ));
+                ok = false;
+            }
+        }
+    }
     if cfg.data_path.is_empty() {
         cfg.data_path = format!("data/{}.redb", cfg.name);
     }
@@ -432,6 +555,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         ok = false;
     }
     ok.then_some(cfg)
+}
+
+/// Clés lues de `[monitor.alerts]`, contrôlées ensemble à la fin.
+#[derive(Default)]
+struct AlertKeys {
+    /// (URL écrite, https, hôte, port, chemin).
+    webhook: Option<(String, bool, String, u16, String)>,
+    secret: Option<String>,
+    error_rate: Option<u32>,
+    p95_ms: Option<u64>,
+    jobs_pending: Option<u64>,
 }
 
 /// Forme lexicale d'un chemin : sans `.`, sans `/` final, `..` résolus

@@ -24,6 +24,12 @@ pub enum Target {
     /// L'opérateur clôt les travaux par lots d'un compte :
     /// `DELETE /_lingot/jobs/batches?user={id}`.
     BatchesCancel,
+    /// Tableau de bord de la supervision : `GET /_lingot/monitor`.
+    Monitor,
+    /// Ses mesures en JSON : `GET /_lingot/monitor.json`.
+    MonitorJson,
+    /// Son journal : `GET /_lingot/monitor/logs`.
+    MonitorLogs,
 }
 
 #[derive(Default)]
@@ -136,6 +142,21 @@ impl Router {
         );
         // Réservée à l'opérateur : sans le secret, la route n'existe pas.
         r.add(&[Some("_lingot"), Some("jobs")], Method::Get, true, Target::Jobs);
+        // La supervision : cachée comme les routes de l'opérateur (son accès
+        // est jugé par `monitor::page::serve`).
+        r.add(&[Some("_lingot"), Some("monitor")], Method::Get, true, Target::Monitor);
+        r.add(
+            &[Some("_lingot"), Some("monitor.json")],
+            Method::Get,
+            true,
+            Target::MonitorJson,
+        );
+        r.add(
+            &[Some("_lingot"), Some("monitor"), Some("logs")],
+            Method::Get,
+            true,
+            Target::MonitorLogs,
+        );
         let batches = [Some("_lingot"), Some("jobs"), Some("batches")];
         r.add(&batches, Method::Delete, true, Target::BatchesCancel);
         r.add(

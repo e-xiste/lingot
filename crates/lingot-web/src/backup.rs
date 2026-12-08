@@ -26,6 +26,13 @@ use std::time::{Duration, Instant};
 /// La ligne que le client envoie.
 pub const REQUEST: &str = "lingot-backup 1";
 
+/// `lingot monitor` : les mesures du serveur, une ligne `ok <json>`.
+pub const MONITOR_REQUEST: &str = "lingot-monitor 1";
+
+/// `lingot monitor` : un ticket du tableau de bord, une ligne
+/// `ok <ticket> <port>` (voir `monitor::access`).
+pub const TICKET_REQUEST: &str = "lingot-monitor-ticket 1";
+
 /// Taille maximale de la demande, fin de ligne comprise.
 const REQUEST_MAX: usize = 64;
 
@@ -211,7 +218,20 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
         Ok::<(), std::io::Error>(())
     };
     let ok = matches!(tokio::time::timeout(REQUEST_TIMEOUT, read).await, Ok(Ok(())));
-    let line = if !ok || buf.strip_suffix(b"\n") != Some(REQUEST.as_bytes()) {
+    let asked = buf.strip_suffix(b"\n");
+    // La supervision : même socket, mêmes droits (le compte du serveur).
+    if ok && asked == Some(MONITOR_REQUEST.as_bytes()) {
+        let live = app.live();
+        let body = crate::monitor::page::json(&app, &live, crate::monitor::page::Range::Hour, false);
+        send(&stream, format!("ok {body}\n").as_bytes()).await;
+        return;
+    }
+    if ok && asked == Some(TICKET_REQUEST.as_bytes()) {
+        let port = app.live().program.config.port;
+        send(&stream, format!("ok {} {port}\n", app.monitor_ticket()).as_bytes()).await;
+        return;
+    }
+    let line = if !ok || asked != Some(REQUEST.as_bytes()) {
         "err bad_request\n".to_string()
     } else {
         let store = app.store.clone();

@@ -103,14 +103,23 @@ async fn run(app: Arc<App>) {
             running.spawn(async move {
                 let res = app.writer.send(program, Write::Scheduled { action }).await;
                 flag.store(false, Ordering::Release);
+                use crate::monitor::journal::{EntryKind, Level};
+                let route = format!("schedule {name}");
                 match res {
                     Ok(w) if w.skipped => {}
                     Ok(_) => {
                         app.schedule_runs.fetch_add(1, Ordering::Relaxed);
+                        app.monitor
+                            .journal
+                            .event(Level::Info, EntryKind::Job, &route, "ran", "");
                     }
                     Err(e) => {
                         app.schedule_failures.fetch_add(1, Ordering::Relaxed);
-                        eprintln!("lingot: schedule `{name}` failed: {}", crate::app::exec_code(&e));
+                        let code = crate::app::exec_code(&e);
+                        eprintln!("lingot: schedule `{name}` failed: {code}");
+                        app.monitor
+                            .journal
+                            .event(Level::Error, EntryKind::Job, &route, code, "");
                     }
                 }
             });

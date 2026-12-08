@@ -160,13 +160,17 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
     // aucune action ne reçoit des paramètres qu'elle ne saurait pas lire.
     let Some(ei) = program.effects.iter().position(|e| e.name == job.effect) else {
         log(&job.effect, id, "failed: the effect is no longer declared");
-        let _ = write(settle(None, Vec::new(), 0, String::new(), None, false)).await;
+        let done = settle(None, Vec::new(), 0, String::new(), None, false);
+        note(&app, &job.effect, &done);
+        let _ = write(done).await;
         return id;
     };
     let effect = &program.effects[ei];
     let Some(values) = job.values(&effect.params, &live.enums) else {
         log(&job.effect, id, "failed: its parameters no longer match the effect");
-        let _ = write(settle(None, Vec::new(), 0, String::new(), None, false)).await;
+        let done = settle(None, Vec::new(), 0, String::new(), None, false);
+        note(&app, &job.effect, &done);
+        let _ = write(done).await;
         return id;
     };
     let timeout = Duration::from_secs(program.config.effects_timeout_seconds);
@@ -174,7 +178,9 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
         // Requête impossible à écrire : aucune tentative n'y changera rien.
         Err(why) => {
             log(&job.effect, id, &format!("failed: {why}"));
-            let _ = write(settle(Some(ei), values, 0, String::new(), None, false)).await;
+            let done = settle(Some(ei), values, 0, String::new(), None, false);
+            note(&app, &job.effect, &done);
+            let _ = write(done).await;
             return id;
         }
         Ok(out) => match client.call(&out, id, timeout).await {
@@ -192,6 +198,9 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
             }
         },
     };
+    app.monitor
+        .effect_attempts
+        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let verdict = classify(status);
     let next = match verdict {
         Verdict::Success => settle(Some(ei), values, status, body, json, true),
@@ -219,6 +228,7 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
             settle(Some(ei), values, status, body, json, false)
         }
     };
+    note(&app, &job.effect, &next);
     match write(next).await {
         Ok(w) => {
             if let Some(why) = w.job_error {
@@ -229,6 +239,31 @@ async fn deliver(app: Arc<App>, live: Arc<Live>, client: Arc<Client>, id: u64, a
         Err(e) => log(&job.effect, id, &format!("not recorded: {}", crate::app::exec_code(&e))),
     }
     id
+}
+
+/// Compte l'issue d'une tentative et l'écrit au journal (nom de l'effet,
+/// statut ; ni paramètre, ni en-tête, ni corps).
+fn note(app: &App, effect: &str, next: &JobWrite) {
+    use crate::monitor::journal::{Entry, EntryKind, Level};
+    use std::sync::atomic::Ordering;
+    let m = &app.monitor;
+    let (level, code, status) = match next {
+        JobWrite::Retry { status, .. } => {
+            m.effect_retries.fetch_add(1, Ordering::Relaxed);
+            (Level::Warn, "retry", *status)
+        }
+        JobWrite::Settle { ok: true, status, .. } => (Level::Info, "delivered", *status),
+        JobWrite::Settle { status, .. } => {
+            m.effect_failures.fetch_add(1, Ordering::Relaxed);
+            (Level::Error, "failed", *status)
+        }
+        _ => return,
+    };
+    if m.journal.active() {
+        let mut e = Entry::event(level, EntryKind::Job, &format!("effect {effect}"), code, "");
+        e.status = status;
+        m.journal.send(e);
+    }
 }
 
 fn timestamp(micros: i64) -> String {

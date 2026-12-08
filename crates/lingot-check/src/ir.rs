@@ -45,6 +45,30 @@ pub struct Config {
     pub effects_concurrency: usize,
     /// `[effects] timeout_seconds` : délai d'un appel sortant, tout compris.
     pub effects_timeout_seconds: u64,
+    /// `[monitor.alerts]` : alertes de la supervision ; `None` sans la section.
+    pub monitor_alerts: Option<MonitorAlerts>,
+}
+
+/// `[monitor.alerts]` : seuils de la supervision et webhook prévenu quand
+/// l'un d'eux est franchi (8 décembre 2026). Au moins un seuil.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MonitorAlerts {
+    /// L'URL telle qu'écrite.
+    pub webhook: String,
+    pub https: bool,
+    pub host: String,
+    pub port: u16,
+    /// Chemin, encodé, sans chaîne de requête.
+    pub path: String,
+    /// Nom du secret (`LINGOT_SECRET_<NOM>`) envoyé en
+    /// `Authorization: Bearer` ; `None` : pas d'en-tête.
+    pub secret: Option<String>,
+    /// Part de réponses 5xx sur 5 minutes, en pour cent.
+    pub error_rate_percent: Option<u32>,
+    /// p95 d'une route sur une minute, en millisecondes.
+    pub p95_ms: Option<u64>,
+    /// Travaux en attente (appels sortants et travaux par lots).
+    pub jobs_pending: Option<u64>,
 }
 
 /// Défauts et bornes de la section `[effects]`.
@@ -1542,6 +1566,10 @@ impl Program {
             .iter()
             .flat_map(|e| e.secrets.iter().map(String::as_str))
             .collect();
+        // Le secret du webhook des alertes (`[monitor.alerts] secret`).
+        if let Some(s) = self.config.monitor_alerts.as_ref().and_then(|a| a.secret.as_deref()) {
+            names.push(s);
+        }
         names.sort_unstable();
         names.dedup();
         names

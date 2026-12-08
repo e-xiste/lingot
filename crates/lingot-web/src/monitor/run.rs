@@ -1,0 +1,178 @@
+//! L'échantillonneur : une tâche tokio par serveur, réveillée toutes les
+//! 10 s (alignées sur l'horloge). Elle relève les compteurs, la mémoire et
+//! le CPU du processus, la taille de la base, les sessions et les files ;
+//! ferme les cases des séries ; juge les alertes à chaque minute ; écrit le
+//! fichier des séries toutes les cinq minutes. Rien de cela ne passe par le
+//! fil d'écriture ni par une transaction des requêtes : deux lectures
+//! immédiates (compteurs des files, taille d'un arbre) et des fichiers de
+//! `/proc`.
+
+use super::series::{self, Now, Snap};
+use super::{alerts, persist, sys};
+use crate::app::App;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+/// Pas de l'échantillonneur, en secondes.
+pub const TICK_SECS: u64 = 10;
+/// Écriture du fichier des séries, en secondes.
+pub const SAVE_EVERY_SECS: u64 = 300;
+
+pub(crate) struct Guard(tokio::task::AbortHandle);
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+pub(crate) fn start(app: Arc<App>) -> Guard {
+    Guard(tokio::spawn(run(app)).abort_handle())
+}
+
+async fn run(app: Arc<App>) {
+    tick(&app);
+    let mut saved = now_secs();
+    loop {
+        let now = lingot_store::value::now_micros();
+        let step = TICK_SECS as i64 * 1_000_000;
+        let wait = step - now.rem_euclid(step);
+        tokio::time::sleep(Duration::from_micros(wait as u64 + 1_000)).await;
+        tick(&app);
+        if now_secs() >= saved + SAVE_EVERY_SECS {
+            saved = now_secs();
+            let app = app.clone();
+            let _ = tokio::task::spawn_blocking(move || save(&app)).await;
+        }
+    }
+}
+
+fn now_secs() -> u64 {
+    (lingot_store::value::now_micros() / 1_000_000) as u64
+}
+
+/// Relève les valeurs instantanées.
+fn gauges(app: &App) -> Now {
+    let m = &app.monitor;
+    let g = &m.gauges;
+    let (rss, _, threads) = sys::process();
+    g.rss_bytes.store(rss, Ordering::Relaxed);
+    g.threads.store(threads, Ordering::Relaxed);
+    let data = m.data_path.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(len) = data.and_then(|p| p.metadata().ok()).map(|md| md.len()) {
+        g.db_bytes.store(len, Ordering::Relaxed);
+    }
+    if let Ok(r) = app.store.read() {
+        if let Ok(n) = r.len(lingot_store::schema::TREE_AUTH_SESSIONS) {
+            g.sessions.store(n, Ordering::Relaxed);
+        }
+        if let Ok([p, d, f]) = lingot_exec::jobs::counts(&r) {
+            g.effects_pending.store(p, Ordering::Relaxed);
+            g.effects_done.store(d, Ordering::Relaxed);
+            g.effects_failed.store(f, Ordering::Relaxed);
+        }
+        if let Ok([p, d, f]) = lingot_exec::batches::counts(&r) {
+            g.batches_pending.store(p, Ordering::Relaxed);
+            g.batches_done.store(d, Ordering::Relaxed);
+            g.batches_failed.store(f, Ordering::Relaxed);
+        }
+    }
+    let file = m.file.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    if let Some(len) = file.and_then(|p| p.metadata().ok()).map(|md| md.len()) {
+        g.monitor_file_bytes.store(len, Ordering::Relaxed);
+    }
+    Now {
+        live_streams: app.live_streams.load(Ordering::Relaxed) as u64,
+        sessions: g.sessions.load(Ordering::Relaxed),
+        db_bytes: g.db_bytes.load(Ordering::Relaxed),
+        rss_bytes: rss,
+        effects_pending: g.effects_pending.load(Ordering::Relaxed),
+        batches_pending: g.batches_pending.load(Ordering::Relaxed),
+        batches_failed: g.batches_failed.load(Ordering::Relaxed),
+    }
+}
+
+/// Une copie des compteurs cumulés.
+pub fn snap(app: &App, routes: &super::Routes) -> Snap {
+    let m = &app.monitor;
+    let w = &m.writes;
+    let (_, cpu_us, _) = sys::process();
+    let rest = [
+        w.commits.load(Ordering::Relaxed),
+        w.writes.load(Ordering::Relaxed),
+        w.commit_us.load(Ordering::Relaxed),
+        m.effect_failures.load(Ordering::Relaxed),
+        m.effect_retries.load(Ordering::Relaxed),
+        cpu_us,
+    ];
+    Snap::from_routes(
+        routes.list.iter().map(|r| r.snap()).collect(),
+        rest,
+        w.commit_hist.counts(),
+        lingot_store::value::now_micros(),
+    )
+}
+
+/// Un relevé : valeurs instantanées, cases closes, alertes.
+pub fn tick(app: &Arc<App>) {
+    app.monitor.rebase();
+    let live = app.live();
+    let routes = &live.routes;
+    let now = gauges(app);
+    let s = snap(app, routes);
+    // Le CPU de la dernière période, pour l'affichage instantané.
+    let secs = (s.at / 1_000_000) as u64;
+    let mut series = app.monitor.series.lock().unwrap_or_else(|p| p.into_inner());
+    let minute_before = series.cur[1];
+    series.tick(routes, Arc::as_ptr(routes) as usize, s, now, secs);
+    let last = series.last_closed(0, secs);
+    if let Some(p) = series.global[0].get(last) {
+        app.monitor.gauges.cpu_permille.store(p[series::CPU], Ordering::Relaxed);
+    }
+    let minute_closed = minute_before != 0 && series.cur[1] != minute_before;
+    if minute_closed && let Some(cfg) = &live.program.config.monitor_alerts {
+        let jobs = now.effects_pending + now.batches_pending;
+        let mut state = app.monitor.alerts.lock().unwrap_or_else(|p| p.into_inner());
+        let changes = alerts::evaluate(cfg, &series, minute_before, jobs, &mut state);
+        drop(state);
+        drop(series);
+        for c in changes {
+            alerts::notify(app, cfg, c);
+        }
+    }
+}
+
+/// Écrit le fichier des séries, s'il y en a un.
+pub fn save(app: &App) {
+    let Some(path) = app.monitor.file.lock().unwrap_or_else(|p| p.into_inner()).clone() else {
+        return;
+    };
+    let bytes = {
+        let series = app.monitor.series.lock().unwrap_or_else(|p| p.into_inner());
+        persist::encode(&series, &app.monitor.errors(), &app.monitor.slow(), now_secs())
+    };
+    if let Err(e) = persist::write(&path, &bytes) {
+        eprintln!("lingot: cannot write the monitor file `{}`: {e}", path.display());
+    }
+}
+
+/// Lit le fichier des séries au démarrage. Illisible : ignoré, la
+/// supervision repart vide (il sera réécrit).
+pub fn load(app: &App, path: std::path::PathBuf) {
+    if let Ok(bytes) = std::fs::read(&path) {
+        match persist::decode(&bytes) {
+            Some(saved) => {
+                *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = saved.series;
+                app.monitor.restore(saved.errors, saved.slow);
+            }
+            None => eprintln!(
+                "lingot: the monitor file `{}` is unreadable; starting with empty series",
+                path.display()
+            ),
+        }
+    } else {
+        *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = series::Series::empty();
+    }
+    *app.monitor.file.lock().unwrap_or_else(|p| p.into_inner()) = Some(path);
+}

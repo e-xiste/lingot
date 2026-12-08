@@ -33,7 +33,7 @@ use lingot_syntax::json::{self, Json};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock, mpsc};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
 pub type Resp = Response<Full<Bytes>>;
@@ -124,6 +124,8 @@ pub struct Live {
     /// Valeurs des `secret('NOM')` des effets, par nom. Jamais écrites,
     /// jamais rendues : elles ne servent qu'à bâtir un en-tête sortant.
     secrets: HashMap<String, String>,
+    /// Compteurs de la supervision, une entrée par route déclarée.
+    pub routes: Arc<crate::monitor::Routes>,
 }
 
 /// L'en-tête où l'opérateur présente son secret, et le secret attendu.
@@ -198,6 +200,7 @@ impl Live {
             .map(|f| Bytes::copy_from_slice(&f.body))
             .collect();
         Live {
+            routes: Arc::new(crate::monitor::Routes::new(&program)),
             topics: Arc::new(crate::live::Topics::new(&program)),
             program: Arc::new(program),
             router,
@@ -228,17 +231,6 @@ impl Live {
     pub(crate) fn operator_token(&self) -> Option<String> {
         self.gate.as_ref().and_then(|g| g.token.clone())
     }
-}
-
-/// Une ligne du journal des requêtes (mode `serve`).
-pub struct LogLine {
-    pub method: &'static str,
-    pub path: String,
-    pub status: u16,
-    /// Code d'erreur ou raison du refus (`X-Lingot-Error`), vide si tout va bien.
-    pub error: String,
-    pub total_us: u64,
-    pub exec_us: u64,
 }
 
 pub struct App {
@@ -285,7 +277,8 @@ pub struct App {
     hash_queue: HashQueue,
     /// Incrémenté à chaque validation d'écriture.
     pub generation: Arc<AtomicU64>,
-    pub log: Option<mpsc::Sender<LogLine>>,
+    /// Supervision : compteurs, séries, journal, accès au tableau de bord.
+    pub monitor: Arc<crate::monitor::Monitor>,
     /// Horloge de la source : la seule lecture d'heure de `now()`, `today()`
     /// et des défauts de colonne.
     pub clock: Arc<Clock>,
@@ -303,11 +296,23 @@ pub struct App {
     /// Vrai dès que le serveur s'arrête : les connexions finissent leur
     /// requête puis se ferment, les flux `lingot-live` se terminent.
     pub(crate) stopping: tokio::sync::watch::Sender<bool>,
-    /// Accusé du fil du journal des requêtes : un message par vidage demandé
-    /// (voir `flush_log`).
-    pub(crate) log_flushed: Mutex<Option<mpsc::Receiver<()>>>,
     /// Messages `lingot_flash` déjà lus : un cookie rejoué n'affiche rien.
     flash_seen: Mutex<crate::flash::Seen>,
+}
+
+/// Ce qu'une requête apprend en route, pour la supervision : durée
+/// d'exécution (vues lues, ou action écrite) et compte de l'appelant.
+#[derive(Default)]
+pub(crate) struct Trace {
+    pub exec_us: u64,
+    pub user: Option<u64>,
+}
+
+/// Attache le message interne d'une erreur 5xx à la réponse (jamais envoyé
+/// au client) : la supervision le relève, nettoyé.
+fn internal(mut r: Resp, e: &dyn std::fmt::Display) -> Resp {
+    r.extensions_mut().insert(crate::monitor::Internal(e.to_string()));
+    r
 }
 
 /// Ce qui identifie le navigateur pour le jeton CSRF et les messages flash.
@@ -400,6 +405,10 @@ fn is_api(path: &str) -> bool {
 fn base(status: StatusCode, ctype: &'static str, body: impl Into<Bytes>) -> Resp {
     let mut r = Response::new(Full::new(body.into()));
     *r.status_mut() = status;
+    // Place pour les en-têtes d'une page (sécurité, cookies, `X-Request-Id`)
+    // dès la création : agrandir la table en cours de route coûtait autant
+    // que de la remplir (mesuré : 280 ns pour 6 en-têtes, 550 ns pour 7).
+    *r.headers_mut() = HeaderMap::with_capacity(12);
     let h = r.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static(ctype));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -769,7 +778,24 @@ fn api_view_error(live: &Live, view: &View, e: &ExecError) -> Resp {
             StatusCode::from_u16(view.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST),
             code,
         ),
-        _ => api_error(live, exec_status(e), exec_code(e)),
+        _ => with_internal(api_error(live, exec_status(e), exec_code(e)), e),
+    }
+}
+
+/// Le message interne d'une erreur d'exécution : celui de la base, sinon
+/// le code.
+fn exec_message(e: &ExecError) -> String {
+    match e {
+        ExecError::Store(s) => s.to_string(),
+        other => exec_code(other).to_string(),
+    }
+}
+
+/// Attache le message interne si l'erreur est celle de la base (5xx).
+fn with_internal(r: Resp, e: &ExecError) -> Resp {
+    match e {
+        ExecError::Store(s) => internal(r, s),
+        _ => r,
     }
 }
 
@@ -832,7 +858,7 @@ fn exec_page(e: &ExecError, name: &str) -> Resp {
         ExecError::Forbidden => "policy",
         other => exec_code(other),
     };
-    error_why(exec_status(e), reason, &hint)
+    with_internal(error_why(exec_status(e), reason, &hint), e)
 }
 
 /// Valeur d'un argument de vue d'une page ou d'un `download`. Un paramètre
@@ -934,7 +960,7 @@ impl App {
     pub fn new(
         store: Arc<Store>,
         program: Program,
-        log: Option<mpsc::Sender<LogLine>>,
+        log: Option<crate::monitor::journal::Console>,
         dev: bool,
     ) -> Result<Arc<App>, String> {
         App::with_operator(store, program, log, dev, None)
@@ -947,7 +973,7 @@ impl App {
     pub fn with_operator(
         store: Arc<Store>,
         program: Program,
-        log: Option<mpsc::Sender<LogLine>>,
+        log: Option<crate::monitor::journal::Console>,
         dev: bool,
         operator_token: Option<String>,
     ) -> Result<Arc<App>, String> {
@@ -959,7 +985,7 @@ impl App {
     pub fn with_secrets(
         store: Arc<Store>,
         program: Program,
-        log: Option<mpsc::Sender<LogLine>>,
+        log: Option<crate::monitor::journal::Console>,
         dev: bool,
         operator_token: Option<String>,
         secrets: Vec<(String, String)>,
@@ -999,6 +1025,11 @@ impl App {
             }
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
+        let monitor = Arc::new(crate::monitor::Monitor::new(writer.stats.clone()));
+        // Console seule (sans disque) : `prepare` démarre le journal lui-même.
+        if let Some(console) = log {
+            monitor.journal.start(None, console)?;
+        }
         Ok(Arc::new(App {
             store,
             hub,
@@ -1023,7 +1054,7 @@ impl App {
                 HASH_QUEUE_WAIT,
             ),
             generation,
-            log,
+            monitor,
             clock,
             live_changed: tokio::sync::Notify::new(),
             schedule_runs: AtomicU64::new(0),
@@ -1031,7 +1062,6 @@ impl App {
             effects_wake,
             batches_wake,
             stopping: tokio::sync::watch::channel(false).0,
-            log_flushed: Mutex::new(None),
             flash_seen: Mutex::new(crate::flash::Seen::default()),
         }))
     }
@@ -1041,25 +1071,10 @@ impl App {
         *self.stopping.borrow()
     }
 
-    /// Fait écrire au fil du journal toutes les lignes déjà émises, et
-    /// l'attend (une seconde au plus). Une ligne de méthode vide est la
-    /// demande de vidage.
+    /// Fait écrire au fil du journal toutes les entrées déjà remises, et
+    /// l'attend (une seconde au plus).
     pub(crate) fn flush_log(&self) {
-        let (Some(log), Ok(ack)) = (&self.log, self.log_flushed.lock()) else {
-            return;
-        };
-        let Some(ack) = ack.as_ref() else { return };
-        let asked = log.send(LogLine {
-            method: "",
-            path: String::new(),
-            status: 0,
-            error: String::new(),
-            total_us: 0,
-            exec_us: 0,
-        });
-        if asked.is_ok() {
-            let _ = ack.recv_timeout(std::time::Duration::from_secs(1));
-        }
+        self.monitor.journal.flush();
     }
 
     /// Ouvre une lecture pour une requête qui a pris `program`. Refusée si
@@ -1115,6 +1130,23 @@ impl App {
         };
         let mac = |bytes: &[u8]| auth::hmac_sha256(&self.secret, bytes);
         auth::ct_eq(&mac(value.as_bytes()), &mac(token.as_bytes()))
+    }
+
+    /// L'en-tête de l'opérateur est-il présent et juste ?
+    pub(crate) fn is_operator(&self, live: &Live, headers: &HeaderMap) -> bool {
+        self.operator(live, headers)
+    }
+
+    /// Un ticket du tableau de bord (`/_lingot/monitor?ticket=...`), à usage
+    /// unique, valable une minute. Délivré par la socket Unix du serveur à
+    /// `lingot monitor <app>` ; jamais par une route HTTP.
+    pub fn monitor_ticket(&self) -> String {
+        self.monitor.access.ticket(&self.secret)
+    }
+
+    /// Clé du serveur, pour les empreintes des tickets du tableau de bord.
+    pub(crate) fn monitor_key(&self) -> &[u8; 32] {
+        &self.secret
     }
 
     fn csrf(&self, binding: &str) -> String {
@@ -1334,9 +1366,24 @@ impl App {
                 self.in_layout(&live, live.program.fallback_layout, h, &path, r)
             }
         };
-        let mut exec_us = 0u64;
-        let mut resp = match live.router.find(&path, verb) {
+        let mut trace = Trace::default();
+        let request_id = self.monitor.journal.request_id();
+        let found = live.router.find(&path, verb);
+        let slot = live.routes.slot(match &found {
+            Found::Hit(t, _) => Some(*t),
+            _ => None,
+        });
+        let mut resp = match found {
             Found::None => no_route(req.headers()),
+            // Le tableau de bord : jamais public. Sans le secret de
+            // l'opérateur ni le cookie du tableau de bord, la réponse d'une
+            // route inconnue.
+            Found::Hit(target @ (Target::Monitor | Target::MonitorJson | Target::MonitorLogs), _) => {
+                match crate::monitor::page::serve(self, &live, target, &req) {
+                    Some(r) => r,
+                    None => no_route(req.headers()),
+                }
+            }
             // Sans le secret, les méthodes de l'opérateur n'existent pas.
             Found::WrongMethod { open, all } => {
                 let mask = if open != all && self.operator(&live, req.headers()) {
@@ -1376,7 +1423,7 @@ impl App {
                             });
                             match report {
                                 Ok(body) => json(StatusCode::OK, body),
-                                Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                                Err(e) => internal(error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""), &e),
                             }
                         }
                     }
@@ -1413,7 +1460,10 @@ impl App {
                                     Some(n) => json(StatusCode::OK, format!("{{\"cancelled\":{n}}}")),
                                     None => json_error(StatusCode::NOT_FOUND, "not_found"),
                                 },
-                                Err(_) => error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                                Err(e) => internal(
+                                    error_why(StatusCode::INTERNAL_SERVER_ERROR, "internal", ""),
+                                    &exec_message(&e),
+                                ),
                             }
                         }
                     }
@@ -1440,21 +1490,19 @@ impl App {
                 let query = req.uri().query().unwrap_or("");
                 if self.block_reads {
                     // Mesure : la lecture signale au runtime qu'elle bloque.
-                    tokio::task::block_in_place(|| {
-                        self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
-                    })
+                    tokio::task::block_in_place(|| self.page(&live, i, &path, &segs, query, req.headers(), &mut trace))
                 } else {
-                    self.page(&live, i, &path, &segs, query, req.headers(), &mut exec_us)
+                    self.page(&live, i, &path, &segs, query, req.headers(), &mut trace)
                 }
             }
             Found::Hit(Target::Download(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
-                self.download(&live, i, &segs, query, req.headers(), &mut exec_us)
+                self.download(&live, i, &segs, query, req.headers(), &mut trace)
             }
-            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut exec_us).await,
+            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut trace).await,
             Found::Hit(Target::Api(i), segs) => {
                 let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
-                self.api(&live, i, &segs, req, peer, &mut exec_us).await
+                self.api(&live, i, &segs, req, peer, &mut trace).await
             }
         };
         // Mode `dev` : la source courante est fautive, l'ancienne version répond.
@@ -1464,20 +1512,61 @@ impl App {
                 HeaderValue::from_static("stale; see /_lingot/dev/status"),
             );
         }
-        if let Some(log) = &self.log {
-            let _ = log.send(LogLine {
-                method,
-                path,
-                status: resp.status().as_u16(),
-                error: resp
-                    .headers()
-                    .get(ERROR_HEADER)
-                    .and_then(|v| v.to_str().ok())
-                    .unwrap_or("")
-                    .to_string(),
-                total_us: start.elapsed().as_micros() as u64,
-                exec_us,
-            });
+        let status = resp.status().as_u16();
+        let end = Instant::now();
+        let total_us = end.saturating_duration_since(start).as_micros() as u64;
+        let now = self.monitor.wall(end);
+        {
+            let code = resp.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok());
+            let internal = resp
+                .extensions()
+                .get::<crate::monitor::Internal>()
+                .map(|i| i.0.as_str());
+            self.monitor.record(
+                &live.routes,
+                slot,
+                status,
+                total_us,
+                trace.exec_us,
+                code,
+                internal,
+                request_id,
+                now,
+            );
+            use crate::monitor::journal::{Entry, EntryKind, Level};
+            let level = if status >= 500 {
+                Level::Error
+            } else if status >= 400 || code.is_some() {
+                Level::Warn
+            } else {
+                Level::Info
+            };
+            if self.monitor.journal.admit(level, now) {
+                self.monitor.journal.send(Entry {
+                    at: now,
+                    level,
+                    kind: EntryKind::Request,
+                    id: request_id,
+                    route: live.routes.list[slot].name.clone(),
+                    method,
+                    status,
+                    total_us,
+                    exec_us: trace.exec_us,
+                    user: trace.user,
+                    code: code.unwrap_or("").to_string(),
+                    msg: String::new(),
+                    path,
+                });
+            }
+        }
+        // Un 404 ne dit rien, pas même un identifiant : il reste identique,
+        // octet pour octet, à la réponse d'une route inconnue, que la route
+        // soit cachée (opérateur, supervision) ou que la ligne manque. Le
+        // journal garde l'identifiant.
+        let unknown = status == 404;
+        if !unknown && let Ok(v) = HeaderValue::from_bytes(&crate::monitor::journal::id_bytes(request_id)) {
+            resp.headers_mut()
+                .insert(header::HeaderName::from_static("x-request-id"), v);
         }
         resp
     }
@@ -1513,7 +1602,10 @@ impl App {
         query: &str,
         headers: &HeaderMap,
     ) -> Option<Resp> {
-        let judge = || self.page_loads(live, idx, segs, query, headers, &mut 0).err();
+        let judge = || {
+            self.page_loads(live, idx, segs, query, headers, &mut Trace::default())
+                .err()
+        };
         if self.block_reads {
             tokio::task::block_in_place(judge)
         } else {
@@ -1531,7 +1623,7 @@ impl App {
         segs: &[&str],
         query: &str,
         headers: &'h HeaderMap,
-        exec_us: &mut u64,
+        trace: &mut Trace,
     ) -> Result<Loaded<'h, 'p>, Resp> {
         let program = &live.program;
         let page = &program.pages[idx];
@@ -1539,12 +1631,20 @@ impl App {
         // la source.
         let real = now_micros();
         let now = self.clock.at(real);
-        let Ok(r) = self.read(program) else {
-            return Err(error_page(StatusCode::INTERNAL_SERVER_ERROR));
+        let r = match self.read(program) {
+            Ok(r) => r,
+            Err(e) => return Err(internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e)),
         };
-        let Ok(client) = self.client(&r, headers, real) else {
-            return Err(error_page(StatusCode::INTERNAL_SERVER_ERROR));
+        let client = match self.client(&r, headers, real) {
+            Ok(c) => c,
+            Err(e) => {
+                return Err(internal(
+                    error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                    &exec_message(&e),
+                ));
+            }
         };
+        trace.user = client.user;
         // Un anonyme sur une page qui exige une session n'apprend rien de la
         // forme attendue : la connexion avant tout 400.
         let anon = client.user.is_none() && live.page_session[idx];
@@ -1664,7 +1764,7 @@ impl App {
                 Err(e) => return Err(view_page(&e, view)),
             }
         }
-        *exec_us = started.elapsed().as_micros() as u64;
+        trace.exec_us = started.elapsed().as_micros() as u64;
         Ok(Loaded {
             client,
             params,
@@ -1682,7 +1782,7 @@ impl App {
         segs: &[&str],
         query: &str,
         headers: &HeaderMap,
-        exec_us: &mut u64,
+        trace: &mut Trace,
     ) -> Resp {
         let program = &live.program;
         let page = &program.pages[idx];
@@ -1691,7 +1791,7 @@ impl App {
             params,
             soft,
             loads,
-        } = match self.page_loads(live, idx, segs, query, headers, exec_us) {
+        } = match self.page_loads(live, idx, segs, query, headers, trace) {
             Ok(loaded) => loaded,
             Err(resp) => return self.in_layout(live, page.error_layout, headers, path, resp),
         };
@@ -1793,19 +1893,22 @@ impl App {
         segs: &[&str],
         query: &str,
         headers: &HeaderMap,
-        exec_us: &mut u64,
+        trace: &mut Trace,
     ) -> Resp {
         let program = &live.program;
         let dl = &program.downloads[idx];
         let view = &program.views[dl.view];
         let real = now_micros();
         let now = self.clock.at(real);
-        let Ok(r) = self.read(program) else {
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        let r = match self.read(program) {
+            Ok(r) => r,
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
-        let Ok(client) = self.client(&r, headers, real) else {
-            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        let client = match self.client(&r, headers, real) {
+            Ok(c) => c,
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &exec_message(&e)),
         };
+        trace.user = client.user;
         // Comme une page : la connexion avant tout 400 pour un anonyme.
         let anon = client.user.is_none() && view.policy != Policy::Public;
         let Some(pairs) = parse_pairs(query) else {
@@ -1842,7 +1945,7 @@ impl App {
         };
         let started = Instant::now();
         let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
-        *exec_us = started.elapsed().as_micros() as u64;
+        trace.exec_us = started.elapsed().as_micros() as u64;
         let file = match found {
             Ok(res) => match res.rows.into_iter().next().and_then(|row| row.into_iter().next()) {
                 Some(Value::File(f)) => f,
@@ -2232,7 +2335,7 @@ impl App {
     }
 
     /// `POST /_action/<nom>` : formulaire d'une page.
-    async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, peer: IpAddr, exec_us: &mut u64) -> Resp {
+    async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, peer: IpAddr, trace: &mut Trace) -> Resp {
         let program = &live.program;
         let action = &program.actions[idx];
         let headers = req.headers().clone();
@@ -2278,14 +2381,16 @@ impl App {
         // action qui demande une session. Rien n'est lu pour eux.
         let now = now_micros();
         let client = {
-            let Ok(r) = self.read(program) else {
-                return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+            let r = match self.read(program) {
+                Ok(r) => r,
+                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
             };
             match self.client(&r, &headers, now) {
                 Ok(c) => c,
-                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &exec_message(&e)),
             }
         };
+        trace.user = client.user;
         let Some(binding) = client.binding else {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         };
@@ -2626,7 +2731,7 @@ impl App {
         let outcome = self
             .run(live, idx, params, client.user, client.session.map(String::from), peer)
             .await;
-        *exec_us = started.elapsed().as_micros() as u64;
+        trace.exec_us = started.elapsed().as_micros() as u64;
         match outcome {
             Ok(written) => {
                 // L'action décide de la suite si elle rend `redirect` (non
@@ -2682,7 +2787,7 @@ impl App {
         segs: &[String],
         req: Request<Incoming>,
         peer: IpAddr,
-        exec_us: &mut u64,
+        trace: &mut Trace,
     ) -> Resp {
         let program = &live.program;
         let api = &program.apis[idx];
@@ -2705,9 +2810,15 @@ impl App {
             match found {
                 Ok(Some(u)) => Some(u),
                 Ok(None) => return api_error(live, StatusCode::UNAUTHORIZED, "unauthenticated"),
-                Err(_) => return api_error(live, StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                Err(e) => {
+                    return internal(
+                        api_error(live, StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                        &exec_message(&e),
+                    );
+                }
             }
         };
+        trace.user = user;
         // L'authentification avant la validation : sans jeton, une route dont
         // la règle n'est pas `public` répond 401 quoi que porte la requête
         // (chemin, chaîne de requête, `Content-Type`, corps). Un appelant non
@@ -2953,7 +3064,7 @@ impl App {
                     res
                 }
             };
-            *exec_us = started.elapsed().as_micros() as u64;
+            trace.exec_us = started.elapsed().as_micros() as u64;
             match res {
                 Ok(res) => {
                     let mut out = String::with_capacity(4096);
@@ -3013,7 +3124,7 @@ impl App {
                         .await
                 }
             };
-            *exec_us = started.elapsed().as_micros() as u64;
+            trace.exec_us = started.elapsed().as_micros() as u64;
             match (res, &api.returns) {
                 // L'action est validée ; sa réponse est l'objet de la vue,
                 // lue dans une nouvelle transaction, sous sa propre règle. Un
@@ -3049,7 +3160,7 @@ impl App {
                             run_view_sized(&program.schema, &r, view, &vargs, caller, None, None, self.clock.now())
                         })
                     };
-                    *exec_us = started.elapsed().as_micros() as u64;
+                    trace.exec_us = started.elapsed().as_micros() as u64;
                     match res {
                         Ok(res) => {
                             let mut out = String::with_capacity(4096);

@@ -18,6 +18,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/exploitation.md"),
     ),
     (
+        "supervision",
+        "Superviser la production : lingot monitor, lingot logs, /_lingot/monitor, alertes",
+        include_str!("../resources/recettes/supervision.md"),
+    ),
+    (
         "migrations",
         "Changer le schéma d'une base remplie : lingot migrate, déclarations migrate",
         include_str!("../resources/recettes/migrations.md"),

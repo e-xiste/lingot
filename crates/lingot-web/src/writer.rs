@@ -215,6 +215,8 @@ enum Msg {
 #[derive(Clone)]
 pub struct Writer {
     tx: mpsc::Sender<Msg>,
+    /// Compteurs de la supervision : transactions, écritures, durées.
+    pub stats: Arc<crate::monitor::WriteStats>,
 }
 
 /// Taille maximale d'un lot.
@@ -449,6 +451,8 @@ impl Writer {
         on_commit: impl Fn(&Commit) + Send + 'static,
     ) -> Writer {
         let (tx, rx) = mpsc::channel::<Msg>();
+        let stats = Arc::new(crate::monitor::WriteStats::default());
+        let counted = stats.clone();
         let spawned = std::thread::Builder::new().name("lingot-writer".into()).spawn(move || {
             // Un lot (`in batches`) rencontré en regroupant des écritures :
             // il attend la transaction suivante, qui sera la sienne.
@@ -516,6 +520,8 @@ impl Writer {
                 // ordinaire, ou un lot sur `BATCH_SYNC_EVERY`) l'emporte.
                 let durable = !alone || unsynced + 1 >= BATCH_SYNC_EVERY;
                 unsynced = if durable { 0 } else { unsynced + 1 };
+                let began = std::time::Instant::now();
+                let count = jobs.len() as u64;
                 let committed: Result<(), StoreError> = store.write(durable, |w| {
                     for job in jobs {
                         if !same_schema(&current, &job.program) {
@@ -543,6 +549,8 @@ impl Writer {
                     }
                     Ok(())
                 });
+                let failed = replies.iter().filter(|(_, r)| r.is_err()).count() as u64;
+                counted.record(began.elapsed().as_micros() as u64, count, failed, committed.is_ok());
                 match committed {
                     Ok(()) => {
                         let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r)| r.as_ref().is_ok_and(f));
@@ -586,7 +594,7 @@ impl Writer {
         });
         // Sans fil d'écriture, le serveur ne peut rien faire d'utile.
         spawned.expect("cannot start the writer thread");
-        Writer { tx }
+        Writer { tx, stats }
     }
 
     pub async fn send(&self, program: Arc<Program>, write: Write) -> Result<Written, ExecError> {

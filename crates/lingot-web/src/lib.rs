@@ -10,6 +10,7 @@ mod effects;
 mod flash;
 mod limiter;
 pub mod live;
+pub mod monitor;
 pub mod multipart;
 pub mod render;
 pub mod retention;
@@ -18,8 +19,8 @@ mod schedule;
 pub mod text;
 pub mod writer;
 
-use app::{App, Live, LogLine};
-pub use backup::{REQUEST as BACKUP_REQUEST, socket_path as backup_socket_path};
+use app::{App, Live};
+pub use backup::{MONITOR_REQUEST, REQUEST as BACKUP_REQUEST, TICKET_REQUEST, socket_path as backup_socket_path};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -27,7 +28,6 @@ use lingot_check::ir::Program;
 use lingot_check::{SourceSet, check};
 use lingot_store::Store;
 pub use lingot_store::migrate::{Mode as SchemaMode, Outcome as Migration, Refusal};
-use std::io::Write as _;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -153,51 +153,6 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
             format!("cannot open `{}`: {e}", path.display())
         }
     })
-}
-
-/// Démarre le fil du journal des requêtes. Rend son entrée, et le canal où
-/// il accuse chaque vidage demandé (ligne de méthode vide, voir
-/// `App::flush_log`).
-fn start_logger() -> (mpsc::Sender<LogLine>, mpsc::Receiver<()>) {
-    let (tx, rx) = mpsc::channel::<LogLine>();
-    let (flushed, ack) = mpsc::channel::<()>();
-    let spawned = std::thread::Builder::new().name("lingot-log".into()).spawn(move || {
-        let mut out = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
-        loop {
-            match rx.recv_timeout(Duration::from_millis(500)) {
-                Ok(l) if l.method.is_empty() => {
-                    let _ = out.flush();
-                    let _ = flushed.send(());
-                }
-                Ok(l) => {
-                    let mut ts = String::new();
-                    lingot_store::value::write_text(
-                        &lingot_store::value::Value::Ts(lingot_store::value::now_micros()),
-                        lingot_store::value::ColType::Timestamp,
-                        &[],
-                        &mut ts,
-                    );
-                    let _ = write!(
-                        out,
-                        "{ts} {} {} {} total_us={} exec_us={}",
-                        l.method, l.path, l.status, l.total_us, l.exec_us
-                    );
-                    if !l.error.is_empty() {
-                        let _ = write!(out, " error={:?}", l.error);
-                    }
-                    let _ = writeln!(out);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = out.flush();
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-            }
-        }
-    });
-    if spawned.is_err() {
-        eprintln!("lingot: request log disabled (cannot start its thread)");
-    }
-    (tx, ack)
 }
 
 /// Date de modification la plus récente des sources.
@@ -341,6 +296,13 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
             let error = match outcome {
                 Ok(Ok(summary)) => {
                     eprintln!("lingot: reloaded ({summary})");
+                    app.monitor.journal.event(
+                        monitor::journal::Level::Info,
+                        monitor::journal::EntryKind::Server,
+                        "server",
+                        "reloaded",
+                        "source reloaded",
+                    );
                     None
                 }
                 Ok(Err(e)) => Some(e),
@@ -348,6 +310,13 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
             };
             if let Some(e) = &error {
                 eprintln!("{e}\nlingot: keeping the previous version");
+                app.monitor.journal.event(
+                    monitor::journal::Level::Warn,
+                    monitor::journal::EntryKind::Server,
+                    "server",
+                    "reload_refused",
+                    "source reload refused; the previous version is served",
+                );
             }
             app.set_dev_error(error);
         }
@@ -362,12 +331,12 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
     let program = load_program(app_dir)?;
     let store = Arc::new(open_store(&program)?);
     sync_schema(&store, &program, mode == Mode::Dev)?;
-    let (log, log_flushed) = match (mode, std::env::var("LINGOT_LOG").as_deref()) {
-        (_, Ok("off")) | (Mode::Dev, _) => (None, None),
-        (Mode::Serve, _) => {
-            let (log, flushed) = start_logger();
-            (Some(log), Some(flushed))
-        }
+    // Console : la ligne texte d'avant par requête (`lingot serve`), des
+    // lignes JSON (`LINGOT_LOG=json`), ou rien (`off`, et `lingot dev`).
+    let console = match (mode, std::env::var("LINGOT_LOG").as_deref()) {
+        (_, Ok("off")) | (Mode::Dev, _) => monitor::journal::Console::Off,
+        (_, Ok("json")) => monitor::journal::Console::Json,
+        (Mode::Serve, _) => monitor::journal::Console::Text,
     };
     let token = operator_token(&program);
     // Un effet sans son secret ne peut qu'échouer : `serve` ne démarre pas,
@@ -382,10 +351,14 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
             missing_secrets(&missing)
         );
     }
-    let app = App::with_secrets(store, program, log, mode == Mode::Dev, token, secrets)?;
-    if let Ok(mut slot) = app.log_flushed.lock() {
-        *slot = log_flushed;
-    }
+    let data_path = program.config.data_path.clone();
+    let app = App::with_secrets(store, program, None, mode == Mode::Dev, token, secrets)?;
+    // La supervision : séries relues du fichier d'à côté, journal sur disque.
+    *app.monitor.data_path.lock().unwrap_or_else(|p| p.into_inner()) = Some(PathBuf::from(&data_path));
+    monitor::run::load(&app, monitor::persist::file_path(&data_path));
+    app.monitor
+        .journal
+        .start(Some(monitor::journal::dir_path(&data_path)), console)?;
     Ok(app)
 }
 
@@ -509,6 +482,7 @@ pub async fn serve_until(
     let effects = effects::start(app.clone());
     let batches = batches::start(app.clone());
     let retention = retention::start(app.clone());
+    let sampler = monitor::run::start(app.clone());
     // Chaque connexion tient un émetteur jusqu'à sa fin : la réception rend
     // `None` quand il n'en reste aucune.
     let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
@@ -610,7 +584,7 @@ pub async fn serve_until(
     app.stopping.send_replace(true);
     // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
     // sortant interrompu repart au démarrage suivant.
-    drop((schedules, effects, batches, retention));
+    drop((schedules, effects, batches, retention, sampler));
     let left = alive.downgrade();
     drop(alive);
     // Chaque connexion se ferme d'elle-même au plus tard à la fin du délai ;
@@ -821,6 +795,13 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
                     );
                 }
                 let _socket = backup::listen(&app)?;
+                app.monitor.journal.event(
+                    monitor::journal::Level::Info,
+                    monitor::journal::EntryKind::Server,
+                    "server",
+                    "started",
+                    if mode == Mode::Dev { "server started (dev)" } else { "server started" },
+                );
                 eprintln!(
                     "lingot: serving `{}` on http://localhost:{port} ({})",
                     app.live().program.config.name,
@@ -835,6 +816,15 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
             // pris) : aucune écriture en cours, la fermeture est immédiate.
             // Le runtime vit encore, pour le second signal.
             let closed = app.store.close();
+            // Les séries et le journal de la supervision, écrits à l'arrêt.
+            monitor::run::save(&app);
+            app.monitor.journal.event(
+                monitor::journal::Level::Info,
+                monitor::journal::EntryKind::Server,
+                "server",
+                "stopped",
+                "server stopped",
+            );
             app.flush_log();
             // Sans attendre une tâche encore occupée : le processus sort.
             rt.shutdown_background();

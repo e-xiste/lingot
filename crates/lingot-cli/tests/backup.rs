@@ -373,6 +373,11 @@ fn restore_refuses_a_backup_of_another_schema_or_format_and_changes_nothing() {
     let names: Vec<String> = std::fs::read_dir(app.dir.join("data"))
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        // Changement délibéré du 8 décembre 2026 (docs/08, « Supervision de
+        // production intégrée ») : le journal et les séries du serveur lancé
+        // plus haut vivent à côté de la base ; ce ne sont ni des temporaires
+        // ni des copies de côté.
+        .filter(|n| n != ".bk.redb.logs" && n != ".bk.redb.monitor")
         .collect();
     assert_eq!(names, ["bk.redb"], "{names:?}");
 }

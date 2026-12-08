@@ -71,6 +71,7 @@ async fn run(app: Arc<App>) {
                     if let Some(code) = &done.error {
                         eprintln!("lingot: batches: {} (job {id}) failed: {code}", done.label);
                     }
+                    journal(&app, done);
                 }
                 if !group.done.is_empty() {
                     unsynced = true;
@@ -102,6 +103,24 @@ async fn run(app: Arc<App>) {
             }
         }
     }
+}
+
+/// Écrit au journal la fin d'un travail par lots (action et instruction,
+/// lignes écrites, code d'échec ; aucune valeur). Un lot qui ne finit pas
+/// le travail n'écrit rien : le journal ne grossit pas d'une ligne par lot.
+fn journal(app: &App, done: &batches::Progress) {
+    use crate::monitor::journal::{Entry, EntryKind, Level};
+    let finished = !matches!(done.state, None | Some(State::Pending));
+    if !app.monitor.journal.active() || !(finished || done.error.is_some()) {
+        return;
+    }
+    let (level, code) = match &done.error {
+        Some(c) => (Level::Error, c.as_str()),
+        None => (Level::Info, "done"),
+    };
+    let mut e = Entry::event(level, EntryKind::Job, &format!("batch {}", done.label), code, "");
+    e.msg = format!("{} row(s) written by the last batch", done.rows);
+    app.monitor.journal.send(e);
 }
 
 /// La ligne qui annonce les travaux en attente que `program` clôt sans les
