@@ -22,6 +22,8 @@ description: The commands of the lingot binary, the lingot.toml configuration, s
 <tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database.</td></tr>
 <tr><th><code>lingot verify-backup &lt;file&gt;</code></th><td>Checks a backup and counts its rows per table.</td></tr>
+<tr><th><code>lingot monitor &lt;app&gt; [--json]</code></th><td>Sums up the measures of the running server and gives the address of the <a href="/docs/runtime/#monitoring">dashboard</a>, valid once for one minute.</td></tr>
+<tr><th><code>lingot logs &lt;app&gt; [--follow]</code></th><td>Reads the server log, filtered by level, route, status, period, request id or text.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -63,13 +65,14 @@ path = "data/notes.redb"
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Concurrent outgoing calls (1 to 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>
+<tr><th><code>[monitor.alerts]</code></th><td>absent</td><td>Alerts of the <a href="/docs/runtime/#monitoring">monitoring</a>: <code>webhook</code>, <code>secret</code>, and at least one threshold among <code>error_rate_percent</code>, <code>p95_ms</code>, <code>jobs_pending</code>.</td></tr>
 <tr><th><code>[api.errors]</code></th><td>empty</td><td>Renames server error codes in the JSON (<a href="/docs/data/#shape">response shape</a>).</td></tr>
 </tbody>
 </table>
 </div>
 <p>Environment variables:</p>
 <ul>
-<li><code>LINGOT_LOG=off</code> turns off the request log of <code>serve</code>.</li>
+<li><code>LINGOT_LOG=off</code> turns off the request log on the console of <code>serve</code>; <code>LINGOT_LOG=json</code> writes it as JSON lines. The log on disk stays.</li>
 <li><code>LINGOT_CACHE_MB</code> sets the storage cache, 512 MB by default.</li>
 <li><code>LINGOT_STOP_SECONDS</code> bounds the wait for in-flight requests on shutdown, 10 s by default.</li>
 <li><code>LINGOT_SECRET_&lt;NAME&gt;</code> holds the value of an external effect's <code>secret('NAME')</code>; if it is missing, <code>serve</code> does not start.</li>

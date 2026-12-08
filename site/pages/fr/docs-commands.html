@@ -22,6 +22,8 @@ description: Les commandes du binaire lingot, la configuration lingot.toml, les 
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
 <tr><th><code>lingot verify-backup &lt;fichier&gt;</code></th><td>Contrôle une sauvegarde et compte ses lignes par table.</td></tr>
+<tr><th><code>lingot monitor &lt;app&gt; [--json]</code></th><td>Résume les mesures du serveur en marche et donne l'adresse du <a href="/docs/runtime/#supervision">tableau de bord</a>, valable une fois pendant une minute.</td></tr>
+<tr><th><code>lingot logs &lt;app&gt; [--follow]</code></th><td>Lit le journal du serveur, filtré par niveau, route, statut, période, identifiant de requête ou texte.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Lance le serveur MCP pour un <a href="/docs/agents/">agent</a>.</td></tr>
 </tbody>
 </table>
@@ -63,13 +65,14 @@ path = "data/notes.redb"
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Appels sortants de front (1 à 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Durée d'un appel sortant (1 à 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absents</td><td>Nom de la variable qui porte le secret de l'<a href="/docs/runtime/#operateur">opérateur</a>, et l'en-tête qui le présente. Les deux ou aucun.</td></tr>
+<tr><th><code>[monitor.alerts]</code></th><td>absente</td><td>Alertes de la <a href="/docs/runtime/#supervision">supervision</a> : <code>webhook</code>, <code>secret</code>, et au moins un seuil parmi <code>error_rate_percent</code>, <code>p95_ms</code>, <code>jobs_pending</code>.</td></tr>
 <tr><th><code>[api.errors]</code></th><td>vide</td><td>Renomme des codes d'erreur du serveur dans le JSON (<a href="/docs/data/#forme">forme des réponses</a>).</td></tr>
 </tbody>
 </table>
 </div>
 <p>Variables d'environnement :</p>
 <ul>
-<li><code>LINGOT_LOG=off</code> coupe le journal des requêtes de <code>serve</code>.</li>
+<li><code>LINGOT_LOG=off</code> coupe le journal des requêtes sur la console de <code>serve</code> ; <code>LINGOT_LOG=json</code> l'écrit en lignes JSON. Le journal sur disque reste.</li>
 <li><code>LINGOT_CACHE_MB</code> règle le cache du stockage, 512 Mo par défaut.</li>
 <li><code>LINGOT_STOP_SECONDS</code> borne l'attente des requêtes en cours à l'arrêt, 10 s par défaut.</li>
 <li><code>LINGOT_SECRET_&lt;NOM&gt;</code> porte la valeur de <code>secret('NOM')</code> d'un effet externe ; absente, <code>serve</code> ne démarre pas.</li>

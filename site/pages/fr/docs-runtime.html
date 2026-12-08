@@ -2,7 +2,7 @@ path: /docs/runtime/
 section: docs
 title: Mise à jour en direct, opérateur et tâches de fond dans Lingot
 h1: Direct, opérateur et tâches
-description: Pages mises à jour en direct sans JavaScript à écrire, routes réservées à l'exploitant, horloge réglable, actions planifiées, appels HTTP sortants et écritures par lots.
+description: Pages mises à jour en direct sans JavaScript à écrire, routes réservées à l'exploitant, horloge réglable, actions planifiées, appels HTTP sortants, écritures par lots et supervision de production.
 ---
 <p class="lede">Ce qui se passe hors d'une requête ordinaire : une page qui se tient à jour, un exploitant qui vide une boîte d'envoi ou fige l'horloge, une action qui revient toutes les heures, un e-mail envoyé après validation, une écriture de cent mille lignes qui ne bloque personne.</p>
 
@@ -155,3 +155,47 @@ policy publish: authenticated;
 </table>
 </div>
 <p>Un travail dont l'instruction a changé dans la source est clos. <code>lingot migrate</code> annonce les travaux en attente qu'il clora. Les travaux clos sont purgés après 7 jours.</p>
+
+<h2 id="supervision">Superviser la production</h2>
+<p>Chaque serveur mesure son propre fonctionnement, sans rien à configurer ni service à brancher : requêtes, erreurs, latences, écritures, travaux, mémoire. Les mesures restent dans le processus et dans deux fichiers à côté de la base.</p>
+<pre><code>lingot monitor app
+todo (lingot 0.0.1), up 0d 03h12m, now 2026-12-08T10:22:56Z
+last minute  110 req/s, 5xx 0, p50 6 µs, p95 17 µs, p99 38 µs, 0.03 writes/s, commit p95 7.4 ms
+...
+dashboard: http://localhost:8080/_lingot/monitor?ticket=oUnoBKmK...</code></pre>
+<p>L'adresse s'ouvre une fois, dans la minute : elle pose un cookie de 12 h qui n'ouvre que le tableau de bord. Depuis une autre machine, passez par un tunnel SSH ou mettez votre nom d'hôte HTTPS à la place de <code>localhost</code>.</p>
+<p>Le tableau de bord est une page HTML sans script : chiffres de la dernière minute, graphiques sur 1 h, 24 h ou 30 jours (requêtes et 5xx, latences p50, p95, p99, refus, écritures, durée des commits, processeur, mémoire, travaux en attente, flux en direct et sessions), un tableau par route déclarée, les codes d'échec des actions, les dernières erreurs 5xx regroupées et les requêtes les plus lentes, découpées en lecture, écriture et reste. Il se recharge seul.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Route</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>GET /_lingot/monitor</code></th><td>Le tableau de bord. <code>?range=1h|24h|30d</code>.</td></tr>
+<tr><th><code>GET /_lingot/monitor.json</code></th><td>Les mêmes mesures en JSON ; <code>?series=0</code> sans les séries.</td></tr>
+<tr><th><code>GET /_lingot/monitor/logs</code></th><td>Le journal, filtré par niveau, genre, route, statut (<code>5xx</code>), période, identifiant de requête et texte.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Par HTTP, ces routes demandent l'en-tête de l'<a href="#operateur">opérateur</a> ou le cookie du ticket ; sans eux, elles répondent comme une route inconnue. Extrait de <code>/_lingot/monitor.json</code> :</p>
+<pre><code>{"app":"todo","uptime_s":11520,
+ "last_minute":{"requests":6600,"errors_5xx":0,"p50_us":6,"p95_us":17,"p99_us":38,"writes":2,"commit_p95_us":7400},
+ "routes":[{"route":"GET /tasks/{task_id}","kind":"page","requests":400,
+            "status":{"2xx":0,"3xx":400,"401":0,"403":0,"404":0,"429":0,"4xx":0,"5xx":0},
+            "p95_us":27,"avg_read_us":0,"codes":{}}],
+ "errors":[],
+ "slow":[{"route":"GET /login","total_us":8300,"read_us":0,"write_us":0,"other_us":8300,"request_id":"ae88670000001a8e"}],
+ "monitor":{"memory_bytes":1267249,"file_bytes":9363,"journal_bytes":3383822,"journal_dropped":0}}</code></pre>
+<p>Ce qui est gardé, et ce qui ne l'est jamais :</p>
+<ul>
+<li>Les routes sous leur nom déclaré (<code>GET /tasks/{task_id}</code>), jamais l'adresse demandée : ni identifiant, ni paramètre, ni corps, ni cookie, ni valeur de ligne. Le compte n'apparaît que par son numéro.</li>
+<li>Chaque réponse, sauf un 404, porte <code>X-Request-Id</code> ; une erreur 5xx ou une requête lente renvoie au journal par cet identifiant.</li>
+<li>Séries : 10 s sur 1 h, 1 min sur 24 h, 1 h sur 30 jours, dans <code>.&lt;base&gt;.monitor</code> (moins de 4 Mo), relues au redémarrage.</li>
+<li>Journal : une ligne JSON par requête, par travail et par événement du serveur, dans <code>.&lt;base&gt;.logs/</code>, 128 Mio et 7 jours au plus. <code>lingot logs app --status=5xx --since=1h</code> le lit, <code>--follow</code> le suit.</li>
+<li>Coût : environ 2 % du temps processeur sur la page la plus légère, mesuré en passes alternées, et 0,2 µs par requête mesurées morceau par morceau ; environ 2 Mio de mémoire pour une application de 40 routes.</li>
+</ul>
+<p>Alertes, facultatives : un <code>POST</code> JSON vers votre adresse quand un seuil est dépassé trois minutes de suite, et quand il ne l'est plus.</p>
+<pre><code>[monitor.alerts]
+webhook = "https://hooks.example.com/lingot"
+secret = "ALERT_HOOK"      # LINGOT_SECRET_ALERT_HOOK
+error_rate_percent = 5
+p95_ms = 800
+jobs_pending = 1000</code></pre>
