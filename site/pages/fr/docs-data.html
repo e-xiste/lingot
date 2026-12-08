@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Données et API JSON avec Lingot
 h1: Données et API
-description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit et budgets.
+description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes et budgets.
 ---
 <p class="lede">Ce qui va au-delà d'une liste paginée : catalogues et listes d'administration, créneaux calculés, contrat JSON écrit d'avance, prix exacts, documents reçus d'un partenaire.</p>
 
@@ -224,6 +224,42 @@ policy sync: authenticated;
 <li><code>set</code> lit <code>excluded.c</code> (la ligne proposée, défauts compris), <code>prices.c</code> (la ligne présente), les paramètres et variables ; pas de sous-requête, ni la clé, ni un <code>file</code>. Un <code>where</code> facultatif après <code>set</code> laisse la ligne telle quelle quand il est faux.</li>
 <li>Deux lignes de même clé dans une instruction : <code>unique_violation</code>, toute l'action est défaite.</li>
 <li>La mise à jour suit le <a href="/docs/access/#ecritures">contrôle des écritures</a> : une colonne de la clé reçoit <code>session.user_id</code> (ici par son défaut), un paramètre que la règle contrôle, l'<code>id</code> créé par l'action ou la clé d'une table jointe qui est à l'utilisateur. Sinon un compte écraserait la ligne d'un autre.</li>
+</ul>
+
+<h2 id="historique">Historique d'une ligne</h2>
+<p>Depuis le 8 décembre 2026, une table peut garder l'historique de ses lignes, chaque entrée avec son auteur, et une vue le montre sous le contrôle d'accès ordinaire.</p>
+```lingot
+table notebooks (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  name text not null
+);
+table notes (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title text not null
+) with history;
+
+predicate can_read_note(n id) as
+  exists (select 1 from notes x join notebooks b on b.id = x.notebook_id
+          where x.id = :n and b.owner = session.user_id);
+
+view note_history(id id) as
+  select h.id, h.at, h.kind, h.action, u.email as author, h.title
+  from history(notes) h
+  left join auth_user u on u.id = h.author
+  where h.row_id = :id
+  order by h.id desc
+  page 20;
+policy note_history: can_read_note(:id);
+```
+<ul>
+<li>Chaque <code>insert</code>, chaque <code>update</code> qui change une valeur et chaque <code>delete</code> d'une ligne écrit une entrée, dans la même transaction : une écriture refusée ou défaite n'en laisse aucune. Cascades, <code>set null</code> et mises à jour sur conflit écrivent les leurs.</li>
+<li>Colonnes de <code>history(notes)</code> : <code>id</code>, <code>row_id</code> (la ligne), <code>at</code> (à la seconde), <code>author</code> (<code>session.user_id</code> de l'action ; <code>null</code> pour l'opérateur, un travail planifié, un import), <code>action</code> (son nom), <code>kind</code> (<code>insert</code>, <code>update</code>, <code>delete</code>), puis les colonnes de <code>notes</code> : valeurs après l'écriture, avant pour <code>delete</code>. Un <code>file</code> n'y garde que nom, taille et type.</li>
+<li><strong>E0224.</strong> <code>history(t)</code> se lit en première table d'une vue, avec <code>h.row_id = :p</code> au premier niveau du <code>where</code>, et une règle qui contrôle <code>:p</code> pour <code>t</code>, comme pour une <a href="/docs/access/#ecritures">écriture par paramètre</a>. <code>authenticated</code> ne suffit pas. Pas de <code>scan</code>, même pour l'opérateur. Ni <code>auth_user</code>, ni une table qui reçoit un <code>random_token()</code>.</li>
+<li>Une ligne supprimée ne passe plus la règle : son historique n'est plus lisible que par une vue <code>operator</code>.</li>
+<li>Ajouter ou retirer <code>with history</code> passe par <a href="/docs/commands/"><code>lingot migrate</code></a> ; le retrait d'un historique non vide se déclare (<code>migrate drop table history(notes);</code>), les renommages suivent seuls. Sauvegarde, restauration, export (<code>history(notes).csv</code>) et import le gardent ; <code>lingot-live</code> suit.</li>
+<li>Coût mesuré : 100 000 modifications par lots de 1 000, environ 125 000 par seconde sans historique, 34 000 avec l'historique et l'index d'une vue. Pas de rétention : l'historique grandit.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>

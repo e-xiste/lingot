@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Data and JSON APIs with Lingot
 h1: Data and API
-description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict and budgets.
+description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history and budgets.
 ---
 <p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
 
@@ -224,6 +224,42 @@ policy sync: authenticated;
 <li><code>set</code> reads <code>excluded.c</code> (the proposed row, defaults included), <code>prices.c</code> (the existing row), parameters and variables; no subquery, nor the key, nor a <code>file</code>. An optional <code>where</code> after <code>set</code> leaves the row unchanged when false.</li>
 <li>Two rows with the same key in one statement: <code>unique_violation</code>, the whole action is undone.</li>
 <li>The update follows <a href="/docs/access/#writes">write control</a>: a key column receives <code>session.user_id</code> (here through its default), a parameter the rule controls, the <code>id</code> the action created or the key of a joined table that belongs to the user. Otherwise an account would overwrite someone else's row.</li>
+</ul>
+
+<h2 id="history">Row history</h2>
+<p>Since 8 December 2026, a table can keep the history of its rows, each entry with its author, and a view shows it under the ordinary access control.</p>
+```lingot
+table notebooks (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  name text not null
+);
+table notes (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title text not null
+) with history;
+
+predicate can_read_note(n id) as
+  exists (select 1 from notes x join notebooks b on b.id = x.notebook_id
+          where x.id = :n and b.owner = session.user_id);
+
+view note_history(id id) as
+  select h.id, h.at, h.kind, h.action, u.email as author, h.title
+  from history(notes) h
+  left join auth_user u on u.id = h.author
+  where h.row_id = :id
+  order by h.id desc
+  page 20;
+policy note_history: can_read_note(:id);
+```
+<ul>
+<li>Each <code>insert</code>, each <code>update</code> that changes a value and each <code>delete</code> of a row writes an entry, in the same transaction: a refused or undone write leaves none. Cascades, <code>set null</code> and updates on conflict write theirs.</li>
+<li>Columns of <code>history(notes)</code>: <code>id</code>, <code>row_id</code> (the row), <code>at</code> (to the second), <code>author</code> (the action's <code>session.user_id</code>; <code>null</code> for the operator, a scheduled job, an import), <code>action</code> (its name), <code>kind</code> (<code>insert</code>, <code>update</code>, <code>delete</code>), then the columns of <code>notes</code>: values after the write, before it for <code>delete</code>. A <code>file</code> keeps only its name, size and type.</li>
+<li><strong>E0224.</strong> <code>history(t)</code> is read as the first table of a view, with <code>h.row_id = :p</code> at the top level of the <code>where</code>, and a rule that controls <code>:p</code> for <code>t</code>, as for a <a href="/docs/access/#writes">write by parameter</a>. <code>authenticated</code> is not enough. No <code>scan</code>, even for the operator. Neither <code>auth_user</code> nor a table that receives a <code>random_token()</code>.</li>
+<li>A deleted row no longer passes the rule: its history is readable only by an <code>operator</code> view.</li>
+<li>Adding or removing <code>with history</code> goes through <a href="/docs/commands/"><code>lingot migrate</code></a>; removing a non-empty history is declared (<code>migrate drop table history(notes);</code>), renames follow on their own. Backup, restore, export (<code>history(notes).csv</code>) and import keep it; <code>lingot-live</code> follows.</li>
+<li>Measured cost: 100,000 updates in batches of 1,000, about 125,000 per second without history, 34,000 with the history and the index of a view. No retention: the history grows.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>
