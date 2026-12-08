@@ -147,7 +147,7 @@ expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
 expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 201;
 ```
 
-API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (sauf vue `public`). `post`, `put` : corps JSON (`Content-Type: application/json`, vide = `{}`). Sans jeton : 401. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
+API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (sauf vue `public`). `post`, `put` : corps JSON (`application/json`, vide = `{}`). Sans jeton : 401. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
 
 Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond, l'action reste faite. Détail et `[api.errors]` : `lingot://recettes/api-contrat`.
 
@@ -166,7 +166,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête sec
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (`lingot://recettes/direct`).
 - Langues : `{{t 'clé'}}`, `lingot://recettes/traductions`.
-- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>`, `<base>`, une animation SVG.
+- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>`, `<base>`, une animation SVG ou un attribut `url()`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières.
 
 ```html

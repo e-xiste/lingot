@@ -147,7 +147,7 @@ impl<'a> Render<'a> {
                     let v = self.value(src, vars);
                     match (&*v, ctx) {
                         (Value::Null, _) => {}
-                        (Value::Text(t), EscCtx::Text) => esc_text(t, out),
+                        (Value::Text(t), EscCtx::Text | EscCtx::Field) => esc_text(t, out),
                         (Value::Text(t), EscCtx::Attr) => esc_attr(t, out),
                         (Value::Text(t), EscCtx::Url) => pct_encode(t, out),
                         (v, EscCtx::Url) => {
@@ -183,7 +183,8 @@ impl<'a> Render<'a> {
                     // Écrit et échappé directement dans la page (après le
                     // rapport n° 43). Paramètres texte isolés (FSI, PDI) dans
                     // le contenu d'un élément ; pas dans un attribut, dont la
-                    // valeur peut être celle d'un champ envoyé.
+                    // valeur peut être celle d'un champ envoyé, ni dans
+                    // `<textarea>`, `<option>` ou `<title>` (rapport n° 44).
                     let arg_at = |i: usize| (self.value(&args[i].0, vars), args[i].1);
                     let w = |esc: crate::lang::Escape, isolate: bool, out: &mut String| {
                         crate::lang::write_message(
@@ -200,6 +201,7 @@ impl<'a> Render<'a> {
                     };
                     match ctx {
                         EscCtx::Text => w(esc_text, true, out),
+                        EscCtx::Field => w(esc_text, false, out),
                         EscCtx::Attr => w(esc_attr, false, out),
                         // Refusé à la compilation (E0227) ; encodé quand même.
                         EscCtx::Url => {

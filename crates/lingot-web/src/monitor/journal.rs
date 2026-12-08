@@ -15,11 +15,15 @@
 //! une ligne JSON par entrée, en deux suites de segments :
 //! - `journal-<instant>.jsonl` : requêtes et travaux. Segments de
 //!   `SEGMENT_BYTES`, `SEGMENTS_MAX × SEGMENT_BYTES` octets (128 Mio) et
-//!   `MAX_AGE` (7 jours) au plus. Requêtes réussies (`info`) écrites à
-//!   `INFO_PER_SEC` par seconde au plus, avertissements de requête (4xx,
-//!   échecs d'action) à `WARN_PER_SEC` ; au-delà elles sont comptées
-//!   (`sampled`, `sampled_warn`) mais pas écrites. Les 5xx et les travaux
-//!   sont toujours écrits.
+//!   `MAX_AGE` (7 jours) au plus. Chaque classe de lignes a son débit
+//!   (rapport n° 44) : requêtes réussies (`info`) `INFO_PER_SEC`,
+//!   avertissements de requête (4xx, échecs d'action, refus de charge
+//!   `busy`) `WARN_PER_SEC`, 5xx `ERROR_PER_SEC`, travaux de fond
+//!   `JOB_PER_SEC`, avec un crédit d'une minute (`BURST_SECONDS`) pour les
+//!   pointes ; au-delà elles sont comptées (`sampled_*`) mais pas écrites.
+//!   Seuls les événements du serveur sont toujours écrits. Sous un déluge
+//!   qui sature toutes les classes à la fois, 128 Mio durent plus de
+//!   3 heures (`the_journal_lasts_hours_under_a_sustained_flood`).
 //! - `events-<instant>.jsonl` : la part réservée. Les événements du serveur,
 //!   et les 5xx jusqu'à `ERRORS_TO_EVENTS_PER_MIN` par minute (au-delà, dans
 //!   `journal-`). `EVENT_SEGMENTS_MAX × EVENT_SEGMENT_BYTES` (16 Mio) et
@@ -34,14 +38,17 @@
 //! Console (`LINGOT_LOG`) : une ligne texte par requête (défaut de
 //! `lingot serve`), avec la route déclarée et non le chemin demandé ; `json`
 //! pour les mêmes lignes JSON que le disque (requêtes, travaux, serveur) ;
-//! `off` pour rien.
+//! `off` pour rien. Mêmes plafonds que le disque (rapport n° 44 : sous
+//! journald, un déluge de lignes ferait tourner les journaux de tout
+//! l'hôte), et une ligne par seconde au plus dit combien n'ont pas été
+//! écrites.
 
 use lingot_store::value::{ColType, Value, now_micros, write_text};
 use lingot_syntax::diag::json_str;
 use std::cell::Cell;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -60,11 +67,58 @@ pub const EVENTS_MAX_AGE: Duration = Duration::from_secs(30 * 86_400);
 /// 16 Mio tiennent plus de 7 jours sous un déluge continu de 5xx.
 pub const ERRORS_TO_EVENTS_PER_MIN: u32 = 6;
 pub const QUEUE: usize = 16_384;
-pub const INFO_PER_SEC: u32 = 2_000;
-/// Avertissements de requête (4xx, échecs d'action) écrits par seconde au
-/// plus : un anonyme qui enchaîne les 404 écrit ≈ 50 Kio/s, et il lui faut
-/// plus de 40 minutes pour faire tourner les 128 Mio du journal.
-pub const WARN_PER_SEC: u32 = 200;
+/// Débits par classe de lignes (rapport n° 44), sur disque comme sur la
+/// console : en moyenne, `*_PER_SEC` lignes par seconde ; d'affilée, le
+/// crédit de `BURST_SECONDS` secondes (`burst`), qui se reconstitue sous ce
+/// débit. Un site dont le trafic moyen reste sous le débit voit donc toutes
+/// ses requêtes ; un déluge soutenu n'en écrit que le débit. Calcul vérifié
+/// par `the_journal_lasts_hours_under_a_sustained_flood` : les quatre
+/// classes saturées ensemble, 128 Mio durent plus de 3 heures ; un flot de
+/// `GET` anonymes seul, plus de 7 heures. Les compteurs et histogrammes,
+/// eux, voient toutes les requêtes.
+pub const INFO_PER_SEC: u32 = 20;
+/// Avertissements de requête (4xx, échecs d'action, refus de charge).
+pub const WARN_PER_SEC: u32 = 10;
+/// 5xx de requête (la part réservée en garde en plus 6 par minute).
+pub const ERROR_PER_SEC: u32 = 5;
+/// Lignes des travaux de fond (appels sortants, lots, tâches planifiées).
+pub const JOB_PER_SEC: u32 = 5;
+/// Crédit d'une classe, en secondes de son débit.
+pub const BURST_SECONDS: u32 = 60;
+
+/// Lignes d'affilée qu'admet une classe de ce débit.
+pub const fn burst(per_sec: u32) -> u32 {
+    per_sec * BURST_SECONDS
+}
+
+/// Un débit à crédit (algorithme GCRA) sur un seul atomique : l'heure
+/// théorique, en microsecondes, où le crédit serait plein de nouveau moins
+/// une ligne. Admettre avance cette heure d'un intervalle ; refuser ne fait
+/// que la lire (aucune écriture partagée sous un déluge).
+#[repr(align(128))]
+#[derive(Default)]
+struct Rate(AtomicU64);
+
+impl Rate {
+    fn take(&self, now: i64, per_sec: u32) -> bool {
+        let step = 1_000_000 / i64::from(per_sec.max(1));
+        let slack = step * (i64::from(burst(per_sec)) - 1);
+        let mut tat = self.0.load(Ordering::Relaxed) as i64;
+        loop {
+            if tat - now > slack {
+                return false;
+            }
+            let next = tat.max(now) + step;
+            match self
+                .0
+                .compare_exchange_weak(tat as u64, next as u64, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => return true,
+                Err(cur) => tat = cur as i64,
+            }
+        }
+    }
+}
 
 const JOURNAL: &str = "journal";
 const EVENTS: &str = "events";
@@ -91,6 +145,22 @@ impl Level {
             "error" => Some(Level::Error),
             _ => None,
         }
+    }
+}
+
+/// Le niveau de la ligne d'une réponse. Un refus de charge (`429`, ou
+/// `503` marqué `busy` : trop d'envois, de connexions OIDC ou de flux à la
+/// fois) est un avertissement, pas une erreur du serveur : il tombe sous le
+/// plafond des avertissements (rapport n° 44, B1).
+pub fn request_level(status: u16, code: Option<&str>) -> Level {
+    if status == 429 || code == Some("busy") {
+        Level::Warn
+    } else if status >= 500 {
+        Level::Error
+    } else if status >= 400 || code.is_some() {
+        Level::Warn
+    } else {
+        Level::Info
     }
 }
 
@@ -177,10 +247,9 @@ pub struct Journal {
     tx: OnceLock<SyncSender<Msg>>,
     /// Entrées perdues, file pleine.
     pub dropped: AtomicU64,
-    /// Requêtes `info` non écrites sur disque (au-delà de `INFO_PER_SEC`).
-    pub sampled: Arc<AtomicU64>,
-    /// Avertissements de requête non écrits (au-delà de `WARN_PER_SEC`).
-    pub sampled_warn: Arc<AtomicU64>,
+    /// Lignes de travaux non écrites (au-delà de `JOB_PER_SEC`), jugées au
+    /// fil d'écriture.
+    pub sampled_job: Arc<AtomicU64>,
     /// Entrées écrites sur disque.
     pub written: Arc<AtomicU64>,
     next: AtomicU64,
@@ -190,14 +259,11 @@ pub struct Journal {
     /// Clés des tours de la permutation des identifiants (`set_key`).
     keys: [u64; ROUNDS],
     dir: OnceLock<PathBuf>,
-    /// Le disque seul écrit les requêtes : les plafonds se jugent à la source.
-    disk_only: AtomicBool,
-    /// Par plafond (`info`, puis `warn`) : seconde courante (bits hauts) et
-    /// requêtes admises pendant elle (`WINDOW_BITS` bits bas).
-    window: [Padded; 2],
+    /// Débit de chaque niveau de requête (`info`, `warn`, `error`).
+    rates: [Rate; 3],
     /// Requêtes écartées à la source, par bande de fils : `STRIPES` pour
-    /// `info`, puis `STRIPES` pour `warn`.
-    skipped: Box<[Padded]>,
+    /// `info`, puis `warn`, puis `error`.
+    skipped: Arc<[Padded]>,
 }
 
 /// Un compteur seul sur sa ligne de cache.
@@ -205,7 +271,6 @@ pub struct Journal {
 #[derive(Default)]
 struct Padded(AtomicU64);
 
-const WINDOW_BITS: u32 = 24;
 const COUNTER_BITS: u32 = 40;
 
 impl Default for Journal {
@@ -214,16 +279,14 @@ impl Default for Journal {
         let mut j = Journal {
             tx: OnceLock::new(),
             dropped: AtomicU64::new(0),
-            sampled: Arc::default(),
-            sampled_warn: Arc::default(),
+            sampled_job: Arc::default(),
             written: Arc::default(),
             next: AtomicU64::new(1),
             prefix: (u64::from(r[0]) << 16 | u64::from(r[1]) << 8 | u64::from(r[2])) << COUNTER_BITS,
             keys: [0; ROUNDS],
             dir: OnceLock::new(),
-            disk_only: AtomicBool::new(false),
-            window: [Padded::default(), Padded::default()],
-            skipped: (0..2 * super::STRIPES).map(|_| Padded::default()).collect(),
+            rates: [Rate::default(), Rate::default(), Rate::default()],
+            skipped: (0..3 * super::STRIPES).map(|_| Padded::default()).collect(),
         };
         // Sans clé du serveur (essais) : une clé tirée au hasard.
         j.set_key(&lingot_exec::auth::random_bytes::<32>());
@@ -322,44 +385,27 @@ impl Journal {
         if id == 0 { self.request_id() } else { id }
     }
 
-    /// L'entrée d'une requête de ce niveau part-elle ? Quand seul le disque
-    /// écrit les requêtes, au-delà de `INFO_PER_SEC` requêtes réussies (ou
-    /// de `WARN_PER_SEC` avertissements) dans la même seconde, les suivantes
-    /// sont écartées ici, avant d'être mises en forme (comptées). Les
-    /// erreurs partent toujours.
+    /// L'entrée d'une requête de ce niveau part-elle ? Chaque niveau a son
+    /// débit à crédit (`INFO_PER_SEC`, `WARN_PER_SEC`, `ERROR_PER_SEC`, et
+    /// `burst` d'affilée) ; au-delà, l'entrée est écartée ici, avant d'être
+    /// mise en forme (comptée), pour le disque comme pour la console
+    /// (rapport n° 44).
     pub fn admit(&self, level: Level, now: i64) -> bool {
         if !self.active() {
             return false;
         }
-        let (w, cap) = match level {
-            Level::Error => return true,
+        let (w, per_sec) = match level {
             Level::Info => (0, INFO_PER_SEC),
             Level::Warn => (1, WARN_PER_SEC),
+            Level::Error => (2, ERROR_PER_SEC),
         };
-        if !self.disk_only.load(Ordering::Relaxed) {
+        if self.rates[w].take(now, per_sec) {
             return true;
         }
-        let window = &self.window[w].0;
-        let second = now.div_euclid(1_000_000) as u64;
-        let cur = window.load(Ordering::Relaxed);
-        if cur >> WINDOW_BITS == second {
-            if cur & ((1 << WINDOW_BITS) - 1) >= u64::from(cap) {
-                self.skipped[w * super::STRIPES + super::stripe()]
-                    .0
-                    .fetch_add(1, Ordering::Relaxed);
-                return false;
-            }
-            window.fetch_add(1, Ordering::Relaxed);
-            return true;
-        }
-        // Seconde neuve : un seul fil la remet à zéro, les autres comptent.
-        if window
-            .compare_exchange(cur, second << WINDOW_BITS | 1, Ordering::Relaxed, Ordering::Relaxed)
-            .is_err()
-        {
-            window.fetch_add(1, Ordering::Relaxed);
-        }
-        true
+        self.skipped[w * super::STRIPES + super::stripe()]
+            .0
+            .fetch_add(1, Ordering::Relaxed);
+        false
     }
 
     fn skipped_sum(&self, w: usize) -> u64 {
@@ -369,15 +415,24 @@ impl Journal {
             .sum()
     }
 
-    /// Requêtes réussies non écrites : écartées à la source et par le fil
-    /// d'écriture.
+    /// Requêtes réussies non écrites.
     pub fn sampled_total(&self) -> u64 {
-        self.sampled.load(Ordering::Relaxed) + self.skipped_sum(0)
+        self.skipped_sum(0)
     }
 
-    /// Avertissements de requête (4xx, échecs) non écrits.
+    /// Avertissements de requête (4xx, échecs, refus de charge) non écrits.
     pub fn sampled_warn_total(&self) -> u64 {
-        self.sampled_warn.load(Ordering::Relaxed) + self.skipped_sum(1)
+        self.skipped_sum(1)
+    }
+
+    /// 5xx de requête non écrites.
+    pub fn sampled_error_total(&self) -> u64 {
+        self.skipped_sum(2)
+    }
+
+    /// Lignes de travaux non écrites.
+    pub fn sampled_job_total(&self) -> u64 {
+        self.sampled_job.load(Ordering::Relaxed)
     }
 
     /// Le journal écrit-il quelque part ?
@@ -389,8 +444,18 @@ impl Journal {
         self.dir.get().map(PathBuf::as_path)
     }
 
-    /// Remet une entrée au fil du journal, sans attendre.
+    /// Remet une entrée au fil du journal, sans attendre. Une entrée de
+    /// requête passe d'abord par `admit` (à sa date) : `send_admitted` pour
+    /// celle qui y est déjà passée.
     pub fn send(&self, e: Entry) {
+        if e.kind == EntryKind::Request && !self.admit(e.level, e.at) {
+            return;
+        }
+        self.send_admitted(e);
+    }
+
+    /// Remet une entrée déjà admise (`admit`), sans attendre.
+    pub fn send_admitted(&self, e: Entry) {
         if let Some(tx) = self.tx.get()
             && let Err(TrySendError::Full(_)) = tx.try_send(Msg::Entry(Box::new(e)))
         {
@@ -417,11 +482,19 @@ impl Journal {
     /// Démarre le fil du journal. `dir` : `None`, rien sur disque. Sans
     /// disque ni console, rien ne démarre.
     pub fn start(&self, dir: Option<PathBuf>, console: Console) -> Result<(), String> {
+        self.start_to(dir, console, std::io::stdout())
+    }
+
+    /// `start`, la console écrite dans `out`.
+    fn start_to(
+        &self,
+        dir: Option<PathBuf>,
+        console: Console,
+        out: impl std::io::Write + Send + 'static,
+    ) -> Result<(), String> {
         if dir.is_none() && console == Console::Off {
             return Ok(());
         }
-        self.disk_only
-            .store(dir.is_some() && console == Console::Off, Ordering::Relaxed);
         let disk = match dir {
             Some(d) => {
                 let disk = Disk::open(&d).map_err(|e| format!("cannot open the journal `{}`: {e}", d.display()))?;
@@ -432,13 +505,16 @@ impl Journal {
         };
         let (tx, rx) = mpsc::sync_channel::<Msg>(QUEUE);
         let counters = Counters {
-            sampled: self.sampled.clone(),
-            sampled_warn: self.sampled_warn.clone(),
+            sampled_job: self.sampled_job.clone(),
             written: self.written.clone(),
+            skipped: self.skipped.clone(),
         };
         std::thread::Builder::new()
             .name("lingot-log".into())
-            .spawn(move || run(rx, disk, console, &counters))
+            .spawn(move || {
+                let mut out = std::io::BufWriter::with_capacity(64 * 1024, out);
+                run(rx, disk, console, &counters, &mut out)
+            })
             .map_err(|e| format!("cannot start the journal thread: {e}"))?;
         let _ = self.tx.set(tx);
         Ok(())
@@ -446,9 +522,17 @@ impl Journal {
 }
 
 struct Counters {
-    sampled: Arc<AtomicU64>,
-    sampled_warn: Arc<AtomicU64>,
+    sampled_job: Arc<AtomicU64>,
     written: Arc<AtomicU64>,
+    /// Les requêtes écartées à la source (`Journal::skipped`).
+    skipped: Arc<[Padded]>,
+}
+
+impl Counters {
+    /// Toutes les lignes non écrites jusqu'ici.
+    fn not_written(&self) -> u64 {
+        self.sampled_job.load(Ordering::Relaxed) + self.skipped.iter().map(|p| p.0.load(Ordering::Relaxed)).sum::<u64>()
+    }
 }
 
 /// Où va une entrée sur disque.
@@ -458,13 +542,13 @@ enum Dest {
     Events,
 }
 
-/// Les plafonds du fil d'écriture : par seconde pour les requêtes `info` et
-/// `warn`, par minute pour les 5xx copiées dans la part réservée.
+/// Les plafonds du fil d'écriture : le débit à crédit des travaux (les
+/// requêtes ont été jugées à la source, `Journal::admit`), et par minute les
+/// 5xx copiées dans la part réservée.
 #[derive(Default)]
 struct Caps {
-    second: i64,
-    info: u32,
-    warn: u32,
+    /// Heure théorique du débit des travaux (voir `Rate`).
+    jobs: i64,
     minute: i64,
     errors: u32,
 }
@@ -472,59 +556,76 @@ struct Caps {
 impl Caps {
     /// La destination de `e`, ou `None` : non écrite (plafond).
     fn dest(&mut self, e: &Entry, c: &Counters) -> Option<Dest> {
-        let s = e.at.div_euclid(1_000_000);
-        if s > self.second {
-            (self.second, self.info, self.warn) = (s, 0, 0);
-        }
         let m = e.at.div_euclid(60_000_000);
         if m > self.minute {
             (self.minute, self.errors) = (m, 0);
         }
         match (e.kind, e.level) {
             (EntryKind::Server, _) => Some(Dest::Events),
-            (EntryKind::Job, _) => Some(Dest::Journal),
-            (EntryKind::Request, Level::Error) => {
-                if self.errors < ERRORS_TO_EVENTS_PER_MIN {
-                    self.errors += 1;
-                    Some(Dest::Events)
-                } else {
-                    Some(Dest::Journal)
+            (EntryKind::Job, _) => {
+                let step = 1_000_000 / i64::from(JOB_PER_SEC);
+                if self.jobs - e.at > step * (i64::from(burst(JOB_PER_SEC)) - 1) {
+                    c.sampled_job.fetch_add(1, Ordering::Relaxed);
+                    return None;
                 }
+                self.jobs = self.jobs.max(e.at) + step;
+                Some(Dest::Journal)
             }
-            (EntryKind::Request, Level::Info) => {
-                if self.info < INFO_PER_SEC {
-                    self.info += 1;
-                    Some(Dest::Journal)
-                } else {
-                    c.sampled.fetch_add(1, Ordering::Relaxed);
-                    None
-                }
+            (EntryKind::Request, Level::Error) if self.errors < ERRORS_TO_EVENTS_PER_MIN => {
+                self.errors += 1;
+                Some(Dest::Events)
             }
-            (EntryKind::Request, Level::Warn) => {
-                if self.warn < WARN_PER_SEC {
-                    self.warn += 1;
-                    Some(Dest::Journal)
-                } else {
-                    c.sampled_warn.fetch_add(1, Ordering::Relaxed);
-                    None
-                }
-            }
+            (EntryKind::Request, _) => Some(Dest::Journal),
         }
     }
 }
 
-fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Counters) {
-    let mut out = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
+/// Dit sur la console combien de lignes n'ont pas été écrites depuis la
+/// dernière fois : une ligne au plus par seconde (appelée au rythme du
+/// vidage du tampon), à chaque `flush` et à l'arrêt.
+fn tell_not_written(console: Console, c: &Counters, told: &mut u64, out: &mut impl std::io::Write) {
+    if console == Console::Off {
+        return;
+    }
+    let now = c.not_written();
+    if now <= *told {
+        return;
+    }
+    let n = now - *told;
+    *told = now;
+    let msg = format!(
+        "{n} log line(s) not written (rate per second: {INFO_PER_SEC} successes, {WARN_PER_SEC} warnings, {ERROR_PER_SEC} errors, {JOB_PER_SEC} jobs, {BURST_SECONDS} s of credit; every request is still counted by /_lingot/monitor)"
+    );
+    match console {
+        Console::Text => {
+            let mut ts = String::new();
+            write_text(&Value::Ts(now_micros()), ColType::Timestamp, &[], &mut ts);
+            let _ = writeln!(out, "{ts} lingot: {msg}");
+        }
+        _ => {
+            let mut line = String::new();
+            json_line(
+                &Entry::event(Level::Warn, EntryKind::Server, "server", "lines_not_written", &msg),
+                &mut line,
+            );
+            let _ = out.write_all(line.as_bytes());
+        }
+    }
+}
+
+fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Counters, out: &mut impl std::io::Write) {
     let mut line = String::with_capacity(512);
     let mut caps = Caps::default();
     let mut last_prune = now_micros();
     let mut last_flush = now_micros();
+    let mut told = 0u64;
     loop {
         // Sous un trafic continu, la file ne se tait jamais : le tampon se
         // vide quand même chaque seconde, et le ménage se fait chaque minute.
         let now = now_micros();
         if now - last_flush > 1_000_000 {
             last_flush = now;
+            tell_not_written(console, c, &mut told, out);
             let _ = out.flush();
             if let Some(d) = disk.as_mut() {
                 d.flush();
@@ -536,13 +637,14 @@ fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Co
         }
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(Msg::Entry(e)) => {
-                // Les plafonds se jugent avant de mettre la ligne en forme :
-                // au-delà, rien n'est calculé pour le disque.
-                let dest = if disk.is_some() { caps.dest(&e, c) } else { None };
+                // Les plafonds se jugent avant de mettre la ligne en forme,
+                // et valent pour la console comme pour le disque (rapport
+                // n° 44) : au-delà, rien n'est calculé ni écrit.
+                let Some(dest) = caps.dest(&e, c) else { continue };
                 if console == Console::Text && e.kind == EntryKind::Request {
-                    text_line(&e, &mut out);
+                    text_line(&e, out);
                 }
-                if dest.is_none() && console != Console::Json {
+                if disk.is_none() && console != Console::Json {
                     continue;
                 }
                 line.clear();
@@ -550,13 +652,14 @@ fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Co
                 if console == Console::Json {
                     let _ = out.write_all(line.as_bytes());
                 }
-                if let (Some(dest), Some(d)) = (dest, disk.as_mut())
+                if let Some(d) = disk.as_mut()
                     && d.write(dest, line.as_bytes()).is_ok()
                 {
                     c.written.fetch_add(1, Ordering::Relaxed);
                 }
             }
             Ok(Msg::Flush(ack)) => {
+                tell_not_written(console, c, &mut told, out);
                 let _ = out.flush();
                 if let Some(d) = disk.as_mut() {
                     d.flush();
@@ -569,6 +672,7 @@ fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Co
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    tell_not_written(console, c, &mut told, out);
     let _ = out.flush();
     if let Some(d) = disk.as_mut() {
         d.flush();
@@ -1259,9 +1363,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Au-delà de `INFO_PER_SEC` requêtes réussies dans la même seconde, les
-    /// suivantes sont comptées sans être écrites ; un avertissement passe
-    /// toujours.
+    /// Au-delà du crédit des requêtes réussies, les suivantes sont comptées
+    /// sans être écrites ; un avertissement passe toujours. Changement
+    /// délibéré (rapport n° 44, 8 décembre 2026) : le plafond était de
+    /// `INFO_PER_SEC` par seconde civile ; c'est maintenant un débit à
+    /// crédit, `burst(INFO_PER_SEC)` d'affilée.
     #[test]
     fn successful_requests_are_capped_per_second_and_counted() {
         let dir = std::env::temp_dir().join(format!("lingot-journal-cap-{}", std::process::id()));
@@ -1269,7 +1375,7 @@ mod tests {
         let j = Journal::default();
         j.start(Some(dir.clone()), Console::Off).unwrap();
         let at = 1_800_000_000_000_000;
-        let n = INFO_PER_SEC as u64 + 500;
+        let n = u64::from(burst(INFO_PER_SEC)) + 500;
         for i in 0..n {
             let mut e = entry(Level::Info, "GET /a", 200, "");
             e.at = at + i as i64;
@@ -1282,8 +1388,8 @@ mod tests {
         w.at = at + n as i64;
         j.send(w);
         j.flush();
-        assert_eq!(j.written.load(Ordering::Relaxed), INFO_PER_SEC as u64 + 1);
-        assert_eq!(j.sampled.load(Ordering::Relaxed), 500);
+        assert_eq!(j.written.load(Ordering::Relaxed), u64::from(burst(INFO_PER_SEC)) + 1);
+        assert_eq!(j.sampled_total(), 500);
         assert_eq!(j.dropped.load(Ordering::Relaxed), 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1298,14 +1404,21 @@ mod tests {
         let j = Journal::default();
         assert!(!j.admit(Level::Error, 0), "nothing is admitted before start");
         j.start(Some(dir.clone()), Console::Off).unwrap();
+        // Changement délibéré (rapport n° 44) : le crédit, puis le débit.
         let t = 1_800_000_000_000_000;
-        let admitted = (0..INFO_PER_SEC + 100)
+        let admitted = (0..burst(INFO_PER_SEC) + 100)
             .filter(|i| j.admit(Level::Info, t + i64::from(*i)))
             .count();
-        assert_eq!(admitted, INFO_PER_SEC as usize);
+        assert_eq!(admitted, burst(INFO_PER_SEC) as usize);
         assert_eq!(j.sampled_total(), 100);
         assert!(j.admit(Level::Warn, t + 5000));
         assert!(j.admit(Level::Info, t + 1_000_000), "a new second starts over");
+        // Crédit reconstitué (deux minutes plus tard), puis un déluge
+        // soutenu de 1 000 par seconde pendant 10 s : le crédit et le débit.
+        let t = t + 120_000_000;
+        let admitted = (0..10_000i64).filter(|i| j.admit(Level::Info, t + i * 1_000)).count();
+        let want = (burst(INFO_PER_SEC) + 10 * INFO_PER_SEC) as usize;
+        assert!(admitted.abs_diff(want) <= 1, "{admitted} for {want}");
         for id in [0u64, 1, 0xae88_6700_0000_1a8e, u64::MAX] {
             assert_eq!(std::str::from_utf8(&id_bytes(id)).unwrap(), id_hex(id));
         }
@@ -1404,8 +1517,9 @@ mod tests {
         let dir = tmp("warn");
         let j = Journal::default();
         j.start(Some(dir.clone()), Console::Off).unwrap();
+        // Changement délibéré (rapport n° 44) : le crédit, puis le débit.
         let at = 1_800_000_000_000_000;
-        let n = u64::from(WARN_PER_SEC) + 300;
+        let n = u64::from(burst(WARN_PER_SEC)) + 300;
         for i in 0..n {
             let mut e = entry(Level::Warn, "(no route)", 404, "no_route");
             e.at = at + i as i64;
@@ -1421,15 +1535,15 @@ mod tests {
         e.at = at + n as i64;
         j.send(e);
         j.flush();
-        assert_eq!(j.written.load(Ordering::Relaxed), u64::from(WARN_PER_SEC) + 2);
+        assert_eq!(j.written.load(Ordering::Relaxed), u64::from(burst(WARN_PER_SEC)) + 2);
         assert_eq!(j.sampled_warn_total(), 300);
         assert_eq!(j.sampled_total(), 0);
-        // À la source aussi, quand le disque est seul à écrire.
-        let t = at + 10_000_000;
-        let admitted = (0..WARN_PER_SEC + 40)
+        // À la source aussi, le crédit reconstitué.
+        let t = at + 1_000_000 * i64::from(BURST_SECONDS);
+        let admitted = (0..burst(WARN_PER_SEC) + 40)
             .filter(|i| j.admit(Level::Warn, t + i64::from(*i)))
             .count();
-        assert_eq!(admitted, WARN_PER_SEC as usize);
+        assert_eq!(admitted, burst(WARN_PER_SEC) as usize);
         assert_eq!(j.sampled_warn_total(), 340);
         assert!(j.admit(Level::Error, t + 1), "errors always pass");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1437,9 +1551,9 @@ mod tests {
 
     fn counters() -> Counters {
         Counters {
-            sampled: Arc::default(),
-            sampled_warn: Arc::default(),
+            sampled_job: Arc::default(),
             written: Arc::default(),
+            skipped: Arc::new([]),
         }
     }
 
@@ -1612,5 +1726,170 @@ mod tests {
         assert_eq!(a.permute(42), b.permute(42));
         b.set_key(&[4u8; 32]);
         assert_ne!(a.permute(42), b.permute(42));
+    }
+
+    /// Rapport n° 44, B1 : un compte ordinaire écrivait 100 000 lignes 503
+    /// `busy` en une seconde (les erreurs passaient toujours). Un refus de
+    /// charge est un avertissement ; les 5xx ont leur propre plafond, à la
+    /// source comme au fil d'écriture, le surplus compté ; la part
+    /// réservée garde son échantillon ; les événements du serveur passent.
+    #[test]
+    fn load_refusals_and_errors_are_capped_per_second() {
+        assert_eq!(request_level(503, Some("busy")), Level::Warn);
+        assert_eq!(request_level(429, Some("too_many_requests")), Level::Warn);
+        assert_eq!(request_level(500, Some("internal")), Level::Error);
+        assert_eq!(request_level(404, Some("no_route")), Level::Warn);
+        assert_eq!(request_level(200, None), Level::Info);
+        let dir = tmp("errcap");
+        let j = Journal::default();
+        j.start(Some(dir.clone()), Console::Off).unwrap();
+        // 100 000 refus en une seconde, comme au rapport : le crédit des
+        // erreurs, puis rien.
+        let at = 1_800_000_000_000_000;
+        for i in 0..100_000i64 {
+            let mut e = entry(Level::Error, "POST /_action/attach", 500, "internal");
+            e.at = at + i / 100;
+            j.send(e);
+            if i % 4096 == 0 {
+                j.flush();
+            }
+        }
+        let mut e = Entry::event(Level::Info, EntryKind::Server, "server", "started", "server started");
+        e.at = at + 1_000_000;
+        j.send(e);
+        j.flush();
+        let cap = u64::from(burst(ERROR_PER_SEC));
+        assert_eq!(
+            j.written.load(Ordering::Relaxed),
+            cap + 1,
+            "the credit, and the server event"
+        );
+        assert_eq!(j.sampled_error_total(), 100_000 - cap);
+        let f = Filter {
+            status: "5xx".into(),
+            limit: 1_000,
+            ..Filter::default()
+        };
+        let found = query(&dir, &f);
+        assert_eq!(found.len() as u64, cap);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rapport n° 44, B3 : le plafond des requêtes réussies (2 000 par
+    /// seconde, ≈ 450 Kio/s) faisait tourner 128 Mio en 5 minutes sous des
+    /// `GET` anonymes. Le calcul, sur des lignes longues (route de 48
+    /// caractères, compte, code d'échec, durées de 7 chiffres) : toutes les
+    /// classes saturées ensemble, plus de 3 heures ; un flot anonyme de
+    /// `GET` seul, plus de 7 heures ; un flot de 404 seul, plus de 12.
+    #[test]
+    fn the_journal_lasts_hours_under_a_sustained_flood() {
+        let route = "GET /notebooks/{notebook_id}/pages/{page_id}/x";
+        let len = |level: Level, kind: EntryKind, status: u16, code: &str| {
+            let mut e = entry(level, route, status, code);
+            e.kind = kind;
+            e.id = u64::MAX;
+            e.user = Some(9_999_999_999);
+            (e.total_us, e.exec_us) = (9_999_999, 9_999_999);
+            let mut line = String::new();
+            json_line(&e, &mut line);
+            line.len() as u64
+        };
+        // Le crédit d'une minute ne compte qu'une fois : il se reconstitue
+        // seulement sous le débit.
+        let info = len(Level::Info, EntryKind::Request, 200, "");
+        let warn = len(Level::Warn, EntryKind::Request, 404, "title_must_not_be_empty");
+        let error = len(Level::Error, EntryKind::Request, 503, "internal");
+        let job = len(Level::Error, EntryKind::Job, 0, "status_503_from_webhook");
+        let per_sec = u64::from(INFO_PER_SEC) * info
+            + u64::from(WARN_PER_SEC) * warn
+            + u64::from(ERROR_PER_SEC) * error
+            + u64::from(JOB_PER_SEC) * job;
+        let budget = SEGMENTS_MAX as u64 * SEGMENT_BYTES;
+        let hours = |bps: u64| budget / bps / 3_600;
+        eprintln!(
+            "lines: info {info} B, warn {warn} B, error {error} B, job {job} B; saturated {per_sec} B/s, {} min; GET flood {} min; 404 flood {} min",
+            budget / per_sec / 60,
+            budget / (u64::from(INFO_PER_SEC) * info) / 60,
+            budget / (u64::from(WARN_PER_SEC) * warn) / 60
+        );
+        assert!(hours(per_sec) >= 3, "all classes: {per_sec} B/s, {} h", hours(per_sec));
+        assert!(
+            hours(u64::from(INFO_PER_SEC) * info) >= 7,
+            "anonymous GET: {info} B per line"
+        );
+        assert!(hours(u64::from(WARN_PER_SEC) * warn) >= 12, "404: {warn} B per line");
+    }
+
+    /// Rapport n° 44, B2 : la console écrivait chaque requête (7 Mo/s sous
+    /// un déluge anonyme, et journald efface alors l'hôte entier). Elle suit
+    /// les plafonds du disque, et dit combien de lignes manquent, en une
+    /// ligne au plus par seconde.
+    #[test]
+    fn the_console_has_the_same_caps_and_says_what_it_dropped() {
+        #[derive(Clone, Default)]
+        struct Shared(Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Shared {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for console in [Console::Text, Console::Json] {
+            let j = Journal::default();
+            let out = Shared::default();
+            j.start_to(None, console, out.clone()).unwrap();
+            let at = 1_800_000_000_000_000;
+            let n = 10_000i64;
+            for i in 0..n {
+                let (lvl, status) = if i % 2 == 0 {
+                    (Level::Info, 200)
+                } else {
+                    (Level::Warn, 404)
+                };
+                let mut e = entry(lvl, "GET /login", status, "");
+                e.at = at + i;
+                j.send(e);
+                if i % 4096 == 0 {
+                    j.flush();
+                }
+            }
+            j.flush();
+            let text = String::from_utf8(out.0.lock().unwrap().clone()).unwrap();
+            let lines: Vec<&str> = text.lines().filter(|l| !l.contains("not written")).collect();
+            let shown = (burst(INFO_PER_SEC) + burst(WARN_PER_SEC)) as usize;
+            assert_eq!(lines.len(), shown, "{console:?}");
+            let told: u64 = text
+                .lines()
+                .filter_map(|l| {
+                    l.split(" log line(s) not written")
+                        .next()?
+                        .rsplit(['"', ' '])
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
+                .sum();
+            assert_eq!(told, n as u64 - shown as u64, "{console:?}: {text:.300}");
+            if console == Console::Json {
+                assert!(text.contains("\"code\":\"lines_not_written\""));
+            }
+        }
+    }
+
+    /// Rapport n° 44, B2 : à la source aussi, que la console écrive ou
+    /// non (avant, la console désactivait le plafond de la source).
+    #[test]
+    fn the_source_caps_hold_with_a_console() {
+        let j = Journal::default();
+        j.start(None, Console::Text).unwrap();
+        let t = 1_800_000_000_000_000;
+        let admitted = (0..burst(INFO_PER_SEC) + 50)
+            .filter(|i| j.admit(Level::Info, t + i64::from(*i)))
+            .count();
+        assert_eq!(admitted, burst(INFO_PER_SEC) as usize);
+        assert_eq!(j.sampled_total(), 50);
     }
 }

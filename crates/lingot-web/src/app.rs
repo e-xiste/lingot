@@ -365,7 +365,7 @@ pub(crate) fn session_cookie(h: &HeaderMap) -> Option<&str> {
     cookie(cookie_header(h), SESSION_COOKIE)
 }
 
-const ERROR_HEADER: header::HeaderName = header::HeaderName::from_static("x-lingot-error");
+pub(crate) const ERROR_HEADER: header::HeaderName = header::HeaderName::from_static("x-lingot-error");
 
 /// Marque une réponse de son code d'erreur ou de la raison du refus : lisible
 /// par l'appelant (`curl -i`) et repris par le journal.
@@ -1423,6 +1423,9 @@ impl App {
     pub async fn handle(self: &Arc<App>, req: Request<Incoming>, peer: IpAddr) -> Resp {
         let start = Instant::now();
         let live = self.live();
+        // L'adresse de la connexion elle-même (mandataire, tunnel ou client
+        // direct), avant `X-Forwarded-For`.
+        let conn = peer;
         let peer = client_addr(live.program.config.proxies, req.headers(), peer);
         let path = req.uri().path().to_string();
         let api_path = is_api(&path);
@@ -1475,7 +1478,7 @@ impl App {
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une
             // route inconnue.
             Found::Hit(target @ (Target::Monitor | Target::MonitorJson | Target::MonitorLogs), _) => {
-                match crate::monitor::page::serve(self, &live, target, &req).await {
+                match crate::monitor::page::serve(self, &live, target, &req, conn).await {
                     Some(r) => r,
                     None => no_route(req.headers()),
                 }
@@ -1484,7 +1487,8 @@ impl App {
             Found::Hit(Target::MonitorRedeem, _) => {
                 let headers = req.headers().clone();
                 let body = Self::body_within(req, 1024).await.unwrap_or_default();
-                match crate::monitor::page::redeem(self, &headers, &body) {
+                let proxied = live.program.config.proxies > 0;
+                match crate::monitor::page::redeem(self, &headers, &body, proxied, conn, peer) {
                     Some(r) => r,
                     None => no_route(&headers),
                 }
@@ -1663,16 +1667,10 @@ impl App {
                     exec_us: trace.exec_us,
                 });
             }
-            use crate::monitor::journal::{Entry, EntryKind, Level};
-            let level = if status >= 500 {
-                Level::Error
-            } else if status >= 400 || code.is_some() {
-                Level::Warn
-            } else {
-                Level::Info
-            };
+            use crate::monitor::journal::{Entry, EntryKind, request_level};
+            let level = request_level(status, code);
             if self.monitor.journal.admit(level, now) {
-                self.monitor.journal.send(Entry {
+                self.monitor.journal.send_admitted(Entry {
                     at: now,
                     level,
                     kind: EntryKind::Request,
@@ -1698,6 +1696,39 @@ impl App {
                 .insert(header::HeaderName::from_static("x-request-id"), v);
         }
         resp
+    }
+
+    /// Note une requête servie hors de `handle` (le direct, rapport n° 44,
+    /// B10) : mesures sous la route fixe `/_lingot/live`, ligne de journal
+    /// sous les plafonds, identifiant rendu. Sans compte (la session du
+    /// flux n'est pas relue ici) ni temps d'exécution.
+    pub fn note_side(&self, slot: usize, method: &'static str, status: u16, code: Option<&str>, start: Instant) -> u64 {
+        let live = self.live();
+        let request_id = self.monitor.journal.request_id();
+        let end = Instant::now();
+        let total_us = end.saturating_duration_since(start).as_micros() as u64;
+        let now = self.monitor.wall(end);
+        self.monitor
+            .record(&live.routes, slot, status, total_us, 0, code, None, request_id, now);
+        use crate::monitor::journal::{Entry, EntryKind, request_level};
+        let level = request_level(status, code);
+        if self.monitor.journal.admit(level, now) {
+            self.monitor.journal.send_admitted(Entry {
+                at: now,
+                level,
+                kind: EntryKind::Request,
+                id: request_id,
+                route: live.routes.list[slot].name.clone(),
+                method,
+                status,
+                total_us,
+                exec_us: 0,
+                user: None,
+                code: code.unwrap_or("").to_string(),
+                msg: String::new(),
+            });
+        }
+        request_id
     }
 
     pub fn dev_error(&self) -> Option<String> {

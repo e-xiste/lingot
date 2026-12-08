@@ -27,5 +27,5 @@ note.likes.other = "{count} j'aime"
 - Une ligne par clé, `"..."` (échappements `\"`, `\\`), paramètres `{nom}`. Du texte seul : aucune balise, tout est échappé.
 - Pluriel : `.one` et `.other` (`ja`, `zh`, `ko` : `.other` seul), appelé par sa clé avec `count=` (un `int`).
 - Valeurs écrites selon la langue : `int`, `decimal`, `date`, `timestamp` (fuseau de l'application). Booléen, énumération : choisir le message par `{{#if}}`.
-- Refusés : clé absente d'une langue, paramètres différents, clé inutilisée (E0228), appel faux (E0227), texte en dur quand il y a deux langues (E0516 : contenu, `title`, `alt`, `aria-*`, `value` d'un bouton), `<html>` sans `lang="{{request.lang}}"` (E0515).
+- Refusés : clé absente d'une langue, paramètres différents, clé inutilisée (E0228), appel faux (E0227), texte en dur quand il y a deux langues (E0516 : contenu, `title`, `alt`, `aria-*`, `value` d'un bouton ou d'un champ texte sans `name`, chaînes CSS montrées), `<html>` sans `lang="{{request.lang}}"` (E0515).
 - Langues : `en`, `fr`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `zh`, `ko`.

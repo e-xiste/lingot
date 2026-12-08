@@ -408,7 +408,7 @@ policy a: authenticated;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
 # E0501 Interpolation ou balise interdite
-`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
+`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : valeur littérale, ou `{{#if}}` entre deux littéraux. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
 --- bad home
 <p onclick="go()">Notes</p>
 --- good home
@@ -503,7 +503,7 @@ redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 --- bad none
 --- good none
 # E0516 Texte en dur dans une application à plusieurs langues
-Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, les `aria-*` qui portent du texte, `value` d'un `<input>` bouton, `content: "..."` d'un `<style>`. Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. `lingot://recettes/traductions`.
+Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, `abbr`, les `aria-*` qui portent du texte, `value` d'un bouton ou d'un champ texte sans `name`, une chaîne CSS montrée (`content`, `quotes`, `list-style`, `@counter-style`... ; aussi un `data-*` lu par `attr()`, une `--variable` lue par `var()`). Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. `lingot://recettes/traductions`.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

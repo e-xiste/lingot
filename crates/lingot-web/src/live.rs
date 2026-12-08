@@ -340,7 +340,32 @@ fn busy() -> Response<Body> {
     let mut r = plain(StatusCode::SERVICE_UNAVAILABLE, "text/plain; charset=utf-8", "busy\n");
     r.headers_mut()
         .insert(header::RETRY_AFTER, HeaderValue::from_static("10"));
+    // Repris par la supervision : un refus de charge, pas une panne.
+    r.headers_mut()
+        .insert(crate::app::ERROR_HEADER, HeaderValue::from_static("busy"));
     r
+}
+
+/// Note une réponse du direct dans la supervision (rapport n° 44, B10 :
+/// les flux ouverts et refusés échappaient aux mesures et au journal).
+/// Route fixe `GET /_lingot/live` ; un flux ouvert compte au moment où il
+/// répond, sa durée est celle de l'ouverture. Le 404 reste sans
+/// identifiant, comme partout.
+pub fn note(app: &App, resp: &mut Response<Body>, method: &Method, start: std::time::Instant) {
+    let status = resp.status().as_u16();
+    let code = resp
+        .headers()
+        .get(crate::app::ERROR_HEADER)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let method = if *method == Method::HEAD { "HEAD" } else { "GET" };
+    let id = app.note_side(crate::monitor::LIVE, method, status, code.as_deref(), start);
+    if status != 404
+        && let Ok(v) = HeaderValue::from_bytes(&crate::monitor::journal::id_bytes(id))
+    {
+        resp.headers_mut()
+            .insert(header::HeaderName::from_static("x-request-id"), v);
+    }
 }
 
 /// Un refus d'ouvrir le flux : la page d'erreur ordinaire, jamais gardée en

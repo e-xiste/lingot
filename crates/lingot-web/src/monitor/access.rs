@@ -23,6 +23,7 @@
 //! gardées, comparées en temps constant.
 
 use lingot_exec::auth;
+use std::net::IpAddr;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -133,6 +134,99 @@ pub fn exchange_allowed(host: &str, forwarded_proto: &str) -> bool {
     name.eq_ignore_ascii_case("localhost") || name == "127.0.0.1" || name == "::1"
 }
 
+/// `exchange_allowed`, d'après la connexion réelle (rapport n° 44, B4) :
+/// `X-Forwarded-Proto` n'est cru que si la configuration déclare un
+/// mandataire de confiance (`proxied`) ; sans mandataire, Lingot (qui ne
+/// sert pas TLS lui-même) n'admet que la boucle locale, connexion comprise
+/// (un tunnel `ssh -L` arrive de `127.0.0.1`), pas un `Host` écrit à la
+/// main.
+pub fn exchange_allowed_on(host: &str, forwarded_proto: &str, proxied: bool, conn: IpAddr) -> bool {
+    if proxied {
+        return exchange_allowed(host, forwarded_proto);
+    }
+    loopback(conn) && exchange_allowed(host, "")
+}
+
+/// Adresse de boucle locale, IPv4 vue en IPv6 (`::ffff:127.0.0.1`) comprise.
+fn loopback(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(v6.is_loopback(), |v4| v4.is_loopback()),
+    }
+}
+
+/// Le corps de l'échange est un formulaire (rapport n° 44, B5) : ni
+/// `text/plain` (qu'un formulaire d'un autre site envoie sans contrôle
+/// préalable), ni JSON.
+pub fn form_body(content_type: &str) -> bool {
+    content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/x-www-form-urlencoded")
+}
+
+/// La requête vient-elle de la page du ticket elle-même (rapport n° 44,
+/// B5) ? `Origin`, s'il nomme une origine, doit nommer l'hôte de `Host` ;
+/// `Origin: null` (ce qu'envoie un navigateur pour le `POST` d'une page en
+/// `no-referrer`, la nôtre) ou absent laisse juger `Sec-Fetch-Site`, qui
+/// doit valoir `same-origin`, puis `Referer`, qui doit nommer l'hôte. Un
+/// `Origin: null` sans `Sec-Fetch-Site` est refusé (un formulaire d'un autre
+/// site peut le produire) ; une requête sans aucun de ces en-têtes
+/// (`curl`) passe : seul un navigateur peut être poussé par un autre site.
+pub fn same_origin(headers: &hyper::HeaderMap) -> bool {
+    let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    let host = h("host").unwrap_or("");
+    let names_host = |url: &str| {
+        url.split_once("://")
+            .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""))
+            .is_some_and(|authority| !host.is_empty() && authority.eq_ignore_ascii_case(host))
+    };
+    let origin = h("origin");
+    if let Some(o) = origin
+        && o != "null"
+    {
+        return names_host(o);
+    }
+    if let Some(site) = h("sec-fetch-site") {
+        return site.eq_ignore_ascii_case("same-origin");
+    }
+    if origin.is_some() {
+        return false;
+    }
+    h("referer").is_none_or(names_host)
+}
+
+/// L'adresse d'un client telle que le journal la note : l'IPv4 entière,
+/// le /64 d'une IPv6 (ce qui désigne un abonné, pas un appareil).
+pub fn client_block(ip: IpAddr) -> String {
+    match ip {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => v4.to_string(),
+            None => {
+                let s = v6.segments();
+                format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+            }
+        },
+    }
+}
+
+/// Un `User-Agent` tel que le journal le note : ASCII imprimable seulement
+/// (ni contrôle, ni direction bidi, ni guillemet), 80 caractères au plus.
+pub fn agent(ua: &str) -> String {
+    let mut out: String = ua
+        .chars()
+        .filter(|c| (' '..='~').contains(c) && !matches!(c, '"' | '\\'))
+        .take(80)
+        .collect();
+    if ua.chars().count() > 80 {
+        out.push('…');
+    }
+    out
+}
+
 /// L'en-tête `Set-Cookie` de la session du tableau de bord.
 pub fn set_cookie(value: &str) -> String {
     format!(
@@ -217,6 +311,72 @@ mod tests {
         ] {
             assert!(!exchange_allowed(host, proto), "{host} {proto}");
         }
+    }
+
+    /// Rapport n° 44, B4 : `X-Forwarded-Proto: https` sans mandataire
+    /// déclaré ouvrait l'échange à n'importe quel `Host` ; un `Host` local
+    /// venu d'une connexion distante non plus.
+    #[test]
+    fn the_exchange_trusts_forwarded_proto_only_behind_a_declared_proxy() {
+        let far: IpAddr = "203.0.113.5".parse().unwrap();
+        let near: IpAddr = "127.0.0.1".parse().unwrap();
+        let mapped: IpAddr = "::ffff:127.0.0.1".parse().unwrap();
+        assert!(!exchange_allowed_on("203.0.113.5:8096", "https", false, far));
+        assert!(!exchange_allowed_on("203.0.113.5:8096", "https", false, near));
+        assert!(!exchange_allowed_on("localhost:8096", "", false, far));
+        assert!(exchange_allowed_on("localhost:8096", "", false, near));
+        assert!(exchange_allowed_on("[::1]:8096", "", false, "::1".parse().unwrap()));
+        assert!(exchange_allowed_on("127.0.0.1:8096", "", false, mapped));
+        assert!(exchange_allowed_on("shop.example.com", "https", true, near));
+        assert!(!exchange_allowed_on("shop.example.com", "http", true, near));
+    }
+
+    /// Rapport n° 44, B5 : formulaire seulement, et même origine quand le
+    /// navigateur le dit ; l'adresse et l'agent notés sans rien de
+    /// dangereux.
+    #[test]
+    fn the_exchange_comes_from_the_ticket_page() {
+        assert!(form_body("application/x-www-form-urlencoded"));
+        assert!(form_body("Application/X-WWW-Form-Urlencoded; charset=UTF-8"));
+        for t in ["text/plain", "multipart/form-data; boundary=x", "application/json", ""] {
+            assert!(!form_body(t), "{t}");
+        }
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = hyper::HeaderMap::new();
+            h.insert("host", hyper::header::HeaderValue::from_static("localhost:8096"));
+            for (k, v) in pairs {
+                h.insert(*k, hyper::header::HeaderValue::from_static(v));
+            }
+            h
+        };
+        for ok in [
+            vec![],
+            vec![("origin", "http://localhost:8096")],
+            vec![("origin", "null"), ("sec-fetch-site", "same-origin")],
+            vec![("sec-fetch-site", "same-origin")],
+            vec![("referer", "http://localhost:8096/_lingot/monitor?x")],
+        ] {
+            assert!(same_origin(&headers(&ok)), "{ok:?}");
+        }
+        for bad in [
+            vec![("origin", "https://evil.example")],
+            vec![("origin", "http://localhost:8096.evil.example")],
+            vec![("origin", "null")],
+            vec![("origin", "null"), ("sec-fetch-site", "cross-site")],
+            vec![("sec-fetch-site", "cross-site")],
+            vec![("sec-fetch-site", "same-site")],
+            vec![("referer", "https://evil.example/localhost:8096")],
+        ] {
+            assert!(!same_origin(&headers(&bad)), "{bad:?}");
+        }
+        assert_eq!(client_block("203.0.113.5".parse().unwrap()), "203.0.113.5");
+        assert_eq!(
+            client_block("2001:db8:1:2:3:4:5:6".parse().unwrap()),
+            "2001:db8:1:2::/64"
+        );
+        assert_eq!(client_block("::ffff:198.51.100.7".parse().unwrap()), "198.51.100.7");
+        assert_eq!(agent("curl/8.0 \u{202e}\"x\"\n"), "curl/8.0 x");
+        assert_eq!(agent(&"a".repeat(200)).chars().count(), 81);
     }
 
     #[test]

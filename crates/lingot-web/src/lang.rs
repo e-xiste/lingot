@@ -86,6 +86,34 @@ fn parse_q(v: &str) -> Option<u16> {
     }
 }
 
+/// Un paramètre texte dont les isolements bidi s'équilibrent (rapport
+/// n° 44, B6) : un PDI (U+2069) sans isolement ouvert avant lui dans la
+/// donnée est retiré (il fermerait celui de Lingot, et un U+202E qui le
+/// suit retournerait le reste du message) ; un isolement ouvert (U+2066,
+/// U+2067, U+2068) et jamais fermé est fermé à la fin (sinon le PDI de
+/// Lingot le fermerait à la place du sien). Les plongements et forçages
+/// (U+202A à U+202E) restent : le PDI final les termine tous (UAX #9,
+/// règle X6a), et un U+202C de trop n'y peut rien (X7). La donnée garde
+/// ses isolements bien formés, utiles à un texte bidirectionnel.
+pub fn balanced(t: &str) -> Cow<'_, str> {
+    if !t.contains(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}']) {
+        return Cow::Borrowed(t);
+    }
+    let mut out = String::with_capacity(t.len() + 3);
+    let mut open = 0usize;
+    for c in t.chars() {
+        match c {
+            '\u{2066}'..='\u{2068}' => open += 1,
+            '\u{2069}' if open == 0 => continue,
+            '\u{2069}' => open -= 1,
+            _ => {}
+        }
+        out.push(c);
+    }
+    out.extend(std::iter::repeat_n(PDI, open));
+    Cow::Owned(out)
+}
+
 /// Échappement d'un morceau de message selon le contexte de la sortie.
 pub type Escape = fn(&str, &mut String);
 
@@ -105,10 +133,10 @@ fn arg(loc: &Locale, v: &Value, ty: ColType, enums: &[Vec<String>], esc: Escape,
         (Value::Text(t), _) => {
             if isolate {
                 out.push(FSI);
-            }
-            esc(t, out);
-            if isolate {
+                esc(&balanced(t), out);
                 out.push(PDI);
+            } else {
+                esc(t, out);
             }
         }
         (v, ty) => {
@@ -256,5 +284,16 @@ mod tests {
             "1\u{202f}234 j'aime, le 8 décembre 2026"
         );
         assert_eq!(message(&i, 1, 0, &args(&null, &day), &[]), " likes");
+    }
+
+    /// Rapport n° 44, B6 : un PDI de la donnée ne ferme plus l'isolement de
+    /// Lingot ; un isolement ouvert de la donnée est fermé ; une donnée
+    /// bien formée reste telle quelle.
+    #[test]
+    fn data_isolates_are_balanced() {
+        assert_eq!(balanced("\u{2069}\u{202e}gnp.exe"), "\u{202e}gnp.exe");
+        assert_eq!(balanced("\u{2067}abc"), "\u{2067}abc\u{2069}");
+        assert_eq!(balanced("a\u{2066}b\u{2069}c\u{2069}\u{2069}"), "a\u{2066}b\u{2069}c");
+        assert!(matches!(balanced("plain \u{202e}text"), Cow::Borrowed(_)));
     }
 }

@@ -855,8 +855,28 @@ pub fn load(
     // Texte en dur : une application à plusieurs langues n'en écrit pas.
     if languages.len() > 1 {
         let default = &languages[0];
+        // Ce que les feuilles de style de l'application montrent par
+        // `attr()` et `var()` (rapport n° 44, B9), de proche en proche
+        // (`--a: var(--b)`), d'un gabarit à l'autre.
+        let mut shown: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut todo: Vec<&str> = tpls
+            .iter()
+            .flat_map(|(t, _)| t.css_reads.iter().map(String::as_str))
+            .collect();
+        while let Some(k) = todo.pop() {
+            if shown.insert(k) {
+                for (t, _) in &tpls {
+                    todo.extend(t.css_links.iter().filter(|(a, _)| a == k).map(|(_, b)| b.as_str()));
+                }
+            }
+        }
         for (t, file) in &tpls {
-            for (excerpt, span) in &t.texts {
+            let deferred = t
+                .deferred_texts
+                .iter()
+                .filter(|(key, _, _)| shown.contains(key.as_str()))
+                .map(|(_, excerpt, span)| (excerpt, span));
+            for (excerpt, span) in t.texts.iter().map(|(e, s)| (e, s)).chain(deferred) {
                 errs.push(Diagnostic::new(
                     "E0516",
                     &fname(*file),
