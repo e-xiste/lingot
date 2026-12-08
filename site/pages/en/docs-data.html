@@ -238,7 +238,7 @@ table notes (
   id id primary key,
   notebook_id id not null references notebooks(id) on delete cascade,
   title text not null
-) with history;
+) with history keep 90 days;
 
 predicate can_read_note(n id) as
   exists (select 1 from notes x join notebooks b on b.id = x.notebook_id
@@ -259,7 +259,8 @@ policy note_history: can_read_note(:id);
 <li><strong>E0224.</strong> <code>history(t)</code> is read as the first table of a view, with <code>h.row_id = :p</code> at the top level of the <code>where</code>, and a rule that controls <code>:p</code> for <code>t</code>, as for a <a href="/docs/access/#writes">write by parameter</a>. <code>authenticated</code> is not enough. No <code>scan</code>, even for the operator. Neither <code>auth_user</code> nor a table that receives a <code>random_token()</code>.</li>
 <li>A deleted row no longer passes the rule: its history is readable only by an <code>operator</code> view.</li>
 <li>Adding or removing <code>with history</code> goes through <a href="/docs/commands/"><code>lingot migrate</code></a>; removing a non-empty history is declared (<code>migrate drop table history(notes);</code>), renames follow on their own. Backup, restore, export (<code>history(notes).csv</code>) and import keep it; <code>lingot-live</code> follows.</li>
-<li>Measured cost: 100,000 updates in batches of 1,000, about 125,000 per second without history, 34,000 with the history and the index of a view. No retention: the history grows.</li>
+<li>Measured cost: 100,000 updates in batches of 1,000, about 125,000 per second without history, 34,000 with the history and the index of a view.</li>
+<li><strong>Retention.</strong> <code>with history keep 90 days</code> (days only, 1 to 36,500): at startup and then every ten minutes, the server removes the entries older than 90 days, those of deleted rows included, in short slices that let the requests' writes through; nothing while the clock is fixed. Without <code>keep</code>, the history grows. <code>keep 0 days</code>, another unit (<code>weeks</code>, <code>months</code>) or a number of versions are refused (E0224), the fix giving the duration in days. Adding or changing <code>keep</code> goes through <code>lingot migrate</code>, which shows how many entries are already too old. A backup or an export keeps the entries as they are; the server of the restored base removes them on its first pass. Measured: one million entries removed in 62 to 67 s under 32 concurrent writers, who keep 1,900 to 2,100 writes per second (median latency 16 ms); 14 s with no writer.</li>
 </ul>
 
 <h2 id="search">Full-text search</h2>

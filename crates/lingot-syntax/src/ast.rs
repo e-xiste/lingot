@@ -39,6 +39,20 @@ pub struct TableDecl {
     pub uniques: Vec<UniqueDecl>,
     /// `with history` après la liste des colonnes : la position de `with`.
     pub history: Option<Span>,
+    /// `with history keep <n> <unité>` : la rétention écrite, validée par le
+    /// compilateur (E0224).
+    pub keep: Option<HistoryKeep>,
+}
+
+/// `keep <n> <unité>` après `with history`, tel qu'écrit : le nombre en
+/// chiffres et l'unité en mot. Seule `days` (ou `day`) est admise ; le
+/// compilateur refuse le reste avec sa correction.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HistoryKeep {
+    pub count: String,
+    pub unit: Ident,
+    /// Position de `keep`.
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -509,12 +509,48 @@ impl<'a> Parser<'a> {
         } else {
             None
         };
+        let keep = if history.is_some() && self.is_kw("keep") {
+            Some(self.history_keep()?)
+        } else {
+            None
+        };
         self.end_decl("table")?;
         Ok(TableDecl {
             name,
             columns,
             uniques,
             history,
+            keep,
+        })
+    }
+
+    /// `keep <n> <unité>` après `with history`. L'unité est lue comme un mot
+    /// quelconque : `days` seule est admise, et le compilateur refuse les
+    /// autres (E0224) avec la conversion en jours.
+    fn history_keep(&mut self) -> PResult<HistoryKeep> {
+        let span = self.bump().span;
+        let fix = "write the retention in days: `table t (...) with history keep 90 days;`";
+        let count = match self.peek().clone() {
+            Tok::Int(n) => {
+                self.bump();
+                n
+            }
+            _ => return self.unexpected("a whole number of days", fix),
+        };
+        if !matches!(self.peek(), Tok::Word { .. }) {
+            return self.unexpected("a unit (`days`)", fix);
+        }
+        let t = self.bump();
+        let Tok::Word { text, .. } = t.tok else {
+            return Err(Abort);
+        };
+        Ok(HistoryKeep {
+            count,
+            unit: Ident {
+                name: text,
+                span: t.span,
+            },
+            span,
         })
     }
 

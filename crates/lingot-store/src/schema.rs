@@ -157,6 +157,11 @@ pub struct TableDef {
     /// cette table (`matches(...)`), maintenus à chaque écriture de ligne
     /// (`crate::search`).
     pub searches: Vec<crate::search::SearchDef>,
+    /// Sur la table d'un historique (`history(<t>)`) seulement : la rétention
+    /// de `with history keep <n> days`. Le serveur retire, par tranches
+    /// bornées, les entrées plus vieilles (`rows::purge_history`) ; `None` :
+    /// l'historique garde tout.
+    pub keep_days: Option<u32>,
 }
 
 impl TableDef {

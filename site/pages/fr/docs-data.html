@@ -238,7 +238,7 @@ table notes (
   id id primary key,
   notebook_id id not null references notebooks(id) on delete cascade,
   title text not null
-) with history;
+) with history keep 90 days;
 
 predicate can_read_note(n id) as
   exists (select 1 from notes x join notebooks b on b.id = x.notebook_id
@@ -259,7 +259,8 @@ policy note_history: can_read_note(:id);
 <li><strong>E0224.</strong> <code>history(t)</code> se lit en première table d'une vue, avec <code>h.row_id = :p</code> au premier niveau du <code>where</code>, et une règle qui contrôle <code>:p</code> pour <code>t</code>, comme pour une <a href="/docs/access/#ecritures">écriture par paramètre</a>. <code>authenticated</code> ne suffit pas. Pas de <code>scan</code>, même pour l'opérateur. Ni <code>auth_user</code>, ni une table qui reçoit un <code>random_token()</code>.</li>
 <li>Une ligne supprimée ne passe plus la règle : son historique n'est plus lisible que par une vue <code>operator</code>.</li>
 <li>Ajouter ou retirer <code>with history</code> passe par <a href="/docs/commands/"><code>lingot migrate</code></a> ; le retrait d'un historique non vide se déclare (<code>migrate drop table history(notes);</code>), les renommages suivent seuls. Sauvegarde, restauration, export (<code>history(notes).csv</code>) et import le gardent ; <code>lingot-live</code> suit.</li>
-<li>Coût mesuré : 100 000 modifications par lots de 1 000, environ 125 000 par seconde sans historique, 34 000 avec l'historique et l'index d'une vue. Pas de rétention : l'historique grandit.</li>
+<li>Coût mesuré : 100 000 modifications par lots de 1 000, environ 125 000 par seconde sans historique, 34 000 avec l'historique et l'index d'une vue.</li>
+<li><strong>Rétention.</strong> <code>with history keep 90 days</code> (jours seulement, de 1 à 36 500) : au démarrage puis toutes les dix minutes, le serveur retire les entrées de plus de 90 jours, celles des lignes supprimées comprises, par tranches courtes passées entre les écritures des requêtes ; rien tant que l'horloge est figée. Sans <code>keep</code>, l'historique grandit. <code>keep 0 days</code>, une autre unité (<code>weeks</code>, <code>months</code>) ou un nombre de versions sont refusés (E0224), la correction donnant la durée en jours. Ajouter ou changer <code>keep</code> passe par <code>lingot migrate</code>, qui montre combien d'entrées sont déjà trop vieilles. Une sauvegarde ou un export garde les entrées telles quelles ; le serveur de la base restaurée les retire à son premier passage. Mesure : un million d'entrées retirées en 62 à 67 s sous 32 écrivains concurrents, qui gardent 1 900 à 2 100 écritures par seconde (latence médiane 16 ms) ; 14 s sans écrivain.</li>
 </ul>
 
 <h2 id="recherche">Recherche plein texte</h2>

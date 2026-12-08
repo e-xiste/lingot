@@ -48,7 +48,7 @@ table notes (
 );
 ```
 
-Index déduits. Historique avec auteurs : `table t (...) with history;`, `lingot://recettes/historique`. Table intégrée en lecture seule : `auth_user (id, email, created_at)`, adresses en minuscules.
+Index déduits. Historique avec auteurs : `table t (...) with history [keep 90 days];`, `lingot://recettes/historique`. Table intégrée, lecture seule : `auth_user (id, email, created_at)`, adresses en minuscules.
 
 ```sql
 predicate can_read(notebook_id id) as
@@ -71,7 +71,7 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, en pratique `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : l'appelant choisit la taille par `?limit=` (1 à 100 ; page : `limit int = null`, `limit => :limit`).
+- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : l'appelant choisit la taille par `?limit=` (1 à 100 ; page : `limit int = null`, `limit => :limit`).
 - Avant le `select`, sans `;` : `check <cond> else '<code>' [status 404]`, jugé après la règle, répond le code au lieu d'une liste vide (paramètres, `exists`, prédicats ; `null` échoue). `lingot://recettes/verifications`.
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur une égalité entre colonnes ou avec un paramètre (`on s.id = :service_id`) ; le `on` d'un `left join` porte ensuite des inégalités.
@@ -94,7 +94,7 @@ view note_detail(note_id id) returns one as
 - `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
-Performance : chaque table est atteinte par une égalité sur un paramètre, sur `session.user_id` ou sur une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sinon : `limit`, qui borne le résultat. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
+Performance : chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sinon : `limit`, qui borne le résultat. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
 
 ```sql
 action create_note(notebook_id id, title text, remind_on date = null) as

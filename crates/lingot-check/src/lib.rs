@@ -919,7 +919,14 @@ fn build_histories(c: &mut Compiler, histories: &[(usize, &ast::TableDecl)]) {
         }
         let cols = lingot_store::schema::history_columns(&c.schema.tables[*ti]);
         push_table(&mut c.schema, &lingot_store::schema::history_name(&t.name.name), cols);
-        c.schema.tables[*ti].history = Some(c.schema.tables.len() - 1);
+        let hi = c.schema.tables.len() - 1;
+        c.schema.tables[*ti].history = Some(hi);
+        if let Some(k) = &t.keep {
+            match history::keep_days(&t.name.name, k) {
+                Ok(days) => c.schema.tables[hi].keep_days = Some(days),
+                Err((at, msg, fix)) => c.err("E0224", at, msg, fix),
+            }
+        }
     }
 }
 
@@ -936,6 +943,7 @@ fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
         children: Vec::new(),
         history: None,
         searches: Vec::new(),
+        keep_days: None,
     });
 }
 

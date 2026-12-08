@@ -23,5 +23,6 @@ policy note_history: can_read_note(:id);
 - Une ligne supprimée ne passe plus la règle : son historique n'est plus lisible que par l'opérateur.
 - Ni `auth_user`, ni jeton de `random_token()` dans une table à historique.
 - Ajouter ou retirer `with history` : `lingot migrate` (retrait : `migrate drop table history(notes);`). Les renommages suivent seuls.
-- Coût : une écriture de plus par ligne écrite, comptée dans les budgets. Pas de rétention : l'historique grandit.
+- Coût : une écriture de plus par ligne écrite, comptée dans les budgets.
+- Rétention : `) with history keep 90 days;` (jours, 1 à 36 500). Au démarrage puis toutes les 10 min, le serveur retire par tranches courtes les entrées plus vieilles, lignes supprimées comprises ; rien si l'horloge est figée. Ajouter ou changer `keep` : `lingot migrate`.
 - `lingot-live` sur la page d'historique suit seul.

@@ -131,6 +131,10 @@ pub struct ModelColumn {
 pub struct ModelTable {
     pub name: String,
     pub cols: Vec<ModelColumn>,
+    /// Rétention d'un historique (`with history keep <n> days`), ligne
+    /// `  keep <n> days` du modèle. Un modèle enregistré avant elle n'en a
+    /// pas : l'historique gardait tout.
+    pub keep_days: Option<u32>,
 }
 
 impl ModelTable {
@@ -247,6 +251,7 @@ impl Model {
                             on_delete: c.references.map(|r| r.1),
                         })
                         .collect(),
+                    keep_days: t.keep_days,
                 })
                 .collect(),
             trees: schema.trees.clone(),
@@ -298,6 +303,9 @@ impl Model {
                     out.push_str(&format!("    on delete {}\n", o.keyword()));
                 }
             }
+            if let Some(d) = t.keep_days {
+                out.push_str(&format!("  keep {d} days\n"));
+            }
         }
         for t in &self.trees {
             out.push_str(&format!("tree {t}\n"));
@@ -327,6 +335,13 @@ impl Model {
                     return None;
                 }
                 col.on_delete = Some(OnDelete::from_keyword(o)?);
+            } else if let Some(rest) = line.strip_prefix("  keep ") {
+                // Après les colonnes d'une table, une fois.
+                let t = m.tables.last_mut().filter(|_| !in_enum)?;
+                if t.keep_days.is_some() {
+                    return None;
+                }
+                t.keep_days = Some(rest.strip_suffix(" days")?.parse().ok().filter(|d| *d > 0)?);
             } else if let Some(rest) = line.strip_prefix("  column ") {
                 if in_enum {
                     return None;
@@ -358,6 +373,7 @@ impl Model {
                 m.tables.push(ModelTable {
                     name: name.to_string(),
                     cols: Vec::new(),
+                    keep_days: None,
                 });
             } else if let Some(name) = line.strip_prefix("tree ") {
                 m.trees.push(name.to_string());
@@ -806,6 +822,9 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
         let Some(types) = types else {
             return Err(StoreError("the recorded schema names an unknown column type".into()).into());
         };
+        if ot.keep_days != t.keep_days {
+            lines.push(keep_line(r, cx.old_tree(oi)?, &t.name, ot, &types, t.keep_days)?);
+        }
         let indexes_differ =
             old_indexes.is_some_and(|old_fp| index_lines(old_fp, &ot.name) != index_lines(&new_indexes, &t.name));
         if indexes_differ && !rewrite && !moved && n > 0 {
@@ -835,6 +854,59 @@ fn build_plan(r: &impl Reader, cx: &Ctx, directives: &[Directive], old_indexes: 
         });
     }
     Ok(Plan { lines, tables, dropped })
+}
+
+fn keep_text(days: Option<u32>) -> String {
+    match days {
+        Some(1) => "1 day".into(),
+        Some(d) => format!("{d} days"),
+        None => "no limit".into(),
+    }
+}
+
+/// La ligne du plan d'une rétention d'historique ajoutée, changée ou
+/// retirée (`with history keep <n> days`). La migration ne retire rien
+/// elle-même : elle enregistre la rétention, et le serveur purge par
+/// tranches. La ligne dit combien d'entrées sont déjà plus vieilles
+/// (comptées depuis la plus ancienne, jusqu'à la première plus récente :
+/// la règle de la purge, `rows::purge_history`).
+fn keep_line(
+    r: &impl Reader,
+    tree: usize,
+    table: &str,
+    ot: &ModelTable,
+    types: &[ColType],
+    keep: Option<u32>,
+) -> Result<String, StoreError> {
+    let was = keep_text(ot.keep_days);
+    let Some(days) = keep else {
+        return Ok(format!("keep every entry of {table} (was: {was})"));
+    };
+    let cutoff = now_micros().saturating_sub(i64::from(days) * 86_400_000_000);
+    let layout = RowLayout::new(types);
+    let at = ot.col("at");
+    let mut older = 0u64;
+    r.scan(tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+        let (Some(at), Ok(key)) = (at, <[u8; 8]>::try_from(k)) else {
+            return Ok(false);
+        };
+        match layout.decode(v, u64::from_be_bytes(key)).get(at) {
+            Some(Value::Ts(t)) if *t < cutoff => {
+                older += 1;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    })?;
+    let entries = if older == 1 {
+        "1 entry is".to_string()
+    } else {
+        format!("{older} entries are")
+    };
+    Ok(format!(
+        "keep {table} {} (was: {was}); {entries} older, removed by the server in slices",
+        keep_text(keep)
+    ))
 }
 
 // ---- Application ----
@@ -1382,6 +1454,7 @@ mod tests {
                 children: Vec::new(),
                 history: None,
                 searches: Vec::new(),
+                keep_days: None,
             });
         }
         s

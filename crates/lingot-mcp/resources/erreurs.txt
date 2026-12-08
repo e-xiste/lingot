@@ -246,7 +246,7 @@ table feeds (id id primary key, owner id not null references auth_user(id) on de
 view v() as select f.id, json_text(f.data, '/t') as t from feeds f where f.owner = session.user_id order by f.id limit 10;
 policy v: authenticated;
 # E0224 Historique invalide (`with history`, `history(t)`)
-`history(t)` : en première table d'une vue, avec `h.row_id = :p` dans le `where` et une règle qui contrôle `:p` pour `t`. Ni `scan`, ni `file` nu, ni `auth_user`. `lingot://recettes/historique`.
+`history(t)` : première table d'une vue, `h.row_id = :p` au `where`, règle qui contrôle `:p` pour `t`. Ni `scan`, `file` nu, `auth_user`. Rétention : `keep 90 days`. `lingot://recettes/historique`.
 --- bad lingot
 table d (id id primary key, owner id references auth_user(id) on delete cascade, t text) with history;
 view v(p id) as select h.kind, h.t from history(d) h where h.row_id = :p order by h.id page 9;

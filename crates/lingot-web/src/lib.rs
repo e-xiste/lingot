@@ -12,6 +12,7 @@ mod limiter;
 pub mod live;
 pub mod multipart;
 pub mod render;
+pub mod retention;
 pub mod router;
 mod schedule;
 pub mod text;
@@ -507,6 +508,7 @@ pub async fn serve_until(
     let schedules = schedule::start(app.clone());
     let effects = effects::start(app.clone());
     let batches = batches::start(app.clone());
+    let retention = retention::start(app.clone());
     // Chaque connexion tient un émetteur jusqu'à sa fin : la réception rend
     // `None` quand il n'en reste aucune.
     let (alive, mut all_closed) = tokio::sync::mpsc::channel::<()>(1);
@@ -608,7 +610,7 @@ pub async fn serve_until(
     app.stopping.send_replace(true);
     // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
     // sortant interrompu repart au démarrage suivant.
-    drop((schedules, effects, batches));
+    drop((schedules, effects, batches, retention));
     let left = alive.downgrade();
     drop(alive);
     // Chaque connexion se ferme d'elle-même au plus tard à la fin du délai ;

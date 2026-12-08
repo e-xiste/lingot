@@ -33,6 +33,7 @@ use crate::ir::*;
 use crate::writes::{owner_col, policy_controls, top_eqs};
 use lingot_store::schema::{HISTORY_COLS, history_base};
 use lingot_store::{ColType, Schema};
+use lingot_syntax::diag::Span;
 
 /// Colonne `row_id` d'une table d'historique.
 const ROW_ID: usize = 1;
@@ -197,4 +198,79 @@ pub(crate) fn clashes(schema: &Schema, table: usize) -> Vec<&str> {
         .map(|c| c.name.as_str())
         .filter(|n| HISTORY_COLS.contains(n))
         .collect()
+}
+
+/// Rétention la plus longue : cent ans. Au-delà, `keep` ne borne plus rien
+/// d'utile ; sans `keep`, l'historique garde tout.
+pub(crate) const KEEP_MAX_DAYS: u32 = 36_500;
+
+/// `with history keep <n> <unité>` (8 décembre 2026) : la rétention en jours,
+/// ou le refus (position, message, correction) sous E0224. Seule l'unité
+/// `days` (ou `day`) est admise : un âge en jours se compare à la colonne
+/// `at` d'une entrée, sans rien tenir de plus à chaque écriture.
+pub(crate) fn keep_days(table: &str, k: &lingot_syntax::ast::HistoryKeep) -> Result<u32, (Span, String, String)> {
+    let n: Option<u64> = k.count.parse().ok();
+    let unit = k.unit.name.as_str();
+    // (jours par unité, unités par jour)
+    let per_day: Option<(u64, u64)> = match unit {
+        "day" | "days" => None,
+        "week" | "weeks" => Some((7, 1)),
+        "month" | "months" => Some((30, 1)),
+        "year" | "years" => Some((365, 1)),
+        "hour" | "hours" => Some((1, 24)),
+        "minute" | "minutes" => Some((1, 1_440)),
+        "second" | "seconds" => Some((1, 86_400)),
+        "version" | "versions" | "entry" | "entries" | "row" | "rows" => {
+            return Err((
+                k.unit.span,
+                format!(
+                    "a history is kept by age, not by a number of `{unit}`: counting the entries of each row would cost an index read on every write of `{table}`"
+                ),
+                format!("keep the entries for a number of days: `table {table} (...) with history keep 90 days;`"),
+            ));
+        }
+        _ => {
+            return Err((
+                k.unit.span,
+                format!("unknown unit `{unit}` for the retention of the history of `{table}`"),
+                format!(
+                    "count the retention in days: `table {table} (...) with history keep {} days;`",
+                    k.count
+                ),
+            ));
+        }
+    };
+    if let Some((days, per)) = per_day {
+        let n = match n {
+            Some(n) if n > 0 => n.saturating_mul(days).div_ceil(per).max(1),
+            _ => 90,
+        };
+        return Err((
+            k.unit.span,
+            format!("the retention of a history is counted in days, not in `{unit}`"),
+            format!("write it in days: `table {table} (...) with history keep {n} days;`"),
+        ));
+    }
+    match n {
+        Some(0) => Err((
+            k.span,
+            format!(
+                "the history of `{table}` would be kept 0 days: every entry would be removed as soon as it is written"
+            ),
+            format!(
+                "keep at least 1 day (`with history keep 1 day`), or remove `with history` from `table {table}` if it needs no history"
+            ),
+        )),
+        Some(n) if n <= u64::from(KEEP_MAX_DAYS) => Ok(n as u32),
+        _ => Err((
+            k.span,
+            format!(
+                "the history of `{table}` would be kept {} days, more than the limit of {KEEP_MAX_DAYS} days (100 years)",
+                k.count
+            ),
+            format!(
+                "write at most `keep {KEEP_MAX_DAYS} days`, or remove `keep` to keep every entry: `table {table} (...) with history;`"
+            ),
+        )),
+    }
 }

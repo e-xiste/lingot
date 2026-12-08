@@ -61,6 +61,7 @@ fn schema() -> Schema {
                 children: Vec::new(),
                 history: None,
                 searches: Vec::new(),
+                keep_days: None,
             }
         };
     let users = table(

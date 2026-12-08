@@ -251,6 +251,69 @@ fn record_history(w: &WriteTx, s: &Schema, ti: usize, change: Change, vals: &[Va
     Ok(())
 }
 
+/// Entrées d'historique qu'une tranche de purge retire au plus : la
+/// transaction qui les retire reste courte (quelques millisecondes), et les
+/// écritures en attente passent entre deux tranches.
+pub const PURGE_SLICE: usize = 250;
+
+/// Bilan d'une tranche de purge d'un historique.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Purge {
+    /// Entrées retirées.
+    pub removed: usize,
+    /// La tranche s'est arrêtée sur une entrée trop récente, ou au bout de
+    /// l'historique : rien de plus n'est à retirer à cet instant.
+    pub done: bool,
+}
+
+/// Retire de l'historique `hi` (`history(<t>)`) au plus `budget` entrées dont
+/// l'instant `at` précède `cutoff`, dans l'ordre des entrées (`id`
+/// croissant), avec leurs clés d'index. S'arrête à la première entrée qui
+/// n'est pas plus ancienne que `cutoff` : les entrées s'écrivent dans
+/// l'ordre de l'horloge de la source, et une horloge qu'on a fait reculer
+/// ne fait que garder plus longtemps les entrées suivantes. Rien n'est donc
+/// jamais retiré qui soit plus récent que `cutoff`, et une tranche ne lit
+/// que ce qu'elle retire, plus une entrée. L'historique d'une ligne
+/// supprimée suit la même règle.
+pub fn purge_history(w: &WriteTx, s: &Schema, hi: usize, cutoff: i64, budget: usize) -> Result<Purge, StoreError> {
+    let h = &s.tables[hi];
+    // `at` : la troisième colonne propre (`HISTORY_COLS`).
+    const AT: usize = 2;
+    let mut gone: Vec<(u64, Vec<Value>)> = Vec::new();
+    let mut done = true;
+    w.scan(h.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+        if gone.len() >= budget {
+            done = false;
+            return Ok(false);
+        }
+        let Ok(key) = <[u8; 8]>::try_from(k) else {
+            return Ok(false);
+        };
+        let id = u64::from_be_bytes(key);
+        let vals = h.layout.decode(v, id);
+        match vals.get(AT) {
+            Some(Value::Ts(at)) if *at < cutoff => {
+                gone.push((id, vals));
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    })?;
+    let mut key = Vec::new();
+    for (id, vals) in &gone {
+        for idx in &h.indexes {
+            if index_key(idx, vals, *id, &mut key) {
+                w.del(idx.tree, &key)?;
+            }
+        }
+        w.del(h.tree, &id_key(*id))?;
+    }
+    Ok(Purge {
+        removed: gone.len(),
+        done,
+    })
+}
+
 /// Insère une ligne. `vals[0]` est l'identifiant, ou `Null` pour en attribuer
 /// un. Rend l'identifiant, ou `None` si un conflit `unique` a été ignoré
 /// (`on conflict do nothing`).

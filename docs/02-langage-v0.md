@@ -2048,7 +2048,7 @@ Choix le plus strict retenu : l'historique d'une ligne supprimée n'est plus lis
 
 **Refus à la déclaration (E0224).** `with history` sur `auth_user` (et aucune table intégrée) ; une colonne de `t` nommée comme une colonne propre de l'historique (`row_id`, `at`, `author`, `action`, `kind`) ; une table où une action écrit une valeur tirée de `random_token()` (un secret ne doit pas survivre dans l'historique) ; `history(t)` pour une table sans historique.
 
-**Coût.** Une écriture de ligne en fait deux, plus l'index `(row_id, id)` qu'une vue d'historique fait déduire ; ces écritures sont faites dans la transaction et le temps de l'action (pour un lot, dans le temps de son passage). Une vue d'historique lit au plus sa `page` (ou son `limit`), comptée dans `max_rows_read`. L'historique n'a pas de rétention : il grandit avec les écritures. Mesure dans `docs/08-decisions.md`.
+**Coût.** Une écriture de ligne en fait deux, plus l'index `(row_id, id)` qu'une vue d'historique fait déduire ; ces écritures sont faites dans la transaction et le temps de l'action (pour un lot, dans le temps de son passage). Une vue d'historique lit au plus sa `page` (ou son `limit`), comptée dans `max_rows_read`. Sans `keep`, l'historique n'a pas de rétention : il grandit avec les écritures. Mesure dans `docs/08-decisions.md`.
 
 **Cycle de vie.** L'historique est une table de la base (`history(t)`), et suit son modèle :
 - ajouter `with history` crée `history(t)`, vide (les lignes existantes n'ont pas d'entrée) ; `lingot serve` refuse, `lingot migrate` applique ;
@@ -2057,6 +2057,27 @@ Choix le plus strict retenu : l'historique d'une ligne supprimée n'est plus lis
 - format de données 3 : un binaire plus ancien refuse la base.
 
 Sauvegarde et restauration gardent l'historique. `lingot export` l'écrit dans `history(t).csv` comme toute table, sans les colonnes `file` ; `lingot import` le recharge tel quel, et les lignes qu'il charge n'ont pas d'entrée. `lingot-live` suit : une page qui lit `history(t)` est prévenue par toute écriture de `t`.
+
+### Rétention d'un historique (8 décembre 2026)
+
+```sql
+table notes (
+  id id primary key,
+  title text not null
+) with history keep 90 days;
+```
+
+**Forme.** `keep <n> days` (ou `day`) suit `with history` ; `n` est un entier de 1 à 36 500. Le serveur retire les entrées dont `at` a plus de `n` jours, à l'horloge de la source. Sans `keep`, rien n'est retiré.
+
+**Refus.** `keep 0 days` et plus de 36 500 jours : E0224. Une autre unité (`hours`, `weeks`, `months`, `years`…) : E0224, dont la correction donne la durée en jours (une semaine fait 7 jours, un mois 30, un an 365, arrondi au jour supérieur). Un nombre de versions (`keep 100 versions`, `entries`, `rows`) : E0224 ; la rétention se compte en âge, pas en nombre d'entrées par ligne (il faudrait lire l'index de la ligne à chaque écriture). Un nombre manquant, négatif ou décimal, une unité manquante, `keep` sans `with history` : E0101.
+
+**Ce qui part.** Toute entrée plus vieille que la rétention, celles d'une ligne supprimée comprises : l'historique d'une ligne supprimée suit la même règle, et disparaît entièrement `n` jours après la suppression. Une ligne qui n'a pas changé depuis `n` jours n'a plus d'entrée ; la ligne elle-même reste. Les entrées partent dans l'ordre où elles ont été écrites (`id` croissant), et la purge s'arrête à la première qui n'est pas assez vieille : une entrée écrite sous une horloge reculée (`clock_set`) part après celles qui la précèdent, jamais avant son âge.
+
+**Quand.** Au démarrage de `lingot serve` et `lingot dev`, puis toutes les dix minutes. Par tranches de 250 entrées au plus, chacune seule dans sa transaction, passées par le fil d'écriture : les écritures des requêtes passent entre deux tranches, et aucune n'attend plus qu'une tranche. Rien ne part tant que l'horloge est figée, comme pour `schedule`. Une page en direct qui lit l'historique est prévenue. Rien n'est retiré à l'écriture d'une ligne : l'action garde son coût.
+
+**Copies.** La rétention vaut pour la base servie. Une sauvegarde, un export, et la base qu'on en importe gardent les entrées telles qu'elles étaient ; le serveur qui sert la base restaurée ou importée les retire à son premier passage.
+
+**Migration.** La rétention est enregistrée dans le modèle de la base. Ajouter, changer ou retirer `keep` sur un historique qui a des entrées fait refuser `lingot serve` avec le plan (`keep history(notes) 30 days (was: no limit); 1234 entries are older, removed by the server in slices`, ou `keep every entry of history(notes) (was: 30 days)`) ; `lingot migrate` l'enregistre sans rien retirer lui-même. Un historique créé avec sa rétention ne montre que `create table history(notes)` ; une base vide prend la rétention sans plan.
 
 ## Recherche plein texte (8 décembre 2026)
 

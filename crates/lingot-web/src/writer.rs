@@ -84,6 +84,15 @@ pub enum Write {
     /// N'écrit rien : une validation ordinaire, donc durable, qui rend
     /// durables les lots validés avant elle.
     Sync,
+    /// Une tranche de la purge de l'historique `table` (`history(<t>)`,
+    /// `with history keep <n> days`) : au plus `budget` entrées
+    /// (`rows::PURGE_SLICE` pour le serveur) plus vieilles que la rétention,
+    /// à l'horloge de la source. Seule dans sa transaction, comme un lot ;
+    /// ignorée tant que l'horloge est figée.
+    HistoryPurge {
+        table: usize,
+        budget: usize,
+    },
 }
 
 /// Les travaux par lots que l'opérateur clôt.
@@ -166,6 +175,8 @@ pub struct Written {
     /// Travaux clos par un `Write::CancelBatches` ; `None` : le travail
     /// nommé n'existe pas.
     pub cancelled: Option<u64>,
+    /// Ce qu'a fait une tranche de `Write::HistoryPurge`.
+    pub purged: Option<lingot_store::rows::Purge>,
 }
 
 /// Ce qu'une validation a fait, toutes ses écritures réunies.
@@ -376,6 +387,23 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             Written::default()
         }
         Write::Sync => Written::default(),
+        Write::HistoryPurge { table, budget } => {
+            let keep = schema.tables.get(table).and_then(|t| t.keep_days);
+            match keep {
+                // Horloge figée : rien d'automatique, comme `schedule`.
+                Some(days) if clock.fixed().is_none() => {
+                    let cutoff = now.saturating_sub(i64::from(days) * 86_400_000_000);
+                    Written {
+                        purged: Some(lingot_store::rows::purge_history(w, schema, table, cutoff, budget)?),
+                        ..Default::default()
+                    }
+                }
+                _ => Written {
+                    skipped: true,
+                    ..Default::default()
+                },
+            }
+        }
         Write::CancelBatches(which) => Written {
             cancelled: match which {
                 Cancel::Job(id) => lingot_exec::batches::cancel(w, id, now)?,
@@ -449,7 +477,10 @@ impl Writer {
                 // Un lot ne partage sa transaction avec aucune écriture :
                 // celles qui attendent passent après lui sans attendre le
                 // suivant, et il ne retarde pas leur validation.
-                let alone = matches!(first.write, Write::Batch { .. } | Write::Batches { .. });
+                let alone = matches!(
+                    first.write,
+                    Write::Batch { .. } | Write::Batches { .. } | Write::HistoryPurge { .. }
+                );
                 let mut jobs = vec![first];
                 while !alone
                     && jobs.len() < MAX_BATCH
@@ -462,7 +493,10 @@ impl Writer {
                             break;
                         }
                     };
-                    if matches!(j.write, Write::Batch { .. } | Write::Batches { .. }) {
+                    if matches!(
+                        j.write,
+                        Write::Batch { .. } | Write::Batches { .. } | Write::HistoryPurge { .. }
+                    ) {
                         held = Some(j);
                         break;
                     }
