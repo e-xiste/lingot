@@ -43,7 +43,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-todo">À faire</span>Stockage d'objets.</li>
 <li><span class="tag tag-done">Fait</span>Nombres décimaux exacts : <code>decimal(2)</code>, à virgule fixe, avec <code>round</code> pour arrondir et diviser.</li>
 <li><span class="tag tag-done">Fait</span>Type JSON : document validé, lectures typées, réponse d'un service lue champ par champ.</li>
-<li><span class="tag tag-todo">À faire</span>Historique par ligne avec son auteur.</li>
+<li><span class="tag tag-done">Fait</span>Historique par ligne avec son auteur.</li>
 <li><span class="tag tag-todo">À faire</span>Un point d'extension pour le code métier qu'une déclaration ne décrit pas : connecteurs de flux, moteurs de calcul.</li>
 <li><span class="tag tag-todo">À faire</span>Recherche plein texte et géographique.</li>
 <li><span class="tag tag-todo">À faire</span>Connexion par un fournisseur d'identité (OIDC), traductions, exports de documents.</li>
@@ -92,6 +92,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <div class="wrap text">
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
+<dt>8 décembre 2026</dt>
+<dd><p><strong>Historique par ligne.</strong> <code>table notes (...) with history;</code> garde chaque insertion, modification et suppression avec son instant, son auteur et l'action qui l'a faite, dans la même transaction : une écriture refusée ne laisse rien. L'historique se lit dans une vue, sous une règle qui doit contrôler la ligne lue ; il suit la sauvegarde, l'export et les migrations, et se met à jour en direct. Coût mesuré : −20 % de débit d'écriture quand personne ne le lit, environ 34 000 modifications par seconde (au lieu de 120 000) avec une vue qui le lit. Pas encore de rétention. <a href="/docs/data/#historique">Documentation</a>.</p></dd>
 <dt>7 décembre 2026</dt>
 <dd><p><strong>Export des données.</strong> <code>lingot export</code> écrit toutes les tables en CSV, dans le format que relit <code>lingot import</code> : réimporté dans une base vide, l'export redonne les mêmes lignes, valeurs, identifiants et compteurs. Aucun secret n'en sort : ni hachage de mot de passe, ni session, ni jeton, ni clé du serveur. Un million de tâches s'exporte en 0,8 s serveur arrêté, en 6,6 s à chaud, sans ralentir les écritures. <a href="/docs/commands/#export">Exporter des données</a>.</p></dd>
 <dd><p><strong>Sauvegarde à chaud.</strong> <code>lingot backup</code> copie la base pendant que le serveur tourne, sans bloquer ni lectures ni écritures : un million de tâches en 6 s, débit d'écriture inchangé pendant la copie. <code>lingot restore</code> contrôle format et schéma, et garde l'ancienne base de côté. Le serveur écrit la copie dans un dossier qu'il choisit, sur demande de l'opérateur seulement. Le testeur n'a rien trouvé de grave, mais trois défauts moyens, en cours de correction : la commande confiait le secret de l'opérateur à tout processus qui écoutait sur le port, une restauration vers une base absente ne prenait pas de verrou, et les copies étaient lisibles par tous les comptes de la machine. Corrigé : la commande parle au serveur par une socket Unix réservée à son compte, sans aucun secret ; la restauration prend toujours le verrou ; les copies naissent lisibles par le seul propriétaire.</p></dd>

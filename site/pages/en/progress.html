@@ -43,7 +43,7 @@ description: What is done, what is in progress and what remains before a complet
 <li><span class="tag tag-todo">To do</span>Object storage.</li>
 <li><span class="tag tag-done">Done</span>Exact decimal numbers: <code>decimal(2)</code>, fixed point, with <code>round</code> to round and divide.</li>
 <li><span class="tag tag-done">Done</span>JSON type: validated document, typed reads, a service's response read field by field.</li>
-<li><span class="tag tag-todo">To do</span>Per-row history with its author.</li>
+<li><span class="tag tag-done">Done</span>Per-row history with its author.</li>
 <li><span class="tag tag-todo">To do</span>An extension point for business code a declaration cannot describe: feed connectors, calculation engines.</li>
 <li><span class="tag tag-todo">To do</span>Full-text and geographic search.</li>
 <li><span class="tag tag-todo">To do</span>Sign-in through an identity provider (OIDC), translations, document exports.</li>
@@ -92,6 +92,8 @@ description: What is done, what is in progress and what remains before a complet
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>December 8, 2026</dt>
+<dd><p><strong>Per-row history.</strong> <code>table notes (...) with history;</code> keeps every insert, update and delete with its time, its author and the action that made it, in the same transaction: a refused write leaves nothing. The history is read through a view, under a rule that must control the row read; it follows backups, exports and migrations, and updates live. Measured cost: −20% write throughput when nobody reads it, about 34,000 updates per second (instead of 120,000) with a view that reads it. No retention yet. <a href="/docs/data/#history">Documentation</a>.</p></dd>
 <dt>7 December 2026</dt>
 <dd><p><strong>Data export.</strong> <code>lingot export</code> writes every table as CSV, in the format <code>lingot import</code> reads back: imported into an empty database, the export gives back the same rows, values, ids and counters. No secret leaves: no password hash, no session, no token, no server key. A million tasks export in 0.8 s with the server stopped, in 6.6 s hot, without slowing writes. <a href="/docs/commands/#export">Exporting data</a>.</p></dd>
 <dd><p><strong>Hot backup.</strong> <code>lingot backup</code> copies the database while the server runs, without blocking reads or writes: a million tasks in 6 s, write throughput unchanged during the copy. <code>lingot restore</code> checks format and schema, and keeps the old database aside. The server writes the copy to a folder it picks, on the operator's request only. The tester found nothing severe but three medium defects, being fixed: the command handed the operator's secret to any process listening on the port, a restore to a missing database took no lock, and copies were readable by every account on the machine. Fixed: the command talks to the server over a Unix socket reserved to its account, with no secret at all; restore always takes the lock; copies are born readable by their owner only.</p></dd>
