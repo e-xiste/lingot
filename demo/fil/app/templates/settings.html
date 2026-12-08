@@ -1,22 +1,22 @@
-<h1>Réglages</h1>
-<h2>Avatar</h2>
+<h1>{{t 'nav.settings'}}</h1>
+<h2>{{t 'settings.avatar'}}</h2>
 <div class="profile-head">
-  {{#if me.has_avatar}}<img class="avatar big" src="/u/{{me.handle}}/avatar" alt="Votre avatar" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{me.handle}}</span>{{/if}}
+  {{#if me.has_avatar}}<img class="avatar big" src="/u/{{me.handle}}/avatar" alt="{{t 'settings.your_avatar'}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{me.handle}}</span>{{/if}}
   <div>
     <form lingot-action="set_avatar" lingot-then="/settings">
-      <label>Image png, jpeg, gif ou webp (2 Mio au plus) <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
-      <button>Envoyer</button>
+      <label>{{t 'settings.avatar_hint'}} <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
+      <button>{{t 'settings.upload'}}</button>
     </form>
     {{#if me.has_avatar}}
-    <form lingot-action="remove_avatar" lingot-then="/settings"><button>Retirer l'avatar</button></form>
+    <form lingot-action="remove_avatar" lingot-then="/settings"><button>{{t 'settings.remove_avatar'}}</button></form>
     {{/if}}
   </div>
 </div>
-<h2>API</h2>
+<h2>{{t 'settings.api'}}</h2>
 {{#if request.result.token}}
-<p>Jeton d'API, affiché une seule fois : <code>{{request.result.token}}</code></p>
+<p>{{t 'settings.token_once'}} <code>{{request.result.token}}</code></p>
 {{/if}}
 <form lingot-action="auth_create_token">
   <input name="label" value="api">
-  <button>Créer un jeton d'API</button>
+  <button>{{t 'settings.create_token'}}</button>
 </form>

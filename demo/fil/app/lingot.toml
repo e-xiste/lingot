@@ -10,3 +10,6 @@ password_min_length = 8
 
 [data]
 path = "data/fil.redb"
+
+[i18n]
+languages = "fr en"

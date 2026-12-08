@@ -1,33 +1,33 @@
 <div class="profile-head">
-  {{#if profile.has_avatar}}<img class="avatar big" src="/u/{{profile.handle}}/avatar" alt="Avatar de @{{profile.handle}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{profile.handle}}</span>{{/if}}
+  {{#if profile.has_avatar}}<img class="avatar big" src="/u/{{profile.handle}}/avatar" alt="{{t 'profile.avatar_alt' handle=profile.handle}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{profile.handle}}</span>{{/if}}
   <h1>{{profile.name}} <small>@{{profile.handle}}</small></h1>
 </div>
 <p>
-  {{profile.post_count}} messages ·
-  <a href="/u/{{profile.handle}}/followers">{{profile.follower_count}} abonnés</a> ·
-  <a href="/u/{{profile.handle}}/following">{{profile.following_count}} abonnements</a>
+  {{t 'profile.posts' count=profile.post_count}} ·
+  <a href="/u/{{profile.handle}}/followers">{{t 'profile.followers' count=profile.follower_count}}</a> ·
+  <a href="/u/{{profile.handle}}/following">{{t 'profile.following' count=profile.following_count}}</a>
 </p>
 {{#if session.user_id}}
 {{#if profile.me}}
-<p>C'est vous.</p>
+<p>{{t 'profile.you'}}</p>
 {{else}}
 {{#if profile.following}}
-<p>Vous le suivez.</p>
-<form lingot-action="unfollow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>Ne plus suivre</button></form>
+<p>{{t 'profile.you_follow'}}</p>
+<form lingot-action="unfollow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>{{t 'profile.unfollow'}}</button></form>
 {{else}}
-<form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>Suivre</button></form>
+<form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>{{t 'profile.follow'}}</button></form>
 {{/if}}
 {{/if}}
 {{else}}
-<p><a href="/login">Connectez-vous</a> pour suivre ce compte.</p>
+<p><a href="/login">{{t 'profile.sign_in'}}</a> {{t 'profile.sign_in_to_follow'}}</p>
 {{/if}}
 <section>
   {{#each posts.rows as p}}
   {{> post}}
   {{else}}
-  <p>Aucun message.</p>
+  <p>{{t 'profile.no_posts'}}</p>
   {{/each}}
   {{#if posts.next_cursor}}
-  <a href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">Plus anciens</a>
+  <a href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
   {{/if}}
 </section>

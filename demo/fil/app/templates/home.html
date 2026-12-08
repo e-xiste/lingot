@@ -1,16 +1,16 @@
-<h1>Mon fil</h1>
+<h1>{{t 'home.title'}}</h1>
 <form lingot-action="publish" lingot-then="/">
-  <textarea name="body" maxlength="280" required placeholder="Quoi de neuf ?">{{request.input.body}}</textarea>
-  <label class="attach">Photo (facultative) <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
-  <button>Publier</button>
+  <textarea name="body" maxlength="280" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
+  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+  <button>{{t 'compose.publish'}}</button>
 </form>
 <section lingot-live>
   {{#each posts.rows as p}}
   {{> post}}
   {{else}}
-  <p>Votre fil est vide. Cherchez des comptes à suivre.</p>
+  <p>{{t 'home.empty'}}</p>
   {{/each}}
   {{#if posts.next_cursor}}
-  <a href="/?cursor={{posts.next_cursor}}">Plus anciens</a>
+  <a href="/?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
   {{/if}}
 </section>
