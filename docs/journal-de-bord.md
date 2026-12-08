@@ -409,3 +409,23 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 1 262 tests cargo ; suites Todo et Réservations passées à chaque livraison ; rejeu des 324 applications d'essai sans changement de verdict ; `{{t}}` à 0,1–0,2 µs par appel ; photo de 12 Mpx (6,4 Mo) réduite à 1600 px en 0,16 s et 36 Mio ; 2,2 à 2,7 photos/s sous 0,5 cœur et 192 Mio ; binaire +706 Ko ; journal de 128 Mio tenu 7 h 20 sous un flot de requêtes anonymes (5 min avant le rapport n° 44).
 - **Écarts** : quatre dépendances ajoutées (`jpeg-decoder`, `png`, `image-webp`, `jpeg-encoder`) ; tests changés pour des changements délibérés de règle (échange du ticket en deux temps, plafonds du journal, ressources MCP 34), chacun consigné ; marqueurs de conflit laissés une fois dans `docs/02` par une fusion, retirés à la fusion suivante.
 - **Questions ouvertes** : coût de la supervision à remesurer sur une machine au repos ; vignettes tirées d'une image rangée ; HEIC non lu (le navigateur convertit) ; langues à plus de deux formes de pluriel ; test `a_full_hash_queue_makes_a_visitor_wait` sensible à la charge.
+
+## Exports CSV, rapport n° 45, composants d'interface (8 décembre 2026)
+
+- **Fait** :
+  - exports CSV (`download ... as csv`) ;
+  - corrections du rapport n° 45 (réduction des images) ;
+  - première tranche des composants d'interface, d'après ExhaustiveUI (accord du propriétaire pour reprendre ses thèmes et ses styles) : `[ui]`, attribut `ui` sur les éléments natifs, sous-ensemble fermé de Tailwind 4 produit en Rust, feuille hachée et compressée, budgets de poids et règles de référencement dans `lingot check` ;
+  - la démo Fil est réécrite avec ces composants : messages d'erreur traduits à la place des codes bruts, un seul lien de langue.
+- **Mesures** :
+  - Fil : 5 Ko de CSS compressé, pas de JavaScript ajouté, LCP local 43 ms, Lighthouse accessibilité 93 → 100 et SEO 90 → 100 ;
+  - binaire de 8,57 à 9,11 Mo.
+- **Écarts** :
+  - Lingot produit lui-même le CSS en Rust, au lieu d'exiger le CLI Tailwind (le propriétaire m'a laissé juge ; voir `docs/08-decisions.md`) ;
+  - tout est opt-in par `[ui]`, pour ne pas casser les applications gelées.
+- **Questions ouvertes** :
+  - composants à JavaScript (liste filtrée, calendrier, dialogue), à charger seulement sur les pages qui les emploient ;
+  - icônes ;
+  - autres thèmes (Lara, Material, Nora) ;
+  - compression du HTML ;
+  - contre-test du testeur sur les composants.
