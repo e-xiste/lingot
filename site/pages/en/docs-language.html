@@ -301,7 +301,7 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 <li>A file arrives through a form, in an <code>&lt;input type="file"&gt;</code> field. Its type is recognized from its content, never from its name. An action whose every <code>file</code> parameter is optional (<code>photo file = null</code>) is also exposed in the API: the same action serves the page, which sends the photo, and the API, which never does (a JSON field <code>photo</code> is refused, 400 <code>invalid_param</code>).</li>
 <li><code>file_name</code>, <code>file_size</code> and <code>file_type</code> are the only ways to read a file in a query.</li>
 <li><code>download</code> serves the file as an attachment, under the view's access rule. It is never displayed as a page.</li>
-<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit. A larger file, a 3 MB phone photo for instance, brings the user back to the form with <code>file_too_large</code>, in the layout, with the typed text written back. Beyond <code>[uploads] max_request_bytes</code> (32 MiB), or without a valid form token, the answer is 413.</li>
+<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit. A larger file brings the user back to the form with <code>file_too_large</code>, in the layout, with the typed text written back. Beyond <code>[uploads] max_request_bytes</code> (32 MiB), or without a valid form token, the answer is 413.</li>
 </ul>
 
 <h3 id="images">Images shown in the page</h3>
@@ -313,9 +313,8 @@ table photos (
   pic file not null
 );
 
-action add_photo(pic file) as
+action add_photo(pic file as image(1600)) as
 begin
-  check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
   insert into photos (pic) values (:pic);
 end;
 policy add_photo: authenticated;
@@ -333,7 +332,19 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <li>The view's rule is judged on every request, as for a download: anonymous visitor sent to the login page, 403, 404.</li>
 <li>The browser keeps the image and revalidates it on every display (<code>ETag</code>, 304 when unchanged). A shared cache keeps it only if the view is <code>public</code> and does not read <code>session.user_id</code>: a private image stays private.</li>
 <li>An <code>&lt;img src&gt;</code> pointing to a <code>download</code> without <code>as image</code> does not compile (E0513).</li>
-<li>No resizing: the displayed size is set in the template or the style sheet.</li>
+<li>The displayed size is set in the template or the style sheet.</li>
+</ul>
+
+<h3 id=reduction>Images reduced on upload</h3>
+<p>A phone photo weighs 3 to 12 MB and carries in its metadata the GPS position where it was taken. A parameter declared <code>file as image(1600)</code> receives the image reduced, before the action runs:</p>
+<ul>
+<li>JPEG, PNG or WebP, recognized from the content, up to <code>[uploads] max_image_input_bytes</code> (16 MiB by default). An iPhone browser converts its HEIC photo to JPEG when the field carries <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
+<li>The image is brought within a 1600 × 1600 px square, proportions kept, never enlarged, and turned upright according to its EXIF orientation.</li>
+<li>No metadata is kept: no GPS position, no camera, no date. Only the colour profile stays.</li>
+<li>It is stored as JPEG, or PNG when transparent, and must fit in <code>max_file_bytes</code>. The name <code>IMG_0042.HEIC</code> becomes <code>IMG_0042.jpg</code>.</li>
+<li>GIF, HEIC, SVG, PDF, animated image, truncated file: <code>not_an_image</code>. File too heavy, more than 50 million pixels, or reduced image too heavy: <code>file_too_large</code>. The person comes back to the form, their text written back.</li>
+<li>The action's rule is judged before any decoding. Each image is reduced by a separate process, bounded in time (10 s) and in number (one per core, four at most): a booby-trapped image can neither stop the server nor exhaust its memory. A 12 Mpx photo is reduced in 0.16 s.</li>
+<li>An avatar: <code>avatar file as image(256)</code>. From 16 to 4096 px.</li>
 </ul>
 
 <h2 id="errors">Compiler errors</h2>

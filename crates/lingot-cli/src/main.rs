@@ -46,6 +46,13 @@ fn checked(app: &str, json: bool) -> Result<lingot_check::ir::Program, ExitCode>
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // Le processus de réduction d'une image, lancé par le serveur : rien
+    // d'autre, ni configuration, ni base, ni sortie d'erreur.
+    if let [cmd, side] = args.as_slice()
+        && cmd == "__reduce-image"
+    {
+        return ExitCode::from(lingot_web::images::run_worker(side) as u8);
+    }
     let json = args.iter().any(|a| a == "--json");
     let pos: Vec<&str> = args
         .iter()

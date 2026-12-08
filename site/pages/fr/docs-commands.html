@@ -62,6 +62,7 @@ path = "data/notes.redb"
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> à côté du fichier</td><td>Où le serveur écrit une sauvegarde à chaud.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 Mio</td><td>Taille maximale d'un fichier téléversé (jusqu'à 32 Mio).</td></tr>
 <tr><th><code>[uploads] max_request_bytes</code></th><td>32 Mio</td><td>Plus gros envoi lu, puis jeté, pour ramener l'utilisateur au formulaire avec <code>file_too_large</code> ; au-delà, 413 (de 1 à 256 Mio).</td></tr>
+<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 Mio</td><td>Plus grosse image reçue par un paramètre <code>as image(n)</code>, avant réduction (jusqu'à 64 Mio).</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Appels sortants de front (1 à 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Durée d'un appel sortant (1 à 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absents</td><td>Nom de la variable qui porte le secret de l'<a href="/docs/runtime/#operateur">opérateur</a>, et l'en-tête qui le présente. Les deux ou aucun.</td></tr>

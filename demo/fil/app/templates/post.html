@@ -25,7 +25,7 @@
 <form lingot-action="publish">
   <input type="hidden" name="reply_to" value="{{post.id}}">
   <textarea name="body" maxlength="280" required placeholder="{{t 'compose.reply'}}">{{request.input.body}}</textarea>
-  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
   <button>{{t 'compose.reply'}}</button>
 </form>
 {{/if}}

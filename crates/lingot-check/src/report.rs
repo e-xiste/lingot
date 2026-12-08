@@ -1229,6 +1229,11 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         c.max_request_bytes as u64,
         REQUEST_DEFAULT_BYTES as u64,
     );
+    num(
+        "[uploads] max_image_input_bytes",
+        c.max_image_input_bytes as u64,
+        IMAGE_INPUT_DEFAULT_BYTES as u64,
+    );
     if let Some(op) = &c.operator {
         out.push(Setting {
             name: "[operator]",

@@ -2275,6 +2275,17 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         codes.push("file_too_large".to_string());
         codes.push("file_empty".to_string());
     }
+    // `photo file as image(1600)` : réduite à l'envoi, ou refusée avec
+    // `not_an_image` (ni JPEG, ni PNG, ni WebP, ou illisible).
+    let images: Vec<(usize, u32)> = a
+        .params
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| p.image.map(|(side, _)| (i, side)))
+        .collect();
+    if !images.is_empty() && !codes.iter().any(|c| c == "not_an_image") {
+        codes.push("not_an_image".to_string());
+    }
     if unit.arith {
         codes.push("overflow".to_string());
     }
@@ -2342,6 +2353,7 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
         unscoped,
         aliases: unit.slot_names,
         fields,
+        images,
     })
     .map(|act| (act, pending))
 }
@@ -3106,6 +3118,7 @@ fn builtin_actions(operator: bool) -> Vec<Action> {
         secrets: Vec::new(),
         unscoped: Vec::new(),
         aliases: Vec::new(),
+        images: Vec::new(),
         // Adresse et mot de passe : les seuls champs qu'un code désigne.
         fields: codes
             .iter()

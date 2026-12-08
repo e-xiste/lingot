@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 mod effects;
 mod flash;
+pub mod images;
 pub mod lang;
 mod limiter;
 pub mod live;
@@ -758,6 +759,9 @@ impl Interrupt {
 /// d'arrêt les compte.
 pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
     let app = prepare(app_dir, mode)?;
+    // Les images reçues (`file as image(n)`) sont réduites par ce même
+    // binaire, lancé en `lingot __reduce-image`, dans un processus à part.
+    app.images.set_worker(std::env::current_exe().ok());
     let port = app.live().program.config.port;
     let grace = stop_grace();
     let served = tokio::runtime::Builder::new_multi_thread()

@@ -301,7 +301,7 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 <li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom. Une action dont chaque paramètre <code>file</code> est facultatif (<code>photo file = null</code>) s'expose aussi en API : la même action sert la page, qui envoie la photo, et l'API, qui ne l'envoie jamais (un champ JSON <code>photo</code> est refusé, 400 <code>invalid_param</code>).</li>
 <li><code>file_name</code>, <code>file_size</code> et <code>file_type</code> sont les seules lectures possibles d'un fichier dans une requête.</li>
 <li><code>download</code> sert le fichier en pièce jointe, sous la règle d'accès de la vue. Il n'est jamais affiché comme une page.</li>
-<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite. Un fichier plus gros, une photo de téléphone de 3 Mo par exemple, ramène au formulaire avec <code>file_too_large</code>, dans la mise en page, le texte saisi réécrit. Au-delà de <code>[uploads] max_request_bytes</code> (32 Mio), ou sans jeton de formulaire valide, la réponse est 413.</li>
+<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite. Un fichier plus gros ramène au formulaire avec <code>file_too_large</code>, dans la mise en page, le texte saisi réécrit. Au-delà de <code>[uploads] max_request_bytes</code> (32 Mio), ou sans jeton de formulaire valide, la réponse est 413.</li>
 </ul>
 
 <h3 id="images">Images affichées dans la page</h3>
@@ -313,9 +313,8 @@ table photos (
   pic file not null
 );
 
-action add_photo(pic file) as
+action add_photo(pic file as image(1600)) as
 begin
-  check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
   insert into photos (pic) values (:pic);
 end;
 policy add_photo: authenticated;
@@ -333,7 +332,19 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <li>La règle de la vue est jugée à chaque requête, comme pour un téléchargement : visiteur anonyme renvoyé à la connexion, 403, 404.</li>
 <li>Le navigateur garde l'image et la revalide à chaque affichage (<code>ETag</code>, 304 si elle n'a pas changé). Un cache partagé ne la garde que si la vue est <code>public</code> et ne lit pas <code>session.user_id</code> : une image privée reste privée.</li>
 <li>Un <code>&lt;img src&gt;</code> vers un <code>download</code> sans <code>as image</code> ne compile pas (E0513).</li>
-<li>Pas de redimensionnement : la taille d'affichage se règle dans le gabarit ou la feuille de style.</li>
+<li>La taille d'affichage se règle dans le gabarit ou la feuille de style.</li>
+</ul>
+
+<h3 id=reduction>Images réduites à l'envoi</h3>
+<p>Une photo de téléphone pèse de 3 à 12 Mo et porte dans ses métadonnées la position GPS où elle a été prise. Un paramètre déclaré <code>file as image(1600)</code> reçoit l'image réduite, avant que l'action ne s'exécute :</p>
+<ul>
+<li>JPEG, PNG ou WebP, reconnus au contenu, jusqu'à <code>[uploads] max_image_input_bytes</code> (16 Mio par défaut). Le navigateur d'un iPhone convertit sa photo HEIC en JPEG quand le champ porte <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
+<li>L'image est ramenée dans un carré de 1600 × 1600 px, proportions gardées, jamais agrandie, et redressée selon son orientation EXIF.</li>
+<li>Aucune métadonnée n'est gardée : ni position GPS, ni appareil, ni date. Seul le profil de couleur reste.</li>
+<li>Elle est rangée en JPEG, ou en PNG si elle est transparente, et doit tenir dans <code>max_file_bytes</code>. Le nom <code>IMG_0042.HEIC</code> devient <code>IMG_0042.jpg</code>.</li>
+<li>GIF, HEIC, SVG, PDF, image animée, fichier tronqué : <code>not_an_image</code>. Fichier trop lourd, plus de 50 millions de pixels, ou image réduite trop lourde : <code>file_too_large</code>. La personne revient au formulaire, son texte réécrit.</li>
+<li>La règle de l'action est jugée avant tout décodage. Chaque image est réduite par un processus à part, borné en temps (10 s) et en nombre (un par cœur, quatre au plus) : une image piégée ne peut ni arrêter le serveur ni épuiser sa mémoire. Une photo de 12 Mpx se réduit en 0,16 s.</li>
+<li>Un avatar : <code>avatar file as image(256)</code>. De 16 à 4096 px.</li>
 </ul>
 
 <h2 id="erreurs">Erreurs du compilateur</h2>

@@ -24,3 +24,5 @@ lingot-mcp = { path = "../lingot-mcp" }
 # refuse une base d'un format plus récent. Même version que lingot-store.
 [dev-dependencies]
 redb = "5.0.1"
+# Images des essais de réduction (même version que lingot-image).
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
