@@ -8,15 +8,15 @@
 //!
 //! Le texte est généré ici, jamais versionné : un vocabulaire de 50 000 mots
 //! tirés selon une loi de Zipf, un titre de 3 à 8 mots, un corps de 20 à 60
-//! mots. Relevés : débit d'écriture sans index, avec l'index global, avec
-//! l'index partitionné ; temps de construction de l'index sur la table
+//! mots. Relevés : débit d'écriture (insertion, puis modification du titre)
+//! sans index, avec l'index global, avec l'index partitionné ; temps de construction de l'index sur la table
 //! remplie ; latences p50 et p99 d'une recherche à un mot rare, à un mot
 //! fréquent, à deux mots.
 
 use lingot_check::ir::*;
 use lingot_check::{SourceSet, check};
 use lingot_exec::{ExecError, run_view};
-use lingot_store::{Store, WriteError, insert_row};
+use lingot_store::{Store, WriteError, insert_row, update_row};
 use std::time::Instant;
 
 const TOML: &str = "name = \"m\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/m.redb\"\n";
@@ -146,28 +146,44 @@ fn row(r: &mut Rng, cdf: &[f64], vocab: &[String], books: u64) -> Vec<Value> {
     ]
 }
 
-/// Écrit `n` lignes par transactions durables de 1 000 : lignes par seconde.
-fn write_rate(p: &Program, path: &std::path::Path, n: u64, vocab: &[String], cdf: &[f64]) -> (f64, u64) {
+/// Écrit `n` lignes par transactions durables de 1 000, puis modifie le
+/// titre de chacune (nouveaux mots), par transactions de 1 000 : lignes par
+/// seconde à l'insertion, à la modification, et taille du fichier.
+fn write_rate(p: &Program, path: &std::path::Path, n: u64, vocab: &[String], cdf: &[f64]) -> (f64, f64, u64) {
     let _ = std::fs::remove_file(path);
     let store = Store::open(path, &p.schema.trees, 256 << 20).unwrap();
     let ti = p.schema.table("docs").unwrap();
     let mut r = Rng(42);
-    let rows: Vec<Vec<Value>> = (0..n).map(|_| row(&mut r, cdf, vocab, 1000)).collect();
+    let mut rows: Vec<Vec<Value>> = (0..n).map(|_| row(&mut r, cdf, vocab, 1000)).collect();
     let began = Instant::now();
-    for chunk in rows.chunks(1000) {
+    for chunk in rows.chunks_mut(1000) {
         store
             .write(true, |w| {
-                for vals in chunk {
-                    let mut vals = vals.clone();
-                    insert_row(w, &p.schema, ti, &mut vals, false)?;
+                for vals in chunk.iter_mut() {
+                    insert_row(w, &p.schema, ti, vals, false)?;
                 }
                 Ok::<_, WriteError>(())
             })
             .unwrap();
     }
     let rate = n as f64 / began.elapsed().as_secs_f64();
+    let began = Instant::now();
+    for chunk in rows.chunks(1000) {
+        store
+            .write(true, |w| {
+                for old in chunk {
+                    let Value::Id(id) = old[0] else { unreachable!() };
+                    let mut new = old.clone();
+                    new[2] = Value::text(&text(&mut r, cdf, vocab, 3, 8));
+                    update_row(w, &p.schema, ti, id, old, &new)?;
+                }
+                Ok::<_, WriteError>(())
+            })
+            .unwrap();
+    }
+    let updates = n as f64 / began.elapsed().as_secs_f64();
     drop(store);
-    (rate, std::fs::metadata(path).unwrap().len())
+    (rate, updates, std::fs::metadata(path).unwrap().len())
 }
 
 fn pct(v: &mut [f64], p: f64) -> f64 {
@@ -227,8 +243,11 @@ fn measure() {
         ("global index", &global),
         ("partitioned index", &parted),
     ] {
-        let (rate, size) = write_rate(p, &dir.join("write.redb"), w, &vocab, &cdf);
-        println!("write {w} rows, {name}: {rate:.0} rows/s, file {} MB", size >> 20);
+        let (rate, updates, size) = write_rate(p, &dir.join("write.redb"), w, &vocab, &cdf);
+        println!(
+            "write {w} rows, {name}: insert {rate:.0} rows/s, update of the title {updates:.0} rows/s, file {} MB",
+            size >> 20
+        );
     }
     let _ = std::fs::remove_file(dir.join("write.redb"));
 
