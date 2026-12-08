@@ -241,7 +241,7 @@ impl Routes {
             RouteStats::new("GET /static/*".into(), Kind::Static, false),
             RouteStats::new("GET /_lingot/health".into(), Kind::Lingot, false),
             RouteStats::new("/_lingot/jobs".into(), Kind::Lingot, false),
-            RouteStats::new("GET /_lingot/monitor".into(), Kind::Lingot, false),
+            RouteStats::new("/_lingot/monitor".into(), Kind::Lingot, false),
             RouteStats::new("GET /_lingot/dev/status".into(), Kind::Lingot, false),
         ];
         debug_assert_eq!(list.len(), FIXED);

@@ -294,7 +294,7 @@ mod tests {
             r
         };
         s.routes = vec![
-            slow("GET /_lingot/monitor", Kind::Lingot),
+            slow("/_lingot/monitor", Kind::Lingot),
             slow("/_lingot/jobs", Kind::Lingot),
             slow("(no route)", Kind::Unmatched),
             slow("GET /_lingot/oidc/idp/callback", Kind::Lingot),

@@ -2027,3 +2027,11 @@ Relecture adverse de la tranche « Traductions » (copie de l'application de `cr
 **Hors sujet, réparé au passage.** `docs/02-langage-v0.md` portait des marqueurs de conflit de la fusion 1370fee (alertes de la supervision et fin de la section « Traductions ») : résolus en gardant la version du rapport n° 42 pour les alertes et le texte des traductions.
 
 Reste ouvert : un `title="{{t ...}}"` n'isole pas ses paramètres (choix ci-dessus) ; `content:` écrit en échappements CSS numériques n'est pas vu ; une entité nommée de symbole absente de la liste est prise pour une lettre (faux positif possible, corrigé par une référence numérique ou le caractère lui-même) ; Fil garde `{{request.path}}` dans ses liens de langue.
+
+## Libellé de la route du tableau de bord (8 décembre 2026)
+
+Le journal inscrivait l'échange d'un ticket (`POST /_lingot/monitor`, rapport n° 42) sous `GET /_lingot/monitor` : les cases fixes des métriques portaient la méthode `GET` alors que la route sert aussi le `POST` du formulaire. Vu en lisant le journal de la démo Fil. **Correction** : la case s'appelle `/_lingot/monitor`, sans méthode, comme `/_lingot/jobs` qui sert plusieurs méthodes. Test changé délibérément : `alerts.rs`, `server_routes_do_not_raise_p95_alerts`, nomme la route par ce libellé.
+
+## Démo Fil : envois de plus de 4 Mo (8 décembre 2026)
+
+Signalé par l'utilisateur : une image de 10 Mo « faisait planter » Fil. Le serveur Lingot n'avait rien reçu : le proxy Caddy de la démo (`request_body max_size 4MB`) répondait 413 sans corps, une page vide pour le navigateur. **Correction** : `max_size 40MB` pour `fil.lingot.run`, au-dessus de `max_request_bytes` (32 Mio) : Lingot borne lui-même et ramène la personne au formulaire avec `file_too_large`. Fil traduit désormais `file_too_large` et `not_an_image` (clés `error.*`). La limite de 2 Mio par photo est gardée : la base de la démo vit dans 128 Mo de mémoire, dix photos de 10 Mo la rempliraient jusqu'à la remise à zéro de la nuit. Une photo de téléphone (3 à 12 Mo) demanderait que Lingot réduise l'image à l'envoi : noté pour la feuille de route.
