@@ -106,7 +106,7 @@ begin
 end;
 ```
 
-Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `... select ...` (`order by`, `limit` admis), puis `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (`lingot://recettes/upsert`) · `let nom = insert ... returning col;` ou `let nom = select <expr> from ... where ...;` ou `let nom = <expr>;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null`. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes produits par Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
+Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `... select ...` (`order by`, `limit` admis), puis `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (`lingot://recettes/upsert`) · `let nom = insert ... returning col;`, `let nom = select <expr> from ... where ...;`, `let nom = <expr>;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null`. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes de Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
 
 Actions intégrées : `auth_signup(email, password)` (`email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), et `rate_limited`, `auth_logout()`, `auth_create_token(label)` rend `token`, `auth_revoke_tokens(label)` (`lingot://recettes/api`). Dans une action : `lingot://recettes/comptes`, `lingot://recettes/mot-de-passe`.
 
@@ -180,14 +180,14 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` montre le plan d'une vue, `lingot_access` ce que chaque règle laisse lire et écrire, `lingot_dev` sert et recharge. Servir, importer : `lingot://recettes/exploitation`, schéma : `lingot://recettes/migrations`.
+`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert et recharge. Servir, importer : `lingot://recettes/exploitation`, schéma : `lingot://recettes/migrations`.
 
 ## Précisions
 
-- Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false`, ou `null` pour un anonyme.
+- Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false` (`null` : anonyme).
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
-- Écriture refusée par sa règle : 403, ligne existante ou non. Par l'API : code `forbidden`. Par un formulaire : page 403, sans `request.error` ; ne propose le formulaire qu'à qui a le droit.
-- `x is [not] null` filtre après lecture de l'index.
+- Écriture refusée par sa règle : 403, ligne existante ou non (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit.
+- `x is [not] null` filtre après lecture d'index.
 - Tri d'une énumération : ordre de déclaration. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
 - Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400.
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.

@@ -279,9 +279,22 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 </ul>
 
 <h2 id="relire">Relire la sécurité</h2>
-<p><code>lingot access app</code> rend un rapport qui suffit à relire la sécurité sans ouvrir toute la source. Il commence par <code>review first</code> : unités <code>public</code>, vues ouvertes à tout compte et non bornées, écritures <code>unscoped</code>, parcours déclarés, colonnes dont une règle ne peut pas dépendre, réglages écartés du défaut.</p>
+<p><code>lingot access app</code> rend un rapport qui suffit à relire la sécurité sans ouvrir toute la source. Il commence par <code>review first</code> : unités <code>public</code>, vues ouvertes à tout compte et non bornées, vues lues par un identifiant deviné, écritures <code>unscoped</code>, parcours déclarés, colonnes dont une règle ne peut pas dépendre, réglages écartés du défaut.</p>
 <ul>
 <li>Pour chaque vue et action : sa règle, les tables lues et écrites, ses routes (page, API, formulaire, <code>schedule</code>), ses dérogations, et pour une vue la ligne <code>scope</code>, qui dit ce qui lie les lignes rendues à l'appelant.</li>
 <li><code>scope</code> vaut <code>user</code> (bornée par une colonne de compte), <code>references</code>, <code>partial</code>, <code>conditional</code> ou <code>none</code>. Seul <code>user</code> est un constat ; les autres veulent dire « non prouvé par la forme de la requête » et demandent de lire la règle.</li>
 <li>Puis les prédicats, toutes les routes avec leurs règles, la section <code>authority</code> et les réglages de sécurité de <code>lingot.toml</code>. <code>--json</code> rend la même chose en tableau.</li>
+</ul>
+
+<h3 id="devine">Vue lue par un identifiant deviné</h3>
+<p>Une vue sous <code>authenticated</code> qui choisit ses lignes par un paramètre identifiant, par exemple <code>where n.notebook_id = :notebook_id</code>, rend à tout compte connecté les notes de n'importe quel carnet dont il devine le numéro. Le rapport la signale par une ligne <code>guessable</code>, suivie de la correction :</p>
+```text
+guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows of any `notebooks` whose id they guess
+  fix: ... `policy notebook_notes: exists (select 1 from notebooks x where x.id = :notebook_id and x.owner = session.user_id);` ...
+```
+<ul>
+<li>Est identifiant un paramètre comparé par égalité à une colonne <code>id</code> ou <code>references</code>, dans le <code>where</code>, un <code>join</code>, une recherche bornée par <code>matches</code> ou une sous-requête qui rend des données.</li>
+<li>Rien n'est signalé si la règle lit le paramètre (<code>can_read(:notebook_id)</code>), si la même ligne est bornée par <code>session.user_id</code>, ou sous <code>public</code> et <code>operator</code>.</li>
+<li>Deux issues : une règle qui contrôle le paramètre (par la colonne de compte, ou par la table de membres), ou <code>public</code> si le contenu est vraiment public par lien. Un catalogue que tout compte peut lire est signalé aussi : c'est alors voulu, et la correction le dit.</li>
+<li>En JSON, le champ <code>guessable</code> de la vue : <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code> ; absent sans signalement. <code>lingot check</code> ne le refuse pas : c'est un point de relecture.</li>
 </ul>

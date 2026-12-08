@@ -416,6 +416,89 @@ pub struct Scope {
     pub unruled: Vec<String>,
     /// Texte source des conditions qui dépendent de `session.user_id`.
     pub conds: Vec<String>,
+    /// Vue `authenticated` seulement : les paramètres identifiants qui
+    /// choisissent un conteneur sans que rien ne le lie à l'appelant
+    /// (`guessable`, voir `Guessable`).
+    pub guessable: Vec<Guessable>,
+}
+
+/// Un paramètre identifiant d'une vue `authenticated` : tout compte connecté
+/// lit les lignes du conteneur dont il devine l'identifiant.
+///
+/// Est identifiant un paramètre `:p` comparé par égalité (terme de premier
+/// niveau du `where`, d'un `join ... on`, ou d'un accès par index, recherche
+/// bornée par `matches` comprise) à la colonne `id` d'une table ou à une
+/// colonne `references`, dans une requête dont la vue rend des données
+/// (requête, `array(select ...)`, sous-requête scalaire). Il n'est pas
+/// signalé si la ligne comparée est bornée par `session.user_id` (égalité sur
+/// sa colonne de compte, ou enfant direct d'une ligne bornée) : la vue ne
+/// rend alors que des lignes de l'appelant. Sous `public`, `operator` ou une
+/// règle qui lit le paramètre, rien n'est signalé ici (une règle qui ne le
+/// lit pas relève de `unruled`). Un historique n'est jamais en cause : E0224
+/// exige déjà que la règle contrôle `h.row_id = :p`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Guessable {
+    /// Nom du paramètre, sans `:`.
+    pub param: String,
+    /// Colonne comparée : `notes.notebook_id`.
+    pub column: String,
+    /// Table dont le paramètre désigne une ligne : la table de la colonne
+    /// pour `id`, la table référencée sinon.
+    pub designates: String,
+    /// Correction proposée : une règle qui contrôle le paramètre, ou
+    /// `public` si le contenu est public par lien.
+    pub fix: String,
+}
+
+/// La règle d'exemple qui contrôle `:p` pour une ligne de `d` : par sa
+/// colonne de compte, par une table de membres (une table qui porte un
+/// compte et désigne `d`), ou par l'égalité avec l'appelant pour `auth_user`.
+/// `None` : `d` n'a ni colonne de compte ni table de membres (un catalogue,
+/// le plus souvent).
+fn controlling_rule(p: &Program, d: usize, param: &str) -> Option<String> {
+    let schema = &p.schema;
+    let dn = &schema.tables[d].name;
+    if d == lingot_store::schema::TABLE_AUTH_USER {
+        return Some(format!(":{param} = session.user_id"));
+    }
+    if let Some(owner) = crate::writes::owner_col(schema, d) {
+        return Some(format!(
+            "exists (select 1 from {dn} x where x.id = :{param} and x.{owner} = session.user_id)"
+        ));
+    }
+    // Une table de membres : une colonne vers `d`, une colonne de compte, et
+    // une contrainte `unique` sur ces deux colonnes exactement (un compte
+    // est membre une fois). Une réservation (`bookings.service_id`,
+    // `bookings.client_id`) n'en est pas une.
+    let members = schema.tables.iter().enumerate().find_map(|(ti, t)| {
+        if ti == d || ti == lingot_store::schema::TABLE_AUTH_USER {
+            return None;
+        }
+        let account = t
+            .cols
+            .iter()
+            .position(|c| c.references.map(|r| r.0) == Some(lingot_store::schema::TABLE_AUTH_USER))?;
+        let link = t
+            .cols
+            .iter()
+            .skip(1)
+            .position(|c| c.references.map(|r| r.0) == Some(d))?
+            + 1;
+        let pair = t
+            .indexes
+            .iter()
+            .any(|ix| ix.unique && ix.cols.len() == 2 && ix.cols.iter().all(|k| k.col == account || k.col == link));
+        pair.then(|| {
+            (
+                t.name.as_str(),
+                t.cols[link].name.as_str(),
+                t.cols[account].name.as_str(),
+            )
+        })
+    });
+    members.map(|(m, link, account)| {
+        format!("exists (select 1 from {m} m where m.{link} = :{param} and m.{account} = session.user_id)")
+    })
 }
 
 /// Les requêtes dont une vue rend des données : la requête et, récursivement,
@@ -483,6 +566,9 @@ fn view_scope(p: &Program, v: &View) -> Scope {
     // (emplacement, colonne, autre emplacement, autre colonne, la condition
     // peut-elle qualifier l'autre côté ?)
     let mut links: Vec<(usize, usize, usize, usize, bool)> = Vec::new();
+    // Égalités d'une clé avec un paramètre que la règle ne lit pas :
+    // (emplacement, table, colonne, paramètre).
+    let mut picked: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut eq = |scope: &mut Scope, e: &TopEq, both: bool| match e.rhs {
         // Seule une colonne de compte borne : `category_id = session.user_id`
         // compare deux nombres sans rapport.
@@ -501,6 +587,9 @@ fn view_scope(p: &Program, v: &View) -> Scope {
                 push_once(&mut scope.chosen, format!("{} = :{}", name(e.table, e.col), def.name));
                 if !ruled.contains(i) {
                     push_once(&mut scope.unruled, def.name.clone());
+                    if !picked.contains(&(e.slot, e.table, e.col, *i)) {
+                        picked.push((e.slot, e.table, e.col, *i));
+                    }
                 }
             }
         }
@@ -637,6 +726,43 @@ fn view_scope(p: &Program, v: &View) -> Scope {
             );
         } else {
             push_once(&mut scope.free, t.name.clone());
+        }
+    }
+    // Sous `authenticated`, un paramètre identifiant qui choisit une ligne
+    // que rien ne borne par l'appelant : tout compte la lit en devinant
+    // l'identifiant.
+    if v.policy == Policy::Authenticated {
+        for &(slot, table, col, i) in &picked {
+            if bound.contains(&slot) {
+                continue;
+            }
+            let Some(d) = crate::writes::domain(&p.schema, table, col) else {
+                continue;
+            };
+            let param = &v.params[i].name;
+            let dn = &p.schema.tables[d].name;
+            let column = name(table, col);
+            if scope.guessable.iter().any(|g| g.column == column && &g.param == param) {
+                continue;
+            }
+            let vn = &v.name;
+            let public = format!(
+                "if any row of `{dn}` is meant to be read by whoever has its id, even without an account, say so: `policy {vn}: public;`"
+            );
+            let fix = match controlling_rule(p, d, param) {
+                Some(rule) => format!(
+                    "if a row of `{dn}` is not for every signed-in user, control `:{param}` in the policy: `policy {vn}: {rule};` (or a predicate of yours that does, such as `can_read(:{param})`); {public}"
+                ),
+                None => format!(
+                    "`{dn}` has no account column and no members table (a `unique` pair of a reference to `{dn}` and a reference to `auth_user`): if it is a catalogue every signed-in user may read, this is intended; if its rows belong to someone, give it an owner or members and control `:{param}` in the policy, as in `policy {vn}: exists (select 1 from {dn} x where x.id = :{param} and x.owner = session.user_id);`; {public}"
+                ),
+            };
+            scope.guessable.push(Guessable {
+                param: param.clone(),
+                column,
+                designates: dn.clone(),
+                fix,
+            });
         }
     }
     let is_user = |e: &CExpr| *e == CExpr::SessionUser;
@@ -1302,6 +1428,26 @@ pub fn access_json(p: &Program) -> String {
             } else {
                 format!("{unscoped},\"or\":{}", json_list(&e.or_routes))
             };
+            // `guessable` n'apparaît que pour une vue `authenticated` dont un
+            // paramètre identifiant choisit un conteneur (voir `Guessable`).
+            let guessable = e.scope.as_ref().map_or(&[][..], |s| &s.guessable[..]);
+            let unscoped = if guessable.is_empty() {
+                unscoped
+            } else {
+                let items: Vec<String> = guessable
+                    .iter()
+                    .map(|g| {
+                        format!(
+                            "{{\"param\":{},\"column\":{},\"designates\":{},\"fix\":{}}}",
+                            json_str(&g.param),
+                            json_str(&g.column),
+                            json_str(&g.designates),
+                            json_str(&g.fix)
+                        )
+                    })
+                    .collect();
+                format!("{unscoped},\"guessable\":[{}]", items.join(","))
+            };
             // Une vue porte `scope`, une action `form` ; toutes `routes` et `api`.
             let reach = match &e.scope {
                 Some(s) => format!(
@@ -1425,6 +1571,15 @@ fn review_first(entries: &[AccessEntry], nsettings: usize, untrusted: &[Authorit
                     .iter()
                     .filter(reachable)
                     .filter(|e| e.policy.starts_with("authenticated") && scope(e, &["none", "conditional"]))
+                    .collect(),
+            ),
+        ),
+        (
+            "views any signed-in user reads by a guessed id (see `guessable`)",
+            names(
+                entries
+                    .iter()
+                    .filter(|e| e.scope.as_ref().is_some_and(|s| !s.guessable.is_empty()))
                     .collect(),
             ),
         ),
@@ -1681,6 +1836,13 @@ pub fn access_text(p: &Program) -> String {
                     format!(" (the rule does not read :{})", s.unruled.join(", :"))
                 };
                 out.push_str(&format!("  chosen: {}{unruled}\n", s.chosen.join(", ")));
+            }
+            // Tout compte connecté choisit le conteneur : la correction suit.
+            for g in &s.guessable {
+                out.push_str(&format!(
+                    "  guessable: {} = :{}: any signed-in user reads the rows of any `{}` whose id they guess\n    fix: {}\n",
+                    g.column, g.param, g.designates, g.fix
+                ));
             }
             if !s.filters.is_empty() {
                 out.push_str(&format!("  filters: an `exists` reads {}\n", s.filters.join(", ")));

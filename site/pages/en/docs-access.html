@@ -279,9 +279,22 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 </ul>
 
 <h2 id="review">Reviewing security</h2>
-<p><code>lingot access app</code> returns a report that is enough to review security without opening the whole source. It starts with <code>review first</code>: <code>public</code> units, views open to every account and unbounded, <code>unscoped</code> writes, declared scans, columns a rule cannot rely on, settings changed from their default.</p>
+<p><code>lingot access app</code> returns a report that is enough to review security without opening the whole source. It starts with <code>review first</code>: <code>public</code> units, views open to every account and unbounded, views read by a guessed id, <code>unscoped</code> writes, declared scans, columns a rule cannot rely on, settings changed from their default.</p>
 <ul>
 <li>For every view and action: its rule, the tables read and written, its routes (page, API, form, <code>schedule</code>), its exemptions, and for a view the <code>scope</code> line, which says what ties the returned rows to the caller.</li>
 <li><code>scope</code> is <code>user</code> (bounded by an account column), <code>references</code>, <code>partial</code>, <code>conditional</code> or <code>none</code>. Only <code>user</code> is a finding; the others mean "not proven by the shape of the query" and call for reading the rule.</li>
 <li>Then the predicates, every route with its rules, the <code>authority</code> section and the security settings of <code>lingot.toml</code>. <code>--json</code> returns the same as an array.</li>
+</ul>
+
+<h3 id="guessed">A view read by a guessed id</h3>
+<p>A view under <code>authenticated</code> that picks its rows by an identifying parameter, for instance <code>where n.notebook_id = :notebook_id</code>, gives every signed-in account the notes of any notebook whose number it guesses. The report flags it with a <code>guessable</code> line, followed by the fix:</p>
+```text
+guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows of any `notebooks` whose id they guess
+  fix: ... `policy notebook_notes: exists (select 1 from notebooks x where x.id = :notebook_id and x.owner = session.user_id);` ...
+```
+<ul>
+<li>A parameter is identifying when it is compared by equality to an <code>id</code> or <code>references</code> column, in the <code>where</code>, a <code>join</code>, a search bounded by <code>matches</code> or a subquery that returns data.</li>
+<li>Nothing is flagged if the rule reads the parameter (<code>can_read(:notebook_id)</code>), if the same row is bounded by <code>session.user_id</code>, or under <code>public</code> and <code>operator</code>.</li>
+<li>Two ways out: a rule that controls the parameter (through the account column, or through the members table), or <code>public</code> if the content really is public by link. A catalogue every account may read is flagged too: it is then intended, and the fix says so.</li>
+<li>In JSON, the view's <code>guessable</code> field: <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code>; absent when nothing is flagged. <code>lingot check</code> does not reject it: it is a review point.</li>
 </ul>
