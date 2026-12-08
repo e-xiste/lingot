@@ -69,6 +69,8 @@ Versions relevées sur crates.io le 4 décembre 2026.
 | image-webp | 0.2.5 | lingot-image | Lecture des WebP avec et sans perte ; `forbid(unsafe_code)` (8 décembre 2026) |
 | jpeg-encoder | 0.7.1 (sans défauts, `std`) | lingot-image | Écriture JPEG qualité 85, 4:2:0, Huffman optimisé, profil ICC ; sans SIMD, `forbid(unsafe_code)` (8 décembre 2026) |
 | tokio (`process`, `io-util` en plus) | 1.54 | lingot-web | Processus de réduction des images (`kill_on_drop`, entrée et sortie standard) ; aucune crate nouvelle (8 décembre 2026) |
+| rustix | 1.1.6 (sans défauts, `process`, `thread` ; Linux seulement) | lingot-web | Bornes du processus de réduction (`setrlimit`, `PR_SET_NO_NEW_PRIVS`) et serveur non lisible par le même compte (`PR_SET_DUMPABLE`), sans `unsafe` dans Lingot (rapport n° 45). Deux crates nouvelles dans `Cargo.lock`, `rustix` et `linux-raw-sys` 0.12.1 (appels système directs, sans passer par la libc) ; `bitflags`, `errno` et `libc` y étaient déjà. Version relevée sur crates.io le 8 décembre 2026 (`cargo search rustix`). Binaire : +20 Kio pour toutes les corrections du rapport, celle-ci comprise |
+| fdeflate | 0.3.7 | lingot-image | Décompression bornée du profil `iCCP` d'une PNG (`decompress_to_vec_bounded`, 64 Kio) ; déjà compilée par `png`, même version, aucune crate nouvelle (rapport n° 45, 8 décembre 2026) |
 
 Écrits à la main, sans dépendance : lecture et écriture JSON, lecture de `lingot.toml` (sous-ensemble de TOML), lecture CSV, HMAC-SHA-256, base64 d'URL, encodage en pourcent, tests de propriété (générateur xorshift), surveillance des fichiers en mode `dev` (dates de modification). Chacun tient en moins de deux cents lignes.
 
@@ -2106,3 +2108,77 @@ Le testeur a rejoué les corrections des rapports n° 42 (supervision) et 43 (tr
 - E0516 ne lit pas les feuilles CSS de `static/` : un `content: "Bonjour"` ou un `attr()` écrit là échappe à la vérification ; une application multilingue garde ses chaînes CSS dans les gabarits.
 
 **Ressources MCP.** `spec.md` 19 498 octets (interdits : « un attribut `url()` », payé par « `Content-Type:` » dans la ligne de l'API) ; fiche E0501 (attributs SVG, 782 octets), fiche E0516 (`abbr`, champ texte sans `name`, chaînes CSS, `attr()`/`var()`, 797 octets) ; recettes `supervision` (échantillon au-delà de 20 requêtes/s, 1 973 octets) et `traductions` (1 713 octets).
+
+## Rapport n° 45 (8 décembre 2026, binaire 3f3ceda, testeur sous-agent)
+
+Le testeur a attaqué la réduction des images à l'envoi (`file as image(n)`) avec un corpus hostile de 61 fichiers et relevé neuf défauts. Chaque correction a un test qui échouait sur 3f3ceda, rejoué sur une copie de ce commit : `crates/lingot-image/tests/rapport_45.rs` (corpus du testeur copié dans `tests/corpus/`, 18 fichiers, 600 Ko), `crates/lingot-check/tests/rapport_45.rs`, `crates/lingot-web/tests/rapport_45.rs`, trois tests de `crates/lingot-cli/tests/image_reduce.rs`, et des tests unitaires de `uploads.rs`, `images.rs`, `icc.rs` et `lingot-image/src/lib.rs`.
+
+**D1. Un compte bloquait tous les envois (élevée).** Le budget des corps en cours (256 Mio, ou le quart du groupe de contrôle) réservait d'emblée la longueur annoncée, jusqu'à la réponse ; la limite de deux envois comptait par cookie, et un compte tient 50 sessions. Douze sessions au compte-gouttes (un octet toutes les 10 s) suffisaient pour que tout autre compte reçoive 503 ; dans le conteneur de Fil, deux. **Correction** (`crates/lingot-web/src/uploads.rs`) :
+- Envoyeur : le compte s'il y a une session ; sinon l'adresse du client (lue à travers `[server] proxies` ; IPv4, ou bloc /64 d'une IPv6), et pour une IPv6 son bloc /48 en plus (quatre envois au plus par /48). Deux envois à la fois par envoyeur, le troisième reçoit 503 `busy` dès l'en-tête.
+- Réservation au fil de la lecture, par tranches de 256 Kio : ce qui est reçu, pas ce qui est annoncé. Une part par envoyeur : le quart du budget, ou un formulaire entier s'il est plus grand. Budget de tous plein : attente de 5 s au plus, puis 503.
+- Débit minimal mesuré : 16 Kio/s en moyenne depuis le début du corps, après 10 s de grâce ; en dessous, 408. Un corps de 12 Mo dispose donc de 10 s + 750 s au plus, mais un envoi au compte-gouttes est coupé à 10 s.
+- La réservation est rendue dès la réponse, comme avant ; pendant l'attente d'une place de réduction, seul le corps reçu reste compté.
+- Écartés : un débit mesuré par fenêtre glissante de 5 s (proposé par le testeur) : une connexion mobile qui cale quelques secondes serait coupée, alors que la moyenne depuis le début suffit contre le compte-gouttes ; compter par cookie anonyme pour les anonymes : il se renouvelle à chaque requête.
+
+**D2. La borne de 64 Mio de l'enfant n'était pas tenue (élevée).** Pointes à 117,5 Mio (PNG de 113 Ko dont l'iCCP se décompresse en 63 Mio), 105 Mio (WebP sans perte de 13 Mpx), 214 Mio (PNG RVB de 21 Mpx vers 4096 px) ; quatre enfants à la fois faisaient tuer le serveur par le noyau sous 192 Mio. **Correction** :
+- Plan mémoire par étapes (`Plan::check`) : décodage (tampons du décodeur compris), image décodée et réduction, image cible et redressement, image cible et fichier produit. Chaque étape sous 62 Mio (64 Mio moins 2 Mio laissés aux tampons non comptés). Les tables de Huffman optimisées ne sont calculées que s'il reste la place. L'image décodée est rendue dès qu'elle est réduite.
+- PNG : `iCCP` ignoré par `png` et lu à part par un parcours des blocs, décompressé à 64 Kio au plus (`fdeflate`), sinon ignoré ; le bloc `eXIf` est compté deux fois (le décodeur le tient deux fois).
+- WebP : tampons par pixel mesurés. Avec perte : 1,5 octet (plans Y, U, V), 2,5 avec alpha, plus une copie des données compressées. Sans perte : 5 octets sans alpha, 1 avec. `set_memory_limit(64 Kio)` pour EXIF et ICC.
+- Dans l'enfant (`confine`, avant de lire l'image) : `RLIMIT_AS` = 32 Mio + image + 64 Mio + 32 Mio, `RLIMIT_DATA` 16 Mio de moins, `RLIMIT_CPU` 11 s (souple) et 12 s (dure), `RLIMIT_NOFILE` 3, `RLIMIT_FSIZE` 0, `RLIMIT_CORE` 0. Une allocation au-delà arrête l'enfant : `not_an_image`, le serveur n'en sent rien. `RLIMIT_NPROC` écarté : il compte les fils, et `jpeg-decoder` décode chaque composante sur un fil (mesuré : tous les JPEG refusés avec `NPROC` 0).
+- Places de réduction : le plus petit de (cœurs bornés à 1..4) et (moitié de la mémoire du groupe de contrôle ÷ mémoire d'un enfant pour la plus grande image admise), une au moins. Fil (192 Mio, 12 Mio d'image) : une place ; huit cœurs et 512 Mio : une aussi.
+- Écarté : décoder la PNG ligne à ligne pour réduire sans tenir l'image entière (le décodeur `png` le permet, mais la réduction par moyenne des surfaces demande alors une réécriture) : limite ouverte, une PNG RVB de 21 Mpx est désormais refusée (`file_too_large`) au lieu d'être réduite.
+
+**D3. Sortie lue en entier puis copiée (moyenne).** L'enfant reçoit `max_file_bytes` et la longueur exacte de l'image (`lingot __reduce-image <côté> <taille au plus> <octets>`). Il lit exactement cette longueur (un seul tampon, capacité réservée) et écrit dans un `Write` borné qui échoue au-delà : réponse `o`, rien d'écrit. Le serveur lit l'octet de tête, puis au plus `max_file_bytes + 1` octets, sans recopie ; au-delà, `file_too_large` aussitôt. Nouveau refus `Refusal::Oversized` (code `file_too_large`).
+
+**D4. JPEG dont l'en-tête ment (moyenne).** 630 octets qui annoncent 7071 × 7071 étaient décodés, complétés de gris, à 36 Mio et 0,1 s chacun. **Correction** : la sonde lit l'en-tête de chaque passe (composantes, `Ss`, `Ah`) et compte ses octets codés. Seuil, justifié par le codage de Huffman : un bloc séquentiel coûte au moins un code DC et une fin de bloc, donc 2 bits ; dans la passe DC d'un JPEG progressif, au moins 1 bit (code de catégorie, ou bit de raffinement). Chaque composante doit recevoir sa passe. Les passes AC progressives n'ont pas de plancher : `EOBRUN` code une suite de blocs vides en quelques bits. Un encodeur réel est toujours au-dessus. Vérifié avec une image unie, séquentielle et progressive, Huffman optimisé, qualité 50 (`a_flat_image_still_covers_its_blocks`) et sur tout le corpus légitime du testeur. Refus : `not_an_image` (« the JPEG is truncated »).
+
+**D5. Profil ICC recopié tel quel (moyenne).** Un « profil » `<html><script>...` ou une charge `SECRET-ICC-PAYLOAD` traversait la réduction. **Correction** (`crates/lingot-image/src/icc.rs`), la forme la plus stricte qui garde les couleurs justes. Le profil est validé : `acsp`, taille cohérente, PCS XYZ, classe `mntr`, `scnr` ou `spac`, version 2 ou 4, 100 balises au plus, types `XYZ`, `curv` (4 096 points au plus), `para`, `sf32` de longueur exacte. Il doit être de type matrice et courbes : `rXYZ`, `gXYZ`, `bXYZ`, `rTRC`, `gTRC`, `bTRC` et `wtpt`, ou `kTRC` et `wtpt` pour le gris, plus `chad` s'il est là. Il est alors **reconstruit** avec ces seules balises, une description fixe « Lingot » et un en-tête dont tout champ libre est à zéro : fabricant, modèle, date, créateur, identifiant, version 2.1 ou 4.3 fixe. Tout autre profil est retiré : l'image est lue comme sRGB.
+- Écartés : garder le profil s'il est valide (la description, `dmnd`, `dmdd` et les balises privées portent du texte libre, parfois le numéro de série d'un écran) ; convertir les pixels en sRGB (perd la gamme Display P3 d'un iPhone, et demande un moteur de couleur) ; remplacer par un profil connu choisi par ressemblance (approximatif). Un profil fait de tables (`A2B0`, rare dans une photo) est retiré.
+
+**D6. Enfant sans confinement, serveur lisible (moyenne).** Dans l'enfant : `PR_SET_NO_NEW_PRIVS` et les limites de D2. Dans le serveur : `PR_SET_DUMPABLE 0` au démarrage. Un autre processus du même compte ne lit plus `/proc/<pid>/environ` (les secrets passent par l'environnement), `mem` ni `fd`, et ne peut pas s'y attacher par `ptrace`. Effets mesurés sur le binaire `release` (Fil, port 8101) : `lingot backup` passe par le socket du serveur et marche (73 728 octets, 0,03 s) ; `lingot monitor` marche ; `ps` et `/proc/<pid>/status` restent lisibles ; `ls /proc/<pid>/fd`, `lsof`, `gdb -p` et `perf` sans privilège ne voient plus le serveur. L'enfant, relancé par `execve`, ne l'hérite pas : il est confiné autrement.
+- **Seccomp : non fait.** `rustix` n'offre pas de filtre seccomp. Le mode strict (lecture, écriture, sortie seulement) est inutilisable : l'allocateur appelle `mmap`, `brk`, `munmap`, et la sortie passe par `exit_group`. Un filtre BPF demanderait `unsafe` ou une crate de plus (`seccompiler`) pour une liste d'appels qui dépend de la libc et du noyau. Les limites, l'absence de descripteur ouvert au-delà des trois standard, `NO_NEW_PRIVS`, `env_clear` et le dossier `/` couvrent l'essentiel : l'enfant ne lit que son entrée, n'écrit que sa sortie, ne garde rien. Limite ouverte.
+
+**D7. Binaire remplacé pendant le service.** L'enfant est relancé par `/proc/self/exe`, qui désigne le binaire en cours même supprimé ou remplacé (déploiement par renommage). Le serveur et l'enfant sont donc toujours de la même version. Repli sans `/proc` (hors Linux, `/proc` non monté) : le chemin du binaire au démarrage (`current_exe`).
+
+**D8. `max_request_bytes` relevé en silence.** La borne dure d'une requête valait le plus grand de `max_request_bytes` et de la borne du formulaire : une action à grosses images la dépassait sans le dire. **Correction** :
+- La borne dure est la plus petite des deux : un corps au-delà reçoit 413 dès qu'elle est franchie, sans être lu en entier. La lecture ne réserve plus de tampon d'après la longueur annoncée.
+- `lingot check` refuse (**E0130**, sur la ligne de `max_request_bytes`, de `max_image_input_bytes` ou de `[uploads]`) une action à image(s) dont le formulaire entier (Σ des bornes de ses fichiers + 64 Kio) dépasse `max_request_bytes`. Correction proposée : « in `[uploads]`, write `max_request_bytes = N` (M MiB), or lower `max_image_input_bytes` ».
+- Les actions sans image ne sont pas visées, pour ne refuser aucune application existante : leur formulaire est coupé à la borne dure à l'exécution.
+
+**D9. Nom coupé sans son extension.** Un nom de 255 caractères réduit perdait `.jpg` à la coupe. `reduced_name` nettoie le nom, puis coupe la racine à 255 − extension − 1 caractères.
+
+**Tests changés délibérément** (8 décembre 2026) :
+- `lingot-image/tests/reduce.rs`, `the_color_profile_is_kept_and_grayscale_stays_grayscale` : le faux profil « fake-display-p3-profile » est désormais retiré (règle D5). Le test donne un vrai profil Display P3 avec une description personnelle : primaires, blanc et courbe gardés, description retirée.
+- `lingot-cli/tests/image_reduce.rs`, `the_reducer_process_reads_stdin_and_answers_on_stdout` : protocole à trois arguments (D3).
+- `lingot-web/src/images.rs`, tests unitaires du réducteur : un argument de plus (`max_bytes`) à `reduce`, changement d'API seulement.
+
+**Mesures.** Mémoire crête de l'enfant (`/usr/bin/time -f %M`), tout le corpus hostile, binaire `release`, avant (3f3ceda) → après, `max_file_bytes` à 2 Mio :
+
+| Fichier | 1600 px | 4096 px |
+|---|---|---|
+| m_png_iccp_plus_50mpx.png (113 Ko) | 117,5 → 55,5 Mio | 118,9 Mio → refusé, 4,4 Mio |
+| png_iccp_bomb.png | 69,3 → 4,2 Mio | 69,3 → 4,2 Mio |
+| m_webp_ll_noise_13mpx.webp | 105,0 Mio → refusé, 15,9 Mio | 131,6 Mio → refusé |
+| webp_lossless_13mpx.webp | 92,4 Mio → refusé, 4,0 Mio | 119,1 Mio → refusé |
+| png_noise_palette_alpha.png | 100,8 → 71,0 Mio (sortie au-delà de 2 Mio : `o`) | 164,8 Mio → refusé, 10,3 Mio |
+| m_png_rgb_21mpx.png | 88,7 Mio → refusé, 3,9 Mio | 214,2 Mio → refusé |
+| plain.jpg (12 Mpx) | 30,0 → 23,8 Mio | 119,3 → 57,6 Mio |
+| a_jpg_lie_7071x7071.jpg (630 o) | 36,0 Mio → refusé, 3,6 Mio | refusé avant comme après |
+
+Le plus haut de tout le corpus passe de 117,5 à 82,2 Mio à 1600 px (JPEG progressif de 15 Mpx, 16 Mo reçus) et de 214,2 à 57,6 Mio à 4096 px. Pointe moins image reçue : 64,5 Mio au plus, base du processus (3,6 Mio) comprise. Aucun fichier légitime n'est tué par `RLIMIT_AS`.
+
+Fil en conteneur (`docker run --memory 192m --cpus 0.5`, même application, avant → après) :
+- `GET /login` (`ab -c 8`) : 11 700 requêtes/s avant comme après (trois essais chacun, 11 200 à 11 900).
+- Quatre comptes publient une photo de téléphone de 5 Mo en boucle pendant 30 s : 2,65 → 2,62 photos/s, médiane 1,49 → 1,51 s.
+- Attaque D2 (un compte, 4 sessions, 8 envois en boucle de la PNG de 113 Ko) pendant 25 s, une victime publie chaque seconde : avant, 57 envois de l'attaquant réduits, la victime réussit 5 fois ; après, 38 réduits et 43 110 refusés (503 `busy` dès l'en-tête), la victime réussit 11 fois. Aucun arrêt pour manque de mémoire dans les deux cas.
+
+Binaire : 8 546 752 → 8 566 976 octets (+20 Kio).
+
+**Limites ouvertes.**
+- Pas de seccomp (voir D6).
+- PNG décodée en entier : une PNG de plus de 15 Mpx en RVB (ou de 21 Mpx en palette) est refusée au lieu d'être réduite.
+- Un WebP sans perte de plus de 12 Mpx sans alpha est refusé (5 octets par pixel au décodage).
+- Un même compte peut ouvrir deux envois lents de 10 s chacun en boucle : il ne tient que sa part (le quart du budget), pas celle des autres.
+- `PR_SET_DUMPABLE 0` ne protège pas d'un administrateur, ni d'un processus de même compte qui lirait le fichier de données.
+
+**Ressources MCP.** `spec.md` inchangé (19 498 octets) ; recette `images` : « Formulaire entier ≤ `max_request_bytes` (E0130) » (1 939 octets) ; fiche E0130 : `max_request_bytes` ajouté à la liste des clés, payé par « variable majuscule » retiré (le message du compilateur le dit), sous 1 000 octets.

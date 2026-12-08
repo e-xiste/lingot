@@ -220,9 +220,56 @@ fn a_small_image_is_never_enlarged_but_is_still_reencoded() {
     assert!(!contains(&r.bytes, b"SECRETPHONE"));
 }
 
+/// Un profil ICC matrice et courbes (Display P3, primaires écrites ici)
+/// avec une description personnelle.
+fn matrix_profile() -> Vec<u8> {
+    let xyz = |x: u32, y: u32, z: u32| {
+        let mut d = b"XYZ \0\0\0\0".to_vec();
+        for v in [x, y, z] {
+            d.extend_from_slice(&v.to_be_bytes());
+        }
+        d
+    };
+    let mut desc = b"text\0\0\0\0".to_vec();
+    desc.extend_from_slice(b"Ecran de SECRET-NAME\0");
+    let trc = b"curv\0\0\0\0\0\0\0\x01\x02\x33\0\0".to_vec();
+    let tags: Vec<(&[u8; 4], Vec<u8>)> = vec![
+        (b"desc", desc),
+        (b"rXYZ", xyz(0x0000_D0B0, 0x0000_7AE1, 0)),
+        (b"gXYZ", xyz(0x0000_4F5C, 0x0000_B333, 0x0000_0BC7)),
+        (b"bXYZ", xyz(0x0000_2147, 0x0000_0E14, 0x0000_C0A3)),
+        (b"wtpt", xyz(0x0000_F6D6, 0x0001_0000, 0x0000_D32D)),
+        (b"rTRC", trc.clone()),
+        (b"gTRC", trc.clone()),
+        (b"bTRC", trc),
+    ];
+    let mut p = vec![0u8; 128];
+    p[8] = 2;
+    p[12..16].copy_from_slice(b"mntr");
+    p[16..20].copy_from_slice(b"RGB ");
+    p[20..24].copy_from_slice(b"XYZ ");
+    p[36..40].copy_from_slice(b"acsp");
+    p.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+    let mut data = Vec::new();
+    let base = 132 + 12 * tags.len();
+    for (sig, d) in &tags {
+        p.extend_from_slice(*sig);
+        p.extend_from_slice(&((base + data.len()) as u32).to_be_bytes());
+        p.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        data.extend_from_slice(d);
+    }
+    p.extend_from_slice(&data);
+    let n = p.len() as u32;
+    p[0..4].copy_from_slice(&n.to_be_bytes());
+    p
+}
+
+/// Changé délibérément le 8 décembre 2026 (rapport n° 45, D5) : le profil
+/// ICC n'est plus recopié tel quel, mais reconstruit avec ses seules
+/// balises de couleur ; un profil qui n'en est pas un est retiré.
 #[test]
 fn the_color_profile_is_kept_and_grayscale_stays_grayscale() {
-    let icc = b"fake-display-p3-profile".repeat(8);
+    let icc = matrix_profile();
     let src = jpeg_of(
         &rgb(300, 200, |_, _| [10, 200, 30]),
         300,
@@ -234,7 +281,27 @@ fn the_color_profile_is_kept_and_grayscale_stays_grayscale() {
     let r = reduce(&src, 100).unwrap();
     let mut d = jpeg_decoder::Decoder::new(Cursor::new(&r.bytes));
     d.decode().unwrap();
-    assert_eq!(d.icc_profile().as_deref(), Some(icc.as_slice()));
+    let kept = d.icc_profile().expect("the colour profile is kept");
+    // Mêmes primaires, même blanc, même courbe ; pas la description.
+    assert!(contains(&kept, &[0, 0, 0xD0, 0xB0, 0, 0, 0x7A, 0xE1]));
+    assert!(contains(&kept, &[0, 0, 0xF6, 0xD6, 0, 1, 0, 0, 0, 0, 0xD3, 0x2D]));
+    assert!(contains(&kept, b"curv\0\0\0\0\0\0\0\x01\x02\x33"));
+    assert!(contains(&kept, b"rXYZ") && contains(&kept, b"rTRC"));
+    assert!(!contains(&kept, b"SECRET-NAME"));
+    // Un profil qui n'en est pas un : retiré.
+    let fake = b"fake-display-p3-profile".repeat(8);
+    let src = jpeg_of(
+        &rgb(300, 200, |_, _| [10, 200, 30]),
+        300,
+        200,
+        jpeg_encoder::ColorType::Rgb,
+        None,
+        Some(&fake),
+    );
+    let r = reduce(&src, 100).unwrap();
+    let mut d = jpeg_decoder::Decoder::new(Cursor::new(&r.bytes));
+    d.decode().unwrap();
+    assert_eq!(d.icc_profile(), None);
 
     let gray: Vec<u8> = (0..300 * 200).map(|i| (i % 256) as u8).collect();
     let src = jpeg_of(&gray, 300, 200, jpeg_encoder::ColorType::Luma, None, None);

@@ -84,43 +84,21 @@ fn upload_budget_kib() -> usize {
 const BODY_IDLE: Duration = Duration::from_secs(20);
 /// Durée totale admise pour un corps : ce délai, plus le temps de l'envoyer à
 /// `BODY_MIN_RATE` octets par seconde. Un envoi au compte-gouttes ne tient
-/// pas une connexion indéfiniment.
+/// pas une connexion indéfiniment. Un corps de formulaire à fichier doit en
+/// plus garder un débit moyen minimal (`uploads::MIN_RATE`).
 const BODY_GRACE: Duration = Duration::from_secs(30);
 const BODY_MIN_RATE: u64 = 64 * 1024;
-/// Envois de fichiers simultanés admis pour un même client.
-const UPLOADS_PER_CLIENT: u8 = 2;
 
-/// Place d'un envoi en cours pour un client ; rendue à la fin de la requête.
-struct UploadSlot<'a> {
-    slots: &'a Mutex<HashMap<String, u8>>,
-    client: String,
-}
-
-impl<'a> UploadSlot<'a> {
-    fn take(slots: &'a Mutex<HashMap<String, u8>>, client: &str) -> Option<Self> {
-        let mut map = slots.lock().unwrap_or_else(|p| p.into_inner());
-        let n = map.entry(client.to_string()).or_insert(0);
-        if *n >= UPLOADS_PER_CLIENT {
-            return None;
-        }
-        *n += 1;
-        Some(UploadSlot {
-            slots,
-            client: client.to_string(),
-        })
-    }
-}
-
-impl Drop for UploadSlot<'_> {
-    fn drop(&mut self) {
-        let mut map = self.slots.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(n) = map.get_mut(&self.client) {
-            *n -= 1;
-            if *n == 0 {
-                map.remove(&self.client);
-            }
-        }
-    }
+/// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
+fn uploads_busy() -> Resp {
+    let mut resp = error_why(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "busy",
+        "too many files are being uploaded at once: retry in a few seconds",
+    );
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+    resp
 }
 
 /// Code d'erreur d'un corps refusé.
@@ -298,12 +276,9 @@ pub struct App {
     /// Limite de connexion : échecs et tentatives en cours par couple
     /// (empreinte de l'adresse, client) ; inscriptions tentées par client.
     limiter: Mutex<LoginLimiter>,
-    /// Budget de mémoire des envois de fichiers en cours (`UPLOAD_BUDGET_KIB`).
-    uploads: tokio::sync::Semaphore,
-    /// Taille de ce budget, en Kio (`upload_budget_kib`).
-    upload_budget_kib: usize,
-    /// Envois en cours par client (cookie de session ou anonyme).
-    upload_slots: Mutex<HashMap<String, u8>>,
+    /// Budget de mémoire des envois de fichiers en cours
+    /// (`upload_budget_kib`), par envoyeur (compte, sinon client).
+    uploads: crate::uploads::Uploads,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -1133,6 +1108,12 @@ impl App {
             })
             .map_err(|e| e.to_string())?;
         let upload_budget = upload_budget_kib();
+        // Réductions d'images simultanées : selon les cœurs et la mémoire.
+        let reduce_places = crate::images::places(
+            std::thread::available_parallelism().map_or(1, |n| n.get()),
+            memory_limit(),
+            program.config.max_image_input_bytes,
+        );
         let generation = Arc::new(AtomicU64::new(0));
         let g = generation.clone();
         let clock = Arc::new(Clock::new());
@@ -1170,9 +1151,7 @@ impl App {
             writer,
             secret,
             limiter: Mutex::new(LoginLimiter::default()),
-            uploads: tokio::sync::Semaphore::new(upload_budget),
-            upload_budget_kib: upload_budget,
-            upload_slots: Mutex::new(HashMap::new()),
+            uploads: crate::uploads::Uploads::new(upload_budget),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -1196,7 +1175,7 @@ impl App {
             stopping: tokio::sync::watch::channel(false).0,
             flash_seen: Mutex::new(crate::flash::Seen::default()),
             oidc: crate::oidc::Oidc::new(),
-            images: crate::images::Reducer::new(),
+            images: crate::images::Reducer::with_places(reduce_places),
         }))
     }
 
@@ -2230,15 +2209,21 @@ impl App {
     /// au-delà, et seulement si `admit` accepte ce début (jeton CSRF lu et
     /// juste, partie coupée qui est un fichier), lit et jette le reste
     /// jusqu'à `hard` octets en tout. Rend le début et s'il a été coupé.
-    /// 413 : longueur annoncée au-delà de `hard`, début refusé par `admit`,
-    /// ou lecture qui dépasse `hard`. La mémoire ne dépasse jamais `keep`.
+    /// 413 : longueur annoncée au-delà de `hard` (`max_request_bytes`, borne
+    /// dure, sans rien lire), début refusé par `admit`, ou lecture qui
+    /// dépasse `hard`. La mémoire ne dépasse jamais `keep`, et elle est
+    /// réservée dans le budget des envois au fil des octets gardés
+    /// (`upload`) : 503 si l'envoyeur ou le budget est plein. 408 : corps
+    /// arrêté, trop lent pour sa taille, ou plus lent que
+    /// `uploads::MIN_RATE` en moyenne passé `uploads::RATE_GRACE`.
     async fn body_kept(
         req: Request<Incoming>,
         keep: usize,
         hard: usize,
         admit: impl FnOnce(&[u8]) -> bool,
+        upload: &mut crate::uploads::Upload<'_>,
     ) -> Result<(Bytes, bool), StatusCode> {
-        let hard = hard.max(keep);
+        let keep = keep.min(hard);
         let announced = req
             .headers()
             .get(header::CONTENT_LENGTH)
@@ -2254,11 +2239,17 @@ impl App {
         let mut deadline = started + allowed(announced.unwrap_or(keep as u64).min(keep as u64));
         let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
         let mut body = Limited::new(req.into_body(), hard);
-        let mut out = Vec::with_capacity(announced.unwrap_or(0).min(keep as u64) as usize);
+        // Rien n'est alloué d'après la longueur annoncée : ce qui arrive.
+        let mut out = Vec::new();
         let mut total = 0usize;
         let mut admit = Some(admit);
+        if upload.grow(0).await.is_err() {
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
         loop {
-            let wait = BODY_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            let now = tokio::time::Instant::now();
+            let until = deadline.min(crate::uploads::too_slow_after(started, total));
+            let wait = BODY_IDLE.min(until.saturating_duration_since(now));
             match tokio::time::timeout(wait, body.frame()).await {
                 Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
                 Ok(None) => {
@@ -2271,8 +2262,11 @@ impl App {
                 Ok(Some(Ok(frame))) => {
                     let Ok(data) = frame.into_data() else { continue };
                     total += data.len();
-                    let room = keep - out.len();
-                    out.extend_from_slice(&data[..room.min(data.len())]);
+                    let kept = (keep - out.len()).min(data.len());
+                    if upload.grow(out.len() + kept).await.is_err() {
+                        return Err(StatusCode::SERVICE_UNAVAILABLE);
+                    }
+                    out.extend_from_slice(&data[..kept]);
                     if total > keep
                         && let Some(admit) = admit.take()
                     {
@@ -2857,30 +2851,18 @@ impl App {
             .collect();
         let files_bytes: usize = bounds.iter().sum();
         let per_file = bounds.iter().copied().max().unwrap_or(max_file);
-        // Budget de mémoire des envois en cours : tenu jusqu'à la réponse.
-        let _upload = if nfiles > 0 {
-            // Chaque envoi réserve la taille qu'il annonce ; sans annonce
-            // (`chunked`), la plus grande possible.
-            let limit = files_bytes + MULTIPART_SLACK_BYTES;
-            let announced = header_str(&headers, header::CONTENT_LENGTH)
-                .parse::<usize>()
-                .map_or(limit, |n| n.min(limit));
-            let kib = (announced / 1024 + 1).min(self.upload_budget_kib) as u32;
-            // Deux envois à la fois par client : un seul compte ne tient pas
-            // le budget de tous.
-            let slot = UploadSlot::take(&self.upload_slots, binding);
-            match slot.and_then(|s| self.uploads.try_acquire_many(kib).ok().map(|p| (p, s))) {
-                Some(held) => Some(held),
-                None => {
-                    let mut resp = error_why(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        "busy",
-                        "too many files are being uploaded at once: retry in a few seconds",
-                    );
-                    resp.headers_mut()
-                        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
-                    return resp;
-                }
+        // Budget de mémoire des envois en cours : ce qui est reçu, réservé au
+        // fil de la lecture et tenu jusqu'à la réponse. Deux envois à la
+        // fois par compte (ou, sans session, par client), au plus le quart
+        // du budget : un compte et ses cinquante sessions ne tiennent pas le
+        // budget de tous (rapport n° 45).
+        let mut upload = if nfiles > 0 {
+            match self
+                .uploads
+                .start(client.user, peer, files_bytes + MULTIPART_SLACK_BYTES)
+            {
+                Some(u) => Some(u),
+                None => return uploads_busy(),
             }
         } else {
             None
@@ -2888,7 +2870,7 @@ impl App {
         // Au plus une partie par paramètre et par champ caché.
         let max_parts = action.params.len() + 3;
         let mut cut = false;
-        let body = if let Some(b) = &boundary {
+        let body = if let (Some(b), Some(upload)) = (&boundary, upload.as_mut()) {
             // Borne du corps : chaque fichier à sa taille maximale, plus les
             // autres champs. Au-delà, jusqu'à la borne dure, le reste est lu
             // et jeté pour rendre le formulaire avec `file_too_large` : à
@@ -2904,18 +2886,20 @@ impl App {
                 file_cut && csrf.is_some_and(|p| auth::ct_eq(token.as_bytes(), p.data))
             };
             let keep = files_bytes + MULTIPART_SLACK_BYTES;
-            match Self::body_kept(req, keep, program.config.max_request_bytes, admit).await {
+            match Self::body_kept(req, keep, program.config.max_request_bytes, admit, upload).await {
                 Ok((b, over)) => {
                     cut = over;
                     b
                 }
+                Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
                 Err(s) => {
                     return error_why(
                         s,
                         body_code(s),
                         &format!(
-                            "this form accepts {nfiles} file(s) of {per_file} bytes at most, sent without stalling; a body of more than {} bytes is refused",
-                            program.config.max_request_bytes.max(keep)
+                            "this form accepts {nfiles} file(s) of {per_file} bytes at most, sent at {} KiB/s at least; a body of more than {} bytes is refused",
+                            crate::uploads::MIN_RATE / 1024,
+                            program.config.max_request_bytes
                         ),
                     );
                 }
@@ -3212,19 +3196,17 @@ impl App {
         }
         for (i, part, side) in to_reduce {
             let name = &action.params[i].name;
-            match self.images.reduce(part.data, side).await {
+            match self.images.reduce(part.data, side, max_file).await {
                 crate::images::Outcome::Done(format, bytes) if bytes.len() <= max_file => {
                     let original = crate::images::reduced_name(part.filename.as_deref().unwrap_or(""), format);
                     params[i] = Value::File(Box::new(FileValue::received(&original, &bytes)));
                 }
-                crate::images::Outcome::Done(_, bytes) => {
+                crate::images::Outcome::Done(..)
+                | crate::images::Outcome::Refused(lingot_image::Refusal::Oversized) => {
                     return fail(
                         "file_too_large",
                         Some(name),
-                        &format!(
-                            "field `{name}`: reduced to {} bytes, the limit is {max_file}",
-                            bytes.len()
-                        ),
+                        &format!("field `{name}`: reduced to more than {max_file} bytes, the limit"),
                     );
                 }
                 crate::images::Outcome::Refused(r) => {

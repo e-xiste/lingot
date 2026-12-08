@@ -340,10 +340,11 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <ul>
 <li>JPEG, PNG or WebP, recognized from the content, up to <code>[uploads] max_image_input_bytes</code> (16 MiB by default). An iPhone browser converts its HEIC photo to JPEG when the field carries <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
 <li>The image is brought within a 1600 × 1600 px square, proportions kept, never enlarged, and turned upright according to its EXIF orientation.</li>
-<li>No metadata is kept: no GPS position, no camera, no date. Only the colour profile stays.</li>
+<li>No metadata is kept: no GPS position, no camera, no date. Only the colour profile stays, rebuilt with its colour tags alone: no description, no maker, no display model. An unreadable profile is dropped.</li>
 <li>It is stored as JPEG, or PNG when transparent, and must fit in <code>max_file_bytes</code>. The name <code>IMG_0042.HEIC</code> becomes <code>IMG_0042.jpg</code>.</li>
-<li>GIF, HEIC, SVG, PDF, animated image, truncated file: <code>not_an_image</code>. File too heavy, more than 50 million pixels, or reduced image too heavy: <code>file_too_large</code>. The person comes back to the form, their text written back.</li>
-<li>The action's rule is judged before any decoding. Each image is reduced by a separate process, bounded in time (10 s) and in number (one per core, four at most): a booby-trapped image can neither stop the server nor exhaust its memory. A 12 Mpx photo is reduced in 0.16 s.</li>
+<li>GIF, HEIC, SVG, PDF, animated image, truncated file, JPEG whose header announces more image than the file holds: <code>not_an_image</code>. File too heavy, more than 50 million pixels, reduction that would take more than 64 MiB, or reduced image too heavy: <code>file_too_large</code>. The person comes back to the form, their text written back.</li>
+<li>The action's rule is judged before any decoding. Each image is reduced by a separate process, bounded in memory, in time (10 s) and in number (one per core, four at most, and no more than the container's memory holds): a booby-trapped image can neither stop the server nor exhaust its memory. A 12 Mpx photo is reduced in 0.16 s.</li>
+<li>The whole form must fit in <code>[uploads] max_request_bytes</code>: otherwise <code>lingot check</code> refuses (E0130) and proposes the value.</li>
 <li>An avatar: <code>avatar file as image(256)</code>. From 16 to 4096 px.</li>
 </ul>
 

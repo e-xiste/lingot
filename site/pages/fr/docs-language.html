@@ -340,10 +340,11 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <ul>
 <li>JPEG, PNG ou WebP, reconnus au contenu, jusqu'à <code>[uploads] max_image_input_bytes</code> (16 Mio par défaut). Le navigateur d'un iPhone convertit sa photo HEIC en JPEG quand le champ porte <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
 <li>L'image est ramenée dans un carré de 1600 × 1600 px, proportions gardées, jamais agrandie, et redressée selon son orientation EXIF.</li>
-<li>Aucune métadonnée n'est gardée : ni position GPS, ni appareil, ni date. Seul le profil de couleur reste.</li>
+<li>Aucune métadonnée n'est gardée : ni position GPS, ni appareil, ni date. Seul le profil de couleur reste, reconstruit avec ses seules balises de couleur : ni description, ni fabricant, ni modèle d'écran. Un profil illisible est retiré.</li>
 <li>Elle est rangée en JPEG, ou en PNG si elle est transparente, et doit tenir dans <code>max_file_bytes</code>. Le nom <code>IMG_0042.HEIC</code> devient <code>IMG_0042.jpg</code>.</li>
-<li>GIF, HEIC, SVG, PDF, image animée, fichier tronqué : <code>not_an_image</code>. Fichier trop lourd, plus de 50 millions de pixels, ou image réduite trop lourde : <code>file_too_large</code>. La personne revient au formulaire, son texte réécrit.</li>
-<li>La règle de l'action est jugée avant tout décodage. Chaque image est réduite par un processus à part, borné en temps (10 s) et en nombre (un par cœur, quatre au plus) : une image piégée ne peut ni arrêter le serveur ni épuiser sa mémoire. Une photo de 12 Mpx se réduit en 0,16 s.</li>
+<li>GIF, HEIC, SVG, PDF, image animée, fichier tronqué, JPEG dont l'en-tête annonce plus d'image que le fichier n'en contient : <code>not_an_image</code>. Fichier trop lourd, plus de 50 millions de pixels, réduction qui demanderait plus de 64 Mio, ou image réduite trop lourde : <code>file_too_large</code>. La personne revient au formulaire, son texte réécrit.</li>
+<li>La règle de l'action est jugée avant tout décodage. Chaque image est réduite par un processus à part, borné en mémoire, en temps (10 s) et en nombre (un par cœur, quatre au plus, et pas plus que la mémoire du conteneur n'en tient) : une image piégée ne peut ni arrêter le serveur ni épuiser sa mémoire. Une photo de 12 Mpx se réduit en 0,16 s.</li>
+<li>Le formulaire entier doit tenir dans <code>[uploads] max_request_bytes</code> : sinon <code>lingot check</code> refuse (E0130) et propose la valeur.</li>
 <li>Un avatar : <code>avatar file as image(256)</code>. De 16 à 4096 px.</li>
 </ul>
 

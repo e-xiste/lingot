@@ -20,6 +20,7 @@ pub mod retention;
 pub mod router;
 mod schedule;
 pub mod text;
+mod uploads;
 pub mod writer;
 
 use app::{App, Live};
@@ -762,10 +763,16 @@ impl Interrupt {
 /// est fermée proprement, même si des connexions ont été coupées : la ligne
 /// d'arrêt les compte.
 pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
+    // Un autre processus du même compte ne lit ni l'environnement (les
+    // secrets) ni la mémoire du serveur (rapport n° 45).
+    if let Err(e) = images::hide_from_same_user() {
+        eprintln!("lingot: warning: cannot make the server unreadable by other processes of its user: {e}");
+    }
     let app = prepare(app_dir, mode)?;
     // Les images reçues (`file as image(n)`) sont réduites par ce même
-    // binaire, lancé en `lingot __reduce-image`, dans un processus à part.
-    app.images.set_worker(std::env::current_exe().ok());
+    // binaire, relancé par `/proc/self/exe` en `lingot __reduce-image`, dans
+    // un processus à part.
+    app.images.set_worker(images::self_binary());
     let port = app.live().program.config.port;
     let grace = stop_grace();
     let served = tokio::runtime::Builder::new_multi_thread()

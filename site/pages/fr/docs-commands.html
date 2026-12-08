@@ -61,8 +61,8 @@ path = "data/notes.redb"
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Fichier de données, relatif au dossier d'où le processus est lancé.</td></tr>
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> à côté du fichier</td><td>Où le serveur écrit une sauvegarde à chaud.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 Mio</td><td>Taille maximale d'un fichier téléversé (jusqu'à 32 Mio).</td></tr>
-<tr><th><code>[uploads] max_request_bytes</code></th><td>32 Mio</td><td>Plus gros envoi lu, puis jeté, pour ramener l'utilisateur au formulaire avec <code>file_too_large</code> ; au-delà, 413 (de 1 à 256 Mio).</td></tr>
-<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 Mio</td><td>Plus grosse image reçue par un paramètre <code>as image(n)</code>, avant réduction (jusqu'à 64 Mio).</td></tr>
+<tr><th><code>[uploads] max_request_bytes</code></th><td>32 Mio</td><td>Plus gros envoi lu, puis jeté, pour ramener l'utilisateur au formulaire avec <code>file_too_large</code> ; au-delà, 413 (de 1 à 256 Mio). Borne dure, jamais relevée.</td></tr>
+<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 Mio</td><td>Plus grosse image reçue par un paramètre <code>as image(n)</code>, avant réduction (jusqu'à 64 Mio). Le formulaire entier doit tenir dans <code>max_request_bytes</code>, sinon <code>lingot check</code> refuse (E0130) et donne la valeur qui convient.</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Appels sortants de front (1 à 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Durée d'un appel sortant (1 à 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absents</td><td>Nom de la variable qui porte le secret de l'<a href="/docs/runtime/#operateur">opérateur</a>, et l'en-tête qui le présente. Les deux ou aucun.</td></tr>
@@ -94,6 +94,8 @@ lingot serve app
 <li>Lingot sert du HTTP/1.1 sans TLS : placez un mandataire devant lui, et déclarez-le par <code>proxies = 1</code> dans <code>[server]</code>. Lingot lit alors l'adresse du client dans <code>X-Forwarded-For</code>, sans croire les entrées que le client a pu écrire.</li>
 <li><code>serve</code> refuse de démarrer si le schéma de la source diffère de celui du fichier de données : il affiche le plan, et <code>lingot migrate</code> l'applique.</li>
 <li>Toute réponse d'erreur porte l'en-tête <code>X-Lingot-Error</code> avec son code ; une page d'erreur dit quoi corriger.</li>
+<li>Sous Linux, le serveur se rend illisible par les autres processus du même compte : ni <code>/proc/&lt;pid&gt;/environ</code>, où passent les secrets, ni sa mémoire, ni <code>gdb -p</code>. <code>lingot backup</code> et <code>lingot monitor</code> passent par sa socket et marchent comme avant ; <code>ps</code> le voit toujours.</li>
+<li>Un compte envoie deux fichiers à la fois au plus ; le troisième reçoit 503 <code>busy</code>. Un envoi doit garder 16 Kio/s en moyenne après 10 s.</li>
 <li>Routes du système : <code>GET /_lingot/health</code> répond <code>ok</code> ; <code>/_lingot/live</code> sert la <a href="/docs/runtime/#direct">mise à jour en direct</a> ; <code>/_lingot/jobs</code> le <a href="/docs/runtime/#travaux">suivi des travaux</a>, à l'opérateur.</li>
 </ul>
 

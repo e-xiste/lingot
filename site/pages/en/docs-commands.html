@@ -61,8 +61,8 @@ path = "data/notes.redb"
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from.</td></tr>
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> next to the file</td><td>Where the server writes a hot backup.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 MiB</td><td>Maximum size of an uploaded file (up to 32 MiB).</td></tr>
-<tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB).</td></tr>
-<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 MiB</td><td>Largest image received by an <code>as image(n)</code> parameter, before reduction (up to 64 MiB).</td></tr>
+<tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB). A hard bound, never raised.</td></tr>
+<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 MiB</td><td>Largest image received by an <code>as image(n)</code> parameter, before reduction (up to 64 MiB). The whole form must fit in <code>max_request_bytes</code>, otherwise <code>lingot check</code> refuses (E0130) and gives the right value.</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Concurrent outgoing calls (1 to 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>
@@ -94,6 +94,8 @@ lingot serve app
 <li>Lingot serves HTTP/1.1 without TLS: put a proxy in front of it, and declare it with <code>proxies = 1</code> in <code>[server]</code>. Lingot then reads the client address from <code>X-Forwarded-For</code>, without trusting entries the client may have written.</li>
 <li><code>serve</code> refuses to start if the schema of the source differs from the one in the data file: it prints the plan, and <code>lingot migrate</code> applies it.</li>
 <li>Every error response carries the <code>X-Lingot-Error</code> header with its code; an error page says what to fix.</li>
+<li>On Linux, the server makes itself unreadable by other processes of the same account: neither <code>/proc/&lt;pid&gt;/environ</code>, where secrets travel, nor its memory, nor <code>gdb -p</code>. <code>lingot backup</code> and <code>lingot monitor</code> go through its socket and work as before; <code>ps</code> still sees it.</li>
+<li>An account uploads two files at once at most; the third gets 503 <code>busy</code>. An upload must keep 16 KiB/s on average after 10 s.</li>
 <li>System routes: <code>GET /_lingot/health</code> answers <code>ok</code>; <code>/_lingot/live</code> serves <a href="/docs/runtime/#live">live updates</a>; <code>/_lingot/jobs</code> the <a href="/docs/runtime/#jobs">job tracking</a>, for the operator.</li>
 </ul>
 
