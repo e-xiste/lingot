@@ -44,6 +44,49 @@ begin
 end;
 policy publish: authenticated unscoped (posts);
 
+-- Publier depuis la page, avec une photo facultative. Même effet que publish ;
+-- action à part, parce qu'une action à paramètre `file` ne s'expose pas en JSON
+-- (E0603) et que publish sert aussi POST /api/posts.
+action publish_with_photo(body text, photo file = null, reply_to id = null) as
+begin
+  check length(trim(:body)) between 1 and 280 else 'body_length';
+  check length(:body) <= 280 else 'body_length';
+  check file_size(:photo) is null or file_type(:photo) in ('png', 'jpeg', 'gif', 'webp')
+    else 'not_an_image';
+  check :reply_to is null or exists (select 1 from posts r where r.id = :reply_to)
+    else 'not_found' status 404;
+  let post_id = insert into posts (author_id, reply_to, body, photo)
+    values (session.user_id, :reply_to, :body, :photo) returning id;
+  update profiles set post_count = post_count + 1 where user_id = session.user_id;
+  update posts set reply_count = reply_count + 1 where id = :reply_to;
+  insert into notifications (user_id, actor_id, kind, post_id, reply_id)
+    select r.author_id, session.user_id, 'reply', r.id, :post_id
+    from posts r where r.id = :reply_to and r.author_id <> session.user_id;
+  insert into feed (owner_id, author_id, post_id, created_at)
+    values (session.user_id, session.user_id, :post_id, now());
+  insert into feed (owner_id, author_id, post_id, created_at)
+    select f.follower_id, session.user_id, :post_id, now()
+    from follows f where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+policy publish_with_photo: authenticated unscoped (posts);
+
+-- Avatar : remplace le précédent ; retirer l'avatar rend l'avatar par défaut.
+action set_avatar(avatar file) as
+begin
+  check file_type(:avatar) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
+  update profiles set avatar = :avatar where user_id = session.user_id;
+end;
+policy set_avatar: authenticated;
+
+action remove_avatar() as
+begin
+  update profiles set avatar = null where user_id = session.user_id;
+end;
+policy remove_avatar: authenticated;
+
 -- Supprimer un de ses messages : ses réponses restent.
 action delete_post(post_id id) as
 begin

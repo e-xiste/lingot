@@ -1,6 +1,6 @@
 -- Gabarit commun : le compte courant et ses notifications non lues.
 view who() returns one as
-  select p.user_id, p.handle, p.name,
+  select p.user_id, p.handle, p.name, file_size(p.avatar) is not null as has_avatar,
          (select count(*) from notifications n
            where n.user_id = p.user_id and n.seen = false) as unread
   from profiles p where p.user_id = session.user_id;
@@ -9,7 +9,9 @@ policy who: public;
 -- Fil d'accueil : mes messages et ceux des comptes que je suis.
 view home_feed() as
   select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         file_size(p.photo) is not null as has_photo,
          a.handle as author.handle, a.name as author.name,
+         file_size(a.avatar) is not null as author.has_avatar,
          exists (select 1 from likes l
            where l.post_id = p.id and l.user_id = session.user_id) as liked
   from feed f
@@ -23,6 +25,7 @@ policy home_feed: authenticated;
 -- Profil public.
 view profile(handle text) returns one as
   select a.user_id, a.handle, a.name, a.post_count, a.follower_count, a.following_count,
+         file_size(a.avatar) is not null as has_avatar,
          a.user_id = session.user_id as me,
          exists (select 1 from follows f
            where f.followee_id = a.user_id and f.follower_id = session.user_id) as following
@@ -32,7 +35,9 @@ policy profile: public;
 -- Messages d'un compte, les plus récents d'abord.
 view user_posts(handle text) as
   select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         file_size(p.photo) is not null as has_photo,
          a.handle as author.handle, a.name as author.name,
+         file_size(a.avatar) is not null as author.has_avatar,
          exists (select 1 from likes l
            where l.post_id = p.id and l.user_id = session.user_id) as liked
   from posts p
@@ -45,7 +50,9 @@ policy user_posts: public;
 -- Un message.
 view post_detail(post_id id) returns one as
   select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         file_size(p.photo) is not null as has_photo,
          a.handle as author.handle, a.name as author.name,
+         file_size(a.avatar) is not null as author.has_avatar,
          p.author_id = session.user_id as mine,
          exists (select 1 from likes l
            where l.post_id = p.id and l.user_id = session.user_id) as liked
@@ -57,7 +64,9 @@ policy post_detail: public;
 -- Réponses à un message, les plus anciennes d'abord.
 view replies(post_id id) as
   select p.id, p.body, p.created_at, p.reply_to, p.like_count, p.reply_count,
+         file_size(p.photo) is not null as has_photo,
          a.handle as author.handle, a.name as author.name,
+         file_size(a.avatar) is not null as author.has_avatar,
          exists (select 1 from likes l
            where l.post_id = p.id and l.user_id = session.user_id) as liked
   from posts p
@@ -69,7 +78,7 @@ policy replies: public;
 
 -- Abonnés d'un compte.
 view followers(handle text) as
-  select f.id, a.handle, a.name, f.created_at
+  select f.id, a.handle, a.name, file_size(a.avatar) is not null as has_avatar, f.created_at
   from follows f
   join profiles t on t.user_id = f.followee_id
   join profiles a on a.user_id = f.follower_id
@@ -80,7 +89,7 @@ policy followers: authenticated;
 
 -- Abonnements d'un compte.
 view following(handle text) as
-  select f.id, a.handle, a.name, f.created_at
+  select f.id, a.handle, a.name, file_size(a.avatar) is not null as has_avatar, f.created_at
   from follows f
   join profiles t on t.user_id = f.follower_id
   join profiles a on a.user_id = f.followee_id
@@ -105,9 +114,19 @@ policy my_notifications: authenticated;
 -- Recherche par début d'identifiant.
 view search(q text) as
   check length(:q) >= 2 else 'query_too_short'
-  select a.handle, a.name, a.follower_count
+  select a.handle, a.name, file_size(a.avatar) is not null as has_avatar, a.follower_count
   from profiles a
   where starts_with(a.handle, lower(:q))
   order by a.handle, a.id
   limit 20 scan (profiles);
 policy search: authenticated;
+
+-- Images servies par `download ... as image` (pages.lingot). Une image n'est pas plus
+-- visible que ce qui la porte : profils et messages sont publics, leurs images aussi.
+view avatar_file(handle text) returns one as
+  select a.avatar from profiles a where a.handle = :handle;
+policy avatar_file: public;
+
+view post_photo(post_id id) returns one as
+  select p.photo from posts p where p.id = :post_id;
+policy post_photo: public;

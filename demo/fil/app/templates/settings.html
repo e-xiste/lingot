@@ -1,4 +1,18 @@
 <h1>Réglages</h1>
+<h2>Avatar</h2>
+<div class="profile-head">
+  {{#if me.has_avatar}}<img class="avatar big" src="/u/{{me.handle}}/avatar" alt="Votre avatar" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{me.handle}}</span>{{/if}}
+  <div>
+    <form lingot-action="set_avatar" lingot-then="/settings">
+      <label>Image png, jpeg, gif ou webp (2 Mio au plus) <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
+      <button>Envoyer</button>
+    </form>
+    {{#if me.has_avatar}}
+    <form lingot-action="remove_avatar" lingot-then="/settings"><button>Retirer l'avatar</button></form>
+    {{/if}}
+  </div>
+</div>
+<h2>API</h2>
 {{#if request.result.token}}
 <p>Jeton d'API, affiché une seule fois : <code>{{request.result.token}}</code></p>
 {{/if}}

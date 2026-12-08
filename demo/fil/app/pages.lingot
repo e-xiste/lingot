@@ -39,6 +39,10 @@ page "/search/results" (q text = '')
 
 page "/settings" () authenticated render "settings.html" layout "base.html";
 
+-- Images dans la page : avatar d'un profil, photo d'un message. 404 sans image.
+download "/u/{handle}/avatar" (handle text) from avatar_file(handle => :handle) as image;
+download "/p/{post_id}/photo" (post_id id) from post_photo(post_id => :post_id) as image;
+
 -- API JSON, par jeton `Authorization: Bearer`.
 expose view who as get "/api/me";
 expose view home_feed as get "/api/feed";

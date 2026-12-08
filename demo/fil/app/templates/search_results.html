@@ -5,7 +5,7 @@
 </form>
 <ul>
   {{#each results.rows as u}}
-  <li><a href="/u/{{u.handle}}">{{u.name}} @{{u.handle}}</a> ({{u.follower_count}} abonnés)</li>
+  <li><a class="person" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img class="avatar small" src="/u/{{u.handle}}/avatar" alt="" width="24" height="24">{{else}}<span class="avatar small none" aria-hidden="true">{{u.handle}}</span>{{/if}} {{u.name}} @{{u.handle}}</a> ({{u.follower_count}} abonnés)</li>
   {{else}}
   <li>Aucun compte.</li>
   {{/each}}

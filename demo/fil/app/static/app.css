@@ -12,3 +12,20 @@ header form { display: inline; }
 .post .actions { color: #666; font-size: .85rem; margin: 0; }
 textarea { width: 100%; min-height: 4rem; }
 label { display: block; margin: .4rem 0; }
+.post { display: flex; gap: .6rem; align-items: flex-start; }
+.post .content { flex: 1; min-width: 0; }
+.photo { display: block; max-width: 100%; max-height: 28rem; margin: .4rem 0; border-radius: .5rem; border: 1px solid #ddd; }
+/* Avatar : une image ronde ; à défaut, l'initiale de l'identifiant sur un disque (CSS seul). */
+.avatar { display: inline-block; flex: none; width: 2.5rem; height: 2.5rem; border-radius: 50%; object-fit: cover; vertical-align: middle; }
+.avatar.small { width: 1.5rem; height: 1.5rem; }
+.avatar.big { width: 6rem; height: 6rem; }
+.avatar.none { background: #5b4b8a; color: #fff; overflow: hidden; white-space: nowrap; text-align: center; font-size: 0; line-height: 2.5rem; text-transform: uppercase; font-weight: bold; }
+.avatar.none::first-letter { font-size: 1.1rem; }
+.avatar.small.none { line-height: 1.5rem; }
+.avatar.small.none::first-letter { font-size: .75rem; }
+.avatar.big.none { line-height: 6rem; }
+.avatar.big.none::first-letter { font-size: 2.6rem; }
+.profile-head { display: flex; gap: 1rem; align-items: center; }
+.profile-head h1 { margin: 0; }
+.person { text-decoration: none; }
+label.attach { font-size: .85rem; color: #555; }

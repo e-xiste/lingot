@@ -1,10 +1,13 @@
 <article class="post">
+  <a class="face" href="/u/{{p.author.handle}}">{{#if p.author.has_avatar}}<img class="avatar" src="/u/{{p.author.handle}}/avatar" alt="" width="40" height="40">{{else}}<span class="avatar none" aria-hidden="true">{{p.author.handle}}</span>{{/if}}</a>
+  <div class="content">
   <p class="meta">
     <a href="/u/{{p.author.handle}}"><strong>{{p.author.name}}</strong> @{{p.author.handle}}</a>
     · <a href="/p/{{p.id}}">{{p.created_at}}</a>
     {{#if p.reply_to}}· <a href="/p/{{p.reply_to}}">en réponse</a>{{/if}}
   </p>
   <p class="body">{{p.body}}</p>
+  {{#if p.has_photo}}<a href="/p/{{p.id}}"><img class="photo" src="/p/{{p.id}}/photo" alt="Photo jointe par @{{p.author.handle}}" loading="lazy"></a>{{/if}}
   <p class="actions">
     {{p.like_count}} j'aime · <a href="/p/{{p.id}}">{{p.reply_count}} réponses</a>
   </p>
@@ -15,4 +18,5 @@
   <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>J'aime</button></form>
   {{/if}}
   {{/if}}
+  </div>
 </article>

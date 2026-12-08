@@ -66,6 +66,9 @@ def reservations(src):
 
 
 def fil():
+    """Sans image : `lingot import` ne charge pas de colonne `file` (docs/02-langage-v0.md,
+    « Fichiers téléversés », Hors périmètre). Avatars et photos restent vides au départ ;
+    on les envoie par les formulaires de l'application (réglages, publication)."""
     out = fresh('fil')
     tools = os.path.join(ROOT, 'demo', 'fil', 'tools')
     with tempfile.TemporaryDirectory() as raw:

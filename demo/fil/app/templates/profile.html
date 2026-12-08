@@ -1,4 +1,7 @@
-<h1>{{profile.name}} <small>@{{profile.handle}}</small></h1>
+<div class="profile-head">
+  {{#if profile.has_avatar}}<img class="avatar big" src="/u/{{profile.handle}}/avatar" alt="Avatar de @{{profile.handle}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{profile.handle}}</span>{{/if}}
+  <h1>{{profile.name}} <small>@{{profile.handle}}</small></h1>
+</div>
 <p>
   {{profile.post_count}} messages ·
   <a href="/u/{{profile.handle}}/followers">{{profile.follower_count}} abonnés</a> ·
