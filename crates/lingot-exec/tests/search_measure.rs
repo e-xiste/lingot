@@ -296,24 +296,27 @@ fn measure() {
                 lingot_store::import::rebuild_table_indexes(w, t).map_err(|_| WriteError::TooCostly)
             })
             .unwrap();
-        let entries = {
+        // Entrées (un mot dans une ligne) et clés (un mot dans un paquet de
+        // 256 lignes : deux octets par entrée).
+        let (entries, keys) = {
             let r = store.read().unwrap();
-            let mut k = 0u64;
+            let (mut e, mut k) = (0u64, 0u64);
             lingot_store::Reader::scan(
                 &r,
                 t.searches[0].tree,
                 std::ops::Bound::Unbounded,
                 std::ops::Bound::Unbounded,
-                &mut |_, _| {
+                &mut |_, v| {
                     k += 1;
+                    e += v.len() as u64 / 2;
                     Ok(true)
                 },
             )
             .unwrap();
-            k
+            (e, k)
         };
         println!(
-            "{name} index of {n} rows built in {:.1} s: {entries} entries, file {} MB",
+            "{name} index of {n} rows built in {:.1} s: {entries} entries in {keys} keys, file {} MB",
             began.elapsed().as_secs_f64(),
             std::fs::metadata(&path).unwrap().len() >> 20
         );

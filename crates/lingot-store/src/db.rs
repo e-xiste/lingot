@@ -235,8 +235,14 @@ impl Store {
                 dirty: RefCell::new(vec![false; trees.len()]),
                 counted: Cell::new(0),
                 author: RefCell::new(None),
+                deferred: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
             };
-            f(&w)
+            // Les écritures différées entrent dans l'arbre avant la
+            // validation.
+            f(&w).and_then(|r| {
+                w.flush_all()?;
+                Ok(r)
+            })
         };
         match result {
             Ok(r) => {
@@ -341,7 +347,14 @@ pub struct WriteTx<'t> {
     /// (`set_author`). `None` hors d'une exécution d'action : écrire alors
     /// une table à historique est une erreur, jamais une entrée sans auteur.
     author: RefCell<Option<Author>>,
+    /// Écritures différées par arbre (`modify_deferred`) : clé → nouvelle
+    /// valeur (`None` : supprimée). `Some` dès le premier usage : l'arbre
+    /// reste alors différé jusqu'à la fin de la transaction.
+    deferred: Vec<RefCell<Option<Pending>>>,
 }
+
+/// Écritures différées d'un arbre, rangées par clé.
+type Pending = std::collections::BTreeMap<Vec<u8>, Option<Vec<u8>>>;
 
 /// L'auteur d'une écriture, tel que l'historique le garde.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -375,8 +388,91 @@ impl<'t> WriteTx<'t> {
         Ok(())
     }
 
+    /// Change la valeur d'une clé d'un arbre à écriture différée (index de
+    /// recherche) : `f` reçoit la valeur courante (vide si la clé est
+    /// absente) et rend `true` s'il l'a changée ; une valeur vidée supprime
+    /// la clé. Le changement va au journal d'annulation comme `put`, mais
+    /// n'entre dans l'arbre qu'à la validation, ou avant un parcours de cet
+    /// arbre : une clé changée cent fois dans la transaction n'est écrite
+    /// qu'une fois, et les clés sont écrites dans leur ordre. Une lecture
+    /// (`get`, `contains`, `scan`) voit toujours les changements.
+    pub fn modify_deferred(
+        &self,
+        tree: usize,
+        key: &[u8],
+        val: &mut Vec<u8>,
+        f: impl FnOnce(&mut Vec<u8>) -> bool,
+    ) -> Result<(), StoreError> {
+        let mut cell = self.deferred[tree].borrow_mut();
+        let pending = cell.get_or_insert_with(Pending::new);
+        let old = match pending.get(key) {
+            Some(v) => v.clone(),
+            None => {
+                self.ensure(tree)?;
+                let t = self.tables[tree].borrow();
+                let t = t.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
+                t.get(key)?.map(|g| g.value().to_vec())
+            }
+        };
+        val.clear();
+        if let Some(v) = &old {
+            val.extend_from_slice(v);
+        }
+        if !f(val) {
+            return Ok(());
+        }
+        let new = (!val.is_empty()).then(|| val.clone());
+        if new == old {
+            return Ok(());
+        }
+        pending.insert(key.to_vec(), new);
+        self.undo.borrow_mut().push(Undo {
+            tree,
+            key: key.to_vec(),
+            old,
+        });
+        Ok(())
+    }
+
+    /// Écrit dans l'arbre ses écritures différées.
+    fn flush(&self, tree: usize) -> Result<(), StoreError> {
+        let pending = match self.deferred[tree].borrow_mut().as_mut() {
+            Some(p) if !p.is_empty() => std::mem::take(p),
+            _ => return Ok(()),
+        };
+        self.ensure(tree)?;
+        let mut cell = self.tables[tree].borrow_mut();
+        let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
+        for (k, v) in pending {
+            match v {
+                Some(v) => {
+                    t.insert(k.as_slice(), v.as_slice())?;
+                }
+                None => {
+                    t.remove(k.as_slice())?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Écrit toutes les écritures différées (avant la validation).
+    pub fn flush_all(&self) -> Result<(), StoreError> {
+        for tree in 0..self.deferred.len() {
+            self.flush(tree)?;
+        }
+        Ok(())
+    }
+
+    /// La valeur différée d'une clé : `Some(None)` supprimée, `None` pas de
+    /// changement différé.
+    fn pending(&self, tree: usize, key: &[u8]) -> Option<Option<Vec<u8>>> {
+        self.deferred[tree].borrow().as_ref()?.get(key).cloned()
+    }
+
     /// Écrit une clé. L'ancienne valeur va au journal d'annulation.
     pub fn put(&self, tree: usize, key: &[u8], val: &[u8]) -> Result<(), StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
@@ -391,6 +487,7 @@ impl<'t> WriteTx<'t> {
 
     /// Écrit sans journal d'annulation (import en masse).
     pub fn put_raw(&self, tree: usize, key: &[u8], val: &[u8]) -> Result<bool, StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
@@ -400,6 +497,7 @@ impl<'t> WriteTx<'t> {
 
     /// Supprime une clé. Rend `true` si elle existait.
     pub fn del(&self, tree: usize, key: &[u8]) -> Result<bool, StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
@@ -432,6 +530,12 @@ impl<'t> WriteTx<'t> {
                 undo.pop()
             };
             let Some(u) = entry else { return Ok(()) };
+            // Arbre différé : l'ancienne valeur redevient la valeur différée
+            // (elle passe devant ce que l'arbre a déjà reçu).
+            if let Some(p) = self.deferred[u.tree].borrow_mut().as_mut() {
+                p.insert(u.key, u.old);
+                continue;
+            }
             let mut cell = self.tables[u.tree].borrow_mut();
             let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
             match u.old {
@@ -474,6 +578,7 @@ impl<'t> WriteTx<'t> {
     /// Nombre d'entrées d'un arbre. Immédiat : redb le garde dans la racine
     /// de l'arbre (`BtreeHeader::length`), il ne parcourt rien.
     pub fn len(&self, tree: usize) -> Result<u64, StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let cell = self.tables[tree].borrow();
         let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
@@ -482,6 +587,7 @@ impl<'t> WriteTx<'t> {
 
     /// Vide un arbre.
     pub fn clear(&self, tree: usize) -> Result<(), StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let mut cell = self.tables[tree].borrow_mut();
         let t = cell.as_mut().ok_or_else(|| StoreError("table not open".into()))?;
@@ -493,6 +599,16 @@ impl<'t> WriteTx<'t> {
 
 impl Reader for WriteTx<'_> {
     fn get(&self, tree: usize, key: &[u8], buf: &mut Vec<u8>) -> Result<bool, StoreError> {
+        if let Some(v) = self.pending(tree, key) {
+            return Ok(match v {
+                Some(v) => {
+                    buf.clear();
+                    buf.extend_from_slice(&v);
+                    true
+                }
+                None => false,
+            });
+        }
         self.ensure(tree)?;
         let cell = self.tables[tree].borrow();
         let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
@@ -507,6 +623,9 @@ impl Reader for WriteTx<'_> {
     }
 
     fn contains(&self, tree: usize, key: &[u8]) -> Result<bool, StoreError> {
+        if let Some(v) = self.pending(tree, key) {
+            return Ok(v.is_some());
+        }
         self.ensure(tree)?;
         let cell = self.tables[tree].borrow();
         let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
@@ -514,6 +633,7 @@ impl Reader for WriteTx<'_> {
     }
 
     fn scan(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
+        self.flush(tree)?;
         self.ensure(tree)?;
         let cell = self.tables[tree].borrow();
         let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;

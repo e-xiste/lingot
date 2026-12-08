@@ -30,7 +30,14 @@ use crate::schema::TREE_META;
 /// `history(<t>)` que chaque écriture de `<t>` doit remplir : un binaire de
 /// format 2 écrirait `<t>` sans entrée d'historique. Même règle : toute base
 /// ouverte en écriture par ce binaire passe au format 3.
-pub const DATA_FORMAT: u64 = 3;
+///
+/// 4 : l'index de recherche par paquets (8 décembre 2026). Une clé par mot
+/// et par paquet de 256 `id`, au lieu d'une par mot et par ligne : un
+/// binaire de format 3 lirait ces clés comme des lignes. L'empreinte des
+/// index le dit aussi (`buckets`) : une base de format 3 qui a un index de
+/// recherche le fait reconstruire par `lingot migrate`. Même règle : toute
+/// base ouverte en écriture par ce binaire passe au format 4.
+pub const DATA_FORMAT: u64 = 4;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.

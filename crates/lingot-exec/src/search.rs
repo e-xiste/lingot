@@ -56,16 +56,18 @@ pub(crate) struct Finder<'t> {
 fn seek<R: Reader>(ex: &Exec<'_, R>, tree: usize, base: &[u8], target: u64) -> Result<Option<(u64, u8)>, ExecError> {
     ex.read_one()?;
     let mut lo = base.to_vec();
-    fts::push_id(&mut lo, target);
+    fts::push_bucket(&mut lo, target);
     let hi = fts::end_of(base);
     let upper = match &hi {
         Some(h) => Bound::Excluded(h.as_slice()),
         None => Bound::Unbounded,
     };
+    // Le paquet de la cible, ou le premier plus ancien ; si aucune de ses
+    // lignes n'est sous la cible, le suivant.
     let mut found = None;
     ex.r.scan(tree, Bound::Included(&lo), upper, &mut |k, v| {
-        found = fts::key_id(k).map(|id| (id, v.first().copied().unwrap_or(0)));
-        Ok(false)
+        found = fts::key_bucket(k).and_then(|b| fts::bucket_first_at_most(b, v, target));
+        Ok(found.is_none())
     })?;
     Ok(found)
 }
@@ -119,12 +121,16 @@ fn read_all<R: Reader>(ex: &Exec<'_, R>, tree: usize, start: &[u8]) -> Result<Ve
     let mut out: Vec<(u64, u32)> = Vec::new();
     let mut failure = None;
     ex.r.scan(tree, Bound::Included(start), upper, &mut |k, v| {
-        if let Err(e) = ex.read_one() {
-            failure = Some(e);
-            return Ok(false);
-        }
-        if let Some(id) = fts::key_id(k) {
-            out.push((id, u32::from(v.first().copied().unwrap_or(0))));
+        let Some(b) = fts::key_bucket(k) else {
+            return Ok(true);
+        };
+        // Chaque ligne du paquet compte pour une entrée lue.
+        for (id, w) in fts::bucket_entries(b, v) {
+            if let Err(e) = ex.read_one() {
+                failure = Some(e);
+                return Ok(false);
+            }
+            out.push((id, u32::from(w)));
         }
         Ok(true)
     })?;

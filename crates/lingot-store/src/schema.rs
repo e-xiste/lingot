@@ -266,8 +266,15 @@ impl Schema {
                 indexes.push_str(&format!("{} {} {:?}\n", self.trees[i.tree], i.unique, i.cols));
             }
             // Une table sans index de recherche garde son empreinte d'avant.
+            // `buckets` : le format de l'index (une clé par mot et par
+            // paquet de 256 `id`, 8 décembre 2026) ; une base dont l'index a
+            // l'ancien format (une clé par mot et par ligne) a une autre
+            // empreinte : `serve` refuse, `migrate` reconstruit.
             for x in &t.searches {
-                indexes.push_str(&format!("{} search {:?} {:?}\n", self.trees[x.tree], x.part, x.cols));
+                indexes.push_str(&format!(
+                    "{} search {:?} {:?} buckets\n",
+                    self.trees[x.tree], x.part, x.cols
+                ));
             }
         }
         (tables, indexes)

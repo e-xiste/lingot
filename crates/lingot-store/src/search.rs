@@ -1,19 +1,28 @@
 //! Recherche plein texte : analyse des textes en mots, index inversé déduit
 //! des vues qui cherchent (`matches(n.title, n.body, :q)`).
 //!
-//! Un index de recherche est un arbre `i/<table>/<nom>`. Chaque entrée dit
-//! qu'un mot figure dans une ligne :
+//! Un index de recherche est un arbre `i/<table>/<nom>`. Une clé regroupe
+//! les lignes d'un mot dont les `id` tombent dans un même paquet de 256
+//! (`id >> 8`) :
 //!
 //! ```text
 //! clé    = colonnes de partition encodées (comme un index), mot (texte de
-//!          clé, fin 00 00), puis le complément de l'`id` sur 8 octets
-//! valeur = un octet : le poids du mot dans la ligne
+//!          clé, fin 00 00), puis le complément du paquet (`!(id >> 8)`) sur
+//!          8 octets
+//! valeur = deux octets par ligne du paquet qui contient le mot : l'octet
+//!          bas de l'`id`, puis le poids du mot dans la ligne ; rangés de
+//!          l'`id` le plus grand au plus petit
 //! ```
 //!
-//! Le complément de l'`id` range les lignes d'un mot de la plus récente à la
-//! plus ancienne : une recherche les parcourt dans l'ordre de `order by
-//! x.id desc`, et l'intersection de plusieurs mots avance par sauts dans
-//! cet ordre.
+//! Le complément range les lignes d'un mot de la plus récente à la plus
+//! ancienne : une recherche les parcourt dans l'ordre de `order by x.id
+//! desc`, et l'intersection de plusieurs mots avance par sauts dans cet
+//! ordre. Le paquet est fixé par l'`id` seul : le contenu de l'arbre ne
+//! dépend que des lignes, pas de l'ordre des écritures, et une
+//! reconstruction rend le même arbre, octet pour octet. Regrouper divise le
+//! nombre de clés : les lignes écrites ensemble (des `id` voisins) partagent
+//! les clés de leurs mots fréquents, et une transaction touche moins de pages
+//! (8 décembre 2026, voir `docs/08-decisions.md`).
 //!
 //! L'analyse est la même à l'écriture et à la lecture : découpage en suites
 //! de lettres et de chiffres (Unicode), minuscules, accents retirés (lettres
@@ -22,7 +31,7 @@
 //! le préfixe du dernier mot de la requête.
 
 use crate::codec::{KeyCol, encode_key_part, encode_text_prefix, prefix_end};
-use crate::db::{StoreError, WriteTx};
+use crate::db::{Reader, StoreError, WriteTx};
 use crate::schema::TableDef;
 use crate::value::{ColType, Value};
 use std::collections::BTreeMap;
@@ -169,26 +178,78 @@ fn weight(pos: usize, n: usize) -> u32 {
 /// (au plus `TF_CAP`) fois le poids de la colonne, additionnés. Tient dans
 /// un octet : au plus 3 × (8 + 7 + ... + 1) = 108.
 pub fn row_terms(def: &SearchDef, vals: &[Value]) -> BTreeMap<String, u8> {
-    let n = def.cols.len();
-    let mut out: BTreeMap<String, u8> = BTreeMap::new();
-    let mut tf: BTreeMap<String, u32> = BTreeMap::new();
-    for (pos, &c) in def.cols.iter().enumerate() {
-        let Value::Text(text) = &vals[c] else { continue };
-        tf.clear();
-        each_term(text, |t| {
-            if let Some(k) = tf.get_mut(t) {
-                *k += 1;
-            } else {
-                tf.insert(t.to_string(), 1);
+    let mut rt = RowTerms::default();
+    rt.fill(def, vals);
+    rt.iter().map(|(t, w)| (t.to_string(), w)).collect()
+}
+
+/// Les mots d'une ligne et leurs poids (ceux de `row_terms`), rangés par
+/// octets comme les clés, dans des tampons réutilisés d'une ligne à
+/// l'autre : ni arbre ni allocation par mot.
+#[derive(Default)]
+pub struct RowTerms {
+    /// Les mots analysés, bout à bout.
+    text: String,
+    /// Chaque occurrence : début et fin dans `text`, rang de la colonne.
+    seen: Vec<(u32, u32, u32)>,
+    /// Chaque mot distinct : début et fin dans `text`, poids.
+    terms: Vec<(u32, u32, u8)>,
+}
+
+impl RowTerms {
+    /// Analyse les colonnes cherchées de `vals`.
+    pub fn fill(&mut self, def: &SearchDef, vals: &[Value]) {
+        self.text.clear();
+        self.seen.clear();
+        self.terms.clear();
+        let n = def.cols.len();
+        for (pos, &c) in def.cols.iter().enumerate() {
+            let Value::Text(text) = &vals[c] else { continue };
+            let (buf, seen) = (&mut self.text, &mut self.seen);
+            each_term(text, |t| {
+                let start = buf.len() as u32;
+                buf.push_str(t);
+                seen.push((start, buf.len() as u32, pos as u32));
+            });
+        }
+        let text = self.text.as_bytes();
+        let word = |o: &(u32, u32, u32)| &text[o.0 as usize..o.1 as usize];
+        self.seen
+            .sort_unstable_by(|a, b| word(a).cmp(word(b)).then(a.2.cmp(&b.2)));
+        let mut i = 0;
+        while i < self.seen.len() {
+            let w = word(&self.seen[i]);
+            let mut total = 0u32;
+            let mut j = i;
+            while j < self.seen.len() && word(&self.seen[j]) == w {
+                // Occurrences dans une même colonne : plafonnées.
+                let pos = self.seen[j].2;
+                let mut k = 0;
+                while j < self.seen.len() && self.seen[j].2 == pos && word(&self.seen[j]) == w {
+                    k += 1;
+                    j += 1;
+                }
+                total += u32::min(k, TF_CAP) * weight(pos as usize, n);
             }
-        });
-        for (t, k) in &tf {
-            let add = k.min(&TF_CAP) * weight(pos, n);
-            let e = out.entry(t.clone()).or_insert(0);
-            *e = (u32::from(*e) + add).min(255) as u8;
+            self.terms.push((self.seen[i].0, self.seen[i].1, total.min(255) as u8));
+            i = j;
         }
     }
-    out
+
+    /// Les mots distincts et leurs poids, rangés par octets.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, u8)> + '_ {
+        self.terms
+            .iter()
+            .map(|&(s, e, w)| (&self.text[s as usize..e as usize], w))
+    }
+
+    pub fn len(&self) -> usize {
+        self.terms.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty()
+    }
 }
 
 /// Poids, dans une ligne, des mots qui commencent par `prefix` : la somme
@@ -265,15 +326,45 @@ pub fn push_prefix(out: &mut Vec<u8>, prefix: &str) {
     encode_text_prefix(out, &TERM_KEY, prefix);
 }
 
-/// Ajoute l'`id` à une clé, en complément : ordre décroissant.
-pub fn push_id(out: &mut Vec<u8>, id: u64) {
-    out.extend_from_slice(&(!id).to_be_bytes());
+/// Bits bas de l'`id` qui ne font pas partie du paquet : 256 lignes par
+/// paquet, l'octet bas de l'`id` dans la valeur.
+pub const BUCKET_BITS: u32 = 8;
+
+/// Le paquet d'un `id`.
+pub fn bucket_of(id: u64) -> u64 {
+    id >> BUCKET_BITS
 }
 
-/// L'`id` d'une clé d'index de recherche.
-pub fn key_id(key: &[u8]) -> Option<u64> {
+/// Ajoute à une clé le paquet de l'`id`, en complément : les paquets les
+/// plus récents d'abord.
+pub fn push_bucket(out: &mut Vec<u8>, id: u64) {
+    out.extend_from_slice(&(!bucket_of(id)).to_be_bytes());
+}
+
+/// Le paquet d'une clé d'index de recherche.
+pub fn key_bucket(key: &[u8]) -> Option<u64> {
     let tail: [u8; 8] = key.get(key.len().checked_sub(8)?..)?.try_into().ok()?;
     Some(!u64::from_be_bytes(tail))
+}
+
+/// Les lignes d'une valeur de paquet : `(id, poids)`, de l'`id` le plus
+/// grand au plus petit.
+pub fn bucket_entries(bucket: u64, val: &[u8]) -> impl Iterator<Item = (u64, u8)> + '_ {
+    val.chunks_exact(2)
+        .map(move |e| ((bucket << BUCKET_BITS) | u64::from(e[0]), e[1]))
+}
+
+/// La première ligne d'une valeur de paquet d'`id` au plus `target`.
+pub fn bucket_first_at_most(bucket: u64, val: &[u8], target: u64) -> Option<(u64, u8)> {
+    if bucket_of(target) > bucket {
+        let e = val.get(..2)?;
+        return Some(((bucket << BUCKET_BITS) | u64::from(e[0]), e[1]));
+    }
+    if bucket_of(target) < bucket {
+        return None;
+    }
+    let low = target as u8;
+    bucket_entries(bucket, val).find(|&(id, _)| id as u8 <= low)
 }
 
 /// Borne haute exclue des clés qui commencent par `p`.
@@ -281,47 +372,123 @@ pub fn end_of(p: &[u8]) -> Option<Vec<u8>> {
     prefix_end(p)
 }
 
+/// Place `(octet bas, poids)` dans une valeur de paquet, à son rang, ou
+/// remplace le poids. Rend `false` si l'entrée y était déjà, avec ce poids.
+fn bucket_put(val: &mut Vec<u8>, low: u8, weight: u8) -> bool {
+    let at = val.chunks_exact(2).position(|e| e[0] <= low);
+    match at {
+        Some(i) if val[2 * i] == low => {
+            if val[2 * i + 1] == weight {
+                return false;
+            }
+            val[2 * i + 1] = weight;
+        }
+        Some(i) => {
+            val.splice(2 * i..2 * i, [low, weight]);
+        }
+        None => val.extend_from_slice(&[low, weight]),
+    }
+    true
+}
+
+/// Retire l'octet bas `low` d'une valeur de paquet. Rend `false` s'il n'y
+/// était pas.
+fn bucket_del(val: &mut Vec<u8>, low: u8) -> bool {
+    match val.chunks_exact(2).position(|e| e[0] == low) {
+        Some(i) => {
+            val.drain(2 * i..2 * i + 2);
+            true
+        }
+        None => false,
+    }
+}
+
+/// Tampons d'écriture d'une ligne, réutilisés d'un index à l'autre.
+#[derive(Default)]
+struct Scratch {
+    key: Vec<u8>,
+    part: Vec<u8>,
+    val: Vec<u8>,
+}
+
+impl Scratch {
+    /// Clé du paquet de `id` pour `term`, après la partition déjà dans
+    /// `part`.
+    fn key_for(&mut self, part: &[u8], term: &str, id: u64) {
+        self.key.clear();
+        self.key.extend_from_slice(part);
+        push_term(&mut self.key, term);
+        push_bucket(&mut self.key, id);
+    }
+
+    /// Ajoute (ou corrige) l'entrée `id` du mot dans son paquet.
+    fn put(
+        &mut self,
+        w: &WriteTx,
+        tree: usize,
+        part: &[u8],
+        term: &str,
+        id: u64,
+        weight: u8,
+    ) -> Result<(), StoreError> {
+        self.key_for(part, term, id);
+        w.modify_deferred(tree, &self.key, &mut self.val, |v| bucket_put(v, id as u8, weight))
+    }
+
+    /// Retire l'entrée `id` du mot de son paquet ; un paquet vide disparaît.
+    fn del(&mut self, w: &WriteTx, tree: usize, part: &[u8], term: &str, id: u64) -> Result<(), StoreError> {
+        self.key_for(part, term, id);
+        w.modify_deferred(tree, &self.key, &mut self.val, |v| bucket_del(v, id as u8))
+    }
+}
+
 /// Ajoute les entrées de la ligne `vals` (`id` compris) à chaque index de
 /// recherche de la table.
 pub fn insert_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<(), StoreError> {
-    let mut key = Vec::new();
-    let mut part = Vec::new();
+    if t.searches.is_empty() {
+        return Ok(());
+    }
+    let mut s = Scratch::default();
+    let mut rt = RowTerms::default();
     for def in &t.searches {
-        part_key(def, vals, &mut part);
-        for (term, weight) in row_terms(def, vals) {
-            key.clear();
-            key.extend_from_slice(&part);
-            push_term(&mut key, &term);
-            push_id(&mut key, id);
-            w.put(def.tree, &key, &[weight])?;
+        part_key(def, vals, &mut s.part);
+        let part = std::mem::take(&mut s.part);
+        rt.fill(def, vals);
+        for (term, weight) in rt.iter() {
+            s.put(w, def.tree, &part, term, id, weight)?;
         }
+        s.part = part;
     }
     Ok(())
 }
 
 /// Retire les entrées de la ligne `vals` de chaque index de recherche.
 pub fn delete_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<(), StoreError> {
-    let mut key = Vec::new();
-    let mut part = Vec::new();
+    if t.searches.is_empty() {
+        return Ok(());
+    }
+    let mut s = Scratch::default();
+    let mut rt = RowTerms::default();
     for def in &t.searches {
-        part_key(def, vals, &mut part);
-        for term in row_terms(def, vals).into_keys() {
-            key.clear();
-            key.extend_from_slice(&part);
-            push_term(&mut key, &term);
-            push_id(&mut key, id);
-            w.del(def.tree, &key)?;
+        part_key(def, vals, &mut s.part);
+        let part = std::mem::take(&mut s.part);
+        rt.fill(def, vals);
+        for (term, _) in rt.iter() {
+            s.del(w, def.tree, &part, term, id)?;
         }
+        s.part = part;
     }
     Ok(())
 }
 
 /// Met les index de recherche à jour pour une ligne modifiée : seules les
 /// entrées qui changent sont écrites. Rien si ni une colonne cherchée ni une
-/// colonne de partition n'a changé.
+/// colonne de partition n'a changé, ni si les mots et leurs poids sont les
+/// mêmes.
 pub fn update_row(w: &WriteTx, t: &TableDef, old: &[Value], new: &[Value], id: u64) -> Result<(), StoreError> {
-    let mut key = Vec::new();
-    let (mut po, mut pn) = (Vec::new(), Vec::new());
+    let mut s = Scratch::default();
+    let mut pn = Vec::new();
+    let (mut to, mut tn) = (RowTerms::default(), RowTerms::default());
     for def in &t.searches {
         let touched = def
             .cols
@@ -331,68 +498,133 @@ pub fn update_row(w: &WriteTx, t: &TableDef, old: &[Value], new: &[Value], id: u
         if !touched {
             continue;
         }
-        part_key(def, old, &mut po);
+        part_key(def, old, &mut s.part);
         part_key(def, new, &mut pn);
-        let (to, tn) = (row_terms(def, old), row_terms(def, new));
+        let po = std::mem::take(&mut s.part);
+        to.fill(def, old);
+        tn.fill(def, new);
         let moved = po != pn;
-        for term in to.keys() {
-            if moved || !tn.contains_key(term) {
-                key.clear();
-                key.extend_from_slice(&po);
-                push_term(&mut key, term);
-                push_id(&mut key, id);
-                w.del(def.tree, &key)?;
+        // Les deux listes sont rangées par octets : une fusion dit ce qui
+        // disparaît, ce qui change de poids et ce qui apparaît.
+        let (mut a, mut b) = (to.iter().peekable(), tn.iter().peekable());
+        loop {
+            let ord = match (a.peek(), b.peek()) {
+                (None, None) => break,
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (Some(x), Some(y)) => x.0.cmp(y.0),
+            };
+            match ord {
+                std::cmp::Ordering::Less => {
+                    let (term, _) = a.next().unwrap_or_default();
+                    s.del(w, def.tree, &po, term, id)?;
+                }
+                std::cmp::Ordering::Greater => {
+                    let (term, weight) = b.next().unwrap_or_default();
+                    s.put(w, def.tree, &pn, term, id, weight)?;
+                }
+                std::cmp::Ordering::Equal => {
+                    let ((term, wo), (_, wn)) = (a.next().unwrap_or_default(), b.next().unwrap_or_default());
+                    if moved {
+                        s.del(w, def.tree, &po, term, id)?;
+                        s.put(w, def.tree, &pn, term, id, wn)?;
+                    } else if wo != wn {
+                        s.put(w, def.tree, &pn, term, id, wn)?;
+                    }
+                }
             }
         }
-        for (term, weight) in &tn {
-            if moved || to.get(term) != Some(weight) {
-                key.clear();
-                key.extend_from_slice(&pn);
-                push_term(&mut key, term);
-                push_id(&mut key, id);
-                w.put(def.tree, &key, &[*weight])?;
-            }
-        }
+        s.part = po;
     }
     Ok(())
 }
 
-/// Entrées gardées en mémoire avant d'être triées et écrites, à la
-/// reconstruction d'un index : environ 64 Mo.
-const REBUILD_CHUNK: usize = 2_000_000;
+/// Entrées (une par mot et par ligne) gardées en mémoire avant d'être
+/// rangées en paquets et écrites, à la reconstruction d'un index : environ
+/// 100 Mo.
+const REBUILD_CHUNK: usize = 4_000_000;
+
+/// Listes d'une reconstruction : début de clé (partition, mot) → entrées
+/// `(id, poids)`.
+type Lists = std::collections::HashMap<Vec<u8>, Vec<(u64, u8)>>;
 
 /// Reconstruit les index de recherche d'une table à partir de ses lignes
 /// (`(id, ligne encodée)`, dans l'ordre des `id`), sans journal
-/// d'annulation : import et migration. Les entrées sont écrites par paquets
-/// triés.
+/// d'annulation : import et migration. Les lignes sont lues par morceaux
+/// coupés entre deux paquets ; chaque morceau est rangé en mémoire par mot,
+/// puis ses paquets sont écrits dans l'ordre des clés.
 pub fn rebuild(w: &WriteTx, t: &TableDef, rows: &[(u64, Vec<u8>)]) -> Result<(), StoreError> {
+    // Lignes dans l'ordre des `id` : un paquet n'est jamais coupé entre
+    // deux morceaux. Sinon (appelant d'un autre ordre), un paquet déjà écrit
+    // est relu et complété.
+    let ordered = rows.windows(2).all(|p| p[0].0 < p[1].0);
+    let mut rt = RowTerms::default();
     for def in &t.searches {
         w.clear(def.tree)?;
-        let mut buf: Vec<(Vec<u8>, u8)> = Vec::new();
+        // Début de clé (partition, mot) → entrées `(id, poids)`.
+        let mut lists: Lists = Lists::new();
+        let mut held = 0usize;
         let mut part = Vec::new();
-        let flush = |buf: &mut Vec<(Vec<u8>, u8)>| -> Result<(), StoreError> {
-            buf.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            for (k, v) in buf.iter() {
-                w.put_raw(def.tree, k, &[*v])?;
-            }
-            buf.clear();
-            Ok(())
-        };
+        let mut base = Vec::new();
+        let mut last_bucket = None;
         for (id, row) in rows {
+            if held >= REBUILD_CHUNK && last_bucket != Some(bucket_of(*id)) {
+                flush(w, def.tree, &mut lists, ordered)?;
+                held = 0;
+            }
+            last_bucket = Some(bucket_of(*id));
             let vals = t.layout.decode(row, *id);
             part_key(def, &vals, &mut part);
-            for (term, weight) in row_terms(def, &vals) {
-                let mut key = Vec::with_capacity(part.len() + term.len() + 10);
-                key.extend_from_slice(&part);
-                push_term(&mut key, &term);
-                push_id(&mut key, *id);
-                buf.push((key, weight));
-            }
-            if buf.len() >= REBUILD_CHUNK {
-                flush(&mut buf)?;
+            rt.fill(def, &vals);
+            for (term, weight) in rt.iter() {
+                base.clear();
+                base.extend_from_slice(&part);
+                push_term(&mut base, term);
+                match lists.get_mut(base.as_slice()) {
+                    Some(l) => l.push((*id, weight)),
+                    None => {
+                        lists.insert(base.clone(), vec![(*id, weight)]);
+                    }
+                }
+                held += 1;
             }
         }
-        flush(&mut buf)?;
+        flush(w, def.tree, &mut lists, ordered)?;
+    }
+    Ok(())
+}
+
+/// Écrit les paquets d'un morceau de reconstruction, dans l'ordre des clés,
+/// et vide `lists`.
+fn flush(w: &WriteTx, tree: usize, lists: &mut Lists, ordered: bool) -> Result<(), StoreError> {
+    let mut all: Vec<_> = lists.drain().collect();
+    all.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut key = Vec::new();
+    let mut val = Vec::new();
+    for (base, mut list) in all {
+        // Les plus récentes d'abord, comme dans un paquet.
+        list.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+        let mut i = 0;
+        while i < list.len() {
+            let bucket = bucket_of(list[i].0);
+            key.clear();
+            key.extend_from_slice(&base);
+            push_bucket(&mut key, list[i].0);
+            val.clear();
+            if !ordered && w.get(tree, &key, &mut val)? {
+                while i < list.len() && bucket_of(list[i].0) == bucket {
+                    bucket_put(&mut val, list[i].0 as u8, list[i].1);
+                    i += 1;
+                }
+            } else {
+                val.clear();
+                while i < list.len() && bucket_of(list[i].0) == bucket {
+                    val.extend_from_slice(&[list[i].0 as u8, list[i].1]);
+                    i += 1;
+                }
+            }
+            w.put_raw(tree, &key, &val)?;
+        }
     }
     Ok(())
 }
@@ -468,10 +700,13 @@ mod tests {
         let mut a = Vec::new();
         push_term(&mut a, "chat");
         let mut b = a.clone();
-        push_id(&mut a, 7);
-        push_id(&mut b, 9);
+        // Paquets de 256 : 7 et 300 tombent dans deux paquets, le plus
+        // récent d'abord (format du 8 décembre 2026 : une clé par paquet).
+        push_bucket(&mut a, 7);
+        push_bucket(&mut b, 300);
         assert!(b < a);
-        assert_eq!(key_id(&a), Some(7));
+        assert_eq!(key_bucket(&a), Some(0));
+        assert_eq!(key_bucket(&b), Some(1));
         // Le préfixe d'un mot couvre ses clés, et seulement elles.
         let mut p = Vec::new();
         push_prefix(&mut p, "cha");
@@ -479,5 +714,50 @@ mod tests {
         let mut other = Vec::new();
         push_term(&mut other, "ch");
         assert!(!other.starts_with(&p));
+    }
+
+    #[test]
+    fn a_bucket_keeps_its_rows_from_the_newest() {
+        let mut v = Vec::new();
+        for (id, w) in [(512 + 7, 1), (512 + 200, 2), (512, 3), (512 + 255, 4), (512 + 100, 5)] {
+            assert!(bucket_put(&mut v, id as u8, w));
+        }
+        let all: Vec<(u64, u8)> = bucket_entries(2, &v).collect();
+        assert_eq!(all, [(767, 4), (712, 2), (612, 5), (519, 1), (512, 3)]);
+        // Même poids : rien à écrire ; autre poids : remplacé sur place.
+        assert!(!bucket_put(&mut v, 200, 2));
+        assert!(bucket_put(&mut v, 200, 9));
+        assert_eq!(bucket_entries(2, &v).nth(1), Some((712, 9)));
+        assert_eq!(bucket_first_at_most(2, &v, 711), Some((612, 5)));
+        assert_eq!(bucket_first_at_most(2, &v, 712), Some((712, 9)));
+        assert_eq!(bucket_first_at_most(2, &v, 511), None);
+        assert_eq!(bucket_first_at_most(2, &v, 5000), Some((767, 4)));
+        assert_eq!(bucket_first_at_most(2, &v, 512 + 6), Some((512, 3)));
+        assert!(bucket_del(&mut v, 0));
+        assert!(!bucket_del(&mut v, 0));
+        assert_eq!(bucket_first_at_most(2, &v, 512 + 6), None);
+        for low in [255, 200, 100, 7] {
+            assert!(bucket_del(&mut v, low));
+        }
+        assert!(v.is_empty());
+    }
+
+    #[test]
+    fn row_terms_sum_columns_in_byte_order() {
+        let d = def(vec![1, 2, 3]);
+        let vals = [
+            Value::Id(1),
+            Value::text("Zèbre zebre ZEBRE zebre ane"),
+            Value::Null,
+            Value::text("âne, zèbre ; été"),
+        ];
+        let mut rt = RowTerms::default();
+        rt.fill(&d, &vals);
+        let got: Vec<(&str, u8)> = rt.iter().collect();
+        // zebre : 3 (plafond) × 3 + 1 × 1 ; ane : 3 + 1 ; ete : 1.
+        assert_eq!(got, [("ane", 4), ("ete", 1), ("zebre", 10)]);
+        // Réutilisé : rien ne reste de la ligne d'avant.
+        rt.fill(&d, &[Value::Id(2), Value::text(""), Value::Null, Value::Null]);
+        assert!(rt.is_empty());
     }
 }
