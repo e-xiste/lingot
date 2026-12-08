@@ -58,6 +58,15 @@ pub enum TNode {
         name: String,
         span: Span,
     },
+    /// Message d'un catalogue : `{{t 'clé' nom=chemin ...}}`. Sortie
+    /// échappée selon `ctx` (texte ou attribut, jamais une URL).
+    Msg {
+        key: String,
+        /// (nom du paramètre, chemin de la valeur), dans l'ordre écrit.
+        args: Vec<(String, Vec<String>)>,
+        ctx: EscCtx,
+        span: Span,
+    },
     /// Balise ouvrante d'un formulaire `lingot-action`. Le runtime écrit la
     /// méthode, la cible, puis les champs cachés (CSRF, retour, suite).
     Form {
@@ -102,6 +111,20 @@ pub struct Template {
     /// `/_lingot/oidc/<nom>/start` : (nom, position). Le vérificateur exige
     /// une section `[oidc.<nom>]` (E0514).
     pub oidc: Vec<(String, Span)>,
+    /// Clés de messages appelées par `{{t '...'}}` : (clé, position).
+    pub messages: Vec<(String, Span)>,
+    /// Langues nommées par un lien `/_lingot/lang/<code>` : (code,
+    /// position). Le vérificateur exige une langue déclarée (E0515).
+    pub langs: Vec<(String, Span)>,
+    /// Chaque balise `<html>` : porte-t-elle exactement
+    /// `lang="{{request.lang}}"` ? Exigé d'une application qui déclare
+    /// `[i18n]` (E0515).
+    pub html: Vec<(bool, Span)>,
+    /// Texte humain écrit en dur (contenu d'élément, ou valeur littérale
+    /// d'un attribut lu par une personne : `alt`, `title`, `placeholder`,
+    /// `aria-label`, `label`) : (extrait, position). Refusé dans une
+    /// application à plusieurs langues (E0516).
+    pub texts: Vec<(String, Span)>,
     /// Position du premier attribut `lingot-live` de ce gabarit, s'il porte
     /// une zone.
     pub live: Option<Span>,
@@ -193,6 +216,10 @@ struct P<'a> {
     statics: Vec<(String, Span)>,
     images: Vec<(Vec<Option<String>>, Span)>,
     oidc: Vec<(String, Span)>,
+    messages: Vec<(String, Span)>,
+    langs: Vec<(String, Span)>,
+    html: Vec<(bool, Span)>,
+    texts: Vec<(String, Span)>,
     open_form: Option<usize>,
     depth: usize,
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
@@ -230,6 +257,10 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         statics: Vec::new(),
         images: Vec::new(),
         oidc: Vec::new(),
+        messages: Vec::new(),
+        langs: Vec::new(),
+        html: Vec::new(),
+        texts: Vec::new(),
         open_form: None,
         depth: 0,
         live: None,
@@ -263,6 +294,10 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             statics: p.statics,
             images: p.images,
             oidc: p.oidc,
+            messages: p.messages,
+            langs: p.langs,
+            html: p.html,
+            texts: p.texts,
             live: p.first_live,
             live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
@@ -346,8 +381,19 @@ impl<'a> P<'a> {
     fn nodes_inner(&mut self) -> TResult<(Vec<TNode>, Stop)> {
         let mut out: Vec<TNode> = Vec::new();
         let mut text = String::new();
+        // Texte lu par une personne depuis la dernière balise ou sortie
+        // (sans les commentaires) et sa position : relevé s'il porte des
+        // mots (E0516, jugé par le vérificateur).
+        let mut human = String::new();
+        let mut human_at: Option<Span> = None;
         macro_rules! flush {
             () => {
+                if let Some(at) = human_at.take() {
+                    if let Some(excerpt) = words(&human) {
+                        self.texts.push((excerpt, at));
+                    }
+                    human.clear();
+                }
                 if !text.is_empty() {
                     out.push(TNode::Text(std::mem::take(&mut text)));
                 }
@@ -408,6 +454,16 @@ impl<'a> P<'a> {
                             span,
                         });
                     }
+                    Tag::Msg(key, args) => {
+                        flush!();
+                        self.messages.push((key.clone(), span));
+                        out.push(TNode::Msg {
+                            key,
+                            args,
+                            ctx: EscCtx::Text,
+                            span,
+                        });
+                    }
                     Tag::Include(name) => {
                         flush!();
                         if self.live.is_some() {
@@ -454,7 +510,12 @@ impl<'a> P<'a> {
                 flush!();
                 self.tag(&mut out)?;
             } else {
-                text.push(self.next());
+                if human_at.is_none() {
+                    human_at = Some(self.span());
+                }
+                let c = self.next();
+                human.push(c);
+                text.push(c);
             }
         }
     }
@@ -572,6 +633,8 @@ impl<'a> P<'a> {
         let mut has_method_or_action: Option<Span> = None;
         // Premier attribut `type` d'un `<input>` : un second est refusé.
         let mut type_seen = false;
+        // `<html lang="...">` : la valeur est-elle `{{request.lang}}` ?
+        let mut html_lang: Option<bool> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -685,6 +748,26 @@ impl<'a> P<'a> {
                                     }
                                     value.push(TNode::Out { path, ctx, span: sp });
                                 }
+                                Tag::Msg(..) if ctx == EscCtx::Url => {
+                                    return self.fail(
+                                        "E0227",
+                                        sp,
+                                        format!("message `{{{{t ...}}}}` in the URL attribute `{attr}`"),
+                                        "a message is text for people, not part of an address: keep the URL literal (`/path/{{value}}`) and put the message in the element content or in `title`",
+                                    );
+                                }
+                                Tag::Msg(key, args) => {
+                                    if !lit.is_empty() {
+                                        value.push(TNode::Text(std::mem::take(&mut lit)));
+                                    }
+                                    self.messages.push((key.clone(), sp));
+                                    value.push(TNode::Msg {
+                                        key,
+                                        args,
+                                        ctx,
+                                        span: sp,
+                                    });
+                                }
                                 _ => {
                                     return self.fail(
                                         "E0501",
@@ -717,6 +800,22 @@ impl<'a> P<'a> {
                     }
                     value.push(TNode::Text(self.src[v_start..self.i].to_string()));
                 }
+            }
+            if TEXT_ATTRS.contains(&attr.as_str()) {
+                for n in &value {
+                    if let TNode::Text(t) = n
+                        && let Some(excerpt) = words(t)
+                    {
+                        self.texts.push((excerpt, attr_span));
+                        break;
+                    }
+                }
+            }
+            if name == "html" && attr == "lang" {
+                html_lang = Some(matches!(
+                    value.as_slice(),
+                    [TNode::Out { path, .. }] if path.len() == 2 && path[0] == "request" && path[1] == "lang"
+                ));
             }
             let literal_value: Option<String> = match value.as_slice() {
                 [] => Some(String::new()),
@@ -869,6 +968,9 @@ impl<'a> P<'a> {
                 parts.push(TNode::Text(lead));
             }
         }
+        if name == "html" {
+            self.html.push((html_lang == Some(true), tag_span));
+        }
         // Champs de formulaire.
         if let Some((fname, fspan)) = field_name
             && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
@@ -1000,6 +1102,22 @@ impl<'a> P<'a> {
                     );
                 }
             }
+        }
+        if ok_local && let Some(rest) = first.strip_prefix("/_lingot/lang/") {
+            // Choix de la langue : code écrit en entier, seule la chaîne de
+            // requête peut varier.
+            let path_end = rest.find(['?', '#']);
+            let code = &rest[..path_end.unwrap_or(rest.len())];
+            if !code.is_empty() && !code.contains('/') && (!dynamic || path_end.is_some()) {
+                self.langs.push((code.to_string(), span));
+                return Ok(());
+            }
+            return self.fail(
+                "E0515",
+                span,
+                format!("language link in attribute `{attr}` is not `/_lingot/lang/<code>`"),
+                "write the language code in full, for example `<a href=\"/_lingot/lang/en?then={{request.path}}\">`: only the query string after `?` may hold an interpolation",
+            );
         }
         if ok_local {
             // Un fichier statique est nommé en entier : `lingot check` vérifie qu'il existe.
@@ -1190,6 +1308,11 @@ impl<'a> P<'a> {
                 "unescaped output does not exist in Lingot",
                 "write `{{path}}`: every output is escaped",
             )
+        } else if let Some(rest) = trimmed.strip_prefix("t ").or_else(|| trimmed.strip_prefix("t\t")) {
+            match message_call(rest.trim()) {
+                Ok((key, args)) => Ok(Tag::Msg(key, args)),
+                Err((msg, fix)) => fail(self, msg, &fix),
+            }
         } else if is_path(trimmed) {
             Ok(Tag::Out(trimmed.split('.').map(String::from).collect()))
         } else {
@@ -1204,6 +1327,7 @@ impl<'a> P<'a> {
 
 enum Tag {
     Out(Vec<String>),
+    Msg(String, Vec<(String, Vec<String>)>),
     If(TExpr),
     Each(Vec<String>, String),
     Include(String),
@@ -1220,6 +1344,103 @@ fn merge_text(nodes: Vec<TNode>) -> Vec<TNode> {
         }
     }
     out
+}
+
+/// Attributs dont la valeur est lue par une personne : dans une
+/// application à plusieurs langues, leur texte vient d'un message.
+const TEXT_ATTRS: &[&str] = &["alt", "title", "placeholder", "aria-label", "label"];
+
+/// Extrait (40 caractères au plus) d'un texte qui porte des mots : au moins
+/// une lettre hors des références HTML (`&nbsp;`, `&#8212;`). Chiffres,
+/// ponctuation et symboles seuls ne sont pas des mots.
+pub fn words(text: &str) -> Option<String> {
+    let mut rest = text;
+    let mut found = false;
+    while let Some(c) = rest.chars().next() {
+        if let Some(r) = rest.strip_prefix('&') {
+            let end = r
+                .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
+                .unwrap_or(r.len());
+            if end > 0 && r[end..].starts_with(';') {
+                rest = &r[end + 1..];
+                continue;
+            }
+        }
+        if c.is_alphabetic() {
+            found = true;
+            break;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    if !found {
+        return None;
+    }
+    let squeezed: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut excerpt: String = squeezed.chars().take(40).collect();
+    if squeezed.chars().count() > 40 {
+        excerpt.push('…');
+    }
+    Some(excerpt)
+}
+
+/// Appel de message lu : (clé, paramètres), ou (message, correction).
+type MsgCall = Result<(String, Vec<(String, Vec<String>)>), (String, String)>;
+
+/// Lit l'intérieur de `{{t 'clé' nom=chemin ...}}`, après `t`.
+fn message_call(s: &str) -> MsgCall {
+    let usage = "write `{{t 'section.name'}}`, with parameters `{{t 'posts.count' count=user.posts}}`";
+    if s.starts_with('"') {
+        return Err((
+            "the key of a message is in double quotes".into(),
+            "use single quotes, which also fit inside an attribute: `{{t 'section.name'}}`".into(),
+        ));
+    }
+    let Some(body) = s.strip_prefix('\'') else {
+        return Err(("the key of a message is not quoted".into(), usage.into()));
+    };
+    let Some(end) = body.find('\'') else {
+        return Err(("the key of a message is never closed".into(), usage.into()));
+    };
+    let key = &body[..end];
+    if key.is_empty() {
+        return Err(("the key of a message is empty".into(), usage.into()));
+    }
+    let rest = &body[end + 1..];
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return Err((format!("unexpected `{}` after the key", rest.trim()), usage.into()));
+    }
+    let mut args: Vec<(String, Vec<String>)> = Vec::new();
+    for word in rest.split_whitespace() {
+        let Some((name, path)) = word.split_once('=') else {
+            return Err((
+                format!("`{word}` is not a parameter"),
+                "pass each parameter as `name=path`, for example `count=user.posts`".into(),
+            ));
+        };
+        if !is_name(name) {
+            return Err((
+                format!("`{name}` is not a parameter name"),
+                "a parameter name is lowercase letters, digits and `_`, as written between braces in the message"
+                    .into(),
+            ));
+        }
+        if !is_path(path) {
+            return Err((
+                format!("the value of parameter `{name}` is not a path"),
+                format!(
+                    "pass a value read from the page, such as `{name}=post.title`; fixed words belong in the message itself"
+                ),
+            ));
+        }
+        if args.iter().any(|(n, _)| n == name) {
+            return Err((
+                format!("parameter `{name}` is given twice"),
+                "give each parameter once".into(),
+            ));
+        }
+        args.push((name.to_string(), path.split('.').map(String::from).collect()));
+    }
+    Ok((key.to_string(), args))
 }
 
 fn is_name(s: &str) -> bool {

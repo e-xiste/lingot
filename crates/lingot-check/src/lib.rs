@@ -14,6 +14,7 @@ pub mod config;
 mod derived;
 pub(crate) mod effects;
 mod history;
+pub mod i18n;
 mod ingest;
 pub mod ir;
 pub mod pages;
@@ -44,6 +45,10 @@ pub struct SourceSet {
     pub templates: Vec<(String, String)>,
     /// Fichiers de `static/` : (nom sans dossier, contenu), triés par nom.
     pub statics: Vec<(String, Vec<u8>)>,
+    /// Catalogues de messages, `messages/<code>.toml` : (nom sans dossier,
+    /// contenu), triés par nom. Un sous-dossier y figure sous `nom/` (refusé,
+    /// E0109).
+    pub messages: Vec<(String, String)>,
     /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
     pub unreadable: Vec<(String, String)>,
 }
@@ -122,6 +127,35 @@ impl SourceSet {
             }
         }
         set.statics.sort();
+        if let Ok(rd) = std::fs::read_dir(dir.join("messages")) {
+            for entry in rd {
+                let path = entry?.path();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                // Comme `static/` : ni lien suivi, ni fichier spécial lu.
+                match std::fs::symlink_metadata(&path) {
+                    Ok(meta) if meta.is_file() => {
+                        let mut body = Vec::new();
+                        let read = std::fs::File::open(&path).and_then(|f| {
+                            use std::io::Read;
+                            f.take(i18n::CATALOG_MAX_BYTES as u64 + 1).read_to_end(&mut body)
+                        });
+                        match read.map(|_| String::from_utf8(body)) {
+                            Ok(Ok(text)) => set.messages.push((name, text)),
+                            Ok(Err(_)) => set
+                                .unreadable
+                                .push((format!("messages/{name}"), "not valid UTF-8".into())),
+                            Err(e) => set.unreadable.push((format!("messages/{name}"), e.to_string())),
+                        }
+                    }
+                    Ok(_) => set.messages.push((format!("{name}/"), String::new())),
+                    Err(e) => set.unreadable.push((format!("messages/{name}"), e.to_string())),
+                }
+            }
+        }
+        set.messages.sort();
         Ok(set)
     }
 }
@@ -297,6 +331,8 @@ pub fn check(src: &SourceSet) -> Checked {
     files.extend(src.templates.iter().map(|t| format!("templates/{}", t.0)));
     let toml_file = files.len();
     files.push("lingot.toml".to_string());
+    let msg_base = files.len();
+    files.extend(src.messages.iter().map(|m| format!("messages/{}", m.0)));
 
     let mut errs: Vec<Diagnostic> = Vec::new();
     for (name, cause) in &src.unreadable {
@@ -373,6 +409,26 @@ pub fn check(src: &SourceSet) -> Checked {
         }
     }
 
+    // Traductions : catalogues, et ce que les gabarits en font.
+    let catalogs: Vec<(String, String, u32)> = src
+        .messages
+        .iter()
+        .enumerate()
+        .map(|(i, (n, t))| (n.clone(), t.clone(), (msg_base + i) as u32))
+        .collect();
+    let messages = i18n::load(
+        config
+            .as_ref()
+            .map(|c| c.languages.as_slice())
+            .filter(|l| !l.is_empty()),
+        src.toml.as_deref(),
+        toml_file as u32,
+        &catalogs,
+        &templates,
+        &files,
+        &mut errs,
+    );
+
     let mut d = Decls {
         enums: Vec::new(),
         tables: Vec::new(),
@@ -433,6 +489,7 @@ pub fn check(src: &SourceSet) -> Checked {
         search_here: false,
         search_reqs: BTreeSet::new(),
         geo_distance: None,
+        messages,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -504,6 +561,10 @@ pub fn check(src: &SourceSet) -> Checked {
     let effects = effects::compile(&mut c, &d.effects, &sigs, &views, &actions);
 
     let authority = std::mem::take(&mut c.authority);
+    let i18n = match std::mem::take(&mut c.messages) {
+        i18n::Keys::Ready(i) => Some(i),
+        _ => None,
+    };
     let mut errors = c.errs;
     // Conséquences d'une déclaration qui ne s'analyse pas : seule la cause
     // est rendue.
@@ -557,6 +618,7 @@ pub fn check(src: &SourceSet) -> Checked {
             effects,
             authority,
             downloads,
+            i18n,
             predicates: d
                 .predicates
                 .iter()

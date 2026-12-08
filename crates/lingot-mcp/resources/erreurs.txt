@@ -43,6 +43,10 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 `static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus.
 --- bad none
 --- good none
+# E0109 Catalogue de messages invalide
+`messages/<code>.toml` : une ligne `section.nom = "texte"` par message (clés en minuscules reliées par des points, sans section `[...]`), échappements `\"` et `\\` seulement, paramètres `{nom}`, aucune balise HTML, jamais vide. Une clé n'en prolonge pas une autre (`a` et `a.b`). Pluriel : `cle.one` et `cle.other` (`.other` seul en `ja`, `zh`, `ko`). Un catalogue par langue de `[i18n] languages`, aucun autre fichier dans `messages/`, aucun catalogue sans `[i18n]`. `lingot://recettes/traductions`.
+--- bad none
+--- good none
 # E0110 Construction SQL hors du sous-ensemble
 `distinct`, `union`, `with`, `having`, `like` et les sous-requêtes autres que `exists`, `array` et `(select <agrégat> ...)` n'existent pas. Le champ `fix` nomme la forme admise la plus proche. Durée : `:n * interval '1 minute'` (ou `second`, `hour`, `day`), rien d'autre. Comparer un compte : dans une action, `let n = select count(*) from t x where ...;` puis `check :n < 5 else 'code';`. Une présence : `exists (select 1 ...)`.
 --- bad lingot
@@ -58,7 +62,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section absente, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune ; variable majuscule, en-tête en `X-`), `[oidc.<nom>]`. `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne, une fois par code (`lingot://recettes/api-contrat`).
+Clé inconnue, section absente, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune ; variable majuscule, en-tête en `X-`), `[oidc.<nom>]`, `[i18n]`. `[api.errors]` : un `code_du_serveur = "nouveau_nom"` par code (`lingot://recettes/api-contrat`).
 --- bad toml
 name = "notes"
 colour = "red"
@@ -273,6 +277,14 @@ policy v: public;
 table spots (id id primary key, lat decimal(6), lon decimal(6));
 view v(lat decimal(6), lon decimal(6)) as select s.id, distance from spots s where within(s.lat, s.lon, :lat, :lon, 5) order by distance, s.id page 9;
 policy v: public;
+# E0227 Appel de message invalide
+`{{t 'cle' nom=chemin}}` nomme une clé des catalogues et passe exactement ses paramètres, chacun par un chemin de la page : texte, `int`, `id`, `decimal`, `date`, `timestamp`. Un pluriel s'appelle par sa clé, sans `.one` ni `.other`, avec `count=` (un `int`). Clé entre apostrophes simples ; jamais dans un attribut d'URL. Sans `[i18n] languages` dans `lingot.toml`, aucun message. Un booléen ou une énumération choisit son message : `{{#if n.pinned}}{{t 'note.pinned'}}{{else}}{{t 'note.free'}}{{/if}}`.
+--- bad none
+--- good none
+# E0228 Catalogues incohérents ou message inutilisé
+Chaque clé existe dans chaque catalogue, avec les mêmes paramètres `{nom}`, au pluriel partout ou nulle part : un seul appel sert toutes les langues. Une clé qu'aucun gabarit n'appelle par `{{t '...'}}` est retirée de tous les catalogues. L'erreur est dite à la ligne du catalogue qui porte la clé ; la correction nomme le fichier à compléter. `lingot://recettes/traductions`.
+--- bad none
+--- good none
 # E0301 Vue ou action sans règle
 Refus par défaut : chaque vue et chaque action a exactement une `policy`.
 --- bad lingot
@@ -486,6 +498,14 @@ issuer = "https://id.acme.example"
 client_id = "notes"
 client_secret = "ACME_CLIENT"
 redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
+# E0515 Lien de langue ou `<html lang>` invalide
+`/_lingot/lang/<code>` nomme une langue de `[i18n] languages`, code écrit en entier ; seule la chaîne de requête varie : `<a href="/_lingot/lang/en?then={{request.path}}">{{t 'lang.en'}}</a>`. Le lien pose le cookie `lingot_lang` et revient à `then` (chemin du même site). Une application qui déclare `[i18n]` écrit `<html lang="{{request.lang}}">`, jamais une langue en dur.
+--- bad none
+--- good none
+# E0516 Texte en dur dans une application à plusieurs langues
+Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `aria-label`, `label`. Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références (`&nbsp;`) ne sont pas des mots ; les données (`{{n.title}}`) ne se traduisent pas. `lingot://recettes/traductions`.
+--- bad none
+--- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

@@ -31,6 +31,9 @@ pub struct Render<'a> {
     /// échappé). Vide hors d'une page d'erreur.
     pub slot: &'a str,
     pub csrf: &'a str,
+    /// Langue de la requête : rang dans `program.i18n.langs` (0 sans
+    /// traductions).
+    pub lang: usize,
 }
 
 static NULL: Value = Value::Null;
@@ -63,6 +66,13 @@ impl<'a> Render<'a> {
             Src::Param(i) => Cow::Borrowed(&self.params[*i]),
             Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),
             Src::RequestPath => Cow::Owned(Value::text(self.path)),
+            Src::RequestLang => Cow::Owned(
+                self.program
+                    .i18n
+                    .as_ref()
+                    .and_then(|i| i.langs.get(self.lang))
+                    .map_or(Value::Null, |l| Value::text(&l.code)),
+            ),
             Src::RequestError => Cow::Owned(self.error.map_or(Value::Null, Value::text)),
             Src::RequestErrorField => Cow::Owned(self.error_field.map_or(Value::Null, Value::text)),
             Src::RequestInput(name) => Cow::Owned(
@@ -167,6 +177,18 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::Slot => out.push_str(self.slot),
+                Op::Msg { key, args, ctx } => {
+                    let Some(i18n) = &self.program.i18n else { continue };
+                    let values: Vec<Cow<'a, Value>> = args.iter().map(|(s, _)| self.value(s, vars)).collect();
+                    let typed: Vec<(&Value, ColType)> = values.iter().zip(args).map(|(v, (_, t))| (&**v, *t)).collect();
+                    let text = crate::lang::message(i18n, self.lang, *key, &typed, self.enums);
+                    match ctx {
+                        EscCtx::Text => esc_text(&text, out),
+                        EscCtx::Attr => esc_attr(&text, out),
+                        // Refusé à la compilation (E0227) ; encodé quand même.
+                        EscCtx::Url => pct_encode(&text, out),
+                    }
+                }
                 Op::Form { action, attrs, then } => {
                     out.push_str("<form method=\"post\" action=\"/_action/");
                     out.push_str(&self.program.actions[*action].name);
