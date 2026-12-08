@@ -96,6 +96,16 @@ L'entrée s'écrit dans `lingot-store/src/rows.rs` (`record_history`), au seul e
 
 Le vérificateur (`lingot-check/src/history.rs`) n'admet `history(t)` qu'en première table d'une vue (drapeau `Compiler::history_from`, consommé à l'entrée de `select`), exige `h.row_id = :p` au premier niveau (`writes::top_eqs`), puis, une fois les règles compilées, que la règle contrôle `:p` pour `t` (`writes::policy_controls`, le même contrôle qu'une écriture par `:p`). Les directives de migration d'une table s'appliquent à son historique (`migrate::with_histories`, au début de `sync_gated`) ; une directive qui ne trouve pas d'historique dans la base est sans effet. Format de données 3.
 
+### Recherche plein texte (8 décembre 2026)
+
+Une vue `where x.p = :p and matches(x.a, x.b, :q)` demande au premier passage du vérificateur un index de recherche (`SearchReq { table, part, cols }`, `compile::request_search`) ; `build_searches` les ajoute au schéma entre les deux passes, comme `build_indexes`. Chacun est un arbre `i/<table>/<part>+match(<cols>)` (par exemple `i/notes/notebook_id+match(title,body)`), décrit par `lingot_store::search::SearchDef` dans `TableDef::searches` et dans l'empreinte du schéma : ajouter ou changer une recherche fait refuser `serve` et reconstruire par `migrate` (`import::rebuild_table_indexes`, qui reconstruit aussi les index de recherche).
+
+Clé d'une entrée : les colonnes de partition codées comme celles d'un index, le mot (texte codé, terminé par `00 00`), puis `!id` en gros-boutiste, pour que les lignes les plus récentes viennent d'abord. Valeur : un octet, le poids du mot dans la ligne (somme sur les colonnes de rang × occurrences plafonnées à 3, plafonnée à 255). L'analyse (`search::each_term`) est écrite à la main : suites alphanumériques Unicode, minuscules, table de retrait des accents (latin, grec, `ё`), 2 à 40 caractères ; aucune dépendance.
+
+L'index se tient dans `rows.rs`, au même endroit que l'historique : `insert_row` ajoute les mots, `update_row` retire les anciens et ajoute les nouveaux seulement si une colonne cherchée ou de partition change, `delete_row` les retire (cascades et `set null` compris). Tout passe par la `WriteTx` et son journal d'annulation. `search::rebuild` reconstruit un index d'une table remplie par paquets triés de deux millions d'entrées écrits par `put_raw`.
+
+À l'exécution, le plan d'une vue qui cherche commence par `Access::Search { search, eq, query, order }` (`lingot-exec/src/search.rs`). La requête est découpée en mots entiers et un début de mot ; chaque mot est une liste triée par `!id`. L'intersection saute (leapfrog) de liste en liste : la liste en tête propose un `id`, chaque autre cherche la première entrée au moins égale. Le début de mot devient l'union des listes des mots qu'il couvre, s'il en couvre au plus 32 (1 024 s'il est seul) ; au-delà, il est vérifié sur la ligne chargée, ou, seul, toutes ses entrées sont lues. `SearchOrder::Recent` rend les lignes au fil de l'intersection et s'arrête à la page ; `SearchOrder::Rank` lit toutes les lignes trouvées, les trie par (`rank`, `id`) décroissants et reprend au curseur (4 octets de rang, 8 d'`id`). Chaque saut, entrée lue et ligne chargée compte dans le budget de lecture. Le format de données ne change pas : une base sans l'arbre l'obtient par `migrate`.
+
 ## Exécution
 
 ### Plans de vues

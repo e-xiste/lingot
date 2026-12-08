@@ -1150,6 +1150,7 @@ Liste complète des codes :
 | E0222 | `on delete set null` sur une colonne `not null` |
 | E0223 | Usage invalide d'un `json` |
 | E0224 | Historique invalide (`with history`, `history(t)`) |
+| E0225 | Recherche plein texte invalide (`matches`) |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -2004,3 +2005,39 @@ Choix le plus strict retenu : l'historique d'une ligne supprimée n'est plus lis
 - format de données 3 : un binaire plus ancien refuse la base.
 
 Sauvegarde et restauration gardent l'historique. `lingot export` l'écrit dans `history(t).csv` comme toute table, sans les colonnes `file` ; `lingot import` le recharge tel quel, et les lignes qu'il charge n'ont pas d'entrée. `lingot-live` suit : une page qui lit `history(t)` est prévenue par toute écriture de `t`.
+
+## Recherche plein texte (8 décembre 2026)
+
+Une vue peut trouver les lignes d'une table par les mots de ses colonnes `text`. Le compilateur déduit un index inversé ; la recherche ne parcourt jamais la table, et passe par le contrôle d'accès ordinaire.
+
+```sql
+view search_notes(notebook_id id, q text = null) as
+  select n.id, n.title
+  from notes n
+  where n.notebook_id = :notebook_id and matches(n.title, n.body, :q)
+  order by rank desc, n.id desc
+  page 20;
+policy search_notes: can_read(:notebook_id);
+```
+
+**Forme.** `matches(x.c1, ..., x.cn, texte)` : une à huit colonnes `text` distinctes de la **première table** de la vue, puis le texte cherché, qui ne lit que des paramètres, la session, l'horloge et des constantes (ni colonne, ni sous-requête). C'est un terme de premier niveau du `where`, joint par `and` ; une vue en a un au plus. Les autres termes du `where` restent permis : les égalités de la table cherchée à un paramètre ou à `session.user_id` (hors `id`) bornent l'index, comme les colonnes de tête d'un index ordinaire ; les autres (constantes, intervalles, jointures) filtrent les lignes trouvées. L'ordre est l'un des deux :
+- `order by rank desc, x.id desc` : les plus pertinentes d'abord, à égalité la plus récente ; toutes les lignes trouvées sont lues, puis classées ;
+- `order by x.id desc` : les plus récentes d'abord ; la lecture s'arrête à la page.
+
+`rank` ne s'écrit que dans cet `order by` ; aucune colonne projetée ne s'appelle `rank`. La vue se pagine (`page n`, curseur) ou se borne (`limit n`) ; le curseur d'une vue ne vaut que pour elle.
+
+**Analyse.** Un mot est une suite de lettres et de chiffres Unicode ; tout autre caractère sépare (une marque combinante, elle, reste dans le mot). Les mots sont mis en minuscules, et leurs accents retirés (latin, grec, `ё`) : `Été` et `ete` sont le même mot. Un mot de moins de 2 caractères ou de plus de 40 est ignoré. Pas de racinisation ni de mots vides : `chats` ne trouve pas `chat`.
+
+**Requête.** Le texte cherché s'analyse de même. Une ligne est trouvée si elle contient **tous** les mots, dans l'une quelconque des colonnes cherchées ; le **dernier** mot peut n'être que le début d'un mot (`jard` trouve `jardin`), pour une recherche à la frappe. Un texte `null`, vide ou sans mot ne trouve aucune ligne. Plus de 16 mots distincts : `too_costly`.
+
+**Pertinence.** Chaque colonne a un poids : la dernière nommée 1, la précédente 2, et ainsi de suite (la première pèse le plus). Un mot vaut, dans une ligne, la somme sur les colonnes de poids × nombre d'occurrences, chaque nombre plafonné à 3 ; le `rank` d'une ligne est la somme de ses mots cherchés (pour le dernier, de tous les mots qui commencent par lui). L'ordre est stable : à `rank` égal, l'`id` le plus grand d'abord.
+
+**Accès (E0225).** Sans égalité qui borne l'index, une vue cherche dans toute la table : elle n'est admise que sous `public` ou `operator`. Sous `authenticated` ou une règle, la vue doit borner la recherche aux lignes que l'appelant peut lire (`x.owner = session.user_id`, ou `x.notebook_id = :notebook_id` avec une règle qui contrôle `:notebook_id`) ; la correction proposée nomme la colonne. Une égalité à un paramètre suit la règle de toute vue : c'est la règle de la vue qui dit qui peut nommer ce paramètre. `scan (t)` avec `matches` est E0406.
+
+**Refus (E0225).** `matches` ailleurs que dans le `where` d'une vue (projection, jointure, sous-requête, `or`, `not`, `case`, règle, prédicat, `check`, action) ; une colonne qui n'est pas `text`, en double, ou d'une autre table ; plus de huit colonnes ; un texte cherché qui lit une colonne ; deux `matches` ; un autre ordre ; `group by` ou un agrégat ; une recherche dans `auth_user` ou un historique ; une colonne projetée nommée `rank`. Moins de deux arguments : E0204 ; un texte cherché qui n'est pas `text` : E0205. Le nom `matches` est réservé : aucun prédicat ne s'appelle ainsi. `contains` et `starts_with` gardent leur sens.
+
+**Écriture.** L'index est déduit de chaque couple (colonnes d'égalité, colonnes cherchées) distinct ; deux vues qui cherchent les mêmes colonnes sous les mêmes égalités le partagent. Chaque `insert`, `update` (seulement s'il change une colonne cherchée ou d'égalité), `delete`, suppression en cascade, `on delete set null`, import et migration le tient à jour dans la même transaction : une écriture défaite ne laisse rien dans l'index.
+
+**Coût.** Une ligne écrite ajoute une entrée par mot distinct et par index. La recherche suit le mot le plus rare et saute dans les autres ; chaque saut, chaque entrée lue et chaque ligne chargée comptent dans `max_rows_read`. Classer par pertinence lit toutes les lignes trouvées : un mot fréquent dans une grande partition peut rendre `too_costly`, la recherche par les plus récentes non. Mesures dans `docs/08-decisions.md`.
+
+**Cycle de vie.** Ajouter une vue qui cherche dans une table déjà remplie, ou changer ses colonnes, change le schéma : `lingot serve` refuse et montre le plan, `lingot migrate` construit l'index sur les lignes présentes. L'index n'est pas une donnée : sauvegarde et restauration le gardent, `lingot export` ne l'écrit pas, `lingot import` le reconstruit. Le format de données ne change pas. `lingot-live` suit : une page qui cherche dans `t` est prévenue par toute écriture de `t`.

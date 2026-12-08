@@ -142,6 +142,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Historique d'une ligne avec ses auteurs : table ... with history, vue sur history(t)",
         include_str!("../resources/recettes/historique.md"),
     ),
+    (
+        "recherche",
+        "Recherche plein texte : matches(x.col, ..., :q), order by rank desc ou id desc, bornée par la règle",
+        include_str!("../resources/recettes/recherche.md"),
+    ),
 ];
 
 macro_rules! example_files {
