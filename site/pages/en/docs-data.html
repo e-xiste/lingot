@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Data and JSON APIs with Lingot
 h1: Data and API
-description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history and budgets.
+description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search and budgets.
 ---
 <p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
 
@@ -260,6 +260,51 @@ policy note_history: can_read_note(:id);
 <li>A deleted row no longer passes the rule: its history is readable only by an <code>operator</code> view.</li>
 <li>Adding or removing <code>with history</code> goes through <a href="/docs/commands/"><code>lingot migrate</code></a>; removing a non-empty history is declared (<code>migrate drop table history(notes);</code>), renames follow on their own. Backup, restore, export (<code>history(notes).csv</code>) and import keep it; <code>lingot-live</code> follows.</li>
 <li>Measured cost: 100,000 updates in batches of 1,000, about 125,000 per second without history, 34,000 with the history and the index of a view. No retention: the history grows.</li>
+</ul>
+
+<h2 id="search">Full-text search</h2>
+<p>Since 8 December 2026, a view finds the rows of a table by the words of its <code>text</code> columns. Lingot derives an inverted index, keeps it up to date on every write, and the search goes through the view's rule.</p>
+```lingot
+table notebooks (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  name text not null
+);
+table notes (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title text not null,
+  body text,
+  pinned bool not null default false
+);
+
+predicate owns(b id) as
+  exists (select 1 from notebooks x where x.id = :b and x.owner = session.user_id);
+
+view search_notes(notebook_id id, q text = null) as
+  select n.id, n.title
+  from notes n
+  where n.notebook_id = :notebook_id and matches(n.title, n.body, :q)
+  order by rank desc, n.id desc
+  page 20;
+policy search_notes: owns(:notebook_id);
+
+view pinned_matches(notebook_id id, q text = null) as
+  select n.id, n.title
+  from notes n
+  where n.notebook_id = :notebook_id and n.pinned = true and matches(n.title, n.body, :q)
+  order by n.id desc
+  page 20;
+policy pinned_matches: owns(:notebook_id);
+```
+<ul>
+<li><code>matches(x.col, ..., :q)</code>: one to eight <code>text</code> columns of the first table, then the searched text, made of parameters. It is a term of the <code>where</code> joined by <code>and</code>, one per view; the other terms filter (<code>n.pinned = true</code>).</li>
+<li>Words: letters and digits, without case or accents (<code>ete</code> finds <code>Été</code>), 2 to 40 characters, no stemming. A row is found if it holds every word; the last one may be only the start of a word, to search as you type. An empty or <code>null</code> text finds nothing; more than 16 words answer <code>too_costly</code>.</li>
+<li>Two orders: <code>order by rank desc, n.id desc</code>, most relevant first (the first column weighs the most, each word counts at most three times), or <code>order by n.id desc</code>, newest first, which stops at the page. The cursor of <code>page n</code> works with both.</li>
+<li><strong>E0225.</strong> The search is bounded by the rows the caller may read: an equality to <code>session.user_id</code> or to a parameter the rule controls. A view that searches a whole table is accepted only under <code>public</code> or <code>operator</code>. Also refused: <code>matches</code> under <code>or</code> or <code>not</code>, in a projection, a join, a rule or an action; a column that is not <code>text</code>; another order; an aggregate.</li>
+<li>Adding a view that searches a table that already has rows goes through <a href="/docs/commands/"><code>lingot migrate</code></a>, which builds the index; <code>lingot serve</code> refuses until then. <code>lingot import</code> rebuilds it, <code>lingot-live</code> follows.</li>
+<li>Each entry read and each row loaded count in the <a href="#budgets">budget</a>. Ranking reads every row found: a very frequent word in a large table may answer <code>too_costly</code>, the newest-first order does not.</li>
+<li><code>contains</code> and <code>starts_with</code> stay exact comparisons, without an index.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>

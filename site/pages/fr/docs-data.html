@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Données et API JSON avec Lingot
 h1: Données et API
-description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes et budgets.
+description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte et budgets.
 ---
 <p class="lede">Ce qui va au-delà d'une liste paginée : catalogues et listes d'administration, créneaux calculés, contrat JSON écrit d'avance, prix exacts, documents reçus d'un partenaire.</p>
 
@@ -260,6 +260,51 @@ policy note_history: can_read_note(:id);
 <li>Une ligne supprimée ne passe plus la règle : son historique n'est plus lisible que par une vue <code>operator</code>.</li>
 <li>Ajouter ou retirer <code>with history</code> passe par <a href="/docs/commands/"><code>lingot migrate</code></a> ; le retrait d'un historique non vide se déclare (<code>migrate drop table history(notes);</code>), les renommages suivent seuls. Sauvegarde, restauration, export (<code>history(notes).csv</code>) et import le gardent ; <code>lingot-live</code> suit.</li>
 <li>Coût mesuré : 100 000 modifications par lots de 1 000, environ 125 000 par seconde sans historique, 34 000 avec l'historique et l'index d'une vue. Pas de rétention : l'historique grandit.</li>
+</ul>
+
+<h2 id="recherche">Recherche plein texte</h2>
+<p>Depuis le 8 décembre 2026, une vue trouve les lignes d'une table par les mots de ses colonnes <code>text</code>. Lingot déduit un index inversé, le tient à jour à chaque écriture, et la recherche passe par la règle de la vue.</p>
+```lingot
+table notebooks (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  name text not null
+);
+table notes (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title text not null,
+  body text,
+  pinned bool not null default false
+);
+
+predicate owns(b id) as
+  exists (select 1 from notebooks x where x.id = :b and x.owner = session.user_id);
+
+view search_notes(notebook_id id, q text = null) as
+  select n.id, n.title
+  from notes n
+  where n.notebook_id = :notebook_id and matches(n.title, n.body, :q)
+  order by rank desc, n.id desc
+  page 20;
+policy search_notes: owns(:notebook_id);
+
+view pinned_matches(notebook_id id, q text = null) as
+  select n.id, n.title
+  from notes n
+  where n.notebook_id = :notebook_id and n.pinned = true and matches(n.title, n.body, :q)
+  order by n.id desc
+  page 20;
+policy pinned_matches: owns(:notebook_id);
+```
+<ul>
+<li><code>matches(x.col, ..., :q)</code> : une à huit colonnes <code>text</code> de la première table, puis le texte cherché, fait de paramètres. C'est un terme du <code>where</code> joint par <code>and</code>, un seul par vue ; les autres termes filtrent (<code>n.pinned = true</code>).</li>
+<li>Mots : lettres et chiffres, sans casse ni accents (<code>ete</code> trouve <code>Été</code>), de 2 à 40 caractères, sans racinisation. Une ligne est trouvée si elle contient tous les mots ; le dernier peut n'être qu'un début de mot, pour chercher à la frappe. Un texte vide ou <code>null</code> ne trouve rien ; plus de 16 mots répondent <code>too_costly</code>.</li>
+<li>Deux ordres : <code>order by rank desc, n.id desc</code>, les plus pertinentes d'abord (la première colonne pèse le plus, chaque mot compte au plus trois fois), ou <code>order by n.id desc</code>, les plus récentes, qui s'arrête à la page. Le curseur de <code>page n</code> marche dans les deux.</li>
+<li><strong>E0225.</strong> La recherche se borne aux lignes que l'appelant peut lire : une égalité à <code>session.user_id</code> ou à un paramètre que la règle contrôle. Une vue qui cherche dans toute une table n'est admise que sous <code>public</code> ou <code>operator</code>. Refusés aussi : <code>matches</code> sous <code>or</code> ou <code>not</code>, dans une projection, une jointure, une règle ou une action ; une colonne qui n'est pas <code>text</code> ; un autre ordre ; un agrégat.</li>
+<li>Ajouter une vue qui cherche dans une table déjà remplie passe par <a href="/docs/commands/"><code>lingot migrate</code></a>, qui construit l'index ; <code>lingot serve</code> refuse jusque-là. <code>lingot import</code> le reconstruit, <code>lingot-live</code> suit.</li>
+<li>Chaque entrée lue et chaque ligne chargée comptent dans le <a href="#budgets">budget</a>. Classer par pertinence lit toutes les lignes trouvées : un mot très fréquent dans une grande table peut répondre <code>too_costly</code>, l'ordre des plus récentes non.</li>
+<li><code>contains</code> et <code>starts_with</code> restent des comparaisons exactes, sans index.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>
