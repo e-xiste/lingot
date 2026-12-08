@@ -1,0 +1,77 @@
+//! Les scripts que Lingot sert lui-même (une application n'en écrit aucun).
+//!
+//! - `lingot-live` (6 décembre 2026) : la mise à jour en direct des zones
+//!   `lingot-live`, servi sous `/_lingot/live.js`.
+//! - Les modules des composants (9 décembre 2026) : un fichier par
+//!   composant, servi sous `/_lingot/ui/<nom>.<empreinte>.js`, chargé par
+//!   `<script type="module">` sur les seules pages qui emploient le
+//!   composant. Chaque composant marche sans son module (amélioration
+//!   progressive).
+
+/// Script de la mise à jour en direct.
+pub const LIVE: &str = include_str!("../data/js/live.js");
+
+/// Un module de composant.
+pub struct Module {
+    /// Nom du fichier servi, sans empreinte : `combobox`.
+    pub name: &'static str,
+    /// Classe `ui-*` qui l'appelle : posée par une option d'un composant.
+    pub class: &'static str,
+    /// Classes que le module crée dans la page : la feuille les garde.
+    pub classes: &'static [&'static str],
+    pub js: &'static str,
+}
+
+/// Les modules, dans l'ordre où une page les charge.
+pub const MODULES: &[Module] = &[Module {
+    name: "combobox",
+    class: "ui-select-filter",
+    classes: &[
+        "ui-combobox",
+        "ui-combobox-fluid",
+        "ui-combobox-input",
+        "ui-combobox-list",
+        "ui-combobox-option",
+        "ui-combobox-group",
+        "ui-combobox-chosen",
+        "ui-inputtext",
+        "ui-inputtext-sm",
+        "ui-inputtext-lg",
+        "ui-inputtext-fluid",
+    ],
+    js: include_str!("../data/js/combobox.js"),
+}];
+
+/// Le module qu'appelle une classe de composant.
+pub fn for_class(class: &str) -> Option<&'static Module> {
+    MODULES.iter().find(|m| m.class == class)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modules_stay_small_and_safe() {
+        for m in MODULES {
+            // Pas d'`eval`, pas de code en chaîne, pas de style en ligne :
+            // la politique `script-src 'self'` des pages, sans
+            // `'unsafe-eval'` ni `'unsafe-inline'`, le refuserait.
+            for bad in [
+                "eval(",
+                "new Function",
+                "setAttribute(\"style\"",
+                "innerHTML",
+                ".style.",
+                "import(",
+            ] {
+                assert!(!m.js.contains(bad), "{}: {bad}", m.name);
+            }
+            assert!(m.js.len() < 8_000, "{}: {} bytes", m.name, m.js.len());
+            let gz = crate::gzip::gzip(m.js.as_bytes());
+            assert!(gz.len() < 3_000, "{}: {} bytes gzip", m.name, gz.len());
+            assert!(m.class.starts_with("ui-"));
+        }
+        assert_eq!(for_class("ui-select-filter").map(|m| m.name), Some("combobox"));
+    }
+}

@@ -133,6 +133,9 @@ pub struct Live {
     /// Feuille de style `[ui]`, brute et compressée (vides sans `[ui]`).
     stylesheet: Bytes,
     stylesheet_gzip: Bytes,
+    /// Modules des composants (tranche 2), bruts et compressés, dans
+    /// l'ordre de `Stylesheet::scripts`.
+    scripts: Vec<(Bytes, Bytes)>,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
     gate: Option<Gate>,
     /// Valeurs des `secret('NOM')` des effets, par nom. Jamais écrites,
@@ -217,9 +220,16 @@ impl Live {
             Some(s) => (Bytes::copy_from_slice(&s.css), Bytes::copy_from_slice(&s.gzip)),
             None => (Bytes::new(), Bytes::new()),
         };
+        let scripts = program
+            .stylesheet
+            .iter()
+            .flat_map(|s| s.scripts.iter())
+            .map(|m| (Bytes::copy_from_slice(&m.js), Bytes::copy_from_slice(&m.gzip)))
+            .collect();
         Live {
             stylesheet,
             stylesheet_gzip,
+            scripts,
             routes: Arc::new(crate::monitor::Routes::new(&program)),
             topics: Arc::new(crate::live::Topics::new(&program)),
             program: Arc::new(program),
@@ -530,22 +540,45 @@ fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
     let Some(sheet) = &live.program.stylesheet else {
         return error_why(StatusCode::NOT_FOUND, "no_route", "");
     };
+    immutable(
+        headers,
+        &sheet.etag,
+        "text/css; charset=utf-8",
+        &live.stylesheet,
+        &live.stylesheet_gzip,
+    )
+}
+
+/// Module d'un composant (tranche 2) : servi comme la feuille, nom à
+/// empreinte, gardé pour toujours, compressé une fois à la vérification.
+fn ui_script(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
+    let (Some(s), Some((raw, gz))) = (
+        live.program.stylesheet.as_ref().and_then(|s| s.scripts.get(i)),
+        live.scripts.get(i),
+    ) else {
+        return error_why(StatusCode::NOT_FOUND, "no_route", "");
+    };
+    immutable(headers, &s.etag, "text/javascript; charset=utf-8", raw, gz)
+}
+
+/// Réponse d'un fichier de Lingot à nom d'empreinte : `immutable`, gzip
+/// pour le client qui l'accepte.
+fn immutable(headers: &HeaderMap, etag: &str, ctype: &'static str, raw: &Bytes, gz: &Bytes) -> Resp {
     // Deux suites d'octets, deux validateurs : l'ETag de la version
     // compressée finit par `-gz` (rapport n° 46, B1).
     let gzip = accepts_gzip(headers);
     let etag = if gzip {
-        format!("{}-gz\"", sheet.etag.trim_end_matches('"'))
+        format!("{}-gz\"", etag.trim_end_matches('"'))
     } else {
-        sheet.etag.clone()
+        etag.to_string()
     };
     let fresh = etag_matches(headers, &etag);
-    let ctype = "text/css; charset=utf-8";
     let mut r = if fresh {
         base(StatusCode::NOT_MODIFIED, ctype, Bytes::new())
     } else if gzip {
-        base(StatusCode::OK, ctype, live.stylesheet_gzip.clone())
+        base(StatusCode::OK, ctype, gz.clone())
     } else {
-        base(StatusCode::OK, ctype, live.stylesheet.clone())
+        base(StatusCode::OK, ctype, raw.clone())
     };
     let h = r.headers_mut();
     h.insert(
@@ -564,6 +597,26 @@ fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
     r
+}
+
+/// Ajoute à une page rendue les modules des composants qu'elle emploie
+/// (tranche 2) : `<script type="module">` avant `</body>`, seulement si la
+/// page porte la classe qui appelle le module. Rien pour une autre page.
+fn with_ui_scripts(program: &Program, mut body: String) -> String {
+    let Some(sheet) = &program.stylesheet else {
+        return body;
+    };
+    for s in &sheet.scripts {
+        if !body.contains(&format!(" {}", s.class)) {
+            continue;
+        }
+        let tag = format!("<script type=\"module\" src=\"{}\"></script>", s.path);
+        match body.rfind("</body>") {
+            Some(at) => body.insert_str(at, &tag),
+            None => body.push_str(&tag),
+        }
+    }
+    body
 }
 
 /// Nom de fichier pour `Content-Disposition` : la forme ASCII (lettres,
@@ -1691,6 +1744,7 @@ impl App {
             }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
+            Found::Hit(Target::UiScript(i), _) => ui_script(&live, i, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {
                     let err = self.dev_error();
@@ -2149,6 +2203,7 @@ impl App {
         } else {
             body
         };
+        let body = with_ui_scripts(program, body);
         let mut resp = html(StatusCode::OK, body);
         content_language(program, lang, &mut resp);
         if let Some(a) = new_anon {

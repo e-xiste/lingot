@@ -42,7 +42,7 @@ use tokio::sync::mpsc;
 use tokio::sync::watch;
 
 /// Le script, le même pour toutes les applications.
-pub const SCRIPT: &str = include_str!("live.js");
+pub const SCRIPT: &str = lingot_ui::scripts::LIVE;
 /// Ce que Lingot ajoute à une page qui porte une zone `lingot-live`.
 pub const SCRIPT_TAG: &str = "<script src=\"/_lingot/live.js\" defer></script>";
 /// Flux ouverts en même temps ; au-delà, 503.

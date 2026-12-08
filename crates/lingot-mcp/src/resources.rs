@@ -28,6 +28,21 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/interface.md"),
     ),
     (
+        "interface-riche",
+        "Interface sans JavaScript : dialogue, tiroir, menu, popover, onglets, accordéon, infobulle, notification ; liste filtrée",
+        include_str!("../resources/recettes/interface-riche.md"),
+    ),
+    (
+        "icones",
+        "Icônes : <svg ui=\"icon nom\">, options, accessibilité, noms de a à d",
+        include_str!("../resources/recettes/icones.md"),
+    ),
+    (
+        "icones-suite",
+        "Icônes : noms de e à w",
+        include_str!("../resources/recettes/icones-suite.md"),
+    ),
+    (
         "traductions",
         "Plusieurs langues : catalogues messages/<code>.toml, {{t 'clé'}}, pluriels, dates et nombres, choix de la langue",
         include_str!("../resources/recettes/traductions.md"),

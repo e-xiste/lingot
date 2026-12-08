@@ -14,6 +14,9 @@ pub enum Target {
     /// Feuille de style d'une application `[ui]` :
     /// `GET /_lingot/ui/<empreinte>.css`.
     Stylesheet,
+    /// Module d'un composant `[ui]` (tranche 2) :
+    /// `GET /_lingot/ui/<nom>.<empreinte>.js`.
+    UiScript(usize),
     /// Fichier téléversé : route d'un `download`.
     Download(usize),
     Health,
@@ -158,6 +161,16 @@ impl Router {
                 false,
                 Target::Stylesheet,
             );
+        }
+        for (i, s) in p.stylesheet.iter().flat_map(|s| s.scripts.iter()).enumerate() {
+            if let Some(name) = s.path.strip_prefix("/_lingot/ui/") {
+                r.add(
+                    &[Some("_lingot"), Some("ui"), Some(name)],
+                    Method::Get,
+                    false,
+                    Target::UiScript(i),
+                );
+            }
         }
         r.add(&[Some("_lingot"), Some("health")], Method::Get, false, Target::Health);
         r.add(

@@ -8,7 +8,7 @@
 //! a un titre, un `<h1>`, une langue et des images décrites (E0520). Sans
 //! `[ui]`, rien ne change, sauf qu'un attribut `ui` est refusé (E0517).
 
-use crate::ir::{Stylesheet, UiConfig};
+use crate::ir::{Script, Stylesheet, UiConfig};
 use lingot_syntax::ast::PageDecl;
 use lingot_syntax::template::{TNode, Template};
 use lingot_syntax::{Diagnostic, Span};
@@ -93,6 +93,24 @@ pub fn stylesheet(
     if controls {
         usage.classes.insert("ui-invalid".into());
     }
+    // Un module crée ses propres éléments : la feuille garde leurs règles.
+    let mut scripts = Vec::new();
+    for m in lingot_ui::scripts::MODULES {
+        if usage.classes.contains(m.class) {
+            usage.classes.extend(m.classes.iter().map(|c| c.to_string()));
+            usage.components.insert("input".into());
+            let js = m.js.as_bytes().to_vec();
+            let hash = format!("{:016x}", sheet::fnv1a(&js));
+            scripts.push(Script {
+                name: m.name.to_string(),
+                class: m.class.to_string(),
+                path: format!("{SHEET_PREFIX}{}.{hash}.js", m.name),
+                gzip: lingot_ui::gzip::gzip(&js),
+                js,
+                etag: format!("\"{hash}\""),
+            });
+        }
+    }
     if errs.len() > before {
         return None;
     }
@@ -148,6 +166,8 @@ pub fn stylesheet(
         path,
         css,
         gzip,
+        scripts,
+        heaviest_page_js: None,
     })
 }
 
@@ -271,6 +291,68 @@ fn includes(nodes: &[TNode], out: &mut Vec<String>) {
             _ => {}
         }
     }
+}
+
+/// JavaScript de chaque page d'une application `[ui]` (tranche 2) : les
+/// modules des composants que ses gabarits emploient, et `lingot-live` si
+/// l'un d'eux porte une zone. Au-delà de `max_js_bytes` ou de
+/// `max_js_gzip_bytes` : E0521. Retient la page la plus lourde.
+pub fn page_scripts(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    cfg: &UiConfig,
+    sheet: &mut Stylesheet,
+    errs: &mut Vec<Diagnostic>,
+) {
+    let live = lingot_ui::scripts::LIVE.as_bytes();
+    let live_gz = lingot_ui::gzip::gzip(live).len();
+    let mut heaviest: Option<(String, usize, usize)> = None;
+    for page in pages {
+        let ts = page_templates(page, templates);
+        let mut raw = 0;
+        let mut gz = 0;
+        let mut names: Vec<&str> = Vec::new();
+        if ts.iter().any(|(t, _)| t.live.is_some()) {
+            raw += live.len();
+            gz += live_gz;
+            names.push("lingot-live");
+        }
+        for s in &sheet.scripts {
+            let used = ts
+                .iter()
+                .any(|(t, _)| t.ui.iter().any(|u| u.classes.contains(&s.class.as_str())));
+            if used {
+                raw += s.js.len();
+                gz += s.gzip.len();
+                names.push(&s.name);
+            }
+        }
+        if raw > cfg.max_js_bytes || gz > cfg.max_js_gzip_bytes {
+            let (what, size, max, key) = if raw > cfg.max_js_bytes {
+                ("", raw, cfg.max_js_bytes, "max_js_bytes")
+            } else {
+                (" compressed", gz, cfg.max_js_gzip_bytes, "max_js_gzip_bytes")
+            };
+            errs.push(Diagnostic::new(
+                "E0521",
+                &files.get(page.span.file as usize).cloned().unwrap_or_default(),
+                page.span,
+                format!(
+                    "page \"{}\" loads {size} bytes{what} of JavaScript ({}), over the budget of {max} bytes",
+                    page.path,
+                    names.join(", ")
+                ),
+                format!(
+                    "use fewer components that need a module on this page, or raise `[ui] {key}` if the page needs them"
+                ),
+            ));
+        }
+        if raw > 0 && heaviest.as_ref().is_none_or(|h| raw > h.1) {
+            heaviest = Some((page.path.clone(), raw, gz));
+        }
+    }
+    sheet.heaviest_page_js = heaviest;
 }
 
 /// Règles de référencement d'une application `[ui]` (E0520) : par page,

@@ -48,6 +48,8 @@ const EXHAUSTIVE: &[(&str, &str)] = &[
     ("avatar", include_str!("../data/exhaustive/avatar.css")),
 ];
 const NATIVE: &str = include_str!("../data/native.css");
+/// Composants riches de la tranche 2 (9 décembre 2026).
+const RICH: &str = include_str!("../data/rich.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -91,6 +93,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
         }
     }
     src.push_str(NATIVE);
+    src.push('\n');
+    src.push_str(RICH);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 

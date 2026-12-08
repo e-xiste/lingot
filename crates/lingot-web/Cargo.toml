@@ -14,6 +14,7 @@ lingot-check = { path = "../lingot-check" }
 lingot-store = { path = "../lingot-store" }
 lingot-exec = { path = "../lingot-exec" }
 lingot-image = { path = "../lingot-image" }
+lingot-ui = { path = "../lingot-ui" }
 hyper = { version = "1.13", features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 http-body-util = "0.1.5"

@@ -360,7 +360,42 @@ struct P<'a> {
     error_zone: Option<ErrorZone>,
     /// Zone d'erreur fermée par la dernière balise lue, à envelopper.
     error_done: Option<ErrorZone>,
+    /// `<button>` et `<a>` ouverts : une icône seule dans l'un d'eux exige
+    /// un libellé (E0518, tranche 2).
+    interactive: Vec<Interactive>,
 }
+
+/// Un `<button>` ou un `<a>` ouvert.
+#[derive(Clone, Debug)]
+struct Interactive {
+    name: String,
+    span: Span,
+    /// `aria-label` non vide ou `aria-labelledby`.
+    labelled: bool,
+    /// Un texte, une sortie, un `alt` ou une icône nommée.
+    text: bool,
+    /// Une icône `ui="icon"`.
+    icon: bool,
+    /// Un texte visible (hors infobulle et `sr-only`).
+    shown: bool,
+    /// Dans une infobulle ou un `sr-only` : nombre de `<span>` ouverts.
+    quiet: usize,
+    /// `ui="button"` : (rang de sa balise dans les nœuds du bloc,
+    /// profondeur du bloc, rang dans `ui`) ; il reçoit
+    /// `ui-button-icon-only` s'il ne montre qu'une icône.
+    button: Option<(usize, usize, usize)>,
+}
+
+/// Commandes d'invocation qu'un bouton peut porter (`command`) : celles du
+/// navigateur, sans JavaScript.
+const COMMANDS: &[&str] = &[
+    "show-modal",
+    "close",
+    "request-close",
+    "toggle-popover",
+    "show-popover",
+    "hide-popover",
+];
 
 /// Imbrication maximale des blocs, et taille maximale d'une condition.
 const MAX_BLOCK_DEPTH: usize = 32;
@@ -441,6 +476,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         last_control: None,
         error_zone: None,
         error_done: None,
+        interactive: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -595,6 +631,7 @@ impl<'a> P<'a> {
                 match tag {
                     Tag::Out(path) => {
                         flush!();
+                        self.mark_text();
                         out.push(TNode::Out {
                             path,
                             ctx: EscCtx::Text,
@@ -647,6 +684,7 @@ impl<'a> P<'a> {
                     }
                     Tag::Msg(key, args) => {
                         flush!();
+                        self.mark_text();
                         self.messages.push((key.clone(), span));
                         let ctx = if self.field.is_some() {
                             EscCtx::Field
@@ -727,6 +765,9 @@ impl<'a> P<'a> {
                     human_at = Some(self.span());
                 }
                 let c = self.next();
+                if !c.is_whitespace() {
+                    self.mark_text();
+                }
                 human.push(c);
                 text.push(c);
             }
@@ -807,6 +848,45 @@ impl<'a> P<'a> {
             if name == "form" {
                 self.open_form = None;
                 self.last_control = None;
+            }
+            if name == "span"
+                && let Some(i) = self.interactive.last_mut()
+                && i.quiet > 0
+            {
+                i.quiet -= 1;
+            }
+            if matches!(name.as_str(), "button" | "a")
+                && self.interactive.last().is_some_and(|i| i.name == name)
+                && let Some(i) = self.interactive.pop()
+            {
+                // Un bouton qui ne montre qu'une icône est carré.
+                if i.icon
+                    && !i.shown
+                    && let Some((at, depth, k)) = i.button
+                    && depth == self.depth
+                    && let Some(TNode::Text(t)) = out.get_mut(at)
+                    && let Some(c) = t.find("class=\"ui-button")
+                {
+                    t.insert_str(c + "class=\"ui-button".len(), " ui-button-icon-only");
+                    if let Some(u) = self.ui.get_mut(k) {
+                        u.classes.push("ui-button-icon-only");
+                    }
+                }
+                if i.icon && !i.text && !i.labelled {
+                    return self.fail(
+                        "E0518",
+                        i.span,
+                        format!("a `<{name}>` that holds only an icon has no name"),
+                        format!(
+                            "name it for people who do not see the icon: a tooltip inside it (`<span ui=\"tooltip\">Delete</span>`), hidden text (`<span class=\"sr-only\">Delete</span>`), or `aria-label=\"Delete\"` on the `<{name}>`"
+                        ),
+                    );
+                }
+                if (i.text || i.labelled)
+                    && let Some(parent) = self.interactive.last_mut()
+                {
+                    parent.text = true;
+                }
             }
             if name == "label"
                 && let Some((k, start, depth)) = self.label_stack.pop()
@@ -913,10 +993,17 @@ impl<'a> P<'a> {
         let mut labelledby: Option<Option<String>> = None;
         // `class` écrits sur la balise, et `class` sans valeur (B2).
         let mut class_count = 0usize;
+        // Classes de cette balise : à partir de ce rang dans `self.classes`.
+        let classes_from = self.classes.len();
         let mut class_bare = false;
         // `<html lang>` non vide ; `width` et `height` d'une image valides (M4).
         let mut lang_filled = false;
         let mut bad_dims: Vec<&'static str> = Vec::new();
+        // Commandes d'invocation d'un bouton (tranche 2) : `command`
+        // (valeur décodée, position), `commandfor` (sa valeur).
+        let mut command: Option<(Option<String>, Span)> = None;
+        let mut commandfor: Option<(Vec<TNode>, Span)> = None;
+        let mut alt_filled = false;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1144,6 +1231,29 @@ impl<'a> P<'a> {
                 _ => None,
             };
             seen_attrs.push(attr.clone());
+            if attr == "command" {
+                command = Some((
+                    literal_value
+                        .as_deref()
+                        .and_then(decode_attr)
+                        .map(|v| v.trim().to_ascii_lowercase()),
+                    attr_span,
+                ));
+            }
+            if attr == "commandfor" {
+                commandfor = Some((value.clone(), attr_span));
+            }
+            if attr == "alt" && has_value {
+                alt_filled = match literal_value.as_deref() {
+                    Some(v) => decode_attr(v)
+                        .unwrap_or_else(|| v.to_string())
+                        .trim()
+                        .chars()
+                        .next()
+                        .is_some(),
+                    None => true,
+                };
+            }
             if attr == "ui" {
                 // Composant d'interface : développé à la fin de la balise,
                 // jamais réécrit tel quel.
@@ -1444,6 +1554,19 @@ impl<'a> P<'a> {
                 "write a single `class=\"...\"` with all the utility classes; Lingot puts the component classes in front of them",
             );
         }
+        if command.is_some() || commandfor.is_some() {
+            self.commands(
+                &name,
+                command.as_ref(),
+                commandfor.as_ref(),
+                &seen_attrs,
+                &mut parts,
+                tag_span,
+            )?;
+        }
+        if name == "img" && alt_filled {
+            self.mark_text();
+        }
         let field_for_ui = field_name.as_ref().map(|f| f.0.clone());
         // Composant : vérifié ici, rendu après le cas du formulaire.
         let ui = match ui_attr {
@@ -1560,6 +1683,22 @@ impl<'a> P<'a> {
             self.last_control = None;
             self.plain_field = Some(name.clone());
         }
+        let aria_label_seen = aria_label;
+        let ui_component = ui.as_ref().map(|(e, _)| e.component);
+        let labelledby_seen = labelledby.is_some();
+        let mut icon_inner: Option<String> = None;
+        if let Some((e, sp)) = &ui {
+            self.ui_rules(
+                e,
+                *sp,
+                &seen_attrs,
+                aria_label || labelledby.is_some(),
+                id_value.is_some() || seen_attrs.iter().any(|a| a == "id"),
+            )?;
+            if let Some((_, inner)) = &e.svg {
+                icon_inner = Some(inner.clone());
+            }
+        }
         let mut invalid: Option<(Vec<TNode>, TExpr)> = None;
         if let Some((e, sp)) = ui {
             invalid = self.ui_tag(
@@ -1579,9 +1718,55 @@ impl<'a> P<'a> {
                 },
             )?;
         }
+        // Une icône : son tracé, écrit dans la page à la compilation.
+        let mut svg_close = String::from(">");
+        if let Some(svg) = icon_inner {
+            let self_closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+            if self_closing {
+                parts.pop();
+                svg_close.push_str(&svg);
+                svg_close.push_str("</svg>");
+            } else {
+                let rest = &self.src[self.i..];
+                let trimmed = rest.trim_start();
+                if !trimmed.get(..6).is_some_and(|t| t.eq_ignore_ascii_case("</svg>")) {
+                    let sp = self.span();
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "an icon `<svg ui=\"icon ...\">` has content",
+                        "leave the icon empty, `<svg ui=\"icon check\"></svg>`: Lingot writes its drawing; put the text next to it, outside the `<svg>`",
+                    );
+                }
+                svg_close.push_str(&svg);
+            }
+        }
+        let closed_here = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        if name == "span"
+            && !closed_here
+            && let Some(i) = self.interactive.last_mut()
+        {
+            let quiet =
+                ui_component == Some("tooltip") || self.classes[classes_from..].iter().any(|c| c.0 == "sr-only");
+            if i.quiet > 0 || quiet {
+                i.quiet += 1;
+            }
+        }
+        if matches!(name.as_str(), "button" | "a") && !closed_here {
+            self.interactive.push(Interactive {
+                name: name.clone(),
+                span: tag_span,
+                labelled: aria_label_seen || labelledby_seen,
+                text: false,
+                icon: false,
+                shown: false,
+                quiet: 0,
+                button: (ui_component == Some("button")).then(|| (out.len(), self.depth, self.ui.len() - 1)),
+            });
+        }
         let mut all = vec![TNode::Text(text.clone())];
         all.extend(parts);
-        all.push(TNode::Text(">".into()));
+        all.push(TNode::Text(svg_close));
         match invalid {
             // Un champ du formulaire : `aria-invalid` et la classe
             // `ui-invalid` quand l'envoi a échoué sur lui.
@@ -1659,6 +1844,17 @@ impl<'a> P<'a> {
         for (k, v) in &e.attrs {
             if !t.seen.iter().any(|s| s == k) {
                 tail.push_str(&format!(" {k}=\"{v}\""));
+            }
+        }
+        if let Some((attrs, _)) = &e.svg {
+            for (k, v) in attrs {
+                tail.push_str(&format!(" {k}=\"{v}\""));
+            }
+            // Décorative sans libellé ; nommée, une image.
+            if t.aria_label || t.labelledby.is_some() {
+                tail.push_str(" role=\"img\"");
+            } else {
+                tail.push_str(" aria-hidden=\"true\"");
             }
         }
         self.ui.push(UiUse {
@@ -1784,6 +1980,139 @@ impl<'a> P<'a> {
         self.forms[f].keyed = true;
         let mark = format!(" aria-invalid=\"true\"{DESCRIBED_MARK}{k}{DESCRIBED_MARK}");
         Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp))))
+    }
+
+    /// Un texte (ou ce qui en tient lieu) dans le `<button>` ou le `<a>`
+    /// ouvert : il le nomme.
+    fn mark_text(&mut self) {
+        if let Some(i) = self.interactive.last_mut() {
+            i.text = true;
+            if i.quiet == 0 {
+                i.shown = true;
+            }
+        }
+    }
+
+    /// Règles des composants de la tranche 2, avant le rendu : attributs
+    /// posés par Lingot, place de l'infobulle, nom et `id` des surcouches.
+    fn ui_rules(
+        &mut self,
+        e: &lingot_ui::components::Expanded,
+        sp: Span,
+        seen: &[String],
+        labelled: bool,
+        has_id: bool,
+    ) -> TResult<()> {
+        if e.svg.is_some() {
+            if let Some(a) = seen
+                .iter()
+                .find(|s| lingot_ui::components::ICON_ATTRS.contains(&s.as_str()))
+            {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    format!("`{a}` on an icon: Lingot sets it"),
+                    "remove it: Lingot writes the size, the drawing and `aria-hidden` of an icon; size it with an option (`small`, `large`, `xlarge`) or a class (`size-5`), color it with `text-*`, and name it with `aria-label` if it is not decorative",
+                );
+            }
+            if labelled {
+                self.mark_text();
+            } else if let Some(i) = self.interactive.last_mut() {
+                i.icon = true;
+            }
+        }
+        match e.component {
+            "tooltip" if self.interactive.is_empty() => {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a tooltip outside a `<button>` or `<a>`",
+                    "put the `<span ui=\"tooltip\">` inside the button or link it describes, after its content: `<button ui=\"button text\"><svg ui=\"icon trash\"></svg><span ui=\"tooltip\">Delete</span></button>`; it shows on hover and keyboard focus",
+                );
+            }
+            "dialog" | "drawer" | "menu" | "popover" if !has_id => {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    format!("a `ui=\"{}\"` element has no `id`", e.component),
+                    if matches!(e.component, "dialog" | "drawer") {
+                        "give it an `id` and open it with a button that names it: `<dialog ui=\"dialog\" id=\"confirm\">` and `<button commandfor=\"confirm\" command=\"show-modal\">`"
+                    } else {
+                        "give it an `id` and open it with a button that names it: `<div ui=\"menu\" id=\"account\">` and `<button popovertarget=\"account\">`"
+                    },
+                );
+            }
+            "dialog" | "drawer" if !labelled => {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    format!("a `ui=\"{}\"` has no name", e.component),
+                    "name it with `aria-labelledby` toward its title (`<dialog ui=\"dialog\" id=\"confirm\" aria-labelledby=\"confirm-title\"><h2 id=\"confirm-title\">...</h2>`), or `aria-label`: a screen reader announces it when it opens",
+                );
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `command` et `commandfor` sur un bouton : une commande du navigateur
+    /// (aucun JavaScript), et le repli des navigateurs qui ne les
+    /// connaissent pas : `popovertarget` vers la même cible, qu'un
+    /// `ui="dialog"` ou `ui="drawer"` accepte (il est aussi un `popover`).
+    fn commands(
+        &mut self,
+        name: &str,
+        command: Option<&(Option<String>, Span)>,
+        commandfor: Option<&(Vec<TNode>, Span)>,
+        seen: &[String],
+        parts: &mut Vec<TNode>,
+        tag_span: Span,
+    ) -> TResult<()> {
+        let at = command.map(|c| c.1).or(commandfor.map(|c| c.1)).unwrap_or(tag_span);
+        if name != "button" {
+            return self.fail(
+                "E0501",
+                at,
+                format!("`command` and `commandfor` on `<{name}>`"),
+                "put them on a `<button type=\"button\">`: only a button invokes a command",
+            );
+        }
+        let (Some((cmd, csp)), Some((target, _))) = (command, commandfor) else {
+            return self.fail(
+                "E0501",
+                at,
+                "a button with `command` or `commandfor` needs both",
+                "write the command and its target: `<button commandfor=\"confirm\" command=\"show-modal\">`",
+            );
+        };
+        let list = COMMANDS.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
+        let Some(cmd) = cmd.as_deref().filter(|c| COMMANDS.contains(c)) else {
+            let shown = cmd.as_deref().map(lingot_ui::shown).unwrap_or_default();
+            return self.fail(
+                "E0501",
+                *csp,
+                if shown.starts_with("--") {
+                    format!("custom command `{shown}`: an application writes no JavaScript")
+                } else {
+                    format!("unknown command `{shown}`")
+                },
+                format!("use a command of the browser, literally: {list}"),
+            );
+        };
+        let action = match cmd {
+            "show-modal" | "show-popover" => "show",
+            "close" | "request-close" | "hide-popover" => "hide",
+            _ => "toggle",
+        };
+        if !seen.iter().any(|a| a == "popovertarget") {
+            let closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+            let end = if closing { parts.pop() } else { None };
+            parts.push(TNode::Text(" popovertarget=\"".into()));
+            parts.extend(target.iter().cloned());
+            parts.push(TNode::Text(format!("\" popovertargetaction=\"{action}\"")));
+            parts.extend(end);
+        }
+        Ok(())
     }
 
     /// Fin d'un bloc : un message `ui="error"` ouvert dans ce bloc devait

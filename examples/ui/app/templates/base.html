@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="The interface components of Lingot: icons, accordion, tabs, dialog, drawer, menu, tooltip, toast and filtered list, in native HTML.">
+  <title>Lingot components</title>
+</head>
+<body class="bg-surface-50 dark:bg-surface-950">
+  <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
+    <div class="mx-auto flex max-w-4xl items-center gap-3 px-4 py-3">
+      <button ui="button text secondary" class="md:hidden" commandfor="nav" command="show-modal"><svg ui="icon bars"></svg><span ui="tooltip bottom">Menu</span></button>
+      <a class="flex items-center gap-2 text-lg font-bold text-primary-600 no-underline dark:text-primary-400" href="/"><svg ui="icon objects-column large"></svg> Components</a>
+      <nav class="ml-auto hidden items-center gap-1 md:flex">
+        <a ui="button text secondary" href="/"><svg ui="icon home"></svg> Overview</a>
+        <a ui="button text secondary" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>
+      </nav>
+      <a ui="button text secondary" class="ml-auto md:ml-0" href="/settings"><svg ui="icon bell"></svg><span ui="tooltip bottom">Notifications</span></a>
+      <button ui="button text secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small"></svg><span class="sr-only">Account</span></button>
+      <div ui="menu end" id="account">
+        <p>Ada Lovelace</p>
+        <a href="/settings"><svg ui="icon user"></svg> Profile</a>
+        <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+        <hr>
+        <a href="/"><svg ui="icon sign-out"></svg> Sign out</a>
+      </div>
+    </div>
+  </header>
+  <dialog ui="drawer" id="nav" aria-label="Navigation">
+    <h2>Components</h2>
+    <nav class="flex flex-col gap-1">
+      <a ui="button text secondary" class="justify-start" href="/"><svg ui="icon home"></svg> Overview</a>
+      <a ui="button text secondary" class="justify-start" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>
+    </nav>
+    <footer><button ui="button outlined secondary fluid" commandfor="nav" command="close"><svg ui="icon times"></svg> Close</button></footer>
+  </dialog>
+  <main class="mx-auto flex max-w-4xl flex-col gap-6 px-4 py-8">
+    {{> content}}
+  </main>
+</body>
+</html>

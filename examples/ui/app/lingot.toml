@@ -1,0 +1,19 @@
+name = "ui"
+
+[server]
+port = 8102
+
+# Aucun compte : la page de connexion exigée est celle des réglages.
+[auth]
+login_page = "/settings"
+
+[data]
+path = "data/ui.redb"
+
+# Vitrine des composants d'interface (tranche 2) : icônes, accordéon,
+# onglets, dialogue, tiroir, menu, panneau, infobulle, notification, liste
+# filtrée.
+[ui]
+theme = "aura"
+primary = "violet"
+dark = "auto"

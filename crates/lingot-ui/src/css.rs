@@ -114,7 +114,7 @@ fn parse_items(s: &str) -> Vec<Item> {
         let body = &s[body_start..end.min(s.len())];
         if let Some(at) = prelude.strip_prefix('@') {
             let kw = at.split(|c: char| c.is_whitespace() || c == '(').next().unwrap_or("");
-            if matches!(kw, "media" | "supports" | "layer" | "container") {
+            if matches!(kw, "media" | "supports" | "layer" | "container" | "starting-style") {
                 items.push(Item::Block {
                     prelude: prelude.to_string(),
                     items: parse_items(body),
@@ -226,7 +226,19 @@ pub fn prune(items: Vec<Item>, used: &BTreeSet<String>) -> Vec<Item> {
                     out.push(Item::Block { prelude, items });
                 }
             }
-            Item::At(a) => out.push(Item::At(a)),
+            // Une animation d'un composant (`@keyframes ui-toast`) suit la
+            // classe de même nom.
+            Item::At(a) => {
+                let name = a.strip_prefix("@keyframes").map(|r| {
+                    r.trim_start()
+                        .split(|c: char| c.is_whitespace() || c == '{')
+                        .next()
+                        .unwrap_or("")
+                });
+                if name.is_none_or(|n| !n.starts_with(crate::CLASS_PREFIX) || used.contains(n)) {
+                    out.push(Item::At(a));
+                }
+            }
         }
     }
     out
@@ -370,6 +382,14 @@ mod tests {
         let mut out = String::new();
         write(&prune(parse(css), &used(&["a", "c"])), &mut out);
         assert_eq!(out, ".a{color:red}.c{margin:0}body{x:y}@keyframes k{from{opacity:0}}");
+    }
+
+    #[test]
+    fn component_animations_and_starting_styles_follow_their_classes() {
+        let css = "@keyframes ui-a { to { x: 1 } } @keyframes ui-b { to { x: 2 } } @starting-style { .ui-a { o: 0 } .ui-b { o: 1 } }";
+        let mut out = String::new();
+        write(&prune(parse(css), &used(&["ui-a"])), &mut out);
+        assert_eq!(out, "@keyframes ui-a{to{x:1}}@starting-style{.ui-a{o:0}}");
     }
 
     #[test]

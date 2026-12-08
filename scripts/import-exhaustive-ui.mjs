@@ -40,7 +40,9 @@ const aura = path.join(root, 'packages', 'themes', 'src', 'presets', 'aura');
 const styles = path.join(root, 'packages', 'styles', 'src');
 
 // Jetons des composants que Lingot rend.
-const TOKENS = ['button', 'inputtext', 'textarea', 'select', 'checkbox', 'radiobutton', 'toggleswitch', 'message', 'card', 'tag', 'badge', 'avatar'];
+const TOKENS = ['button', 'inputtext', 'textarea', 'select', 'checkbox', 'radiobutton', 'toggleswitch', 'message', 'card', 'tag', 'badge', 'avatar',
+    // Tranche 2 (9 décembre 2026).
+    'accordion', 'tabs', 'dialog', 'drawer', 'popover', 'menu', 'tooltip', 'toast', 'autocomplete'];
 // CSS repris tel quel : la structure HTML de Lingot est celle d'ExhaustiveUI
 // (un seul élément). Les autres composants sont adaptés aux éléments natifs
 // dans crates/lingot-ui/data/native.css.

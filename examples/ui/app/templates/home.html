@@ -1,0 +1,126 @@
+{{#if params.country}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>Saved<small>Shipping to {{params.country}}, plan {{params.plan}}.</small></p></div>{{/if}}
+<div class="flex flex-col gap-2">
+  <h1 class="text-3xl font-bold">Interface components</h1>
+  <p class="text-surface-500 dark:text-surface-400">ExhaustiveUI's Aura theme, written as native HTML by Lingot. One module of JavaScript, for the filtered list.</p>
+</div>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="icons-title">
+  <h2 id="icons-title" class="text-xl font-semibold">Icons</h2>
+  <div class="flex flex-wrap items-center gap-4 text-2xl text-surface-700 dark:text-surface-200">
+    <svg ui="icon home"></svg>
+    <svg ui="icon search"></svg>
+    <svg ui="icon bell"></svg>
+    <svg ui="icon envelope"></svg>
+    <svg ui="icon calendar"></svg>
+    <svg ui="icon heart solid" class="text-red-500"></svg>
+    <svg ui="icon star solid" class="text-amber-500"></svg>
+    <svg ui="icon check-circle sharp" class="text-green-600"></svg>
+    <svg ui="icon cloud-upload light"></svg>
+    <svg ui="icon trash bold"></svg>
+    <svg ui="icon spinner spin" aria-label="Loading"></svg>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <button ui="button"><svg ui="icon plus"></svg> New project</button>
+    <button ui="button outlined"><svg ui="icon download"></svg> Export</button>
+    <button ui="button secondary"><svg ui="icon pencil"></svg> Edit</button>
+    <button ui="button text danger"><svg ui="icon trash"></svg><span ui="tooltip">Delete</span></button>
+    <button ui="button text secondary"><svg ui="icon share-alt"></svg><span ui="tooltip">Share</span></button>
+    <button ui="button rounded outlined"><svg ui="icon heart"></svg><span ui="tooltip bottom">Like</span></button>
+  </div>
+</section>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="filter-title">
+  <h2 id="filter-title" class="text-xl font-semibold">Filtered list</h2>
+  <form method="get" action="/" class="grid gap-4 sm:grid-cols-2">
+    <label ui="label">Country
+      <select ui="select filter fluid" name="country" required>
+        <option value="">Choose a country</option>
+        <optgroup label="Europe">
+          <option>Austria</option><option>Belgium</option><option>Croatia</option><option>Czechia</option><option>Denmark</option><option>Estonia</option><option>Finland</option><option>France</option><option>Germany</option><option>Greece</option><option>Iceland</option><option>Ireland</option><option>Italy</option><option>Netherlands</option><option>Norway</option><option>Poland</option><option>Portugal</option><option>Romania</option><option>Spain</option><option>Sweden</option><option>Switzerland</option>
+        </optgroup>
+        <optgroup label="Americas">
+          <option>Argentina</option><option>Brazil</option><option>Canada</option><option>Chile</option><option>Colombia</option><option>México</option><option>Peru</option><option>United States</option>
+        </optgroup>
+        <optgroup label="Asia and Oceania">
+          <option>Australia</option><option>India</option><option>Indonesia</option><option>Japan</option><option>New Zealand</option><option>Singapore</option><option>South Korea</option><option>Việt Nam</option>
+        </optgroup>
+      </select>
+    </label>
+    <label ui="label">Plan
+      <select ui="select fluid" name="plan">
+        <option>Free</option><option>Team</option><option>Enterprise</option>
+      </select>
+    </label>
+    <div class="flex items-center gap-2 sm:col-span-2">
+      <button ui="button" class="shrink-0"><svg ui="icon check"></svg> Save</button>
+      <small class="text-surface-500 dark:text-surface-400">Type to filter, arrows to move, Enter to choose. Without JavaScript, a plain select.</small>
+    </div>
+  </form>
+</section>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="tabs-title">
+  <h2 id="tabs-title" class="text-xl font-semibold">Tabs</h2>
+  <div ui="tabs">
+    <details name="plan-tabs" open>
+      <summary><svg ui="icon user"></svg> Personal</summary>
+      <p>One seat, every component, community support. Free forever for open source work.</p>
+    </details>
+    <details name="plan-tabs">
+      <summary><svg ui="icon users"></svg> Team</summary>
+      <p>Up to twenty seats, shared themes, review of every release. Billed monthly.</p>
+    </details>
+    <details name="plan-tabs">
+      <summary><svg ui="icon building"></svg> Enterprise</summary>
+      <p>Unlimited seats, single sign-on, a support contract with a response time.</p>
+    </details>
+  </div>
+</section>
+
+<section ui="card" class="flex flex-col gap-2" aria-labelledby="faq-title">
+  <h2 id="faq-title" class="text-xl font-semibold">Accordion</h2>
+  <div>
+    <details ui="accordion" name="faq" open>
+      <summary>Does a page send any JavaScript?</summary>
+      <p>No, unless it uses the filtered list: then one module of a few kilobytes, loaded on that page only.</p>
+    </details>
+    <details ui="accordion" name="faq">
+      <summary>How do the dialog and the menu open?</summary>
+      <p>With the browser's own commands: <code>commandfor</code> and <code>popovertarget</code> on a button.</p>
+    </details>
+    <details ui="accordion" name="faq">
+      <summary>What happens in an older browser?</summary>
+      <p>The dialog opens as a popover, the tabs stack as panels, the menu opens in the middle of the window.</p>
+    </details>
+  </div>
+</section>
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="overlays-title">
+  <h2 id="overlays-title" class="text-xl font-semibold">Dialog, drawer and popover</h2>
+  <div class="flex flex-wrap gap-2">
+    <button ui="button danger outlined" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Delete the project</button>
+    <button ui="button secondary" commandfor="filters" command="show-modal"><svg ui="icon filter"></svg> Filters</button>
+    <button ui="button text" popovertarget="help"><svg ui="icon question-circle"></svg> What is this?</button>
+  </div>
+  <div ui="popover" id="help">
+    <p class="text-sm">A popover opens next to its button, closes with Escape or a click elsewhere. No script.</p>
+  </div>
+</section>
+
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete the project?</h2>
+  <p>Its 12 pages and their history go too. This cannot be undone.</p>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Cancel</button>
+    <button ui="button danger" commandfor="confirm" command="close"><svg ui="icon trash"></svg> Delete</button>
+  </footer>
+</dialog>
+
+<dialog ui="drawer right" id="filters" aria-labelledby="filters-title">
+  <h2 id="filters-title">Filters</h2>
+  <form method="get" action="/" class="flex flex-col gap-4">
+    <label ui="label"><input type="checkbox" ui="switch" name="plan" value="Team"> Teams only</label>
+    <label ui="label">Search <input ui="input fluid" type="search" name="country"></label>
+    <button ui="button fluid"><svg ui="icon search"></svg> Apply</button>
+  </form>
+  <footer><button ui="button text secondary fluid" commandfor="filters" command="close">Close</button></footer>
+</dialog>

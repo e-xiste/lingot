@@ -282,7 +282,27 @@ c form.field.focus.ring.color transparent
 c form.field.focus.ring.offset 0
 c form.field.focus.ring.shadow none
 c form.field.transition.duration {transition.duration}
+c list.padding 0.25rem 0.25rem
+c list.gap 2px
+c list.option.padding 0.5rem 0.75rem
+c list.option.border.radius {border.radius.sm}
+c list.option.group.padding 0.5rem 0.75rem
+c list.option.group.font.weight 600
 c content.border.radius {border.radius.md}
+c navigation.list.padding 0.25rem 0.25rem
+c navigation.list.gap 2px
+c navigation.item.padding 0.5rem 0.75rem
+c navigation.item.border.radius {border.radius.sm}
+c navigation.item.gap 0.5rem
+c overlay.select.border.radius {border.radius.md}
+c overlay.select.shadow 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1)
+c overlay.popover.border.radius {border.radius.md}
+c overlay.popover.padding 0.75rem
+c overlay.popover.shadow 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1)
+c overlay.modal.border.radius {border.radius.xl}
+c overlay.modal.padding 1.25rem
+c overlay.modal.shadow 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1)
+c overlay.navigation.shadow 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1)
 l surface.0 #ffffff
 l surface.50 {slate.50}
 l surface.100 {slate.100}
@@ -299,6 +319,11 @@ l primary.color {primary.700}
 l primary.contrast.color #ffffff
 l primary.hover.color {primary.800}
 l primary.active.color {primary.900}
+l highlight.background {primary.50}
+l highlight.focus.background {primary.100}
+l highlight.color {primary.700}
+l highlight.focus.color {primary.800}
+l mask.background rgba(0,0,0,0.4)
 l form.field.background {surface.0}
 l form.field.disabled.background {surface.200}
 l form.field.filled.background {surface.50}
@@ -315,11 +340,33 @@ l form.field.invalid.placeholder.color {red.600}
 l form.field.icon.color {surface.400}
 l form.field.shadow 0 0 #0000, 0 0 #0000, 0 1px 2px 0 rgba(18, 18, 23, 0.05)
 l text.color {surface.700}
+l text.hover.color {surface.800}
+l text.muted.color {surface.600}
 l content.background {surface.0}
 l content.border.color {surface.200}
 l content.color {text.color}
 l overlay.select.background {surface.0}
+l overlay.select.border.color {surface.200}
 l overlay.select.color {text.color}
+l overlay.popover.background {surface.0}
+l overlay.popover.border.color {surface.200}
+l overlay.popover.color {text.color}
+l overlay.modal.background {surface.0}
+l overlay.modal.border.color {surface.200}
+l overlay.modal.color {text.color}
+l list.option.focus.background {surface.100}
+l list.option.selected.background {highlight.background}
+l list.option.selected.focus.background {highlight.focus.background}
+l list.option.color {text.color}
+l list.option.focus.color {text.hover.color}
+l list.option.selected.color {highlight.color}
+l list.option.selected.focus.color {highlight.focus.color}
+l list.option.group.background transparent
+l list.option.group.color {text.muted.color}
+l navigation.item.focus.background {surface.100}
+l navigation.item.color {text.color}
+l navigation.item.focus.color {text.hover.color}
+l navigation.item.icon.color {surface.400}
 d surface.0 #ffffff
 d surface.50 {zinc.50}
 d surface.100 {zinc.100}
@@ -336,6 +383,11 @@ d primary.color {primary.400}
 d primary.contrast.color {surface.900}
 d primary.hover.color {primary.300}
 d primary.active.color {primary.200}
+d highlight.background color-mix(in srgb, {primary.400}, transparent 84%)
+d highlight.focus.background color-mix(in srgb, {primary.400}, transparent 76%)
+d highlight.color rgba(255,255,255,.87)
+d highlight.focus.color rgba(255,255,255,.87)
+d mask.background rgba(0,0,0,0.6)
 d form.field.background {surface.950}
 d form.field.disabled.background {surface.700}
 d form.field.filled.background {surface.800}
@@ -352,11 +404,33 @@ d form.field.invalid.placeholder.color {red.400}
 d form.field.icon.color {surface.400}
 d form.field.shadow 0 0 #0000, 0 0 #0000, 0 1px 2px 0 rgba(18, 18, 23, 0.05)
 d text.color {surface.0}
+d text.hover.color {surface.0}
+d text.muted.color {surface.400}
 d content.background {surface.900}
 d content.border.color {surface.700}
 d content.color {text.color}
 d overlay.select.background {surface.900}
+d overlay.select.border.color {surface.700}
 d overlay.select.color {text.color}
+d overlay.popover.background {surface.900}
+d overlay.popover.border.color {surface.700}
+d overlay.popover.color {text.color}
+d overlay.modal.background {surface.900}
+d overlay.modal.border.color {surface.700}
+d overlay.modal.color {text.color}
+d list.option.focus.background {surface.800}
+d list.option.selected.background {highlight.background}
+d list.option.selected.focus.background {highlight.focus.background}
+d list.option.color {text.color}
+d list.option.focus.color {text.hover.color}
+d list.option.selected.color {highlight.color}
+d list.option.selected.focus.color {highlight.focus.color}
+d list.option.group.background transparent
+d list.option.group.color {text.muted.color}
+d navigation.item.focus.background {surface.800}
+d navigation.item.color {text.color}
+d navigation.item.focus.color {text.hover.color}
+d navigation.item.icon.color {surface.500}
 c button.border.radius {form.field.border.radius}
 c button.rounded.border.radius 2rem
 c button.gap 0.5rem
@@ -1080,3 +1154,171 @@ c avatar.xl.height 4rem
 c avatar.xl.font.size 2rem
 c avatar.xl.icon.size 2rem
 c avatar.xl.group.offset -1.5rem
+c accordion.transition.duration {transition.duration}
+c accordion.panel.border.width 0 0 1px 0
+c accordion.panel.border.color {content.border.color}
+c accordion.header.color {text.muted.color}
+c accordion.header.hover.color {text.color}
+c accordion.header.active.color {text.color}
+c accordion.header.padding 1.125rem
+c accordion.header.font.weight 600
+c accordion.header.background {content.background}
+c accordion.header.focus.ring.width {focus.ring.width}
+c accordion.header.focus.ring.style {focus.ring.style}
+c accordion.header.focus.ring.color {focus.ring.color}
+c accordion.header.focus.ring.offset -1px
+c accordion.header.toggle.icon.color {text.muted.color}
+c accordion.content.background {content.background}
+c accordion.content.color {text.color}
+c tabs.transition.duration {transition.duration}
+c tabs.tablist.border.width 0 0 1px 0
+c tabs.tablist.background {content.background}
+c tabs.tablist.border.color {content.border.color}
+c tabs.tab.background transparent
+c tabs.tab.border.width 0 0 1px 0
+c tabs.tab.border.color {content.border.color}
+c tabs.tab.active.border.color {primary.color}
+c tabs.tab.color {text.muted.color}
+c tabs.tab.hover.color {text.color}
+c tabs.tab.active.color {primary.color}
+c tabs.tab.padding 1rem 1.125rem
+c tabs.tab.font.weight 600
+c tabs.tab.margin 0 0 -1px 0
+c tabs.tab.gap 0.5rem
+c tabs.tab.focus.ring.width {focus.ring.width}
+c tabs.tab.focus.ring.style {focus.ring.style}
+c tabs.tab.focus.ring.color {focus.ring.color}
+c tabs.tab.focus.ring.offset -1px
+c tabs.tabpanel.background {content.background}
+c tabs.tabpanel.color {content.color}
+c tabs.tabpanel.padding 0.875rem 1.125rem 1.125rem 1.125rem
+c tabs.active.bar.background {primary.color}
+c dialog.background {overlay.modal.background}
+c dialog.border.color {overlay.modal.border.color}
+c dialog.color {overlay.modal.color}
+c dialog.border.radius {overlay.modal.border.radius}
+c dialog.shadow {overlay.modal.shadow}
+c dialog.header.padding {overlay.modal.padding}
+c dialog.title.font.size 1.25rem
+c dialog.title.font.weight 600
+c dialog.footer.gap 0.5rem
+c drawer.background {overlay.modal.background}
+c drawer.border.color {overlay.modal.border.color}
+c drawer.color {overlay.modal.color}
+c drawer.shadow {overlay.modal.shadow}
+c drawer.header.padding {overlay.modal.padding}
+c drawer.title.font.size 1.5rem
+c drawer.title.font.weight 600
+c popover.background {overlay.popover.background}
+c popover.border.color {overlay.popover.border.color}
+c popover.color {overlay.popover.color}
+c popover.border.radius {overlay.popover.border.radius}
+c popover.shadow {overlay.popover.shadow}
+c popover.content.padding {overlay.popover.padding}
+c menu.background {content.background}
+c menu.border.color {content.border.color}
+c menu.color {content.color}
+c menu.border.radius {content.border.radius}
+c menu.shadow {overlay.navigation.shadow}
+c menu.list.padding {navigation.list.padding}
+c menu.list.gap {navigation.list.gap}
+c menu.item.focus.background {navigation.item.focus.background}
+c menu.item.color {navigation.item.color}
+c menu.item.focus.color {navigation.item.focus.color}
+c menu.item.padding {navigation.item.padding}
+c menu.item.border.radius {navigation.item.border.radius}
+c menu.item.gap {navigation.item.gap}
+c menu.item.icon.color {navigation.item.icon.color}
+c menu.separator.border.color {content.border.color}
+c tooltip.max.width 12.5rem
+c tooltip.gutter 0.25rem
+c tooltip.shadow {overlay.popover.shadow}
+c tooltip.padding 0.5rem 0.75rem
+c tooltip.border.radius {overlay.popover.border.radius}
+l tooltip.background {surface.700}
+l tooltip.color {surface.0}
+d tooltip.background {surface.700}
+d tooltip.color {surface.0}
+c toast.width 25rem
+c toast.border.radius {content.border.radius}
+c toast.border.width 1px
+c toast.icon.size 1.125rem
+c toast.content.padding {overlay.popover.padding}
+c toast.content.gap 0.5rem
+c toast.summary.font.weight 500
+c toast.summary.font.size 1rem
+c toast.detail.font.weight 500
+c toast.detail.font.size 0.875rem
+l toast.blur 1.5px
+l toast.info.background color-mix(in srgb, {blue.50}, transparent 5%)
+l toast.info.border.color {blue.200}
+l toast.info.color {blue.600}
+l toast.info.detail.color {surface.700}
+l toast.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
+l toast.success.background color-mix(in srgb, {green.50}, transparent 5%)
+l toast.success.border.color {green.200}
+l toast.success.color {green.700}
+l toast.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
+l toast.warn.background color-mix(in srgb,{yellow.50}, transparent 5%)
+l toast.warn.border.color {yellow.200}
+l toast.warn.color {yellow.700}
+l toast.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
+l toast.error.background color-mix(in srgb, {red.50}, transparent 5%)
+l toast.error.border.color {red.200}
+l toast.error.color {red.700}
+l toast.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
+l toast.secondary.background {surface.100}
+l toast.secondary.border.color {surface.200}
+l toast.secondary.color {surface.600}
+l toast.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
+l toast.contrast.background {surface.900}
+l toast.contrast.border.color {surface.950}
+l toast.contrast.color {surface.50}
+l toast.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
+d toast.blur 10px
+d toast.info.background color-mix(in srgb, {blue.500}, transparent 84%)
+d toast.info.border.color color-mix(in srgb, {blue.700}, transparent 64%)
+d toast.info.color {blue.400}
+d toast.info.detail.color {surface.0}
+d toast.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
+d toast.success.background color-mix(in srgb, {green.500}, transparent 84%)
+d toast.success.border.color color-mix(in srgb, {green.700}, transparent 64%)
+d toast.success.color {green.400}
+d toast.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
+d toast.warn.background color-mix(in srgb, {yellow.500}, transparent 84%)
+d toast.warn.border.color color-mix(in srgb, {yellow.700}, transparent 64%)
+d toast.warn.color {yellow.400}
+d toast.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
+d toast.error.background color-mix(in srgb, {red.500}, transparent 84%)
+d toast.error.border.color color-mix(in srgb, {red.700}, transparent 64%)
+d toast.error.color {red.400}
+d toast.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
+d toast.secondary.background {surface.800}
+d toast.secondary.border.color {surface.700}
+d toast.secondary.color {surface.300}
+d toast.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
+d toast.contrast.background {surface.0}
+d toast.contrast.border.color {surface.100}
+d toast.contrast.color {surface.950}
+d toast.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
+c autocomplete.overlay.background {overlay.select.background}
+c autocomplete.overlay.border.color {overlay.select.border.color}
+c autocomplete.overlay.border.radius {overlay.select.border.radius}
+c autocomplete.overlay.color {overlay.select.color}
+c autocomplete.overlay.shadow {overlay.select.shadow}
+c autocomplete.list.padding {list.padding}
+c autocomplete.list.gap {list.gap}
+c autocomplete.option.focus.background {list.option.focus.background}
+c autocomplete.option.selected.background {list.option.selected.background}
+c autocomplete.option.selected.focus.background {list.option.selected.focus.background}
+c autocomplete.option.color {list.option.color}
+c autocomplete.option.focus.color {list.option.focus.color}
+c autocomplete.option.selected.color {list.option.selected.color}
+c autocomplete.option.selected.focus.color {list.option.selected.focus.color}
+c autocomplete.option.padding {list.option.padding}
+c autocomplete.option.border.radius {list.option.border.radius}
+c autocomplete.option.group.background {list.option.group.background}
+c autocomplete.option.group.color {list.option.group.color}
+c autocomplete.option.group.font.weight {list.option.group.font.weight}
+c autocomplete.option.group.padding {list.option.group.padding}
+c autocomplete.dropdown.width 2.5rem
