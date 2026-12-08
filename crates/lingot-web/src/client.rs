@@ -88,7 +88,35 @@ impl Client {
 
     async fn exchange(&self, out: &Outgoing, job: u64) -> Result<Answer, NoAnswer> {
         let req = request(out, job)?;
-        let addrs = tokio::net::lookup_host((out.host.as_str(), out.port))
+        self.connect_and_send(out.https, &out.host, out.port, req).await
+    }
+
+    /// Envoie une requête bâtie par le serveur lui-même (découverte, clés et
+    /// jeton d'un fournisseur d'identité) : mêmes règles qu'un appel
+    /// sortant (TLS vérifié, pas de redirection suivie, corps lu jusqu'à
+    /// `EFFECT_BODY_MAX + 1` octets), tout l'appel dans `timeout`.
+    pub async fn fetch(
+        &self,
+        https: bool,
+        host: &str,
+        port: u16,
+        req: Request<Full<Bytes>>,
+        timeout: Duration,
+    ) -> Result<Answer, NoAnswer> {
+        match tokio::time::timeout(timeout, self.connect_and_send(https, host, port, req)).await {
+            Ok(r) => r,
+            Err(_) => Err("timeout"),
+        }
+    }
+
+    async fn connect_and_send(
+        &self,
+        https: bool,
+        host: &str,
+        port: u16,
+        req: Request<Full<Bytes>>,
+    ) -> Result<Answer, NoAnswer> {
+        let addrs = tokio::net::lookup_host((host, port))
             .await
             .map_err(|_| "name not resolved")?;
         let mut stream = None;
@@ -100,9 +128,9 @@ impl Client {
         }
         let stream = stream.ok_or("connection refused")?;
         let _ = stream.set_nodelay(true);
-        if out.https {
+        if https {
             let connector = self.tls().ok_or("tls unavailable")?;
-            let name = ServerName::try_from(out.host.clone()).map_err(|_| "invalid host name")?;
+            let name = ServerName::try_from(host.to_string()).map_err(|_| "invalid host name")?;
             let stream = connector
                 .connect(name, stream)
                 .await

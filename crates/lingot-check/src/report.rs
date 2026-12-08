@@ -1224,6 +1224,28 @@ pub fn settings(p: &Program) -> Vec<Setting> {
             default: "null".to_string(),
         });
     }
+    // Fournisseurs d'identité : qui peut ouvrir une session (8 décembre
+    // 2026). Le nom du secret, jamais sa valeur.
+    if !c.oidc.is_empty() {
+        let list: Vec<String> = c
+            .oidc
+            .iter()
+            .map(|o| {
+                format!(
+                    "{{\"name\":{},\"issuer\":{},\"client_id\":{},\"secret_env\":{}}}",
+                    json_str(&o.name),
+                    json_str(&o.issuer),
+                    json_str(&o.client_id),
+                    json_str(&format!("{SECRET_ENV_PREFIX}{}", o.secret))
+                )
+            })
+            .collect();
+        out.push(Setting {
+            name: "[oidc]",
+            value: format!("[{}]", list.join(",")),
+            default: "[]".to_string(),
+        });
+    }
     out
 }
 
@@ -2053,6 +2075,17 @@ pub fn access_text(p: &Program) -> String {
                     "  [operator] header = {}, token_env = {} (default: no operator access)\n",
                     op.header, op.token_env
                 ),
+                ("[oidc]", _) => p
+                    .config
+                    .oidc
+                    .iter()
+                    .map(|o| {
+                        format!(
+                            "  [oidc.{}] issuer = {}, client_id = {}, client secret in {SECRET_ENV_PREFIX}{} (default: password accounts only)\n",
+                            o.name, o.issuer, o.client_id, o.secret
+                        )
+                    })
+                    .collect(),
                 _ => format!("  {} = {} (default {})\n", s.name, s.value, s.default),
             });
         }

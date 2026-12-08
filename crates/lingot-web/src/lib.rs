@@ -11,6 +11,7 @@ mod flash;
 mod limiter;
 pub mod live;
 pub mod multipart;
+pub mod oidc;
 pub mod render;
 pub mod retention;
 pub mod router;
@@ -231,7 +232,8 @@ pub fn operator_token(program: &Program) -> Option<String> {
     std::env::var(&op.token_env).ok().filter(|t| !t.is_empty())
 }
 
-/// Les secrets des effets du programme : pour chaque `secret('NOM')`, la
+/// Les secrets des effets et des fournisseurs d'identité du programme : pour
+/// chaque `secret('NOM')` et chaque `client_secret = "NOM"`, la
 /// valeur de la variable d'environnement `LINGOT_SECRET_<NOM>`. Seul endroit
 /// où elles sont lues. Rend (nom, valeur) pour ceux qui sont définis, et les
 /// noms de ceux qui manquent : variable absente, vide, ou dont la valeur ne
@@ -255,7 +257,7 @@ fn missing_secrets(missing: &[String]) -> String {
         .map(|n| format!("`{}{n}`", lingot_check::ir::SECRET_ENV_PREFIX))
         .collect();
     format!(
-        "missing secret(s) for the effects: set the environment variable(s) {} (one line, no control character)",
+        "missing secret(s) for the effects or the identity providers: set the environment variable(s) {} (one line, no control character)",
         vars.join(", ")
     )
 }

@@ -2,7 +2,7 @@ path: /docs/access/
 section: docs
 title: Access, writes and accounts in Lingot
 h1: Access and accounts
-description: Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens and login limits.
+description: Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens, login limits and identity providers (OIDC).
 ---
 <p class="lede">Lingot denies by default: a view or an action without a rule does not compile, and an action only modifies rows its rule controls. This page says what the compiler checks, and how to write accounts.</p>
 
@@ -276,6 +276,27 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li><code>[auth] signups_per_minute</code> (300 by default) bounds sign-ups per client, successful or not.</li>
 <li>Password hashing goes through a bounded queue, with at most 10 requests at a time per client (the IPv4 address, or the /64 prefix in IPv6): a burst gets <code>rate_limited</code> instead of holding the server.</li>
 <li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address.</li>
+</ul>
+
+<h2 id="oidc">Sign-in through an identity provider (OIDC)</h2>
+<p>An account can also sign in with Google, Microsoft or any OpenID Connect provider. Nothing to write in the source: one section of <code>lingot.toml</code> per provider, and a link on the sign-in page.</p>
+```toml
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # the name of the secret: LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+```
+```html
+<a href="/_lingot/oidc/google/start?then=/account">Continue with Google</a>
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+```
+<ul>
+<li>Lingot serves the authorization code flow with PKCE (S256), <code>state</code> and <code>nonce</code>, and checks the identity token itself: RS256 or ES256 signature by the provider's published keys, issuer, audience, expiry, <code>nonce</code>. Any other algorithm is refused.</li>
+<li>The account is linked to the identity at the provider (issuer and <code>sub</code>), <strong>never to the e-mail address</strong>. The first sign-in creates the account with the address the provider says is verified, without a password, under the same limit as sign-up. An address already held by another account is refused (<code>email_taken</code>): nobody takes over an account by claiming its address at another provider.</li>
+<li>Success: a fresh session, as after a password, then back to <code>then</code> (a path of the same site, otherwise <code>/</code>). Failure: back to the sign-in page with <code>request.error</code> (<code>oidc_state</code>, <code>oidc_denied</code>, <code>oidc_invalid</code>, <code>oidc_unavailable</code>, <code>email_unverified</code>, <code>email_taken</code>, <code>rate_limited</code>).</li>
+<li><code>https://</code> only; <code>allow_http = true</code> admits a test provider on the local machine. <code>lingot serve</code> does not start without the secret. A link to an undeclared provider does not compile (E0514), and <code>lingot access</code> lists the providers among the settings.</li>
+<li>Not yet: linking an identity to an existing account, running an action of the application at the first sign-in, signing out at the provider.</li>
 </ul>
 
 <h2 id="review">Reviewing security</h2>

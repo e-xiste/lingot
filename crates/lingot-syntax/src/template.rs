@@ -98,6 +98,10 @@ pub struct Template {
     /// position de l'attribut. Le vérificateur refuse celles qui désignent
     /// un `download` servi en pièce jointe (E0513).
     pub images: Vec<(Vec<Option<String>>, Span)>,
+    /// Fournisseurs d'identité nommés par un lien de connexion
+    /// `/_lingot/oidc/<nom>/start` : (nom, position). Le vérificateur exige
+    /// une section `[oidc.<nom>]` (E0514).
+    pub oidc: Vec<(String, Span)>,
     /// Position du premier attribut `lingot-live` de ce gabarit, s'il porte
     /// une zone.
     pub live: Option<Span>,
@@ -188,6 +192,7 @@ struct P<'a> {
     forms: Vec<FormInfo>,
     statics: Vec<(String, Span)>,
     images: Vec<(Vec<Option<String>>, Span)>,
+    oidc: Vec<(String, Span)>,
     open_form: Option<usize>,
     depth: usize,
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
@@ -224,6 +229,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         forms: Vec::new(),
         statics: Vec::new(),
         images: Vec::new(),
+        oidc: Vec::new(),
         open_form: None,
         depth: 0,
         live: None,
@@ -256,6 +262,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             forms: p.forms,
             statics: p.statics,
             images: p.images,
+            oidc: p.oidc,
             live: p.first_live,
             live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
@@ -973,6 +980,27 @@ impl<'a> P<'a> {
         let ok_local = (first.starts_with('/') && !first.starts_with("//") && !first.starts_with("/\\"))
             || first.starts_with('?')
             || first.starts_with('#');
+        if ok_local && let Some(rest) = first.strip_prefix("/_lingot/oidc/") {
+            // Lien de connexion par un fournisseur d'identité : chemin écrit
+            // en entier, seule la chaîne de requête peut varier.
+            let path_end = rest.find(['?', '#']);
+            let path = &rest[..path_end.unwrap_or(rest.len())];
+            let name = path.strip_suffix("/start").filter(|n| !n.contains('/'));
+            match name {
+                Some(name) if !dynamic || path_end.is_some() => {
+                    self.oidc.push((name.to_string(), span));
+                    return Ok(());
+                }
+                _ => {
+                    return self.fail(
+                        "E0514",
+                        span,
+                        format!("sign-in link in attribute `{attr}` is not `/_lingot/oidc/<provider>/start`"),
+                        "write the path in full, for example `<a href=\"/_lingot/oidc/google/start?then=/account\">`: only the query string after `?` may hold an interpolation",
+                    );
+                }
+            }
+        }
         if ok_local {
             // Un fichier statique est nommé en entier : `lingot check` vérifie qu'il existe.
             if let Some(rest) = first.strip_prefix("/static/")

@@ -216,6 +216,71 @@ pub fn password_hash(r: &impl Reader, user: u64) -> Result<Option<String>, ExecE
 /// Crée un utilisateur. `email` est en minuscules et valide ; `hash` vient de
 /// `hash_password`.
 pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i64) -> Result<u64, ExecError> {
+    let id = insert_user(w, schema, email, now)?;
+    w.put(TREE_AUTH_PW, &id_key(id), hash.as_bytes())?;
+    Ok(id)
+}
+
+/// Préfixe, dans `meta`, des liaisons d'un compte à une identité d'un
+/// fournisseur OIDC (8 décembre 2026) : clé `auth:oidc:` + longueur de
+/// l'émetteur (2 octets) + émetteur + `sub`, valeur : le compte (8 octets).
+/// Ni arbre nouveau ni changement de format, comme l'index des sessions par
+/// compte : un binaire plus ancien ignore ces clés, et un compte créé par un
+/// fournisseur n'a pas de mot de passe (il ne s'y connecte pas).
+const OIDC_LINK: &[u8] = b"auth:oidc:";
+
+/// Longueur au plus d'un émetteur et d'un `sub` (OpenID Connect Core,
+/// 2 : 255 caractères ASCII pour `sub`).
+pub const OIDC_ID_MAX: usize = 255;
+
+fn oidc_key(issuer: &str, sub: &str) -> Vec<u8> {
+    let mut k = Vec::with_capacity(OIDC_LINK.len() + 2 + issuer.len() + sub.len());
+    k.extend_from_slice(OIDC_LINK);
+    k.extend_from_slice(&(issuer.len() as u16).to_be_bytes());
+    k.extend_from_slice(issuer.as_bytes());
+    k.extend_from_slice(sub.as_bytes());
+    k
+}
+
+/// Le compte lié à l'identité (`issuer`, `sub`). Jamais par l'adresse.
+pub fn oidc_user(r: &impl Reader, issuer: &str, sub: &str) -> Result<Option<u64>, ExecError> {
+    if issuer.len() > OIDC_ID_MAX || sub.is_empty() || sub.len() > OIDC_ID_MAX {
+        return Ok(None);
+    }
+    let mut buf = Vec::new();
+    if r.get(TREE_META, &oidc_key(issuer, sub), &mut buf)?
+        && let Ok(a) = <[u8; 8]>::try_from(buf.as_slice())
+    {
+        return Ok(Some(u64::from_be_bytes(a)));
+    }
+    Ok(None)
+}
+
+/// Crée un compte sans mot de passe lié à l'identité (`issuer`, `sub`), ou
+/// rend celui qui lui est déjà lié (deux connexions simultanées d'une même
+/// personne). `email` est en minuscules et valide ; prise par un autre
+/// compte : `email_taken`, rien n'est écrit et aucune liaison n'est faite.
+pub fn create_oidc_user(
+    w: &WriteTx,
+    schema: &Schema,
+    issuer: &str,
+    sub: &str,
+    email: &str,
+    now: i64,
+) -> Result<u64, ExecError> {
+    if issuer.len() > OIDC_ID_MAX || sub.is_empty() || sub.len() > OIDC_ID_MAX {
+        return Err(ExecError::Failed("oidc_invalid".into()));
+    }
+    if let Some(user) = oidc_user(w, issuer, sub)? {
+        return Ok(user);
+    }
+    let id = insert_user(w, schema, email, now)?;
+    w.put(TREE_META, &oidc_key(issuer, sub), &id.to_be_bytes())?;
+    Ok(id)
+}
+
+/// Insère la ligne d'`auth_user`, sans mot de passe.
+fn insert_user(w: &WriteTx, schema: &Schema, email: &str, now: i64) -> Result<u64, ExecError> {
     let mark = w.mark();
     // À la seconde, comme `now()`.
     let mut vals = [
@@ -224,10 +289,7 @@ pub fn create_user(w: &WriteTx, schema: &Schema, email: &str, hash: &str, now: i
         Value::Ts(now.div_euclid(1_000_000) * 1_000_000),
     ];
     match insert_row(w, schema, TABLE_AUTH_USER, &mut vals, false) {
-        Ok(Some(id)) => {
-            w.put(TREE_AUTH_PW, &id_key(id), hash.as_bytes())?;
-            Ok(id)
-        }
+        Ok(Some(id)) => Ok(id),
         Ok(None) | Err(WriteError::Unique(..)) => {
             w.rollback_to(mark)?;
             Err(ExecError::Failed("email_taken".into()))
@@ -648,6 +710,17 @@ mod tests {
             hex(&mac),
             "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
         );
+    }
+
+    /// Une identité est le couple (émetteur, `sub`) : deux couples qui
+    /// s'écrivent pareil bout à bout restent deux clés.
+    #[test]
+    fn oidc_keys_keep_issuer_and_subject_apart() {
+        assert_ne!(oidc_key("https://a.example", "bc"), oidc_key("https://a.exampleb", "c"));
+        assert_ne!(oidc_key("https://a.example", "x"), oidc_key("https://b.example", "x"));
+        assert!(oidc_key("i", "s").starts_with(OIDC_LINK));
+        // Ni l'index des sessions (`auth:su:`) ni rien d'autre ne commence ainsi.
+        assert!(!BY_USER.starts_with(OIDC_LINK) && !OIDC_LINK.starts_with(BY_USER));
     }
 
     #[test]

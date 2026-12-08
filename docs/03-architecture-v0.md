@@ -175,6 +175,16 @@ Les routes sont connues à la compilation : pages, actions de formulaire (`POST 
 - Les adresses e-mail sont mises en minuscules à l'inscription et à la connexion.
 - Limitation des tentatives de connexion par adresse e-mail et par client : 10 échecs par fenêtre glissante de soixante secondes par défaut (`[auth] login_attempts_per_minute`).
 
+### Connexion par un fournisseur d'identité (8 décembre 2026)
+
+Module `lingot-web/src/oidc.rs`, routes `GET /_lingot/oidc/<nom>/start` et `/callback` ajoutées au routeur pour chaque section `[oidc.<nom>]`.
+
+- **Flux.** `start` tire `state`, `nonce` et le vérificateur PKCE (32 octets du système chacun), garde le flux en mémoire sous l'empreinte du `state` avec l'empreinte du cookie `lingot_oidc` du navigateur (`Path=/_lingot/oidc/`, `HttpOnly`, `SameSite=Lax`, dix minutes), et renvoie au point d'autorisation (`code_challenge_method=S256`). `callback` retire le flux (usage unique, même en cas d'échec), exige le même cookie et le même fournisseur, refuse un `iss` de retour différent (RFC 9207), échange le code au point de jeton (`client_secret_basic`, sinon `client_secret_post` si la découverte ne propose que lui), puis vérifie le jeton d'identité.
+- **Bornes.** 10 000 flux en attente au plus (`busy`), 30 flux commencés par minute et par client (IPv4, /64 en IPv6 ; `rate_limited`). Appels sortants par le client des effets (`client.rs`, TLS vérifié par rustls et `webpki-roots`, aucune redirection suivie), 10 s chacun, corps de 64 Kio au plus. Découverte et JWKS en cache une heure, lus sous un verrou asynchrone (deux requêtes ne font pas deux fois le même appel) ; une clé inconnue fait relire le JWKS une fois par minute au plus ; une découverte manquée n'est retentée qu'après dix secondes.
+- **Jeton.** JWS compact, en-tête et charge JSON sans clé en double, `crit` refusé. RS256 (`RSA_PKCS1_2048_8192_SHA256`) et ES256 (`ECDSA_P256_SHA256_FIXED`) par `ring` ; tout autre `alg` (`none`, HS256...) est refusé avant le choix de la clé. Clé : celle du `kid`, de même type et d'`alg` compatible, ou la seule clé du type sans `kid`. Affirmations : `iss` égal octet pour octet à `issuer`, `aud` qui nomme `client_id`, `azp` obligatoire et égal s'il y a plusieurs audiences, `exp` et `nbf` à 60 s près, `iat` ni futur ni plus vieux que dix minutes, `nonce` comparé en temps constant, `sub` de 1 à 255 octets. Heure réelle, jamais l'horloge de la source.
+- **Compte.** Liaison (émetteur, `sub`) → compte dans `meta` (`auth:oidc:` + longueur de l'émetteur + émetteur + `sub`), sans arbre ni format nouveaux. Une première connexion passe par `signups_per_minute`, exige une adresse avec `email_verified: true` et libre, puis crée le compte (sans mot de passe) et sa liaison dans la même transaction (`Write::Oidc`). La session est toujours neuve ; celle que portait le navigateur est fermée.
+- **Échecs.** 303 vers `login_page` avec le code dans le cookie flash (`request.error`), détail sans valeur secrète dans `X-Lingot-Error`. Le journal des requêtes n'écrit que le chemin : ni code, ni `state`.
+
 ### Gabarits
 
 Les gabarits sont compilés au démarrage en une suite d'instructions : texte littéral, sortie échappée, boucle, condition, inclusion. Le contexte d'échappement (texte, attribut, URL) est déterminé à la compilation à partir de la position dans le HTML.
