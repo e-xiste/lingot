@@ -386,7 +386,7 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 
 Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page. Une colonne à alias pointé se lit par son chemin entier : `{{b.service.name}}` (section « Forme des réponses de l'API »).
 
-Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error` (code de la dernière action échouée), `request.error_field` et `request.input.<champ>` (champ en cause et valeurs saisies de cet échec, section « Erreurs de formulaire et pages d'erreur ») et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
+Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.lang` (langue de la requête, section « Traductions »), `request.error` (code de la dernière action échouée), `request.error_field` et `request.input.<champ>` (champ en cause et valeurs saisies de cet échec, section « Erreurs de formulaire et pages d'erreur ») et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
 
 Expressions de `#if` : un chemin (faux si `null`, `false`, chaîne vide ou liste vide), `==`, `!=`, `and`, `or`, `not`, et les littéraux.
 
@@ -1211,6 +1211,7 @@ Liste complète des codes :
 | E0106 | Imbrication ou condition trop grande |
 | E0107 | Fichier source illisible |
 | E0108 | Fichier statique refusé |
+| E0109 | Catalogue de messages invalide (`messages/<code>.toml`) |
 | E0110 | Construction SQL hors du sous-ensemble |
 | E0120 | Syntaxe de gabarit |
 | E0130 | `lingot.toml` invalide |
@@ -1240,6 +1241,8 @@ Liste complète des codes :
 | E0224 | Historique invalide (`with history`, `history(t)`) |
 | E0225 | Recherche plein texte invalide (`matches`) |
 | E0226 | Recherche géographique invalide (`within`, `inside`) |
+| E0227 | Appel de message invalide (`{{t ...}}`) |
+| E0228 | Catalogues incohérents ou message inutilisé |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -1268,6 +1271,8 @@ Liste complète des codes :
 | E0511 | Déclaration `layout` invalide |
 | E0512 | Zone `lingot-live` invalide |
 | E0513 | `<img src>` vers un `download` servi en pièce jointe |
+| E0515 | Lien de langue invalide ou `<html>` sans `lang="{{request.lang}}"` |
+| E0516 | Texte écrit dans un gabarit d'une application à plusieurs langues |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -2296,3 +2301,36 @@ Tout serveur `lingot serve` (et `lingot dev`) mesure, garde et montre son propre
 **Terminal.** `lingot monitor <app> [--json]` : résumé (dernière minute, depuis le démarrage, processus, tâches, routes, dernières erreurs) et l'adresse du tableau de bord. `lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=...] [--status=5xx] [--since=1h] [--id=...] [--q=...] [--limit=50]` lit le journal sur disque (serveur en marche ou arrêté, avec les droits du compte qui possède la base) ; `--follow` suit les nouvelles lignes.
 
 **Alertes (facultatives).** Section `[monitor.alerts]` de `lingot.toml` : `webhook = "https://..."`, `secret = "NOM"` (lu dans `LINGOT_SECRET_NOM`, envoyé en `Authorization: Bearer`), et au moins un seuil : `error_rate_percent` (taux de `5xx` sur 5 minutes, 20 requêtes au moins), `p95_ms` (p95 d'une route sur la dernière minute, 10 requêtes au moins), `jobs_pending` (tâches en attente). Jugées chaque minute ; une alerte part après 3 jugements consécutifs au-delà du seuil, sa fin après 3 en deçà ; un `POST` JSON par le client sortant des effets (TLS vérifié), sans nouvelle tentative, inscrit au journal. Une section mal formée ne compile pas (E0130).
+
+## Traductions (8 décembre 2026)
+
+Une application peut parler plusieurs langues. Le texte des gabarits vient alors de catalogues, un par langue, tous vérifiés à la compilation.
+
+```toml
+# lingot.toml
+[i18n]
+languages = "fr en"   # codes séparés par une espace ; la première est la langue par défaut
+```
+
+Codes admis : `en`, `fr`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `zh`, `ko`. Pas de variante régionale (`fr-CA`), pas de code en double (E0130).
+
+**Catalogues.** `messages/<code>.toml`, un par langue déclarée, ni plus ni moins (E0109). Format : une ligne `clé = "texte"` par message, commentaires `#`, lignes vides ; ni section, ni tableau, ni autre type de valeur. Clé : segments `[a-z][a-z0-9_]*` séparés par des points, 120 caractères au plus ; une clé n'en prolonge pas une autre (`a` et `a.b` ensemble sont refusés). Texte : non vide, 2 000 caractères au plus, échappements `\"` et `\\` seuls, paramètres `{nom}` (10 au plus), aucune balise (`<` suivi d'une lettre, de `/` ou de `!`) : un message est du texte, échappé à la sortie. Fichier : 1 Mio, 10 000 clés au plus. Toute faute de format est E0109.
+
+**Pluriel.** Une clé qui varie avec un nombre a deux formes, `clé.one` et `clé.other` ; `ja`, `zh` et `ko` n'ont que `clé.other`. `{count}` y est obligatoire comme paramètre de l'appel. Formes : `one` pour 1 en `en`, `de`, `es`, `it`, `nl` ; pour 0 et 1 en `fr` et `pt` ; `other` sinon. Les formes `zero`, `two`, `few`, `many` sont refusées (E0109).
+
+**Accord des catalogues (E0228).** Chaque clé existe dans chaque langue, avec les mêmes paramètres, plurielle partout ou nulle part ; chaque clé est appelée par au moins un gabarit. L'erreur est donnée dans le catalogue de la première langue qui a la clé, ou dans celui à qui elle manque.
+
+**Appel.** `{{t 'clé'}}`, `{{t 'clé' nom=chemin count=chemin}}` : la clé entre apostrophes, puis un `nom=chemin` par paramètre du message, ni plus ni moins, dans un ordre quelconque. La valeur est un chemin de gabarit, jamais un littéral (E0120 pour la forme, E0227 pour le reste : clé inconnue, avec les clés voisines proposées ; forme plurielle appelée directement ; paramètre en trop ou manquant ; `count` qui n'est pas un `int` ; liste). Le résultat est échappé comme une sortie `{{chemin}}` : texte ou attribut. Un appel dans un attribut d'URL est refusé (E0227).
+
+**Valeurs écrites selon la langue.** Dans un message seulement (une sortie `{{x}}` ne change pas) : `int` avec séparateur de milliers (`12 345` en français, `12,345` en anglais), `decimal` avec le séparateur décimal de la langue, `date` en toutes lettres (`8 décembre 2026`, `December 8, 2026`), `timestamp` avec l'heure, au fuseau `[server] timezone` (`8 décembre 2026 à 14:05`, `December 8, 2026 at 2:05 PM`), `text` et `id` tels quels, `null` vide. `bool`, énumération, `json` et `file` sont refusés (E0227) : on choisit le message par `{{#if}}`.
+
+**Langue d'une requête.** Dans l'ordre : le cookie `lingot_lang` s'il nomme une langue déclarée ; sinon `Accept-Language` (poids `q` respectés, code exact puis langue de base, `*` et `q=0` ignorés, 1 Kio et 32 entrées lus au plus) ; sinon la première langue déclarée. `{{request.lang}}` la donne ; la réponse porte `Content-Language`. Sans `[i18n]`, `request.lang` est inconnu (E0505).
+
+**Changer de langue.** `GET /_lingot/lang/<code>?then=/chemin` pose le cookie `lingot_lang` (`HttpOnly`, `SameSite=Lax`, un an, `Secure` derrière un mandataire HTTPS) et renvoie (303) vers `then` s'il est un chemin local, sinon vers `/`. Un autre paramètre répond 400, un code non déclaré 404. Un lien vers `/_lingot/lang/<code>` d'une langue non déclarée, ou sans `[i18n]`, ne compile pas (E0515). Ce n'est qu'une préférence d'affichage : pas de jeton CSRF.
+
+**Ce qui est vérifié en plus quand il y a deux langues ou plus.**
+
+- `<html>` porte exactement `lang="{{request.lang}}"` (E0515).
+- Aucun texte écrit : contenu d'élément, ou attributs `alt`, `title`, `placeholder`, `aria-label`, `label`, qui contient une lettre hors d'une référence HTML (`&nbsp;`) est refusé (E0516), avec la correction : une clé et un `{{t}}`. Les ponctuations, nombres et symboles restent libres.
+
+**Limites.** Les pages d'erreur intégrées (phrase de Lingot) restent en anglais ; un `<meta content>` ne se traduit pas (aucune interpolation dans `<meta>`) ; pas de variante régionale, pas de langue à d'autres formes de pluriel, une accolade littérale ne s'écrit pas dans un message.
