@@ -96,5 +96,15 @@ settings.avatar_hint = "JPEG, PNG or WebP image (12 MB at most, reduced to 256 p
 settings.upload = "Upload"
 settings.remove_avatar = "Remove the avatar"
 settings.api = "API"
+settings.data = "My data"
+settings.export_posts = "Download my posts (CSV, for Excel or LibreOffice)"
 settings.token_once = "API token, shown only once:"
 settings.create_token = "Create an API token"
+
+# Headers of the CSV export of the settings page (download "/settings/posts.csv" ... as csv).
+csv.my_posts_export.id = "Number"
+csv.my_posts_export.created_at = "Date"
+csv.my_posts_export.body = "Post"
+csv.my_posts_export.reply_to = "In reply to"
+csv.my_posts_export.like_count = "Likes"
+csv.my_posts_export.reply_count = "Replies"

@@ -271,39 +271,66 @@ async fn changed(signal: Option<&mut watch::Receiver<u64>>) -> bool {
     }
 }
 
-/// Corps d'une réponse : entier, ou flux d'événements.
+/// Corps d'une réponse : entier, flux d'événements, ou export CSV
+/// (`download ... as csv`) lu par paquets.
 pub enum Body {
     Full(Full<Bytes>),
     Stream(mpsc::Receiver<Bytes>),
+    /// Un `Err` interrompt la réponse : hyper ferme la connexion sans le
+    /// dernier morceau, et le navigateur voit un téléchargement échoué.
+    Export(mpsc::Receiver<Result<Bytes, Cut>>),
 }
+
+/// Un export interrompu (borne de lignes, règle, budget, arrêt, client
+/// muet).
+#[derive(Debug)]
+pub struct Cut;
+
+impl std::fmt::Display for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("export interrupted")
+    }
+}
+
+impl std::error::Error for Cut {}
 
 impl hyper::body::Body for Body {
     type Data = Bytes;
-    type Error = std::convert::Infallible;
+    type Error = Cut;
 
     fn poll_frame(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
         match self.get_mut() {
-            Body::Full(f) => Pin::new(f).poll_frame(cx),
+            Body::Full(f) => Pin::new(f).poll_frame(cx).map(|o| o.map(|r| r.map_err(|e| match e {}))),
             Body::Stream(rx) => rx.poll_recv(cx).map(|b| b.map(|b| Ok(Frame::data(b)))),
+            Body::Export(rx) => rx.poll_recv(cx).map(|b| b.map(|b| b.map(Frame::data))),
         }
     }
 
     fn is_end_stream(&self) -> bool {
         match self {
             Body::Full(f) => f.is_end_stream(),
-            Body::Stream(_) => false,
+            Body::Stream(_) | Body::Export(_) => false,
         }
     }
 
     fn size_hint(&self) -> SizeHint {
         match self {
             Body::Full(f) => f.size_hint(),
-            Body::Stream(_) => SizeHint::default(),
+            Body::Stream(_) | Body::Export(_) => SizeHint::default(),
         }
     }
 }
 
-pub fn full(resp: Resp) -> Response<Body> {
+/// Le corps d'une réponse de `App::handle` : entier, sauf pour un export
+/// CSV, qui porte son flux dans une extension (`csv::Streamed`).
+pub fn full(mut resp: Resp) -> Response<Body> {
+    if let Some(rx) = resp
+        .extensions_mut()
+        .remove::<crate::csv::Streamed>()
+        .and_then(|s| s.take())
+    {
+        return resp.map(|_| Body::Export(rx));
+    }
     resp.map(Body::Full)
 }
 

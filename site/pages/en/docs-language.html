@@ -347,6 +347,39 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <li>An avatar: <code>avatar file as image(256)</code>. From 16 to 4096 px.</li>
 </ul>
 
+<h3 id="exports">CSV exports and printable documents</h3>
+<p>A list downloads for Excel or LibreOffice when a <code>download</code> route ends with <code>as csv</code>.</p>
+```lingot
+view my_entries(q text = null) as
+  select e.id, e.created_at, e.label, e.amount
+  from entries e
+  where e.owner = session.user_id and (:q is null or contains(lower(e.label), lower(:q)))
+  order by e.created_at desc, e.id desc
+  page 500;
+policy my_entries: authenticated;
+
+download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
+```
+```html
+<a href="/exports/entries.csv?q={{params.q}}" download>CSV</a>
+```
+<ul>
+<li>The view is a list (<code>page n</code>: every page is read; or <code>limit n</code>), one value per column. The last path segment is the file name, written literally: lowercase letters, digits, <code>.</code>, <code>_</code>, <code>-</code>, ending in <code>.csv</code>. No file name comes from data.</li>
+<li>Access is the view's, judged before the first byte: anonymous visitor sent to the login page, 403, 400, the code of a <code>check</code>.</li>
+<li>UTF-8 with a BOM (accents open correctly in Excel), CRLF line ends, quoting per RFC 4180. In a translated application each column header is the message <code>csv.&lt;view&gt;.&lt;column&gt;</code>, and in French, German, Spanish, Italian, Portuguese or Dutch the separator is <code>;</code> with a decimal comma, as Excel expects.</li>
+<li>A cell starting with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a line end is written <code>"'=..."</code>: the spreadsheet shows it and never runs it.</li>
+<li>Read in chunks of 1,000 rows, the server's memory does not depend on the volume: a million rows (70 MB) leave in one second, under 40 MiB. Beyond <code>[server] max_export_rows</code> (one million), the download fails instead of delivering a truncated file. Eight exports at once, two per account.</li>
+</ul>
+<p>A document to print (invoice, record, statement) is an ordinary page with a print style sheet in <code>static/</code>. The browser breaks the pages and saves as PDF (Ctrl+P). Lingot does not produce PDF on the server: a PDF library would need its own layout engine and fonts, which the browser already has.</p>
+```css
+@page { size: A4; margin: 15mm; }
+@media print {
+  header, nav, form { display: none; }
+  tr, .line { break-inside: avoid; }
+  .invoice + .invoice { break-before: page; }
+}
+```
+
 <h2 id="errors">Compiler errors</h2>
 <p>Every error has a stable code, a position, a message in English and a <code>fix</code> field that says what to write. <code>lingot check app --json</code> returns them in a form an agent can read, and the MCP server serves one sheet per code (<code>lingot://erreurs/E0305</code>): cause, faulty example, corrected example.</p>
 <div class="table-scroll">

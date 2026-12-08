@@ -433,6 +433,13 @@ pub fn check(src: &SourceSet) -> Checked {
         &catalogs,
         &unreadable,
         &templates,
+        &decls
+            .iter()
+            .filter_map(|d| match d {
+                Decl::Download(x) if x.csv => Some(x.view.name.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
         &files,
         &mut errs,
     );

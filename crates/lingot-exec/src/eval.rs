@@ -2061,6 +2061,44 @@ fn view_admitted<R: Reader>(
         Some(l) if view.page_max().is_some_and(|m| (1..=m).contains(&l)) => Some(l),
         Some(_) => return Err(ExecError::Failed("invalid_param".into())),
     };
+    view_page(ex, s, view, cursor, page)
+}
+
+/// Un paquet d'un export CSV (`download ... as csv`) : la vue entière,
+/// règle et `check` compris, pour `size` lignes au plus à partir de
+/// `cursor`, quelle que soit sa taille de page déclarée. Une vue à `limit`
+/// rend ses lignes en un seul paquet, sans curseur suivant.
+#[allow(clippy::too_many_arguments)]
+pub fn run_view_export<R: Reader>(
+    schema: &Schema,
+    r: &R,
+    view: &View,
+    params: &[Value],
+    user: Option<u64>,
+    cursor: Option<&str>,
+    size: u64,
+    now: i64,
+) -> Result<ViewResult, ExecError> {
+    let ex = Exec::new(schema, r, params, user, now);
+    let mut s = Slots::new(view.nslots);
+    check_policy(&ex, &view.policy, &mut s)?;
+    for k in &view.checks {
+        if !matches!(ex.eval(&k.cond, &mut s)?, Value::Bool(true)) {
+            return Err(ExecError::Failed(k.code.clone()));
+        }
+    }
+    let page = view.paged().then_some(size.max(1));
+    view_page(&ex, &mut s, view, cursor, page)
+}
+
+/// La requête d'une vue admise, pour une taille de page donnée.
+fn view_page<R: Reader>(
+    ex: &Exec<'_, R>,
+    s: &mut Slots,
+    view: &View,
+    cursor: Option<&str>,
+    page: Option<u64>,
+) -> Result<ViewResult, ExecError> {
     let cursor = match cursor {
         Some(c) if view.paged() => Some(
             crate::auth::b64_decode_max(c, crate::auth::CURSOR_MAX)

@@ -54,6 +54,7 @@ path = "data/notes.redb"
 <tr><th><code>[server] timezone</code></th><td>UTC</td><td>Fuseau IANA de <code>today()</code>, <code>extract</code> et <code>date(...)</code>.</td></tr>
 <tr><th><code>[server] proxies</code></th><td>0</td><td>Mandataires de confiance devant Lingot (0 à 4) : l'adresse du client est lue dans <code>X-Forwarded-For</code>.</td></tr>
 <tr><th><code>[server] max_rows_read</code></th><td>200 000</td><td>Lignes qu'une vue ou une action peut lire (1 000 à 100 000 000).</td></tr>
+<tr><th><code>[server] max_export_rows</code></th><td>1 000 000</td><td>Lignes qu'un export CSV (<code>download ... as csv</code>) envoie au plus (1 000 à 10 000 000) ; au-delà, le téléchargement échoue.</td></tr>
 <tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Page déclarée où renvoyer un visiteur anonyme.</td></tr>
 <tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Longueur minimale d'un mot de passe (1 à 128).</td></tr>
 <tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Échecs de connexion admis par adresse et par client, sur une minute glissante.</td></tr>

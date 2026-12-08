@@ -966,6 +966,7 @@ pub struct Route {
     /// Chemin ; pour un `schedule`, sa période (`every 1 minute`).
     pub path: String,
     /// `page`, `form`, `expose`, `download`, `image` (`download ... as image`),
+    /// `csv` (`download ... as csv`),
     /// `schedule`, `effect`, `static`, `health`.
     pub via: &'static str,
     /// Règle qui garde la route : `public` ou `authenticated` pour une page
@@ -1031,7 +1032,13 @@ pub fn routes(p: &Program) -> Vec<Route> {
         out.push(Route {
             method: "get",
             path: d.path.clone(),
-            via: if d.image { "image" } else { "download" },
+            via: if d.image {
+                "image"
+            } else if d.csv.is_some() {
+                "csv"
+            } else {
+                "download"
+            },
             policy: p.views[d.view].policy_text.clone(),
             targets: vec![view_target(p, d.view, "")],
         });
@@ -1203,6 +1210,7 @@ pub fn settings(p: &Program) -> Vec<Setting> {
         }
     };
     num("[server] max_rows_read", c.max_rows_read, DEFAULT_MAX_ROWS_READ);
+    num("[server] max_export_rows", c.max_export_rows, DEFAULT_MAX_EXPORT_ROWS);
     num("[server] proxies", c.proxies as u64, 0);
     num(
         "[auth] login_attempts_per_minute",

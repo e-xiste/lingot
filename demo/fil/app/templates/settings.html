@@ -12,6 +12,8 @@
     {{/if}}
   </div>
 </div>
+<h2>{{t 'settings.data'}}</h2>
+<p><a href="/settings/posts.csv" download>{{t 'settings.export_posts'}}</a></p>
 <h2>{{t 'settings.api'}}</h2>
 {{#if request.result.token}}
 <p>{{t 'settings.token_once'}} <code>{{request.result.token}}</code></p>

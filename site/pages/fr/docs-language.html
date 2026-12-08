@@ -347,6 +347,39 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <li>Un avatar : <code>avatar file as image(256)</code>. De 16 à 4096 px.</li>
 </ul>
 
+<h3 id="exports">Exports CSV et documents imprimables</h3>
+<p>Une liste se télécharge pour Excel ou LibreOffice quand une route <code>download</code> se termine par <code>as csv</code>.</p>
+```lingot
+view my_entries(q text = null) as
+  select e.id, e.created_at, e.label, e.amount
+  from entries e
+  where e.owner = session.user_id and (:q is null or contains(lower(e.label), lower(:q)))
+  order by e.created_at desc, e.id desc
+  page 500;
+policy my_entries: authenticated;
+
+download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
+```
+```html
+<a href="/exports/entries.csv?q={{params.q}}" download>CSV</a>
+```
+<ul>
+<li>La vue est une liste (<code>page n</code> : toutes les pages sont lues ; ou <code>limit n</code>), une valeur par colonne. Le dernier segment du chemin est le nom du fichier, écrit en dur : minuscules, chiffres, <code>.</code>, <code>_</code>, <code>-</code>, fini par <code>.csv</code>. Aucun nom de fichier ne vient d'une donnée.</li>
+<li>L'accès est celui de la vue, jugé avant le premier octet : visiteur anonyme renvoyé à la connexion, 403, 400, code d'un <code>check</code>.</li>
+<li>UTF-8 avec BOM (les accents s'ouvrent justes dans Excel), fins de ligne CRLF, guillemets selon la RFC 4180. Dans une application traduite, l'en-tête de chaque colonne est le message <code>csv.&lt;vue&gt;.&lt;colonne&gt;</code>, et en français, allemand, espagnol, italien, portugais ou néerlandais le séparateur est <code>;</code> et la virgule décimale, comme Excel l'attend.</li>
+<li>Une cellule qui commence par <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, une tabulation ou une fin de ligne est écrite <code>"'=..."</code> : le tableur l'affiche, il ne l'exécute jamais.</li>
+<li>Lu par paquets de 1 000 lignes, la mémoire du serveur ne dépend pas du volume : un million de lignes (70 Mo) partent en une seconde, sous 40 Mio. Au-delà de <code>[server] max_export_rows</code> (un million), le téléchargement échoue au lieu de livrer un fichier tronqué. Huit exports à la fois, deux par compte.</li>
+</ul>
+<p>Un document à imprimer (facture, fiche, relevé) est une page ordinaire avec une feuille d'impression dans <code>static/</code>. Le navigateur coupe les pages et enregistre en PDF (Ctrl+P). Lingot ne produit pas de PDF côté serveur : une bibliothèque PDF demanderait son propre moteur de mise en page et ses polices, que le navigateur a déjà.</p>
+```css
+@page { size: A4; margin: 15mm; }
+@media print {
+  header, nav, form { display: none; }
+  tr, .line { break-inside: avoid; }
+  .invoice + .invoice { break-before: page; }
+}
+```
+
 <h2 id="erreurs">Erreurs du compilateur</h2>
 <p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent, et le serveur MCP sert une fiche par code (<code>lingot://erreurs/E0305</code>) : cause, exemple fautif, exemple corrigé.</p>
 <div class="table-scroll">

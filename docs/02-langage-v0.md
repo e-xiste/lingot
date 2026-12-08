@@ -811,7 +811,7 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 {{#each photos.rows as p}}<img src="/photos/{{p.id}}" alt="{{p.name}}">{{/each}}
 ```
 
-`as image` est la seule option de `download` ; `image` n'est pas un mot réservé. Tout le reste suit `download` : chemin, paramètres, vue, règle, réponses d'accès (anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400), `HEAD`.
+`as image` est l'une des deux options de `download`, avec `as csv` (section « Exports de documents ») ; ni `image` ni `csv` ne sont des mots réservés. Tout le reste suit `download` : chemin, paramètres, vue, règle, réponses d'accès (anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400), `HEAD`.
 
 **Types servis.** Seulement `png`, `jpeg`, `gif` et `webp`, reconnus au début du contenu (`file_type`). Tout autre fichier, `pdf`, SVG, HTML ou type inconnu, répond **404** (`X-Lingot-Error: not_an_image`) : pour cette route, il n'y a pas d'image. Le type n'est jamais lu au nom ni au type annoncé à l'envoi. L'action qui écrit la colonne devrait le vérifier (`check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';`) ; la route ne compte pas dessus.
 
@@ -1195,9 +1195,9 @@ Trois limites à connaître pour lire cette ligne (formulées par l'agent testeu
 
 **2. `predicates`** : chaque prédicat, ses paramètres et son corps sur une ligne.
 
-**3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
+**3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `image` (`download ... as image`), `csv` (`download ... as csv`, 8 décembre 2026), `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
 
-**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
+**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] max_export_rows` (section « Exports de documents »), `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
 
 `--json` rend un tableau. Les entrées de vues et d'actions viennent d'abord, avec leurs clés d'avant (`name`, `kind`, `policy`, `reads`, `writes`, et selon le cas `scans`, `declared_scans`, `auth`, `unscoped`, `or`) et, en plus, `scope` (`{"kind", "by": [...], "where": [...]}`, vues), `routes`, `form` (actions) et `api`. Suivent des éléments d'autres `kind` : `predicate` (`name`, `params`, `body`), `route` (`name`, `via`, `method`, `path`, `policy`, `targets` : `[{"kind", "name", "policy", "role"}]`, `role` valant `load <nom>`, `alternative` ou `response`, absent pour la cible même) et `setting` (`name`, `value`, `default`). Qui ne veut que les vues et les actions filtre sur `kind`.
 
@@ -2364,3 +2364,88 @@ Codes admis : `en`, `fr`, `de`, `es`, `it`, `pt`, `nl`, `ja`, `zh`, `ko`. Pas de
 - Aucun texte écrit : contenu d'élément, attributs `alt`, `title`, `placeholder`, `label`, `abbr`, `aria-label`, `aria-description`, `aria-placeholder`, `aria-roledescription`, `aria-valuetext`, `aria-braillelabel`, `aria-brailleroledescription`, `value` d'un `<input type="submit|button|reset">` et d'un champ texte sans `name` (jamais envoyé, seulement montré ; avec un `name`, la valeur est une donnée par défaut), chaîne CSS montrée à une personne (`<style>` ou attribut `style` : `content`, `quotes`, `list-style`, `list-style-type`, `text-overflow`, `text-emphasis`, `hyphenate-character`, `string-set`, et les descripteurs `symbols`, `additive-symbols`, `prefix`, `suffix`, `pad`, `negative` de `@counter-style` ; échappements `\42` décodés), valeur littérale d'un attribut `data-*` lu par `attr()` dans une telle propriété, chaîne d'une propriété personnalisée lue par `var()` (de proche en proche, d'un gabarit à l'autre), qui contient une lettre est refusé (E0516), avec la correction : une clé et un `{{t}}`. `font-family`, `grid-template-areas`, `url("...")`, un sélecteur ou un commentaire ne montrent rien. Les références se lisent comme le navigateur les lit : `&#69;`, `&#69` (sans `;`) et `&Eacute;` sont des lettres, `&nbsp;`, `&rarr;`, `&mdash;` et les autres références de symboles non. Les ponctuations, nombres et symboles restent libres.
 
 **Limites.** Les pages d'erreur intégrées (phrase de Lingot) restent en anglais ; un `<meta content>` ne se traduit pas (aucune interpolation dans `<meta>`) ; pas de variante régionale, pas de langue à d'autres formes de pluriel, une accolade littérale ne s'écrit pas dans un message.
+
+## Exports de documents (8 décembre 2026)
+
+Une application de gestion laisse ses utilisateurs emporter leurs données ou un rapport : la liste filtrée qu'ils voient, ouverte dans Excel ou LibreOffice ; une facture, une fiche ou un relevé à imprimer ou à garder en PDF. Deux voies, sans construction nouvelle pour la seconde.
+
+### Export CSV : `download ... as csv`
+
+```sql
+view my_entries(q text = null) as
+  select e.id, e.created_at, e.label, e.amount
+  from entries e
+  where e.owner = session.user_id and (:q is null or contains(lower(e.label), lower(:q)))
+  order by e.created_at desc, e.id desc
+  page 500;
+policy my_entries: authenticated;
+
+download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
+```
+
+```html
+<a href="/exports/entries.csv?q={{params.q}}" download>CSV</a>
+```
+
+Forme : `download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) as csv;`. `csv` n'est lu qu'après `as` et n'est pas réservé. Tout ce qui n'est pas dit ici suit `download` : chemin et paramètres d'une page, hors `/api/`, `/static/`, `/_action/`, `/_lingot/` (E0605), sans recouvrir une page ni un autre `download` (E0602) ; arguments d'un `load` ; `HEAD`.
+
+**Ce qui compile** (sinon **E0605**, avec la correction) :
+
+- La vue est une vue de liste : `page n` (l'export lit **toutes** les pages) ou `limit n`. Une vue `returns one`, ou qui rend un fichier, est refusée.
+- Chaque colonne est une valeur : pas d'`array(select ...)` (une cellule ne porte pas une liste ; projeter un total, ou exporter la liste par sa propre vue). Un alias pointé (`as auteur.nom`) donne la colonne `auteur.nom`.
+- Ni `cursor =>` ni `limit =>` : l'export suit lui-même le curseur de la vue (`limit` sur une vue sans `page n max m` reste E0212).
+- Le dernier segment du chemin est le **nom du fichier**, littéral : minuscules, chiffres, `.`, `_`, `-`, fini par `.csv`, sans point en tête, 100 caractères au plus. Les paramètres viennent avant (`"/lists/{list_id}/items.csv"`) ou dans la chaîne de requête. Aucun nom de fichier ne vient d'une donnée.
+- La règle de la vue n'est pas `operator` (E0306).
+- Application traduite (`[i18n]`) : l'en-tête de chaque colonne est le message `csv.<vue>.<colonne>` de chaque catalogue (`csv.my_entries.label = "Libellé"`), sans paramètre ni pluriel. Un message absent, à paramètre, ou qui ne nomme aucune colonne de la vue est refusé (E0605, sur la déclaration, avec les lignes à écrire). Ces messages comptent comme employés (E0228 ne les dit pas inutilisés) tant qu'un `download ... as csv` lit la vue.
+
+**Accès.** Celui de la vue, avec les réponses d'une page, jugé avant le premier octet : anonyme renvoyé à `login_page`, règle refusée 403, paramètre mal formé 400, `check` de la vue son code et son statut, budget dépassé 400 `too_costly`.
+
+**Réponse 200.**
+
+| En-tête | Valeur |
+|---|---|
+| `Content-Type` | `text/csv; charset=utf-8; header=present` |
+| `Content-Disposition` | `attachment; filename="<nom>"; filename*=UTF-8''<nom>` |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` |
+| `Cache-Control` | `private, no-store` |
+| `Content-Language`, `Vary` | Dans une application traduite, comme une page. |
+| `Content-Length` | Si tout tient dans le premier paquet ; sinon `Transfer-Encoding: chunked`. |
+
+**Le fichier** (RFC 4180) :
+
+- UTF-8 précédé de la marque d'ordre des octets (`EF BB BF`) : sans elle, Excel lit le fichier dans la page de code du poste. Fins de ligne CRLF. Première ligne : les en-têtes.
+- Séparateur `,` et point décimal. Dans une application traduite dont la langue de la requête écrit les décimaux avec une virgule (`fr`, `de`, `es`, `it`, `pt`, `nl`) : séparateur `;` et virgule décimale, ce qu'Excel attend dans ces langues à l'ouverture d'un double clic. Les autres langues (`en`, `ja`, `zh`, `ko`) et une application sans `[i18n]` : `,`.
+- Cellule entre guillemets si elle porte le séparateur, un guillemet (doublé : `""`), un retour chariot ou un saut de ligne.
+- **Formules neutralisées.** Une cellule de texte (texte, énumération, `json`, en-tête) dont le premier caractère est une tabulation, un retour chariot ou un saut de ligne, ou dont le premier caractère après les blancs est `=`, `+`, `-`, `@` ou leur forme pleine chasse (`＝`, `＋`, `－`, `＠`), est écrite entre guillemets, précédée d'une apostrophe : `"'=1+1"`. Le tableur l'affiche comme du texte au lieu de l'exécuter (`=HYPERLINK(...)`, `=cmd|...`). Les nombres ne sont pas touchés : `-12.50` reste un nombre.
+- Valeurs : `null` vide ; `id` et `int` en chiffres ; `decimal(s)` avec ses `s` décimales ; `bool` `true` ou `false` ; `date` `2026-12-08` ; `timestamp` à l'heure de `[server] timezone`, à la seconde, `2026-12-08 14:05:09` (forme qu'un tableur reconnaît ; l'heure UTC et la fraction restent dans `lingot export` et l'API) ; énumération par sa valeur ; `json` sous sa forme compacte.
+
+**Volume.** L'export lit la vue par paquets de 1 000 lignes, chacun dans sa propre transaction de lecture, en suivant le curseur : la mémoire du serveur ne dépend pas du nombre de lignes, et aucune lecture n'est retenue pendant qu'un client lent reçoit (deux paquets prêts d'avance au plus). La règle et les `check` de la vue sont jugés à chaque paquet ; le budget `[server] max_rows_read` vaut par paquet. Ce n'est pas un instantané : une ligne écrite pendant l'export y figure ou non selon sa place par rapport au curseur ; aucune ligne n'y figure deux fois.
+
+**Borne.** `[server] max_export_rows` (1 000 000 par défaut, de 1 000 à 10 000 000) : lignes envoyées au plus. Au-delà, comme pour toute erreur après le premier paquet (règle qui refuse désormais, budget, arrêt du serveur, client qui ne lit plus rien pendant 30 secondes), la réponse est **interrompue** : la connexion se ferme sans le dernier morceau, le navigateur affiche un téléchargement échoué. Jamais un fichier tronqué qui aurait l'air complet. Le journal note `export_too_large`, `export_idle`, `export_stopped`, `policy` ou le code de la vue. Pour un volume plus grand : filtrer par les paramètres de la route (période, statut), ou `lingot export` côté exploitation.
+
+**Places.** 8 exports en cours au plus dans le serveur, 2 par compte (par adresse pour un visiteur anonyme d'une vue `public`) : au-delà, 503 `busy`, `Retry-After: 5`. Un client parti rend sa place.
+
+**Dans `lingot access`.** La route paraît sous l'origine `csv`, avec la règle de la vue ; la vue liste `csv get /exports/entries.csv` dans ses routes.
+
+### Document imprimable
+
+Une facture, une fiche, un relevé : une **page** ordinaire (sa vue, sa règle, son gabarit), et une feuille d'impression dans `static/`. Le navigateur met en page, coupe les pages, applique les polices et imprime, ou enregistre en PDF (Ctrl+P, « Enregistrer au format PDF »).
+
+```html
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/print.css" media="print">
+```
+
+```css
+/* static/print.css */
+@page { size: A4; margin: 15mm; }
+header, nav, form { display: none; }
+tr, .line { break-inside: avoid; }
+.invoice + .invoice { break-before: page; }
+```
+
+Pas de bouton « Imprimer » : `window.print()` est du JavaScript, qu'une application n'envoie pas ; la page peut dire « Ctrl+P ». Ni `<style>` ni `style=` (neutralisés par la politique de contenu) : la feuille vient de `static/`. Lingot ne produit pas de PDF côté serveur (décision du 8 décembre 2026 : une bibliothèque PDF demanderait un moteur de mise en page, des polices embarquées et la gestion des écritures ; le navigateur fait déjà tout cela).
+
+**Limites.** Pas de XLSX ni d'ODS (le CSV suffit aux deux tableurs) ; pas de choix du séparateur hors de la langue ; un export n'est pas un instantané ; un en-tête n'est traduit que dans une application à `[i18n]` ; pas de PDF généré par le serveur, pas d'en-tête ni de pied de page par feuille (`@page` avec marges seulement : les navigateurs ignorent la plupart des boîtes de marge).
+

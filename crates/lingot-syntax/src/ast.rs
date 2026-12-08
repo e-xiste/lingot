@@ -312,9 +312,10 @@ pub struct ExposeReturns {
     pub args: Vec<(Ident, Ident)>,
 }
 
-/// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image];`
+/// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image | as csv];`
 /// : sert en téléchargement le fichier que rend une vue ; avec `as image`,
-/// l'affiche dans la page (`<img src>`), pour les seuls types d'image.
+/// l'affiche dans la page (`<img src>`), pour les seuls types d'image ; avec
+/// `as csv`, sert les lignes d'une vue de liste en CSV.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DownloadDecl {
     pub path: String,
@@ -324,6 +325,8 @@ pub struct DownloadDecl {
     pub args: Vec<(Ident, Expr)>,
     /// `as image` : servie `inline`, png, jpeg, gif ou webp seulement.
     pub image: bool,
+    /// `as csv` : les lignes d'une vue paginée ou à `limit`, en CSV.
+    pub csv: bool,
 }
 
 /// Méthode HTTP d'une route `expose`.

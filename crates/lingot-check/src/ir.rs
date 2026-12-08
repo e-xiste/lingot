@@ -42,6 +42,9 @@ pub struct Config {
     pub max_image_input_bytes: usize,
     /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
     pub max_rows_read: u64,
+    /// `[server] max_export_rows` : lignes qu'un export `download ... as csv`
+    /// envoie au plus ; au-delà, la réponse est interrompue.
+    pub max_export_rows: u64,
     /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
     /// des routes `expose`). Vide sans la section.
     pub api_errors: Vec<(String, String)>,
@@ -294,6 +297,8 @@ pub const DEFAULT_LOGIN_ATTEMPTS_PER_MINUTE: u32 = 10;
 /// masse depuis un client à 600 comptes par heure au plus.
 pub const DEFAULT_SIGNUPS_PER_MINUTE: u32 = 300;
 pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
+/// Lignes d'un export CSV au plus, par défaut (`[server] max_export_rows`).
+pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
 /// `[uploads] max_file_bytes`.
@@ -1361,6 +1366,29 @@ pub struct Download {
     /// ses arguments ne lisent `session.user_id`. Le même chemin rend donc
     /// la même image à tout appelant. Faux pour toute autre route.
     pub shared: bool,
+    /// `as csv` : la route sert les lignes d'une vue de liste en CSV.
+    pub csv: Option<Csv>,
+}
+
+/// Export CSV d'une route `download ... as csv` (8 décembre 2026).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Csv {
+    /// Nom du fichier proposé au navigateur : le dernier segment du chemin,
+    /// littéral, vérifié à la compilation (`posts.csv`).
+    pub file_name: String,
+    /// En-tête de chaque colonne, dans l'ordre de la projection.
+    pub headers: Vec<CsvHeader>,
+    /// Type de chaque colonne.
+    pub types: Vec<ColType>,
+}
+
+/// En-tête d'une colonne CSV : le nom de la colonne (`author.handle` pour un
+/// alias pointé), ou, dans une application traduite, le message
+/// `csv.<vue>.<colonne>` (rang dans `I18n::keys`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CsvHeader {
+    Name(String),
+    Message(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]

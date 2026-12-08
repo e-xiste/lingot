@@ -789,6 +789,7 @@ pub fn load(
     catalogs: &[(String, String, u32)],
     unreadable: &[String],
     templates: &HashMap<String, (Template, u32)>,
+    csv_views: &[String],
     files: &[String],
     errs: &mut Vec<Diagnostic>,
 ) -> Keys {
@@ -1127,7 +1128,13 @@ pub fn load(
                 }
             }
         }
-        if !used.contains(base.as_str()) {
+        // `csv.<vue>.<colonne>` : en-tête d'un export `download ... as csv`
+        // de cette vue, jugé avec les colonnes de la vue (`pages`).
+        let csv_header = base
+            .strip_prefix("csv.")
+            .and_then(|r| r.split_once('.'))
+            .is_some_and(|(v, _)| csv_views.iter().any(|c| c == v));
+        if !used.contains(base.as_str()) && !csv_header {
             errs.push(Diagnostic::new(
                 "E0228",
                 &fname(*ffile),
