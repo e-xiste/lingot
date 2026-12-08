@@ -16,5 +16,5 @@ pub use action::{
 };
 pub use eval::{
     Caller, Exec, ExecError, ROW_BUDGET_DEFAULT, Rows, Slots, ViewCall, ViewResult, check_policy, run_view,
-    run_view_first, run_view_operator, run_view_sharing, run_view_sized, set_row_budget,
+    run_view_export, run_view_first, run_view_operator, run_view_sharing, run_view_sized, set_row_budget,
 };

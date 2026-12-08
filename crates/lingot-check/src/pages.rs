@@ -594,6 +594,12 @@ pub fn compile_pages(
             continue;
         };
         let Some(view) = views[vi].as_ref() else { continue };
+        if d.csv {
+            if let Some(dl) = csv_download(c, d, view, vi, segs, params, ok, file_name_of(&d.path)) {
+                dls.push(dl);
+            }
+            continue;
+        }
         if !view.is_file() {
             c.err(
                 "E0605",
@@ -635,6 +641,7 @@ pub fn compile_pages(
                 args,
                 image: d.image,
                 shared,
+                csv: None,
             });
         }
     }
@@ -1474,6 +1481,226 @@ fn expose_returns(
         }
     }
     ok.then_some(ApiReturns { view: vi, args })
+}
+
+/// Dernier segment d'un chemin, s'il est littéral.
+fn file_name_of(path: &str) -> Option<&str> {
+    path.rsplit('/').next().filter(|s| !s.is_empty() && !s.starts_with('{'))
+}
+
+/// Nom de fichier d'un export CSV admis : minuscules, chiffres, `.`, `_`,
+/// `-`, fini par `.csv`, sans point en tête, 100 caractères au plus.
+fn csv_file_name_ok(name: &str) -> bool {
+    name.len() > 4
+        && name.len() <= 100
+        && name.ends_with(".csv")
+        && !name.starts_with('.')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-'))
+}
+
+/// `download "<chemin>" (...) from <vue>(...) as csv` : la vue est une vue
+/// de liste (`page n` ou `limit n`) dont chaque colonne est une valeur ; le
+/// dernier segment du chemin est le nom du fichier ; aucun `cursor` ni
+/// `limit` (l'export lit toutes les pages lui-même). Dans une application
+/// traduite, l'en-tête de chaque colonne est le message
+/// `csv.<vue>.<colonne>`, sans paramètre.
+#[allow(clippy::too_many_arguments)]
+fn csv_download(
+    c: &mut Compiler,
+    d: &ast::DownloadDecl,
+    view: &View,
+    vi: usize,
+    segs: Vec<Seg>,
+    params: Vec<ParamDef>,
+    mut ok: bool,
+    file_name: Option<&str>,
+) -> Option<Download> {
+    let example = "`download \"/exports/posts.csv\" () from my_posts() as csv;`";
+    if view.returns_one {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "download \"{}\" exports view `{}` as CSV, but the view returns {}",
+                d.path,
+                view.name,
+                if view.is_file() { "a file" } else { "one row" }
+            ),
+            format!(
+                "a CSV export reads a list view, ended by `page n` (every page is read) or `limit n`: `view {}(...) as select ... order by ... page 500;`; a file is served by a download without `as csv`",
+                view.name
+            ),
+        );
+        return None;
+    }
+    if let Some(f) = view.out.iter().find(|f| !matches!(f.ty, Ty::Scalar(_))) {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "column `{}` of view `{}` is a list (`array(select ...)`): a CSV cell holds one value",
+                f.name, view.name
+            ),
+            "export the list from its own view, one row per element, or project one value from it: `(select count(*) from ... where ...) as n`",
+        );
+        ok = false;
+    }
+    if view.policy == Policy::Operator {
+        c.err(
+            "E0306",
+            d.view.span,
+            format!("download \"{}\" reads view `{}`, whose policy is `operator`", d.path, view.name),
+            "a download is reached by a browser, with the session of a user: give the view a policy that tests `session.user_id`",
+        );
+        return None;
+    }
+    let file_name = match file_name {
+        Some(n) if csv_file_name_ok(n) => n.to_string(),
+        _ => {
+            c.err(
+                "E0605",
+                d.span,
+                format!(
+                    "the last segment of CSV export \"{}\" must be its file name: a literal name ending in `.csv`",
+                    d.path
+                ),
+                format!(
+                    "end the path with a file name of lowercase letters, digits, `.`, `_` or `-`, ending in `.csv`, as in {example}; parameters go before it (\"/lists/{{list_id}}/items.csv\") or in the query string"
+                ),
+            );
+            return None;
+        }
+    };
+    let (args, (cursor, limit), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    if cursor.is_some() || limit.is_some() {
+        c.err(
+            "E0605",
+            d.view.span,
+            format!(
+                "CSV export \"{}\" passes `{}` to view `{}`",
+                d.path,
+                if cursor.is_some() { "cursor" } else { "limit" },
+                view.name
+            ),
+            "remove `cursor => ...` and `limit => ...`: a CSV export reads every page of the view itself, up to `[server] max_export_rows`",
+        );
+        ok = false;
+    }
+    // En-têtes : le nom de la colonne, ou son message.
+    let names: Vec<String> = view
+        .out
+        .iter()
+        .map(|f| match &f.object {
+            Some(o) => format!("{}.{}", o.name, f.name),
+            None => f.name.clone(),
+        })
+        .collect();
+    let mut headers = Vec::with_capacity(names.len());
+    match &c.messages {
+        crate::i18n::Keys::Ready(i18n) => {
+            let prefix = format!("csv.{}.", view.name);
+            let mut missing = Vec::new();
+            let mut bad = Vec::new();
+            for n in &names {
+                let key = format!("{prefix}{n}");
+                match i18n.key(&key) {
+                    Some(k) if i18n.keys[k].params.is_empty() => headers.push(CsvHeader::Message(k)),
+                    Some(_) => bad.push(key),
+                    None => missing.push(key),
+                }
+            }
+            let extra: Vec<String> = i18n
+                .keys
+                .iter()
+                .filter_map(|k| k.name.strip_prefix(&prefix).map(|rest| (k, rest)))
+                .filter(|(_, rest)| !names.iter().any(|n| n == rest))
+                .map(|(k, _)| k.name.clone())
+                .collect();
+            let langs = i18n
+                .langs
+                .iter()
+                .map(|l| format!("`messages/{}.toml`", l.code))
+                .collect::<Vec<_>>()
+                .join(" and ");
+            if !missing.is_empty() {
+                c.err(
+                    "E0605",
+                    d.span,
+                    format!(
+                        "CSV export \"{}\" has no header message for {} of view `{}`",
+                        d.path,
+                        missing.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", "),
+                        view.name
+                    ),
+                    format!(
+                        "the application is translated: add to {langs} one message per column, without parameter: {}",
+                        missing
+                            .iter()
+                            .map(|k| format!("`{k} = \"...\"`"))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                );
+                ok = false;
+            }
+            if !bad.is_empty() {
+                c.err(
+                    "E0605",
+                    d.span,
+                    format!(
+                        "header message {} of CSV export \"{}\" takes parameters or is plural",
+                        bad.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", "),
+                        d.path
+                    ),
+                    "a column header is plain text: write `key = \"...\"` without `{name}`, `.one` or `.other`",
+                );
+                ok = false;
+            }
+            if !extra.is_empty() {
+                c.err(
+                    "E0605",
+                    d.span,
+                    format!(
+                        "message {} names no column of view `{}`",
+                        extra.iter().map(|k| format!("`{k}`")).collect::<Vec<_>>().join(", "),
+                        view.name
+                    ),
+                    format!(
+                        "remove it from {langs}; the columns of `{}` are {}",
+                        view.name,
+                        names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ")
+                    ),
+                );
+                ok = false;
+            }
+        }
+        crate::i18n::Keys::Broken => ok = false,
+        crate::i18n::Keys::Absent => headers = names.into_iter().map(CsvHeader::Name).collect(),
+    }
+    let types = view
+        .out
+        .iter()
+        .map(|f| match f.ty {
+            Ty::Scalar(t) => t,
+            _ => ColType::Text,
+        })
+        .collect();
+    (ok && args_ok).then(|| Download {
+        path: d.path.clone(),
+        segs,
+        params,
+        view: vi,
+        args,
+        image: false,
+        shared: false,
+        csv: Some(Csv {
+            file_name,
+            headers,
+            types,
+        }),
+    })
 }
 
 /// Arguments nommés d'une vue, donnés par une page (`load`) ou par un

@@ -128,6 +128,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/images.md"),
     ),
     (
+        "exports",
+        "Export CSV d'une vue de liste (download ... as csv), document imprimable (feuille @media print)",
+        include_str!("../resources/recettes/exports.md"),
+    ),
+    (
         "listes",
         "Catalogue et liste d'administration avec scan (...), recherche contains, total par jour",
         include_str!("../resources/recettes/listes.md"),

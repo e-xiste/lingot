@@ -2106,3 +2106,66 @@ Le testeur a rejoué les corrections des rapports n° 42 (supervision) et 43 (tr
 - E0516 ne lit pas les feuilles CSS de `static/` : un `content: "Bonjour"` ou un `attr()` écrit là échappe à la vérification ; une application multilingue garde ses chaînes CSS dans les gabarits.
 
 **Ressources MCP.** `spec.md` 19 498 octets (interdits : « un attribut `url()` », payé par « `Content-Type:` » dans la ligne de l'API) ; fiche E0501 (attributs SVG, 782 octets), fiche E0516 (`abbr`, champ texte sans `name`, chaînes CSS, `attr()`/`var()`, 797 octets) ; recettes `supervision` (échantillon au-delà de 20 requêtes/s, 1 973 octets) et `traductions` (1 713 octets).
+
+## Exports de documents : `download ... as csv`, impression par le navigateur (8 décembre 2026)
+
+Dernière part de la feuille de route « Traductions, exports de documents ». Spécification : `docs/02-langage-v0.md`, « Exports de documents » ; architecture : `docs/03-architecture-v0.md`, « Export CSV d'une vue ».
+
+**Forme retenue.** Une option de plus sur `download`, comme `as image` : `download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;`. Un export est une vue de liste servie autrement : chemin, paramètres, arguments, règle et refus par défaut sont ceux de `download` et de la vue, déjà connus d'un agent et déjà vérifiés ; rien à apprendre que le mot `csv`.
+
+Écartés :
+- une déclaration `export <vue> as csv at "<chemin>"` : une forme de route de plus, qui redirait chemin, paramètres et accès ;
+- `expose view ... as csv` sous `/api/` : l'API est authentifiée par jeton, un lien de page par cookie ; un tableur ouvert d'un clic n'a pas de jeton ;
+- un format négocié (`Accept: text/csv`) sur une page : invisible dans les gabarits, et une page charge plusieurs vues ;
+- XLSX ou ODS : un format zippé à écrire et à vérifier (une crate `zip` au moins), pour ce que les deux tableurs ouvrent déjà en CSV ;
+- le nom du fichier dans une option (`as csv "x.csv"`) ou tiré d'une donnée : le dernier segment littéral du chemin est déjà là, visible dans l'URL, et ne dépend d'aucune donnée (en-tête `Content-Disposition` sûr par construction).
+
+**Règles du compilateur (E0605, E0306).** Vue `page` ou `limit`, colonnes scalaires (un `array` n'a pas de cellule), ni `cursor` ni `limit` en argument (l'export suit lui-même le curseur : un `limit` qui borne l'export serait une troncature silencieuse), nom de fichier `[a-z0-9._-]`, fini par `.csv`, sans point en tête, 5 à 100 caractères, règle autre qu'`operator`. Option la plus stricte, conformément aux consignes : les noms sont en minuscules comme tout identifiant Lingot ; un `limit` explicite reste possible dans la vue elle-même.
+
+**En-têtes traduits.** Sans `[i18n]`, le nom de la colonne. Avec `[i18n]`, un message `csv.<vue>.<colonne>` **obligatoire** dans chaque catalogue, sans paramètre ni pluriel ; une clé de trop sous ce préfixe est refusée. Écarté : la clé facultative avec repli sur le nom de colonne (un fichier à moitié traduit passerait la vérification) ; une clé par colonne commune à toutes les vues (`csv.created_at`) : deux vues qui nomment différemment la même colonne ne se distingueraient plus. E0228 ne dit pas inutilisées les clés d'une vue exportée.
+
+**Fichier.** RFC 4180, CRLF, UTF-8 **avec BOM** (sans lui, Excel lit la page de code du poste et abîme tout accent ; LibreOffice et les lecteurs CSV l'ignorent). Séparateur selon la langue de la requête : `;` et virgule décimale dans les langues dont `Locale.decimal` est `,` (fr, de, es, it, pt, nl), `,` sinon et sans `[i18n]`. Écartés : la ligne `sep=;` (comprise d'Excel seul, lue comme une donnée par les autres et qui fait ignorer le BOM) ; un paramètre de séparateur dans la route (une option de plus à expliquer, pour un cas que la langue couvre) ; le point décimal partout (Excel français en ferait du texte ou des dates). Horodatage à l'heure de `[server] timezone`, `AAAA-MM-JJ HH:MM:SS` : un tableur le reconnaît comme date ; écarté : la forme ISO UTC `...T...Z` de l'API, qu'Excel garde en texte. La forme exacte reste dans l'API et `lingot export`.
+
+**Formules.** Une cellule de texte (en-têtes compris) dont le premier caractère est une tabulation, un CR, un LF, ou dont le premier caractère après les blancs est `=`, `+`, `-`, `@` ou leur forme pleine chasse, est mise entre guillemets et préfixée d'une apostrophe (recommandation OWASP « CSV Injection »). Les blancs de tête sont sautés parce qu'Excel les saute aussi ; les formes pleine chasse parce que certaines versions japonaises les convertissent. Les nombres (`int`, `decimal`) ne sont jamais préfixés : `-12,50` doit rester un nombre, et une colonne typée ne porte pas de texte. Écarté : supprimer le caractère (altère la donnée) ; tout mettre entre guillemets (ne protège pas : le tableur lit `"=1+1"` comme une formule).
+
+**Volume et cohérence.** Lecture par paquets de 1 000 lignes, **une transaction de lecture par paquet**, curseur de la vue entre deux. Écarté : une seule transaction pour tout l'export (un instantané exact, mais un client lent retiendrait une lecture redb, donc les pages qu'elle protège, pendant des minutes) ; un tampon de tout le fichier (1 M lignes ≈ 80 Mo par export). Conséquence assumée et documentée : l'export n'est pas un instantané ; le curseur garantit qu'aucune ligne n'y figure deux fois. La règle et les `check` sont rejugés à chaque paquet ; le budget `max_rows_read` vaut par paquet (une vue qui filtre beaucoup peut échouer en route : réponse interrompue, journal).
+
+**Borne et échec.** `[server] max_export_rows`, 1 000 000 par défaut (1 000 à 10 000 000, E0130). Au-delà, et pour toute erreur après le premier octet, la réponse est **interrompue** (pas de morceau final, le navigateur signale l'échec). Écarté : tronquer en silence à la borne (un fichier partiel qui a l'air complet est pire qu'un échec) ; une ligne d'erreur dans le CSV (lue comme une donnée). Une erreur avant le premier octet répond comme une page (connexion, 403, 400, code du `check`).
+
+**Places.** 8 exports simultanés, 2 par compte ou adresse, 503 `busy` au-delà ; un client qui ne lit rien pendant 30 s est coupé. Le canal de 2 paquets borne la mémoire d'un client lent.
+
+**Document imprimable : pas de PDF côté serveur.** Crates examinées sur crates.io le 8 décembre 2026 :
+
+| Crate | Version | Ce qu'elle apporte | Verdict |
+|---|---|---|---|
+| `pdf-writer` | 0.15.0 | Écriture bas niveau (bitflags, itoa, memchr, ryu) | Ni mise en page, ni polices : tout le moteur resterait à écrire |
+| `krilla` | 0.8.2 | Polices et sous-ensembles (skrifa, subsetter, flate2, tiny-skia-path, xmp-writer…) | Ni coupure de lignes, ni tableaux, ni pages : une dizaine de crates pour du texte placé à la main |
+| `printpdf` | 0.13.1 | Mise en page partielle (allsorts-azul, lopdf, serde, time, wasm-bindgen…) | Lourde, et une forme de document de plus à décrire dans le langage |
+| `genpdf` | 0.2.0 | Mise en page simple | Plus maintenue depuis 2021 |
+| `typst` | 0.15.1 | Composition complète | Un second langage et des centaines de crates |
+
+Aucune n'offre un gain net, petit et sûr : il faudrait un gabarit de document à côté du HTML, des polices embarquées (licences, écritures non latines), et un calcul coûteux sur le serveur. Le navigateur sait déjà mettre en page le HTML des gabarits, couper les pages (`@page`, `break-before`, `break-inside`), choisir les polices, et enregistrer en PDF. Retenu : une page ordinaire et une feuille `@media print` dans `static/`, documentées (spécification, recette `exports`) et appliquées à Fil. Pas de bouton « Imprimer » : `window.print()` est du JavaScript.
+
+**Application.** Démo Fil : vue `my_posts_export()` (`page 500`, règle `authenticated`, filtrée par `session.user_id`), `download "/settings/posts.csv" () from my_posts_export() as csv;`, lien dans les réglages, en-têtes `csv.my_posts_export.*` en français et en anglais, bloc `@media print` dans `static/app.css` (en-tête, formulaires et langues masqués, messages non coupés). Fil passe de 12 à 13 vues. Essai réel : export en `fr` (`;`), en `en` (`,`), message `=HYPERLINK(...)` écrit `"'=HYPERLINK(...)"`, anonyme renvoyé à la connexion.
+
+**Tests.**
+- `lingot-web` (unitaires) : formules, guillemets et fins de ligne, valeurs par type et langue, CRLF.
+- `crates/lingot-check/tests/csv_export.rs` (9) : forme admise, vue `returns one` et `array` refusées, noms de fichier hostiles (`{q}`, sans extension, majuscules, `.csv`, `.hidden.csv`, `a~b.csv`, trop long), `cursor`/`limit`, `operator`, option inconnue, `max_export_rows`, en-têtes traduits (manquant, à paramètre, de trop).
+- `crates/lingot-web/tests/csv_export.rs` (5) : 2 500 lignes hostiles en `chunked` avec en-têtes exacts et `HEAD` ; accès (303, 403, 400, code du `check`) ; borne (1 000 lignes complètes, 1 001 coupées) ; langue (séparateur, virgule, `Content-Language`, `Vary`, en-tête `"'=Name"`) ; places (troisième export 503, rendues après départ).
+- `crates/lingot-cli/tests/csv_export.rs` : 1 000 000 de lignes par le vrai binaire, mémoire bornée (croissance pendant une pause du client < 32 Mio, pointe < 96 Mio).
+
+**Mesures** (binaire `release`, 1 000 000 de lignes, ≈ 70 Mo) : 1,03 s ; avec `LINGOT_CACHE_MB=16`, pointe du serveur 39 Mio, deux exports simultanés 66 Mio, client lent stable à 83 Mio. Avec le cache par défaut (512 Mio), le résident reflète surtout le cache de redb (136 puis 156 Mio). Import du jeu de mesure : 2,1 s.
+
+**Dépendances.** Aucune nouvelle.
+
+**Ressources MCP.** Recette `exports` (CSV et impression, 1 930 octets) : 35 ressources au lieu de 34 (`crates/lingot-mcp/tests/mcp.rs`, assertion mise à jour pour cet ajout). `spec.md` 19 490 octets : la ligne `download ... as csv` est payée par le retrait de l'exemple `[api.errors]` du `lingot.toml` (rappelé dans la ligne de l'API, détail dans la recette `api-contrat`) et par quatre renvois raccourcis (`recette historique` au lieu de `lingot://recettes/historique`, de même `verifications`, `listes`, `creneaux`, la forme courte étant déjà employée ailleurs). Fiche E0605 récrite et resserrée (cas `as csv`, sous les 1 000 octets de la fiche rendue). Site : pages `docs-language`, `docs-commands`, `docs-agents` et `progress` (fr, en).
+
+**Limites ouvertes.**
+- Un client lent tient une place jusqu'à 30 s par paquet ; huit clients lents occupent toutes les places.
+- Horodatage à la seconde, en heure locale : la fraction est perdue, et l'heure répétée du passage à l'heure d'hiver est ambiguë (l'API et `lingot export` gardent l'instant exact).
+- Séparateur choisi par la langue seule : un Français qui ouvre l'export dans un outil anglo-saxon doit choisir `;` à l'import.
+- Une colonne nommée `one` ou `other` dans une vue exportée donnerait une clé `csv.<vue>.one`, que le catalogue peut lire comme une forme de pluriel : la vérification la refuse alors comme message à pluriel ; renommer la colonne (`as nb_one`).
+- Les mesures de mémoire dépendent du cache de redb ; elles sont relevées avec `LINGOT_CACHE_MB=16`.
+- Excel convertit encore certaines valeurs à l'ouverture (zéros de tête, longs nombres, textes qui ressemblent à des dates) ; le CSV ne porte pas de type.
+- Pas d'en-tête ni de pied de page par feuille imprimée (marges de `@page` seulement).
+

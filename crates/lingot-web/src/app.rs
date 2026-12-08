@@ -355,6 +355,8 @@ pub struct App {
     /// Réduction des images reçues (`file as image(n)`) : places et binaire
     /// du processus de réduction.
     pub images: crate::images::Reducer,
+    /// Places des exports CSV en cours (`download ... as csv`).
+    pub(crate) exports: crate::csv::Exports,
 }
 
 /// Ce qu'une requête apprend en route, pour la supervision : durée
@@ -1197,6 +1199,7 @@ impl App {
             flash_seen: Mutex::new(crate::flash::Seen::default()),
             oidc: crate::oidc::Oidc::new(),
             images: crate::images::Reducer::new(),
+            exports: crate::csv::Exports::default(),
         }))
     }
 
@@ -1647,7 +1650,8 @@ impl App {
             }
             Found::Hit(Target::Download(i), segs) => {
                 let query = req.uri().query().unwrap_or("");
-                self.download(&live, i, &segs, query, req.headers(), &mut trace)
+                let head = req.method() == Method::HEAD;
+                self.download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
             }
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut trace).await,
             Found::Hit(Target::Lang(i), _) => {
@@ -2089,14 +2093,18 @@ impl App {
     }
 
     /// `GET` d'une route `download` : le fichier que rend la vue, sous sa
-    /// règle, avec les réponses d'une page (connexion, 403, 404).
+    /// règle, avec les réponses d'une page (connexion, 403, 404). Une route
+    /// `as csv` sert les lignes de la vue (`csv_export`).
+    #[allow(clippy::too_many_arguments)]
     fn download(
-        &self,
-        live: &Live,
+        self: &Arc<App>,
+        live: &Arc<Live>,
         idx: usize,
         segs: &[&str],
         query: &str,
         headers: &HeaderMap,
+        peer: IpAddr,
+        head: bool,
         trace: &mut Trace,
     ) -> Resp {
         let program = &live.program;
@@ -2147,6 +2155,10 @@ impl App {
             Ok(args) => args,
             Err(e) => return view_page(&e, view),
         };
+        if dl.csv.is_some() {
+            drop(r);
+            return self.csv_export(live, idx, args, client.user, headers, peer, head, trace);
+        }
         let started = Instant::now();
         let found = run_view(&program.schema, &r, view, &args, client.user, None, now);
         trace.exec_us = started.elapsed().as_micros() as u64;
@@ -2179,6 +2191,103 @@ impl App {
             Ok(true) => file_response(&file, content),
             _ => error_page(StatusCode::INTERNAL_SERVER_ERROR),
         }
+    }
+
+    /// Une route `download ... as csv` : le premier paquet est lu avant la
+    /// réponse (un refus garde son statut) ; s'il ne finit pas la vue, les
+    /// suivants partent en flux (`csv::spawn`). Une place d'export est
+    /// tenue jusqu'à la fin ; sans place, 503 `busy`.
+    #[allow(clippy::too_many_arguments)]
+    fn csv_export(
+        self: &Arc<App>,
+        live: &Arc<Live>,
+        idx: usize,
+        args: Vec<Value>,
+        user: Option<u64>,
+        headers: &HeaderMap,
+        peer: IpAddr,
+        head: bool,
+        trace: &mut Trace,
+    ) -> Resp {
+        use crate::csv::{Exports, Format, Job, Stop, Who};
+        let program = &live.program;
+        let dl = &program.downloads[idx];
+        let view = &program.views[dl.view];
+        let Some(csv) = dl.csv.as_ref() else {
+            return error_page(StatusCode::INTERNAL_SERVER_ERROR);
+        };
+        let Some(slot) = Exports::take(self, user.map_or(Who::Addr(peer), Who::User)) else {
+            let mut r = error_why(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "too many CSV exports are in progress: retry in a few seconds",
+            );
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+            return r;
+        };
+        let lang = request_lang(program, headers);
+        let format = match &program.i18n {
+            Some(i18n) => {
+                let l = &i18n.langs[lang.min(i18n.langs.len() - 1)];
+                Format::for_decimal(lingot_check::i18n::LOCALES[l.locale].decimal)
+            }
+            None => Format::RFC,
+        };
+        let mut job = Job {
+            live: live.clone(),
+            route: idx,
+            args,
+            user,
+            lang,
+            format,
+            cursor: None,
+            first: true,
+            sent: 0,
+        };
+        let max = program.config.max_export_rows;
+        let started = Instant::now();
+        let first = job.next(self, max);
+        trace.exec_us = started.elapsed().as_micros() as u64;
+        let chunk = match first {
+            Ok(Some(c)) => c,
+            Ok(None) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            Err(Stop::View(ExecError::Unauthenticated)) => return self.login_redirect(live),
+            Err(Stop::View(e)) => return view_page(&e, view),
+            Err(Stop::TooLarge) => {
+                return error_why(
+                    StatusCode::BAD_REQUEST,
+                    "export_too_large",
+                    "the export has more rows than `[server] max_export_rows`: narrow it with the parameters of the route",
+                );
+            }
+        };
+        let done = job.cursor.is_none();
+        let (body, rest) = if done {
+            (Bytes::from(chunk), None)
+        } else {
+            (Bytes::new(), Some(Bytes::from(chunk)))
+        };
+        let mut r = base(StatusCode::OK, "text/csv; charset=utf-8; header=present", body);
+        let h = r.headers_mut();
+        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("default-src 'none'; sandbox"),
+        );
+        let disp = HeaderValue::from_str(&disposition(&csv.file_name))
+            .unwrap_or(HeaderValue::from_static("attachment; filename=\"export.csv\""));
+        h.insert(header::CONTENT_DISPOSITION, disp);
+        content_language(program, lang, &mut r);
+        let Some(rest) = rest else { return r };
+        let (tx, rx) = tokio::sync::mpsc::channel(crate::csv::CHANNEL_CHUNKS);
+        // `HEAD` : les en-têtes seuls ; rien n'est lu de plus.
+        if !head {
+            let _ = tx.try_send(Ok(rest));
+            crate::csv::spawn(self.clone(), job, max, tx, slot);
+        }
+        r.extensions_mut().insert(crate::csv::Streamed::new(rx));
+        r
     }
 
     async fn body(req: Request<Incoming>) -> Result<Bytes, StatusCode> {

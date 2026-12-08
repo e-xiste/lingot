@@ -1458,7 +1458,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image];`
+    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image | as csv];`
     fn download_decl(&mut self) -> PResult<DownloadDecl> {
         self.bump();
         let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
@@ -1467,16 +1467,20 @@ impl<'a> Parser<'a> {
         self.expect_kw("from", fix)?;
         let view = self.ident("a view name")?;
         let args = self.named_args(fix)?;
-        // `as image` : la seule option, lue sans réserver le mot `image`.
-        let image = if self.eat_kw("as") {
-            self.expect_kw(
-                "image",
-                "the only option of a download is `as image`: `download \"/avatars/{id}\" (id id) from avatar_file(id => :id) as image;`",
-            )?;
-            true
-        } else {
-            false
-        };
+        // `as image` ou `as csv` : les deux options, lues sans réserver les
+        // mots `image` et `csv`.
+        let (mut image, mut csv) = (false, false);
+        if self.eat_kw("as") {
+            if self.eat_kw("csv") {
+                csv = true;
+            } else {
+                self.expect_kw(
+                    "image",
+                    "a download ends with `as image` (an image shown in the page: `download \"/avatars/{id}\" (id id) from avatar_file(id => :id) as image;`) or `as csv` (the rows of a list view: `download \"/exports/posts.csv\" () from my_posts() as csv;`)",
+                )?;
+                image = true;
+            }
+        }
         self.end_decl("download")?;
         Ok(DownloadDecl {
             path,
@@ -1485,6 +1489,7 @@ impl<'a> Parser<'a> {
             view,
             args,
             image,
+            csv,
         })
     }
 

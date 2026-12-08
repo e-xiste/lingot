@@ -121,6 +121,16 @@ view search(q text) as
   limit 20 scan (profiles);
 policy search: authenticated;
 
+-- Mes messages, pour l'export CSV des réglages (`download ... as csv`, pages.lingot) :
+-- toutes les pages sont lues, les plus récents d'abord.
+view my_posts_export() as
+  select p.id, p.created_at, p.body, p.reply_to, p.like_count, p.reply_count
+  from posts p
+  where p.author_id = session.user_id
+  order by p.created_at desc, p.id desc
+  page 500;
+policy my_posts_export: authenticated;
+
 -- Images servies par `download ... as image` (pages.lingot). Une image n'est pas plus
 -- visible que ce qui la porte : profils et messages sont publics, leurs images aussi.
 view avatar_file(handle text) returns one as

@@ -96,5 +96,15 @@ settings.avatar_hint = "Image JPEG, PNG ou WebP (12 Mo au plus, réduite à 256 
 settings.upload = "Envoyer"
 settings.remove_avatar = "Retirer l'avatar"
 settings.api = "API"
+settings.data = "Mes données"
+settings.export_posts = "Télécharger mes messages (CSV, pour Excel ou LibreOffice)"
 settings.token_once = "Jeton d'API, affiché une seule fois :"
 settings.create_token = "Créer un jeton d'API"
+
+# En-têtes de l'export CSV des réglages (download "/settings/posts.csv" ... as csv).
+csv.my_posts_export.id = "Numéro"
+csv.my_posts_export.created_at = "Date"
+csv.my_posts_export.body = "Message"
+csv.my_posts_export.reply_to = "En réponse à"
+csv.my_posts_export.like_count = "J'aime"
+csv.my_posts_export.reply_count = "Réponses"

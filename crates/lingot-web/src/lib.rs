@@ -6,6 +6,7 @@ mod backup;
 mod batches;
 pub mod client;
 pub mod clock;
+pub mod csv;
 mod effects;
 mod flash;
 pub mod images;

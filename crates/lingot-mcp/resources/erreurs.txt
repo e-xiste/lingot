@@ -531,7 +531,7 @@ expose view my_notes as get "/api/notes";
 schedule add_note every interval '1 minute';
 --- good lingot
 # E0605 `download` invalide
-`download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>);` sert un fichier en `GET`. Le chemin suit les règles d'une page (`{nom}` déclaré une fois, sans défaut), hors `/api/`, `/static/`, `/_action/`, `/_lingot/`. La vue est `returns one` et ne projette qu'une colonne `file`, seule ; sa règle décide de l'accès.
+`download "<chemin>" (<paramètres>) from <vue>(<arguments>);` sert en `GET` le seul `file` d'une vue `returns one`, sous sa règle. Chemin d'une page, hors `/api/`, `/static/`, `/_action/`, `/_lingot/`. `as csv` : vue `page` ou `limit` sans `array`, chemin fini par `x.csv` littéral, sans `cursor` ni `limit` ; `[i18n]` : un message `csv.<vue>.<colonne>` par colonne.
 --- bad lingot
 download "/notes/{id}/file" (id id) from my_notes();
 --- good lingot

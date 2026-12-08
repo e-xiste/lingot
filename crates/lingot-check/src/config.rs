@@ -34,6 +34,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
         max_image_input_bytes: crate::ir::IMAGE_INPUT_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
+        max_export_rows: crate::ir::DEFAULT_MAX_EXPORT_ROWS,
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
         effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
@@ -322,6 +323,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "server.max_export_rows" => match val.parse::<u64>() {
+                Ok(n) if (1_000..=10_000_000).contains(&n) => cfg.max_export_rows = n,
+                _ => {
+                    fail(
+                        ln,
+                        "`max_export_rows` must be a number of rows between 1000 and 10000000".into(),
+                        "write `max_export_rows = 1000000` (the default): a CSV export (`download ... as csv`) that would send more rows is cut off and fails in the browser",
+                    );
+                    ok = false;
+                }
+            },
             "auth.login_attempts_per_minute" => match val.parse::<u32>() {
                 Ok(n) if (1..=1000).contains(&n) => cfg.login_attempts_per_minute = n,
                 _ => {
@@ -586,7 +598,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
                 );
                 ok = false;
             }
