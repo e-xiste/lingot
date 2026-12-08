@@ -13,6 +13,7 @@
 //! d'échec part dans `X-Lingot-Error` et le journal des requêtes.
 
 use crate::client::{Answer, Client};
+use crate::limiter;
 use crate::text::pct_encode;
 use http_body_util::Full;
 use hyper::body::Bytes;
@@ -23,8 +24,8 @@ use lingot_exec::auth;
 use lingot_syntax::json::{self, Json};
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// Cookie qui lie un flux au navigateur qui l'a commencé.
 pub const FLOW_COOKIE: &str = "lingot_oidc";
@@ -33,9 +34,24 @@ pub const FLOW_COOKIE: &str = "lingot_oidc";
 pub const FLOW_MICROS: i64 = 10 * 60 * 1_000_000;
 /// Flux en attente au plus, tous clients confondus ; au-delà, `busy`.
 pub const PENDING_MAX: usize = 10_000;
+/// Flux en attente au plus par /48 IPv6, tous ses /64 ensemble ; au-delà,
+/// `rate_limited`. Un /48 pèse deux clients (dix minutes de départs à
+/// `STARTS_PER_MINUTE`, deux fois), comme dans `limiter.rs` : un abonné
+/// IPv6 ne prend jamais plus de 6 % de `PENDING_MAX`.
+pub const PENDING_PER_GROUP: usize = 2 * STARTS_PER_MINUTE as usize * 10;
 /// Flux commencés au plus par client (adresse IPv4, /64 en IPv6) et par
 /// minute ; au-delà, `rate_limited`.
 pub const STARTS_PER_MINUTE: u32 = 30;
+/// Flux commencés au plus par /48 IPv6 et par minute, tous ses /64
+/// ensemble : deux clients.
+pub const STARTS_PER_MINUTE_PER_GROUP: u32 = 2 * STARTS_PER_MINUTE;
+/// Clients (et /48) suivis au plus par la limite des départs ; au-delà, un
+/// client nouveau reçoit `busy` jusqu'à ce que la minute des plus anciens
+/// soit passée.
+pub const STARTS_TRACKED_MAX: usize = 4 * PENDING_MAX;
+/// Une table pleine (flux ou départs) n'est parcourue pour en retirer
+/// l'expiré qu'une fois par seconde au plus.
+const PURGE_EVERY_MICROS: i64 = 1_000_000;
 /// Délai d'un appel au fournisseur (découverte, clés, jeton), tout compris.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// La découverte et les clés sont relues après une heure.
@@ -43,7 +59,8 @@ const CACHE_MICROS: i64 = 3600 * 1_000_000;
 /// Une clé inconnue (`kid`) fait relire les clés, une fois par minute au
 /// plus : un jeton forgé ne fait pas appeler le fournisseur à chaque requête.
 pub const JWKS_REFRESH_MICROS: i64 = 60 * 1_000_000;
-/// Une découverte manquée n'est retentée qu'après ce délai.
+/// Une découverte manquée n'est retentée qu'après ce délai, compté depuis
+/// la fin de l'essai manqué.
 const RETRY_MICROS: i64 = 10 * 1_000_000;
 /// Tolérance d'horloge pour `exp`, `iat` et `nbf`, en secondes.
 pub const SKEW_SECS: i64 = 60;
@@ -72,6 +89,8 @@ fn fail<T>(code: &'static str, detail: impl Into<String>) -> Result<T, Fail> {
 /// Un flux commencé, en attente du retour du fournisseur.
 struct Flow {
     provider: String,
+    /// Le /48 du client qui l'a commencé, en IPv6.
+    group: Option<IpAddr>,
     /// Empreinte du cookie `lingot_oidc` du navigateur qui l'a commencé.
     binding: [u8; 32],
     nonce: String,
@@ -106,13 +125,154 @@ struct Jwk {
     key: Key,
 }
 
+/// Ce qui est su d'un émetteur. Lu et écrit sous `Issuer::cached`, verrou
+/// court jamais tenu pendant un appel réseau.
 #[derive(Default)]
 struct Cached {
     endpoints: Option<(Endpoints, i64)>,
-    endpoints_tried: i64,
+    /// Fin du dernier essai manqué de découverte (0 : aucun).
+    endpoints_failed: i64,
     keys: Vec<Jwk>,
     keys_at: i64,
+    /// Fin de la dernière lecture des clés, réussie ou non (0 : aucune).
     keys_tried: i64,
+}
+
+/// Un émetteur : son cache et deux verrous d'appel, un pour la découverte,
+/// un pour les clés. Un verrou d'appel n'est tenu que pendant l'appel à
+/// cet émetteur : deux requêtes ne font pas deux fois le même appel, et un
+/// fournisseur muet ne retient que les requêtes qui lui sont adressées.
+#[derive(Default)]
+struct Issuer {
+    cached: Mutex<Cached>,
+    discovery: tokio::sync::Mutex<()>,
+    keys: tokio::sync::Mutex<()>,
+}
+
+impl Issuer {
+    fn cached(&self) -> std::sync::MutexGuard<'_, Cached> {
+        self.cached.lock().unwrap_or_else(|p| p.into_inner())
+    }
+}
+
+/// Les flux en attente et leur compte par /48 IPv6.
+#[derive(Default)]
+struct Pending {
+    flows: HashMap<[u8; 32], Flow>,
+    per_group: HashMap<IpAddr, usize>,
+    /// Dernier parcours de purge.
+    purged: i64,
+}
+
+impl Pending {
+    fn release(per_group: &mut HashMap<IpAddr, usize>, group: Option<IpAddr>) {
+        if let Some(g) = group
+            && let Some(n) = per_group.get_mut(&g)
+        {
+            *n -= 1;
+            if *n == 0 {
+                per_group.remove(&g);
+            }
+        }
+    }
+
+    fn take(&mut self, key: &[u8; 32]) -> Option<Flow> {
+        let flow = self.flows.remove(key)?;
+        Self::release(&mut self.per_group, flow.group);
+        Some(flow)
+    }
+
+    /// Retire les flux expirés, une fois par seconde au plus.
+    fn purge(&mut self, now: i64) {
+        if self.purged != 0 && now - self.purged < PURGE_EVERY_MICROS {
+            return;
+        }
+        self.purged = now;
+        let per_group = &mut self.per_group;
+        self.flows.retain(|_, f| {
+            let keep = f.expires > now;
+            if !keep {
+                Self::release(per_group, f.group);
+            }
+            keep
+        });
+    }
+
+    fn group_full(&self, group: Option<IpAddr>) -> bool {
+        group.is_some_and(|g| self.per_group.get(&g).copied().unwrap_or(0) >= PENDING_PER_GROUP)
+    }
+
+    /// Ajoute un flux, ou dit pourquoi il est refusé : son /48 tient déjà
+    /// `PENDING_PER_GROUP` flux, ou la table en tient `PENDING_MAX`.
+    fn add(&mut self, key: [u8; 32], flow: Flow, now: i64) -> Result<(), Fail> {
+        if self.flows.len() >= PENDING_MAX || self.group_full(flow.group) {
+            self.purge(now);
+        }
+        if self.group_full(flow.group) {
+            return fail("rate_limited", "too many sign-ins in progress from this network");
+        }
+        if self.flows.len() >= PENDING_MAX {
+            return fail("busy", "too many sign-ins in progress");
+        }
+        if let Some(g) = flow.group {
+            *self.per_group.entry(g).or_insert(0) += 1;
+        }
+        if let Some(old) = self.flows.insert(key, flow) {
+            Self::release(&mut self.per_group, old.group);
+        }
+        Ok(())
+    }
+}
+
+/// Les départs de la dernière minute, par client et par /48 IPv6 : début
+/// de la minute et nombre. La clé porte `true` pour un /48 : le /64
+/// `2001:db8::/64` et le /48 `2001:db8::/48` s'écrivent de la même adresse.
+#[derive(Default)]
+struct Starts {
+    counts: HashMap<(IpAddr, bool), (i64, u32)>,
+    purged: i64,
+}
+
+type Counts = HashMap<(IpAddr, bool), (i64, u32)>;
+
+impl Starts {
+    /// Compte un départ de `client` (son adresse IPv4, ou son /64 et son
+    /// /48 en IPv6). Refusé au-delà de `STARTS_PER_MINUTE` pour le client ou
+    /// de `STARTS_PER_MINUTE_PER_GROUP` pour son /48 (un refus n'est compté
+    /// nulle part), ou si la table est pleine et le client nouveau.
+    fn allow(&mut self, client: IpAddr, now: i64) -> Result<(), Fail> {
+        let block = (limiter::client_block(client), false);
+        let group = limiter::client_group(client).map(|g| (g, true));
+        let known = |c: &Counts| c.contains_key(&block) && group.is_none_or(|g| c.contains_key(&g));
+        let full = |c: &Counts| c.len() + 2 > STARTS_TRACKED_MAX && !known(c);
+        if full(&self.counts) && (self.purged == 0 || now - self.purged >= PURGE_EVERY_MICROS) {
+            self.purged = now;
+            self.counts.retain(|_, (at, _)| now - *at < 60_000_000);
+        }
+        if full(&self.counts) {
+            return fail("busy", "too many clients started a sign-in in the last minute");
+        }
+        let count = |key: &(IpAddr, bool)| {
+            self.counts
+                .get(key)
+                .filter(|(at, _)| now - at < 60_000_000)
+                .map_or(0, |e| e.1)
+        };
+        if count(&block) >= STARTS_PER_MINUTE || group.is_some_and(|g| count(&g) >= STARTS_PER_MINUTE_PER_GROUP) {
+            return fail(
+                "rate_limited",
+                "too many sign-ins started by this client in the last minute",
+            );
+        }
+        for key in std::iter::once(block).chain(group) {
+            let slot = self.counts.entry(key).or_insert((now, 0));
+            if now - slot.0 >= 60_000_000 {
+                *slot = (now, 0);
+            }
+            slot.1 += 1;
+        }
+        Ok(())
+    }
 }
 
 /// Ce que le fournisseur affirme, jeton vérifié.
@@ -127,11 +287,11 @@ pub struct Identity {
 /// et clés mises en cache.
 pub struct Oidc {
     client: Client,
-    pending: Mutex<HashMap<[u8; 32], Flow>>,
-    starts: Mutex<HashMap<IpAddr, (i64, u32)>>,
-    /// Tenu pendant une lecture de découverte ou de clés : deux requêtes ne
-    /// font pas deux fois le même appel.
-    cache: tokio::sync::Mutex<HashMap<String, Cached>>,
+    pending: Mutex<Pending>,
+    starts: Mutex<Starts>,
+    /// Les émetteurs connus. Verrou court : il ne sert qu'à trouver ou
+    /// ajouter l'entrée d'un émetteur (ceux de la configuration).
+    issuers: Mutex<HashMap<String, Arc<Issuer>>>,
 }
 
 impl Default for Oidc {
@@ -140,15 +300,11 @@ impl Default for Oidc {
     }
 }
 
-/// Un client : son adresse IPv4, ou le /64 de son adresse IPv6.
-fn client_group(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V4(_) => ip,
-        IpAddr::V6(v6) => {
-            let s = v6.segments();
-            IpAddr::V6(std::net::Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
-        }
-    }
+/// `now` plus le temps écoulé depuis `started` : l'instant de la fin d'un
+/// appel, sur l'horloge de l'appelant. Jamais 0 (0 : aucun essai).
+fn ended(now: i64, started: Instant) -> i64 {
+    now.saturating_add(i64::try_from(started.elapsed().as_micros()).unwrap_or(i64::MAX))
+        .max(1)
 }
 
 /// Le schéma admis pour une URL du fournisseur : `https://`, ou `http://`
@@ -202,28 +358,21 @@ impl Oidc {
     pub fn new() -> Oidc {
         Oidc {
             client: Client::new(),
-            pending: Mutex::new(HashMap::new()),
-            starts: Mutex::new(HashMap::new()),
-            cache: tokio::sync::Mutex::new(HashMap::new()),
+            pending: Mutex::new(Pending::default()),
+            starts: Mutex::new(Starts::default()),
+            issuers: Mutex::new(HashMap::new()),
         }
     }
 
-    /// Compte un flux commencé par `client` ; faux au-delà de
-    /// `STARTS_PER_MINUTE` dans la minute.
-    fn start_allowed(&self, client: IpAddr, now: i64) -> bool {
-        let mut starts = self.starts.lock().unwrap_or_else(|p| p.into_inner());
-        if starts.len() >= PENDING_MAX {
-            starts.retain(|_, (at, _)| now - *at < 60_000_000);
-        }
-        let slot = starts.entry(client_group(client)).or_insert((now, 0));
-        if now - slot.0 >= 60_000_000 {
-            *slot = (now, 0);
-        }
-        if slot.1 >= STARTS_PER_MINUTE {
-            return false;
-        }
-        slot.1 += 1;
-        true
+    /// Compte un flux commencé par `client` (voir `Starts::allow`).
+    fn start_allowed(&self, client: IpAddr, now: i64) -> Result<(), Fail> {
+        self.starts.lock().unwrap_or_else(|p| p.into_inner()).allow(client, now)
+    }
+
+    /// L'entrée d'un émetteur, créée au premier usage.
+    fn issuer(&self, p: &OidcProvider) -> Arc<Issuer> {
+        let mut issuers = self.issuers.lock().unwrap_or_else(|p| p.into_inner());
+        issuers.entry(p.issuer.clone()).or_default().clone()
     }
 
     /// Commence un flux : rend l'URL du fournisseur où renvoyer le
@@ -237,37 +386,25 @@ impl Oidc {
         client: IpAddr,
         now: i64,
     ) -> Result<String, Fail> {
-        if !self.start_allowed(client, now) {
-            return fail(
-                "rate_limited",
-                "too many sign-ins started by this client in the last minute",
-            );
-        }
+        self.start_allowed(client, now)?;
         let endpoints = self.endpoints(p, now).await?;
         let state = random();
         let nonce = random();
         let verifier = random();
         let challenge = auth::b64_encode(&auth::sha256(verifier.as_bytes()));
-        {
-            let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-            if pending.len() >= PENDING_MAX {
-                pending.retain(|_, f| f.expires > now);
-            }
-            if pending.len() >= PENDING_MAX {
-                return fail("busy", "too many sign-ins in progress");
-            }
-            pending.insert(
-                auth::sha256(state.as_bytes()),
-                Flow {
-                    provider: p.name.clone(),
-                    binding: auth::sha256(binding.as_bytes()),
-                    nonce: nonce.clone(),
-                    verifier,
-                    then: then.to_string(),
-                    expires: now + FLOW_MICROS,
-                },
-            );
-        }
+        self.pending.lock().unwrap_or_else(|p| p.into_inner()).add(
+            auth::sha256(state.as_bytes()),
+            Flow {
+                provider: p.name.clone(),
+                group: limiter::client_group(client),
+                binding: auth::sha256(binding.as_bytes()),
+                nonce: nonce.clone(),
+                verifier,
+                then: then.to_string(),
+                expires: now + FLOW_MICROS,
+            },
+            now,
+        )?;
         let a = &endpoints.authorization;
         let mut url = absolute(a);
         url.push(if a.target.contains('?') { '&' } else { '?' });
@@ -305,7 +442,7 @@ impl Oidc {
         };
         let flow = {
             let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-            pending.remove(&auth::sha256(state.as_bytes()))
+            pending.take(&auth::sha256(state.as_bytes()))
         };
         let Some(flow) = flow else {
             return fail("oidc_state", "unknown, expired or already used `state`");
@@ -359,34 +496,60 @@ impl Oidc {
         Ok((identity, flow.then))
     }
 
-    /// Découverte du fournisseur, en cache une heure.
+    /// Découverte du fournisseur, en cache une heure. L'appel se fait en
+    /// un seul vol par émetteur ; le cache n'est jamais verrouillé pendant
+    /// l'appel.
     async fn endpoints(&self, p: &OidcProvider, now: i64) -> Result<Endpoints, Fail> {
-        let mut cache = self.cache.lock().await;
-        let c = cache.entry(p.issuer.clone()).or_default();
-        if let Some((e, at)) = &c.endpoints
-            && now - at < CACHE_MICROS
-        {
-            return Ok(e.clone());
-        }
-        if c.endpoints_tried != 0 && now - c.endpoints_tried < RETRY_MICROS {
-            if let Some((e, _)) = &c.endpoints {
-                return Ok(e.clone());
+        let issuer = self.issuer(p);
+        let known = |c: &Cached| -> Option<Result<Endpoints, Fail>> {
+            if let Some((e, at)) = &c.endpoints
+                && now - at < CACHE_MICROS
+            {
+                return Some(Ok(e.clone()));
             }
-            return fail("oidc_unavailable", "the discovery of the provider failed a moment ago");
-        }
-        c.endpoints_tried = now;
-        let url = format!("{}/.well-known/openid-configuration", p.issuer.trim_end_matches('/'));
-        let Some(url) = parse_http_url(&url) else {
-            return fail("oidc_unavailable", "the discovery URL is malformed");
+            if c.endpoints_failed != 0 && now - c.endpoints_failed < RETRY_MICROS {
+                return Some(match &c.endpoints {
+                    Some((e, _)) => Ok(e.clone()),
+                    None => fail("oidc_unavailable", "the discovery of the provider failed a moment ago"),
+                });
+            }
+            None
         };
-        let doc = self.get_json(p, &url, "discovery").await?;
-        let e = read_discovery(&doc, p)?;
-        c.endpoints = Some((e.clone(), now));
-        Ok(e)
+        if let Some(r) = known(&issuer.cached()) {
+            return r;
+        }
+        let _flight = issuer.discovery.lock().await;
+        // Une autre requête a pu lire, ou manquer, la découverte pendant
+        // l'attente.
+        if let Some(r) = known(&issuer.cached()) {
+            return r;
+        }
+        let started = Instant::now();
+        let url = format!("{}/.well-known/openid-configuration", p.issuer.trim_end_matches('/'));
+        let read = match parse_http_url(&url) {
+            Some(url) => match self.get_json(p, &url, "discovery").await {
+                Ok(doc) => read_discovery(&doc, p),
+                Err(f) => Err(f),
+            },
+            None => fail("oidc_unavailable", "the discovery URL is malformed"),
+        };
+        let mut c = issuer.cached();
+        match read {
+            Ok(e) => {
+                c.endpoints = Some((e.clone(), now));
+                c.endpoints_failed = 0;
+                Ok(e)
+            }
+            Err(f) => {
+                c.endpoints_failed = ended(now, started);
+                Err(f)
+            }
+        }
     }
 
     /// La clé du jeton. `refresh` : relit les clés du fournisseur, si la
-    /// dernière lecture date d'une minute au moins.
+    /// dernière lecture s'est achevée il y a une minute au moins. Même
+    /// seul vol par émetteur que la découverte.
     async fn key_for(
         &self,
         p: &OidcProvider,
@@ -395,16 +558,24 @@ impl Oidc {
         now: i64,
         refresh: bool,
     ) -> Result<Option<Jwk>, Fail> {
-        let mut cache = self.cache.lock().await;
-        let c = cache.entry(p.issuer.clone()).or_default();
-        let stale = c.keys_at == 0 || now - c.keys_at >= CACHE_MICROS;
-        if (refresh || stale) && (c.keys_tried == 0 || now - c.keys_tried >= JWKS_REFRESH_MICROS) {
-            c.keys_tried = now;
-            let doc = self.get_json(p, &endpoints.jwks, "keys").await?;
-            c.keys = read_jwks(&doc);
-            c.keys_at = now;
+        let issuer = self.issuer(p);
+        let due = |c: &Cached| {
+            let stale = c.keys_at == 0 || now - c.keys_at >= CACHE_MICROS;
+            (refresh || stale) && (c.keys_tried == 0 || now - c.keys_tried >= JWKS_REFRESH_MICROS)
+        };
+        if due(&issuer.cached()) {
+            let _flight = issuer.keys.lock().await;
+            if due(&issuer.cached()) {
+                let started = Instant::now();
+                let read = self.get_json(p, &endpoints.jwks, "keys").await;
+                let mut c = issuer.cached();
+                c.keys_tried = ended(now, started);
+                let doc = read?;
+                c.keys = read_jwks(&doc);
+                c.keys_at = now;
+            }
         }
-        Ok(pick_key(&c.keys, jwt).cloned())
+        Ok(pick_key(&issuer.cached().keys, jwt).cloned())
     }
 
     /// `GET` d'un document JSON du fournisseur.
@@ -678,12 +849,17 @@ fn parse_jwt(token: &str) -> Result<Jwt, Fail> {
     if header.get("crit").is_some() {
         return bad("the identity token has a `crit` header");
     }
+    let kid = match header.get("kid") {
+        None => None,
+        Some(Json::Str(k)) => Some(k.clone()),
+        Some(_) => return bad("the `kid` header of the identity token is not a string"),
+    };
     let Some(signature) = auth::b64_decode_max(s, JWT_MAX) else {
         return bad("the signature of the identity token is not readable");
     };
     Ok(Jwt {
         alg,
-        kid: header.get("kid").and_then(Json::as_str).map(String::from),
+        kid,
         claims,
         input: format!("{h}.{c}"),
         signature,
@@ -754,13 +930,20 @@ fn check_claims(claims: &Json, p: &OidcProvider, nonce: &str, now: i64) -> Resul
     }
     let audiences: Vec<&str> = match claims.get("aud") {
         Some(Json::Str(a)) => vec![a.as_str()],
-        Some(Json::Arr(a)) => a.iter().filter_map(Json::as_str).collect(),
+        Some(Json::Arr(a)) => match a.iter().map(Json::as_str).collect::<Option<Vec<&str>>>() {
+            Some(all) => all,
+            None => return bad("`aud` holds something other than strings"),
+        },
         _ => Vec::new(),
     };
     if !audiences.contains(&p.client_id.as_str()) {
         return bad("`aud` does not name this client");
     }
-    let azp = claims.get("azp").and_then(Json::as_str);
+    let azp = match claims.get("azp") {
+        None => None,
+        Some(Json::Str(a)) => Some(a.as_str()),
+        Some(_) => return bad("`azp` is not a string"),
+    };
     if audiences.len() > 1 && azp.is_none() {
         return bad("`aud` names several clients and `azp` is missing");
     }
@@ -985,10 +1168,57 @@ mod tests {
         let ip: IpAddr = "2001:db8::1".parse().unwrap();
         let same: IpAddr = "2001:db8::ffff".parse().unwrap();
         for _ in 0..STARTS_PER_MINUTE {
-            assert!(o.start_allowed(ip, 0));
+            o.start_allowed(ip, 0).unwrap();
         }
-        assert!(!o.start_allowed(same, 1), "same /64");
-        assert!(o.start_allowed("2001:db9::1".parse().unwrap(), 1));
-        assert!(o.start_allowed(ip, 60_000_000), "next minute");
+        assert!(o.start_allowed(same, 1).is_err(), "same /64");
+        assert!(o.start_allowed("2001:db9::1".parse().unwrap(), 1).is_ok());
+        assert!(o.start_allowed(ip, 60_000_000).is_ok(), "next minute");
+        // Le /48 compte tous ses /64 : deux clients, pas plus.
+        let o = Oidc::new();
+        let net = |i: u16| IpAddr::V6(std::net::Ipv6Addr::new(0x2001, 0xdb8, 7, i, 0, 0, 0, 1));
+        for i in 0..STARTS_PER_MINUTE_PER_GROUP as u16 {
+            assert!(o.start_allowed(net(i), 0).is_ok());
+        }
+        assert_eq!(o.start_allowed(net(999), 1).unwrap_err().code, "rate_limited");
+        assert!(o.start_allowed("2001:db8:8::1".parse().unwrap(), 1).is_ok());
+        // Une adresse IPv4 écrite en IPv6 est l'adresse IPv4.
+        let o = Oidc::new();
+        for _ in 0..STARTS_PER_MINUTE {
+            assert!(o.start_allowed("::ffff:192.0.2.1".parse().unwrap(), 0).is_ok());
+        }
+        assert!(o.start_allowed("192.0.2.1".parse().unwrap(), 1).is_err());
+        assert!(o.start_allowed("::ffff:192.0.2.2".parse().unwrap(), 1).is_ok());
+    }
+
+    fn flow(group: Option<IpAddr>, expires: i64) -> Flow {
+        Flow {
+            provider: "idp".into(),
+            group,
+            binding: [0; 32],
+            nonce: String::new(),
+            verifier: String::new(),
+            then: "/".into(),
+            expires,
+        }
+    }
+
+    #[test]
+    fn pending_flows_are_bounded_per_group() {
+        let mut p = Pending::default();
+        let net: IpAddr = "2001:db8:1::".parse().unwrap();
+        let g = Some(net);
+        let key = |i: usize| auth::sha256(i.to_string().as_bytes());
+        for i in 0..PENDING_PER_GROUP {
+            p.add(key(i), flow(g, 100), 0).unwrap();
+        }
+        assert_eq!(p.add(key(9_999_999), flow(g, 100), 1).unwrap_err().code, "rate_limited");
+        p.add(key(9_999_998), flow(None, 100), 1).unwrap();
+        // Un flux consommé rend sa place au /48.
+        assert!(p.take(&key(0)).is_some());
+        p.add(key(9_999_999), flow(g, 100), 2).unwrap();
+        // Les flux expirés sont purgés, et leurs places rendues.
+        p.add(key(9_999_997), flow(g, 200), 2_000_000).unwrap();
+        assert_eq!(p.per_group.get(&net), Some(&1));
+        assert_eq!(p.flows.len(), 1);
     }
 }
