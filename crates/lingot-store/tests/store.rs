@@ -60,6 +60,7 @@ fn schema() -> Schema {
                 indexes,
                 children: Vec::new(),
                 history: None,
+                searches: Vec::new(),
             }
         };
     let users = table(

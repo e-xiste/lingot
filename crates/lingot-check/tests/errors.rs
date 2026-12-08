@@ -518,6 +518,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0225",
+            "view v(q text) as select n.id from notes n where matches(n.title, :q) order by n.id desc page 9; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
             "E0510",
             "page \"/day\" (day date else 'bad_day') render \"login.html\";",
             HOME,

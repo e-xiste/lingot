@@ -522,7 +522,7 @@ fn view_scope(p: &Program, v: &View) -> Scope {
             };
             match &s.access {
                 Access::Point { id } => eq(&mut scope, &one(0, id), false),
-                Access::Range { eq: eqs, eq_cols, .. } => {
+                Access::Range { eq: eqs, eq_cols, .. } | Access::Search { eq: eqs, eq_cols, .. } => {
                     for (rhs, col) in eqs.iter().zip(eq_cols) {
                         eq(&mut scope, &one(*col, rhs), false);
                     }
@@ -2058,6 +2058,34 @@ impl Ex<'_> {
                     self.expr(id, params)
                 ),
                 Access::Scan => format!("{prefix}FullScan {} in primary key order{note}", self.step_name(s)),
+                Access::Search {
+                    search,
+                    eq,
+                    query,
+                    order,
+                    ..
+                } => {
+                    let x = &t.searches[*search];
+                    let tree = self.p.schema.trees[x.tree].clone();
+                    self.indexes.insert(tree.clone());
+                    let mut conds: Vec<String> = x
+                        .part
+                        .iter()
+                        .zip(eq)
+                        .map(|(k, e)| format!("{} = {}", t.cols[k.col].name, self.expr(e, params)))
+                        .collect();
+                    let cols: Vec<&str> = x.cols.iter().map(|&c| t.cols[c].name.as_str()).collect();
+                    conds.push(format!("matches({}, {})", cols.join(", "), self.expr(query, params)));
+                    format!(
+                        "{prefix}Search {} using {tree} where {}, {}",
+                        self.step_name(s),
+                        conds.join(" and "),
+                        match order {
+                            SearchOrder::Rank => "every match read, ranked (rank desc, id desc)",
+                            SearchOrder::Recent => "newest first (id desc)",
+                        }
+                    )
+                }
                 Access::Range {
                     index,
                     eq,
@@ -2156,8 +2184,9 @@ fn bound(q: &Query) -> Option<u64> {
     if has_exists(&q.pre) || q.steps.iter().any(|s| has_exists(&s.on) || has_exists(&s.post)) {
         return None;
     }
-    // Sous une suite, chaque table est lue une fois par valeur.
-    if q.series.is_some() {
+    // Sous une suite, chaque table est lue une fois par valeur. Une
+    // recherche lit selon les mots cherchés.
+    if q.series.is_some() || q.steps.iter().any(|s| matches!(s.access, Access::Search { .. })) {
         return None;
     }
     // La table menante ; celles qui la précèdent sont lues une fois chacune.

@@ -8,6 +8,7 @@ pub mod bind;
 pub mod effects;
 pub mod eval;
 pub mod jobs;
+mod search;
 
 pub use action::{
     AuthInput, Done, run_action, run_action_at, run_action_operator, run_action_with, run_followup, valid_redirect,

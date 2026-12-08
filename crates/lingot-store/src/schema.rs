@@ -153,6 +153,10 @@ pub struct TableDef {
     /// chaque écriture d'une ligne ajoute une entrée dans la même
     /// transaction (`rows::record_history`).
     pub history: Option<usize>,
+    /// Index de recherche plein texte déduits des vues qui cherchent dans
+    /// cette table (`matches(...)`), maintenus à chaque écriture de ligne
+    /// (`crate::search`).
+    pub searches: Vec<crate::search::SearchDef>,
 }
 
 impl TableDef {
@@ -260,6 +264,10 @@ impl Schema {
             }
             for i in &t.indexes {
                 indexes.push_str(&format!("{} {} {:?}\n", self.trees[i.tree], i.unique, i.cols));
+            }
+            // Une table sans index de recherche garde son empreinte d'avant.
+            for x in &t.searches {
+                indexes.push_str(&format!("{} search {:?} {:?}\n", self.trees[x.tree], x.part, x.cols));
             }
         }
         (tables, indexes)

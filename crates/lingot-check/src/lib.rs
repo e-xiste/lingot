@@ -144,8 +144,9 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 29] = [
+const BUILTIN_FUNCS: [&str; 30] = [
     "round",
+    "matches",
     "json_text",
     "json_int",
     "json_decimal",
@@ -400,6 +401,9 @@ pub fn check(src: &SourceSet) -> Checked {
         insert_target: None,
         authority: Vec::new(),
         history_from: false,
+        search_view: false,
+        search_here: false,
+        search_reqs: BTreeSet::new(),
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -415,6 +419,8 @@ pub fn check(src: &SourceSet) -> Checked {
         // Seconde passe : index figés, plans définitifs.
         let reqs = std::mem::take(&mut c.reqs);
         build_indexes(&mut c.schema, &reqs);
+        let searches = std::mem::take(&mut c.search_reqs);
+        compile::build_searches(&mut c.schema, &searches);
         link_children(&mut c.schema);
         c.frozen = true;
         compile_units(&mut c, &d)
@@ -929,6 +935,7 @@ fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
         indexes: Vec::new(),
         children: Vec::new(),
         history: None,
+        searches: Vec::new(),
     });
 }
 
@@ -1704,8 +1711,10 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
     c.paged_view = v.page.is_some();
     c.history_from = true;
+    c.search_view = true;
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
     c.history_from = false;
+    c.search_view = false;
     c.file_view = false;
     c.view_scan = compile::ViewScan::No;
     c.paged_view = false;
@@ -1722,7 +1731,25 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     let name = &v.name.name;
     scan_ok?;
     let mut ok = true;
+    if let Some(st) = p.query.steps.first()
+        && let Access::Search { eq, .. } = &st.access
+    {
+        ok &= search_policy(c, v, st.table, eq, &policy);
+    }
     // Pas de `scan` de précaution : la table nommée doit en avoir besoin.
+    if scan_ok == Some(compile::ViewScan::Declared)
+        && let Some(st) = p.query.steps.first()
+        && matches!(st.access, Access::Search { .. })
+    {
+        let id = &v.scan[0];
+        c.err(
+            "E0406",
+            id.span,
+            format!("`scan ({})` is useless: the search index bounds the rows read", id.name),
+            "remove `scan (...)`: a view that searches reads only the rows that have the searched words",
+        );
+        return None;
+    }
     if scan_ok == Some(compile::ViewScan::Declared) && !p.query.steps.iter().any(|s| s.unbounded) {
         let id = &v.scan[0];
         c.err(
@@ -1836,6 +1863,45 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         out: p.fields,
         nslots: unit.nslots,
     })
+}
+
+/// Une recherche sans égalité qui la borne (paramètre ou session) lit toute
+/// la table par son index : seule une vue `public` (chaque ligne est à tous)
+/// ou `operator` le peut. Toute autre règle dit que les lignes ne sont pas à
+/// tous : la recherche doit porter l'égalité que la règle contrôle.
+fn search_policy(c: &mut Compiler, v: &ast::ViewDecl, table: usize, eq: &[CExpr], policy: &Policy) -> bool {
+    if eq.iter().any(compile::varies) || matches!(policy, Policy::Public | Policy::Operator) {
+        return true;
+    }
+    let t = &c.schema.tables[table];
+    let a = &v.select.from.alias.name;
+    let example = match crate::writes::owner_col(&c.schema, table) {
+        Some(o) => format!("`{a}.{o} = session.user_id and matches(...)`"),
+        None => match t.cols.iter().find(|x| x.references.is_some()) {
+            Some(x) => format!(
+                "`{a}.{0} = :{0} and matches(...)`, the policy controlling `:{0}`",
+                x.name
+            ),
+            None => format!("`{a}.<column> = :<param> and matches(...)`, the policy controlling `:<param>`"),
+        },
+    };
+    let rule = match policy {
+        Policy::Authenticated => "`authenticated`".to_string(),
+        _ => "its policy".to_string(),
+    };
+    c.err(
+        "E0225",
+        v.select.from.table.span,
+        format!(
+            "view `{}` searches all of `{}` under {rule}: only a `public` or `operator` view searches a whole table",
+            v.name.name, t.name
+        ),
+        format!(
+            "bound the search by the rows the caller may read, for example {example}; search the whole table only if every row is public (`policy {}: public;`)",
+            v.name.name
+        ),
+    );
+    false
 }
 
 /// Nombre maximal de `check` d'une vue.

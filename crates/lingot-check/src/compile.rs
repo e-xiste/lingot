@@ -197,12 +197,43 @@ pub struct Compiler<'a> {
     /// l'entrée de `select` : jamais hérité par une jointure ou une
     /// sous-requête.
     pub history_from: bool,
+    /// La prochaine requête planifiée est celle d'une vue : son `where` peut
+    /// chercher par `matches(...)`. Consommé à l'entrée de `select`, comme
+    /// `history_from`.
+    pub search_view: bool,
+    /// Relais de `search_view` entre `select` et `select_in_scope`.
+    pub search_here: bool,
+    /// Index de recherche demandés par les vues (première passe).
+    pub search_reqs: BTreeSet<SearchReq>,
 }
+
+/// Index de recherche demandé : table, colonnes de partition (triées),
+/// colonnes cherchées (dans l'ordre de `matches(...)`).
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SearchReq {
+    pub table: usize,
+    pub part: Vec<usize>,
+    pub cols: Vec<usize>,
+}
+
+/// `matches(x.a, x.b, <texte>)` lu au premier niveau du `where` d'une vue.
+struct SearchSpec {
+    slot: usize,
+    cols: Vec<usize>,
+    query: CExpr,
+    span: Span,
+}
+
+/// Formes admises d'une recherche, pour les messages.
+pub(crate) const SEARCH_FORM: &str = "`where x.<partition column> = :<param> and matches(x.<text column>, ..., :q) order by rank desc, x.id desc page 20` (most relevant first) or `... order by x.id desc page 20` (newest first)";
 
 /// Clé de tri demandée par `order by`.
 struct OrderKey {
-    /// `None` : l'alias d'un agrégat projeté, connu après la projection.
+    /// `None` : l'alias d'un agrégat projeté, connu après la projection, ou
+    /// `rank`.
     e: Option<CExpr>,
+    /// `rank` : la pertinence d'une recherche.
+    rank: bool,
     /// Colonne projetée que la clé désigne par son alias.
     item: Option<usize>,
     desc: bool,
@@ -307,6 +338,7 @@ pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
                     eq.iter().chain(prefix).any(|x| any_expr(x, pred))
                         || [lo, hi].into_iter().flatten().any(|b| any_expr(&b.0, pred))
                 }
+                Access::Search { .. } => s.access.exprs().into_iter().any(|x| any_expr(x, pred)),
             }) || s.on.iter().chain(&s.post).any(|x| any_expr(x, pred))
         })
 }
@@ -369,6 +401,7 @@ fn query_slots(q: &Query, out: &mut Vec<usize>) {
                     slots_of(&b.0, out);
                 }
             }
+            Access::Search { .. } => s.access.exprs().into_iter().for_each(|x| slots_of(x, out)),
         }
         s.on.iter().chain(&s.post).for_each(|x| slots_of(x, out));
     }
@@ -425,6 +458,7 @@ pub fn query_tables(q: &Query, out: &mut BTreeSet<usize>) {
                     expr_tables(&b.0, out);
                 }
             }
+            Access::Search { .. } => s.access.exprs().into_iter().for_each(|x| expr_tables(x, out)),
         }
         s.on.iter().chain(&s.post).for_each(|x| expr_tables(x, out));
     }
@@ -1922,6 +1956,15 @@ impl<'a> Compiler<'a> {
             }
         };
         match name {
+            "matches" => {
+                self.err(
+                    "E0225",
+                    e.span,
+                    "`matches(...)` is only a condition of its own in the `where` of a view, joined by `and`",
+                    format!("search in a view: {SEARCH_FORM}; it is refused under `or`, `not`, `case`, in a projection, a join, a subquery, a policy, a predicate, a `check` and an action"),
+                );
+                None
+            }
             "secret" => {
                 crate::effects::misplaced_secret(self, e.span);
                 None
@@ -2409,6 +2452,158 @@ impl<'a> Compiler<'a> {
         }
     }
 
+    /// Demande l'index de recherche `(part, cols)` de `table` ; rend son rang
+    /// dans `TableDef::searches` une fois les index figés.
+    fn request_search(&mut self, table: usize, part: &[usize], cols: &[usize]) -> Option<usize> {
+        let req = SearchReq {
+            table,
+            part: part.to_vec(),
+            cols: cols.to_vec(),
+        };
+        let found = find_search(&self.schema, &req);
+        if !self.frozen {
+            self.search_reqs.insert(req);
+        }
+        found
+    }
+
+    /// `matches(x.a, x.b, <texte>)` au premier niveau du `where` d'une vue :
+    /// des colonnes `text` distinctes de la première table, puis le texte
+    /// cherché, qui ne lit aucune colonne.
+    fn search_spec(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        sources: &[Source],
+    ) -> Option<SearchSpec> {
+        let ExprKind::Call { args, .. } = &e.kind else {
+            return None;
+        };
+        let first = sources.first()?;
+        let a = first.alias.clone();
+        if args.len() < 2 {
+            self.err(
+                "E0204",
+                e.span,
+                format!(
+                    "`matches` takes the searched columns, then the searched text; found {} argument(s)",
+                    args.len()
+                ),
+                format!("write `matches({a}.title, :q)` or `matches({a}.title, {a}.body, :q)`"),
+            );
+            return None;
+        }
+        let (cols_e, q_e) = args.split_at(args.len() - 1);
+        let q_e = &q_e[0];
+        if cols_e.len() > lingot_store::search::SEARCH_COLS_MAX {
+            self.err(
+                "E0225",
+                cols_e[lingot_store::search::SEARCH_COLS_MAX].span,
+                format!(
+                    "`matches` searches {} columns at most",
+                    lingot_store::search::SEARCH_COLS_MAX
+                ),
+                "keep the columns people search in; each one adds to every write of the table",
+            );
+            return None;
+        }
+        let table = first.table;
+        let tn = self.schema.tables[table].name.clone();
+        if table == lingot_store::schema::TABLE_AUTH_USER || lingot_store::schema::history_base(&tn).is_some() {
+            self.err(
+                "E0225",
+                e.span,
+                format!("`matches` cannot search `{tn}`"),
+                "search a table of the application: `auth_user` (e-mail addresses) and the histories `history(t)` have no search index",
+            );
+            return None;
+        }
+        let mut cols: Vec<usize> = Vec::new();
+        let mut ok = true;
+        for c in cols_e {
+            if !matches!(c.kind, ExprKind::Column { .. }) {
+                self.err(
+                    "E0225",
+                    c.span,
+                    "every argument of `matches` but the last is a column of the searched table",
+                    format!("write the columns first and the searched text last: `matches({a}.title, {a}.body, :q)`"),
+                );
+                ok = false;
+                continue;
+            }
+            let t = self.expr(unit, scopes, penv, c, None, &mut None)?;
+            let CExpr::Col { slot, col } = t.e else {
+                ok = false;
+                continue;
+            };
+            if slot != first.slot {
+                self.err(
+                    "E0225",
+                    c.span,
+                    format!("`matches` searches the first table of the view, `{a}`"),
+                    format!("search columns of `{a}`, the table written after `from`; to search another table, write a view that starts from it"),
+                );
+                ok = false;
+                continue;
+            }
+            let ct = self.schema.tables[table].cols[col].ty;
+            if ct != ColType::Text {
+                let cn = self.schema.tables[table].cols[col].name.clone();
+                self.err(
+                    "E0225",
+                    c.span,
+                    format!("column `{a}.{cn}` is not `text`: `matches` searches words in `text` columns"),
+                    "search `text` columns only; compare other columns with `=` or a range, next to `matches`",
+                );
+                ok = false;
+                continue;
+            }
+            if cols.contains(&col) {
+                self.err(
+                    "E0225",
+                    c.span,
+                    "this column is already searched by this `matches`",
+                    "name each column once",
+                );
+                ok = false;
+                continue;
+            }
+            cols.push(col);
+        }
+        let q = self.expr(unit, scopes, penv, q_e, Some(ColType::Text), &mut None);
+        let q = q?;
+        if q.ty != Some(ColType::Text) || matches!(q.e, CExpr::Const(Value::Null)) {
+            let got = q.ty.filter(|_| !matches!(q.e, CExpr::Const(Value::Null)));
+            self.mismatch(
+                q_e.span,
+                "searched text (last argument of `matches`)",
+                ColType::Text,
+                got,
+            );
+            return None;
+        }
+        let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+        slots_of(&q.e, &mut slots);
+        expr_tables(&q.e, &mut tables);
+        if !slots.is_empty() || !tables.is_empty() {
+            self.err(
+                "E0225",
+                q_e.span,
+                "the searched text of `matches` reads a column",
+                "search for a parameter (`:q`) or an expression of parameters, never a column or a subquery",
+            );
+            return None;
+        }
+        ok.then_some(SearchSpec {
+            slot: first.slot,
+            cols,
+            query: q.e,
+            span: e.span,
+        })
+    }
+
     /// Planifie un `select`.
     pub fn select(
         &mut self,
@@ -2420,6 +2615,7 @@ impl<'a> Compiler<'a> {
         hints: &[ColType],
     ) -> Option<Planned> {
         let history_ok = std::mem::take(&mut self.history_from);
+        let search_view = std::mem::take(&mut self.search_view);
         // Sources et portée.
         let mut scope = Scope::default();
         let mut sources: Vec<Source> = Vec::new();
@@ -2508,6 +2704,7 @@ impl<'a> Compiler<'a> {
             .chain(sources.iter().map(|s| s.slot))
             .collect();
         scopes.push(scope);
+        self.search_here = search_view;
         let result = self.select_in_scope(unit, scopes, penv, sel, mode, hints, &sources, &own, series);
         scopes.pop();
         result
@@ -2805,14 +3002,68 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        let search_ok = std::mem::take(&mut self.search_here) && mode == SelMode::View && series.is_none();
+        let mut search: Option<SearchSpec> = None;
         if let Some(w) = &sel.where_ {
-            ok &= add_conjs(self, unit, scopes, w, None, &mut conjs);
+            let mut parts = Vec::new();
+            and_parts(w, &mut parts);
+            if search_ok && parts.iter().any(|p| is_matches(p)) {
+                // `matches(...)` au premier niveau : l'accès de la vue, pas
+                // une condition. Le reste se compile comme d'habitude.
+                for p in parts {
+                    if !is_matches(p) {
+                        ok &= add_conjs(self, unit, scopes, p, None, &mut conjs);
+                        continue;
+                    }
+                    if search.is_some() {
+                        self.err(
+                            "E0225",
+                            p.span,
+                            "a view searches once: this is a second `matches(...)`",
+                            "name every searched column in one call: `matches(x.title, x.body, :q)`",
+                        );
+                        ok = false;
+                        continue;
+                    }
+                    match self.search_spec(unit, scopes, penv, p, sources) {
+                        Some(sp) => search = Some(sp),
+                        None => ok = false,
+                    }
+                }
+            } else {
+                ok &= add_conjs(self, unit, scopes, w, None, &mut conjs);
+            }
+        }
+        if let Some(sp) = &search
+            && let Some(item) = sel
+                .items
+                .iter()
+                .find(|i| i.alias.as_ref().is_some_and(|a| a.name == "rank"))
+        {
+            self.err(
+                "E0225",
+                item.alias.as_ref().map_or(sp.span, |a| a.span),
+                "`rank` names the relevance of the search in this view: a selected column cannot take that name",
+                "rename the column: `... as score`",
+            );
+            ok = false;
         }
 
         // Tri demandé : une expression sans sous-requête, ou l'alias d'une
         // colonne projetée.
         let mut order: Vec<OrderKey> = Vec::new();
         for o in &sel.order_by {
+            if search.is_some() && matches!(&o.expr.kind, ExprKind::Column { table: None, name } if name == "rank") {
+                order.push(OrderKey {
+                    e: None,
+                    rank: true,
+                    item: None,
+                    desc: o.desc,
+                    nulls_first: o.nulls_first.unwrap_or(o.desc),
+                    span: o.expr.span,
+                });
+                continue;
+            }
             let item = match &o.expr.kind {
                 ExprKind::Column { table: None, name } => sel
                     .items
@@ -2828,6 +3079,7 @@ impl<'a> Compiler<'a> {
             let src = item.map_or(&o.expr, |i| &sel.items[i].expr);
             let mut key = OrderKey {
                 e: None,
+                rank: false,
                 item,
                 desc: o.desc,
                 nulls_first: o.nulls_first.unwrap_or(o.desc),
@@ -2885,6 +3137,43 @@ impl<'a> Compiler<'a> {
             return None;
         }
 
+        // Une recherche fixe l'ordre de ses lignes : par pertinence, ou des
+        // plus récentes aux plus anciennes.
+        let search_order = match &search {
+            None => None,
+            Some(sp) => {
+                let id_desc = |k: &OrderKey| k.desc && k.e == Some(CExpr::Col { slot: sp.slot, col: 0 });
+                let got = match order.as_slice() {
+                    [r, i] if r.rank && r.desc && id_desc(i) => Some(SearchOrder::Rank),
+                    [i] if id_desc(i) => Some(SearchOrder::Recent),
+                    _ => None,
+                };
+                if got.is_none() {
+                    let span = order.first().map_or(sp.span, |k| k.span);
+                    self.err(
+                        "E0225",
+                        span,
+                        "a view that searches orders its rows by relevance or from the newest",
+                        format!(
+                            "end the view with `order by rank desc, {a}.id desc` (most relevant first, ties newest first) or `order by {a}.id desc` (newest first); write {SEARCH_FORM}",
+                            a = sources[0].alias
+                        ),
+                    );
+                    return None;
+                }
+                got
+            }
+        };
+        if search.is_some() && (!sel.group_by.is_empty() || sel.items.iter().any(|i| has_aggregate(&i.expr))) {
+            self.err(
+                "E0225",
+                sel.span,
+                "a view that searches cannot aggregate or group its rows",
+                format!("list the rows found: {SEARCH_FORM}"),
+            );
+            return None;
+        }
+
         // Ordre des jointures et accès.
         let first_left = sources.iter().position(|s| s.left).unwrap_or(sources.len());
         // La suite est liée avant toute table.
@@ -2929,7 +3218,11 @@ impl<'a> Compiler<'a> {
                     && series.is_none()
                     && reorderable.contains(&0)
                     && cand_score(self, 0, &all_slots) == 0;
-                let (i, score) = if declared_lead {
+                let searching = steps.is_empty() && search.is_some();
+                let (i, score) = if searching {
+                    // La table cherchée mène : l'index de recherche la borne.
+                    (0, 1)
+                } else if declared_lead {
                     (0, 0)
                 } else if steps.is_empty() && !reorderable.is_empty() {
                     let mut best = (0u8, reorderable[0]);
@@ -3027,7 +3320,31 @@ impl<'a> Compiler<'a> {
                     }
                 }
             }
-            let access = if let Some(p) = eqs.iter().find(|e| e.0 == 0) {
+            let access = if let (Some(sp), true) = (&search, steps.is_empty()) {
+                // Partition : les égalités de la table cherchée à un
+                // paramètre, à la session ou à un calcul sur eux, sauf `id` ;
+                // une égalité à un littéral reste un filtre (un index par
+                // valeur filtrée multiplierait les écritures). Colonnes
+                // triées.
+                let mut part: Vec<usize> = eqs.iter().filter(|e| e.0 != 0 && varies(&e.2)).map(|e| e.0).collect();
+                part.sort();
+                part.dedup();
+                let index = self.request_search(src.table, &part, &sp.cols);
+                let mut eq_exprs = Vec::new();
+                for col in &part {
+                    if let Some(e) = eqs.iter().find(|e| e.0 == *col) {
+                        conjs[e.1].used = true;
+                        eq_exprs.push(e.2.clone());
+                    }
+                }
+                Access::Search {
+                    search: index.unwrap_or(0),
+                    eq: eq_exprs,
+                    eq_cols: part,
+                    query: sp.query.clone(),
+                    order: search_order.unwrap_or(SearchOrder::Recent),
+                }
+            } else if let Some(p) = eqs.iter().find(|e| e.0 == 0) {
                 conjs[p.1].used = true;
                 Access::Point { id: p.2.clone() }
             } else {
@@ -3194,9 +3511,11 @@ impl<'a> Compiler<'a> {
                 Access::Point { .. } => true,
                 Access::Scan => false,
                 Access::Range { at_most_one, .. } => *at_most_one,
+                Access::Search { .. } => false,
             });
         // Une suite rend ses valeurs en ordre croissant.
         let order_served = order.is_empty()
+            || search_order.is_some()
             || single_row
             || match &series {
                 Some(g) => {
@@ -3635,7 +3954,7 @@ impl<'a> Compiler<'a> {
             match &s.access {
                 Access::Point { id } => slots_of(id, &mut d),
                 Access::Scan => {}
-                Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
+                Access::Range { eq, .. } | Access::Search { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
             }
             d.iter().any(|x| outer.contains(x))
         });
@@ -3753,7 +4072,7 @@ impl<'a> Compiler<'a> {
             match &s.access {
                 Access::Point { id } => slots_of(id, &mut d),
                 Access::Scan => {}
-                Access::Range { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
+                Access::Range { eq, .. } | Access::Search { eq, .. } => eq.iter().for_each(|x| slots_of(x, &mut d)),
             }
             d.iter().any(|x| outer.contains(x))
         });
@@ -5714,7 +6033,7 @@ fn eq_cols(conjs: &[Conj], src: &Source, si: usize, bound: &[usize]) -> (Vec<usi
 }
 
 /// L'expression dépend-elle d'un paramètre, de la session ou d'une colonne ?
-fn varies(e: &CExpr) -> bool {
+pub(crate) fn varies(e: &CExpr) -> bool {
     match e {
         CExpr::Param(_)
         | CExpr::SessionUser
@@ -5802,6 +6121,7 @@ pub(crate) fn visit_query(q: &Query, f: &mut dyn FnMut(&CExpr)) {
                 eq.iter().chain(prefix).for_each(&mut each);
                 [lo, hi].into_iter().flatten().for_each(|b| each(&b.0));
             }
+            Access::Search { .. } => s.access.exprs().into_iter().for_each(&mut each),
         }
         s.on.iter().chain(&s.post).for_each(&mut each);
     }
@@ -5824,6 +6144,7 @@ pub(crate) fn visit_own_exprs<'a>(q: &'a Query, f: &mut dyn FnMut(&'a CExpr)) {
                 eq.iter().chain(prefix).for_each(&mut *f);
                 [lo, hi].into_iter().flatten().for_each(|b| f(&b.0));
             }
+            Access::Search { .. } => s.access.exprs().into_iter().for_each(&mut *f),
         }
         s.on.iter().chain(&s.post).for_each(&mut *f);
     }
@@ -6008,6 +6329,64 @@ fn serves(t: &lingot_store::TableDef, ix: &IndexDef, req: &IndexReq) -> bool {
         return false;
     }
     !ends_with_id || rest.len() == tail.len()
+}
+
+/// Termes du premier niveau d'une conjonction source (`a and b and c`).
+fn and_parts<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &e.kind {
+        ExprKind::And(a, b) => {
+            and_parts(a, out);
+            and_parts(b, out);
+        }
+        _ => out.push(e),
+    }
+}
+
+/// Un appel `matches(...)`.
+fn is_matches(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { name, star: false, filter: None, .. } if name == "matches")
+}
+
+/// L'index de recherche qui sert exactement une demande.
+pub fn find_search(schema: &Schema, req: &SearchReq) -> Option<usize> {
+    schema.tables[req.table]
+        .searches
+        .iter()
+        .position(|x| x.cols == req.cols && x.part.iter().map(|k| k.col).eq(req.part.iter().copied()))
+}
+
+/// Construit les index de recherche demandés : un par couple (partition,
+/// colonnes cherchées), arbre `i/<table>/<partition>+match(<colonnes>)`.
+pub fn build_searches(schema: &mut Schema, reqs: &BTreeSet<SearchReq>) {
+    for req in reqs {
+        if find_search(schema, req).is_some() {
+            continue;
+        }
+        let t = &schema.tables[req.table];
+        let part: Vec<KeyCol> = req
+            .part
+            .iter()
+            .map(|&c| KeyCol {
+                col: c,
+                ty: t.cols[c].ty,
+                nullable: !t.cols[c].not_null,
+                desc: false,
+                nulls_first: false,
+            })
+            .collect();
+        let mut name: Vec<String> = req.part.iter().map(|&c| t.cols[c].name.clone()).collect();
+        let cols: Vec<&str> = req.cols.iter().map(|&c| t.cols[c].name.as_str()).collect();
+        name.push(format!("match({})", cols.join(",")));
+        let name = name.join("+");
+        let tree = schema.trees.len();
+        schema.trees.push(format!("i/{}/{}", t.name, name));
+        schema.tables[req.table].searches.push(lingot_store::search::SearchDef {
+            name,
+            tree,
+            part,
+            cols: req.cols.clone(),
+        });
+    }
 }
 
 /// Construit les index demandés, sans doublon : un index dont un autre est le

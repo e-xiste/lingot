@@ -44,7 +44,7 @@ pub fn take_written(w: &WriteTx, s: &Schema) -> Vec<usize> {
     (0..s.tables.len())
         .filter(|&ti| {
             let t = &s.tables[ti];
-            hit(t.tree) || t.indexes.iter().any(|i| hit(i.tree))
+            hit(t.tree) || t.indexes.iter().any(|i| hit(i.tree)) || t.searches.iter().any(|x| hit(x.tree))
         })
         .collect()
 }
@@ -305,6 +305,7 @@ pub fn insert_row(
             }
         }
     }
+    crate::search::insert_row(w, t, vals, id)?;
     record_history(w, s, ti, Change::Insert, vals)?;
     Ok(Some(id))
 }
@@ -381,6 +382,7 @@ pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], ne
             }
         }
     }
+    crate::search::update_row(w, t, old, new, id)?;
     let mut row = Vec::new();
     if t.layout.file_cols().iter().any(|&c| old[c] != new[c]) {
         // Colonne `file` remplacée : le nouveau contenu est rangé, l'ancien
@@ -495,6 +497,7 @@ pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, W
                 w.del(idx.tree, &key)?;
             }
         }
+        crate::search::delete_row(w, t, &vals, id)?;
         for &c in t.layout.file_cols() {
             drop_file(w, &vals[c])?;
         }

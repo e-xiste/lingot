@@ -38,6 +38,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0222", "`on delete set null` on a `not null` column"),
     ("E0223", "invalid use of a `json` value"),
     ("E0224", "invalid history (`with history`, `history(t)`)"),
+    ("E0225", "invalid full-text search (`matches`)"),
     ("E0301", "view or action without policy"),
     ("E0302", "duplicate policy"),
     ("E0303", "policy for an unknown or built-in target"),

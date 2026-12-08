@@ -1381,6 +1381,7 @@ mod tests {
                 indexes,
                 children: Vec::new(),
                 history: None,
+                searches: Vec::new(),
             });
         }
         s

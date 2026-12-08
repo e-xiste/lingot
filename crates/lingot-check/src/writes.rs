@@ -180,7 +180,7 @@ pub(crate) fn top_eqs(q: &Query) -> Vec<TopEq<'_>> {
                 col: 0,
                 rhs: id,
             }),
-            Access::Range { eq, eq_cols, .. } => {
+            Access::Range { eq, eq_cols, .. } | Access::Search { eq, eq_cols, .. } => {
                 for (rhs, col) in eq.iter().zip(eq_cols) {
                     out.push(TopEq {
                         slot: s.slot,
@@ -272,6 +272,7 @@ fn own_exprs(q: &Query) -> Vec<(&CExpr, Pol)> {
                 out.extend(eq.iter().chain(prefix).map(|e| (e, Pol::Any)));
                 out.extend([lo, hi].into_iter().flatten().map(|b| (&b.0, Pol::Any)));
             }
+            Access::Search { .. } => out.extend(s.access.exprs().into_iter().map(|e| (e, Pol::Any))),
         }
         out.extend(s.on.iter().map(|e| (e, on)));
         out.extend(s.post.iter().map(|e| (e, Pol::Pos)));
@@ -339,7 +340,9 @@ fn walk<'q>(e: &'q CExpr, pol: Pol, operand: bool, out: &mut Pool<'q>, access: &
             };
             match &s.access {
                 Access::Point { id } => eq(0, id),
-                Access::Range { eq: v, eq_cols, .. } => v.iter().zip(eq_cols).for_each(|(rhs, c)| eq(*c, rhs)),
+                Access::Range { eq: v, eq_cols, .. } | Access::Search { eq: v, eq_cols, .. } => {
+                    v.iter().zip(eq_cols).for_each(|(rhs, c)| eq(*c, rhs))
+                }
                 Access::Scan => {}
             }
         }

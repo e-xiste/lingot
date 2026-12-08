@@ -10,6 +10,7 @@ pub mod import;
 pub mod migrate;
 pub mod rows;
 pub mod schema;
+pub mod search;
 pub mod tz;
 pub mod value;
 

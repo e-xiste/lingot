@@ -459,6 +459,10 @@ fn import_table(
         list.clear();
         list.shrink_to_fit();
     }
+    // Les index de recherche se reconstruisent sur la table chargée.
+    if !t.searches.is_empty() {
+        crate::search::rebuild(w, t, &table_rows(w, t)?)?;
+    }
     if !passwords.is_empty() {
         let hashes = hash(&passwords);
         for (id, h) in pw_ids.iter().zip(&hashes) {
@@ -517,13 +521,8 @@ impl From<StoreError> for IndexError {
 }
 
 /// Reconstruit les index d'une table à partir de ses lignes.
-pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError> {
-    for idx in &t.indexes {
-        w.clear(idx.tree)?;
-    }
-    if t.indexes.is_empty() {
-        return Ok(());
-    }
+/// Toutes les lignes d'une table : (`id`, ligne codée).
+fn table_rows(w: &WriteTx, t: &TableDef) -> Result<Vec<(u64, Vec<u8>)>, StoreError> {
     let mut rows: Vec<(u64, Vec<u8>)> = Vec::new();
     w.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
         let mut a = [0u8; 8];
@@ -531,6 +530,17 @@ pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError
         rows.push((u64::from_be_bytes(a), v.to_vec()));
         Ok(true)
     })?;
+    Ok(rows)
+}
+
+pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError> {
+    for idx in &t.indexes {
+        w.clear(idx.tree)?;
+    }
+    if t.indexes.is_empty() && t.searches.is_empty() {
+        return Ok(());
+    }
+    let rows = table_rows(w, t)?;
     let mut key = Vec::new();
     for (id, row) in &rows {
         let vals = t.layout.decode(row, *id);
@@ -550,6 +560,7 @@ pub fn rebuild_table_indexes(w: &WriteTx, t: &TableDef) -> Result<(), IndexError
             }
         }
     }
+    crate::search::rebuild(w, t, &rows)?;
     Ok(())
 }
 

@@ -1091,6 +1091,28 @@ impl<'a, R: Reader> Exec<'a, R> {
                     return Err(e);
                 }
             }
+            Access::Search {
+                search,
+                eq,
+                query,
+                order,
+                ..
+            } => {
+                go = self.search_step(
+                    q,
+                    i,
+                    s,
+                    leaf,
+                    cursor,
+                    pass,
+                    track,
+                    &mut matched,
+                    *search,
+                    eq,
+                    query,
+                    *order,
+                )?;
+            }
             Access::Range {
                 index,
                 eq,
@@ -1176,6 +1198,140 @@ impl<'a, R: Reader> Exec<'a, R> {
             }
         }
         Ok(go)
+    }
+
+    /// Recherche plein texte (`Access::Search`) sur la table `i` de la
+    /// requête : les lignes trouvées, dans l'ordre de la vue, chacune liée
+    /// puis passée à la suite de la jointure. Le curseur d'une vue paginée
+    /// est l'`id` de la dernière ligne rendue (8 octets), précédé de son rang
+    /// (4 octets) pour l'ordre de pertinence.
+    #[allow(clippy::too_many_arguments)]
+    fn search_step(
+        &self,
+        q: &Query,
+        i: usize,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        cursor: Option<&[u8]>,
+        pass: Option<&[u8]>,
+        track: bool,
+        matched: &mut bool,
+        search: usize,
+        eq: &[CExpr],
+        query: &CExpr,
+        order: SearchOrder,
+    ) -> Result<bool, ExecError> {
+        let st = &q.steps[i];
+        let t = &self.schema.tables[st.table];
+        let def = &t.searches[search];
+        let ranked = order == SearchOrder::Rank;
+        let be8 = |b: &[u8]| <[u8; 8]>::try_from(b).map(u64::from_be_bytes);
+        let resume: Option<(u32, u64)> = match cursor {
+            None => None,
+            Some(c) if !ranked && c.len() == 8 => Some((0, be8(c).map_err(|_| ExecError::BadCursor)?)),
+            Some(c) if ranked && c.len() == 12 => Some((
+                <[u8; 4]>::try_from(&c[..4])
+                    .map(u32::from_be_bytes)
+                    .map_err(|_| ExecError::BadCursor)?,
+                be8(&c[4..]).map_err(|_| ExecError::BadCursor)?,
+            )),
+            Some(_) => return Err(ExecError::BadCursor),
+        };
+        // Partition : comme le préfixe d'égalités d'un index.
+        let mut part = Vec::with_capacity(32);
+        let mut empty = false;
+        for (k, e) in eq.iter().enumerate() {
+            let Ok(v) = self.operand(e, s)?.narrow() else {
+                empty = true;
+                break;
+            };
+            let v = coerce(v, def.part[k].ty);
+            if v.is_null() {
+                empty = true;
+                break;
+            }
+            encode_key_part(&mut part, &def.part[k], &v);
+        }
+        let parsed = match self.eval(query, s)? {
+            Value::Text(text) => match lingot_store::search::parse_query(&text) {
+                Ok(p) => p,
+                Err(()) => return Err(ExecError::Failed("too_costly".into())),
+            },
+            _ => None,
+        };
+        let Some(parsed) = parsed.filter(|_| !empty) else {
+            return if cursor.is_some() {
+                Err(ExecError::BadCursor)
+            } else {
+                Ok(true)
+            };
+        };
+        let mut finder = crate::search::Finder::new(self, t, def, &part, &parsed, ranked)?;
+        let mut row = Vec::new();
+        // Une ligne trouvée : liée, puis la suite de la jointure.
+        let mut emit = |id: u64, rank: u32, loaded: Option<&[u8]>, s: &mut Slots| -> Result<Option<bool>, ExecError> {
+            if track && !self.admit() {
+                return Ok(Some(false));
+            }
+            let slot = &mut s.rows[st.slot];
+            match loaded {
+                Some(r) => {
+                    slot.buf.clear();
+                    slot.buf.extend_from_slice(r);
+                }
+                None => {
+                    self.read_one()?;
+                    if !self.r.get(t.tree, &id.to_be_bytes(), &mut slot.buf)? {
+                        return Ok(None);
+                    }
+                }
+            }
+            slot.present = true;
+            slot.table = st.table;
+            slot.id = id;
+            if track {
+                s.lead_key.clear();
+                if ranked {
+                    s.lead_key.extend_from_slice(&rank.to_be_bytes());
+                }
+                s.lead_key.extend_from_slice(&id.to_be_bytes());
+            }
+            Ok(Some(self.bound_row(q, i, s, leaf, matched, pass)?))
+        };
+        if ranked {
+            // Toutes les lignes trouvées, puis classées : rang décroissant,
+            // puis `id` décroissant.
+            let mut all: Vec<(u32, u64)> = Vec::new();
+            let mut target = u64::MAX;
+            while let Some((id, rank, _)) = finder.next(self, target, &mut row)? {
+                all.push((rank, id));
+                let Some(t) = id.checked_sub(1) else { break };
+                target = t;
+            }
+            all.sort_unstable_by(|a, b| b.cmp(a));
+            let from = resume.map_or(0, |c| all.partition_point(|e| *e >= c));
+            for &(rank, id) in &all[from..] {
+                if let Some(false) = emit(id, rank, None, s)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        let mut target = match resume {
+            None => u64::MAX,
+            Some((_, id)) => match id.checked_sub(1) {
+                Some(t) => t,
+                None => return Ok(true),
+            },
+        };
+        while let Some((id, rank, loaded)) = finder.next(self, target, &mut row)? {
+            if let Some(false) = emit(id, rank, loaded.then_some(row.as_slice()), s)? {
+                return Ok(false);
+            }
+            let Some(t) = id.checked_sub(1) else { break };
+            target = t;
+        }
+        Ok(true)
     }
 
     /// Parcourt la requête depuis sa première source : la première table,

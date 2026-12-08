@@ -466,6 +466,46 @@ pub enum Access {
         /// Les égalités couvrent un index `unique` : une ligne au plus.
         at_most_one: bool,
     },
+    /// Recherche plein texte (`matches(x.a, x.b, :q)`) par l'index de
+    /// recherche `search` de la table (`TableDef::searches`), dans la
+    /// partition que fixent les égalités `eq` (colonnes `eq_cols`, dans
+    /// l'ordre de l'index). Rend les lignes qui ont tous les mots de `query`,
+    /// le dernier pouvant n'être qu'un début de mot, dans l'ordre `order`.
+    Search {
+        search: usize,
+        eq: Vec<CExpr>,
+        eq_cols: Vec<usize>,
+        query: CExpr,
+        order: SearchOrder,
+    },
+}
+
+/// Ordre des lignes d'une recherche, tel que l'écrit le `order by` de la vue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchOrder {
+    /// `order by rank desc, x.id desc` : les plus pertinentes d'abord.
+    /// Toutes les lignes trouvées sont lues pour être classées.
+    Rank,
+    /// `order by x.id desc` : les plus récentes d'abord, lues au fil de
+    /// l'index, une page à la fois.
+    Recent,
+}
+
+impl Access {
+    /// Expressions de l'accès : valeurs des égalités, bornes, préfixe, texte
+    /// cherché.
+    pub fn exprs(&self) -> Vec<&CExpr> {
+        match self {
+            Access::Point { id } => vec![id],
+            Access::Scan => Vec::new(),
+            Access::Range { eq, lo, hi, prefix, .. } => eq
+                .iter()
+                .chain(prefix)
+                .chain([lo, hi].into_iter().flatten().map(|b| &b.0))
+                .collect(),
+            Access::Search { eq, query, .. } => eq.iter().chain([query]).collect(),
+        }
+    }
 }
 
 /// Une table dans l'ordre de jointure choisi.
