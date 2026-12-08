@@ -266,10 +266,10 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 ```
 <ul>
 <li>The access rules of the action and the view, which are mandatory, are left out of this excerpt.</li>
-<li>A file arrives through a form, in an <code>&lt;input type="file"&gt;</code> field. Its type is recognized from its content, never from its name. An action with a file is not exposed in the API.</li>
+<li>A file arrives through a form, in an <code>&lt;input type="file"&gt;</code> field. Its type is recognized from its content, never from its name. An action whose every <code>file</code> parameter is optional (<code>photo file = null</code>) is also exposed in the API: the same action serves the page, which sends the photo, and the API, which never does (a JSON field <code>photo</code> is refused, 400 <code>invalid_param</code>).</li>
 <li><code>file_name</code>, <code>file_size</code> and <code>file_type</code> are the only ways to read a file in a query.</li>
 <li><code>download</code> serves the file as an attachment, under the view's access rule. It is never displayed as a page.</li>
-<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit.</li>
+<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit. A larger file, a 3 MB phone photo for instance, brings the user back to the form with <code>file_too_large</code>, in the layout, with the typed text written back. Beyond <code>[uploads] max_request_bytes</code> (32 MiB), or without a valid form token, the answer is 413.</li>
 </ul>
 
 <h3 id="images">Images shown in the page</h3>

@@ -17,7 +17,7 @@ description: Les commandes du binaire lingot, la configuration lingot.toml, les 
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Sert l'application en production.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Met la base au schéma de la source, ou montre seulement le plan.</td></tr>
-<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;dossier&gt;</code></th><td>Charge des fichiers CSV dans la base, et les fichiers téléversés qu'ils nomment.</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;dossier&gt;</code></th><td>Écrit les lignes de la base en CSV, dans le format de <code>import</code>, sans aucun secret.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
@@ -59,6 +59,7 @@ path = "data/notes.redb"
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Fichier de données, relatif au dossier d'où le processus est lancé.</td></tr>
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> à côté du fichier</td><td>Où le serveur écrit une sauvegarde à chaud.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 Mio</td><td>Taille maximale d'un fichier téléversé (jusqu'à 32 Mio).</td></tr>
+<tr><th><code>[uploads] max_request_bytes</code></th><td>32 Mio</td><td>Plus gros envoi lu, puis jeté, pour ramener l'utilisateur au formulaire avec <code>file_too_large</code> ; au-delà, 413 (de 1 à 256 Mio).</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Appels sortants de front (1 à 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Durée d'un appel sortant (1 à 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absents</td><td>Nom de la variable qui porte le secret de l'<a href="/docs/runtime/#operateur">opérateur</a>, et l'en-tête qui le présente. Les deux ou aucun.</td></tr>
@@ -119,7 +120,8 @@ migrate rename column notes.title to name;
 ```sh
 lingot import app --dir donnees/
 ```
-<p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés ; un champ vide ou une colonne absente prend le défaut de la colonne, <code>null</code> si elle n'en a pas (un export, avec son manifeste, se relit exactement : champ vide <code>null</code>, <code>""</code> texte vide). Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import. Une colonne <code>file</code> ne s'importe pas.</p>
+<p>Le dossier contient un fichier <code>&lt;table&gt;.csv</code> par table. La première ligne nomme les colonnes ; les <code>id</code> sont conservés ; un champ vide ou une colonne absente prend le défaut de la colonne, <code>null</code> si elle n'en a pas (un export, avec son manifeste, se relit exactement : champ vide <code>null</code>, <code>""</code> texte vide). Les comptes viennent de <code>auth_user.csv</code>, de colonnes <code>id,email,password</code> : le mot de passe y est en clair et Lingot le hache à l'import.</p>
+<p>Une colonne <code>file</code> donne un chemin relatif au dossier importé, sous <code>files/</code> : <code>files/avatars/star.png</code>. Le chemin n'a ni <code>..</code>, ni lien symbolique, ni chemin absolu ; le fichier fait au plus <code>[uploads] max_file_bytes</code>, son type est reconnu au contenu comme à l'envoi, et son nom d'origine est le dernier segment. Chaque refus porte un code <code>import_file_*</code> et nomme le CSV, la ligne, la colonne et le chemin.</p>
 <p>Pour repartir de zéro, supprimez le fichier de données.</p>
 
 <h2 id="export">Exporter des données</h2>
@@ -128,7 +130,7 @@ lingot export app export-lundi/
 lingot import app --dir export-lundi/
 ```
 <p><code>lingot export</code> écrit un fichier <code>&lt;table&gt;.csv</code> par table, dans le format que lit <code>lingot import</code>, et un manifeste <code>lingot-export.csv</code> qui donne, par table, le nombre de lignes et le prochain <code>id</code>. Importé dans une base vide de la même source, l'export redonne les mêmes lignes, les mêmes valeurs, les mêmes <code>id</code> et les mêmes compteurs : un <code>null</code> reste <code>null</code>, le texte vide s'écrit <code>""</code>, et les <code>id</code> des lignes supprimées ne reviennent pas. Un fichier tronqué ou modifié est refusé à l'import.</p>
-<p>Un export ne contient aucun secret : ni hachage de mot de passe, ni session, ni jeton d'API, ni la clé du serveur, ni le journal. <code>auth_user.csv</code> porte <code>id,email,created_at</code> : après un import, chaque compte doit choisir un nouveau mot de passe. Le contenu des fichiers téléversés n'est pas exporté ; une table qui a une colonne <code>file not null</code> est laissée de côté, et la commande le dit. Pour tout garder, faites une <a href="#sauvegarde">sauvegarde</a>.</p>
+<p>Un export ne contient aucun secret : ni hachage de mot de passe, ni session, ni jeton d'API, ni la clé du serveur, ni le journal. <code>auth_user.csv</code> porte <code>id,email,created_at</code> : après un import, chaque compte doit choisir un nouveau mot de passe. Les fichiers téléversés sont écrits sous <code>files/&lt;référence&gt;/&lt;nom&gt;</code>, et le CSV porte ce chemin : l'import redonne les mêmes contenus sous les mêmes références, donc le même <code>ETag</code> pour une image. Un nom qui ne peut pas être un nom de fichier (vide, <code>.</code>, <code>..</code>, plus de 255 octets) devient <code>file</code>, et la commande le dit.</p>
 <p>Le dossier ne doit pas exister ou doit être vide. L'export s'écrit dans un dossier temporaire voisin, en <code>0700</code>, fichiers en <code>0600</code>, puis prend son nom d'un seul renommage : une erreur ne laisse aucun fichier. Serveur en marche, la commande lit une sauvegarde à chaud prise par la socket du serveur, puis la retire : toutes les tables sont celles d'un même instant, et les écritures continuent. Une base d'un million de tâches s'exporte en moins d'une seconde serveur arrêté, en sept secondes à chaud.</p>
 
 <h2 id="sauvegarde">Sauvegarder et restaurer</h2>

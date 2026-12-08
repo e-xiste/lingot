@@ -704,7 +704,7 @@ Le `fix` d'E0305 nomme la table et la colonne et propose, selon le cas : `and <c
 
 ## Fichiers téléversés (6 décembre 2026)
 
-Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge, ou, pour une image déclarée `as image`, la voit dans la page (section « Image affichée dans la page », 8 décembre 2026). Rien d'autre : ni traitement du contenu, ni API JSON.
+Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge, ou, pour une image déclarée `as image`, la voit dans la page (section « Image affichée dans la page », 8 décembre 2026). Rien d'autre : ni traitement du contenu, ni fichier dans l'API JSON. L'opérateur en charge aussi par `lingot import` (section « Import et export des fichiers », 8 décembre 2026).
 
 ```sql
 table attachments (
@@ -838,7 +838,21 @@ Réponse 200 : les octets exacts, et ces en-têtes.
 
 ### Le formulaire
 
-Une action qui a un paramètre `file` ne s'appelle que par un formulaire `lingot-action` : ni `expose` (E0603), ni `schedule` (E0604). Lingot écrit `enctype="multipart/form-data"` sur le formulaire ; l'écrire à la main, ou `formenctype` sur un bouton, est refusé (E0507).
+Un fichier n'arrive que par un formulaire `lingot-action`. Une action à paramètre `file` ne se planifie pas (E0604).
+
+**`expose` (8 décembre 2026).** Une action dont **chaque** paramètre `file` est facultatif (`photo file = null`) s'expose : une seule action sert la page, qui envoie la photo, et l'API JSON, qui ne l'envoie jamais. Par l'API, le paramètre vaut `null` ; un champ JSON (ou de chaîne de requête) qui porte son nom est refusé, `null` compris : 400 `invalid_param`, `"param"` le nomme, `"expected"` dit `no value: a file is sent by a form...`. Un paramètre `file` obligatoire empêche `expose` (E0603, correction : `= null`). L'API n'accepte pas de corps `multipart` (415).
+
+```sql
+action publish(body text, reply_to id = null, photo file = null) as
+begin
+  check file_size(:photo) is null or file_type(:photo) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
+  insert into posts (author_id, reply_to, body, photo) values (session.user_id, :reply_to, :body, :photo);
+end;
+policy publish: authenticated unscoped (posts);
+expose action publish as post "/api/posts" status 201;
+```
+
+Lingot écrit `enctype="multipart/form-data"` sur le formulaire ; l'écrire à la main, ou `formenctype` sur un bouton, est refusé (E0507).
 
 Le champ d'un paramètre `file` est un `<input type="file" name="...">`, un seul, avec un `type` littéral et sans `multiple` ; un champ `type="file"` ne nomme qu'un paramètre `file` (E0507). Un paramètre `file` obligatoire sans champ : E0504.
 
@@ -850,11 +864,14 @@ Un champ fichier laissé vide (ni nom, ni octet) vaut `null` : le paramètre pre
 
 ```toml
 [uploads]
-max_file_bytes = 2097152   # facultatif ; 2 Mio par défaut, de 1 à 33 554 432
+max_file_bytes = 2097152      # facultatif ; 2 Mio par défaut, de 1 à 33 554 432
+max_request_bytes = 33554432  # facultatif ; 32 Mio par défaut, de 1 048 576 à 268 435 456
 ```
 
-- Le corps d'un formulaire à fichier est borné à `nombre de champs fichier × max_file_bytes + 65 536` octets. Au-delà : 413, sur la longueur annoncée sans lire le corps, sinon dès que la lecture dépasse la borne. Lingot ne lit jamais un corps sans borne. Les autres formulaires gardent leur borne de 64 Kio.
-- Un fichier de plus de `max_file_bytes` dans un corps admis : retour au formulaire, `request.error` vaut `file_too_large`.
+- **Borne du formulaire** : `nombre de champs fichier × max_file_bytes + 65 536` octets : Lingot ne garde jamais en mémoire plus que cette borne d'un corps. Les autres formulaires gardent leur borne de 64 Kio (413 au-delà).
+- Un fichier de plus de `max_file_bytes` : retour au formulaire, comme toute erreur d'action. `request.error` vaut `file_too_large`, `request.error_field` nomme le paramètre, les champs texte reçus sont réécrits (`request.input.<nom>`), rien n'est exécuté ni écrit. La règle de l'action est jugée d'abord (403 pour un compte qu'elle écarte).
+- **Corps plus long que la borne du formulaire (8 décembre 2026).** Une photo de téléphone (3 à 12 Mo) dépasse la borne de 2 Mio. Lingot garde le début du corps, jusqu'à la borne du formulaire, et le juge : les parties entières sont bien formées, l'une est le jeton CSRF juste de ce navigateur (`_csrf`, que Lingot écrit en tête de chaque formulaire), et la partie coupée est un champ fichier de l'action. Alors seulement il lit et **jette** le reste, jusqu'à `max_request_bytes`, puis répond `file_too_large` comme ci-dessus ; les champs placés après le fichier sont perdus. Sans jeton juste, avant le fichier, rien n'est lu au-delà de la borne du formulaire.
+- **413** (`body_too_large`, réponse nue) : longueur annoncée au-delà de `max_request_bytes`, sans lire le corps ; lecture qui dépasse `max_request_bytes` ; corps plus long que la borne du formulaire dont le début ne remplit pas ces conditions (jeton absent, faux ou placé après le fichier, champ texte trop long, partie inconnue), dès cette borne. Lingot ne lit jamais un corps sans borne. Les délais d'un corps (20 s sans octet, 30 s plus 64 Kio/s) valent aussi pour la part jetée.
 - Un fichier nommé de zéro octet : `file_empty`.
 
 Ces deux codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file`.
@@ -869,9 +886,28 @@ Ajouter, retirer ou changer de type une colonne `file` change la forme des table
 
 Le journal des actions garde la taille et le nom d'un fichier reçu (`file:<taille>:<nom>`), jamais son contenu.
 
+### Import et export des fichiers (8 décembre 2026)
+
+Un jeu de démonstration porte ses images : la colonne `file` d'un `<table>.csv` donne un **chemin relatif au dossier importé, sous `files/`**.
+
+```text
+seed/
+  profiles.csv          id,user_id,handle,name,avatar
+                        1,1,star,La Star,files/avatars/star.png
+                        2,2,user2,Second,
+  files/avatars/star.png
+```
+
+- Champ vide : `null`. Sinon le chemin commence par `files/`, ses segments sont séparés par `/`, sans segment vide, `.` ni `..`, sans `\`, jamais absolu (`import_file_path`). Chaque segment est lu sans suivre de lien symbolique : un dossier, puis un fichier ordinaire, jamais un lien, même vers l'intérieur du dossier (`import_file_link`) ; le fichier doit exister (`import_file_missing`).
+- Le contenu fait de 1 octet (`import_file_empty`) à `[uploads] max_file_bytes` (`import_file_too_large`) ; il est lu sans dépasser cette taille.
+- Comme à l'envoi : le type est reconnu au contenu (`file_type`), jamais au nom ; le nom d'origine (`file_name`) est le dernier segment, nettoyé de même. Un même chemin peut servir à plusieurs lignes : chacune reçoit son contenu.
+- Une colonne `file not null` s'importe si le CSV la porte ; absente du CSV, la table est refusée (`import_file_column`). L'historique (`history(t).csv`) ne porte jamais de colonne `file` : il ne garde pas de contenu (`import_file_column`).
+- Chaque erreur nomme le fichier CSV, la ligne, la colonne et le chemin, avec son code, puis la correction. Les contenus s'écrivent dans la transaction de leur table, avec ses lignes.
+
+`lingot export` écrit la même forme : chaque fichier sous `files/<référence>/<nom d'origine>` (dossiers `0700`, fichiers `0600`), et le CSV porte ce chemin. Le manifeste ajoute la ligne `lingot-files,<nombre de fichiers>,<prochaine référence>`. Avec cette ligne, `lingot import` exige la forme `files/<référence>/<nom>`, reprend la référence (et donc l'`ETag` d'une image, `"i<référence>-<empreinte>"`), refuse une référence déjà prise (`import_file_ref`), contrôle le nombre de fichiers (`import_file_count`) et reprend le compteur. Un nom d'origine qui ne peut pas être un nom de fichier (vide, `.`, `..`, plus de 255 octets) est écrit `file`, et la commande le dit : c'est le seul écart d'un aller-retour.
+
 ### Hors périmètre
 
-- `lingot import` ne charge pas de fichier : une colonne `file` dans un CSV est refusée ; absente, la colonne vaut `null`, et une colonne `file not null` rend la table non importable (message explicite).
 - Aucun fichier dans l'API JSON, ni en entrée ni en sortie.
 - Le contrôle des écritures (E0305) ne change pas : un `file` ne désigne aucune ligne.
 
@@ -1087,7 +1123,7 @@ unauthenticated = "unauthorized"
 | `lingot access <app> [--json]` | Rapport de relecture : pour chaque vue et action, sa règle, les tables qu'elle lit ou écrit, ses parcours (`operator` ou déclarés par `scan`), ses dérogations, ce qui lie ses lignes à l'appelant et ses routes ; puis les prédicats, toutes les routes et les réglages de sécurité changés (voir ci-dessous) |
 | `lingot dev <app>` | Sert l'application et recharge à chaque changement |
 | `lingot serve <app>` | Sert l'application en mode production |
-| `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table |
+| `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table, et les fichiers téléversés que nomment ses colonnes `file` (sous `files/`) |
 | `lingot export <app> <dossier>` | Écrit les lignes de la base dans le format de `import`, sans aucun secret (voir « Export des données ») |
 | `lingot backup <app> <fichier>`, `lingot restore <app> <fichier>`, `lingot verify-backup <fichier>` | Sauvegarde à chaud, restauration, contrôle (voir « Sauvegarde et restauration ») |
 
@@ -1132,7 +1168,7 @@ Trois limites à connaître pour lire cette ligne (formulées par l'agent testeu
 
 **3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
 
-**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
+**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
 
 `--json` rend un tableau. Les entrées de vues et d'actions viennent d'abord, avec leurs clés d'avant (`name`, `kind`, `policy`, `reads`, `writes`, et selon le cas `scans`, `declared_scans`, `auth`, `unscoped`, `or`) et, en plus, `scope` (`{"kind", "by": [...], "where": [...]}`, vues), `routes`, `form` (actions) et `api`. Suivent des éléments d'autres `kind` : `predicate` (`name`, `params`, `body`), `route` (`name`, `via`, `method`, `path`, `policy`, `targets` : `[{"kind", "name", "policy", "role"}]`, `role` valant `load <nom>`, `alternative` ou `response`, absent pour la cible même) et `setting` (`name`, `value`, `default`). Qui ne veut que les vues et les actions filtre sur `kind`.
 
@@ -1751,7 +1787,7 @@ La sauvegarde porte le format de données et l'empreinte du schéma de la base c
 
 Le dossier porte aussi `lingot-export.csv` (en-tête `table,rows,next_id`) : par table, le nombre de lignes et le prochain identifiant. Ce manifeste fait lire le dossier par `lingot import` de façon exacte : un champ vide reste `null` (le défaut ne vaut que pour une colonne absente du fichier), `""` est le texte vide, le compteur d'identifiants reprend sa valeur (les `id` des lignes supprimées avant l'export ne reviennent pas), et une table dont le nombre de lignes n'est pas celui du manifeste, un fichier listé absent ou un fichier non listé sont refusés. Sans manifeste, `lingot import` lit comme avant. Un export importé dans une base vide de la même source redonne les mêmes lignes, valeurs, `id` et compteurs.
 
-Jamais dans un export : les hachages des mots de passe, les sessions, les jetons d'API, la clé du serveur, le journal, les travaux en attente, le contenu des fichiers. `auth_user.csv` porte `id,email,created_at` : les comptes importés n'ont pas de mot de passe et doivent en poser un (par le parcours de l'application, `auth_set_password`). Une colonne `file` est laissée hors du CSV (elle est vide après l'import) ; une table qui a une colonne `file not null` n'est pas exportée, et la commande le dit. Ce qu'une application range elle-même dans ses tables (un jeton de réinitialisation, par exemple) est exporté comme toute valeur.
+Jamais dans un export : les hachages des mots de passe, les sessions, les jetons d'API, la clé du serveur, le journal, les travaux en attente. `auth_user.csv` porte `id,email,created_at` : les comptes importés n'ont pas de mot de passe et doivent en poser un (par le parcours de l'application, `auth_set_password`). Les fichiers téléversés sont écrits sous `files/` (8 décembre 2026, voir « Import et export des fichiers ») ; le dossier d'export contient donc les images et documents envoyés par les utilisateurs. Ce qu'une application range elle-même dans ses tables (un jeton de réinitialisation, par exemple) est exporté comme toute valeur.
 
 Le dossier ne doit pas exister ou être vide (`export_folder_not_empty`, `export_not_a_folder`), et son parent exister (`export_folder_missing`). L'export s'écrit dans un dossier temporaire voisin (`0700`), fichiers en `0600` synchronisés, puis prend le nom demandé d'un seul renommage : une erreur ne laisse aucun fichier. Il lit un seul instantané : serveur arrêté, la base elle-même ; serveur en marche, une sauvegarde à chaud prise par la socket (voir plus haut) dans `backup_dir`, retirée à la fin. Les écritures du serveur ne sont pas bloquées. La base doit avoir le schéma de la source (`export_schema` : exporter avec la source de la base, ou `lingot migrate`) et un format que le binaire connaît (`export_format`). Autres codes : `data_file_missing`, `export_unreadable`, et ceux de la sauvegarde à chaud.
 

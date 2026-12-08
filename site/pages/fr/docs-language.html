@@ -266,10 +266,10 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 ```
 <ul>
 <li>Les règles d'accès de l'action et de la vue, obligatoires, sont omises de cet extrait.</li>
-<li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom. Une action à fichier ne s'expose pas en API.</li>
+<li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom. Une action dont chaque paramètre <code>file</code> est facultatif (<code>photo file = null</code>) s'expose aussi en API : la même action sert la page, qui envoie la photo, et l'API, qui ne l'envoie jamais (un champ JSON <code>photo</code> est refusé, 400 <code>invalid_param</code>).</li>
 <li><code>file_name</code>, <code>file_size</code> et <code>file_type</code> sont les seules lectures possibles d'un fichier dans une requête.</li>
 <li><code>download</code> sert le fichier en pièce jointe, sous la règle d'accès de la vue. Il n'est jamais affiché comme une page.</li>
-<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite.</li>
+<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite. Un fichier plus gros, une photo de téléphone de 3 Mo par exemple, ramène au formulaire avec <code>file_too_large</code>, dans la mise en page, le texte saisi réécrit. Au-delà de <code>[uploads] max_request_bytes</code> (32 Mio), ou sans jeton de formulaire valide, la réponse est 413.</li>
 </ul>
 
 <h3 id="images">Images affichées dans la page</h3>

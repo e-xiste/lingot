@@ -17,7 +17,7 @@ description: The commands of the lingot binary, the lingot.toml configuration, s
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>
 <tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
-<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name.</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;folder&gt;</code></th><td>Writes the rows of the database as CSV, in the format of <code>import</code>, without any secret.</td></tr>
 <tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database.</td></tr>
@@ -59,6 +59,7 @@ path = "data/notes.redb"
 <tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from.</td></tr>
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> next to the file</td><td>Where the server writes a hot backup.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 MiB</td><td>Maximum size of an uploaded file (up to 32 MiB).</td></tr>
+<tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB).</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Concurrent outgoing calls (1 to 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>
@@ -119,7 +120,8 @@ migrate rename column notes.title to name;
 ```sh
 lingot import app --dir data-files/
 ```
-<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept; an empty field or a missing column takes the column's default, <code>null</code> if it has none (an export, with its manifest, is read back exactly: empty field <code>null</code>, <code>""</code> empty text). Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import. A <code>file</code> column cannot be imported.</p>
+<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept; an empty field or a missing column takes the column's default, <code>null</code> if it has none (an export, with its manifest, is read back exactly: empty field <code>null</code>, <code>""</code> empty text). Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import.</p>
+<p>A <code>file</code> column gives a path relative to the imported folder, under <code>files/</code>: <code>files/avatars/star.png</code>. The path has no <code>..</code>, no symbolic link and is never absolute; the file is at most <code>[uploads] max_file_bytes</code>, its type is recognized from its content as on upload, and its original name is the last segment. Each refusal carries an <code>import_file_*</code> code and names the CSV, the line, the column and the path.</p>
 <p>To start from scratch, delete the data file.</p>
 
 <h2 id="export">Exporting data</h2>
@@ -128,7 +130,7 @@ lingot export app export-monday/
 lingot import app --dir export-monday/
 ```
 <p><code>lingot export</code> writes one <code>&lt;table&gt;.csv</code> file per table, in the format <code>lingot import</code> reads, and a manifest, <code>lingot-export.csv</code>, that gives the number of rows and the next <code>id</code> of each table. Imported into an empty database of the same source, the export gives back the same rows, values, <code>id</code> values and counters: a <code>null</code> stays <code>null</code>, empty text is written <code>""</code>, and the <code>id</code> values of deleted rows do not come back. A truncated or edited file is refused on import.</p>
-<p>An export holds no secret: no password hash, no session, no API token, no server key, no journal. <code>auth_user.csv</code> has the columns <code>id,email,created_at</code>: after an import, every account must choose a new password. The content of uploaded files is not exported; a table with a <code>file not null</code> column is left out, and the command says so. To keep everything, take a <a href="#backup">backup</a>.</p>
+<p>An export holds no secret: no password hash, no session, no API token, no server key, no journal. <code>auth_user.csv</code> has the columns <code>id,email,created_at</code>: after an import, every account must choose a new password. Uploaded files are written under <code>files/&lt;reference&gt;/&lt;name&gt;</code>, and the CSV holds that path: the import gives back the same contents under the same references, so the same <code>ETag</code> for an image. A name that cannot be a file name (empty, <code>.</code>, <code>..</code>, more than 255 bytes) becomes <code>file</code>, and the command says so.</p>
 <p>The folder must not exist or must be empty. The export is written into a temporary folder next to it, mode <code>0700</code>, files <code>0600</code>, then takes its name in a single rename: an error leaves no file. While the server runs, the command reads a hot backup taken through the server's socket, then removes it: all tables are from the same instant, and writes go on. A database of a million tasks exports in under a second with the server stopped, in seven seconds hot.</p>
 
 <h2 id="backup">Backing up and restoring</h2>

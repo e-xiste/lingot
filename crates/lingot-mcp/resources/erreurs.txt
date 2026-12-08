@@ -477,7 +477,7 @@ expose view my_notes as get "/api/notes";
 --- good lingot
 expose view my_notes as get "/api/notes";
 # E0603 Exposition invalide
-Une vue s'expose en `get`, une action en `post`, `put` ou `delete` (`clock_read` en `get`, `clock_set` en `put` ou `post`). Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` intégrées ne s'exposent pas, sauf `auth_revoke_tokens`, ni une action qui appelle `auth_signup` ou `auth_login` (une session s'ouvre par un formulaire).
+Une vue s'expose en `get`, une action en `post`, `put` ou `delete` (`clock_read` en `get`, `clock_set` en `put` ou `post`). Un segment `{nom}` est un paramètre sans défaut de la cible. Les actions `auth_*` intégrées ne s'exposent pas, sauf `auth_revoke_tokens`, ni une action qui appelle `auth_signup` ou `auth_login` (une session s'ouvre par un formulaire), ni une action qui exige un `file` (déclare-le `= null`).
 --- bad lingot
 expose view my_notes as post "/api/notes";
 --- good lingot
