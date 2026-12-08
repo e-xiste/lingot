@@ -218,6 +218,9 @@ pub struct Routes {
     /// Rang de la route de formulaire de chaque action (`UNMATCHED` si elle
     /// n'en a pas).
     forms: Vec<usize>,
+    /// Rang de la première route OIDC (`start`, puis `callback`, par
+    /// fournisseur).
+    oidc: usize,
 }
 
 pub fn method_name(m: Method) -> &'static str {
@@ -264,12 +267,28 @@ impl Routes {
                 list.push(RouteStats::new(format!("POST /_action/{}", a.name), Kind::Action, true));
             }
         }
+        // Connexion par un fournisseur d'identité : deux routes par
+        // fournisseur déclaré, sous leur nom (jamais `code` ni `state`).
+        let oidc = list.len();
+        for o in &p.config.oidc {
+            list.push(RouteStats::new(
+                format!("GET /_lingot/oidc/{}/start", o.name),
+                Kind::Lingot,
+                false,
+            ));
+            list.push(RouteStats::new(
+                format!("GET /_lingot/oidc/{}/callback", o.name),
+                Kind::Lingot,
+                true,
+            ));
+        }
         Routes {
             list,
             pages,
             downloads,
             apis,
             forms,
+            oidc,
         }
     }
 
@@ -286,6 +305,8 @@ impl Routes {
             Some(Target::DevStatus) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,
             Some(Target::Monitor | Target::MonitorJson | Target::MonitorLogs) => MONITOR,
+            Some(Target::OidcStart(i)) => self.oidc + 2 * i,
+            Some(Target::OidcCallback(i)) => self.oidc + 2 * i + 1,
         }
     }
 }
@@ -750,6 +771,7 @@ mod tests {
             downloads: 0,
             apis: 0,
             forms: Vec::new(),
+            oidc: 1,
         };
         let m = Monitor::new(Arc::default());
         std::thread::scope(|s| {

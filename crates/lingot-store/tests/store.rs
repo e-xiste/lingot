@@ -772,3 +772,29 @@ fn the_transaction_tells_which_tables_were_written() {
         })
         .unwrap();
 }
+
+/// Rapport n° 40 : un compteur en retard sur les lignes (fichier abîmé) ne
+/// fait pas écraser une ligne : l'insertion échoue et la ligne reste.
+#[test]
+fn a_lagging_counter_never_overwrites_a_row() {
+    let (s, dir) = (schema(), tmp("lagging-counter"));
+    let store = open(&dir, &s);
+    let (u, l) = store
+        .write(true, |w| -> Result<(u64, u64), WriteError> {
+            let u = user(w, &s, "a@x.io")?.unwrap();
+            let l = list(w, &s, u, "first")?.unwrap();
+            list(w, &s, u, "second")?.unwrap();
+            Ok((u, l))
+        })
+        .unwrap();
+    let key = format!("seq:{}", s.tables[1].name);
+    store
+        .write(true, |w| {
+            w.put(lingot_store::schema::TREE_META, key.as_bytes(), &l.to_le_bytes())
+        })
+        .unwrap();
+    let res = store.write(true, |w| list(w, &s, u, "third"));
+    assert!(matches!(res, Err(WriteError::Store(_))), "{res:?}");
+    let r = store.read().unwrap();
+    assert_eq!(row(&r, &s, 1, l).unwrap()[2], Value::text("first"));
+}

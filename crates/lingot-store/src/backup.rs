@@ -673,10 +673,39 @@ fn check_content(txn: &ReadTransaction, s: &Summary, schema: &Schema) -> Result<
             ));
         }
     }
+    let meta = match txn.open_table(def(SYS_TREES[TREE_META])) {
+        Ok(m) => Some(m),
+        Err(redb::TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    let max = crate::rows::MAX_ID;
     for t in &schema.tables {
         let Some(tree) = schema.trees.get(t.tree) else {
             continue;
         };
+        // Rapport n° 40 : le compteur de la table (prochain identifiant)
+        // dépasse chaque ligne et ne passe pas `MAX_ID + 1` ; sinon le
+        // premier `insert` reprendrait l'identifiant d'une ligne, ou la
+        // table n'accepterait plus de ligne.
+        let stored = match &meta {
+            Some(m) => m
+                .get(crate::rows::counter_key(t).as_slice())
+                .map_err(|e| e.to_string())?
+                .map(|v| <[u8; 8]>::try_from(v.value()).map(u64::from_le_bytes)),
+            None => None,
+        };
+        let counter = match stored {
+            Some(Ok(n)) => n,
+            Some(Err(_)) => return Err(format!("table `{}`: its identifier counter is unreadable", t.name)),
+            None => 1,
+        };
+        if counter == 0 || counter > max + 1 {
+            return Err(format!(
+                "table `{}`: its identifier counter ({counter}) is outside 1 to {}",
+                t.name,
+                max + 1
+            ));
+        }
         let table = txn.open_table(def(tree)).map_err(|e| e.to_string())?;
         for item in table.iter().map_err(|e| e.to_string())? {
             let (k, v) = item.map_err(|e| e.to_string())?;
@@ -684,6 +713,15 @@ fn check_content(txn: &ReadTransaction, s: &Summary, schema: &Schema) -> Result<
             let Ok(id) = <[u8; 8]>::try_from(key).map(u64::from_be_bytes) else {
                 return Err(format!("table `{}`: a key is not a row id", t.name));
             };
+            if id == 0 || id > max {
+                return Err(format!("table `{}`: row id {id} is outside 1 to {max}", t.name));
+            }
+            if id >= counter {
+                return Err(format!(
+                    "table `{}`: row {id} is not below its identifier counter ({counter}), so a new row would overwrite it",
+                    t.name
+                ));
+            }
             if !t.layout.is_well_formed(row) {
                 return Err(format!("table `{}`: row {id} is not readable", t.name));
             }

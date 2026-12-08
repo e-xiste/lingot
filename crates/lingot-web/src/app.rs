@@ -33,7 +33,7 @@ use lingot_syntax::json::{self, Json};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub type Resp = Response<Full<Bytes>>;
@@ -233,6 +233,18 @@ impl Live {
     }
 }
 
+/// Une requête servie, telle que la voit un essai qui écoute
+/// (`App::with_secrets(.., Some(tx), ..)`).
+pub struct LogLine {
+    pub method: &'static str,
+    pub path: String,
+    pub status: u16,
+    /// Code d'erreur ou raison du refus (`X-Lingot-Error`), vide si tout va bien.
+    pub error: String,
+    pub total_us: u64,
+    pub exec_us: u64,
+}
+
 pub struct App {
     pub store: Arc<Store>,
     /// Signaux des flux `lingot-live` : quelles pages prévenir d'une
@@ -279,6 +291,10 @@ pub struct App {
     pub generation: Arc<AtomicU64>,
     /// Supervision : compteurs, séries, journal, accès au tableau de bord.
     pub monitor: Arc<crate::monitor::Monitor>,
+    /// Copie brute des lignes de requête, pour les essais (`App::new(..,
+    /// Some(tx), ..)`) ; `None` en service : le journal de la supervision
+    /// est la seule trace.
+    tap: Option<mpsc::Sender<LogLine>>,
     /// Horloge de la source : la seule lecture d'heure de `now()`, `today()`
     /// et des défauts de colonne.
     pub clock: Arc<Clock>,
@@ -298,6 +314,9 @@ pub struct App {
     pub(crate) stopping: tokio::sync::watch::Sender<bool>,
     /// Messages `lingot_flash` déjà lus : un cookie rejoué n'affiche rien.
     flash_seen: Mutex<crate::flash::Seen>,
+    /// Connexion par un fournisseur d'identité : flux en attente, découverte
+    /// et clés en cache.
+    oidc: crate::oidc::Oidc,
 }
 
 /// Ce qu'une requête apprend en route, pour la supervision : durée
@@ -960,7 +979,7 @@ impl App {
     pub fn new(
         store: Arc<Store>,
         program: Program,
-        log: Option<crate::monitor::journal::Console>,
+        log: Option<mpsc::Sender<LogLine>>,
         dev: bool,
     ) -> Result<Arc<App>, String> {
         App::with_operator(store, program, log, dev, None)
@@ -973,7 +992,7 @@ impl App {
     pub fn with_operator(
         store: Arc<Store>,
         program: Program,
-        log: Option<crate::monitor::journal::Console>,
+        log: Option<mpsc::Sender<LogLine>>,
         dev: bool,
         operator_token: Option<String>,
     ) -> Result<Arc<App>, String> {
@@ -985,7 +1004,7 @@ impl App {
     pub fn with_secrets(
         store: Arc<Store>,
         program: Program,
-        log: Option<crate::monitor::journal::Console>,
+        log: Option<mpsc::Sender<LogLine>>,
         dev: bool,
         operator_token: Option<String>,
         secrets: Vec<(String, String)>,
@@ -1026,10 +1045,6 @@ impl App {
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         let monitor = Arc::new(crate::monitor::Monitor::new(writer.stats.clone()));
-        // Console seule (sans disque) : `prepare` démarre le journal lui-même.
-        if let Some(console) = log {
-            monitor.journal.start(None, console)?;
-        }
         Ok(Arc::new(App {
             store,
             hub,
@@ -1055,6 +1070,7 @@ impl App {
             ),
             generation,
             monitor,
+            tap: log,
             clock,
             live_changed: tokio::sync::Notify::new(),
             schedule_runs: AtomicU64::new(0),
@@ -1063,6 +1079,7 @@ impl App {
             batches_wake,
             stopping: tokio::sync::watch::channel(false).0,
             flash_seen: Mutex::new(crate::flash::Seen::default()),
+            oidc: crate::oidc::Oidc::new(),
         }))
     }
 
@@ -1500,6 +1517,17 @@ impl App {
                 self.download(&live, i, &segs, query, req.headers(), &mut trace)
             }
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut trace).await,
+            Found::Hit(Target::OidcStart(i), _) => {
+                let query = req.uri().query().unwrap_or("").to_string();
+                self.oidc_start(&live, i, &query, req.headers(), peer).await
+            }
+            Found::Hit(Target::OidcCallback(i), _) => {
+                let query = req.uri().query().unwrap_or("").to_string();
+                let started = Instant::now();
+                let r = self.oidc_callback(&live, i, &query, req.headers(), peer).await;
+                trace.exec_us = started.elapsed().as_micros() as u64;
+                r
+            }
             Found::Hit(Target::Api(i), segs) => {
                 let segs: Vec<String> = segs.iter().map(|s| s.to_string()).collect();
                 self.api(&live, i, &segs, req, peer, &mut trace).await
@@ -1533,6 +1561,16 @@ impl App {
                 request_id,
                 now,
             );
+            if let Some(tap) = &self.tap {
+                let _ = tap.send(LogLine {
+                    method,
+                    path: path.clone(),
+                    status,
+                    error: code.unwrap_or("").to_string(),
+                    total_us,
+                    exec_us: trace.exec_us,
+                });
+            }
             use crate::monitor::journal::{Entry, EntryKind, Level};
             let level = if status >= 500 {
                 Level::Error
@@ -2331,6 +2369,245 @@ impl App {
                     .send(program.clone(), Write::RevokeTokens { user, label })
                     .await
             }
+        }
+    }
+
+    /// Le cookie qui lie un flux OIDC au navigateur : limité aux routes
+    /// `/_lingot/oidc/`, dix minutes. `value` vide : effacé.
+    fn oidc_cookie(r: &mut Resp, value: &str, secure: bool) {
+        let max_age = if value.is_empty() {
+            0
+        } else {
+            crate::oidc::FLOW_MICROS / 1_000_000
+        };
+        let c = format!(
+            "{}={value}; Path=/_lingot/oidc/; HttpOnly; SameSite=Lax; Max-Age={max_age}{}",
+            crate::oidc::FLOW_COOKIE,
+            if secure { "; Secure" } else { "" }
+        );
+        if let Ok(v) = HeaderValue::from_str(&c) {
+            r.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+
+    /// Une connexion par un fournisseur d'identité qui échoue : retour à la
+    /// page de connexion, le code dans `request.error` (cookie flash lié au
+    /// navigateur, posé ici s'il n'a pas encore de cookie anonyme), le
+    /// détail dans `X-Lingot-Error`. Le cookie du flux est effacé.
+    fn oidc_failed(&self, live: &Live, headers: &HeaderMap, code: &str, detail: &str) -> Resp {
+        let mut resp = self.login_redirect(live);
+        let (binding, secure) = match self.read(&live.program) {
+            Ok(r) => match self.client(&r, headers, now_micros()) {
+                Ok(c) => (c.binding.map(String::from), c.secure),
+                Err(_) => (None, false),
+            },
+            Err(_) => (None, false),
+        };
+        let binding = match binding {
+            Some(b) => b,
+            None => {
+                let a = auth::b64_encode(&auth::random_bytes::<32>());
+                set_cookie(&mut resp, ANON_COOKIE, &a, auth::SESSION_MICROS / 1_000_000, secure);
+                a
+            }
+        };
+        let mut payload = String::new();
+        crate::flash::push(&mut payload, "e", code);
+        self.flash(&mut resp, &binding, &payload, secure);
+        Self::oidc_cookie(&mut resp, "", secure);
+        resp.headers_mut()
+            .insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+        mark(resp, &format!("{code}; {detail}"))
+    }
+
+    /// `GET /_lingot/oidc/<nom>/start[?then=/chemin]` : commence la
+    /// connexion par le fournisseur `idx` et renvoie le navigateur chez lui.
+    async fn oidc_start(&self, live: &Live, idx: usize, query: &str, headers: &HeaderMap, peer: IpAddr) -> Resp {
+        let program = &live.program;
+        let Some(provider) = program.config.oidc.get(idx) else {
+            return error_page(StatusCode::NOT_FOUND);
+        };
+        let Some(pairs) = parse_pairs(query) else {
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_query",
+                "the query string is not valid percent-encoded UTF-8",
+            );
+        };
+        if let Some((k, _)) = pairs.iter().find(|(k, _)| k != "then") {
+            let name: String = k
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take(40)
+                .collect();
+            return error_why(
+                StatusCode::BAD_REQUEST,
+                "bad_query",
+                &format!(
+                    "unknown parameter `{name}`: the only parameter is `then`, a local path such as `?then=/account`"
+                ),
+            );
+        }
+        // Après la connexion : un chemin du même site, sinon `/`.
+        let then = last(&pairs, "then").filter(|p| safe_local(p)).unwrap_or("/");
+        let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
+        let given = crate::oidc::flow_cookie(cookie(cookie_header(headers), crate::oidc::FLOW_COOKIE));
+        let binding = match given {
+            Some(b) => b.to_string(),
+            None => auth::b64_encode(&auth::random_bytes::<32>()),
+        };
+        match self.oidc.begin(provider, &binding, then, peer, now_micros()).await {
+            Ok(url) => {
+                let mut r = html(StatusCode::SEE_OTHER, String::new());
+                match HeaderValue::from_str(&url) {
+                    Ok(v) => {
+                        r.headers_mut().insert(header::LOCATION, v);
+                    }
+                    Err(_) => {
+                        return self.oidc_failed(
+                            live,
+                            headers,
+                            "oidc_unavailable",
+                            "the authorization URL is not a header value",
+                        );
+                    }
+                }
+                r.headers_mut()
+                    .insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+                Self::oidc_cookie(&mut r, &binding, secure);
+                r
+            }
+            Err(f) if f.code == "busy" => {
+                let mut r = error_why(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "busy",
+                    "too many sign-ins are in progress: retry in a few seconds",
+                );
+                r.headers_mut()
+                    .insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
+                r
+            }
+            Err(f) => self.oidc_failed(live, headers, f.code, &f.detail),
+        }
+    }
+
+    /// `GET /_lingot/oidc/<nom>/callback` : le retour du fournisseur. Le
+    /// jeton d'identité vérifié, le compte lié à (émetteur, `sub`) reçoit une
+    /// session neuve ; sans compte lié, l'inscription suit les règles
+    /// d'`auth_signup` (limite par client, adresse unique), avec une adresse
+    /// vérifiée par le fournisseur et sans mot de passe.
+    async fn oidc_callback(&self, live: &Live, idx: usize, query: &str, headers: &HeaderMap, peer: IpAddr) -> Resp {
+        let program = &live.program;
+        let Some(provider) = program.config.oidc.get(idx) else {
+            return error_page(StatusCode::NOT_FOUND);
+        };
+        let Some(pairs) = parse_pairs(query) else {
+            return self.oidc_failed(
+                live,
+                headers,
+                "oidc_state",
+                "the query string is not valid percent-encoded UTF-8",
+            );
+        };
+        let now = now_micros();
+        let cookies = cookie_header(headers);
+        let flow = crate::oidc::flow_cookie(cookie(cookies, crate::oidc::FLOW_COOKIE));
+        let secret = live.secret(&provider.secret);
+        let (identity, then) = match self.oidc.finish(provider, secret.as_deref(), &pairs, flow, now).await {
+            Ok(done) => done,
+            Err(f) => return self.oidc_failed(live, headers, f.code, &f.detail),
+        };
+        let (client_session, secure) = match self.read(program) {
+            Ok(r) => match self.client(&r, headers, now) {
+                Ok(c) => (c.session.map(String::from), c.secure),
+                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            },
+            Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+        };
+        let linked = match self
+            .read(program)
+            .map_err(ExecError::Store)
+            .and_then(|r| auth::oidc_user(&r, &provider.issuer, &identity.sub))
+        {
+            Ok(u) => u,
+            Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+        };
+        // Première connexion : une inscription, sous la même limite que
+        // `auth_signup`, comptée avant tout contrôle.
+        let email = if linked.is_none() {
+            if let Err(e) = self.signup_allowed(program, peer) {
+                return self.oidc_failed(live, headers, exec_code(&e), "too many sign-ups from this client");
+            }
+            let Some(email) = identity.email else {
+                return self.oidc_failed(
+                    live,
+                    headers,
+                    "email_unverified",
+                    "the provider gave no verified e-mail address for this new account",
+                );
+            };
+            if !auth::valid_email(&email) {
+                return self.oidc_failed(
+                    live,
+                    headers,
+                    "email_invalid",
+                    "the provider gave a malformed e-mail address",
+                );
+            }
+            match self
+                .read(program)
+                .map_err(ExecError::Store)
+                .and_then(|r| auth::find_user(&r, &program.schema, &email))
+            {
+                Ok(None) => {}
+                // L'adresse est celle d'un autre compte : jamais de liaison
+                // par l'adresse.
+                Ok(Some(_)) => {
+                    return self.oidc_failed(
+                        live,
+                        headers,
+                        "email_taken",
+                        "another account has this e-mail address; accounts are linked by the provider's subject, never by address",
+                    );
+                }
+                Err(_) => return error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            }
+            Some(email)
+        } else {
+            None
+        };
+        let written = self
+            .writer
+            .send(
+                program.clone(),
+                Write::Oidc {
+                    issuer: provider.issuer.clone(),
+                    sub: identity.sub,
+                    email,
+                    old_session: client_session,
+                },
+            )
+            .await;
+        match written {
+            Ok(Written {
+                session: Some(session), ..
+            }) => {
+                let mut resp = redirect(&then);
+                resp.headers_mut()
+                    .insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+                set_cookie(
+                    &mut resp,
+                    SESSION_COOKIE,
+                    &session,
+                    auth::SESSION_MICROS / 1_000_000,
+                    secure,
+                );
+                Self::oidc_cookie(&mut resp, "", secure);
+                resp
+            }
+            Ok(_) => error_page(StatusCode::INTERNAL_SERVER_ERROR),
+            Err(ExecError::Failed(code)) => self.oidc_failed(live, headers, &code, "the account was not created"),
+            Err(_) => error_page(StatusCode::INTERNAL_SERVER_ERROR),
         }
     }
 

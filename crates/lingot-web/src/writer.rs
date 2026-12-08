@@ -49,6 +49,18 @@ pub enum Write {
     OpenSession {
         user: u64,
     },
+    /// Connexion par un fournisseur d'identité, jeton d'identité vérifié :
+    /// ouvre une session pour le compte lié à (`issuer`, `sub`). Sans
+    /// compte lié, `email` (vérifié chez le fournisseur, inscription admise
+    /// par la limite) crée le compte et sa liaison ; `None` : `oidc_no_account`.
+    /// `old_session` (le cookie que portait le navigateur) est fermée : la
+    /// session qui s'ouvre est toujours neuve.
+    Oidc {
+        issuer: String,
+        sub: String,
+        email: Option<String>,
+        old_session: Option<String>,
+    },
     CloseSession {
         token: String,
         /// Le compte de cette session, si l'appelant le connaît : ses pages
@@ -297,6 +309,32 @@ fn apply(w: &WriteTx, program: &Program, clock: &Clock, write: Write) -> Result<
             session: Some(auth::create_session(w, user, real)?),
             ..Default::default()
         },
+        Write::Oidc {
+            issuer,
+            sub,
+            email,
+            old_session,
+        } => {
+            let user = match (auth::oidc_user(w, &issuer, &sub)?, email) {
+                (Some(user), _) => user,
+                // `auth_user.created_at` suit l'horloge de la source, comme
+                // pour l'inscription par mot de passe.
+                (None, Some(email)) => auth::create_oidc_user(w, schema, &issuer, &sub, &email, now)?,
+                (None, None) => return Err(ExecError::Failed("oidc_no_account".into())),
+            };
+            let mut signed_out = Vec::new();
+            if let Some(old) = old_session {
+                if let Some(prev) = auth::session_user(w, &old, real)? {
+                    signed_out.push(prev);
+                }
+                auth::delete_session(w, &old)?;
+            }
+            Written {
+                session: Some(auth::create_session(w, user, real)?),
+                signed_out,
+                ..Default::default()
+            }
+        }
         Write::CloseSession { token, user } => {
             auth::delete_session(w, &token)?;
             Written {

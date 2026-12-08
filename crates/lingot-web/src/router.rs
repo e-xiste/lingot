@@ -30,6 +30,11 @@ pub enum Target {
     MonitorJson,
     /// Son journal : `GET /_lingot/monitor/logs`.
     MonitorLogs,
+    /// Connexion par le fournisseur d'identité `i` de `[oidc.<nom>]` :
+    /// `GET /_lingot/oidc/<nom>/start`.
+    OidcStart(usize),
+    /// Retour du fournisseur : `GET /_lingot/oidc/<nom>/callback`.
+    OidcCallback(usize),
 }
 
 #[derive(Default)]
@@ -140,6 +145,21 @@ impl Router {
             false,
             Target::DevStatus,
         );
+        for (i, o) in p.config.oidc.iter().enumerate() {
+            let base = [Some("_lingot"), Some("oidc"), Some(o.name.as_str())];
+            r.add(
+                &[base[0], base[1], base[2], Some("start")],
+                Method::Get,
+                false,
+                Target::OidcStart(i),
+            );
+            r.add(
+                &[base[0], base[1], base[2], Some("callback")],
+                Method::Get,
+                false,
+                Target::OidcCallback(i),
+            );
+        }
         // Réservée à l'opérateur : sans le secret, la route n'existe pas.
         r.add(&[Some("_lingot"), Some("jobs")], Method::Get, true, Target::Jobs);
         // La supervision : cachée comme les routes de l'opérateur (son accès

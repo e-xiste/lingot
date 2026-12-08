@@ -2,7 +2,7 @@ path: /docs/access/
 section: docs
 title: Access, writes and accounts in Lingot
 h1: Access and accounts
-description: Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens and login limits.
+description: Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens, login limits and identity providers (OIDC).
 ---
 <p class="lede">Lingot denies by default: a view or an action without a rule does not compile, and an action only modifies rows its rule controls. This page says what the compiler checks, and how to write accounts.</p>
 
@@ -137,7 +137,7 @@ policy join_notebook: authenticated;
 <p>A column that an access rule compares to a value (<code>=</code>, <code>in</code>, <code>&lt;&gt;</code>, a parameter, a boolean) on the user's own row (<code>m.user_id = session.user_id</code>), wherever it stands in the rule (under <code>or</code>, <code>case</code> or <code>not</code>, in a nested <code>exists</code>), is a <strong>role column</strong>. The <strong>rights</strong> of a value are the tests, across the whole application, that accept it. Every write of the column (<code>insert</code>, defaults included, <code>insert ... select</code>, <code>update ... set</code>, <code>on conflict ... do update set</code>) must be safe:</p>
 <ul>
 <li>the value has no right (<code>'reader'</code> when only <code>'owner'</code> and <code>'editor'</code> are tested): stepping down is still allowed, and so is leaving;</li>
-<li>the creating row: the <code>insert</code> that records the creator in the container the action has just created (<code>create_notebook</code> writes <code>'owner'</code>). The created row must be that container: an entry created alongside, or a freshly signed-up account placed in an existing notebook, founds nothing. The container column carries <code>references</code>: an <code>id</code> column without a reference may designate a row of any table, and nothing founds a role through it (<code>notebook_id id not null references notebooks(id) on delete cascade</code>). An account signed up by the action, with no container written (a global role, <code>profiles.role</code>), receives only the rights of the column's default value (<code>role role not null default 'client'</code>): a <code>public</code> action that signs up an <code>'admin'</code> is refused;</li>
+<li>the creating row, judged by the tests themselves: each column a test compares (<code>m.notebook_id = :n</code>) must receive a row the action has just created, in the table that column designates through <code>references</code>, and the account column <code>session.user_id</code> or the account the action signs up (<code>create_notebook</code> writes <code>'owner'</code> in the notebook it creates). The role then bears only on rows born in the action, on which nobody had any right. An entry created alongside, a freshly signed-up account placed in an existing notebook, a compared column without <code>references</code> or of another type (<code>int</code>, <code>text</code>) found nothing (<code>notebook_id id not null references notebooks(id) on delete cascade</code>). A test that compares only the account (a global role, <code>profiles.role</code>) is founded by no creation: only the column's default value (<code>role role not null default 'client'</code>) is written without a test; a <code>public</code> action that signs up an <code>'admin'</code>, or an account that creates a team to write itself global administrator, is refused. The write must be founding for every test the written value passes;</li>
 <li>the action's rule requires, on the user's row of the same notebook as the written row, a role that passes every test the written value passes: the owner invites or promotes under <code>owns(:notebook_id)</code>; an editor invites only with a bounded role, <code>check :role in ('reader', 'editor') else 'invalid_role';</code>, and by tying the role given to their own row (<a href="#given">role given by a member</a>);</li>
 <li>the rule proves the user owns the notebook through its account column (<code>x.id = :notebook_id and x.owner = session.user_id</code>);</li>
 <li>for an effect's follow-up, every <code>perform</code> that launches it is made under such a rule; a scheduled action never qualifies;</li>
@@ -278,6 +278,27 @@ expose action auth_revoke_tokens as delete "/api/tokens";
 <li>Behind a proxy, declare it (<code>[server] proxies = 1</code>) so the client is the right address.</li>
 </ul>
 
+<h2 id="oidc">Sign-in through an identity provider (OIDC)</h2>
+<p>An account can also sign in with Google, Microsoft or any OpenID Connect provider. Nothing to write in the source: one section of <code>lingot.toml</code> per provider, and a link on the sign-in page.</p>
+```toml
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # the name of the secret: LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+```
+```html
+<a href="/_lingot/oidc/google/start?then=/account">Continue with Google</a>
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+```
+<ul>
+<li>Lingot serves the authorization code flow with PKCE (S256), <code>state</code> and <code>nonce</code>, and checks the identity token itself: RS256 or ES256 signature by the provider's published keys, issuer, audience, expiry, <code>nonce</code>. Any other algorithm is refused.</li>
+<li>The account is linked to the identity at the provider (issuer and <code>sub</code>), <strong>never to the e-mail address</strong>. The first sign-in creates the account with the address the provider says is verified, without a password, under the same limit as sign-up. An address already held by another account is refused (<code>email_taken</code>): nobody takes over an account by claiming its address at another provider.</li>
+<li>Success: a fresh session, as after a password, then back to <code>then</code> (a path of the same site, otherwise <code>/</code>). Failure: back to the sign-in page with <code>request.error</code> (<code>oidc_state</code>, <code>oidc_denied</code>, <code>oidc_invalid</code>, <code>oidc_unavailable</code>, <code>email_unverified</code>, <code>email_taken</code>, <code>rate_limited</code>).</li>
+<li><code>https://</code> only; <code>allow_http = true</code> admits a test provider on the local machine. <code>lingot serve</code> does not start without the secret. A link to an undeclared provider does not compile (E0514), and <code>lingot access</code> lists the providers among the settings.</li>
+<li>Not yet: linking an identity to an existing account, running an action of the application at the first sign-in, signing out at the provider.</li>
+</ul>
+
 <h2 id="review">Reviewing security</h2>
 <p><code>lingot access app</code> returns a report that is enough to review security without opening the whole source. It starts with <code>review first</code>: <code>public</code> units, views open to every account and unbounded, views read by a guessed id, <code>unscoped</code> writes, declared scans, columns a rule cannot rely on, settings changed from their default.</p>
 <ul>
@@ -294,7 +315,7 @@ guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows o
 ```
 <ul>
 <li>A parameter is identifying when it is compared by equality to an <code>id</code> or <code>references</code> column, in the <code>where</code>, a <code>join</code>, a search bounded by <code>matches</code> or a subquery that returns data.</li>
-<li>Nothing is flagged if the rule reads the parameter (<code>can_read(:notebook_id)</code>), if the same row is bounded by <code>session.user_id</code>, or under <code>public</code> and <code>operator</code>.</li>
+<li>Nothing is flagged if the rule reads the parameter (<code>can_read(:notebook_id)</code>), if the same row is bounded by <code>session.user_id</code> (or is a direct child of a bounded row, inside an <code>exists</code> too: a page of the caller's notebook; two sibling rows that designate the same parent, two orders of the same product, do not bound each other), or under <code>public</code> and <code>operator</code>.</li>
 <li>Two ways out: a rule that controls the parameter (through the account column, or through the members table), or <code>public</code> if the content really is public by link. A catalogue every account may read is flagged too: it is then intended, and the fix says so.</li>
 <li>In JSON, the view's <code>guessable</code> field: <code>param</code>, <code>column</code>, <code>designates</code>, <code>fix</code>; absent when nothing is flagged. <code>lingot check</code> does not reject it: it is a review point.</li>
 </ul>

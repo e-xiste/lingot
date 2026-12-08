@@ -75,7 +75,7 @@ async fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], bod
 const SECRET: &str = "jeton-operateur-de-test";
 const OP: (&str, &str) = ("x-test-token", SECRET);
 
-const TOML: &str = "name = \"shop\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/shop.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n";
+const TOML: &str = "name = \"shop\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/shop.redb\"\n[operator]\ntoken_env = \"TEST_TOKEN\"\nheader = \"X-Test-Token\"\n[oidc.idp]\nissuer = \"http://127.0.0.1:9\"\nclient_id = \"shop\"\nclient_secret = \"SHOP_IDP\"\nredirect_uri = \"http://127.0.0.1:9/_lingot/oidc/idp/callback\"\nallow_http = true\n";
 
 const SOURCE: &str = "
 table items (id id primary key, note text not null default '');
@@ -131,7 +131,15 @@ async fn start(name: &str) -> Served {
     let program = lingot_web::load_program(&dir).unwrap();
     let store = Arc::new(Store::open(&dir.join("db.redb"), &program.schema.trees, 16 << 20).unwrap());
     lingot_web::sync_schema(&store, &program, false).unwrap();
-    let app = App::with_operator(store, program, None, false, Some(SECRET.to_string())).unwrap();
+    let app = App::with_secrets(
+        store,
+        program,
+        None,
+        false,
+        Some(SECRET.to_string()),
+        vec![("SHOP_IDP".into(), "client-secret-de-test".into())],
+    )
+    .unwrap();
     app.monitor
         .journal
         .start(Some(dir.join("journal")), Console::Off)
@@ -287,6 +295,18 @@ async fn traffic_is_counted_by_declared_route_without_values() {
         send(p, "GET", &format!("/items/{id}"), &[], "").await;
     }
     send(p, "GET", "/does/not/exist/555444333", &[], "").await;
+    // Connexion par un fournisseur d'identité : comptée sous la route
+    // déclarée, jamais avec `code` ni `state`.
+    send(p, "GET", "/_lingot/oidc/idp/start?then=/", &[], "").await;
+    let cb = send(
+        p,
+        "GET",
+        "/_lingot/oidc/idp/callback?code=code-secret-oidc&state=etat-secret-oidc",
+        &[],
+        "",
+    )
+    .await;
+    assert!(cb.status >= 300, "{}", cb.head);
     let session = signup(p, "bob@example.com").await;
     send(p, "GET", "/", &[("cookie", &session)], "").await;
     lingot_web::monitor::run::tick(&s.app);
@@ -313,6 +333,14 @@ async fn traffic_is_counted_by_declared_route_without_values() {
     assert!(body.contains("\"route\":\"GET /items/{id}\""), "{body}");
     assert!(body.contains("\"note_too_long\":1"), "{body}");
     assert!(body.contains("\"route\":\"(no route)\""), "{body}");
+    assert!(
+        body.contains("\"route\":\"GET /_lingot/oidc/idp/start\",\"kind\":\"lingot\""),
+        "{body}"
+    );
+    assert!(
+        body.contains("\"route\":\"GET /_lingot/oidc/idp/callback\",\"kind\":\"lingot\""),
+        "{body}"
+    );
     for secret in [
         "note-confidentielle",
         "valeur-secrete",
@@ -324,6 +352,9 @@ async fn traffic_is_counted_by_declared_route_without_values() {
         "bob@example.com",
         "motdepasse-secret",
         SECRET,
+        "code-secret-oidc",
+        "etat-secret-oidc",
+        "client-secret-de-test",
     ] {
         assert!(!body.contains(secret), "{secret} in {body}");
     }
@@ -361,6 +392,7 @@ async fn traffic_is_counted_by_declared_route_without_values() {
     );
     assert!(text.contains("\"user\":1"), "{text}");
     assert!(text.contains("\"code\":\"note_too_long\""));
+    assert!(text.contains("\"route\":\"GET /_lingot/oidc/idp/callback\""), "{text}");
     for secret in [
         "note-confidentielle",
         "valeur-secrete",
@@ -371,6 +403,9 @@ async fn traffic_is_counted_by_declared_route_without_values() {
         "bob@example.com",
         "motdepasse",
         "lingot_session",
+        "code-secret-oidc",
+        "etat-secret-oidc",
+        "client-secret-de-test",
     ] {
         assert!(!text.contains(secret), "{secret} in the journal");
     }

@@ -58,7 +58,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` exi
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, section absente, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000, défaut 200000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune ; variable majuscule, en-tête en `X-`). `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne, une fois par code (`lingot://recettes/api-contrat`).
+Clé inconnue, section absente, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 33554432), `[operator] token_env` et `header` (les deux ou aucune ; variable majuscule, en-tête en `X-`), `[oidc.<nom>]`. `[api.errors]` : `code_du_serveur = "nouveau_nom"` par ligne, une fois par code (`lingot://recettes/api-contrat`).
 --- bad toml
 name = "notes"
 colour = "red"
@@ -473,6 +473,19 @@ layout "login.html" load me = who();
 `<img src="/scans/{{s.id}}">` désigne un `download` sans `as image` : il répond en pièce jointe, et le navigateur n'affiche rien. Termine la déclaration par `as image` : `download "/scans/{id}" (id id) from scan_file(id => :id) as image;`. La route sert alors en ligne les seuls png, jpeg, gif et webp (reconnus au contenu ; tout autre fichier : 404) ; vérifie `file_type(:doc) in ('png', 'jpeg', 'gif', 'webp')` à l'envoi. Pour un autre fichier, garde un lien `<a href>`. `lingot://recettes/images`.
 --- bad none
 --- good none
+# E0514 Lien de connexion vers un fournisseur inconnu
+Un lien `/_lingot/oidc/<nom>/start` nomme un fournisseur d'identité que `lingot.toml` ne déclare pas, ou son chemin est interpolé. Déclare `[oidc.<nom>]` ; seule la chaîne de requête (`?then=/...`) peut varier. `lingot://recettes/oidc`.
+--- bad home
+<a href="/_lingot/oidc/acme/start">Acme</a>
+--- good toml
+name = "notes"
+[auth]
+login_page = "/login"
+[oidc.acme]
+issuer = "https://id.acme.example"
+client_id = "notes"
+client_secret = "ACME_CLIENT"
+redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

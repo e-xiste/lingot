@@ -68,6 +68,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0511", "invalid `layout` declaration"),
     ("E0512", "invalid `lingot-live` zone"),
     ("E0513", "image from a download served as an attachment"),
+    ("E0514", "invalid sign-in link to an identity provider"),
     ("E0601", "exposed path outside `/api/`"),
     ("E0602", "conflicting routes"),
     ("E0603", "invalid exposition"),

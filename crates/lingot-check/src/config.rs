@@ -1,7 +1,7 @@
 //! Lecture de `lingot.toml` : un sous-ensemble de TOML suffit (sections,
 //! chaînes, entiers), lu à la main.
 
-use crate::ir::{API_ERROR_CODES, Config, Operator};
+use crate::ir::{API_ERROR_CODES, Config, OIDC_PROVIDERS_MAX, OidcProvider, Operator, parse_http_url};
 use lingot_syntax::{Diagnostic, Span};
 
 const FILE: &str = "lingot.toml";
@@ -37,10 +37,13 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
         effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
         monitor_alerts: None,
+        oidc: Vec::new(),
     };
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
     let mut alerts = AlertKeys::default();
+    // Sections `[oidc.<nom>]`, contrôlées à la fin : (fournisseur, ligne).
+    let mut oidc: Vec<(OidcProvider, usize)> = Vec::new();
     // `[operator]` : les deux clés ou aucune. (valeur, ligne)
     let mut token_env: Option<String> = None;
     let mut op_header: Option<String> = None;
@@ -71,6 +74,49 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "monitor.alerts" {
                 alerts_line.get_or_insert(ln);
             }
+            if let Some(name) = section.strip_prefix("oidc.") {
+                let valid = (1..=32).contains(&name.len())
+                    && name.starts_with(|c: char| c.is_ascii_lowercase())
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+                if !valid {
+                    fail(
+                        ln,
+                        format!("`[{section}]`: the name of an identity provider is a lowercase identifier"),
+                        "write `[oidc.google]`: a lowercase letter, then lowercase letters, digits or `_`, 32 characters at most; it names the routes `/_lingot/oidc/google/start` and `/_lingot/oidc/google/callback`",
+                    );
+                    ok = false;
+                } else if oidc.iter().any(|(o, _)| o.name == name) {
+                    fail(
+                        ln,
+                        format!("section `[{section}]` appears twice"),
+                        "keep one section per identity provider",
+                    );
+                    ok = false;
+                } else if oidc.len() >= OIDC_PROVIDERS_MAX {
+                    fail(
+                        ln,
+                        format!("more than {OIDC_PROVIDERS_MAX} identity providers"),
+                        "keep the providers the application offers; eight at most",
+                    );
+                    ok = false;
+                } else {
+                    oidc.push((
+                        OidcProvider {
+                            name: name.to_string(),
+                            issuer: String::new(),
+                            client_id: String::new(),
+                            secret: String::new(),
+                            scopes: vec!["openid".into(), "email".into()],
+                            redirect_uri: String::new(),
+                            allow_http: false,
+                        },
+                        ln,
+                    ));
+                }
+                continue;
+            }
             if !matches!(
                 section.as_str(),
                 "server" | "auth" | "data" | "operator" | "uploads" | "effects" | "api.errors" | "monitor.alerts"
@@ -83,7 +129,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]` and `[monitor.alerts]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -137,6 +183,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                         "write `{key} = \"invalid\"`: a lowercase letter, then lowercase letters, digits or `_`, 40 characters at most"
                     ),
                 );
+                ok = false;
+            }
+            continue;
+        }
+        if let Some(name) = section.strip_prefix("oidc.") {
+            // Section fautive : déjà signalée.
+            let Some((o, _)) = oidc.last_mut().filter(|(o, _)| o.name == name) else {
+                continue;
+            };
+            if let Err((msg, fix)) = oidc_key(o, key, val, as_str(val)) {
+                fail(ln, msg, &fix);
                 ok = false;
             }
             continue;
@@ -466,7 +523,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
                 );
                 ok = false;
             }
@@ -533,6 +590,21 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
         }
     }
+    for (o, ln) in oidc {
+        match oidc_complete(&o) {
+            Ok(()) => cfg.oidc.push(o),
+            Err((msg, fix)) => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    FILE,
+                    Span::new(file, ln as u32 + 1, 1),
+                    msg,
+                    fix,
+                ));
+                ok = false;
+            }
+        }
+    }
     if cfg.data_path.is_empty() {
         cfg.data_path = format!("data/{}.redb", cfg.name);
     }
@@ -566,6 +638,184 @@ struct AlertKeys {
     error_rate: Option<u32>,
     p95_ms: Option<u64>,
     jobs_pending: Option<u64>,
+}
+
+/// Une clé d'une section `[oidc.<nom>]`. `text` : la valeur entre
+/// guillemets. Rend (message, correction) si elle est refusée.
+fn oidc_key(o: &mut OidcProvider, key: &str, val: &str, text: Option<String>) -> Result<(), (String, String)> {
+    let name = o.name.clone();
+    let quoted = |what: &str, example: &str| {
+        (
+            format!("`[oidc.{name}] {key}` must be {what}"),
+            format!("write `{key} = {example}`"),
+        )
+    };
+    match key {
+        "issuer" => match text {
+            Some(s) if parse_http_url(&s).is_some_and(|u| !u.target.contains('?')) => o.issuer = s,
+            _ => {
+                return Err(quoted(
+                    "the quoted URL of the provider, without query string",
+                    "\"https://accounts.example.com\"",
+                ));
+            }
+        },
+        "client_id" => match text {
+            Some(s) if (1..=255).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_graphic()) => o.client_id = s,
+            _ => {
+                return Err(quoted(
+                    "the quoted client identifier given by the provider",
+                    "\"my-app-id\"",
+                ));
+            }
+        },
+        "client_secret" => match text {
+            Some(s)
+                if s.starts_with(|c: char| c.is_ascii_uppercase())
+                    && s.len() <= 64
+                    && s.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_') =>
+            {
+                o.secret = s
+            }
+            _ => {
+                let upper = name.to_ascii_uppercase();
+                return Err((
+                    format!("`[oidc.{name}] client_secret` must name a secret, never hold it"),
+                    format!(
+                        "write `client_secret = \"{upper}_CLIENT\"`: uppercase letters, digits and `_`; Lingot reads the value in the environment variable `LINGOT_SECRET_{upper}_CLIENT`"
+                    ),
+                ));
+            }
+        },
+        "scopes" => {
+            let words: Vec<&str> = text.as_deref().map(|s| s.split(' ').collect()).unwrap_or_default();
+            let valid = text.as_ref().is_some_and(|s| s.len() <= 512)
+                && words.iter().all(|w| {
+                    !w.is_empty()
+                        && w.len() <= 64
+                        && w.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.:/".contains(&b))
+                })
+                && words.contains(&"openid")
+                && words.contains(&"email");
+            if !valid {
+                return Err((
+                    format!(
+                        "`[oidc.{name}] scopes` must be quoted scopes separated by one space, `openid` and `email` among them"
+                    ),
+                    "write `scopes = \"openid email\"` (the default): Lingot needs the identity token and a verified e-mail address".to_string(),
+                ));
+            }
+            let mut scopes: Vec<String> = Vec::new();
+            for w in words {
+                if !scopes.iter().any(|x| x == w) {
+                    scopes.push(w.to_string());
+                }
+            }
+            o.scopes = scopes;
+        }
+        "redirect_uri" => match text {
+            Some(s) => o.redirect_uri = s,
+            None => {
+                return Err(quoted(
+                    "the quoted URL of the callback, as registered at the provider",
+                    &format!("\"https://app.example.com/_lingot/oidc/{name}/callback\""),
+                ));
+            }
+        },
+        "allow_http" => match val {
+            "true" => o.allow_http = true,
+            "false" => o.allow_http = false,
+            _ => {
+                return Err((
+                    format!("`[oidc.{name}] allow_http` must be `true` or `false`"),
+                    "remove the key: `allow_http = true` is only for a test provider on the local machine".to_string(),
+                ));
+            }
+        },
+        _ => {
+            return Err((
+                format!("unknown key `{key}` in `[oidc.{name}]`"),
+                "keys are `issuer`, `client_id`, `client_secret`, `redirect_uri`, `scopes` and `allow_http`"
+                    .to_string(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Une section `[oidc.<nom>]` complète et cohérente.
+fn oidc_complete(o: &OidcProvider) -> Result<(), (String, String)> {
+    let name = &o.name;
+    let upper = name.to_ascii_uppercase();
+    for (key, empty, example) in [
+        (
+            "issuer",
+            o.issuer.is_empty(),
+            "issuer = \"https://accounts.example.com\"".to_string(),
+        ),
+        (
+            "client_id",
+            o.client_id.is_empty(),
+            "client_id = \"my-app-id\"".to_string(),
+        ),
+        (
+            "client_secret",
+            o.secret.is_empty(),
+            format!("client_secret = \"{upper}_CLIENT\""),
+        ),
+        (
+            "redirect_uri",
+            o.redirect_uri.is_empty(),
+            format!("redirect_uri = \"https://app.example.com/_lingot/oidc/{name}/callback\""),
+        ),
+    ] {
+        if empty {
+            return Err((
+                format!("section `[oidc.{name}]` has no `{key}`"),
+                format!("add `{example}`; a provider needs `issuer`, `client_id`, `client_secret` and `redirect_uri`"),
+            ));
+        }
+    }
+    let callback = format!("/_lingot/oidc/{name}/callback");
+    let Some(redirect) = parse_http_url(&o.redirect_uri).filter(|u| u.target == callback) else {
+        return Err((
+            format!("`[oidc.{name}] redirect_uri` must be an absolute URL whose path is `{callback}`"),
+            format!(
+                "write `redirect_uri = \"https://app.example.com{callback}\"`, the public address of the application, and register the same URL at the provider"
+            ),
+        ));
+    };
+    let Some(issuer) = parse_http_url(&o.issuer) else {
+        return Err((
+            format!("`[oidc.{name}] issuer` is not a URL"),
+            "write `issuer = \"https://accounts.example.com\"`".to_string(),
+        ));
+    };
+    for (what, url) in [("issuer", &issuer), ("redirect_uri", &redirect)] {
+        if url.https {
+            continue;
+        }
+        if !url.loopback() {
+            return Err((
+                format!("`[oidc.{name}] {what}` uses `http://` outside the local machine"),
+                "write `https://`: the sign-in travels over TLS; `http://` is only for a test provider on `localhost`, `127.0.0.1` or `[::1]`, with `allow_http = true`".to_string(),
+            ));
+        }
+        if !o.allow_http {
+            return Err((
+                format!("`[oidc.{name}] {what}` uses `http://`"),
+                "write `https://`, or add `allow_http = true` for a test provider on the local machine".to_string(),
+            ));
+        }
+    }
+    if o.allow_http && issuer.https {
+        return Err((
+            format!("`[oidc.{name}] allow_http = true` with an `https://` issuer"),
+            "remove `allow_http`: it only admits a test provider on the local machine".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// Forme lexicale d'un chemin : sans `.`, sans `/` final, `..` résolus
