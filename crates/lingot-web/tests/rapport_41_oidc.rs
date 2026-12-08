@@ -7,8 +7,8 @@
 //! réponses forcées par chemin, chemins demandés relevés. Aucun réseau hors
 //! de la machine.
 //!
-//! Les essais marqués `#[ignore = "rapport 41 : défaut à corriger"]`
-//! échouent tant que le défaut décrit n'est pas corrigé.
+//! Les essais de la section « Défauts » étaient ignorés (« rapport 41 :
+//! défaut à corriger ») tant que le défaut décrit n'était pas corrigé.
 
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
@@ -1682,7 +1682,6 @@ async fn secrets_stay_out_of_failure_paths() {
 /// depuis son début, des départs répétés chez le fournisseur muet (30 par
 /// minute et par client) tiennent le verrou presque sans pause.
 #[tokio::test]
-#[ignore = "rapport 41 : défaut à corriger"]
 async fn a_silent_provider_does_not_block_the_others() {
     let silent = hang().await;
     let good = Idp::start().await;
@@ -1717,7 +1716,6 @@ async fn a_silent_provider_does_not_block_the_others() {
 /// renouvelables. Le limiteur des inscriptions borne déjà aussi par /48
 /// (rapport n° 28) ; celui des flux OIDC ne le fait pas.
 #[tokio::test]
-#[ignore = "rapport 41 : défaut à corriger"]
 async fn one_ipv6_subscriber_cannot_fill_the_pending_flows() {
     let idp = Idp::start().await;
     let p = provider(&idp.issuer());
@@ -1754,7 +1752,6 @@ async fn one_ipv6_subscriber_cannot_fill_the_pending_flows() {
 /// mandataire en double pile qui les écrit ainsi dans `X-Forwarded-For`,
 /// trente départs par minute pour tous les clients IPv4 ensemble.
 #[tokio::test]
-#[ignore = "rapport 41 : défaut à corriger"]
 async fn ipv4_mapped_clients_are_distinct() {
     let idp = Idp::start().await;
     let p = provider(&idp.issuer());
@@ -1782,7 +1779,6 @@ async fn ipv4_mapped_clients_are_distinct() {
 /// sert). Le jeton reste signé par le fournisseur : aucun accès indu, mais
 /// des jetons malformés passent.
 #[tokio::test]
-#[ignore = "rapport 41 : défaut à corriger"]
 async fn malformed_claim_types_are_refused() {
     let idp = Idp::start().await;
     let s = serve_one("types", &idp).await;
