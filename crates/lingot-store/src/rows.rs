@@ -4,7 +4,7 @@
 use crate::codec::{encode_key_part, prefix_end};
 use crate::db::{Reader, StoreError, WriteTx};
 use crate::schema::{IndexDef, OnDelete, Schema, TREE_FILES, TREE_META, TableDef};
-use crate::value::Value;
+use crate::value::{ColType, Value};
 use std::ops::Bound;
 
 /// Lignes dépendantes (supprimées par `cascade`, détachées par `set null`)
@@ -20,6 +20,9 @@ pub enum WriteError {
     ForeignKey(usize, usize),
     /// Valeur nulle dans une colonne `not null` (table, colonne).
     NotNull(usize, usize),
+    /// Identifiant hors de [1, [`MAX_ID`]] dans une colonne `id` (table,
+    /// colonne) : rapport n° 40, l'export de la ligne serait inimportable.
+    BadId(usize, usize),
     /// Une suppression entraîne plus de `CASCADE_MAX` lignes dépendantes.
     TooCostly,
     Store(StoreError),
@@ -127,6 +130,14 @@ fn check_not_null(t: &TableDef, ti: usize, vals: &[Value]) -> Result<(), WriteEr
     for (c, col) in t.cols.iter().enumerate().skip(1) {
         if col.not_null && vals[c].is_null() {
             return Err(WriteError::NotNull(ti, c));
+        }
+        // Rapport n° 40 : une colonne `id` ne reçoit qu'un identifiant de
+        // [1, `MAX_ID`], comme `lingot import` l'exige de l'export.
+        if let Value::Id(n) = vals[c]
+            && col.ty == ColType::Id
+            && (n == 0 || n > MAX_ID)
+        {
+            return Err(WriteError::BadId(ti, c));
         }
     }
     Ok(())
@@ -360,7 +371,18 @@ pub fn insert_row(
             bump_counter(w, t, id)?;
             id
         }
-        _ => next_id(w, t)?,
+        _ => {
+            let id = next_id(w, t)?;
+            // Défense (rapport n° 40) : un compteur en retard sur les lignes
+            // (fichier abîmé) ne fait jamais écraser une ligne.
+            if w.contains(t.tree, &id_key(id))? {
+                return Err(WriteError::Store(StoreError(format!(
+                    "table `{}`: its identifier counter ({id}) is behind its rows; restore a sound backup or re-import the data",
+                    t.name
+                ))));
+            }
+            id
+        }
     };
     vals[0] = Value::Id(id);
     // Contraintes passées : la ligne existera, son contenu aussi.

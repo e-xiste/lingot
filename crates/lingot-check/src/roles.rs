@@ -34,12 +34,15 @@
 //! sinon toute valeur) et l'une de ces conditions :
 //!
 //! 1. aucune valeur de `V` n'a de droit (une constante sans droit, `null`) ;
-//! 2. l'instruction est un `insert` dont une colonne identifiante reçoit la
-//!    clé d'une ligne créée par l'action (`let x = insert ... returning id`,
-//!    `auth_signup`) : la ligne créatrice, celle du premier propriétaire
-//!    (rapport n° 39 : une colonne `id` sans domaine connu qui reçoit une
-//!    valeur l'empêche ; un compte neuf sans conteneur écrit ne fonde que
-//!    les droits de la valeur par défaut de la colonne) ;
+//! 2. l'instruction est un `insert` **fondateur** pour chaque épreuve que
+//!    passe une valeur de `V` (rapport n° 40, `founded`) : chaque colonne de
+//!    compte de l'épreuve reçoit `session.user_id` ou un compte créé ;
+//!    chaque autre colonne qu'elle compare (ses **clés**) est un `id` qui
+//!    `references T(id)` et reçoit une ligne de `T` créée par l'action
+//!    (`let x = insert ... returning id`, `auth_signup`) ; sans clé (un
+//!    rôle global), l'épreuve accepte la valeur par défaut de la colonne.
+//!    Les droits fondés ne portent alors que sur des lignes nées dans
+//!    l'action : personne n'en avait avant ;
 //! 3. la règle de l'action exige un rôle `S` dans `M.r`, sur la ligne de
 //!    l'utilisateur **du même conteneur** que la ligne écrite (son `exists`
 //!    relie la ligne de rôle, par des égalités entre colonnes identifiantes,
@@ -431,6 +434,85 @@ pub(crate) struct Test {
     pub accept: Accept,
 }
 
+/// Une épreuve de rôle vue par la fondation (rapport n° 40) : la colonne,
+/// les valeurs acceptées, les colonnes **clé** de la ligne de rôle (celles
+/// que l'épreuve compare à autre chose qu'une constante de rôle : un
+/// paramètre, une autre ligne, une constante d'identifiant) et ses colonnes
+/// de compte (comparées à `session.user_id`).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Proof {
+    pub table: usize,
+    pub col: usize,
+    pub accept: Accept,
+    pub keys: Vec<usize>,
+    pub accounts: Vec<usize>,
+}
+
+/// Les colonnes clé et de compte de la ligne `y` pour l'épreuve de sa
+/// colonne `r` (voir `Proof`). Au plus strict : toute comparaison de la
+/// ligne, à toute profondeur et sous toute polarité, compte.
+fn keys_of(schema: &Schema, pl: &crate::writes::Pool, y: usize, r: usize) -> (Vec<usize>, Vec<usize>) {
+    let Some(t) = pl.table_of(y) else {
+        return (Vec::new(), Vec::new());
+    };
+    let push = |v: &mut Vec<usize>, c: usize| {
+        if !v.contains(&c) {
+            v.push(c);
+        }
+    };
+    let mut accounts: Vec<usize> = Vec::new();
+    for (e, _) in pl.eqs.iter().filter(|(e, _)| e.slot == y) {
+        if is_session_eq(schema, e) {
+            push(&mut accounts, e.col);
+        }
+    }
+    // `y.c` comparée à `o` : une clé, sauf la colonne éprouvée elle-même,
+    // une colonne de rôle comparée à une constante (un terme de rôle), la
+    // ligne comparée à elle-même, et le compte comparé à la session.
+    let key = |c: usize, o: &CExpr| -> bool {
+        c != r
+            && match o {
+                CExpr::Const(_) => !role_col(schema, t, c),
+                CExpr::Col { slot, .. } => *slot != y,
+                CExpr::SessionUser => !accounts.contains(&c),
+                _ => true,
+            }
+    };
+    let mut keys: Vec<usize> = Vec::new();
+    for (e, _) in pl.eqs.iter().filter(|(e, _)| e.slot == y) {
+        if key(e.col, e.rhs) {
+            push(&mut keys, e.col);
+        }
+    }
+    for &(atom, _) in &pl.atoms {
+        match atom {
+            CExpr::Cmp(_, a, b) => {
+                for (x, o) in [(a, b), (b, a)] {
+                    if let CExpr::Col { slot, col } = **x
+                        && slot == y
+                        && key(col, o)
+                    {
+                        push(&mut keys, col);
+                    }
+                }
+            }
+            CExpr::InList(x, _) => {
+                if let CExpr::Col { slot, col } = **x
+                    && slot == y
+                    && col != r
+                    && !role_col(schema, t, col)
+                {
+                    push(&mut keys, col);
+                }
+            }
+            _ => {}
+        }
+    }
+    keys.sort_unstable();
+    accounts.sort_unstable();
+    (keys, accounts)
+}
+
 /// Les épreuves de rôle d'une règle, **dans toute la règle** (8 décembre
 /// 2026, `writes::pool`) : chaque `exists` à toute profondeur (sous `or`,
 /// `case`, `not`, dans une autre requête), chaque terme où qu'il soit (sous
@@ -438,18 +520,20 @@ pub(crate) struct Test {
 /// si une égalité `y.<compte> = session.user_id` la désigne, où qu'elle
 /// soit. Un terme sous une négation accepte le complément de ses valeurs ;
 /// sous une polarité inconnue (condition d'un `case`, opérande), les deux :
-/// au plus strict, une épreuve de trop ne fait que resserrer.
-fn tests_of(schema: &Schema, e: &CExpr, out: &mut Vec<Test>) {
+/// au plus strict, une épreuve de trop ne fait que resserrer. `proofs`
+/// reçoit en plus les colonnes clé et de compte de chaque épreuve
+/// (rapport n° 40, `Proof`).
+fn tests_of(schema: &Schema, e: &CExpr, out: &mut Vec<Test>, mut proofs: Option<&mut Vec<Proof>>) {
     let pl = pool(e);
     let tied = |y: usize| pl.eqs.iter().any(|(e, _)| e.slot == y && is_session_eq(schema, e));
     let role_of = |x: &CExpr| match *x {
         CExpr::Col { slot, col } if tied(slot) => pl
             .table_of(slot)
             .filter(|t| role_col(schema, *t, col))
-            .map(|t| (t, col)),
+            .map(|t| (slot, t, col)),
         _ => None,
     };
-    let mut add = |(t, c): (usize, usize), a: Accept, pol: Pol| {
+    let mut add = |(y, t, c): (usize, usize, usize), a: Accept, pol: Pol| {
         let flip = |a: Accept| match a {
             Accept::Only(v) => Accept::AllBut(v),
             Accept::AllBut(v) => Accept::Only(v),
@@ -460,6 +544,19 @@ fn tests_of(schema: &Schema, e: &CExpr, out: &mut Vec<Test>) {
             Pol::Any => vec![a.clone(), flip(a)],
         };
         for accept in all {
+            if let Some(ps) = proofs.as_deref_mut() {
+                let (keys, accounts) = keys_of(schema, &pl, y, c);
+                let p = Proof {
+                    table: t,
+                    col: c,
+                    accept: accept.clone(),
+                    keys,
+                    accounts,
+                };
+                if !ps.contains(&p) {
+                    ps.push(p);
+                }
+            }
             if !out.iter().any(|x| x.table == t && x.col == c && x.accept == accept) {
                 out.push(Test {
                     table: t,
@@ -644,7 +741,7 @@ impl Roles {
     pub fn refusal(&self, schema: &Schema, unit: &Unit) -> Option<(String, String)> {
         let Policy::Expr(e) = unit.policy else { return None };
         let mut tests = Vec::new();
-        tests_of(schema, e, &mut tests);
+        tests_of(schema, e, &mut tests, None);
         let mut cols: Vec<(usize, usize)> = Vec::new();
         for t in &tests {
             if !cols.contains(&(t.table, t.col)) {
@@ -842,16 +939,9 @@ struct Write<'a> {
     insert: bool,
     /// Paramètres qui désignent la ligne écrite : (paramètre, domaine).
     anchors: Vec<(usize, usize)>,
-    /// Une colonne identifiante reçoit la clé d'une ligne créée par l'action.
-    creator: bool,
-    /// La ligne créatrice ne l'est que par le compte créé (rôle global,
-    /// aucun conteneur écrit) : elle ne fonde que les droits de la valeur
-    /// par défaut de la colonne (rapport n° 39).
-    by_account: bool,
-    /// Colonnes `id` sans domaine connu (ni `references`, ni `default
-    /// session.user_id`) qui reçoivent une valeur : (colonne, table de la
-    /// ligne créée qu'elle reçoit). Elles empêchent la ligne créatrice.
-    unknown: Vec<(usize, Option<usize>)>,
+    /// Ce que l'`insert` met dans chaque colonne de la ligne (rapport
+    /// n° 40) : de quoi juger la ligne fondatrice ; vide hors `insert`.
+    row: Vec<Fill>,
     values: Values<'a>,
     nth: usize,
     /// L'instruction qui écrit.
@@ -862,6 +952,38 @@ struct Write<'a> {
     /// Les valeurs que la ligne peut avoir avant l'écriture (un `update` :
     /// resserrées par son `where`) ; `None` : toutes.
     old: Option<Vec<Value>>,
+}
+
+/// Ce qu'un `insert` met dans une colonne, pour la fondation.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Fill {
+    /// `session.user_id`.
+    Session,
+    /// La clé d'une ligne que l'action crée dans cette table
+    /// (`let x = insert ... returning id`, `auth_signup`).
+    Made(usize),
+    /// Rien, ou `null`.
+    Null,
+    /// Toute autre valeur.
+    Other,
+}
+
+/// Ce que l'`insert` met dans chaque colonne de la table écrite.
+fn fills(schema: &Schema, table: usize, vals: &[InsertValue], q: Option<&Query>, made: &[(usize, usize)]) -> Vec<Fill> {
+    (0..schema.tables[table].cols.len())
+        .map(|c| match vals.get(c) {
+            _ if c == 0 => Fill::Other,
+            Some(InsertValue::SessionUser) => Fill::Session,
+            Some(InsertValue::Expr(_) | InsertValue::FromSelect(_)) => match inserted(vals, q, c) {
+                Some(CExpr::SessionUser) => Fill::Session,
+                Some(CExpr::Const(Value::Null)) | None => Fill::Null,
+                Some(CExpr::Param(p)) => made.iter().find(|m| m.0 == *p).map_or(Fill::Other, |m| Fill::Made(m.1)),
+                Some(_) => Fill::Other,
+            },
+            None => Fill::Null,
+            Some(_) => Fill::Other,
+        })
+        .collect()
 }
 
 /// Comment une écriture de rôle est sûre.
@@ -925,9 +1047,10 @@ fn old_values(schema: &Schema, q: &Query, slot: usize, col: usize) -> Option<Vec
 /// sûres (voir l'en-tête).
 pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String], trust: &Trust) -> Roles {
     let mut tests: Vec<Test> = Vec::new();
+    let mut proofs: Vec<Proof> = Vec::new();
     for u in units {
         if let Policy::Expr(e) = u.policy {
-            tests_of(schema, e, &mut tests);
+            tests_of(schema, e, &mut tests, Some(&mut proofs));
         }
     }
     let mut bad = Vec::new();
@@ -979,65 +1102,15 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                     };
                     let ncols = schema.tables[*table].cols.len();
                     let mut anchors = Vec::new();
-                    // La ligne créatrice (rapport n° 38) : la ligne créée par
-                    // l'action doit être le conteneur du rôle. Chaque colonne
-                    // qui désigne un conteneur (ni `auth_user`, ni la table
-                    // elle-même) et reçoit une valeur la reçoit d'une ligne
-                    // créée, et l'une au moins ; sans conteneur écrit, un rôle
-                    // global : une colonne de compte reçoit un compte créé.
-                    let mut made_container = false;
-                    let mut other_container = false;
-                    let mut made_account = false;
-                    // Rapport n° 39 : une colonne `id` sans domaine connu peut
-                    // désigner une ligne de toute table (les identifiants sont
-                    // comptés par table) ; ce qu'elle reçoit n'est pas la
-                    // preuve d'un conteneur créé : elle compte comme un autre
-                    // conteneur dès qu'elle reçoit autre chose que `null`.
-                    let mut unknown: Vec<(usize, Option<usize>)> = Vec::new();
                     for c in 1..ncols {
-                        let Some(d) = id_domain(schema, *table, c) else {
-                            let e = expr_of(c);
-                            if schema.tables[*table].cols[c].ty == ColType::Id
-                                && !matches!(e, None | Some(CExpr::Const(Value::Null)))
-                            {
-                                other_container = true;
-                                let from = match e {
-                                    Some(CExpr::Param(p)) => made
-                                        .iter()
-                                        .find(|(q, t)| q == p && *t != TABLE_AUTH_USER && *t != *table)
-                                        .map(|x| x.1),
-                                    _ => None,
-                                };
-                                unknown.push((c, from));
-                            }
-                            continue;
-                        };
-                        let e = expr_of(c);
-                        let is_made = matches!(e, Some(CExpr::Param(p)) if made.contains(&(*p, d)));
-                        if d == TABLE_AUTH_USER {
-                            made_account |= is_made;
-                        } else if d != *table {
-                            if is_made {
-                                made_container = true;
-                            } else if !matches!(e, None | Some(CExpr::Const(Value::Null))) {
-                                other_container = true;
-                            }
-                        }
-                        if let Some(CExpr::Param(p)) = e
+                        if let (Some(d), Some(CExpr::Param(p))) = (id_domain(schema, *table, c), expr_of(c))
                             && d != TABLE_AUTH_USER
                             && d != *table
                         {
                             anchors.push((*p, d));
                         }
                     }
-                    let creator = !other_container && (made_container || made_account);
-                    let by_account = creator && !made_container;
-                    // L'erreur nomme la colonne inconnue quand, sans elle, la
-                    // ligne aurait pu être créatrice : elle reçoit une ligne
-                    // créée, ou l'action crée un conteneur ou un compte.
-                    if !(made_container || made_account) {
-                        unknown.retain(|u| u.1.is_some());
-                    }
+                    let row = fills(schema, *table, vals, q, &made);
                     for c in (1..ncols).filter(|c| is_role(*table, *c)) {
                         if let Some(e) = expr_of(c) {
                             writes.push(Write {
@@ -1046,9 +1119,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 value: e,
                                 insert: true,
                                 anchors: anchors.clone(),
-                                creator,
-                                by_account,
-                                unknown: unknown.clone(),
+                                row: row.clone(),
                                 values: values(None),
                                 nth,
                                 stmt: st,
@@ -1079,9 +1150,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 value: e,
                                 insert: false,
                                 anchors: key_anchors.clone(),
-                                creator: false,
-                                by_account: false,
-                                unknown: Vec::new(),
+                                row: Vec::new(),
                                 values: values(Some((u.excluded, vals.as_slice(), q))),
                                 nth,
                                 stmt: st,
@@ -1115,9 +1184,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             value: e,
                             insert: false,
                             anchors: anchors.clone(),
-                            creator: false,
-                            by_account: false,
-                            unknown: Vec::new(),
+                            row: Vec::new(),
                             values: values(None),
                             nth,
                             stmt: st,
@@ -1131,7 +1198,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                 _ => {}
             }
             for w in writes {
-                let how = judge(schema, units, &tests, sites, i, &w, files, trust);
+                let how = judge(schema, units, &tests, &proofs, sites, i, &w, files, trust);
                 judged.push((i, w, how));
             }
         }
@@ -1173,12 +1240,156 @@ fn covers(tests: &[&Test], s: &Accept, need: &[usize]) -> Result<(), Option<Valu
     }
 }
 
+/// La ligne fondatrice (rapport n° 40) : l'`insert` est-il fondateur pour
+/// **chaque** épreuve que passe une valeur écrite ? Pour une épreuve `E` :
+/// chaque colonne de compte de `E` reçoit `session.user_id` ou un compte
+/// créé par l'action ; chaque autre colonne clé de `E` est un `id` qui
+/// `references T(id)` et reçoit une ligne de `T` créée par l'action ; sans
+/// autre clé que le compte (un rôle global), `E` accepte la valeur par
+/// défaut de la colonne de rôle. Sinon : (pourquoi, corrections), à ajouter
+/// au message d'une écriture qui n'est pas sûre autrement.
+fn founded(
+    schema: &Schema,
+    proofs: &[&Proof],
+    w: &Write,
+    vals: &Option<Vec<Value>>,
+    default: &Option<Value>,
+) -> Result<(), (Vec<String>, Vec<String>)> {
+    if !w.insert || w.row.is_empty() {
+        return Err((Vec::new(), Vec::new()));
+    }
+    let tb = &schema.tables[w.table];
+    let (tn, cn) = (&tb.name, &tb.cols[w.col].name);
+    let ty = tb.cols[w.col].ty;
+    let mut why: Vec<String> = Vec::new();
+    let mut fix: Vec<String> = Vec::new();
+    let add = |v: &mut Vec<String>, s: String| {
+        if !v.contains(&s) {
+            v.push(s);
+        }
+    };
+    let new_account = w.row.contains(&Fill::Made(TABLE_AUTH_USER));
+    let passed = proofs.iter().filter(|p| match vals {
+        None => true,
+        Some(vs) => vs.iter().any(|v| p.accept.has(v)),
+    });
+    for p in passed {
+        let test = show_test(
+            schema,
+            &Test {
+                table: p.table,
+                col: p.col,
+                accept: p.accept.clone(),
+            },
+        );
+        for &a in &p.accounts {
+            if !matches!(w.row[a], Fill::Session | Fill::Made(TABLE_AUTH_USER)) {
+                add(
+                    &mut why,
+                    format!(
+                        "`{tn}.{}` receives neither `session.user_id` nor an account the action creates, so the row founds no role for the account it names",
+                        tb.cols[a].name
+                    ),
+                );
+            }
+        }
+        let keys: Vec<usize> = p.keys.iter().filter(|k| !p.accounts.contains(k)).copied().collect();
+        if keys.is_empty() {
+            if default.as_ref().is_some_and(|d| p.accept.has(d)) {
+                continue;
+            }
+            let lead = if new_account {
+                "the account it creates founds only the rights of".to_string()
+            } else {
+                format!(
+                    "the test `{test}` reads of its row only the account, so a row created by the action founds none of its rights: only"
+                )
+            };
+            match default {
+                Some(d) => {
+                    add(
+                        &mut why,
+                        format!("{lead} the default role `{}` of `{tn}.{cn}`", show(schema, ty, d)),
+                    );
+                    add(
+                        &mut fix,
+                        format!(
+                            "or write into `{tn}.{cn}` only its default `{}`, the role of an ordinary account",
+                            show(schema, ty, d)
+                        ),
+                    );
+                }
+                None if new_account => add(
+                    &mut why,
+                    format!("the account it creates founds no role, `{tn}.{cn}` having no default"),
+                ),
+                None => add(
+                    &mut why,
+                    format!(
+                        "the test `{test}` reads of its row only the account, so a row created by the action founds none of its rights, `{tn}.{cn}` having no default"
+                    ),
+                ),
+            }
+            continue;
+        }
+        for k in keys {
+            let col = &tb.cols[k];
+            let kn = &col.name;
+            let target = col.references.filter(|_| k != 0 && col.ty == ColType::Id).map(|r| r.0);
+            match (target, w.row[k]) {
+                (Some(t), Fill::Made(m)) if m == t => {}
+                (Some(t), _) => add(
+                    &mut why,
+                    format!(
+                        "`{tn}.{kn}`, which its role tests compare, does not receive a `{}` row the action creates, so the row written founds no role",
+                        schema.tables[t].name
+                    ),
+                ),
+                (None, _) if k == 0 => add(
+                    &mut why,
+                    format!(
+                        "the test `{test}` compares the key of the row itself, so a row created by the action founds none of its rights"
+                    ),
+                ),
+                (None, f) if col.ty == ColType::Id => {
+                    add(
+                        &mut why,
+                        format!(
+                            "`{tn}.{kn}` is an `id` without `references`, so the row it designates is unknown and a row created by the action founds no role through it"
+                        ),
+                    );
+                    if let Fill::Made(t) = f
+                        && t != w.table
+                    {
+                        let target = &schema.tables[t].name;
+                        let nn = if col.not_null { " not null" } else { "" };
+                        add(
+                            &mut fix,
+                            format!(
+                                "or declare `{kn} id{nn} references {target}(id) on delete cascade` in table `{tn}`, so that the `{target}` row the action creates founds the role"
+                            ),
+                        );
+                    }
+                }
+                (None, _) => add(
+                    &mut why,
+                    format!(
+                        "`{tn}.{kn}`, which its role tests compare, is not an `id` that `references` a table, so a row created by the action founds no role through it"
+                    ),
+                ),
+            }
+        }
+    }
+    if why.is_empty() { Ok(()) } else { Err((why, fix)) }
+}
+
 /// Juge une écriture de colonne de rôle : `None` si elle est sûre.
 #[allow(clippy::too_many_arguments)]
 fn judge(
     schema: &Schema,
     units: &[Unit],
     all: &[Test],
+    proofs: &[Proof],
     sites: &[Site],
     i: usize,
     w: &Write,
@@ -1192,19 +1403,20 @@ fn judge(
     if need.is_empty() {
         return Ok(How::Free);
     }
-    // Rapport n° 39 : un compte créé par l'action ne fonde un rôle global
-    // que dans les droits de la valeur par défaut de la colonne (le rôle
-    // d'un compte ordinaire) ; au-delà, la règle exige le rôle écrit.
+    // La ligne fondatrice (rapport n° 40), jugée par les épreuves : voir
+    // `founded`.
     let default = match &schema.tables[w.table].cols[w.col].default {
         DefaultKind::Const(v) if !v.is_null() => Some(v.clone()),
         _ => None,
     };
-    let within_default = default
-        .as_ref()
-        .is_some_and(|d| need.iter().all(|&k| tests[k].accept.has(d)));
-    if w.insert && w.creator && (!w.by_account || within_default) {
-        return Ok(How::Founding);
-    }
+    let mine: Vec<&Proof> = proofs.iter().filter(|p| p.table == w.table && p.col == w.col).collect();
+    let (why_not, fix_not) = match founded(schema, &mine, w, &vals, &default) {
+        Ok(()) => return Ok(How::Founding),
+        // L'explication ne vaut que pour une ligne qui tente de fonder :
+        // elle reçoit une ligne créée par l'action.
+        Err(x) if w.row.iter().any(|f| matches!(f, Fill::Made(_))) => x,
+        Err(_) => (Vec::new(), Vec::new()),
+    };
     let launched = act.policy == Policy::Operator;
     let grant = Grant {
         schema,
@@ -1306,36 +1518,8 @@ fn judge(
             act.policy_text
         ),
     };
-    let mut why_not_founding = String::new();
-    let mut fix_founding = String::new();
-    if w.insert && w.creator && w.by_account {
-        why_not_founding = match &default {
-            Some(d) => format!(
-                "; the account it creates founds only the rights of the default role `{}` of `{tn}.{cn}`",
-                show(schema, col.ty, d)
-            ),
-            None => format!("; the account it creates founds no role, `{tn}.{cn}` having no default"),
-        };
-        if let Some(d) = &default {
-            fix_founding = format!(
-                "; or write into `{tn}.{cn}` only its default `{}`, the role of an ordinary account",
-                show(schema, col.ty, d)
-            );
-        }
-    }
-    for &(c, from) in &w.unknown {
-        let un = &tb.cols[c].name;
-        why_not_founding.push_str(&format!(
-            "; `{tn}.{un}` is an `id` without `references`, so the row it designates is unknown and a row created by the action founds no role through it"
-        ));
-        if let Some(t) = from {
-            let target = &schema.tables[t].name;
-            let nn = if tb.cols[c].not_null { " not null" } else { "" };
-            fix_founding.push_str(&format!(
-                "; or declare `{un} id{nn} references {target}(id) on delete cascade` in table `{tn}`, so that the `{target}` row the action creates founds the role"
-            ));
-        }
-    }
+    let why_not_founding: String = why_not.iter().map(|s| format!("; {s}")).collect();
+    let fix_founding: String = fix_not.iter().map(|s| format!("; {s}")).collect();
     let text = format!(
         "action `{an}`{at} writes {v}{possible} into `{tn}.{cn}`, a role that passes {}, while {required}{why_not_founding}",
         passes.join(" and ")

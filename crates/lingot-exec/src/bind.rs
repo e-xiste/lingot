@@ -39,6 +39,17 @@ pub fn expected(def: &ParamDef, enums: &[Vec<String>]) -> String {
     if def.required { format!("{ty}, required") } else { ty }
 }
 
+/// Un identifiant de ligne est dans [1, `MAX_ID`] (rapport n° 40) : `0`
+/// vaut « aucune ligne » pour les travaux par lots et les effets, et une
+/// valeur au-delà de `MAX_ID` rendrait l'export de l'application
+/// inimportable (et ne se lit pas exactement en JavaScript).
+fn in_bounds(v: Value) -> Option<Value> {
+    match v {
+        Value::Id(n) if n == 0 || n > lingot_store::rows::MAX_ID => None,
+        v => Some(v),
+    }
+}
+
 fn bad(def: &ParamDef, enums: &[Vec<String>]) -> BadParam {
     BadParam {
         param: def.name.clone(),
@@ -76,7 +87,7 @@ pub fn param_from_text(
             }
         }
         Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
-        Some(s) => match parse_text(def.ty, s, enums) {
+        Some(s) => match parse_text(def.ty, s, enums).and_then(in_bounds) {
             // Le document `null` d'un `json` est la valeur nulle, comme
             // `{"j": null}` par l'API : défaut s'il est facultatif, refus
             // s'il est requis (rapport n° 29, M3).
@@ -122,7 +133,7 @@ pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) 
             .ok_or_else(json_bad),
         Some(Json::Bool(b)) if def.ty == ColType::Bool => Ok(Value::Bool(*b)),
         Some(Json::Num(n)) if matches!(def.ty, ColType::Id | ColType::Int | ColType::Decimal(_)) => {
-            parse_text(def.ty, n, enums).ok_or_else(json_bad)
+            parse_text(def.ty, n, enums).and_then(in_bounds).ok_or_else(json_bad)
         }
         Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
             parse_text(def.ty, s, enums).ok_or_else(json_bad)
@@ -219,4 +230,35 @@ pub fn json_rows(rows: &[Vec<Value>], fields: &[Field], enums: &[Vec<String>], o
         json_object(r, fields, enums, out);
     }
     out.push(']');
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Rapport n° 40 : un paramètre `id` est dans [1, `MAX_ID`], par le
+    /// texte comme par le JSON.
+    #[test]
+    fn an_id_parameter_is_bounded() {
+        let def = ParamDef {
+            name: "list_id".into(),
+            ty: ColType::Id,
+            required: true,
+            nullable: false,
+            default: Value::Null,
+        };
+        let max = lingot_store::rows::MAX_ID;
+        assert_eq!(param_from_text(&def, Some("1"), &[], false), Ok(Value::Id(1)));
+        assert_eq!(
+            param_from_text(&def, Some(&max.to_string()), &[], false),
+            Ok(Value::Id(max))
+        );
+        for bad in ["0".to_string(), (max + 1).to_string(), u64::MAX.to_string()] {
+            assert!(param_from_text(&def, Some(&bad), &[], false).is_err(), "{bad}");
+            assert!(
+                param_from_json(&def, Some(&Json::Num(bad.clone())), &[]).is_err(),
+                "{bad}"
+            );
+        }
+    }
 }

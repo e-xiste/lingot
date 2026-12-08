@@ -71,7 +71,6 @@ fn add(store: &Store, p: &Program, name: &str, ext: Value) -> Result<Vec<Value>,
 /// écrit une donnée qui rend son propre export inimportable. L'un ou
 /// l'autre doit céder : l'écriture refusée, ou l'aller-retour réussi.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn an_id_value_past_the_bound_written_by_an_action_survives_export_and_import() {
     let p = program();
     let d = dir("roundtrip");
@@ -102,7 +101,6 @@ fn an_id_value_past_the_bound_written_by_an_action_survives_export_and_import() 
 /// « un identifiant de ligne n'est jamais nul », `json_id` rend `null`
 /// pour `0`) : un compte `0` y perd son identité.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn the_id_zero_is_refused_at_import() {
     let p = program();
     let d = dir("zero");
@@ -116,7 +114,6 @@ fn the_id_zero_is_refused_at_import() {
 
 /// Même chose pour le compte : `auth_user` d'identifiant `0`.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn the_account_zero_is_refused_at_import() {
     let p = program();
     let d = dir("zero-account");
@@ -153,7 +150,6 @@ fn a_manifest_counter_of_zero_keeps_the_counter_past_the_rows() {
 /// premier `insert` reprend alors l'identifiant d'une ligne existante et
 /// l'écrase (sans contrôle d'existence pour un identifiant attribué).
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_backup_whose_counter_lags_its_rows_is_refused_or_repaired() {
     let p = program();
     let d = dir("restore-lag");
@@ -189,7 +185,6 @@ fn a_backup_whose_counter_lags_its_rows_is_refused_or_repaired() {
 /// que `lingot import` refuse dans un manifeste. La table restaurée
 /// n'accepte plus aucune ligne.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_backup_whose_counter_is_past_the_bound_is_refused() {
     let p = program();
     let d = dir("restore-far");

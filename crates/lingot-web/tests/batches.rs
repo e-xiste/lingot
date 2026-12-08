@@ -1029,19 +1029,30 @@ async fn a_job_that_fails_in_a_group_undoes_only_its_own_batch() {
         call(&app, "grant", vec![Value::Id(owner)]).await;
     }
     assert_eq!(pending(&app), 10);
-    // Une seule transaction pour un lot de chaque exécution.
+    // Une seule transaction pour un lot de chaque exécution. Corrigé le
+    // 8 décembre 2026 (docs/08, rapport n° 40) : le groupe du serveur est
+    // borné à 20 ms d'horloge réelle, et le premier lot de chaque action
+    // aussi ; sur une machine chargée, le groupe s'arrêtait avant le
+    // travail qui échoue. Le groupe est donc mené ici par `run_group` sans
+    // borne de temps ni de lignes : ce qu'on éprouve (un échec ne défait que
+    // son lot) ne dépend plus de la vitesse de la machine.
     let program = app.live().program.clone();
+    let unbounded = batches::Limits {
+        rows: u64::MAX,
+        time: Duration::from_secs(3600),
+        chunk: lingot_check::ir::BATCH_CHUNK_ROWS,
+    };
     let group = app
-        .writer
-        .send(
-            program,
-            Write::Batches {
-                turn: Default::default(),
-            },
-        )
-        .await
-        .unwrap()
-        .group
+        .store
+        .write(true, |w| {
+            batches::run_group(
+                w,
+                &program,
+                Default::default(),
+                unbounded,
+                lingot_store::value::now_micros(),
+            )
+        })
         .unwrap();
     let failed: Vec<&Progress> = group.done.iter().map(|d| &d.1).filter(|p| p.error.is_some()).collect();
     assert_eq!(failed.len(), 1, "{:?}", group.done);

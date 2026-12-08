@@ -93,7 +93,6 @@ fn witness_an_int_container_without_a_created_row_is_refused() {
 /// `invites` (sans rapport) suffit à classer l'écriture `How::Founding`.
 /// Tout compte connecté se fait propriétaire de n'importe quelle liste.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn an_int_container_column_does_not_let_a_stray_created_row_found_the_role() {
     let res = run(&NUMBERED.replace("{ty}", "int"));
     assert!(refused(&res, "grab"), "{:#?}", res.errors);
@@ -101,7 +100,6 @@ fn an_int_container_column_does_not_let_a_stray_created_row_found_the_role() {
 
 /// Défaut : même chose avec une colonne `text`.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_text_container_column_does_not_let_a_stray_created_row_found_the_role() {
     let res = run(&NUMBERED.replace("{ty}", "text"));
     assert!(refused(&res, "grab"), "{:#?}", res.errors);
@@ -265,7 +263,6 @@ page \"/login\" () render \"login.html\";
 /// pas `team_id`, c'est un rôle global fondé par la création d'une ligne
 /// quelconque.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_global_role_is_not_founded_by_creating_a_container_the_test_ignores() {
     let res = run("
 enum srole ('client', 'staff', 'admin');
@@ -294,7 +291,6 @@ policy enroll: public;");
 /// Même chose sans inscription : un compte connecté crée une équipe et
 /// s'écrit `'admin'` dans le rôle global.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_signed_in_user_creating_a_team_does_not_become_global_admin() {
     let res = run("
 enum srole ('client', 'staff', 'admin');

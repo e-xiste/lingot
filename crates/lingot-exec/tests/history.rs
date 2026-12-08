@@ -315,9 +315,19 @@ fn every_batch_writes_entries_for_the_action_that_queued_it() {
     let r = a.store.read().unwrap();
     let job = recent(&r, 1).unwrap()[0].id;
     drop(r);
-    a.store
-        .write(true, |w| run_one(w, &a.p, job, Limits::default(), NOW))
-        .unwrap();
+    // Corrigé le 8 décembre 2026 (docs/08, rapport n° 40) : un lot est
+    // borné à 1000 lignes et 20 ms d'horloge réelle, et le premier lot,
+    // dans l'action, aussi ; un seul `run_one` n'atteignait la note 1500
+    // que sur une machine assez rapide. Les lots suivent jusqu'au bout.
+    for _ in 0..1500 {
+        let p = a
+            .store
+            .write(true, |w| run_one(w, &a.p, job, Limits::default(), NOW))
+            .unwrap();
+        if p.state != Some(lingot_exec::jobs::State::Pending) {
+            break;
+        }
+    }
     // La première note : premier lot, dans l'action ; la dernière : un lot
     // suivant, dans sa propre transaction. Même auteur, même action.
     for n in [1, 1500] {
