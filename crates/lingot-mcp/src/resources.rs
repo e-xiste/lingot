@@ -23,6 +23,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/supervision.md"),
     ),
     (
+        "interface",
+        "Interface : [ui], composants ui=\"button\", classes Tailwind 4, libellés et erreurs de champ, budgets",
+        include_str!("../resources/recettes/interface.md"),
+    ),
+    (
         "traductions",
         "Plusieurs langues : catalogues messages/<code>.toml, {{t 'clé'}}, pluriels, dates et nombres, choix de la langue",
         include_str!("../resources/recettes/traductions.md"),

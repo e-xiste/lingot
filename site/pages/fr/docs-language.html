@@ -274,7 +274,35 @@ note.likes.other = "{count} j'aime"
 <ul>
 <li>Un dossier à plat. Extensions servies : <code>css</code>, <code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Ni HTML ni JavaScript. 2 Mio au plus par fichier.</li>
 <li>Le nom s'écrit en entier, sans <code>{{...}}</code>, et le fichier doit exister : sinon rien ne compile.</li>
-<li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>.</li>
+<li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>, ou par celle que Lingot produit (<a href="#interface">composants d'interface</a>).</li>
+</ul>
+
+<h2 id="interface">Composants d'interface</h2>
+<p>Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants de formulaire et de base d'ExhaustiveUI (thème Aura), en HTML natif et sans JavaScript, et un sous-ensemble fermé des utilitaires de Tailwind 4. Sans <code>[ui]</code>, rien ne change.</p>
+```toml
+# lingot.toml
+[ui]
+theme = "aura"       # seul thème pour l'instant
+primary = "indigo"   # une palette de Tailwind ; emerald par défaut
+dark = "auto"        # auto (selon le système), light ou dark
+```
+```html
+<form lingot-action="register" class="flex flex-col gap-4">
+  <label ui="label">Email <input ui="input fluid" type="email" name="email"></label>
+  <small ui="error">Adresse invalide, ou déjà inscrite.</small>
+  <label ui="label"><input type="checkbox" ui="switch" name="news"> Nouvelles</label>
+  <button ui="button">Créer le compte</button>
+</form>
+<div ui="message success">Enregistré.</div>
+```
+<ul>
+<li>Composants : <code>button</code> (gravités <code>secondary</code> à <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (y compris <code>type="date"</code>), <code>textarea</code>, <code>select</code> natif, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code>. L'attribut <code>ui</code> devient des classes <code>ui-*</code> : le HTML rendu reste du HTML ordinaire.</li>
+<li>Une option inconnue ne compile pas et le compilateur propose la voisine : <code>ui="button outline"</code> donne <code>did you mean `outlined`?</code> (E0517). Valeur littérale, un composant sur un élément qu'il admet.</li>
+<li>Accessibilité vérifiée : chaque champ a un libellé (dans son <code>&lt;label&gt;</code>, par <code>&lt;label for&gt;</code> ou <code>aria-label</code>, E0518). Un <code>ui="error"</code> placé après son champ n'apparaît que si l'envoi a échoué sur ce champ ; le champ reçoit alors <code>aria-invalid="true"</code> et <code>aria-describedby</code> vers le message, posés par Lingot.</li>
+<li>Classes : utilitaires de Tailwind 4, noms et valeurs exacts (mise en page, espacements, texte, couleurs des 22 palettes et du thème, bordures, arrondis, ombres), avec <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> et <code>dark:</code>. Une classe hors de la liste, une valeur arbitraire <code>[...]</code> ou une interpolation dans <code>class</code> ne compilent pas (E0519), avec la classe voisine proposée.</li>
+<li>La feuille ne contient que ce que les gabarits emploient. Elle est liée seule avant <code>&lt;/head&gt;</code>, servie sous un nom à empreinte, gardée un an par le navigateur (<code>immutable</code>) et compressée en gzip. La politique de contenu ne change pas : ni <code>&lt;style&gt;</code> ni <code>style=</code>. <code>lingot check</code> affiche son poids.</li>
+<li>Budget : 60 000 octets, 12 000 compressés par défaut (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>) ; au-delà, la vérification échoue (E0521). Chaque page a <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> et un <code>&lt;h1&gt;</code>, chaque image <code>alt</code>, <code>width</code> et <code>height</code> (E0520).</li>
+<li>Limites : un seul thème, pas d'icônes, pas de composant qui demanderait du JavaScript (liste filtrée, calendrier, dialogue) : <code>&lt;select&gt;</code> et <code>&lt;input type="date"&gt;</code> natifs.</li>
 </ul>
 
 <h2 id="fichiers">Fichiers téléversés</h2>
@@ -391,7 +419,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E02xx</th><td>Noms et types</td></tr>
 <tr><th>E03xx</th><td>Accès : règle absente, en double, qui ne dépend pas de l'utilisateur, écriture non couverte, <code>operator</code></td></tr>
 <tr><th>E04xx</th><td>Performance : parcours complet, vue non bornée, tri, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
-<tr><th>E05xx</th><td>Pages, gabarits, formulaires</td></tr>
+<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants et classes (E0517 à E0521)</td></tr>
 <tr><th>E06xx</th><td>Routes : <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx à E09xx</th><td>Migrations, effets externes, écritures par lots</td></tr>
 </tbody>

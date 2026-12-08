@@ -274,7 +274,35 @@ note.likes.other = "{count} likes"
 <ul>
 <li>A flat folder. Served extensions: <code>css</code>, <code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Neither HTML nor JavaScript. 2 MiB at most per file.</li>
 <li>The name is written in full, without <code>{{...}}</code>, and the file must exist: otherwise nothing compiles.</li>
-<li>The <code>style</code> attribute and the <code>&lt;style&gt;</code> tag are neutralized by the content policy: styling goes through a stylesheet in <code>static/</code>.</li>
+<li>The <code>style</code> attribute and the <code>&lt;style&gt;</code> tag are neutralized by the content policy: styling goes through a stylesheet in <code>static/</code>, or the one Lingot makes (<a href="#interface">interface components</a>).</li>
+</ul>
+
+<h2 id="interface">Interface components</h2>
+<p>An application that declares <code>[ui]</code> gets a stylesheet made by Lingot: the form and base components of ExhaustiveUI (Aura theme), in native HTML without JavaScript, and a closed subset of the Tailwind 4 utilities. Without <code>[ui]</code>, nothing changes.</p>
+```toml
+# lingot.toml
+[ui]
+theme = "aura"       # the only theme for now
+primary = "indigo"   # a Tailwind palette; emerald by default
+dark = "auto"        # auto (follows the system), light or dark
+```
+```html
+<form lingot-action="register" class="flex flex-col gap-4">
+  <label ui="label">Email <input ui="input fluid" type="email" name="email"></label>
+  <small ui="error">Invalid address, or already registered.</small>
+  <label ui="label"><input type="checkbox" ui="switch" name="news"> News</label>
+  <button ui="button">Create the account</button>
+</form>
+<div ui="message success">Saved.</div>
+```
+<ul>
+<li>Components: <code>button</code> (severities <code>secondary</code> to <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (including <code>type="date"</code>), <code>textarea</code>, native <code>select</code>, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code>. The <code>ui</code> attribute becomes <code>ui-*</code> classes: the rendered HTML stays plain HTML.</li>
+<li>An unknown option does not compile and the compiler suggests the nearest one: <code>ui="button outline"</code> gives <code>did you mean `outlined`?</code> (E0517). Literal value, a component on an element it accepts.</li>
+<li>Accessibility is checked: every field has a label (inside its <code>&lt;label&gt;</code>, through <code>&lt;label for&gt;</code> or <code>aria-label</code>, E0518). A <code>ui="error"</code> written after its field shows only when the submission failed on that field; the field then gets <code>aria-invalid="true"</code> and <code>aria-describedby</code> pointing at the message, set by Lingot.</li>
+<li>Classes: Tailwind 4 utilities, exact names and values (layout, spacing, text, colors of the 22 palettes and of the theme, borders, radius, shadows), with <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> and <code>dark:</code>. A class outside the list, an arbitrary value <code>[...]</code> or an interpolation in <code>class</code> do not compile (E0519), with the nearest class suggested.</li>
+<li>The stylesheet holds only what the templates use. It is linked by itself before <code>&lt;/head&gt;</code>, served under a hashed name, kept for a year by the browser (<code>immutable</code>) and compressed with gzip. The content policy does not change: no <code>&lt;style&gt;</code>, no <code>style=</code>. <code>lingot check</code> prints its weight.</li>
+<li>Budget: 60,000 bytes, 12,000 compressed by default (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>); above it, the check fails (E0521). Every page has <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> and an <code>&lt;h1&gt;</code>, every image <code>alt</code>, <code>width</code> and <code>height</code> (E0520).</li>
+<li>Limits: a single theme, no icons, no component that would need JavaScript (filtered list, calendar, dialog): native <code>&lt;select&gt;</code> and <code>&lt;input type="date"&gt;</code>.</li>
 </ul>
 
 <h2 id="files">Uploaded files</h2>
@@ -391,7 +419,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E02xx</th><td>Names and types</td></tr>
 <tr><th>E03xx</th><td>Access: missing or duplicate rule, rule independent of the user, uncovered write, <code>operator</code></td></tr>
 <tr><th>E04xx</th><td>Performance: full scan, unbounded view, ordering, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
-<tr><th>E05xx</th><td>Pages, templates, forms</td></tr>
+<tr><th>E05xx</th><td>Pages, templates, forms, components and classes (E0517 to E0521)</td></tr>
 <tr><th>E06xx</th><td>Routes: <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx to E09xx</th><td>Migrations, external effects, batched writes</td></tr>
 </tbody>

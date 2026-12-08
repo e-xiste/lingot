@@ -60,6 +60,53 @@ pub struct Config {
     /// `[i18n] languages` : codes des langues servies, la première par
     /// défaut. Vide sans la section : l'application n'a pas de catalogues.
     pub languages: Vec<String>,
+    /// `[ui]` : composants d'interface et feuille de style produite par
+    /// Lingot. `None` sans la section.
+    pub ui: Option<UiConfig>,
+}
+
+/// `[ui]` de `lingot.toml` (8 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UiConfig {
+    /// Préréglage d'ExhaustiveUI : `aura`.
+    pub theme: String,
+    /// Palette de la couleur primaire.
+    pub primary: String,
+    /// `auto`, `light` ou `dark`.
+    pub dark: String,
+    /// Plafond de la feuille, brute et compressée (E0521).
+    pub max_css_bytes: usize,
+    pub max_css_gzip_bytes: usize,
+    /// Ligne de la section, pour situer les erreurs de budget.
+    pub line: u32,
+}
+
+/// Plafonds par défaut de la feuille d'une application.
+pub const UI_MAX_CSS_BYTES: usize = 60_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 12_000;
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        UiConfig {
+            theme: "aura".into(),
+            primary: "emerald".into(),
+            dark: "auto".into(),
+            max_css_bytes: UI_MAX_CSS_BYTES,
+            max_css_gzip_bytes: UI_MAX_CSS_GZIP_BYTES,
+            line: 1,
+        }
+    }
+}
+
+/// La feuille d'une application `[ui]`, servie sous `path`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stylesheet {
+    /// `/_lingot/ui/<empreinte>.css`.
+    pub path: String,
+    pub css: Vec<u8>,
+    pub gzip: Vec<u8>,
+    /// Valeur de l'en-tête `ETag`.
+    pub etag: String,
 }
 
 /// `[monitor.alerts]` : seuils de la supervision et webhook prévenu quand
@@ -1541,6 +1588,8 @@ pub struct Program {
     pub apis: Vec<Api>,
     /// Fichiers de `static/`, servis sous `/static/<nom>`.
     pub statics: Vec<StaticFile>,
+    /// Feuille de style d'une application `[ui]`.
+    pub stylesheet: Option<Stylesheet>,
     /// Travaux planifiés par `schedule`.
     pub schedules: Vec<Schedule>,
     /// Mises en page des pages d'erreur, une par `layout` utilisable.

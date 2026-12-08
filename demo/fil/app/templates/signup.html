@@ -1,9 +1,15 @@
-<h1>{{t 'signup.title'}}</h1>
-<form lingot-action="register">
-  <label>{{t 'account.email'}} <input type="email" name="email" required></label>
-  <label>{{t 'account.password'}} <input type="password" name="password" minlength="8" required></label>
-  <label>{{t 'signup.handle'}} <input name="handle" minlength="3" maxlength="15" required></label>
-  <label>{{t 'signup.name'}} <input name="name" maxlength="50" required></label>
-  <button>{{t 'signup.submit'}}</button>
-</form>
-<a href="/login">{{t 'signup.have_account'}}</a>
+<div ui="card" class="mx-auto w-full max-w-sm">
+  <h1 class="text-2xl font-bold">{{t 'signup.title'}}</h1>
+  <form lingot-action="register" class="flex flex-col gap-4">
+    <label ui="label">{{t 'account.email'}} <input ui="input fluid" type="email" name="email" autocomplete="email" value="{{request.input.email}}" required></label>
+    <small ui="error">{{t 'signup.email_error'}}</small>
+    <label ui="label">{{t 'account.password'}} <input ui="input fluid" type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+    <small ui="error">{{t 'signup.password_error'}}</small>
+    <label ui="label">{{t 'signup.handle'}} <input ui="input fluid" name="handle" minlength="3" maxlength="15" value="{{request.input.handle}}" required></label>
+    <small ui="error">{{t 'signup.handle_error'}}</small>
+    <label ui="label">{{t 'signup.name'}} <input ui="input fluid" name="name" maxlength="50" value="{{request.input.name}}" required></label>
+    <small ui="error">{{t 'signup.name_error'}}</small>
+    <button ui="button fluid">{{t 'signup.submit'}}</button>
+  </form>
+  <a class="text-sm" href="/login">{{t 'signup.have_account'}}</a>
+</div>

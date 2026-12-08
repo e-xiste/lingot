@@ -1,0 +1,16 @@
+[package]
+name = "lingot-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Composants d'interface : thème ExhaustiveUI (Aura), utilitaires Tailwind 4,
+# feuille de style produite à la vérification.
+[dependencies]
+# Compression gzip de la feuille. Déjà compilée pour les images PNG (par
+# `flate2`), même version : aucune crate nouvelle (docs/08-decisions.md).
+miniz_oxide = "0.9.1"

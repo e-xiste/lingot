@@ -1,5 +1,5 @@
-<h1>{{t 'search.title'}}</h1>
-<form method="get" action="/search/results">
-  <input name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}">
-  <button>{{t 'search.submit'}}</button>
+<h1 class="text-2xl font-bold">{{t 'search.title'}}</h1>
+<form method="get" action="/search/results" class="flex gap-2">
+  <input ui="input fluid" name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}" aria-label="{{t 'search.title'}}">
+  <button ui="button">{{t 'search.submit'}}</button>
 </form>

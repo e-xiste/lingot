@@ -9,3 +9,6 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+# Composants `ui="..."` des gabarits : table des composants et de leurs
+# options (crate du dépôt).
+lingot-ui = { path = "../lingot-ui" }

@@ -193,4 +193,4 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- Style : `static/` (à plat, 2 Mio par fichier), servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. `style=` et `<style>` sont neutralisés.
+- Style : `[ui]`, composants `ui="..."` et classes Tailwind 4 : `lingot://recettes/interface`. Sinon `static/app.css` sous `/static/`. `style=` et `<style>` sont neutralisés.
