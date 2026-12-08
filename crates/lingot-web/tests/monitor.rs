@@ -191,7 +191,12 @@ async fn the_dashboard_is_never_public() {
     let p = s.port;
     let unknown = send(p, "GET", "/_lingot/nothing-here", &[], "").await;
     let session = signup(p, "ann@example.com").await;
-    for path in ["/_lingot/monitor", "/_lingot/monitor.json", "/_lingot/monitor/logs"] {
+    for path in [
+        "/_lingot/monitor",
+        "/_lingot/monitor.json",
+        "/_lingot/monitor/json",
+        "/_lingot/monitor/logs",
+    ] {
         for headers in [
             vec![],
             vec![("cookie", session.as_str())],
@@ -226,8 +231,15 @@ async fn the_dashboard_is_never_public() {
     let r = send(p, "GET", "/_lingot/monitor", &[OP], "").await;
     assert_eq!(r.status, 200);
     // Un ticket : une fois, contre un cookie limité au tableau de bord.
+    // Changement délibéré (rapport n° 42, 8 décembre 2026) : `GET` sert une
+    // page dont le formulaire `POST` fait l'échange ; `GET` et `HEAD` ne
+    // consomment plus le ticket.
     let ticket = s.app.monitor_ticket();
     let r = send(p, "GET", &format!("/_lingot/monitor?ticket={ticket}"), &[], "").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.hidden("ticket"), ticket);
+    let form = ("content-type", "application/x-www-form-urlencoded");
+    let r = send(p, "POST", "/_lingot/monitor", &[form], &format!("ticket={ticket}")).await;
     assert_eq!(r.status, 303);
     assert_eq!(r.header("location"), Some("/_lingot/monitor"));
     let set = r.set_cookie().unwrap().to_string();
@@ -242,6 +254,8 @@ async fn the_dashboard_is_never_public() {
     }
     let again = send(p, "GET", &format!("/_lingot/monitor?ticket={ticket}"), &[], "").await;
     assert_eq!(again.status, 404, "a ticket works once");
+    let again = send(p, "POST", "/_lingot/monitor", &[form], &format!("ticket={ticket}")).await;
+    assert_eq!(again.seen().2, unknown.seen().2, "a ticket works once");
     let cookie = set.split(';').next().unwrap().to_string();
     let r = send(p, "GET", "/_lingot/monitor", &[("cookie", &cookie)], "").await;
     assert_eq!(r.status, 200);
@@ -555,7 +569,6 @@ async fn hot_path_cost_per_request() {
             user: None,
             code: String::new(),
             msg: String::new(),
-            path: String::new(),
         })
     });
     let headers = |extra: bool| {
@@ -597,4 +610,189 @@ async fn hot_path_cost_per_request() {
         app.monitor.journal.dropped.load(std::sync::atomic::Ordering::Relaxed)
     );
     let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// Rapport n° 42, défauts 4, 5 et 9 : un `HEAD` ou un `GET` (robot
+/// d'aperçu, préchargement) ne consomme pas le ticket ; l'échange se fait
+/// par le formulaire `POST`, et pas sur `http://` hors de la boucle locale ;
+/// le cookie ouvre aussi les mesures JSON sous son chemin.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ticket_is_exchanged_only_by_the_form() {
+    let s = start("ticket").await;
+    let p = s.port;
+    let unknown = send(p, "GET", "/_lingot/nothing-here", &[], "").await;
+    let ticket = s.app.monitor_ticket();
+    let link = format!("/_lingot/monitor?ticket={ticket}");
+    for method in ["HEAD", "GET", "GET", "HEAD"] {
+        let r = send(p, method, &link, &[], "").await;
+        assert_eq!(r.status, 200, "{method}");
+        assert!(r.set_cookie().is_none(), "{method} sets no cookie");
+    }
+    let page = send(p, "GET", &link, &[], "").await;
+    assert!(page.body.contains("<form method=\"post\" action=\"/_lingot/monitor\">"));
+    assert!(!page.body.to_ascii_lowercase().contains("<script"));
+    assert!(
+        page.header("content-security-policy")
+            .unwrap()
+            .contains("form-action 'self'")
+    );
+    assert_eq!(page.header("referrer-policy"), Some("no-referrer"));
+    // Sur `http://` avec un autre hôte que la boucle locale : refusé, ticket
+    // intact.
+    let form = ("content-type", "application/x-www-form-urlencoded");
+    let body = format!("ticket={ticket}");
+    for (name, value) in [("host", "203.0.113.7:8080"), ("host", "shop.example.com")] {
+        let r = send_host(p, "GET", &link, value, &[], "").await;
+        assert_eq!(r.status, 400, "{name} {value}");
+        assert!(r.body.contains("HTTPS needed"));
+        let r = send_host(p, "POST", "/_lingot/monitor", value, &[form], &body).await;
+        assert_eq!(r.status, 400);
+        assert!(r.set_cookie().is_none());
+    }
+    // Derrière un mandataire TLS, l'échange passe.
+    let r = send_host(
+        p,
+        "POST",
+        "/_lingot/monitor",
+        "shop.example.com",
+        &[form, ("x-forwarded-proto", "https")],
+        &body,
+    )
+    .await;
+    assert_eq!(r.status, 303, "{}", r.body);
+    let cookie = r.set_cookie().unwrap().split(';').next().unwrap().to_string();
+    // Le ticket a servi : la page n'existe plus pour lui.
+    let r = send(p, "GET", &link, &[], "").await;
+    assert_eq!(r.seen().2, unknown.seen().2);
+    let r = send(p, "POST", "/_lingot/monitor", &[form], "ticket=").await;
+    assert_eq!(r.seen().2, unknown.seen().2);
+    // Le cookie ouvre `/_lingot/monitor/json` (sous son chemin) ; l'ancien
+    // `/_lingot/monitor.json` reste ouvert à l'en-tête de l'opérateur.
+    let r = send(p, "GET", "/_lingot/monitor/json?series=0", &[("cookie", &cookie)], "").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("\"journal_sampled_warn\":"), "{}", r.body);
+    let r = send(p, "GET", "/_lingot/monitor.json?series=0", &[OP], "").await;
+    assert_eq!(r.status, 200);
+    // L'échange est inscrit dans la part réservée du journal.
+    s.app.monitor.journal.flush();
+    let f = journal::Filter {
+        q: "ticket_redeemed".into(),
+        ..journal::Filter::default()
+    };
+    assert_eq!(journal::query(&s.dir.join("journal"), &f).len(), 1);
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// Comme `send`, avec un autre `Host`.
+async fn send_host(port: u16, method: &str, path: &str, host: &str, headers: &[(&str, &str)], body: &str) -> Resp {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nhost: {host}\r\nconnection: close\r\n");
+    if !body.is_empty() {
+        req.push_str(&format!("content-length: {}\r\n", body.len()));
+    }
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    req.push_str(body);
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw).to_string();
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let lowered: Vec<String> = head
+        .lines()
+        .map(|l| match l.split_once(": ") {
+            Some((k, v)) => format!("{}: {v}", k.to_lowercase()),
+            None => l.to_string(),
+        })
+        .collect();
+    Resp {
+        status: head[9..12].parse().unwrap(),
+        head: lowered.join("\n"),
+        body: body.to_string(),
+    }
+}
+
+/// Rapport n° 42, défauts 1 et 12 : un `since` non ASCII ou démesuré ne
+/// fait plus tomber le serveur ; il est ignoré comme toute valeur illisible
+/// de la page, et la recherche se fait hors des fils du serveur.
+#[tokio::test(flavor = "multi_thread")]
+async fn odd_log_filters_are_ignored_not_fatal() {
+    let s = start("since").await;
+    let p = s.port;
+    for q in [
+        "since=1%C3%A9",
+        "since=%C3%A9",
+        "since=",
+        "since=99999999999999999d",
+        "since=9223372036854775807s",
+        "status=%C3%A9%C3%A9",
+        "id=%C3%A9",
+        "limit=99999999999999999999999",
+        "level=%FF",
+    ] {
+        let r = send(p, "GET", &format!("/_lingot/monitor/logs?{q}"), &[OP], "").await;
+        assert_eq!(r.status, 200, "{q}");
+    }
+    let r = send(p, "GET", "/_lingot/health", &[], "").await;
+    assert_eq!(r.status, 200, "the server is still up");
+    // Des recherches simultanées : chacune répond.
+    let all: Vec<_> = (0..8)
+        .map(|_| tokio::spawn(send(p, "GET", "/_lingot/monitor/logs?q=x", &[OP], "")))
+        .collect();
+    for h in all {
+        assert_eq!(h.await.unwrap().status, 200);
+    }
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// Rapport n° 42, défaut 10 : un fichier des séries illisible faute de
+/// droits n'est pas écrasé à l'arrêt ; le journal le dit.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unreadable_monitor_file_is_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let s = start("perm").await;
+    let file = s.dir.join(".monitor");
+    std::fs::write(&file, b"thirty days of series").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read(&file).is_ok() {
+        // Superutilisateur : les droits ne l'arrêtent pas, rien à vérifier.
+        let _ = std::fs::remove_dir_all(&s.dir);
+        return;
+    }
+    lingot_web::monitor::run::load(&s.app, file.clone());
+    lingot_web::monitor::run::save(&s.app);
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"thirty days of series");
+    s.app.monitor.journal.flush();
+    let f = journal::Filter {
+        q: "monitor_file_unreadable".into(),
+        ..journal::Filter::default()
+    };
+    assert_eq!(journal::query(&s.dir.join("journal"), &f).len(), 1);
+    let _ = std::fs::remove_dir_all(&s.dir);
+}
+
+/// Rapport n° 42, défaut 14 : `lingot serve` ne démarre pas sans le secret
+/// du webhook des alertes, et le message le nomme.
+#[test]
+fn serve_refuses_to_start_without_the_alert_secret() {
+    let dir = std::env::temp_dir().join(format!("lingot-web-monitor-{}-alert-secret", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    let toml = TOML.replace("data/shop.redb", &dir.join("db.redb").display().to_string())
+        + "[monitor.alerts]\nwebhook = \"https://hooks.example.com/x\"\nsecret = \"ALERT_HOOK_NO_ONE_SETS_42\"\np95_ms = 500\n";
+    std::fs::write(dir.join("lingot.toml"), toml).unwrap();
+    std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
+    for (file, html) in TEMPLATES {
+        std::fs::write(dir.join("templates").join(file), html).unwrap();
+    }
+    let err = lingot_web::prepare(&dir, lingot_web::Mode::Serve)
+        .err()
+        .expect("serve started without the alert secret");
+    assert!(err.contains("LINGOT_SECRET_ALERT_HOOK_NO_ONE_SETS_42"), "{err}");
+    assert!(err.contains("monitor alerts"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

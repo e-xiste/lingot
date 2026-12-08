@@ -26,7 +26,12 @@ pub enum Target {
     BatchesCancel,
     /// Tableau de bord de la supervision : `GET /_lingot/monitor`.
     Monitor,
-    /// Ses mesures en JSON : `GET /_lingot/monitor.json`.
+    /// L'échange d'un ticket contre le cookie du tableau de bord :
+    /// `POST /_lingot/monitor` (formulaire, champ `ticket`).
+    MonitorRedeem,
+    /// Ses mesures en JSON : `GET /_lingot/monitor/json`, et
+    /// `GET /_lingot/monitor.json` (l'ancien chemin, que le cookie
+    /// `Path=/_lingot/monitor` ne couvre pas : l'en-tête de l'opérateur).
     MonitorJson,
     /// Son journal : `GET /_lingot/monitor/logs`.
     MonitorLogs,
@@ -176,6 +181,18 @@ impl Router {
         // La supervision : cachée comme les routes de l'opérateur (son accès
         // est jugé par `monitor::page::serve`).
         r.add(&[Some("_lingot"), Some("monitor")], Method::Get, true, Target::Monitor);
+        r.add(
+            &[Some("_lingot"), Some("monitor")],
+            Method::Post,
+            true,
+            Target::MonitorRedeem,
+        );
+        r.add(
+            &[Some("_lingot"), Some("monitor"), Some("json")],
+            Method::Get,
+            true,
+            Target::MonitorJson,
+        );
         r.add(
             &[Some("_lingot"), Some("monitor.json")],
             Method::Get,

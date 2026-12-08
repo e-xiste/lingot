@@ -1,6 +1,7 @@
 //! Le tableau de bord (`/_lingot/monitor`), son journal
 //! (`/_lingot/monitor/logs`) et ses mesures en JSON
-//! (`/_lingot/monitor.json`).
+//! (`/_lingot/monitor/json`, et `/_lingot/monitor.json` pour l'en-tête de
+//! l'opérateur).
 //!
 //! HTML et CSS seulement : aucun script. Les graphiques sont des SVG rendus
 //! ici ; une info-bulle native (`<title>`) donne la valeur de chaque
@@ -25,12 +26,16 @@ use hyper::{Request, Response, StatusCode};
 use lingot_store::value::{ColType, Value, now_micros, write_text};
 use lingot_syntax::diag::json_str;
 use std::fmt::Write as _;
-use std::sync::OnceLock;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, OnceLock};
+
+/// Une recherche du journal s'arrête après ce délai (elle rend ce qu'elle a
+/// trouvé et le dit).
+pub const SEARCH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Décide de l'accès, puis sert. `None` : pas d'accès, l'appelant répond
 /// comme à une route inconnue.
-pub fn serve(app: &App, live: &Live, target: Target, req: &Request<Incoming>) -> Option<Resp> {
+pub async fn serve(app: &Arc<App>, live: &Arc<Live>, target: Target, req: &Request<Incoming>) -> Option<Resp> {
     let headers = req.headers();
     let pairs = parse_pairs(req.uri().query().unwrap_or("")).unwrap_or_default();
     let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -39,21 +44,20 @@ pub fn serve(app: &App, live: &Live, target: Target, req: &Request<Incoming>) ->
         let raw = headers.get(header::COOKIE).map_or(&[][..], |v| v.as_bytes());
         cookie(raw, super::access::COOKIE).is_some_and(|c| app.monitor.access.session_ok(key, c))
     };
-    let allowed = app.is_operator(live, headers) || by_cookie();
-    // Le ticket d'un humain : échangé une fois contre le cookie, puis la
-    // page se recharge sans lui dans l'adresse.
+    // Le ticket d'un humain : `GET` (ou `HEAD`) ne le consomme jamais. Une
+    // page demande de confirmer ; son formulaire `POST` fait l'échange.
     if target == Target::Monitor
         && let Some(ticket) = get("ticket")
     {
-        let session = app.monitor.access.redeem(key, ticket)?;
-        let mut r = respond(StatusCode::SEE_OTHER, "text/html; charset=utf-8", String::new());
-        r.headers_mut()
-            .insert(header::LOCATION, HeaderValue::from_static("/_lingot/monitor"));
-        if let Ok(v) = HeaderValue::from_str(&super::access::set_cookie(&session)) {
-            r.headers_mut().insert(header::SET_COOKIE, v);
+        if !app.monitor.access.ticket_ok(key, ticket) {
+            return None;
         }
-        return Some(r);
+        if !exchange_allowed(headers) {
+            return Some(insecure_page());
+        }
+        return Some(ticket_page(ticket));
     }
+    let allowed = app.is_operator(live, headers) || by_cookie();
     if !allowed {
         return None;
     }
@@ -65,14 +69,76 @@ pub fn serve(app: &App, live: &Live, target: Target, req: &Request<Incoming>) ->
         }
         Target::MonitorLogs => {
             let filter = Filter::from_pairs(&pairs, now_micros());
-            respond(
-                StatusCode::OK,
-                "text/html; charset=utf-8",
-                logs_html(app, live, &filter),
-            )
+            // La recherche lit des fichiers : hors des fils du serveur,
+            // `SEARCHES` à la fois, `SEARCH_DEADLINE` au plus.
+            let Ok(_slot) = app.monitor.searches.acquire().await else {
+                return None;
+            };
+            let (a, l) = (app.clone(), live.clone());
+            let body = tokio::task::spawn_blocking(move || logs_html(&a, &l, &filter))
+                .await
+                .unwrap_or_default();
+            respond(StatusCode::OK, "text/html; charset=utf-8", body)
         }
         _ => respond(StatusCode::OK, "text/html; charset=utf-8", html(app, live, range)),
     })
+}
+
+/// La requête peut-elle recevoir le cookie `Secure` ?
+fn exchange_allowed(headers: &hyper::HeaderMap) -> bool {
+    let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+    super::access::exchange_allowed(h("host"), h("x-forwarded-proto"))
+}
+
+/// `POST /_lingot/monitor` : échange le ticket du formulaire contre le
+/// cookie du tableau de bord. `None` : ticket absent, faux, déjà servi ou
+/// expiré ; l'appelant répond comme à une route inconnue.
+pub fn redeem(app: &App, headers: &hyper::HeaderMap, body: &[u8]) -> Option<Resp> {
+    let form = std::str::from_utf8(body).ok()?;
+    let pairs = parse_pairs(form)?;
+    let ticket = pairs.iter().find(|(k, _)| k == "ticket").map(|(_, v)| v.as_str())?;
+    let key = app.monitor_key();
+    if !app.monitor.access.ticket_ok(key, ticket) {
+        return None;
+    }
+    // Le navigateur refuserait le cookie : le ticket reste valable.
+    if !exchange_allowed(headers) {
+        return Some(insecure_page());
+    }
+    let session = app.monitor.access.redeem(key, ticket)?;
+    app.monitor.journal.event(
+        super::journal::Level::Info,
+        super::journal::EntryKind::Server,
+        "POST /_lingot/monitor",
+        "ticket_redeemed",
+        "a dashboard ticket was exchanged for a 12 h session cookie",
+    );
+    let mut r = respond(StatusCode::SEE_OTHER, "text/html; charset=utf-8", String::new());
+    r.headers_mut()
+        .insert(header::LOCATION, HeaderValue::from_static("/_lingot/monitor"));
+    if let Ok(v) = HeaderValue::from_str(&super::access::set_cookie(&session)) {
+        r.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    Some(r)
+}
+
+/// La page d'un ticket : un bouton, un formulaire `POST`, aucun script.
+fn ticket_page(ticket: &str) -> Resp {
+    let mut o = String::with_capacity(4096);
+    head(&mut o, "Open the dashboard", None);
+    o.push_str("<main><h2>Lingot monitor</h2><p>This link opens the dashboard once. Open it to set a session cookie for 12 hours; the link then stops working.</p><form method=\"post\" action=\"/_lingot/monitor\"><input type=\"hidden\" name=\"ticket\" value=\"");
+    esc_attr(ticket, &mut o);
+    o.push_str("\"><button>Open the dashboard</button></form></main></body></html>");
+    respond(StatusCode::OK, "text/html; charset=utf-8", o)
+}
+
+/// La réponse à un ticket ouvert sur `http://` hors de la boucle locale :
+/// le navigateur refuserait le cookie `Secure`. Le ticket n'est pas servi.
+fn insecure_page() -> Resp {
+    let mut o = String::with_capacity(2048);
+    head(&mut o, "HTTPS needed", None);
+    o.push_str("<main><h2>HTTPS needed</h2><p>The dashboard cookie is <code>Secure</code>: a browser drops it on plain <code>http://</code> outside localhost. The ticket was not used and stays valid until it expires.</p><p>Fix: open the link through an SSH tunnel (<code>ssh -L 8080:localhost:8080 &lt;server&gt;</code>, then <code>http://localhost:8080/...</code>), or behind your HTTPS proxy.</p></main></body></html>");
+    respond(StatusCode::BAD_REQUEST, "text/html; charset=utf-8", o)
 }
 
 /// En-têtes de toute réponse de la supervision.
@@ -172,6 +238,12 @@ fn ts(micros: i64) -> String {
     let mut s = String::new();
     write_text(&Value::Ts(micros), ColType::Timestamp, &[], &mut s);
     s
+}
+
+/// Un morceau d'une date mise en texte, sans jamais paniquer : une date
+/// extrême (fichier `.monitor` forgé) donne un morceau vide ou tronqué.
+fn part(s: &str, r: std::ops::Range<usize>) -> &str {
+    s.get(r).unwrap_or("")
 }
 
 pub fn fmt_us(us: u64) -> String {
@@ -435,13 +507,14 @@ pub fn json(app: &App, live: &Live, range: Range, with_series: bool) -> String {
     let jdir = m.journal.dir();
     let _ = write!(
         o,
-        ",\"monitor\":{{\"memory_bytes\":{},\"file_bytes\":{},\"journal_bytes\":{},\"journal_written\":{},\"journal_dropped\":{},\"journal_sampled\":{}}}",
+        ",\"monitor\":{{\"memory_bytes\":{},\"file_bytes\":{},\"journal_bytes\":{},\"journal_written\":{},\"journal_dropped\":{},\"journal_sampled\":{},\"journal_sampled_warn\":{}}}",
         memory_bytes(live, v.series_bytes),
         ld(&g.monitor_file_bytes),
         jdir.map_or(0, journal::disk_bytes),
         ld(&m.journal.written),
         ld(&m.journal.dropped),
-        m.journal.sampled_total()
+        m.journal.sampled_total(),
+        m.journal.sampled_warn_total()
     );
     if with_series {
         let _ = write!(
@@ -561,7 +634,7 @@ fn header_bar(out: &mut String, app: &App, live: &Live, range: Option<Range>, lo
         up / 86_400,
         up % 86_400 / 3600,
         up % 3600 / 60,
-        &ts(now_micros())[..16].replace('T', " ")
+        part(&ts(now_micros()), 0..16).replace('T', " ")
     );
     out.push_str("</span><nav>");
     for r in [Range::Hour, Range::Day, Range::Month] {
@@ -780,14 +853,14 @@ fn nice(max: f64) -> f64 {
 fn time_label(secs: u64, step: u64) -> String {
     let t = ts(secs as i64 * 1_000_000);
     if step >= 3600 {
-        t[5..10].to_string()
+        part(&t, 5..10).to_string()
     } else {
-        t[11..16].to_string()
+        part(&t, 11..16).to_string()
     }
 }
 
 fn time_label_full(secs: u64) -> String {
-    ts(secs as i64 * 1_000_000)[..16].replace('T', " ")
+    part(&ts(secs as i64 * 1_000_000), 0..16).replace('T', " ")
 }
 
 fn spark(out: &mut String, vals: &[Option<[u64; series::R]>]) {
@@ -1187,7 +1260,11 @@ pub fn html(app: &App, live: &Live, range: Range) -> String {
     } else {
         o.push_str("<table><tr><th class=\"t\">at</th><th class=\"t\">route</th><th>status</th><th>total</th><th>read</th><th>write</th><th>other</th><th class=\"t\">request</th></tr>");
         for s in &slow {
-            let _ = write!(o, "<tr><td class=\"t\">{}</td><td class=\"t mono\">", &ts(s.at)[11..19]);
+            let _ = write!(
+                o,
+                "<tr><td class=\"t\">{}</td><td class=\"t mono\">",
+                part(&ts(s.at), 11..19)
+            );
             esc_text(&s.route, &mut o);
             let _ = write!(
                 o,
@@ -1208,12 +1285,13 @@ pub fn html(app: &App, live: &Live, range: Range) -> String {
     let jdir = m.journal.dir();
     let _ = write!(
         o,
-        "</main><footer>Monitor memory ≈ {} · series file {} · journal {} on disk ({} lines written, {} sampled out, {} dropped) · data cache {} · refreshes every {} s · {} threads</footer></body></html>",
+        "</main><footer>Monitor memory ≈ {} · series file {} · journal {} on disk ({} lines written, {} successes and {} warnings sampled out, {} dropped) · data cache {} · refreshes every {} s · {} threads</footer></body></html>",
         fmt_bytes(memory_bytes(live, v.series_bytes) as u64),
         fmt_bytes(ld(&g.monitor_file_bytes)),
         fmt_bytes(jdir.map_or(0, journal::disk_bytes)),
         ld(&m.journal.written),
         m.journal.sampled_total(),
+        m.journal.sampled_warn_total(),
         ld(&m.journal.dropped),
         fmt_bytes(crate::cache_bytes() as u64),
         range.refresh(),
@@ -1298,7 +1376,9 @@ pub fn logs_html(app: &App, live: &Live, f: &Filter) -> String {
         return o;
     };
     app.monitor.journal.flush();
-    let found = journal::query(dir, f);
+    let deadline = std::time::Instant::now() + SEARCH_DEADLINE;
+    let results = journal::search(dir, f, Some(deadline));
+    let found = &results.found;
     let _ = write!(
         o,
         "<h2>{} entr{} <small class=\"muted\">(newest first, {} at most)</small></h2>",
@@ -1306,28 +1386,44 @@ pub fn logs_html(app: &App, live: &Live, f: &Filter) -> String {
         if found.len() == 1 { "y" } else { "ies" },
         f.limit
     );
+    if results.truncated {
+        let _ = write!(
+            o,
+            "<p class=\"warn\">The search stopped after {} s before reading the whole journal: narrow it with <i>since</i>, <i>request id</i> or <i>route</i>.</p>",
+            SEARCH_DEADLINE.as_secs()
+        );
+    }
+    if results.unreadable > 0 {
+        let _ = write!(
+            o,
+            "<p class=\"warn\">{} unreadable line(s) skipped (not UTF-8: a line cut by a crash, or a damaged disk).</p>",
+            results.unreadable
+        );
+    }
     if found.is_empty() {
         o.push_str("<p class=\"empty\">No entry matches.</p>");
     } else {
         o.push_str("<table><tr><th class=\"t\">time</th><th class=\"t\">level</th><th class=\"t\">kind</th><th class=\"t\">request</th><th class=\"t\">route</th><th>status</th><th>duration</th><th>db</th><th>user</th><th class=\"t\">code</th><th class=\"t\">message</th></tr>");
-        for e in &found {
+        for e in found {
             let class = match e.level.as_str() {
                 "error" => "bad",
                 "warn" => "warn",
                 _ => "muted",
             };
+            // Tout ce qui vient du fichier est échappé, même ce que le
+            // serveur seul y écrit.
             let _ = write!(
                 o,
                 "<tr><td class=\"t mono\">{}</td><td class=\"t {class}\">{}</td><td class=\"t muted\">{}</td><td class=\"t\">",
-                e.time.get(..19).unwrap_or(&e.time).replace('T', " "),
-                e.level,
-                e.kind
+                esc_text_owned(&e.time.get(..19).unwrap_or(&e.time).replace('T', " ")),
+                esc_text_owned(&e.level),
+                esc_text_owned(&e.kind)
             );
             if !e.id.is_empty() {
                 let _ = write!(
                     o,
                     "<a class=\"mono\" href=\"/_lingot/monitor/logs?id={0}&amp;since=30d\">{0}</a>",
-                    e.id
+                    esc_attr_owned(&e.id)
                 );
             }
             o.push_str("</td><td class=\"t mono\">");

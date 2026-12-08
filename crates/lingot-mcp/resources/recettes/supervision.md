@@ -4,9 +4,9 @@ Rien à déclarer : `lingot serve` mesure tout seul, garde 30 jours de séries (
 
 ## Regarder
 
-- `lingot monitor <app>` (serveur en marche, même dossier, même compte) : dernière minute, totaux, routes, erreurs 5xx, et une adresse `http://localhost:<port>/_lingot/monitor?ticket=...` à ouvrir dans la minute (un cookie de 12 h, limité au tableau de bord). `--json` : les mesures brutes.
+- `lingot monitor <app>` (serveur en marche, même dossier, même compte) : dernière minute, totaux, routes, erreurs 5xx, et une adresse `http://localhost:<port>/_lingot/monitor?ticket=...` à ouvrir dans la minute (un bouton, puis un cookie de 12 h limité au tableau de bord ; `http://` sur `localhost` seulement). `--json` : les mesures brutes.
 - `lingot logs <app> --level=warn --since=1h`, `--status=5xx`, `--route=create_note`, `--id=<X-Request-Id>`, `--q=texte`, `--follow`, `--json`.
-- Par HTTP, avec l'en-tête de `[operator]` (`lingot://recettes/operateur`) : `GET /_lingot/monitor.json` (`?range=1h|24h|30d`, `?series=0`), `/_lingot/monitor`, `/_lingot/monitor/logs?status=5xx`. Sans accès : 404, comme une route inconnue.
+- Par HTTP, avec l'en-tête de `[operator]` (`lingot://recettes/operateur`) : `GET /_lingot/monitor/json` (`?range=1h|24h|30d`, `?series=0`), `/_lingot/monitor`, `/_lingot/monitor/logs?status=5xx`. Sans accès : 404, comme une route inconnue.
 
 ## Lire
 

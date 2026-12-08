@@ -163,19 +163,19 @@ todo (lingot 0.0.1), up 0d 03h12m, now 2026-12-08T10:22:56Z
 last minute  110 req/s, 5xx 0, p50 6 µs, p95 17 µs, p99 38 µs, 0.03 writes/s, commit p95 7.4 ms
 ...
 dashboard: http://localhost:8080/_lingot/monitor?ticket=oUnoBKmK...</code></pre>
-<p>L'adresse s'ouvre une fois, dans la minute : elle pose un cookie de 12 h qui n'ouvre que le tableau de bord. Depuis une autre machine, passez par un tunnel SSH ou mettez votre nom d'hôte HTTPS à la place de <code>localhost</code>.</p>
+<p>L'adresse vaut une minute. Elle ouvre une page avec un bouton : c'est lui qui échange le ticket, une fois, contre un cookie de 12 h qui n'ouvre que le tableau de bord. Un aperçu de lien ou un préchargement ne le consomme donc pas. Depuis une autre machine, passez par un tunnel SSH ou mettez votre nom d'hôte HTTPS à la place de <code>localhost</code> : en <code>http://</code> hors de <code>localhost</code>, le navigateur refuserait le cookie, et l'échange est refusé, ticket intact.</p>
 <p>Le tableau de bord est une page HTML sans script : chiffres de la dernière minute, graphiques sur 1 h, 24 h ou 30 jours (requêtes et 5xx, latences p50, p95, p99, refus, écritures, durée des commits, processeur, mémoire, travaux en attente, flux en direct et sessions), un tableau par route déclarée, les codes d'échec des actions, les dernières erreurs 5xx regroupées et les requêtes les plus lentes, découpées en lecture, écriture et reste. Il se recharge seul.</p>
 <div class="table-scroll">
 <table>
 <thead><tr><th>Route</th><th>Rôle</th></tr></thead>
 <tbody>
 <tr><th><code>GET /_lingot/monitor</code></th><td>Le tableau de bord. <code>?range=1h|24h|30d</code>.</td></tr>
-<tr><th><code>GET /_lingot/monitor.json</code></th><td>Les mêmes mesures en JSON ; <code>?series=0</code> sans les séries.</td></tr>
+<tr><th><code>GET /_lingot/monitor/json</code></th><td>Les mêmes mesures en JSON ; <code>?series=0</code> sans les séries. Aussi sous <code>/_lingot/monitor.json</code>, avec l'en-tête de l'opérateur seulement.</td></tr>
 <tr><th><code>GET /_lingot/monitor/logs</code></th><td>Le journal, filtré par niveau, genre, route, statut (<code>5xx</code>), période, identifiant de requête et texte.</td></tr>
 </tbody>
 </table>
 </div>
-<p>Par HTTP, ces routes demandent l'en-tête de l'<a href="#operateur">opérateur</a> ou le cookie du ticket ; sans eux, elles répondent comme une route inconnue. Extrait de <code>/_lingot/monitor.json</code> :</p>
+<p>Par HTTP, ces routes demandent l'en-tête de l'<a href="#operateur">opérateur</a> ou le cookie du ticket ; sans eux, elles répondent comme une route inconnue. Extrait de <code>/_lingot/monitor/json</code> :</p>
 <pre><code>{"app":"todo","uptime_s":11520,
  "last_minute":{"requests":6600,"errors_5xx":0,"p50_us":6,"p95_us":17,"p99_us":38,"writes":2,"commit_p95_us":7400},
  "routes":[{"route":"GET /tasks/{task_id}","kind":"page","requests":400,
@@ -183,13 +183,13 @@ dashboard: http://localhost:8080/_lingot/monitor?ticket=oUnoBKmK...</code></pre>
             "p95_us":27,"avg_read_us":0,"codes":{}}],
  "errors":[],
  "slow":[{"route":"GET /login","total_us":8300,"read_us":0,"write_us":0,"other_us":8300,"request_id":"ae88670000001a8e"}],
- "monitor":{"memory_bytes":1267249,"file_bytes":9363,"journal_bytes":3383822,"journal_dropped":0}}</code></pre>
+ "monitor":{"memory_bytes":1267249,"file_bytes":9363,"journal_bytes":3383822,"journal_dropped":0,"journal_sampled_warn":0}}</code></pre>
 <p>Ce qui est gardé, et ce qui ne l'est jamais :</p>
 <ul>
 <li>Les routes sous leur nom déclaré (<code>GET /tasks/{task_id}</code>), jamais l'adresse demandée : ni identifiant, ni paramètre, ni corps, ni cookie, ni valeur de ligne. Le compte n'apparaît que par son numéro.</li>
-<li>Chaque réponse, sauf un 404, porte <code>X-Request-Id</code> ; une erreur 5xx ou une requête lente renvoie au journal par cet identifiant.</li>
+<li>Chaque réponse, sauf un 404, porte <code>X-Request-Id</code> ; une erreur 5xx ou une requête lente renvoie au journal par cet identifiant. Il ne dit ni l'ordre ni le nombre des requêtes : un compteur passé dans une permutation à clé.</li>
 <li>Séries : 10 s sur 1 h, 1 min sur 24 h, 1 h sur 30 jours, dans <code>.&lt;base&gt;.monitor</code> (moins de 4 Mo), relues au redémarrage.</li>
-<li>Journal : une ligne JSON par requête, par travail et par événement du serveur, dans <code>.&lt;base&gt;.logs/</code>, 128 Mio et 7 jours au plus. <code>lingot logs app --status=5xx --since=1h</code> le lit, <code>--follow</code> le suit.</li>
+<li>Journal : une ligne JSON par requête, par travail et par événement du serveur, dans <code>.&lt;base&gt;.logs/</code>, 128 Mio et 7 jours au plus ; par seconde, 2 000 requêtes réussies et 200 refus ou 404 au plus. Démarrages, tickets, alertes et premières 5xx de chaque minute vont dans une part réservée (16 Mio, 30 jours) qu'aucun déluge de requêtes ne fait tourner. La console écrit la route déclarée, jamais l'adresse demandée. <code>lingot logs app --status=5xx --since=1h</code> le lit, <code>--follow</code> le suit.</li>
 <li>Coût : environ 2 % du temps processeur sur la page la plus légère, mesuré en passes alternées, et 0,2 µs par requête mesurées morceau par morceau ; environ 2 Mio de mémoire pour une application de 40 routes.</li>
 </ul>
 <p>Alertes, facultatives : un <code>POST</code> JSON vers votre adresse quand un seuil est dépassé trois minutes de suite, et quand il ne l'est plus.</p>

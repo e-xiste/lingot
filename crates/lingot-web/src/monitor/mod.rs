@@ -316,7 +316,7 @@ impl Routes {
             Some(Target::Health) => HEALTH,
             Some(Target::DevStatus) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,
-            Some(Target::Monitor | Target::MonitorJson | Target::MonitorLogs) => MONITOR,
+            Some(Target::Monitor | Target::MonitorRedeem | Target::MonitorJson | Target::MonitorLogs) => MONITOR,
             Some(Target::OidcStart(i)) => self.oidc + 2 * i,
             Some(Target::OidcCallback(i)) => self.oidc + 2 * i + 1,
             Some(Target::Lang(i)) => self.langs + i,
@@ -444,7 +444,13 @@ pub struct Monitor {
     pub(crate) data_path: Mutex<Option<PathBuf>>,
     pub(crate) access: access::Access,
     pub(crate) alerts: Mutex<alerts::State>,
+    /// Recherches du journal en cours (`/_lingot/monitor/logs`) : chacune
+    /// lit les segments dans un fil bloquant, `SEARCHES` à la fois au plus.
+    pub(crate) searches: tokio::sync::Semaphore,
 }
+
+/// Recherches simultanées du journal au plus.
+pub const SEARCHES: usize = 2;
 
 impl Monitor {
     pub fn new(writes: Arc<WriteStats>) -> Monitor {
@@ -467,6 +473,7 @@ impl Monitor {
             data_path: Mutex::new(None),
             access: access::Access::default(),
             alerts: Mutex::new(alerts::State::default()),
+            searches: tokio::sync::Semaphore::new(SEARCHES),
         }
     }
 
@@ -526,7 +533,7 @@ impl Monitor {
 
     pub fn record_error(&self, route: &str, status: u16, code: &str, message: &str, at: i64, request: u64) {
         let message = scrub(message);
-        let code = scrub(code);
+        let code = scrub_code(code);
         let fingerprint = fnv(&[route.as_bytes(), code.as_bytes(), message.as_bytes()]);
         let mut errors = self.errors.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(e) = errors.iter_mut().find(|e| e.fingerprint == fingerprint) {
@@ -653,16 +660,70 @@ pub fn fnv(parts: &[&[u8]]) -> u64 {
     h
 }
 
+/// Un mot plus long est masqué même sans chiffre (rapport n° 42).
+/// Les mots des messages d'erreur de redb, de l'exécution et du système
+/// tiennent en 16 lettres (« unreadable », « constraint »,
+/// « transaction ») ; un jeton aléatoire de 16 caractères ou plus en base64
+/// ou en hexadécimal, lui, contient presque toujours un chiffre, et sinon
+/// dépasse ce seuil.
+pub const WORD_MAX: usize = 16;
+
+/// Caractères d'un « mot » au sens de `scrub` : lettres, chiffres et les
+/// signes des jetons base64 et base64url.
+fn word_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '+' | '/' | '=')
+}
+
+/// Nettoie un code d'échec (`X-Lingot-Error`) : un identifiant choisi par
+/// la source ou le serveur (`title_must_not_be_empty`), jamais une valeur.
+/// Il garde ses lettres, même au-delà de `WORD_MAX` ; une suite de chiffres
+/// devient `N`, tout autre signe qu'une lettre ASCII, `_`, `.` ou `-` est
+/// retiré, et le tout est coupé à `MESSAGE_MAX` caractères.
+pub fn scrub_code(code: &str) -> String {
+    let mut out = String::with_capacity(code.len().min(MESSAGE_MAX));
+    let mut digits = false;
+    for c in code.chars().take(MESSAGE_MAX) {
+        if c.is_ascii_digit() {
+            if !digits {
+                out.push('N');
+            }
+            digits = true;
+            continue;
+        }
+        digits = false;
+        if c.is_ascii_alphabetic() || matches!(c, '_' | '.' | '-') {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Nettoie un message interne avant de le garder : tout ce qui est entre
-/// guillemets, apostrophes ou accents graves devient `…`, chaque suite de
-/// chiffres devient `N`, les caractères de contrôle sont retirés, et le
-/// tout est coupé à `MESSAGE_MAX` caractères. Une valeur de ligne, un
-/// e-mail cité, un identifiant ou un chemin entre guillemets ne passent donc
+/// guillemets, apostrophes ou accents graves devient `…` ; un mot qui
+/// contient un chiffre devient `N` en entier (un nombre, mais aussi un
+/// jeton hexadécimal ou base64 non cité : `deadbeef9c1f` → `N`), un mot de
+/// plus de `WORD_MAX` caractères devient `…` ; les caractères de contrôle
+/// sont retirés, et le tout est coupé à `MESSAGE_MAX` caractères. Une
+/// valeur de ligne, un e-mail, un identifiant ou un jeton ne passent donc
 /// pas ; et deux occurrences de la même erreur ont la même empreinte.
 pub fn scrub(msg: &str) -> String {
     let mut out = String::with_capacity(msg.len().min(MESSAGE_MAX));
+    let mut word = String::new();
+    // Le mot en cours rejoint la sortie, masqué s'il le faut.
+    let flush = |word: &mut String, out: &mut String| {
+        if word.is_empty() {
+            return;
+        }
+        if word.chars().any(|c| c.is_ascii_digit()) {
+            out.push('N');
+        } else if word.chars().count() > WORD_MAX {
+            out.push('…');
+        } else {
+            out.push_str(word);
+        }
+        word.clear();
+    };
     let mut quote: Option<char> = None;
-    let mut digits = false;
     for c in msg.chars() {
         if let Some(q) = quote {
             if c == q {
@@ -673,22 +734,19 @@ pub fn scrub(msg: &str) -> String {
             }
             continue;
         }
-        if matches!(c, '"' | '\'' | '`') {
-            quote = Some(c);
-            out.push('…');
-            digits = false;
-            continue;
+        if out.chars().count() >= MESSAGE_MAX {
+            break;
         }
-        if c.is_ascii_digit() {
-            if !digits {
-                out.push('N');
+        if word_char(c) {
+            // Un mot démesuré ne grossit pas sans fin : il sera masqué.
+            if word.len() < 4 * MESSAGE_MAX {
+                word.push(c);
             }
-            digits = true;
             continue;
         }
-        digits = false;
         // `@` : un e-mail non cité perd sa partie locale et son domaine.
         if c == '@' {
+            word.clear();
             while out.ends_with(|x: char| x.is_alphanumeric() || matches!(x, '.' | '_' | '-' | '+')) {
                 out.pop();
             }
@@ -696,15 +754,22 @@ pub fn scrub(msg: &str) -> String {
             quote = Some(' ');
             continue;
         }
+        flush(&mut word, &mut out);
+        if matches!(c, '"' | '\'' | '`') {
+            quote = Some(c);
+            out.push('…');
+            continue;
+        }
         if c.is_control() {
             out.push(' ');
             continue;
         }
         out.push(c);
-        if out.chars().count() >= MESSAGE_MAX {
-            break;
-        }
     }
+    if quote.is_none() {
+        flush(&mut word, &mut out);
+    }
+    let out: String = out.chars().take(MESSAGE_MAX).collect();
     out.trim().to_string()
 }
 
@@ -730,6 +795,25 @@ mod tests {
         assert_eq!(scrub("sent to bob.smith@mail.example now"), "sent to … now");
         assert_eq!(scrub("a\nb"), "a b");
         assert!(scrub(&"x".repeat(1000)).chars().count() <= MESSAGE_MAX);
+    }
+
+    /// Rapport n° 42, défaut 11 : un jeton non cité ne laisse plus ses
+    /// lettres ; un mot ordinaire reste.
+    #[test]
+    fn scrub_masks_unquoted_tokens_whole() {
+        assert_eq!(scrub("bad token deadbeef9c1f in header"), "bad token N in header");
+        assert_eq!(
+            scrub("session oUnoBKmKqZpTyRwXvLsNdHgFjCbE rejected"),
+            "session … rejected"
+        );
+        assert_eq!(scrub("key=abc+def/ghi7== refused"), "N refused");
+        assert_eq!(
+            scrub("storage error: transaction unreadable"),
+            "storage error: transaction unreadable"
+        );
+        // Deux jetons différents : la même empreinte.
+        assert_eq!(scrub("token a1b2c3 expired"), scrub("token ffee99 expired"));
+        assert!(scrub(&"ab1".repeat(10_000)).chars().count() <= MESSAGE_MAX);
     }
 
     #[test]

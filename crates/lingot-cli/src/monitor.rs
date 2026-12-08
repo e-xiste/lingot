@@ -91,7 +91,7 @@ pub fn monitor(app: &str, json: bool) -> ExitCode {
         Ok(rest) => {
             let (ticket, port) = rest.split_once(' ').unwrap_or((rest.as_str(), "8080"));
             println!(
-                "\ndashboard: http://localhost:{port}/_lingot/monitor?ticket={ticket}\n  one use, within 60 s; it sets a cookie for 12 h. From another machine: `ssh -L {port}:localhost:{port} <server>` first, or put your HTTPS host in place of `localhost:{port}`."
+                "\ndashboard: http://localhost:{port}/_lingot/monitor?ticket={ticket}\n  valid 60 s: the page asks you to confirm, then sets a cookie for 12 h and the link stops working. From another machine: `ssh -L {port}:localhost:{port} <server>` first, or put your HTTPS host in place of `localhost:{port}` (plain http works on localhost only)."
             );
         }
         Err(e) => eprintln!("{e}"),
@@ -154,47 +154,95 @@ pub fn logs(app: &str, args: &[String]) -> ExitCode {
         .iter()
         .filter_map(|k| opt(args, k).map(|v| (k.to_string(), v.to_string())))
         .collect();
+    // Une valeur illisible est refusée, nommée, plutôt qu'ignorée.
+    if let Some(bad) = Filter::invalid_pair(&pairs) {
+        eprintln!(
+            "error[invalid_option]: `--{bad}` has a value lingot cannot read\n  fix: {}",
+            match bad {
+                "level" => "--level=info|warn|error",
+                "kind" => "--kind=request|job|server",
+                "status" => "a status (`404`) or a class (`5xx`)",
+                "since" => "a number and a unit: `30s`, `15m`, `1h`, `7d`",
+                "id" => "the 16 hexadecimal digits of `X-Request-Id`",
+                _ => "--limit=1 to --limit=1000",
+            }
+        );
+        return ExitCode::from(2);
+    }
     let mut filter = Filter::from_pairs(&pairs, lingot_store::value::now_micros());
     if opt(args, "limit").is_none() {
         filter.limit = 50;
     }
     // Les plus récentes, affichées dans l'ordre du temps.
-    let found = journal::query(&dir, &filter);
-    for e in found.iter().rev() {
+    let results = journal::search(&dir, &filter, None);
+    for e in results.found.iter().rev() {
         let mut line = String::new();
         if json {
             line = to_json(e);
         }
         print(e, json, &line);
     }
+    if results.unreadable > 0 {
+        eprintln!(
+            "lingot: {} unreadable line(s) skipped (not UTF-8: a line cut by a crash, or a damaged disk)",
+            results.unreadable
+        );
+    }
     if !follow {
         return ExitCode::SUCCESS;
     }
-    // Suivi : le segment le plus récent, à partir de sa fin ; un segment
-    // neuf (rotation, redémarrage) est pris dès qu'il paraît.
-    let mut current = journal::segments(&dir).pop();
-    let mut offset = current.as_ref().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len());
-    let mut partial = String::new();
+    // Suivi : le segment le plus récent de chaque suite (requêtes, puis
+    // part réservée), à partir de sa fin ; un segment neuf (rotation) est
+    // pris dès qu'il paraît.
+    let mut tails = [
+        Tail::new(journal::segments(&dir).pop()),
+        Tail::new(journal::event_segments(&dir).pop()),
+    ];
     loop {
         std::thread::sleep(Duration::from_millis(500));
-        let newest = journal::segments(&dir).pop();
-        if newest != current {
-            // Le reste de l'ancien segment, puis le nouveau depuis le début.
-            if let Some(p) = &current {
-                emit(p, &mut offset, &mut partial, &filter, json);
-            }
-            current = newest;
-            offset = 0;
-            partial.clear();
-        }
-        if let Some(p) = &current {
-            emit(p, &mut offset, &mut partial, &filter, json);
+        let newest = [journal::segments(&dir).pop(), journal::event_segments(&dir).pop()];
+        for (t, newest) in tails.iter_mut().zip(newest) {
+            t.follow(newest, &filter, json);
         }
     }
 }
 
-/// Affiche les lignes complètes écrites après `offset`.
-fn emit(path: &Path, offset: &mut u64, partial: &mut String, filter: &Filter, json: bool) {
+/// Le segment suivi d'une suite, et ce qui en est déjà lu.
+struct Tail {
+    current: Option<std::path::PathBuf>,
+    offset: u64,
+    partial: Vec<u8>,
+}
+
+impl Tail {
+    fn new(current: Option<std::path::PathBuf>) -> Tail {
+        let offset = current.as_ref().and_then(|p| p.metadata().ok()).map_or(0, |m| m.len());
+        Tail {
+            current,
+            offset,
+            partial: Vec::new(),
+        }
+    }
+
+    fn follow(&mut self, newest: Option<std::path::PathBuf>, filter: &Filter, json: bool) {
+        if newest != self.current {
+            // Le reste de l'ancien segment, puis le nouveau depuis le début.
+            if let Some(p) = self.current.clone() {
+                emit(&p, &mut self.offset, &mut self.partial, filter, json);
+            }
+            self.current = newest;
+            self.offset = 0;
+            self.partial.clear();
+        }
+        if let Some(p) = self.current.clone() {
+            emit(&p, &mut self.offset, &mut self.partial, filter, json);
+        }
+    }
+}
+
+/// Affiche les lignes complètes écrites après `offset`. Une ligne qui
+/// n'est pas de l'UTF-8 est sautée et signalée ; les suivantes s'affichent.
+fn emit(path: &Path, offset: &mut u64, partial: &mut Vec<u8>, filter: &Filter, json: bool) {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return };
     if f.seek(SeekFrom::Start(*offset)).is_err() {
@@ -204,12 +252,17 @@ fn emit(path: &Path, offset: &mut u64, partial: &mut String, filter: &Filter, js
     if let Ok(n) = f.read_to_end(&mut buf) {
         *offset += n as u64;
     }
-    partial.push_str(&String::from_utf8_lossy(&buf));
-    while let Some(i) = partial.find('\n') {
-        let line: String = partial.drain(..=i).collect();
-        let line = line.trim_end();
-        if let Some(e) = filter.accept(line) {
-            print(&e, json, line);
+    partial.extend_from_slice(&buf);
+    while let Some(i) = partial.iter().position(|b| *b == b'\n') {
+        let raw: Vec<u8> = partial.drain(..=i).collect();
+        match std::str::from_utf8(&raw) {
+            Ok(line) => {
+                let line = line.trim_end();
+                if let Some(e) = filter.accept(line) {
+                    print(&e, json, line);
+                }
+            }
+            Err(_) => eprintln!("lingot: an unreadable line (not UTF-8) was skipped"),
         }
     }
 }

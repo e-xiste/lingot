@@ -228,6 +228,13 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
     }
     if ok && asked == Some(TICKET_REQUEST.as_bytes()) {
         let port = app.live().program.config.port;
+        app.monitor.journal.event(
+            crate::monitor::journal::Level::Info,
+            crate::monitor::journal::EntryKind::Server,
+            "socket",
+            "ticket_issued",
+            "a dashboard ticket was issued on the Unix socket",
+        );
         send(&stream, format!("ok {} {port}\n", app.monitor_ticket()).as_bytes()).await;
         return;
     }

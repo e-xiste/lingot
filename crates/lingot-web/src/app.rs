@@ -1106,7 +1106,11 @@ impl App {
             }
         });
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let monitor = Arc::new(crate::monitor::Monitor::new(writer.stats.clone()));
+        let mut monitor = crate::monitor::Monitor::new(writer.stats.clone());
+        // Les identifiants de requête passent par une permutation tirée de
+        // la clé du serveur.
+        monitor.journal.set_key(&secret);
+        let monitor = Arc::new(monitor);
         Ok(Arc::new(App {
             store,
             hub,
@@ -1461,9 +1465,18 @@ impl App {
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une
             // route inconnue.
             Found::Hit(target @ (Target::Monitor | Target::MonitorJson | Target::MonitorLogs), _) => {
-                match crate::monitor::page::serve(self, &live, target, &req) {
+                match crate::monitor::page::serve(self, &live, target, &req).await {
                     Some(r) => r,
                     None => no_route(req.headers()),
+                }
+            }
+            // L'échange d'un ticket : un petit formulaire (1 Kio au plus).
+            Found::Hit(Target::MonitorRedeem, _) => {
+                let headers = req.headers().clone();
+                let body = Self::body_within(req, 1024).await.unwrap_or_default();
+                match crate::monitor::page::redeem(self, &headers, &body) {
+                    Some(r) => r,
+                    None => no_route(&headers),
                 }
             }
             // Sans le secret, les méthodes de l'opérateur n'existent pas.
@@ -1662,7 +1675,6 @@ impl App {
                     user: trace.user,
                     code: code.unwrap_or("").to_string(),
                     msg: String::new(),
-                    path,
                 });
             }
         }

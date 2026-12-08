@@ -157,11 +157,14 @@ pub fn save(app: &App) {
     }
 }
 
-/// Lit le fichier des séries au démarrage. Illisible : ignoré, la
-/// supervision repart vide (il sera réécrit).
+/// Lit le fichier des séries au démarrage. Absent : la supervision part
+/// vide. Abîmé : ignoré, la supervision repart vide (il sera réécrit).
+/// Illisible pour une autre raison (droits, disque) : il n'est **pas**
+/// réécrit (rapport n° 42 : 30 jours de séries y sont peut-être) ; rien de
+/// cette marche n'est persisté, et la console comme le journal le disent.
 pub fn load(app: &App, path: std::path::PathBuf) {
-    if let Ok(bytes) = std::fs::read(&path) {
-        match persist::decode(&bytes) {
+    match std::fs::read(&path) {
+        Ok(bytes) => match persist::decode(&bytes) {
             Some(saved) => {
                 *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = saved.series;
                 app.monitor.restore(saved.errors, saved.slow);
@@ -170,9 +173,26 @@ pub fn load(app: &App, path: std::path::PathBuf) {
                 "lingot: the monitor file `{}` is unreadable; starting with empty series",
                 path.display()
             ),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = series::Series::empty();
         }
-    } else {
-        *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = series::Series::empty();
+        Err(e) => {
+            eprintln!(
+                "lingot: warning: cannot read the monitor file `{}` ({e}); it is left as is and this run's series will not be saved\n  fix: give the file back to the account that runs the server (`chown`, `chmod 600`), then restart",
+                path.display()
+            );
+            app.monitor.journal.event(
+                super::journal::Level::Warn,
+                super::journal::EntryKind::Server,
+                "server",
+                "monitor_file_unreadable",
+                "the monitor file cannot be read; it is kept and this run's series are not saved",
+            );
+            *app.monitor.series.lock().unwrap_or_else(|p| p.into_inner()) = series::Series::empty();
+            *app.monitor.file.lock().unwrap_or_else(|p| p.into_inner()) = None;
+            return;
+        }
     }
     *app.monitor.file.lock().unwrap_or_else(|p| p.into_inner()) = Some(path);
 }
