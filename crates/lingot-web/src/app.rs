@@ -706,12 +706,20 @@ fn request_lang(program: &Program, headers: &HeaderMap) -> usize {
     }
 }
 
-/// `Content-Language` d'une page d'une application traduite.
+/// `Content-Language` d'une page d'une application traduite ; et, à deux
+/// langues ou plus, `Vary: Cookie, Accept-Language` : la page dépend de ces
+/// deux en-têtes, un cache ne doit pas servir l'une pour l'autre (après le
+/// rapport n° 43 ; les pages restent `no-store`).
 fn content_language(program: &Program, lang: usize, resp: &mut Resp) {
-    if let Some(l) = program.i18n.as_ref().and_then(|i| i.langs.get(lang))
+    let Some(i18n) = program.i18n.as_ref() else { return };
+    if let Some(l) = i18n.langs.get(lang)
         && let Ok(v) = HeaderValue::from_str(&l.code)
     {
         resp.headers_mut().insert(header::CONTENT_LANGUAGE, v);
+    }
+    if i18n.langs.len() > 1 {
+        resp.headers_mut()
+            .append(header::VARY, HeaderValue::from_static("Cookie, Accept-Language"));
     }
 }
 
@@ -742,9 +750,11 @@ fn choose_lang(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Res
             &format!("unknown parameter `{name}`: the only parameter is `then`, a local path such as `?then=/account`"),
         );
     }
-    let then = last(&pairs, "then").filter(|p| safe_local(p)).unwrap_or("/");
+    let then = last(&pairs, "then")
+        .and_then(crate::text::local_location)
+        .unwrap_or_else(|| "/".into());
     let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
-    let mut r = redirect(then);
+    let mut r = redirect(&then);
     set_cookie(
         &mut r,
         crate::lang::LANG_COOKIE,

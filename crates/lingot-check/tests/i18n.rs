@@ -272,13 +272,16 @@ fn catalog_files_are_checked() {
 
 #[test]
 fn catalogs_agree_with_each_other() {
-    // Une clé absente d'une langue : dite à la ligne de l'autre.
+    // Une clé absente d'une langue : dite dans le catalogue à qui elle
+    // manque, la ligne de l'autre dans le message (changement délibéré du
+    // 8 décembre 2026, rapport n° 43 ; voir docs/08-decisions.md).
     let e = only(
         &App::new().msg("en.toml", &EN.replace("home.add = \"Publish\"\n", "")),
         "E0228",
         "`home.add` is missing from `messages/en.toml`",
     );
-    assert_eq!((e.file.as_str(), e.line), ("messages/fr.toml", 8));
+    assert_eq!((e.file.as_str(), e.line), ("messages/en.toml", 1));
+    assert!(e.message.contains("`messages/fr.toml`, line 8"), "{e:?}");
     assert!(e.fix.contains("`home.add = \"...\"`"), "{e:?}");
     // Des paramètres différents.
     let e = only(

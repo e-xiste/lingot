@@ -2069,6 +2069,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
         },
         ("session", [_, f]) if f == "user_id" => Some(Resolved::Scalar(Src::SessionUser, ColType::Id)),
         ("request", [_, f]) if f == "path" => Some(Resolved::Scalar(Src::RequestPath, ColType::Text)),
+        ("request", [_, f]) if f == "target" => Some(Resolved::Scalar(Src::RequestTarget, ColType::Text)),
         ("request", [_, f]) if f == "lang" => {
             if matches!(c.messages, crate::i18n::Keys::Absent) {
                 c.err(
@@ -2107,6 +2108,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     "params.<name>",
                     "session.user_id",
                     "request.path",
+                    "request.target",
                     "request.lang",
                     "request.error",
                     "request.error_field",
@@ -2124,6 +2126,37 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
             None
         }
     }
+}
+
+/// Une clé valide tirée d'une clé fautive : minuscules, tout autre signe
+/// devenu `_`, segments vides retirés, un segment commence par une lettre.
+fn valid_key(key: &str) -> String {
+    let segs: Vec<String> = key
+        .to_lowercase()
+        .split('.')
+        .map(|s| {
+            let s: String = s
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let s = s.trim_matches('_').to_string();
+            match s.chars().next() {
+                None => s,
+                Some(c) if c.is_ascii_lowercase() => s,
+                Some(_) => format!("k{s}"),
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .collect();
+    let out: String = segs.join(".").chars().take(crate::i18n::KEY_MAX_CHARS).collect();
+    let out = out.trim_end_matches(['.', '_']).to_string();
+    if out.is_empty() { "section.name".into() } else { out }
 }
 
 /// Un appel de message `{{t 'clé' nom=chemin}}` (E0227). `Some(None)` :
@@ -2167,6 +2200,28 @@ fn message(
             );
             return None;
         }
+        let valid = !key.is_empty()
+            && key.chars().count() <= crate::i18n::KEY_MAX_CHARS
+            && key.split('.').all(|s| {
+                s.starts_with(|c: char| c.is_ascii_lowercase())
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            });
+        if !valid {
+            // Une correction qui soit elle-même une clé valide (après le
+            // rapport n° 43).
+            let fixed = valid_key(key);
+            let default = &i18n.langs[0].code;
+            c.err(
+                "E0227",
+                span,
+                format!("`{}` is not a message key", lingot_syntax::diag::clip(key)),
+                format!(
+                    "a key is lowercase words joined by dots, such as `home.title`: write `{{{{t '{fixed}'}}}}` and add `{fixed} = \"...\"` to `messages/{default}.toml` and to every other catalog"
+                ),
+            );
+            return None;
+        }
         let head = key.split('.').next().unwrap_or("");
         let near: Vec<String> = i18n
             .keys
@@ -2179,7 +2234,7 @@ fn message(
         c.err(
             "E0227",
             span,
-            format!("unknown message `{key}`"),
+            format!("unknown message `{}`", lingot_syntax::diag::clip(key)),
             if near.is_empty() {
                 format!("add `{key} = \"...\"` to `messages/{default}.toml` and its translation to every other catalog")
             } else {

@@ -8,6 +8,7 @@
 //! gabarits. À l'exécution, il ne reste qu'à choisir la langue de la
 //! requête et à assembler des morceaux déjà découpés.
 
+use lingot_syntax::diag::clip;
 use lingot_syntax::template::Template;
 use lingot_syntax::{Diagnostic, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -254,6 +255,21 @@ pub fn known_codes() -> String {
         .join(", ")
 }
 
+/// Les chiffres décimaux de `n`, sans allocation.
+fn digits(mut n: u64, buf: &mut [u8; 20]) -> &str {
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    // Des chiffres ASCII : toujours de l'UTF-8.
+    std::str::from_utf8(&buf[at..]).unwrap_or("")
+}
+
 fn push_grouped(loc: &Locale, digits: &str, out: &mut String) {
     if digits.len() < loc.min_group {
         out.push_str(digits);
@@ -296,7 +312,8 @@ impl Locale {
         if n < 0 {
             out.push('-');
         }
-        push_grouped(self, &n.unsigned_abs().to_string(), out);
+        let mut buf = [0u8; 20];
+        push_grouped(self, digits(n.unsigned_abs(), &mut buf), out);
     }
 
     /// Un `decimal(scale)` (valeur mise à l'échelle), toutes ses décimales
@@ -307,10 +324,15 @@ impl Locale {
         }
         let abs = n.unsigned_abs();
         let unit = 10u64.pow(u32::from(scale));
-        push_grouped(self, &(abs / unit).to_string(), out);
+        let mut buf = [0u8; 20];
+        push_grouped(self, digits(abs / unit, &mut buf), out);
         if scale > 0 {
             out.push_str(self.decimal);
-            out.push_str(&format!("{:0width$}", abs % unit, width = usize::from(scale)));
+            let frac = digits(abs % unit, &mut buf);
+            for _ in frac.len()..usize::from(scale) {
+                out.push('0');
+            }
+            out.push_str(frac);
         }
     }
 
@@ -329,22 +351,30 @@ impl Locale {
         let (y, m, d) = lingot_store::value::civil_from_days(secs.div_euclid(86_400));
         let rem = secs.rem_euclid(86_400);
         let (hour, minute) = (rem / 3600, rem % 3600 / 60);
+        use std::fmt::Write;
         let mut rest = pat;
+        // `write!` dans une `String` n'échoue pas, et n'alloue rien d'autre.
         while let Some(at) = rest.find('{') {
             out.push_str(&rest[..at]);
             let Some(end) = rest[at..].find('}') else { break };
-            match &rest[at + 1..at + end] {
-                "d" => out.push_str(&d.to_string()),
-                "m" => out.push_str(&m.to_string()),
-                "M" => out.push_str(self.months[(m as usize).saturating_sub(1).min(11)]),
-                "y" => out.push_str(&y.to_string()),
-                "H" => out.push_str(&hour.to_string()),
-                "HH" => out.push_str(&format!("{hour:02}")),
-                "h" => out.push_str(&(if hour % 12 == 0 { 12 } else { hour % 12 }).to_string()),
-                "mm" => out.push_str(&format!("{minute:02}")),
-                "a" => out.push_str(if hour < 12 { "AM" } else { "PM" }),
-                _ => {}
-            }
+            let _ = match &rest[at + 1..at + end] {
+                "d" => write!(out, "{d}"),
+                "m" => write!(out, "{m}"),
+                "M" => {
+                    out.push_str(self.months[(m as usize).saturating_sub(1).min(11)]);
+                    Ok(())
+                }
+                "y" => write!(out, "{y}"),
+                "H" => write!(out, "{hour}"),
+                "HH" => write!(out, "{hour:02}"),
+                "h" => write!(out, "{}", if hour % 12 == 0 { 12 } else { hour % 12 }),
+                "mm" => write!(out, "{minute:02}"),
+                "a" => {
+                    out.push_str(if hour < 12 { "AM" } else { "PM" });
+                    Ok(())
+                }
+                _ => Ok(()),
+            };
             rest = &rest[at + end + 1..];
         }
         out.push_str(rest);
@@ -569,7 +599,7 @@ fn parse_catalog(file: u32, fname: &str, src: &str, errs: &mut Vec<Diagnostic>) 
         if line.starts_with('[') {
             fail(
                 ln,
-                format!("section `{line}` in a catalog"),
+                format!("section `{}` in a catalog", clip(line)),
                 "write every key in full on its own line, without sections: `home.title = \"...\"`".into(),
             );
             ok = false;
@@ -578,7 +608,7 @@ fn parse_catalog(file: u32, fname: &str, src: &str, errs: &mut Vec<Diagnostic>) 
         let Some((key, val)) = line.split_once('=') else {
             fail(
                 ln,
-                format!("cannot read line `{line}`"),
+                format!("cannot read line `{}`", clip(line)),
                 "write `section.name = \"text\"`".into(),
             );
             ok = false;
@@ -589,7 +619,7 @@ fn parse_catalog(file: u32, fname: &str, src: &str, errs: &mut Vec<Diagnostic>) 
         if !valid {
             fail(
                 ln,
-                format!("`{key}` is not a message key"),
+                format!("`{}` is not a message key", clip(key)),
                 format!(
                     "a key is lowercase words joined by dots, such as `home.title` or `post.likes.one` ({KEY_MAX_CHARS} characters at most, no quotes)"
                 ),
@@ -620,7 +650,7 @@ fn parse_catalog(file: u32, fname: &str, src: &str, errs: &mut Vec<Diagnostic>) 
         if !after.is_empty() && !after.starts_with('#') {
             fail(
                 ln,
-                format!("unexpected `{after}` after the message `{key}`"),
+                format!("unexpected `{}` after the message `{key}`", clip(after)),
                 "end the line after the closing quote, or with a comment `# ...`".into(),
             );
             ok = false;
@@ -750,15 +780,24 @@ fn list(set: &BTreeSet<String>) -> String {
 ///
 /// `catalogs` : (nom du fichier dans `messages/`, contenu, rang du fichier
 /// dans la liste des fichiers).
+#[allow(clippy::too_many_arguments)]
 pub fn load(
     languages: Option<&[String]>,
+    config_failed: bool,
     toml: Option<&str>,
     toml_file: u32,
     catalogs: &[(String, String, u32)],
+    unreadable: &[String],
     templates: &HashMap<String, (Template, u32)>,
     files: &[String],
     errs: &mut Vec<Diagnostic>,
 ) -> Keys {
+    // `lingot.toml` fautif (`languages` invalide compris) : son erreur
+    // suffit ; ni les catalogues, ni les liens, ni les appels ne sont jugés
+    // (après le rapport n° 43, plus d'erreurs en cascade).
+    if languages.is_none() && config_failed {
+        return Keys::Broken;
+    }
     let fname = |f: u32| files.get(f as usize).map_or("", |s| s.as_str()).to_string();
     let mut names: Vec<&String> = templates.keys().collect();
     names.sort();
@@ -842,6 +881,18 @@ pub fn load(
     parsed.resize_with(languages.len(), || None);
     let mut broken = false;
     for (name, text, file) in catalogs {
+        if let Some(entry) = name.strip_suffix('/') {
+            // Dossier, lien ou fichier spécial : jamais suivi ni lu.
+            errs.push(Diagnostic::new(
+                "E0109",
+                &fname(*file),
+                Span::new(*file, 1, 1),
+                format!("`messages/{entry}` is not the catalog of a declared language: it is a folder, a link or a special file"),
+                format!("replace `messages/{entry}` with a regular file: Lingot reads no link and no folder in `messages/`"),
+            ));
+            broken = true;
+            continue;
+        }
         let code = name.strip_suffix(".toml").filter(|c| !c.contains('/'));
         let Some(li) = code.and_then(|c| languages.iter().position(|l| l == c)) else {
             let fix = match code {
@@ -873,7 +924,15 @@ pub fn load(
         }
     }
     for (li, code) in languages.iter().enumerate() {
-        if parsed[li].is_none() && !catalogs.iter().any(|c| c.0 == format!("{code}.toml")) {
+        // Un catalogue présent mais illisible (E0107), ou qui n'est pas un
+        // fichier ordinaire, a déjà son erreur.
+        let named = |n: &str| n == format!("{code}.toml") || n == format!("{code}.toml/");
+        if parsed[li].is_none()
+            && !catalogs.iter().any(|c| named(&c.0))
+            && !unreadable
+                .iter()
+                .any(|u| u.strip_prefix("messages/").is_some_and(named))
+        {
             errs.push(Diagnostic::new(
                 "E0109",
                 &fname(toml_file),
@@ -909,7 +968,7 @@ pub fn load(
                         languages[li]
                     ),
                     format!(
-                        "in `{}`, a plural message has exactly the forms {}: write {}",
+                        "in `{}`, a plural message has exactly the forms {}: write {}; or rename the key if it is not a plural: `one` and `other` are reserved for plural forms",
                         languages[li],
                         loc.forms()
                             .iter()
@@ -931,9 +990,19 @@ pub fn load(
     }
     // Les clés de toutes les langues, et ce que chacune déclare.
     let all: BTreeSet<&String> = parsed.iter().flat_map(|(g, _)| g.keys.keys()).collect();
+    // Un appel direct d'une forme (`post.likes.one`) compte pour sa clé :
+    // l'appel est jugé ensuite (E0227, forme plurielle appelée directement)
+    // au lieu d'une « clé inutilisée » trompeuse (après le rapport n° 43).
     let used: BTreeSet<&str> = tpls
         .iter()
         .flat_map(|(t, _)| t.messages.iter().map(|m| m.0.as_str()))
+        .flat_map(|k| {
+            let base = k
+                .rsplit_once('.')
+                .filter(|(_, f)| *f == "one" || *f == "other")
+                .map(|b| b.0);
+            std::iter::once(k).chain(base)
+        })
         .collect();
     let mut keys: Vec<MsgKey> = Vec::new();
     for base in &all {
@@ -948,11 +1017,38 @@ pub fn load(
         for (li, (g, file)) in parsed.iter().enumerate() {
             match g.keys.get(*base) {
                 None => {
+                    // Dite dans le catalogue à qui elle manque, là où
+                    // l'écrire : après la clé qui la précède dans l'ordre
+                    // alphabétique (ligne 1 sinon) ; le texte à traduire et
+                    // sa ligne sont dans la correction (après le rapport n° 43).
+                    let at = g
+                        .keys
+                        .range::<String, _>(..(*base).clone())
+                        .next_back()
+                        .map_or(1, |k| k.1.2);
+                    let model: String = fforms
+                        .values()
+                        .next()
+                        .map(|(parts, _)| {
+                            parts
+                                .iter()
+                                .map(|p| match p {
+                                    Raw::Text(t) => t.clone(),
+                                    Raw::Arg(n) => format!("{{{n}}}"),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     errs.push(Diagnostic::new(
                         "E0228",
-                        &fname(*ffile),
-                        Span::new(*ffile, *fline, 1),
-                        format!("message `{base}` is missing from `messages/{}.toml`", languages[li]),
+                        &fname(*file),
+                        Span::new(*file, at, 1),
+                        format!(
+                            "message `{base}` is missing from `messages/{}.toml` (`messages/{}.toml`, line {fline}: \"{}\")",
+                            languages[li],
+                            languages[first],
+                            clip(&model)
+                        ),
                         format!(
                             "add its translation to `messages/{}.toml`{}, or remove `{base}` from every catalog",
                             languages[li],
@@ -1017,7 +1113,10 @@ pub fn load(
                 &fname(*ffile),
                 Span::new(*ffile, *fline, 1),
                 format!("message `{base}` is used by no template"),
-                format!("write `{{{{t '{base}'}}}}` where it belongs, or remove `{base}` from every catalog"),
+                format!(
+                    "write `{{{{t '{base}'{}}}}}` where it belongs, each `...` a path of the page, or remove `{base}` from every catalog",
+                    fparams.iter().map(|p| format!(" {p}=...")).collect::<String>()
+                ),
             ));
             consistent = false;
         }
@@ -1137,6 +1236,21 @@ mod tests {
         assert_eq!(t("fr", base + 9 * 3600 + 7 * 60 + 59), "8 décembre 2026 à 09:07");
         assert_eq!(t("de", base + 23 * 3600 + 59 * 60), "8. Dezember 2026 um 23:59");
         assert_eq!(t("zh", base + 8 * 3600), "2026年12月8日 08:00");
+    }
+
+    /// Le rendu écrit nombres et dates sans les échapper (après le rapport
+    /// n° 43) : aucune donnée des langues n'a de caractère à échapper.
+    #[test]
+    fn locale_data_needs_no_escaping() {
+        let bad = |s: &str| s.contains(['<', '>', '&', '"', '\'', '`', '\u{2068}', '\u{2069}']);
+        for l in LOCALES {
+            for s in [l.decimal, l.group, l.date, l.datetime].iter().chain(l.months.iter()) {
+                assert!(!bad(s), "{}: {s}", l.code);
+            }
+        }
+        let mut buf = [0u8; 20];
+        assert_eq!(digits(0, &mut buf), "0");
+        assert_eq!(digits(u64::MAX, &mut buf), "18446744073709551615");
     }
 
     #[test]

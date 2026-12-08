@@ -5,6 +5,13 @@
 use lingot_check::i18n::{I18n, LOCALES, Locale, Part};
 use lingot_check::ir::ColType;
 use lingot_store::value::{Value, write_text};
+use std::borrow::Cow;
+
+/// Isolement bidirectionnel d'un paramètre texte (FSI, PDI) : un titre qui
+/// porte U+202E ne retourne pas la suite du message (après le rapport
+/// n° 43, comme Fluent).
+pub const FSI: char = '\u{2068}';
+pub const PDI: char = '\u{2069}';
 
 /// Cookie de la langue choisie : le code d'une langue déclarée.
 pub const LANG_COOKIE: &str = "lingot_lang";
@@ -79,8 +86,13 @@ fn parse_q(v: &str) -> Option<u16> {
     }
 }
 
-/// Écrit une valeur de paramètre dans la forme de la langue.
-fn arg(loc: &Locale, v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut String) {
+/// Échappement d'un morceau de message selon le contexte de la sortie.
+pub type Escape = fn(&str, &mut String);
+
+/// Écrit une valeur de paramètre dans la forme de la langue. Nombres et
+/// dates sont écrits tels quels : chiffres, séparateurs et noms de mois des
+/// [`LOCALES`] n'ont aucun caractère à échapper (vérifié par un test).
+fn arg(loc: &Locale, v: &Value, ty: ColType, enums: &[Vec<String>], esc: Escape, isolate: bool, out: &mut String) {
     match (v, ty) {
         (Value::Null, _) => {}
         (Value::Int(n), ColType::Decimal(s)) => loc.decimal(*n, s, out),
@@ -90,33 +102,76 @@ fn arg(loc: &Locale, v: &Value, ty: ColType, enums: &[Vec<String>], out: &mut St
             let tz = lingot_store::tz::current();
             loc.datetime(lingot_store::tz::local_secs(tz.as_deref(), *t), out)
         }
-        (v, ty) => write_text(v, ty, enums, out),
+        (Value::Text(t), _) => {
+            if isolate {
+                out.push(FSI);
+            }
+            esc(t, out);
+            if isolate {
+                out.push(PDI);
+            }
+        }
+        (v, ty) => {
+            let mut s = String::new();
+            write_text(v, ty, enums, &mut s);
+            esc(&s, out);
+        }
     }
 }
 
-/// Le texte d'un message, non échappé : l'appelant l'échappe selon le
-/// contexte.
-pub fn message(i18n: &I18n, lang: usize, key: usize, args: &[(&Value, ColType)], enums: &[Vec<String>]) -> String {
+/// Écrit un message dans `out`, sans chaîne intermédiaire : le texte du
+/// catalogue et les paramètres texte passent par `esc`, chaque paramètre
+/// texte entre [`FSI`] et [`PDI`] si `isolate`. `arg(i)` rend le `i`-ième
+/// paramètre (après le rapport n° 43 : ni `String` ni `Vec` par appel).
+#[allow(clippy::too_many_arguments)]
+pub fn write_message<'v>(
+    i18n: &I18n,
+    lang: usize,
+    key: usize,
+    nargs: usize,
+    arg_at: impl Fn(usize) -> (Cow<'v, Value>, ColType),
+    enums: &[Vec<String>],
+    esc: Escape,
+    isolate: bool,
+    out: &mut String,
+) {
     let lang = &i18n.langs[lang.min(i18n.langs.len() - 1)];
     let loc = &LOCALES[lang.locale];
     let forms = &lang.msgs[key];
-    let form = match i18n.keys[key].count.and_then(|c| args.get(c)) {
-        Some((Value::Int(n), _)) => loc.plural_form(*n),
-        // `count` nul : la forme générale.
-        Some(_) => forms.len() - 1,
+    let form = match i18n.keys[key].count.filter(|c| *c < nargs).map(|c| arg_at(c).0) {
+        Some(v) => match &*v {
+            Value::Int(n) => loc.plural_form(*n),
+            // `count` nul : la forme générale.
+            _ => forms.len() - 1,
+        },
         None => 0,
     };
-    let mut out = String::new();
     for part in &forms[form.min(forms.len() - 1)] {
         match part {
-            Part::Text(t) => out.push_str(t),
-            Part::Arg(i) => {
-                if let Some((v, ty)) = args.get(*i) {
-                    arg(loc, v, *ty, enums, &mut out);
-                }
+            Part::Text(t) => esc(t, out),
+            Part::Arg(i) if *i < nargs => {
+                let (v, ty) = arg_at(*i);
+                arg(loc, &v, ty, enums, esc, isolate, out);
             }
+            Part::Arg(_) => {}
         }
     }
+}
+
+/// Le texte d'un message, non échappé et sans isolement.
+pub fn message(i18n: &I18n, lang: usize, key: usize, args: &[(&Value, ColType)], enums: &[Vec<String>]) -> String {
+    let mut out = String::new();
+    write_message(
+        i18n,
+        lang,
+        key,
+        args.len(),
+        |i| (Cow::Borrowed(args[i].0), args[i].1),
+        enums,
+        |t, out| out.push_str(t),
+        false,
+        &mut out,
+    );
     out
 }
 

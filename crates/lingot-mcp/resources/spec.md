@@ -166,7 +166,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête sec
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (`lingot://recettes/direct`).
 - Langues : `{{t 'clé'}}`, `lingot://recettes/traductions`.
-- Interdits : `<script>` et les attributs `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>`.
+- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>`, `<base>`, une animation SVG.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières.
 
 ```html

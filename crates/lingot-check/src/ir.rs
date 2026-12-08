@@ -1426,6 +1426,9 @@ pub enum Src {
     RequestInput(String),
     /// `request.lang` : le code de la langue choisie pour la requête.
     RequestLang,
+    /// `request.target` : chemin et chaîne de requête de la page (après le
+    /// rapport n° 43, pour revenir sur la même recherche).
+    RequestTarget,
 }
 
 #[derive(Clone, Debug, PartialEq)]

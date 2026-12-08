@@ -66,6 +66,7 @@ impl<'a> Render<'a> {
             Src::Param(i) => Cow::Borrowed(&self.params[*i]),
             Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),
             Src::RequestPath => Cow::Owned(Value::text(self.path)),
+            Src::RequestTarget => Cow::Owned(Value::text(self.back)),
             Src::RequestLang => Cow::Owned(
                 self.program
                     .i18n
@@ -179,14 +180,33 @@ impl<'a> Render<'a> {
                 Op::Slot => out.push_str(self.slot),
                 Op::Msg { key, args, ctx } => {
                     let Some(i18n) = &self.program.i18n else { continue };
-                    let values: Vec<Cow<'a, Value>> = args.iter().map(|(s, _)| self.value(s, vars)).collect();
-                    let typed: Vec<(&Value, ColType)> = values.iter().zip(args).map(|(v, (_, t))| (&**v, *t)).collect();
-                    let text = crate::lang::message(i18n, self.lang, *key, &typed, self.enums);
+                    // Écrit et échappé directement dans la page (après le
+                    // rapport n° 43). Paramètres texte isolés (FSI, PDI) dans
+                    // le contenu d'un élément ; pas dans un attribut, dont la
+                    // valeur peut être celle d'un champ envoyé.
+                    let arg_at = |i: usize| (self.value(&args[i].0, vars), args[i].1);
+                    let w = |esc: crate::lang::Escape, isolate: bool, out: &mut String| {
+                        crate::lang::write_message(
+                            i18n,
+                            self.lang,
+                            *key,
+                            args.len(),
+                            arg_at,
+                            self.enums,
+                            esc,
+                            isolate,
+                            out,
+                        )
+                    };
                     match ctx {
-                        EscCtx::Text => esc_text(&text, out),
-                        EscCtx::Attr => esc_attr(&text, out),
+                        EscCtx::Text => w(esc_text, true, out),
+                        EscCtx::Attr => w(esc_attr, false, out),
                         // Refusé à la compilation (E0227) ; encodé quand même.
-                        EscCtx::Url => pct_encode(&text, out),
+                        EscCtx::Url => {
+                            let mut text = String::new();
+                            w(|t, out| out.push_str(t), false, &mut text);
+                            pct_encode(&text, out);
+                        }
                     }
                 }
                 Op::Form { action, attrs, then } => {

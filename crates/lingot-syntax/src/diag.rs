@@ -78,3 +78,31 @@ pub fn json_str(s: &str) -> String {
     out.push('"');
     out
 }
+
+/// Longueur au plus d'un morceau de source recopié dans un message.
+pub const EXCERPT_MAX_CHARS: usize = 80;
+
+/// Un morceau de source recopié dans un message, coupé à
+/// [`EXCERPT_MAX_CHARS`] caractères (`…` à la coupe) : une ligne de
+/// 500 000 caractères ne se recopie pas (après le rapport n° 43).
+pub fn clip(s: &str) -> String {
+    match s.char_indices().nth(EXCERPT_MAX_CHARS) {
+        Some((at, _)) => format!("{}…", &s[..at]),
+        None => s.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn excerpts_are_clipped() {
+        assert_eq!(clip("abc"), "abc");
+        let long = "é".repeat(500_000);
+        let c = clip(&long);
+        assert_eq!(c.chars().count(), EXCERPT_MAX_CHARS + 1);
+        assert!(c.ends_with('…'));
+        assert_eq!(clip(&"x".repeat(EXCERPT_MAX_CHARS)), "x".repeat(EXCERPT_MAX_CHARS));
+    }
+}

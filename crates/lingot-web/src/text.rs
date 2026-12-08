@@ -118,6 +118,32 @@ pub fn safe_local(path: &str) -> bool {
         && path.bytes().all(|b| b > 0x20 && b != 0x7f && b != b'\\')
 }
 
+/// Un chemin local décodé (`then` du lien de langue), prêt pour
+/// `Location` : mêmes refus que [`safe_local`] (`//`, `/\`, contrôles,
+/// barre oblique inverse), mais une espace ou un caractère non ASCII est
+/// réencodé en pourcent au lieu de faire revenir à `/` (après le rapport
+/// n° 43). Un caractère réencodé ne peut plus être lu comme `/` par le
+/// navigateur (U+FF0F devient `%EF%BC%8F`).
+pub fn local_location(path: &str) -> Option<String> {
+    let ok = path.starts_with('/')
+        && !path.starts_with("//")
+        && !path.starts_with("/\\")
+        && path.len() <= 2048
+        && !path.chars().any(|c| c.is_control() || c == '\\');
+    if !ok {
+        return None;
+    }
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~!$&'()*+,;=:@/?#%".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +174,37 @@ mod tests {
             [("a", "1"), ("b", ""), ("c", ""), ("d", "' OR 1=1")].map(|(k, v)| (k.to_string(), v.to_string()))
         );
         assert_eq!(parse_pairs("a=%"), None);
+    }
+
+    #[test]
+    fn local_locations_are_reencoded_never_opened() {
+        for (then, want) in [
+            ("/", "/"),
+            ("/u/élodie", "/u/%C3%A9lodie"),
+            ("/a b", "/a%20b"),
+            ("/search?q=a b&x=%2F", "/search?q=a%20b&x=%2F"),
+            ("/\u{ff0f}evil.example", "/%EF%BC%8Fevil.example"),
+            ("/\u{a0}/evil", "/%C2%A0/evil"),
+            ("/a\"<b>`", "/a%22%3Cb%3E%60"),
+        ] {
+            assert_eq!(local_location(then).as_deref(), Some(want), "{then}");
+        }
+        for bad in [
+            "",
+            "//evil.example",
+            "/\\evil.example",
+            "https://evil.example",
+            "javascript:alert(1)",
+            "\u{ff0f}/evil.example",
+            "/\t/evil.example",
+            "/a\r\nSet-Cookie: x=1",
+            "/a\u{85}b",
+            "/a\\b",
+            " /a",
+        ] {
+            assert_eq!(local_location(bad), None, "{bad:?}");
+        }
+        assert_eq!(local_location(&format!("/{}", "a".repeat(2048))), None);
     }
 
     #[test]

@@ -635,6 +635,10 @@ impl<'a> P<'a> {
         let mut type_seen = false;
         // `<html lang="...">` : la valeur est-elle `{{request.lang}}` ?
         let mut html_lang: Option<bool> = None;
+        // `<input value="...">` littéral qui porte des mots, et le type du
+        // champ (décodé, en minuscules) : texte en dur si c'est un bouton.
+        let mut input_value: Option<(String, Span)> = None;
+        let mut input_type: Option<String> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -741,6 +745,16 @@ impl<'a> P<'a> {
                                     format!("`<{name}>` can redirect or re-root the page: keep its attributes literal"),
                                 );
                             }
+                            if SVG_ANIMATIONS.contains(&name.as_str()) {
+                                // Après le rapport n° 43 : `<set attributeName="href"
+                                // to="...">` change l'adresse d'un lien SVG.
+                                return self.fail(
+                                    "E0501",
+                                    sp,
+                                    format!("interpolation in the SVG animation element `<{name}>`"),
+                                    "an SVG animation can rewrite any attribute of its parent, links included: keep its attributes literal; to vary a value, write it on the animated element itself (`attr=\"{{value}}\"`), or choose between whole elements with `{{#if}}`",
+                                );
+                            }
                             match self.mustache()? {
                                 Tag::Out(path) => {
                                     if !lit.is_empty() {
@@ -801,12 +815,18 @@ impl<'a> P<'a> {
                     value.push(TNode::Text(self.src[v_start..self.i].to_string()));
                 }
             }
-            if TEXT_ATTRS.contains(&attr.as_str()) {
+            if TEXT_ATTRS.contains(&attr.as_str()) || (name == "input" && attr == "value") {
                 for n in &value {
                     if let TNode::Text(t) = n
                         && let Some(excerpt) = words(t)
                     {
-                        self.texts.push((excerpt, attr_span));
+                        if attr == "value" {
+                            // Lu par une personne sur un bouton seulement :
+                            // jugé à la fin de la balise, quand `type` est connu.
+                            input_value = Some((excerpt, attr_span));
+                        } else {
+                            self.texts.push((excerpt, attr_span));
+                        }
                         break;
                     }
                 }
@@ -822,6 +842,29 @@ impl<'a> P<'a> {
                 [TNode::Text(t)] => Some(t.clone()),
                 _ => None,
             };
+            if attr == "attributename" && SVG_ANIMATIONS.contains(&name.as_str()) {
+                let target = literal_value
+                    .as_deref()
+                    .and_then(decode_attr)
+                    .map(|t| t.trim().to_ascii_lowercase());
+                let bad = match target.as_deref() {
+                    None => true,
+                    Some(t) => {
+                        URL_ATTRS.contains(&t)
+                            || t.ends_with(":href")
+                            || t.starts_with("on")
+                            || matches!(t, "style" | "srcdoc" | "target" | "attributename")
+                    }
+                };
+                if bad {
+                    return self.fail(
+                        "E0501",
+                        attr_span,
+                        format!("`<{name}>` animates an address, an event or a style attribute"),
+                        "an SVG animation must not rewrite `href`, `xlink:href`, `on*`, `style` or `target`: write the link or the value on the element itself",
+                    );
+                }
+            }
             if attr.starts_with("on") && attr.len() > 2 {
                 return self.fail(
                     "E0501",
@@ -945,6 +988,9 @@ impl<'a> P<'a> {
                             .as_ref()
                             .is_some_and(|t| t.as_deref().is_some_and(|t| t.trim().eq_ignore_ascii_case(want)))
                     };
+                    if name == "input" {
+                        input_type = decoded.clone().flatten().map(|t| t.trim().to_ascii_lowercase());
+                    }
                     is_checkbox = is("checkbox");
                     is_file = name == "input" && is("file");
                     // Une référence que Lingot ne sait pas décoder : peut-être
@@ -970,6 +1016,11 @@ impl<'a> P<'a> {
         }
         if name == "html" {
             self.html.push((html_lang == Some(true), tag_span));
+        }
+        if let Some(v) = input_value
+            && matches!(input_type.as_deref(), Some("submit" | "button" | "reset"))
+        {
+            self.texts.push(v);
         }
         // Champs de formulaire.
         if let Some((fname, fspan)) = field_name
@@ -1066,6 +1117,9 @@ impl<'a> P<'a> {
             }
             if self.eof() {
                 return self.fail("E0120", span, "`<style>` is never closed", "add `</style>`");
+            }
+            if let Some(excerpt) = css_content_words(&self.src[start..self.i]) {
+                self.texts.push((excerpt, span));
             }
             out.push(TNode::Text(self.src[start..self.i].to_string()));
         }
@@ -1318,7 +1372,7 @@ impl<'a> P<'a> {
         } else {
             fail(
                 self,
-                format!("`{{{{{trimmed}}}}}` is not a path"),
+                format!("`{{{{{}}}}}` is not a path", crate::diag::clip(trimmed)),
                 "an output is a single path such as `{{item.title}}`; put conditions in `{{#if ...}}`, there are no helpers",
             )
         }
@@ -1348,7 +1402,77 @@ fn merge_text(nodes: Vec<TNode>) -> Vec<TNode> {
 
 /// Attributs dont la valeur est lue par une personne : dans une
 /// application à plusieurs langues, leur texte vient d'un message.
-const TEXT_ATTRS: &[&str] = &["alt", "title", "placeholder", "aria-label", "label"];
+/// Après le rapport n° 43 : aussi les attributs ARIA qui portent du texte,
+/// et `value` d'un `<input>` bouton (jugé à part, à la fin de la balise).
+const TEXT_ATTRS: &[&str] = &[
+    "alt",
+    "title",
+    "placeholder",
+    "label",
+    "aria-label",
+    "aria-description",
+    "aria-placeholder",
+    "aria-roledescription",
+    "aria-valuetext",
+    "aria-braillelabel",
+    "aria-brailleroledescription",
+];
+
+/// Éléments d'animation SVG : ils réécrivent un attribut de leur parent
+/// (`<set attributeName="href" to="...">`). Aucune interpolation n'y entre
+/// (après le rapport n° 43).
+const SVG_ANIMATIONS: &[&str] = &[
+    "set",
+    "animate",
+    "animatemotion",
+    "animatetransform",
+    "animatecolor",
+    "discard",
+];
+
+/// Références nommées qui ne désignent pas une lettre : espaces,
+/// ponctuation, symboles. Toute autre référence nommée (`&Eacute;`) compte
+/// comme une lettre.
+const SYMBOL_ENTITIES: &[&str] = &[
+    "nbsp", "amp", "lt", "gt", "quot", "apos", "mdash", "ndash", "hellip", "middot", "laquo", "raquo", "lsaquo",
+    "rsaquo", "ldquo", "rdquo", "lsquo", "rsquo", "bdquo", "sbquo", "copy", "reg", "trade", "bull", "times", "divide",
+    "minus", "plusmn", "deg", "para", "sect", "euro", "pound", "yen", "cent", "curren", "rarr", "larr", "uarr", "darr",
+    "harr", "rArr", "lArr", "hArr", "thinsp", "ensp", "emsp", "zwnj", "zwj", "lrm", "rlm", "shy", "dagger", "Dagger",
+    "permil", "prime", "Prime", "frac12", "frac14", "frac34", "sup1", "sup2", "sup3", "iexcl", "iquest", "brvbar",
+    "not", "macr", "acute", "cedil", "uml", "hearts", "spades", "clubs", "diams", "loz", "check", "star", "starf",
+    "colon", "comma", "period", "excl", "quest", "num", "dollar", "percnt", "ast", "plus", "equals", "sol", "bsol",
+    "lpar", "rpar", "lsqb", "rsqb", "lcub", "rcub", "vert", "verbar", "Tab", "NewLine",
+];
+
+/// Texte d'une déclaration `content: "..."` d'une feuille `<style>`, s'il
+/// porte des mots (après le rapport n° 43).
+fn css_content_words(css: &str) -> Option<String> {
+    let lower = css.to_ascii_lowercase();
+    let mut from = 0;
+    while let Some(at) = lower[from..].find("content") {
+        let start = from + at;
+        from = start + "content".len();
+        let before = lower[..start].chars().next_back();
+        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let rest = lower[from..].trim_start();
+        let Some(value) = rest.strip_prefix(':') else { continue };
+        let value_start = css.len() - value.len();
+        let end = value.find([';', '}']).map_or(css.len(), |e| value_start + e);
+        // Les chaînes entre guillemets de la valeur.
+        let mut chars = css[value_start..end].chars();
+        while let Some(c) = chars.next() {
+            if c == '"' || c == '\'' {
+                let s: String = chars.by_ref().take_while(|d| *d != c).collect();
+                if let Some(excerpt) = words(&s) {
+                    return Some(excerpt);
+                }
+            }
+        }
+    }
+    None
+}
 
 /// Extrait (40 caractères au plus) d'un texte qui porte des mots : au moins
 /// une lettre hors des références HTML (`&nbsp;`, `&#8212;`). Chiffres,
@@ -1362,6 +1486,17 @@ pub fn words(text: &str) -> Option<String> {
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))
                 .unwrap_or(r.len());
             if end > 0 && r[end..].starts_with(';') {
+                // Une référence se lit comme le navigateur la lit : `&#69;`
+                // et `&Eacute;` sont des lettres (après le rapport n° 43).
+                let name = &r[..end];
+                let letter = match name.strip_prefix('#') {
+                    Some(_) => decode_attr(&format!("&{name};")).is_none_or(|d| d.chars().any(char::is_alphabetic)),
+                    None => !SYMBOL_ENTITIES.contains(&name),
+                };
+                if letter {
+                    found = true;
+                    break;
+                }
                 rest = &r[end + 1..];
                 continue;
             }
@@ -1407,19 +1542,22 @@ fn message_call(s: &str) -> MsgCall {
     }
     let rest = &body[end + 1..];
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return Err((format!("unexpected `{}` after the key", rest.trim()), usage.into()));
+        return Err((
+            format!("unexpected `{}` after the key", crate::diag::clip(rest.trim())),
+            usage.into(),
+        ));
     }
     let mut args: Vec<(String, Vec<String>)> = Vec::new();
     for word in rest.split_whitespace() {
         let Some((name, path)) = word.split_once('=') else {
             return Err((
-                format!("`{word}` is not a parameter"),
+                format!("`{}` is not a parameter", crate::diag::clip(word)),
                 "pass each parameter as `name=path`, for example `count=user.posts`".into(),
             ));
         };
         if !is_name(name) {
             return Err((
-                format!("`{name}` is not a parameter name"),
+                format!("`{}` is not a parameter name", crate::diag::clip(name)),
                 "a parameter name is lowercase letters, digits and `_`, as written between braces in the message"
                     .into(),
             ));
