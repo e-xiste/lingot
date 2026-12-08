@@ -13,6 +13,11 @@ use crate::diag::{Diagnostic, Span};
 pub enum EscCtx {
     /// Contenu d'élément.
     Text,
+    /// Contenu d'un élément dont le texte est une valeur : `<textarea>` et
+    /// `<option>` (envoyés par le formulaire), `<title>`. Échappé comme du
+    /// contenu ; un message n'y isole pas ses paramètres (FSI, PDI), qui
+    /// deviendraient des données au prochain envoi (rapport n° 44, B6).
+    Field,
     /// Valeur d'attribut entre guillemets.
     Attr,
     /// Valeur d'attribut d'URL : encodage en pourcent.
@@ -125,6 +130,18 @@ pub struct Template {
     /// `aria-label`, `label`) : (extrait, position). Refusé dans une
     /// application à plusieurs langues (E0516).
     pub texts: Vec<(String, Span)>,
+    /// Texte montré par une feuille de style d'un autre endroit (rapport
+    /// n° 44, B9) : (clé, extrait, position). La clé `attr:data-x` pour la
+    /// valeur littérale d'un attribut `data-*`, `var:--x` pour la chaîne
+    /// d'une propriété personnalisée. Jugé (E0516) si une propriété montrée
+    /// de l'application lit cette clé (`css_reads`, `css_links`).
+    pub deferred_texts: Vec<(String, String, Span)>,
+    /// Clés lues par une propriété CSS montrée (`content: attr(data-x)`,
+    /// `content: var(--x)`).
+    pub css_reads: Vec<String>,
+    /// Propriété personnalisée qui en lit une autre, ou un attribut :
+    /// (`var:--a`, `var:--b` ou `attr:data-x`).
+    pub css_links: Vec<(String, String)>,
     /// Position du premier attribut `lingot-live` de ce gabarit, s'il porte
     /// une zone.
     pub live: Option<Span>,
@@ -220,6 +237,12 @@ struct P<'a> {
     langs: Vec<(String, Span)>,
     html: Vec<(bool, Span)>,
     texts: Vec<(String, Span)>,
+    deferred_texts: Vec<(String, String, Span)>,
+    css_reads: Vec<String>,
+    css_links: Vec<(String, String)>,
+    /// Élément ouvert dont le contenu est une valeur (`textarea`,
+    /// `option`, `title`) : les messages y prennent `EscCtx::Field`.
+    field: Option<String>,
     open_form: Option<usize>,
     depth: usize,
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
@@ -261,6 +284,10 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         langs: Vec::new(),
         html: Vec::new(),
         texts: Vec::new(),
+        deferred_texts: Vec::new(),
+        css_reads: Vec::new(),
+        css_links: Vec::new(),
+        field: None,
         open_form: None,
         depth: 0,
         live: None,
@@ -298,6 +325,9 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             langs: p.langs,
             html: p.html,
             texts: p.texts,
+            deferred_texts: p.deferred_texts,
+            css_reads: p.css_reads,
+            css_links: p.css_links,
             live: p.first_live,
             live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
@@ -457,12 +487,12 @@ impl<'a> P<'a> {
                     Tag::Msg(key, args) => {
                         flush!();
                         self.messages.push((key.clone(), span));
-                        out.push(TNode::Msg {
-                            key,
-                            args,
-                            ctx: EscCtx::Text,
-                            span,
-                        });
+                        let ctx = if self.field.is_some() {
+                            EscCtx::Field
+                        } else {
+                            EscCtx::Text
+                        };
+                        out.push(TNode::Msg { key, args, ctx, span });
                     }
                     Tag::Include(name) => {
                         flush!();
@@ -592,6 +622,14 @@ impl<'a> P<'a> {
             }
             if name == "form" {
                 self.open_form = None;
+            }
+            // `</option>` est facultatif : `</select>`, `</datalist>` ou
+            // `</optgroup>` ferment aussi l'option ouverte.
+            if matches!(
+                name.as_str(),
+                "textarea" | "option" | "title" | "select" | "datalist" | "optgroup"
+            ) {
+                self.field = None;
             }
             if let Some((zone, open)) = &mut self.live
                 && *zone == name
@@ -737,6 +775,16 @@ impl<'a> P<'a> {
                                     "interpolation is forbidden in `on*`, `style` and `srcdoc` attributes; put the value in a `data-*` attribute or in element content",
                                 );
                             }
+                            if SVG_URL_ATTRS.contains(&attr.as_str()) {
+                                // Rapport n° 44, B7 : `fill="url(...)"` charge
+                                // une ressource choisie par la donnée.
+                                return self.fail(
+                                    "E0501",
+                                    sp,
+                                    format!("interpolation in the presentation attribute `{attr}`"),
+                                    format!("`{attr}` accepts `url(...)`, which loads a resource chosen by the data: keep the value literal (`{attr}=\"#336\"`, `{attr}=\"url(#shade)\"`), or choose between literal values with `{{{{#if}}}}`"),
+                                );
+                            }
                             if name == "meta" || name == "base" {
                                 return self.fail(
                                     "E0501",
@@ -813,6 +861,19 @@ impl<'a> P<'a> {
                         self.next();
                     }
                     value.push(TNode::Text(self.src[v_start..self.i].to_string()));
+                }
+            }
+            // Rapport n° 44, B9 : ce qu'une feuille de style peut montrer.
+            // Une valeur littérale d'attribut `data-*` (lue par
+            // `content: attr(data-x)`), une déclaration de `style`.
+            if let [TNode::Text(t)] = value.as_slice() {
+                if attr.starts_with("data-")
+                    && let Some(excerpt) = words(t)
+                {
+                    self.deferred_texts.push((format!("attr:{attr}"), excerpt, attr_span));
+                }
+                if attr == "style" {
+                    self.css(t, attr_span);
                 }
             }
             if TEXT_ATTRS.contains(&attr.as_str()) || (name == "input" && attr == "value") {
@@ -1017,8 +1078,15 @@ impl<'a> P<'a> {
         if name == "html" {
             self.html.push((html_lang == Some(true), tag_span));
         }
+        // Un bouton montre sa valeur. Un champ texte sans `name` aussi
+        // (rapport n° 44, B9) : jamais envoyé, il n'est que montré. Avec un
+        // `name`, sa valeur est une donnée par défaut, renvoyée par le
+        // formulaire (`<input name="label" value="api">`) ; un champ caché,
+        // une case, une date, une adresse portent aussi une donnée.
+        let button = matches!(input_type.as_deref(), Some("submit" | "button" | "reset"));
+        let text_field = matches!(input_type.as_deref(), None | Some("" | "text" | "search"));
         if let Some(v) = input_value
-            && matches!(input_type.as_deref(), Some("submit" | "button" | "reset"))
+            && (button || text_field && field_name.is_none())
         {
             self.texts.push(v);
         }
@@ -1095,6 +1163,10 @@ impl<'a> P<'a> {
                 "put `lingot-then` on a `<form lingot-action=\"...\">` element",
             );
         }
+        let self_closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        if matches!(name.as_str(), "textarea" | "option" | "title") && !self_closing {
+            self.field = Some(name.clone());
+        }
         let mut all = vec![TNode::Text(text)];
         all.extend(parts);
         all.push(TNode::Text(">".into()));
@@ -1118,12 +1190,26 @@ impl<'a> P<'a> {
             if self.eof() {
                 return self.fail("E0120", span, "`<style>` is never closed", "add `</style>`");
             }
-            if let Some(excerpt) = css_content_words(&self.src[start..self.i]) {
-                self.texts.push((excerpt, span));
-            }
-            out.push(TNode::Text(self.src[start..self.i].to_string()));
+            let css = self.src[start..self.i].to_string();
+            self.css(&css, span);
+            out.push(TNode::Text(css));
         }
         Ok(())
+    }
+
+    /// Ce qu'une feuille de style (`<style>` ou attribut `style`) montre à
+    /// une personne (rapport n° 44, B9) : texte en dur (E0516), clés lues
+    /// et textes différés.
+    fn css(&mut self, css: &str, span: Span) {
+        let found = css_text(css);
+        if let Some(excerpt) = found.shown {
+            self.texts.push((excerpt, span));
+        }
+        self.css_reads.extend(found.reads);
+        self.css_links.extend(found.links);
+        for (key, excerpt) in found.vars {
+            self.deferred_texts.push((key, excerpt, span));
+        }
     }
 
     /// Règle E0502 : une URL commence par un littéral `/`, `?` ou `#`.
@@ -1405,6 +1491,7 @@ fn merge_text(nodes: Vec<TNode>) -> Vec<TNode> {
 /// Après le rapport n° 43 : aussi les attributs ARIA qui portent du texte,
 /// et `value` d'un `<input>` bouton (jugé à part, à la fin de la balise).
 const TEXT_ATTRS: &[&str] = &[
+    "abbr",
     "alt",
     "title",
     "placeholder",
@@ -1444,34 +1531,195 @@ const SYMBOL_ENTITIES: &[&str] = &[
     "lpar", "rpar", "lsqb", "rsqb", "lcub", "rcub", "vert", "verbar", "Tab", "NewLine",
 ];
 
-/// Texte d'une déclaration `content: "..."` d'une feuille `<style>`, s'il
-/// porte des mots (après le rapport n° 43).
-fn css_content_words(css: &str) -> Option<String> {
-    let lower = css.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(at) = lower[from..].find("content") {
-        let start = from + at;
-        from = start + "content".len();
-        let before = lower[..start].chars().next_back();
-        if before.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+/// Attributs de présentation SVG qui acceptent `url(...)` : aucune
+/// interpolation (rapport n° 44, B7).
+const SVG_URL_ATTRS: &[&str] = &[
+    "fill",
+    "stroke",
+    "filter",
+    "mask",
+    "clip-path",
+    "cursor",
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+];
+
+/// Propriétés et descripteurs CSS dont une chaîne est montrée à une
+/// personne (rapport n° 44, B9). `font-family`, `grid-template-areas`,
+/// `url("...")` ou un sélecteur `[type="text"]` ne montrent rien.
+const SHOWN_CSS: &[&str] = &[
+    "content",
+    "quotes",
+    "list-style",
+    "list-style-type",
+    "symbols",
+    "additive-symbols",
+    "prefix",
+    "suffix",
+    "pad",
+    "negative",
+    "text-overflow",
+    "text-emphasis",
+    "text-emphasis-style",
+    "hyphenate-character",
+    "string-set",
+];
+
+/// Ce qu'une feuille de style montre.
+#[derive(Default, Debug, PartialEq)]
+struct CssText {
+    /// Première chaîne montrée qui porte des mots.
+    shown: Option<String>,
+    /// Clés lues par une propriété montrée : `attr:data-x`, `var:--x`.
+    reads: Vec<String>,
+    /// Propriété personnalisée qui lit une clé : (`var:--a`, clé).
+    links: Vec<(String, String)>,
+    /// Chaînes des propriétés personnalisées qui portent des mots.
+    vars: Vec<(String, String)>,
+}
+
+/// Lit une feuille de style (sans commentaires) déclaration par
+/// déclaration, chaînes comprises : les séparateurs `;`, `{`, `}` d'une
+/// chaîne ne coupent rien.
+fn css_text(css: &str) -> CssText {
+    let mut found = CssText::default();
+    let mut decl = String::new();
+    let mut chars = css.chars().peekable();
+    let mut quote: Option<char> = None;
+    let flush = |decl: &mut String, found: &mut CssText| {
+        css_declaration(decl, found);
+        decl.clear();
+    };
+    while let Some(c) = chars.next() {
+        if let Some(q) = quote {
+            decl.push(c);
+            if c == '\\' {
+                if let Some(n) = chars.next() {
+                    decl.push(n);
+                }
+            } else if c == q {
+                quote = None;
+            }
             continue;
         }
-        let rest = lower[from..].trim_start();
-        let Some(value) = rest.strip_prefix(':') else { continue };
-        let value_start = css.len() - value.len();
-        let end = value.find([';', '}']).map_or(css.len(), |e| value_start + e);
-        // Les chaînes entre guillemets de la valeur.
-        let mut chars = css[value_start..end].chars();
-        while let Some(c) = chars.next() {
-            if c == '"' || c == '\'' {
-                let s: String = chars.by_ref().take_while(|d| *d != c).collect();
-                if let Some(excerpt) = words(&s) {
-                    return Some(excerpt);
+        match c {
+            '/' if chars.peek() == Some(&'*') => {
+                chars.next();
+                let mut prev = ' ';
+                for d in chars.by_ref() {
+                    if prev == '*' && d == '/' {
+                        break;
+                    }
+                    prev = d;
+                }
+            }
+            '"' | '\'' => {
+                quote = Some(c);
+                decl.push(c);
+            }
+            ';' | '{' | '}' => flush(&mut decl, &mut found),
+            _ => decl.push(c),
+        }
+    }
+    flush(&mut decl, &mut found);
+    found
+}
+
+/// Une déclaration `propriété: valeur`.
+fn css_declaration(decl: &str, found: &mut CssText) {
+    let Some((prop, value)) = decl.split_once(':') else {
+        return;
+    };
+    let prop = prop.trim().to_ascii_lowercase();
+    let (strings, reads) = css_value(value);
+    if prop.starts_with("--") {
+        let key = format!("var:{prop}");
+        if let Some(excerpt) = strings.iter().find_map(|s| words(s)) {
+            found.vars.push((key.clone(), excerpt));
+        }
+        for r in reads {
+            found.links.push((key.clone(), r));
+        }
+    } else if SHOWN_CSS.contains(&prop.as_str()) {
+        if found.shown.is_none() {
+            found.shown = strings.iter().find_map(|s| words(s));
+        }
+        found.reads.extend(reads);
+    }
+}
+
+/// Les chaînes d'une valeur CSS (échappements `\42` décodés) et les clés
+/// qu'elle lit (`attr(data-x)`, `var(--x)`).
+fn css_value(value: &str) -> (Vec<String>, Vec<String>) {
+    let mut strings = Vec::new();
+    let mut reads = Vec::new();
+    let mut outside = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '"' && c != '\'' {
+            outside.push(c);
+            continue;
+        }
+        outside.push(' ');
+        let mut s = String::new();
+        while let Some(d) = chars.next() {
+            if d == c {
+                break;
+            }
+            if d != '\\' {
+                s.push(d);
+                continue;
+            }
+            // Échappement : 1 à 6 chiffres hexadécimaux (et une espace),
+            // un saut de ligne (ignoré), ou le caractère suivant.
+            let mut hex = String::new();
+            while hex.len() < 6 && chars.peek().is_some_and(char::is_ascii_hexdigit) {
+                hex.push(chars.next().unwrap_or('0'));
+            }
+            if hex.is_empty() {
+                match chars.next() {
+                    Some('\n') | None => {}
+                    Some(n) => s.push(n),
+                }
+            } else {
+                s.push(
+                    u32::from_str_radix(&hex, 16)
+                        .ok()
+                        .and_then(char::from_u32)
+                        .unwrap_or('\u{FFFD}'),
+                );
+                if chars.peek().is_some_and(|w| w.is_whitespace()) {
+                    chars.next();
                 }
             }
         }
+        strings.push(s);
     }
-    None
+    let lower = outside.to_ascii_lowercase();
+    for (func, prefix) in [("attr(", "attr:"), ("var(", "var:")] {
+        let mut from = 0;
+        while let Some(at) = lower[from..].find(func) {
+            let start = from + at + func.len();
+            from = start;
+            if lower[..start - func.len()]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            {
+                continue;
+            }
+            let name: String = lower[start..]
+                .trim_start()
+                .chars()
+                .take_while(|c| !(c.is_whitespace() || matches!(c, ')' | ',')))
+                .collect();
+            if !name.is_empty() {
+                reads.push(format!("{prefix}{name}"));
+            }
+        }
+    }
+    (strings, reads)
 }
 
 /// Extrait (40 caractères au plus) d'un texte qui porte des mots : au moins
@@ -1481,6 +1729,32 @@ pub fn words(text: &str) -> Option<String> {
     let mut rest = text;
     let mut found = false;
     while let Some(c) = rest.chars().next() {
+        if let Some(r) = rest.strip_prefix('&')
+            && let Some(num) = r.strip_prefix('#')
+        {
+            // Référence numérique, `;` final facultatif comme pour le
+            // navigateur (`&#66&#111&#110` se lit « Bon » : rapport n° 44).
+            let (hex, digits) = match num.strip_prefix(['x', 'X']) {
+                Some(h) => (true, h),
+                None => (false, num),
+            };
+            let len = digits
+                .find(|d: char| !(if hex { d.is_ascii_hexdigit() } else { d.is_ascii_digit() }))
+                .unwrap_or(digits.len());
+            if len > 0 {
+                let letter = u32::from_str_radix(&digits[..len.min(8)], if hex { 16 } else { 10 })
+                    .ok()
+                    .and_then(char::from_u32)
+                    .is_none_or(char::is_alphabetic);
+                if letter {
+                    found = true;
+                    break;
+                }
+                let after = &digits[len..];
+                rest = after.strip_prefix(';').unwrap_or(after);
+                continue;
+            }
+        }
         if let Some(r) = rest.strip_prefix('&') {
             let end = r
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '#'))

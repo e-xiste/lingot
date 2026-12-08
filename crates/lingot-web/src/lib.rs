@@ -533,8 +533,12 @@ pub async fn serve_until(
                         .0
                         .store(if whole { SERVING } else { RECEIVING }, Ordering::Relaxed);
                     req.extensions_mut().insert(phase.clone());
+                    let started = std::time::Instant::now();
                     let resp = match live::route(&app, &req, peer.ip()) {
-                        Some(r) => r,
+                        Some(mut r) => {
+                            live::note(&app, &mut r, req.method(), started);
+                            r
+                        }
                         None => live::full(app.handle(req, peer.ip()).await),
                     };
                     // Une réponse est prête, corps lu ou non (refus avant de

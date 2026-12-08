@@ -556,7 +556,7 @@ async fn hot_path_cost_per_request() {
         {
             return;
         }
-        app.monitor.journal.send(Entry {
+        app.monitor.journal.send_admitted(Entry {
             at: lingot_store::value::now_micros(),
             level: Level::Info,
             kind: EntryKind::Request,
@@ -649,7 +649,10 @@ async fn a_ticket_is_exchanged_only_by_the_form() {
         assert_eq!(r.status, 400);
         assert!(r.set_cookie().is_none());
     }
-    // Derrière un mandataire TLS, l'échange passe.
+    // Changement délibéré (rapport n° 44, B4, 8 décembre 2026) : sans
+    // `[server] proxies`, `X-Forwarded-Proto: https` n'est plus cru (le cas
+    // d'un mandataire déclaré est dans `rapport_44.rs`) ; l'échange se fait
+    // en boucle locale.
     let r = send_host(
         p,
         "POST",
@@ -659,6 +662,8 @@ async fn a_ticket_is_exchanged_only_by_the_form() {
         &body,
     )
     .await;
+    assert_eq!(r.status, 400, "{}", r.body);
+    let r = send(p, "POST", "/_lingot/monitor", &[form], &body).await;
     assert_eq!(r.status, 303, "{}", r.body);
     let cookie = r.set_cookie().unwrap().split(';').next().unwrap().to_string();
     // Le ticket a servi : la page n'existe plus pour lui.

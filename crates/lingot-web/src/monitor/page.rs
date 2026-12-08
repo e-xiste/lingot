@@ -35,7 +35,13 @@ pub const SEARCH_DEADLINE: std::time::Duration = std::time::Duration::from_secs(
 
 /// Décide de l'accès, puis sert. `None` : pas d'accès, l'appelant répond
 /// comme à une route inconnue.
-pub async fn serve(app: &Arc<App>, live: &Arc<Live>, target: Target, req: &Request<Incoming>) -> Option<Resp> {
+pub async fn serve(
+    app: &Arc<App>,
+    live: &Arc<Live>,
+    target: Target,
+    req: &Request<Incoming>,
+    conn: std::net::IpAddr,
+) -> Option<Resp> {
     let headers = req.headers();
     let pairs = parse_pairs(req.uri().query().unwrap_or("")).unwrap_or_default();
     let get = |k: &str| pairs.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
@@ -52,7 +58,7 @@ pub async fn serve(app: &Arc<App>, live: &Arc<Live>, target: Target, req: &Reque
         if !app.monitor.access.ticket_ok(key, ticket) {
             return None;
         }
-        if !exchange_allowed(headers) {
+        if !exchange_allowed(headers, live.program.config.proxies > 0, conn) {
             return Some(insecure_page());
         }
         return Some(ticket_page(ticket));
@@ -84,16 +90,33 @@ pub async fn serve(app: &Arc<App>, live: &Arc<Live>, target: Target, req: &Reque
     })
 }
 
-/// La requête peut-elle recevoir le cookie `Secure` ?
-fn exchange_allowed(headers: &hyper::HeaderMap) -> bool {
+/// La requête peut-elle recevoir le cookie `Secure` ? `proxied` : la
+/// configuration déclare un mandataire de confiance (`[server] proxies`),
+/// seul cas où `X-Forwarded-Proto` est cru (rapport n° 44, B4). `conn` :
+/// l'adresse de la connexion elle-même.
+fn exchange_allowed(headers: &hyper::HeaderMap, proxied: bool, conn: std::net::IpAddr) -> bool {
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
-    super::access::exchange_allowed(h("host"), h("x-forwarded-proto"))
+    super::access::exchange_allowed_on(h("host"), h("x-forwarded-proto"), proxied, conn)
 }
 
 /// `POST /_lingot/monitor` : échange le ticket du formulaire contre le
 /// cookie du tableau de bord. `None` : ticket absent, faux, déjà servi ou
-/// expiré ; l'appelant répond comme à une route inconnue.
-pub fn redeem(app: &App, headers: &hyper::HeaderMap, body: &[u8]) -> Option<Resp> {
+/// expiré, corps qui n'est pas un formulaire, ou requête venue d'un autre
+/// site (rapport n° 44, B5) ; l'appelant répond comme à une route inconnue.
+/// `client` : l'adresse du client (après les mandataires déclarés), notée
+/// avec l'échange.
+pub fn redeem(
+    app: &App,
+    headers: &hyper::HeaderMap,
+    body: &[u8],
+    proxied: bool,
+    conn: std::net::IpAddr,
+    client: std::net::IpAddr,
+) -> Option<Resp> {
+    let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+    if !super::access::form_body(h("content-type")) || !super::access::same_origin(headers) {
+        return None;
+    }
     let form = std::str::from_utf8(body).ok()?;
     let pairs = parse_pairs(form)?;
     let ticket = pairs.iter().find(|(k, _)| k == "ticket").map(|(_, v)| v.as_str())?;
@@ -102,16 +125,23 @@ pub fn redeem(app: &App, headers: &hyper::HeaderMap, body: &[u8]) -> Option<Resp
         return None;
     }
     // Le navigateur refuserait le cookie : le ticket reste valable.
-    if !exchange_allowed(headers) {
+    if !exchange_allowed(headers, proxied, conn) {
         return Some(insecure_page());
     }
     let session = app.monitor.access.redeem(key, ticket)?;
+    // Qui a fait l'échange : un ticket qui a fui se reconnaît au journal.
     app.monitor.journal.event(
         super::journal::Level::Info,
         super::journal::EntryKind::Server,
         "POST /_lingot/monitor",
         "ticket_redeemed",
-        "a dashboard ticket was exchanged for a 12 h session cookie",
+        &format!(
+            "a dashboard ticket was exchanged for a 12 h session cookie by client {}, agent \"{}\"",
+            super::access::client_block(client),
+            super::access::agent(&String::from_utf8_lossy(
+                headers.get(header::USER_AGENT).map_or(&[][..], |v| v.as_bytes())
+            ))
+        ),
     );
     let mut r = respond(StatusCode::SEE_OTHER, "text/html; charset=utf-8", String::new());
     r.headers_mut()
@@ -507,14 +537,16 @@ pub fn json(app: &App, live: &Live, range: Range, with_series: bool) -> String {
     let jdir = m.journal.dir();
     let _ = write!(
         o,
-        ",\"monitor\":{{\"memory_bytes\":{},\"file_bytes\":{},\"journal_bytes\":{},\"journal_written\":{},\"journal_dropped\":{},\"journal_sampled\":{},\"journal_sampled_warn\":{}}}",
+        ",\"monitor\":{{\"memory_bytes\":{},\"file_bytes\":{},\"journal_bytes\":{},\"journal_written\":{},\"journal_dropped\":{},\"journal_sampled\":{},\"journal_sampled_warn\":{},\"journal_sampled_error\":{},\"journal_sampled_jobs\":{}}}",
         memory_bytes(live, v.series_bytes),
         ld(&g.monitor_file_bytes),
         jdir.map_or(0, journal::disk_bytes),
         ld(&m.journal.written),
         ld(&m.journal.dropped),
         m.journal.sampled_total(),
-        m.journal.sampled_warn_total()
+        m.journal.sampled_warn_total(),
+        m.journal.sampled_error_total(),
+        m.journal.sampled_job_total()
     );
     if with_series {
         let _ = write!(
@@ -1285,13 +1317,15 @@ pub fn html(app: &App, live: &Live, range: Range) -> String {
     let jdir = m.journal.dir();
     let _ = write!(
         o,
-        "</main><footer>Monitor memory ≈ {} · series file {} · journal {} on disk ({} lines written, {} successes and {} warnings sampled out, {} dropped) · data cache {} · refreshes every {} s · {} threads</footer></body></html>",
+        "</main><footer>Monitor memory ≈ {} · series file {} · journal {} on disk ({} lines written; not written over the per-second caps: {} successes, {} warnings, {} errors, {} job lines; {} dropped) · data cache {} · refreshes every {} s · {} threads</footer></body></html>",
         fmt_bytes(memory_bytes(live, v.series_bytes) as u64),
         fmt_bytes(ld(&g.monitor_file_bytes)),
         fmt_bytes(jdir.map_or(0, journal::disk_bytes)),
         ld(&m.journal.written),
         m.journal.sampled_total(),
         m.journal.sampled_warn_total(),
+        m.journal.sampled_error_total(),
+        m.journal.sampled_job_total(),
         ld(&m.journal.dropped),
         fmt_bytes(crate::cache_bytes() as u64),
         range.refresh(),

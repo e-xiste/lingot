@@ -11,7 +11,7 @@
 //! - l'accès humain au tableau de bord (`access`) et les alertes (`alerts`).
 //!
 //! Cardinalité bornée : une route est une route **déclarée** par la source
-//! (plus six routes du serveur), jamais une URL ni un identifiant.
+//! (plus sept routes du serveur), jamais une URL ni un identifiant.
 
 pub(crate) mod access;
 pub(crate) mod alerts;
@@ -205,7 +205,10 @@ pub const HEALTH: usize = 2;
 pub const JOBS: usize = 3;
 pub const MONITOR: usize = 4;
 pub const DEV: usize = 5;
-const FIXED: usize = 6;
+/// Le direct (`/_lingot/live` et son script), servi avant `App::handle`
+/// (rapport n° 44, B10).
+pub const LIVE: usize = 6;
+const FIXED: usize = 7;
 
 /// Les routes d'un programme servi, une entrée par route déclarée. Bâtie
 /// avec le programme (`Live`) : un rechargement en mode `dev` en bâtit une
@@ -243,6 +246,7 @@ impl Routes {
             RouteStats::new("/_lingot/jobs".into(), Kind::Lingot, false),
             RouteStats::new("/_lingot/monitor".into(), Kind::Lingot, false),
             RouteStats::new("GET /_lingot/dev/status".into(), Kind::Lingot, false),
+            RouteStats::new("GET /_lingot/live".into(), Kind::Lingot, false),
         ];
         debug_assert_eq!(list.len(), FIXED);
         let pages = list.len();
@@ -668,6 +672,29 @@ pub fn fnv(parts: &[&[u8]]) -> u64 {
 /// dépasse ce seuil.
 pub const WORD_MAX: usize = 16;
 
+/// Caractères de format (catégorie Unicode Cf) qui changent la direction
+/// ou cachent du texte : marques et contrôles bidi (U+061C, U+200E,
+/// U+200F, U+202A à U+202E, U+2066 à U+2069), largeur nulle (U+200B à
+/// U+200D, U+2060 à U+2064, U+FEFF), trait d'union conditionnel, et les
+/// autres de la catégorie.
+pub fn format_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{AD}'
+            | '\u{600}'..='\u{605}'
+            | '\u{61C}'
+            | '\u{6DD}'
+            | '\u{70F}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+    )
+}
+
 /// Caractères d'un « mot » au sens de `scrub` : lettres, chiffres et les
 /// signes des jetons base64 et base64url.
 fn word_char(c: char) -> bool {
@@ -714,7 +741,8 @@ pub fn scrub(msg: &str) -> String {
         if word.is_empty() {
             return;
         }
-        if word.chars().any(|c| c.is_ascii_digit()) {
+        // Tout chiffre, pas seulement ASCII (`٣`, `３` : rapport n° 44, B8).
+        if word.chars().any(char::is_numeric) {
             out.push('N');
         } else if word.chars().count() > WORD_MAX {
             out.push('…');
@@ -736,6 +764,12 @@ pub fn scrub(msg: &str) -> String {
         }
         if out.chars().count() >= MESSAGE_MAX {
             break;
+        }
+        // Caractères de format (direction bidi, largeur nulle) : retirés,
+        // pour qu'un message ne retourne pas le tableau de bord (rapport
+        // n° 44, B8).
+        if format_char(c) {
+            continue;
         }
         if word_char(c) {
             // Un mot démesuré ne grossit pas sans fin : il sera masqué.
@@ -795,6 +829,17 @@ mod tests {
         assert_eq!(scrub("sent to bob.smith@mail.example now"), "sent to … now");
         assert_eq!(scrub("a\nb"), "a b");
         assert!(scrub(&"x".repeat(1000)).chars().count() <= MESSAGE_MAX);
+    }
+
+    /// Rapport n° 44, B8 : chiffres non ASCII masqués comme les autres ;
+    /// caractères de direction et de largeur nulle retirés.
+    #[test]
+    fn scrub_masks_any_digit_and_drops_format_characters() {
+        assert_eq!(scrub("token ٣٤٥abc in header"), "token N in header");
+        assert_eq!(scrub("token ３４５ in header"), "token N in header");
+        assert_eq!(scrub("bad \u{202E}gnp.exe\u{2069} row"), "bad gnp.exe row");
+        assert_eq!(scrub("a\u{200B}b\u{2066}c\u{FEFF}"), "abc");
+        assert!(!scrub("x\u{061C}\u{200F}\u{2067}y").chars().any(format_char));
     }
 
     /// Rapport n° 42, défaut 11 : un jeton non cité ne laisse plus ses

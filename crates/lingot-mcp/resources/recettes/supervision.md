@@ -1,6 +1,6 @@
 # Recette : superviser la production
 
-Rien à déclarer : `lingot serve` mesure tout seul, garde 30 jours de séries (fichier `.<base>.monitor`) et un journal (`.<base>.logs/`, 128 Mio et 7 jours au plus), à côté de `[data] path`.
+Rien à déclarer : `lingot serve` mesure tout seul, garde 30 jours de séries (fichier `.<base>.monitor`) et un journal (`.<base>.logs/`, 128 Mio et 7 jours au plus ; au-delà de 20 requêtes/s, un échantillon), à côté de `[data] path`.
 
 ## Regarder
 
