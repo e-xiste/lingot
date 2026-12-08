@@ -91,7 +91,7 @@ view note_detail(note_id id) returns one as
 - Fichier (`lingot://recettes/fichiers`) : type `file` (colonne, paramètre d'action, `<input type="file">`), lu par `file_name(f)`, `file_size(f)`, `file_type(f)`, servi par `download "/f/{id}" (id id) from vue(id => :id);` ; `... as image;` l'affiche par `<img src>` (`lingot://recettes/images`).
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100), dans la projection d'une vue : une liste d'objets (`[{"v": 1}]`) ; une seule expression sans alias rend des valeurs (`["a", "b"]`, recette `creneaux`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`.
 - Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. `lingot://recettes/api-contrat`.
-- `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Voir `lingot://recettes/agregats`.
+- `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. `lingot://recettes/agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
 Performance : chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sinon : `limit`, qui borne le résultat. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
@@ -108,7 +108,7 @@ end;
 
 Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `... select ...` (`order by`, `limit` admis), puis `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (`lingot://recettes/upsert`) · `let nom = insert ... returning col;`, `let nom = select <expr> from ... where ...;`, `let nom = <expr>;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null`. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes de Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
 
-Actions intégrées : `auth_signup(email, password)` (`email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), et `rate_limited`, `auth_logout()`, `auth_create_token(label)` rend `token`, `auth_revoke_tokens(label)` (`lingot://recettes/api`). Dans une action : `lingot://recettes/comptes`, `lingot://recettes/mot-de-passe`. OIDC : `lingot://recettes/oidc`.
+Actions intégrées : `auth_signup(email, password)` (`email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), et `rate_limited`, `auth_logout()`, `auth_create_token(label)` rend `token`, `auth_revoke_tokens(label)` (`lingot://recettes/api`). Dans une action : `lingot://recettes/comptes`, `mot-de-passe`. OIDC : `lingot://recettes/oidc`.
 
 ```sql
 policy notebook_notes: can_read(:notebook_id);
@@ -155,7 +155,7 @@ Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` re
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue qui admet l'appelant répond, sinon le dernier refus ; deux à quatre vues de mêmes colonnes et forme (E0607).
 
-Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`. Milliers de lignes écrites (`in batches`) : `lingot://recettes/lots`.
+Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : `lingot://recettes/effets`. Écritures en masse (`in batches`) : `lingot://recettes/lots`.
 
 ## Gabarits
 
@@ -165,6 +165,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête sec
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (`lingot://recettes/direct`).
+- Langues : `{{t 'clé'}}`, `lingot://recettes/traductions`.
 - Interdits : `<script>` et les attributs `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` ou `<base>`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières.
 
@@ -193,4 +194,4 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- Style : `static/` (à plat ; `css`, images, `woff2` ; 2 Mio par fichier) est servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. `style=` et `<style>` sont neutralisés.
+- Style : `static/` (à plat, 2 Mio par fichier), servi sous `/static/<nom>` : `<link rel="stylesheet" href="/static/app.css">`. `style=` et `<style>` sont neutralisés.

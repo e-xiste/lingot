@@ -693,6 +693,68 @@ const FLASH_INPUT_BYTES: usize = 2800;
 
 const CSRF_HINT: &str = "missing or invalid CSRF token: GET the page that contains the form, keep the cookies it sets, and post the form's hidden `_csrf` field with them";
 
+/// Langue de la requête : rang dans `program.i18n.langs` (0 sans
+/// traductions).
+fn request_lang(program: &Program, headers: &HeaderMap) -> usize {
+    match &program.i18n {
+        Some(i18n) => crate::lang::choose(
+            i18n,
+            cookie(cookie_header(headers), crate::lang::LANG_COOKIE),
+            header_str(headers, header::ACCEPT_LANGUAGE),
+        ),
+        None => 0,
+    }
+}
+
+/// `Content-Language` d'une page d'une application traduite.
+fn content_language(program: &Program, lang: usize, resp: &mut Resp) {
+    if let Some(l) = program.i18n.as_ref().and_then(|i| i.langs.get(lang))
+        && let Ok(v) = HeaderValue::from_str(&l.code)
+    {
+        resp.headers_mut().insert(header::CONTENT_LANGUAGE, v);
+    }
+}
+
+/// `GET /_lingot/lang/<code>?then=/chemin` : retient la langue choisie
+/// (cookie `lingot_lang`, un an) et renvoie vers `then`, un chemin du même
+/// site (sinon `/`). Aucune écriture en base : la préférence vit dans le
+/// navigateur.
+fn choose_lang(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Resp {
+    let Some(code) = live.program.config.languages.get(idx) else {
+        return error_page(StatusCode::NOT_FOUND);
+    };
+    let Some(pairs) = parse_pairs(query) else {
+        return error_why(
+            StatusCode::BAD_REQUEST,
+            "bad_query",
+            "the query string is not valid percent-encoded UTF-8",
+        );
+    };
+    if let Some((k, _)) = pairs.iter().find(|(k, _)| k != "then") {
+        let name: String = k
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(40)
+            .collect();
+        return error_why(
+            StatusCode::BAD_REQUEST,
+            "bad_query",
+            &format!("unknown parameter `{name}`: the only parameter is `then`, a local path such as `?then=/account`"),
+        );
+    }
+    let then = last(&pairs, "then").filter(|p| safe_local(p)).unwrap_or("/");
+    let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
+    let mut r = redirect(then);
+    set_cookie(
+        &mut r,
+        crate::lang::LANG_COOKIE,
+        code,
+        crate::lang::LANG_COOKIE_SECONDS,
+        secure,
+    );
+    r
+}
+
 fn redirect(to: &str) -> Resp {
     let mut r = html(StatusCode::SEE_OTHER, String::new());
     let loc = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/"));
@@ -1309,6 +1371,7 @@ impl App {
         } else {
             String::new()
         };
+        let lang = request_lang(program, headers);
         let body = Render {
             program,
             enums: &live.enums,
@@ -1323,10 +1386,12 @@ impl App {
             input: &[],
             slot: &main,
             csrf: &csrf,
+            lang,
         }
         .template(&el.template, el.nvars);
         let (parts, _) = resp.into_parts();
         let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
+        content_language(program, lang, &mut out);
         if let Some(a) = new_anon {
             set_cookie(
                 &mut out,
@@ -1517,6 +1582,10 @@ impl App {
                 self.download(&live, i, &segs, query, req.headers(), &mut trace)
             }
             Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut trace).await,
+            Found::Hit(Target::Lang(i), _) => {
+                let query = req.uri().query().unwrap_or("");
+                choose_lang(&live, i, query, req.headers())
+            }
             Found::Hit(Target::OidcStart(i), _) => {
                 let query = req.uri().query().unwrap_or("").to_string();
                 self.oidc_start(&live, i, &query, req.headers(), peer).await
@@ -1885,6 +1954,7 @@ impl App {
         } else {
             format!("{path}?{query}")
         };
+        let lang = request_lang(program, headers);
         let body = Render {
             program,
             enums: &live.enums,
@@ -1899,6 +1969,7 @@ impl App {
             input: &input,
             slot: "",
             csrf: &csrf,
+            lang,
         }
         .page(page);
         let body = if program.live {
@@ -1907,6 +1978,7 @@ impl App {
             body
         };
         let mut resp = html(StatusCode::OK, body);
+        content_language(program, lang, &mut resp);
         if let Some(a) = new_anon {
             set_cookie(
                 &mut resp,

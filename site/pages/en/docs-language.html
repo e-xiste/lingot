@@ -233,6 +233,37 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 <li>An element marked <code>lingot-live</code> updates itself when an action writes to a table the page reads: see <a href="/docs/runtime/#live">live updates</a>.</li>
 </ul>
 
+<h2 id="translations">Translations</h2>
+<p>An application can speak several languages: its text then comes from catalogs, one per language, all checked at compile time.</p>
+```toml
+# lingot.toml: the first language is the default
+[i18n]
+languages = "en fr"
+```
+```toml
+# messages/en.toml; messages/fr.toml has the same keys
+nav.home = "Home"
+lang.fr = "Français"
+note.by = "Note by {name}, on {at}"
+note.likes.one = "{count} like"
+note.likes.other = "{count} likes"
+```
+```html
+<html lang="{{request.lang}}">
+<a href="/">{{t 'nav.home'}}</a>
+<p title="{{t 'note.by' name=n.author at=n.created_at}}">{{t 'note.likes' count=n.likes}}</p>
+<a href="/_lingot/lang/fr?then={{request.path}}">{{t 'lang.fr'}}</a>
+```
+<ul>
+<li>Supported languages: <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>it</code>, <code>pt</code>, <code>nl</code>, <code>ja</code>, <code>zh</code>, <code>ko</code>. One catalog <code>messages/&lt;code&gt;.toml</code> per language: one <code>key = "text"</code> line per message, <code>{name}</code> parameters, no tags. Everything is escaped.</li>
+<li>Every key exists in every language, with the same parameters, and is used at least once (E0228). A call gives every parameter of the message, each by a path (E0227).</li>
+<li>Plurals: <code>key.one</code> and <code>key.other</code> (<code>ja</code>, <code>zh</code>, <code>ko</code>: <code>.other</code> only), chosen by <code>count=</code>, an <code>int</code>. In French, 0 and 1 are singular.</li>
+<li>Inside a message, numbers and dates are written for the language: <code>12,345</code> or <code>12 345</code>, <code>December 8, 2026 at 2:05 PM</code> or <code>8 décembre 2026 à 14:05</code>, in the application's time zone. A boolean or an enum is translated by choosing the message with <code>{{#if}}</code>.</li>
+<li>Language of a request: the one chosen through the <code>/_lingot/lang/&lt;code&gt;</code> link (a cookie, one year), otherwise the browser's <code>Accept-Language</code> header, otherwise the first one. <code>{{request.lang}}</code> gives it and the response carries <code>Content-Language</code>.</li>
+<li>With two languages or more, text written directly in a template (content, <code>alt</code>, <code>title</code>, <code>placeholder</code>, <code>aria-label</code>) does not compile (E0516), and <code>&lt;html&gt;</code> carries <code>lang="{{request.lang}}"</code> (E0515).</li>
+<li>Limits: Lingot's own error pages stay in English, <code>&lt;meta&gt;</code> is not translated, no regional variants (<code>fr-CA</code>) and no languages with other plural forms.</li>
+</ul>
+
 <h2 id="static">Static files</h2>
 <p>The <code>static/</code> folder, next to <code>templates/</code>, is served under <code>/static/&lt;name&gt;</code>.</p>
 ```html

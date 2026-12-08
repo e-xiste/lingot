@@ -1,12 +1,12 @@
-<h1>Comptes commençant par « {{params.q}} »</h1>
+<h1>{{t 'search.results' q=params.q}}</h1>
 <form method="get" action="/search/results">
   <input name="q" minlength="2" required value="{{params.q}}">
-  <button>Chercher</button>
+  <button>{{t 'search.submit'}}</button>
 </form>
 <ul>
   {{#each results.rows as u}}
-  <li><a class="person" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img class="avatar small" src="/u/{{u.handle}}/avatar" alt="" width="24" height="24">{{else}}<span class="avatar small none" aria-hidden="true">{{u.handle}}</span>{{/if}} {{u.name}} @{{u.handle}}</a> ({{u.follower_count}} abonnés)</li>
+  <li><a class="person" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img class="avatar small" src="/u/{{u.handle}}/avatar" alt="" width="24" height="24">{{else}}<span class="avatar small none" aria-hidden="true">{{u.handle}}</span>{{/if}} {{u.name}} @{{u.handle}}</a> ({{t 'profile.followers' count=u.follower_count}})</li>
   {{else}}
-  <li>Aucun compte.</li>
+  <li>{{t 'search.none'}}</li>
   {{/each}}
 </ul>

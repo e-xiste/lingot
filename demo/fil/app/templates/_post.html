@@ -3,19 +3,19 @@
   <div class="content">
   <p class="meta">
     <a href="/u/{{p.author.handle}}"><strong>{{p.author.name}}</strong> @{{p.author.handle}}</a>
-    · <a href="/p/{{p.id}}">{{p.created_at}}</a>
-    {{#if p.reply_to}}· <a href="/p/{{p.reply_to}}">en réponse</a>{{/if}}
+    · <a href="/p/{{p.id}}">{{t 'common.when' at=p.created_at}}</a>
+    {{#if p.reply_to}}· <a href="/p/{{p.reply_to}}">{{t 'post.in_reply'}}</a>{{/if}}
   </p>
   <p class="body">{{p.body}}</p>
-  {{#if p.has_photo}}<a href="/p/{{p.id}}"><img class="photo" src="/p/{{p.id}}/photo" alt="Photo jointe par @{{p.author.handle}}" loading="lazy"></a>{{/if}}
+  {{#if p.has_photo}}<a href="/p/{{p.id}}"><img class="photo" src="/p/{{p.id}}/photo" alt="{{t 'post.photo_alt' handle=p.author.handle}}" loading="lazy"></a>{{/if}}
   <p class="actions">
-    {{p.like_count}} j'aime · <a href="/p/{{p.id}}">{{p.reply_count}} réponses</a>
+    {{t 'post.likes' count=p.like_count}} · <a href="/p/{{p.id}}">{{t 'post.replies' count=p.reply_count}}</a>
   </p>
   {{#if session.user_id}}
   {{#if p.liked}}
-  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>Je n'aime plus</button></form>
+  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>{{t 'post.unlike'}}</button></form>
   {{else}}
-  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>J'aime</button></form>
+  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{p.id}}"><button>{{t 'post.like'}}</button></form>
   {{/if}}
   {{/if}}
   </div>

@@ -1,9 +1,9 @@
-<h1>Inscription</h1>
+<h1>{{t 'signup.title'}}</h1>
 <form lingot-action="register">
-  <label>E-mail <input type="email" name="email" required></label>
-  <label>Mot de passe <input type="password" name="password" minlength="8" required></label>
-  <label>Identifiant <input name="handle" minlength="3" maxlength="15" required></label>
-  <label>Nom affiché <input name="name" maxlength="50" required></label>
-  <button>Créer le compte</button>
+  <label>{{t 'account.email'}} <input type="email" name="email" required></label>
+  <label>{{t 'account.password'}} <input type="password" name="password" minlength="8" required></label>
+  <label>{{t 'signup.handle'}} <input name="handle" minlength="3" maxlength="15" required></label>
+  <label>{{t 'signup.name'}} <input name="name" maxlength="50" required></label>
+  <button>{{t 'signup.submit'}}</button>
 </form>
-<a href="/login">Déjà un compte ?</a>
+<a href="/login">{{t 'signup.have_account'}}</a>

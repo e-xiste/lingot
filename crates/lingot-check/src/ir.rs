@@ -50,6 +50,9 @@ pub struct Config {
     /// Sections `[oidc.<nom>]` : fournisseurs d'identité, dans l'ordre du
     /// fichier. Vide sans section.
     pub oidc: Vec<OidcProvider>,
+    /// `[i18n] languages` : codes des langues servies, la première par
+    /// défaut. Vide sans la section : l'application n'a pas de catalogues.
+    pub languages: Vec<String>,
 }
 
 /// `[monitor.alerts]` : seuils de la supervision et webhook prévenu quand
@@ -1421,6 +1424,8 @@ pub enum Src {
     /// `request.input.<nom>` : la valeur saisie dans ce champ lors du
     /// dernier échec (ni mot de passe, ni fichier).
     RequestInput(String),
+    /// `request.lang` : le code de la langue choisie pour la requête.
+    RequestLang,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1464,6 +1469,14 @@ pub enum Op {
     /// Place du contenu dans une mise en page d'erreur : le titre et la
     /// phrase de l'erreur.
     Slot,
+    /// Message `key` (rang dans `I18n::keys`) dans la langue de la requête ;
+    /// les valeurs des paramètres dans l'ordre de `MsgKey::params`, avec
+    /// leur type (qui choisit la mise en forme).
+    Msg {
+        key: usize,
+        args: Vec<(Src, ColType)>,
+        ctx: EscCtx,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1497,6 +1510,8 @@ pub struct Program {
     /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
     /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
     pub authority: Vec<AuthorityCol>,
+    /// Traductions : langues et catalogues compilés ; `None` sans `[i18n]`.
+    pub i18n: Option<crate::i18n::I18n>,
 }
 
 /// Une colonne qui désigne une ligne : une règle d'accès ne s'appuie sur

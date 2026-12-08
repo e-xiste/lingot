@@ -66,6 +66,7 @@ path = "data/notes.redb"
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>
 <tr><th><code>[monitor.alerts]</code></th><td>absent</td><td>Alerts of the <a href="/docs/runtime/#monitoring">monitoring</a>: <code>webhook</code>, <code>secret</code>, and at least one threshold among <code>error_rate_percent</code>, <code>p95_ms</code>, <code>jobs_pending</code>.</td></tr>
+<tr><th><code>[i18n] languages</code></th><td>absent</td><td>Languages of the application, the first one by default (<a href="/docs/language/#translations">translations</a>).</td></tr>
 <tr><th><code>[api.errors]</code></th><td>empty</td><td>Renames server error codes in the JSON (<a href="/docs/data/#shape">response shape</a>).</td></tr>
 </tbody>
 </table>

@@ -145,6 +145,8 @@ pub struct Planned {
 
 pub struct Compiler<'a> {
     pub files: &'a [String],
+    /// Messages des catalogues, pour juger les `{{t ...}}` des gabarits.
+    pub messages: crate::i18n::Keys,
     pub errs: Vec<Diagnostic>,
     pub schema: Schema,
     pub enum_vals: Vec<Vec<String>>,

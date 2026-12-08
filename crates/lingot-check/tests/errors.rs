@@ -571,6 +571,22 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             "<a href=\"/_lingot/oidc/acme/start\">Acme</a>",
             TOML,
         ),
+        // Traductions (8 décembre 2026). E0228 (catalogues entre eux) a son
+        // propre test : il lui faut des catalogues (`tests/i18n.rs`).
+        (
+            "E0109",
+            "",
+            HOME,
+            "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[i18n]\nlanguages = \"en\"\n",
+        ),
+        ("E0227", "", "<p>{{t 'notes.title'}}</p>", TOML),
+        ("E0515", "", "<a href=\"/_lingot/lang/en\">en</a>", TOML),
+        (
+            "E0516",
+            "",
+            HOME,
+            "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[i18n]\nlanguages = \"en fr\"\n",
+        ),
         (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",
@@ -651,6 +667,8 @@ fn every_error_code_has_a_minimal_trigger() {
     seen.push("E0107");
     // E0108 et E0509 (fichiers statiques) aussi : voir `static_files_are_checked`.
     seen.extend(["E0108", "E0509"]);
+    // E0228 (catalogues de messages) aussi : voir `tests/i18n.rs`.
+    seen.push("E0228");
     for (code, _) in CATALOG {
         assert!(seen.contains(code), "no test case triggers {code}");
     }

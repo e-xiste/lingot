@@ -38,6 +38,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         effects_timeout_seconds: crate::ir::EFFECTS_TIMEOUT_DEFAULT,
         monitor_alerts: None,
         oidc: Vec::new(),
+        languages: Vec::new(),
     };
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
@@ -119,7 +120,15 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
             if !matches!(
                 section.as_str(),
-                "server" | "auth" | "data" | "operator" | "uploads" | "effects" | "api.errors" | "monitor.alerts"
+                "server"
+                    | "auth"
+                    | "data"
+                    | "operator"
+                    | "uploads"
+                    | "effects"
+                    | "api.errors"
+                    | "monitor.alerts"
+                    | "i18n"
             ) {
                 fail(
                     ln,
@@ -129,7 +138,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]` and `[oidc.<name>]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -221,6 +230,45 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "i18n.languages" => {
+                let codes: Option<Vec<String>> = as_str(val)
+                    .map(|s| s.split(' ').map(String::from).collect::<Vec<_>>())
+                    .filter(|v| v.iter().all(|c| !c.is_empty()));
+                let known = crate::i18n::known_codes();
+                match codes {
+                    None => {
+                        fail(
+                            ln,
+                            "`languages` must be quoted language codes separated by one space".into(),
+                            &format!(
+                                "write `languages = \"en fr\"`: the first language is the default one; known codes: {known}"
+                            ),
+                        );
+                        ok = false;
+                    }
+                    Some(codes) => {
+                        if let Some(bad) = codes.iter().find(|c| crate::i18n::locale(c).is_none()) {
+                            fail(
+                                ln,
+                                format!("`{bad}` is not a language that Lingot knows"),
+                                &format!(
+                                    "use lowercase two-letter codes among {known}; regional variants (`en-GB`, `pt-PT`) and languages with other plural forms are not in v0"
+                                ),
+                            );
+                            ok = false;
+                        } else if let Some(twice) = codes.iter().enumerate().find(|(i, c)| codes[..*i].contains(c)) {
+                            fail(
+                                ln,
+                                format!("language `{}` is listed twice", twice.1),
+                                "list each language once; the first is the default one",
+                            );
+                            ok = false;
+                        } else {
+                            cfg.languages = codes;
+                        }
+                    }
+                }
+            }
             "server.port" => match val.parse::<u16>() {
                 Ok(p) if p > 0 => cfg.port = p,
                 _ => {

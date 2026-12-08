@@ -221,6 +221,8 @@ pub struct Routes {
     /// Rang de la première route OIDC (`start`, puis `callback`, par
     /// fournisseur).
     oidc: usize,
+    /// Rang de la première route de choix de la langue.
+    langs: usize,
 }
 
 pub fn method_name(m: Method) -> &'static str {
@@ -282,6 +284,15 @@ impl Routes {
                 true,
             ));
         }
+        // Choix de la langue : une route par langue déclarée.
+        let langs = list.len();
+        for code in &p.config.languages {
+            list.push(RouteStats::new(
+                format!("GET /_lingot/lang/{code}"),
+                Kind::Lingot,
+                false,
+            ));
+        }
         Routes {
             list,
             pages,
@@ -289,6 +300,7 @@ impl Routes {
             apis,
             forms,
             oidc,
+            langs,
         }
     }
 
@@ -307,6 +319,7 @@ impl Routes {
             Some(Target::Monitor | Target::MonitorJson | Target::MonitorLogs) => MONITOR,
             Some(Target::OidcStart(i)) => self.oidc + 2 * i,
             Some(Target::OidcCallback(i)) => self.oidc + 2 * i + 1,
+            Some(Target::Lang(i)) => self.langs + i,
         }
     }
 }
@@ -772,6 +785,7 @@ mod tests {
             apis: 0,
             forms: Vec::new(),
             oidc: 1,
+            langs: 1,
         };
         let m = Monitor::new(Arc::default());
         std::thread::scope(|s| {

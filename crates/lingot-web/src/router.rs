@@ -35,6 +35,9 @@ pub enum Target {
     OidcStart(usize),
     /// Retour du fournisseur : `GET /_lingot/oidc/<nom>/callback`.
     OidcCallback(usize),
+    /// Choix de la langue `i` de `[i18n] languages` :
+    /// `GET /_lingot/lang/<code>`.
+    Lang(usize),
 }
 
 #[derive(Default)]
@@ -158,6 +161,14 @@ impl Router {
                 Method::Get,
                 false,
                 Target::OidcCallback(i),
+            );
+        }
+        for (i, code) in p.config.languages.iter().enumerate() {
+            r.add(
+                &[Some("_lingot"), Some("lang"), Some(code.as_str())],
+                Method::Get,
+                false,
+                Target::Lang(i),
             );
         }
         // Réservée à l'opérateur : sans le secret, la route n'existe pas.

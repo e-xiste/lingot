@@ -2069,6 +2069,18 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
         },
         ("session", [_, f]) if f == "user_id" => Some(Resolved::Scalar(Src::SessionUser, ColType::Id)),
         ("request", [_, f]) if f == "path" => Some(Resolved::Scalar(Src::RequestPath, ColType::Text)),
+        ("request", [_, f]) if f == "lang" => {
+            if matches!(c.messages, crate::i18n::Keys::Absent) {
+                c.err(
+                    "E0505",
+                    span,
+                    "`request.lang` is the language of the request, and the application declares no language",
+                    "declare the languages in `lingot.toml`: `[i18n]` then `languages = \"en fr\"` (the first is the default), with one catalog `messages/<code>.toml` each; or write the language literally: `<html lang=\"en\">`",
+                );
+                return None;
+            }
+            Some(Resolved::Scalar(Src::RequestLang, ColType::Text))
+        }
         ("request", [_, f]) if f == "error" => Some(Resolved::Scalar(Src::RequestError, ColType::Text)),
         ("request", [_, f]) if f == "error_field" => Some(Resolved::Scalar(Src::RequestErrorField, ColType::Text)),
         ("request", [_, i, name]) if i == "input" => {
@@ -2095,6 +2107,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     "params.<name>",
                     "session.user_id",
                     "request.path",
+                    "request.lang",
                     "request.error",
                     "request.error_field",
                     "request.input.<field>",
@@ -2111,6 +2124,173 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
             None
         }
     }
+}
+
+/// Un appel de message `{{t 'clé' nom=chemin}}` (E0227). `Some(None)` :
+/// catalogues fautifs, l'appel n'est pas jugé ; `None` : erreur signalée.
+fn message(
+    c: &mut Compiler,
+    env: &TEnv,
+    key: &str,
+    args: &[(String, Vec<String>)],
+    ctx: lingot_syntax::template::EscCtx,
+    span: Span,
+) -> Option<Option<Op>> {
+    let i18n = match &c.messages {
+        crate::i18n::Keys::Ready(i) => i,
+        crate::i18n::Keys::Broken => return Some(None),
+        crate::i18n::Keys::Absent => {
+            c.err(
+                "E0227",
+                span,
+                format!("message `{key}`, but the application declares no language"),
+                format!(
+                    "declare the languages in `lingot.toml` (`[i18n]` then `languages = \"en\"`, the first is the default) and write `messages/en.toml` with the line `{key} = \"...\"`"
+                ),
+            );
+            return None;
+        }
+    };
+    let Some(ki) = i18n.key(key) else {
+        let base = key
+            .rsplit_once('.')
+            .filter(|(_, f)| *f == "one" || *f == "other")
+            .map(|b| b.0);
+        if let Some(base) = base.filter(|b| i18n.key(b).is_some()) {
+            c.err(
+                "E0227",
+                span,
+                format!("`{key}` is one form of the plural message `{base}`"),
+                format!(
+                    "call the message itself with its number, and Lingot picks the form: `{{{{t '{base}' count=...}}}}`"
+                ),
+            );
+            return None;
+        }
+        let head = key.split('.').next().unwrap_or("");
+        let near: Vec<String> = i18n
+            .keys
+            .iter()
+            .filter(|k| k.name.split('.').next() == Some(head))
+            .take(8)
+            .map(|k| format!("`{}`", k.name))
+            .collect();
+        let default = &i18n.langs[0].code;
+        c.err(
+            "E0227",
+            span,
+            format!("unknown message `{key}`"),
+            if near.is_empty() {
+                format!("add `{key} = \"...\"` to `messages/{default}.toml` and its translation to every other catalog")
+            } else {
+                format!(
+                    "keys that start with `{head}.`: {}; or add `{key}` to every catalog",
+                    near.join(", ")
+                )
+            },
+        );
+        return None;
+    };
+    let mk = i18n.keys[ki].clone();
+    let mut ok = true;
+    let wanted = |mk: &crate::i18n::MsgKey| {
+        if mk.params.is_empty() {
+            format!("`{{{{t '{}'}}}}` takes no parameter", mk.name)
+        } else {
+            format!(
+                "write `{{{{t '{}' {}}}}}`",
+                mk.name,
+                mk.params
+                    .iter()
+                    .map(|p| format!("{p}=..."))
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            )
+        }
+    };
+    for (name, _) in args {
+        if !mk.params.contains(name) {
+            c.err(
+                "E0227",
+                span,
+                format!("message `{key}` has no parameter `{name}`"),
+                wanted(&mk),
+            );
+            ok = false;
+        }
+    }
+    let mut out = Vec::with_capacity(mk.params.len());
+    for (pi, p) in mk.params.iter().enumerate() {
+        let Some((_, path)) = args.iter().find(|a| a.0 == *p) else {
+            c.err(
+                "E0227",
+                span,
+                if mk.count == Some(pi) {
+                    format!("plural message `{key}` is called without `count`")
+                } else {
+                    format!("message `{key}` is called without its parameter `{p}`")
+                },
+                wanted(&mk),
+            );
+            ok = false;
+            continue;
+        };
+        match resolve(c, env, path, span) {
+            Some(Resolved::Scalar(src, ty)) => {
+                let fits = if mk.count == Some(pi) {
+                    ty == ColType::Int
+                } else {
+                    matches!(
+                        ty,
+                        ColType::Text
+                            | ColType::Int
+                            | ColType::Id
+                            | ColType::Decimal(_)
+                            | ColType::Date
+                            | ColType::Timestamp
+                    )
+                };
+                if !fits {
+                    let shown = path.join(".");
+                    c.err(
+                        "E0227",
+                        span,
+                        if mk.count == Some(pi) {
+                            format!("`count` of message `{key}` is `{shown}`, which is not an `int`")
+                        } else {
+                            format!("parameter `{p}` of message `{key}` is `{shown}`, which a message cannot write")
+                        },
+                        if mk.count == Some(pi) {
+                            "pass the number that chooses the plural form, an `int` column such as `count=post.likes`".to_string()
+                        } else {
+                            "a message writes text, numbers, decimals, dates and timestamps; for a boolean or an enum value, choose the message with `{{#if x == 'value'}}{{t 'a'}}{{else}}{{t 'b'}}{{/if}}`".to_string()
+                        },
+                    );
+                    ok = false;
+                } else {
+                    out.push((src, ty));
+                }
+            }
+            Some(Resolved::List(..) | Resolved::Values(..)) => {
+                c.err(
+                    "E0227",
+                    span,
+                    format!("parameter `{p}` of message `{key}` is a list"),
+                    format!(
+                        "pass one value; iterate with `{{{{#each {} as item}}}}` and call the message inside",
+                        path.join(".")
+                    ),
+                );
+                ok = false;
+            }
+            None => ok = false,
+        }
+    }
+    ok.then_some(Some(Op::Msg {
+        key: ki,
+        args: out,
+        ctx,
+    }))
 }
 
 /// Un `json` comparé dans un gabarit : E0505, avec la lecture à faire dans
@@ -2288,6 +2468,12 @@ fn compile_nodes(
     for n in nodes {
         match n {
             TNode::Text(t) => out.push(Op::Text(t.clone())),
+            TNode::Msg { key, args, ctx, span } => match message(c, env, key, args, *ctx, *span) {
+                Some(Some(op)) => out.push(op),
+                // Catalogues fautifs : leurs erreurs suffisent.
+                Some(None) => {}
+                None => ok = false,
+            },
             TNode::Out { path, ctx, span } => match resolve(c, env, path, *span) {
                 Some(Resolved::Scalar(src, ty)) => out.push(Op::Out { src, ty, ctx: *ctx }),
                 Some(Resolved::List(..) | Resolved::Values(..)) => {

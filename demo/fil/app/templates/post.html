@@ -1,22 +1,22 @@
-{{#if post.reply_to}}<p><a href="/p/{{post.reply_to}}">Voir le message cité</a></p>{{/if}}
+{{#if post.reply_to}}<p><a href="/p/{{post.reply_to}}">{{t 'post.see_quoted'}}</a></p>{{/if}}
 <article class="post main">
   <a class="face" href="/u/{{post.author.handle}}">{{#if post.author.has_avatar}}<img class="avatar" src="/u/{{post.author.handle}}/avatar" alt="" width="40" height="40">{{else}}<span class="avatar none" aria-hidden="true">{{post.author.handle}}</span>{{/if}}</a>
   <div class="content">
   <p class="meta">
     <a href="/u/{{post.author.handle}}"><strong>{{post.author.name}}</strong> @{{post.author.handle}}</a>
-    · {{post.created_at}}
+    · {{t 'common.when' at=post.created_at}}
   </p>
   <p class="body">{{post.body}}</p>
-  {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="photo" src="/p/{{post.id}}/photo" alt="Photo jointe par @{{post.author.handle}}"></a>{{/if}}
-  <p class="actions">{{post.like_count}} j'aime · {{post.reply_count}} réponses</p>
+  {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="photo" src="/p/{{post.id}}/photo" alt="{{t 'post.photo_alt' handle=post.author.handle}}"></a>{{/if}}
+  <p class="actions">{{t 'post.likes' count=post.like_count}} · {{t 'post.replies' count=post.reply_count}}</p>
   {{#if session.user_id}}
   {{#if post.liked}}
-  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>Je n'aime plus</button></form>
+  <form lingot-action="unlike_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>{{t 'post.unlike'}}</button></form>
   {{else}}
-  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>J'aime</button></form>
+  <form lingot-action="like_post"><input type="hidden" name="post_id" value="{{post.id}}"><button>{{t 'post.like'}}</button></form>
   {{/if}}
   {{#if post.mine}}
-  <form lingot-action="delete_post" lingot-then="/"><input type="hidden" name="post_id" value="{{post.id}}"><button>Supprimer</button></form>
+  <form lingot-action="delete_post" lingot-then="/"><input type="hidden" name="post_id" value="{{post.id}}"><button>{{t 'post.delete'}}</button></form>
   {{/if}}
   {{/if}}
   </div>
@@ -24,19 +24,19 @@
 {{#if session.user_id}}
 <form lingot-action="publish">
   <input type="hidden" name="reply_to" value="{{post.id}}">
-  <textarea name="body" maxlength="280" required placeholder="Répondre">{{request.input.body}}</textarea>
-  <label class="attach">Photo (facultative) <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
-  <button>Répondre</button>
+  <textarea name="body" maxlength="280" required placeholder="{{t 'compose.reply'}}">{{request.input.body}}</textarea>
+  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+  <button>{{t 'compose.reply'}}</button>
 </form>
 {{/if}}
-<h2>Réponses</h2>
+<h2>{{t 'post.replies_title'}}</h2>
 <section lingot-live>
   {{#each replies.rows as p}}
   {{> post}}
   {{else}}
-  <p>Aucune réponse.</p>
+  <p>{{t 'post.no_replies'}}</p>
   {{/each}}
   {{#if replies.next_cursor}}
-  <a href="/p/{{post.id}}?cursor={{replies.next_cursor}}">Suivantes</a>
+  <a href="/p/{{post.id}}?cursor={{replies.next_cursor}}">{{t 'common.next'}}</a>
   {{/if}}
 </section>

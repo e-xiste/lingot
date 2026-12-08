@@ -23,6 +23,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/supervision.md"),
     ),
     (
+        "traductions",
+        "Plusieurs langues : catalogues messages/<code>.toml, {{t 'clé'}}, pluriels, dates et nombres, choix de la langue",
+        include_str!("../resources/recettes/traductions.md"),
+    ),
+    (
         "migrations",
         "Changer le schéma d'une base remplie : lingot migrate, déclarations migrate",
         include_str!("../resources/recettes/migrations.md"),

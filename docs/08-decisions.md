@@ -1946,3 +1946,37 @@ Le temps d'une action (≈ 130 µs) est surtout du temps noyau du `fsync`, dont 
 **Fusion avec main (55118af, rapports 40 et 41, OIDC).** Les routes `GET /_lingot/oidc/<nom>/start` et `/callback` sont deux routes déclarées de la supervision par fournisseur (genre `lingot`) : jamais `code`, `state` ni le secret du client dans les mesures ni le journal (vérifié dans `traffic_is_counted_by_declared_route_without_values`). Les essais OIDC écoutent les requêtes par `App::with_secrets(.., Some(tx), ..)` : `LogLine` reste, comme copie pour les essais, à côté du journal (en service : `None`). Nombre de ressources MCP : 33 (recettes `oidc` et `supervision`), changement délibéré de `crates/lingot-mcp/tests/mcp.rs`.
 
 Reste ouvert : pas d'export Prometheus/OpenTelemetry (complément facultatif possible) ; les percentiles par route du tableau sont « depuis le démarrage » (les séries par route n'en gardent que le p95) ; les alertes ne couvrent ni la mémoire ni le disque ; pas d'événement de journal pour une migration (elle se fait serveur arrêté, par `lingot migrate`, qui l'affiche déjà).
+
+## Traductions (8 décembre 2026)
+
+Tranche « Traductions » de la feuille de route. Spécification : `docs/02-langage-v0.md`, section « Traductions » ; architecture : `docs/03-architecture-v0.md`. Aucune dépendance nouvelle : l'analyseur des catalogues, les règles de pluriel et les formats sont écrits à la main (environ 600 lignes), pour dix langues.
+
+**Forme retenue.** `[i18n] languages = "fr en"` dans `lingot.toml` ; un catalogue `messages/<code>.toml` par langue ; `{{t 'clé' nom=chemin}}` dans les gabarits ; `{{request.lang}}` ; lien `GET /_lingot/lang/<code>?then=...`. Codes nouveaux : E0109, E0227, E0228, E0515, E0516.
+
+**Décisions et alternatives écartées.**
+
+- **Catalogues TOML plats, une ligne par clé.** Écartés : JSON (guillemets et virgules, pas de commentaire), YAML (ambigu, dépendance), sections TOML `[nav]` (deux façons d'écrire la même clé ; un agent qui cherche `nav.home` la trouve par `grep`), gettext `.po` (la clé y est le texte source : renommer le texte casse toutes les langues).
+- **Clé entre apostrophes simples.** `{{t "x"}}` serait refusé dans un attribut `title="..."`, où l'appel est le plus utile ; une seule forme, E0120 propose l'autre.
+- **Paramètres par nom, valeurs par chemin seulement.** Un littéral dans l'appel serait du texte en dur qui échappe au catalogue. Tous les paramètres d'un message sont exigés, aucun de plus : un oubli est une faute de compilation, pas un `{name}` affiché.
+- **Pas d'ICU MessageFormat.** `{count, plural, one {...}}` imbriqué dans le texte est puissant mais difficile à vérifier et à écrire juste ; deux clés `.one`/`.other` suffisent aux dix langues admises. Les langues à d'autres formes (`few`, `many` : polonais, russe, arabe...) sont hors v0 plutôt que mal servies ; « many » du CLDR (millions en français) est rendu par `other`.
+- **Les catalogues doivent s'accorder, et toute clé doit servir.** Strict : une clé inutilisée est une erreur (E0228), pas un avertissement, pour qu'un catalogue ne dérive pas du code. La clé absente est dite dans le fichier qui la manque.
+- **Texte en dur refusé à deux langues (E0516).** Sans cette règle, la promesse « l'application est traduite » ne se vérifie pas. Seuls comptent les lettres ; ponctuation, nombres, symboles et références HTML restent libres. Une application d'une seule langue peut déclarer `[i18n]` (pour les formats) sans la règle.
+- **`<html lang="{{request.lang}}">` exigé (E0515).** Lecteurs d'écran et moteurs ; une valeur fixe serait fausse dans l'autre langue.
+- **Formats seulement dans les messages.** Changer la sortie de `{{x}}` selon la langue aurait changé des pages existantes et rendu un `int` différent dans un `value="..."` de formulaire. Un `bool` ou une énumération n'ont pas de traduction neutre : refusés, le gabarit choisit le message par `{{#if}}`.
+- **Préférence par cookie, puis `Accept-Language`, puis défaut.** Écartés : un préfixe d'URL `/en/...` (double toutes les routes, liens et règles d'API ; le routeur et les vérifications de liens devraient le connaître partout), un paramètre `?lang=` (à propager dans chaque lien et formulaire), une colonne de compte (une lecture de plus par requête, une clé de configuration de plus ; le cookie suit déjà la personne sur son navigateur et `Accept-Language` couvre le premier passage).
+- **Changement de langue par `GET`, sans CSRF.** Ce n'est qu'une préférence d'affichage, sans écriture en base ; un `POST` obligerait un formulaire par langue. `then` n'admet qu'un chemin local (redirection ouverte impossible), tout autre paramètre répond 400.
+- **Pas de traduction dans `<meta>`.** Toute interpolation y reste interdite ; la description d'une page reste dans la langue par défaut. Limite consignée plutôt qu'une exception à la règle.
+- **Pages d'erreur intégrées en anglais.** Leur phrase vient du serveur ; une page d'erreur rendue dans la mise en page porte tout de même `lang` et `Content-Language` de la requête.
+
+**Changements délibérés de tests.**
+
+- `crates/lingot-check/tests/errors.rs` : cas ajoutés pour E0109, E0227, E0515, E0516 ; E0228 (qui demande deux catalogues) est couvert par `crates/lingot-check/tests/i18n.rs` et inscrit comme vu dans la liste. Aucun cas existant modifié.
+- `crates/lingot-mcp/tests/mcp.rs` : 33 → 34 ressources, pour la recette `lingot://recettes/traductions`.
+
+**MCP.** Recette `traductions` (1 492 octets). `spec.md` : une ligne « Langues » dans les gabarits ; compensée par trois renvois raccourcis, 19 488 octets (< 19 500). Fiches E0109, E0227, E0228, E0515, E0516 ajoutées ; la fiche E0130 mentionne `[i18n]`.
+
+**Démo Fil.** Bilingue français et anglais : 83 clés par langue, sélecteur de langue dans l'en-tête, compteurs au pluriel, dates écrites selon la langue. Comptes de `lingot check` inchangés (6/12/10/11/17).
+
+**Tests ajoutés.** `lingot-check` : 5 unitaires (`i18n.rs` : pluriels, formats, analyseur), 8 de bout en bout (`tests/i18n.rs`), 4 cas dans `tests/errors.rs`. `lingot-web` : 2 unitaires (négociation, formats), 3 de bout en bout (`tests/i18n.rs` : langue choisie, page 404 dans la mise en page, lien de langue et cookie, pluriels et dates au fuseau de Paris, échappement en attribut).
+
+**Hors v0.** Variantes régionales, langues à d'autres pluriels, accolade littérale dans un message, traduction des messages d'erreur de Lingot, langue stockée dans le compte, sens d'écriture droite à gauche.

@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 mod effects;
 mod flash;
+pub mod lang;
 mod limiter;
 pub mod live;
 pub mod monitor;
@@ -177,6 +178,7 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     visit(app_dir);
     visit(&app_dir.join("templates"));
     visit(&app_dir.join("static"));
+    visit(&app_dir.join("messages"));
     Some((newest, count))
 }
 
