@@ -883,7 +883,7 @@ Lingot écrit `enctype="multipart/form-data"` sur le formulaire ; l'écrire à l
 
 Le champ d'un paramètre `file` est un `<input type="file" name="...">`, un seul, avec un `type` littéral et sans `multiple` ; un champ `type="file"` ne nomme qu'un paramètre `file` (E0507). Un paramètre `file` obligatoire sans champ : E0504.
 
-Le corps est analysé strictement (RFC 7578). La frontière est obligatoire, de 1 à 70 caractères. Chaque partie est `Content-Disposition: form-data` avec `name`, plus `filename` pour le fichier et lui seul ; elle peut porter un `Content-Type`, qui n'est pas lu. Réponse 400 (`bad_body`) : frontière absente ou invalide, corps tronqué ou mal formé, en-têtes de partie de plus de 1024 octets ou inconnus, deux parties du même nom, partie qui n'est pas un champ du formulaire, fichier là où un texte est attendu ou l'inverse. Un formulaire à fichier posté dans un autre encodage, ou l'inverse : 415. Le jeton CSRF et les champs cachés (`_csrf`, `_back`, `_then`) se lisent dans le même corps ; le jeton reste exigé (403).
+Le corps est analysé strictement (RFC 7578). La frontière est obligatoire, de 1 à 70 caractères. Chaque partie est `Content-Disposition: form-data` avec `name`, plus `filename` pour le fichier et lui seul ; elle peut porter un `Content-Type`, qui n'est pas lu. Réponse 400 (`bad_body`) : frontière absente ou invalide, corps tronqué ou mal formé, en-têtes de partie de plus de 1024 octets ou inconnus, deux parties du même nom, partie qui n'est pas un champ du formulaire, fichier là où un texte est attendu ou l'inverse. Un formulaire à fichier posté dans un autre encodage, ou l'inverse : 415. Le jeton CSRF et les champs cachés (`_csrf`, `_back`, `_then`, `_form`) se lisent dans le même corps ; le jeton reste exigé (403).
 
 Un champ fichier laissé vide (ni nom, ni octet) vaut `null` : le paramètre prend son défaut, ou l'action échoue avec `invalid_param` s'il est obligatoire.
 
@@ -2468,12 +2468,12 @@ Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de st
 theme = "aura"       # seul préréglage pour l'instant
 primary = "indigo"   # palette de la couleur primaire ; défaut emerald
 dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
-max_css_bytes = 60000        # plafond de la feuille, défaut 60000
-max_css_gzip_bytes = 12000   # plafond compressée, défaut 12000
+max_css_bytes = 100000       # plafond de la feuille, défaut 100000
+max_css_gzip_bytes = 14000   # plafond compressée, défaut 14000
 ```
 
 - `primary` : une des 22 palettes de Tailwind (`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`).
-- Valeur inconnue, clé inconnue, nombre hors de 1000..1000000 : **E0130**, avec le nom voisin (`indgo` → `did you mean indigo?`).
+- Valeur inconnue, clé inconnue, nombre hors de 1000..1000000 : **E0130**, avec le nom voisin (`indgo` → `did you mean indigo?`, `primay` → `did you mean primary?`). Dans tout `lingot.toml`, une clé écrite deux fois dans sa section, ou une section ouverte deux fois (sauf `[oidc.<nom>]`), est refusée de même.
 - Jetons : les valeurs d'ExhaustiveUI (`{primary.color}`, `{form.field.border.color}`...) sont résolues à la vérification ; une référence inconnue ou un cycle est un défaut des données de Lingot, refusé à la construction (tests de `lingot-ui`). Les variables CSS suivent les noms de Tailwind 4 (`--color-indigo-600`, `--color-primary-500`, `--color-surface-200`, `--radius-md`) ; une valeur qui change avec le mode sombre devient `--ui-<jeton>`. La feuille ne déclare que les variables qu'elle lit.
 
 ### Composants : `ui="<composant> <option>..."`
@@ -2494,6 +2494,7 @@ max_css_gzip_bytes = 12000   # plafond compressée, défaut 12000
 | `textarea`, `select` | `<textarea>`, `<select>` natif | `small`, `large` ; `filled` ; `fluid` |
 | `checkbox`, `radio` | `<input type="checkbox">`, `<input type="radio">` | `small`, `large` ; `filled` |
 | `switch` | `<input type="checkbox">` (ajoute `role="switch"`) | |
+| `file` | `<input type="file">` | `fluid` |
 | `label` | `<label>` | |
 | `error` | `<small>`, `<p>`, `<span>`, `<div>` | |
 | `message` | `<div>`, `<p>`, `<section>`, `<aside>` | `success`, `warn`, `error`, `secondary`, `contrast` (défaut info ; `role="alert"` pour `error` et `warn`, sinon `status`) ; `outlined`, `simple` ; `small`, `large` |
@@ -2502,18 +2503,21 @@ max_css_gzip_bytes = 12000   # plafond compressée, défaut 12000
 | `badge` | `<span>` | gravités de `tag` ; `small`, `large`, `xlarge` |
 | `avatar` | `<img>`, `<span>` (la première lettre de son texte) | `large`, `xlarge` ; `circle` |
 
-Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`).
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`, `fileupload` → `file`).
 
 Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
 
-**Refusés (E0517)** : `ui` sans `[ui]` ; valeur interpolée ; composant ou option inconnus (nom voisin proposé) ; deux options d'un même groupe ; composant sur un élément qu'il n'admet pas ; `aria-invalid` ou `aria-describedby` écrits sur un champ `ui`, `id` écrit sur un `ui="error"` (Lingot les pose).
+Un gabarit (avec ou sans `[ui]`) ne contient aucun caractère de contrôle, sauf tabulation, saut de ligne, retour chariot et saut de page : **E0501**, avec la position. Les diagnostics montrent un caractère de contrôle venu de la source sous la forme `\u{1b}`, jamais brut.
+
+**Refusés (E0517)** : `ui` sans `[ui]` ; valeur interpolée ; composant ou option inconnus (nom voisin proposé) ; deux options d'un même groupe ; deux `class` sur l'élément, ou `class` sans valeur ; composant sur un élément qu'il n'admet pas ; `aria-invalid` ou `aria-describedby` écrits sur un champ `ui`, `id` écrit sur un `ui="error"` (Lingot les pose).
 
 **Accessibilité (E0518).**
 
-- Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`) a un libellé : il est dans un `<label>`, ou son `id` littéral est nommé par un `<label for>` du même gabarit, ou il porte `aria-label` ou `aria-labelledby`.
-- Un champ `ui` à `name` littéral dans un formulaire `lingot-action` est rendu, quand `request.error_field` le nomme, avec la classe `ui-invalid` et `aria-invalid="true"`.
-- `ui="error"` suit son champ dans le même formulaire : il est rendu seulement quand `request.error_field` nomme ce champ, reçoit `id="<action>-<champ>-error"`, et le champ reçoit `aria-describedby` vers lui. Un seul message par champ, fermé dans le même bloc (`{{#if}}`, `{{#each}}`), jamais vide.
-- Le focus visible (anneau `focus.ring` du thème) et les contrastes sont ceux d'Aura ; la feuille ne retire aucun contour.
+- Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé : il est dans un `<label>` qui porte un texte ou une interpolation, ou son `id` littéral est nommé par un `<label for>` non vide du même gabarit, ou il porte `aria-label` non vide, ou `aria-labelledby` vers un `id` littéral du gabarit.
+- Un champ `ui` à `name` littéral dans un formulaire `lingot-action` est rendu, quand ce formulaire a échoué et que `request.error_field` le nomme, avec la classe `ui-invalid` et `aria-invalid="true"`.
+- `ui="error"` suit son champ `ui` dans le même formulaire : il est rendu seulement quand ce formulaire a échoué et que `request.error_field` nomme ce champ, reçoit `id="<action>-<champ>-error"`, et le champ reçoit `aria-describedby` vers lui. Un seul message par champ, fermé dans le même bloc (`{{#if}}`, `{{#each}}`), avec un texte ou une interpolation, sans `hidden` ni `aria-hidden`. Un `<input>`, `<select>`, `<textarea>` ou `<button>` sans `ui` placé entre le champ et le message le sépare de lui : refusé (le message parlerait du mauvais champ).
+- **Le formulaire qui a échoué.** Un formulaire qui contient un champ `ui` nommé porte un champ caché de plus, `_form`, son rang parmi les formulaires de la même action dans la page (1, 2...). L'échec garde l'action et ce rang dans `lingot_flash` ; au retour, seuls les champs et messages du formulaire de même action et de même rang sont marqués. Deux formulaires `like` dans un `{{#each}}`, un formulaire de connexion dans l'en-tête et un autre dans la page : un seul est marqué, et les `id` restent uniques. `_form` absent ou invalide (client qui poste à la main) vaut 1. `request.error_field` et `request.error` restent lisibles partout, pour les conditions écrites par l'auteur. Limite : le rang se lit sur la page rendue de nouveau ; si une ligne s'ajoute avant le formulaire entre l'envoi et le retour, la marque passe au voisin.
+- Contrastes et focus : ceux d'Aura, relevés là où Aura reste sous les seuils du WCAG (1.4.11, 3:1 pour un contour qui dit où est le champ). Le contour d'un champ et le fond d'un interrupteur éteint passent à `surface.500` (`surface.600` au survol ; en sombre `surface.500`, survol `surface.400`), le contour d'un champ invalide en clair à `red.600`, et l'anneau de focus des champs devient un trait plein de 2 px de la couleur primaire (Aura n'en dessine aucun). Ces écarts vivent dans `crates/lingot-ui/data/lingot.tokens`. La feuille ne retire aucun contour. Texte atténué lisible dans les deux modes : `text-surface-500 dark:text-surface-400`.
 
 ### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
 
@@ -2529,19 +2533,19 @@ Refusés : une classe hors de la liste (classe voisine proposée), une valeur ar
 
 ### La feuille
 
-- Une par application, sous `/_lingot/ui/<empreinte>.css` (16 chiffres hexadécimaux du contenu), liée par `<link rel="stylesheet">` juste avant le premier `</head>` de chaque gabarit qui en a un.
+- Une par application, sous `/_lingot/ui/<empreinte>.css` (16 chiffres hexadécimaux du contenu), liée par `<link rel="stylesheet">` juste avant le premier `</head>` de chaque gabarit qui en a un (hors commentaire et hors texte de `<title>`, `<textarea>`, `<style>`).
 - Couches `@layer theme, base, components, utilities` : les utilitaires l'emportent sur les composants. `:root` porte les variables, `@media (prefers-color-scheme: dark)` leurs valeurs sombres en mode `auto` ; la base est le preflight de Tailwind 4 suivi des couleurs du thème.
 - Seuls entrent les composants, options et utilitaires que les gabarits emploient. Minifiée ; en-tête de licence (ExhaustiveUI et Tailwind CSS, MIT).
-- Réponse : `text/css; charset=utf-8`, `Cache-Control: public, max-age=31536000, immutable`, `ETag`, `Vary: Accept-Encoding`, compressée en gzip (faite une fois, à la vérification) pour le client qui l'accepte, `Content-Security-Policy: default-src 'none'; sandbox`. Une autre empreinte : 404.
+- Réponse : `text/css; charset=utf-8`, `Cache-Control: public, max-age=31536000, immutable`, `ETag`, `Vary: Accept-Encoding`, compressée en gzip (faite une fois, à la vérification) pour le client qui l'accepte (RFC 9110 : `gzip;q=0` refuse, `gzip` nommé l'emporte sur `*`), avec son propre `ETag` (`"<empreinte>-gz"`) ; `If-None-Match` comprend `W/` et `*`, `Content-Security-Policy: default-src 'none'; sandbox`. Une autre empreinte : 404.
 - La politique des pages ne change pas (`default-src 'self'`) : ni `<style>` ni `style=`.
-- `lingot check` affiche son poids : `stylesheet 28961 B (5136 B gzip)` ; `--json` : `css_bytes`, `css_gzip_bytes`.
+- `lingot check` affiche son poids : `stylesheet 29331 B (5207 B gzip)` ; `--json` : `css_bytes`, `css_gzip_bytes`.
 
 ### Budget (E0521)
 
-La feuille pèse au plus `max_css_bytes` (60000) et `max_css_gzip_bytes` compressée (12000). Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
+La feuille pèse au plus `max_css_bytes` (100000) et `max_css_gzip_bytes` compressée (14000) : tous les composants et toutes leurs options en emploient 66 000 et 8 500, il reste la place des utilitaires d’Ne application. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
 
 ### Référencement (E0520)
 
-Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">`, un `<head>`, un `<title>` et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`.
+Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
 **Limites.** Un seul préréglage (Aura) ; pas d'icônes ; pas de composants à JavaScript (liste déroulante filtrée, calendrier, dialogue) : `<select>` et `<input type="date">` natifs ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
