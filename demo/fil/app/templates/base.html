@@ -25,17 +25,14 @@
         <a href="/signup">{{t 'nav.signup'}}</a>
       </nav>
       {{/if}}
-      <span class="text-sm" lingot-live>{{#if session.user_id}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span> {{t 'nav.unread' count=me.unread}}</a>{{/if}}</span>
-      <nav class="ml-auto flex gap-2 text-sm">
-        <a href="/_lingot/lang/fr?then={{request.path}}" lang="fr">{{t 'lang.fr'}}</a>
-        <a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>
+      <span class="text-sm" lingot-live>{{#if session.user_id}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}</span>
+      <nav class="ml-auto text-sm">
+        {{#if request.lang == 'fr'}}<a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>{{else}}<a href="/_lingot/lang/fr?then={{request.path}}" lang="fr">{{t 'lang.fr'}}</a>{{/if}}
       </nav>
     </div>
   </header>
   <main class="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-6">
-    {{#if request.error == 'file_too_large'}}<div ui="message error">{{t 'error.file_too_large'}}</div>
-    {{else}}{{#if request.error == 'not_an_image'}}<div ui="message error">{{t 'error.not_an_image'}}</div>
-    {{else}}{{#if request.error}}<div ui="message error">{{request.error}}</div>{{/if}}{{/if}}{{/if}}
+    {{#if request.error_field}}{{else}}{{#if request.error == 'file_too_large'}}<div ui="message error">{{t 'error.file_too_large'}}</div>{{else}}{{#if request.error == 'not_an_image'}}<div ui="message error">{{t 'error.not_an_image'}}</div>{{else}}{{#if request.error == 'not_found'}}<div ui="message error">{{t 'error.not_found'}}</div>{{else}}{{#if request.error == 'self_follow'}}<div ui="message error">{{t 'error.self_follow'}}</div>{{else}}{{#if request.error == 'already_following'}}<div ui="message error">{{t 'error.already_following'}}</div>{{else}}{{#if request.error == 'already_liked'}}<div ui="message error">{{t 'error.already_liked'}}</div>{{else}}{{#if request.error}}<div ui="message error">{{t 'error.generic'}}</div>{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}
     {{> content}}
   </main>
 </body>
