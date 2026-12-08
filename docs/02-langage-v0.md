@@ -1149,6 +1149,7 @@ Liste complète des codes :
 | E0221 | `check` de vue invalide |
 | E0222 | `on delete set null` sur une colonne `not null` |
 | E0223 | Usage invalide d'un `json` |
+| E0224 | Historique invalide (`with history`, `history(t)`) |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -1957,3 +1958,49 @@ La ligne source est une étape `x` de l'`insert ... select`, liée par sa colonn
 **Limites.** Un rôle (ou une ligne de membre) donné par un membre reste donné quand celui-ci est retiré : la table se justifie par elle-même, c'est voulu (le propriétaire retire chaque ligne). Seul le retrait par `delete` est suivi : un membre « retiré » en changeant son rôle garde son épingle, même en cascade. Une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance (`pinned(:l) and is_member(:l)`) : lire la table primaire seule, ou la cascade. Une écriture dérivée faite par une action lancée par le code n'est jamais retenue par la cascade (pas de règle où lire la ligne source). La ligne source d'une cascade (`values (:m, ...)`) se lit dans un `exists` en conjonction de la règle seulement : sous `or`, elle n'est pas retenue.
 
 `reference/todo`, `examples/notes`, `poc/a`, `reference/reservations` et `demo/fil` compilent sans changement (mêmes comptes, même rapport `lingot access`) : leurs tables de membres ne sont écrites que par la création du conteneur et par le propriétaire (par rôle dans `members`, ou par `profiles` pour les rôles globaux, qui n'affirment aucune référence), et aucune règle ne s'appuie sur un contenu.
+
+## Historique par ligne (8 décembre 2026)
+
+Une table peut garder l'historique de ses lignes, avec leur auteur. L'application le montre dans une vue, sous le contrôle d'accès ordinaire.
+
+```sql
+table notes (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title text not null,
+  attachment file
+) with history;
+
+view note_history(id id) as
+  select h.id, h.at, h.kind, h.action, u.email as author, h.title
+  from history(notes) h
+  left join auth_user u on u.id = h.author
+  where h.row_id = :id
+  order by h.id desc
+  page 20;
+policy note_history: can_read_note(:id);
+```
+
+**Écriture.** Chaque `insert`, chaque `update` qui change au moins une valeur et chaque `delete` d'une ligne de `notes` écrit une entrée dans `history(notes)`, dans la même transaction : une écriture refusée (règle, `check`, contrainte) ou défaite (action en échec, lot défait) ne laisse aucune entrée. Les suppressions en cascade et les `on delete set null` écrivent les leurs, au nom de l'action qui les cause. Un `upsert` écrit `insert` ou `update` selon ce qu'il fait.
+
+**Colonnes de `history(t)`.** `id` (croissant), `row_id` (l'`id` de la ligne), `at` (`timestamp`, l'horloge de l'action à la seconde), `author` (`session.user_id` de l'action ; `null` pour une action `operator`, un travail planifié lancé par le code, un import), `action` (le nom de l'action, ou de la suite d'effet), `kind` (`'insert'`, `'update'`, `'delete'`), puis chaque colonne de `t` hors `id`, sous son nom et son type : la valeur après l'écriture, la valeur d'avant pour `delete`. Une colonne `file` ne garde que le nom, la taille et le type (`file_name`, `file_size`, `file_type`) : le contenu n'est pas recopié. Toutes ces colonnes sont lisibles comme celles d'une table ; aucune n'a de défaut, de contrainte ni de référence (une ligne référencée peut avoir disparu). Un travail par lots (`in batches`) écrit au nom du compte qui l'a mis en file.
+
+**Lecture (E0224).** `history(t)` se lit seulement :
+- dans une vue, en **première table** de son `select` (ni jointure, ni `exists`, ni `array`, ni règle, ni `check`, ni `let` d'action, ni `insert ... select`) ; il peut être suivi de jointures ordinaires (`auth_user` pour l'adresse de l'auteur) ;
+- avec `h.row_id = :p`, terme de premier niveau du `where` (en `and`), `:p` un paramètre de la vue : l'accès est l'index `(row_id, id)`. Une vue sans cette égalité est E0224 ; avec une constante, E0401. **Pas de `scan`** : même une vue `operator` lit ligne par ligne ;
+- sous une règle qui **contrôle `:p` pour `t`**, au sens d'E0305 : un `exists` de la règle compare `:p` à l'`id` de `t` (ou à une clé de même cible) et porte l'égalité de session, dans chaque branche d'un `or`. `authenticated`, `public` ou une règle sur un autre paramètre : E0224, dont la correction écrit la règle avec la colonne de compte de `t` ou sa table de membres. Une règle `operator` est admise ;
+- une colonne `file` de l'historique ne se projette pas nue (`file_name(h.attachment)` oui).
+
+Choix le plus strict retenu : l'historique d'une ligne supprimée n'est plus lisible par une vue (la règle ne trouve plus la ligne) ; l'opérateur le lit encore par une vue `operator`.
+
+**Refus à la déclaration (E0224).** `with history` sur `auth_user` (et aucune table intégrée) ; une colonne de `t` nommée comme une colonne propre de l'historique (`row_id`, `at`, `author`, `action`, `kind`) ; une table où une action écrit une valeur tirée de `random_token()` (un secret ne doit pas survivre dans l'historique) ; `history(t)` pour une table sans historique.
+
+**Coût.** Une écriture de ligne en fait deux, plus l'index `(row_id, id)` qu'une vue d'historique fait déduire ; ces écritures sont faites dans la transaction et le temps de l'action (pour un lot, dans le temps de son passage). Une vue d'historique lit au plus sa `page` (ou son `limit`), comptée dans `max_rows_read`. L'historique n'a pas de rétention : il grandit avec les écritures. Mesure dans `docs/08-decisions.md`.
+
+**Cycle de vie.** L'historique est une table de la base (`history(t)`), et suit son modèle :
+- ajouter `with history` crée `history(t)`, vide (les lignes existantes n'ont pas d'entrée) ; `lingot serve` refuse, `lingot migrate` applique ;
+- retirer `with history` exige `migrate drop table history(t);` quand l'historique a des entrées ; c'est la seule déclaration `migrate` qui nomme un historique ;
+- `migrate rename table`, `rename column`, `drop column` et les colonnes ajoutées sur `t` s'appliquent à l'historique sans autre déclaration ; une ancienne entrée a `null` dans une colonne ajoutée ;
+- format de données 3 : un binaire plus ancien refuse la base.
+
+Sauvegarde et restauration gardent l'historique. `lingot export` l'écrit dans `history(t).csv` comme toute table, sans les colonnes `file` ; `lingot import` le recharge tel quel, et les lignes qu'il charge n'ont pas d'entrée. `lingot-live` suit : une page qui lit `history(t)` est prévenue par toute écriture de `t`.

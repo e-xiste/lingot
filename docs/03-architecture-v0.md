@@ -88,6 +88,14 @@ Pendant la copie, ni les lectures ni l'écrivain n'attendent ; redb ne réutilis
 
 Fichiers et droits : tout fichier qu'écrit `lingot-store/src/backup.rs` naît en `0600` (`OpenOptionsExt::mode`, jamais de `chmod` après coup), tout dossier qu'il crée en `0700` (`DirBuilderExt::mode`). `open_store` crée une base absente vide en `0600` avant que redb ne l'ouvre, et signale une base existante lisible par d'autres comptes. `sweep_orphans` retire de `backup_dir` les `.<x>.redb.backup-<pid>-<n>` dont le processus n'existe plus (`/proc/<pid>`) ou inchangés depuis une heure ; il tourne au démarrage du serveur et dans `lingot backup`.
 
+### Historique par ligne (8 décembre 2026)
+
+`table t (...) with history;` ajoute au schéma une vraie table `history(t)` (arbre `t/history(t)`), placée après les tables de la source (`build_histories` dans `lingot-check`, `schema::history_columns` dans `lingot-store`). Colonnes : `id`, `row_id`, `at`, `author`, `action`, `kind`, puis celles de `t` hors `id` ; aucune contrainte, aucune référence. Ce choix réutilise tout : le planificateur et la déduction d'index (une vue `where h.row_id = :p order by h.id desc` demande `i/history(t)/row_id+id~desc`), la pagination, le budget de lecture, le direct (l'arbre est écrit, ses lecteurs sont prévenus), la sauvegarde, l'export, l'empreinte du schéma et les migrations.
+
+L'entrée s'écrit dans `lingot-store/src/rows.rs` (`record_history`), au seul endroit où passent toutes les écritures de lignes : `insert_row`, `update_row` (seulement si la ligne change), `delete_row` (cascades et `set null` compris). Elle va dans la même `WriteTx`, sous le journal d'annulation : un `rollback_to` d'action ou de lot la défait avec la ligne. Une colonne `file` y est recopiée sans contenu (`blob: 0`) : le fichier n'a qu'un propriétaire, la ligne de `t`. L'auteur est porté par la `WriteTx` (`set_author`, type `Author { user, action, at }`), posé par `action_as` (toutes les actions, suites d'effet comprises) et par `batches::run_one` (le compte qui a mis le lot en file), retiré après. Écrire une table à historique sans auteur est une erreur de stockage (`has no author`) : l'import écrit par `put_raw` et n'en a pas besoin, toute autre écriture passe par une action. `at` vaut l'horloge de l'action, à la seconde.
+
+Le vérificateur (`lingot-check/src/history.rs`) n'admet `history(t)` qu'en première table d'une vue (drapeau `Compiler::history_from`, consommé à l'entrée de `select`), exige `h.row_id = :p` au premier niveau (`writes::top_eqs`), puis, une fois les règles compilées, que la règle contrôle `:p` pour `t` (`writes::policy_controls`, le même contrôle qu'une écriture par `:p`). Les directives de migration d'une table s'appliquent à son historique (`migrate::with_histories`, au début de `sync_gated`) ; une directive qui ne trouve pas d'historique dans la base est sans effet. Format de données 3.
+
 ## Exécution
 
 ### Plans de vues

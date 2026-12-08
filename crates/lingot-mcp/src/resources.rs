@@ -137,6 +137,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Refuser un paramètre dans une vue : check ... else 'code' [status n] avant le select",
         include_str!("../resources/recettes/verifications.md"),
     ),
+    (
+        "historique",
+        "Historique d'une ligne avec ses auteurs : table ... with history, vue sur history(t)",
+        include_str!("../resources/recettes/historique.md"),
+    ),
 ];
 
 macro_rules! example_files {
