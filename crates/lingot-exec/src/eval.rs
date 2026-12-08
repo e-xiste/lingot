@@ -41,6 +41,8 @@ struct SlotRow {
     table: usize,
     id: u64,
     buf: Vec<u8>,
+    /// Distance au centre d'un `within(...)`, en mètres (`distance`).
+    dist: i64,
 }
 
 /// État d'une exécution : lignes liées, clé courante de la table menante,
@@ -688,6 +690,8 @@ impl<'a, R: Reader> Exec<'a, R> {
                 Err(_) => Value::Null,
             },
             CExpr::EachIndex(slot) => Value::Int(s.rows[*slot].id as i64),
+            // Des mètres : un `decimal(3)` en kilomètres.
+            CExpr::Distance(slot) => Value::Int(s.rows[*slot].dist),
             // Sous-chaîne exacte, octet pour octet : aucun caractère n'est
             // spécial, un motif vide est toujours présent.
             CExpr::Contains(a, b) => match (self.eval(a, s)?, self.eval(b, s)?) {
@@ -1094,6 +1098,15 @@ impl<'a, R: Reader> Exec<'a, R> {
             Access::Search {
                 search,
                 eq,
+                order,
+                geo: Some(g),
+                ..
+            } => {
+                go = self.geo_step(q, i, s, leaf, cursor, pass, track, &mut matched, *search, eq, g, *order)?;
+            }
+            Access::Search {
+                search,
+                eq,
                 query,
                 order,
                 ..
@@ -1332,6 +1345,173 @@ impl<'a, R: Reader> Exec<'a, R> {
             target = t;
         }
         Ok(true)
+    }
+
+    /// Recherche géographique (`Access::Search` avec `geo`) sur la table `i`
+    /// de la requête : les lignes de la zone, dans l'ordre de la vue,
+    /// chacune liée (avec sa distance pour `within`) puis passée à la suite
+    /// de la jointure. Curseur : l'`id` de la dernière ligne rendue (8
+    /// octets), précédé de sa distance en mètres (8 octets) pour l'ordre par
+    /// distance.
+    #[allow(clippy::too_many_arguments)]
+    fn geo_step(
+        &self,
+        q: &Query,
+        i: usize,
+        s: &mut Slots,
+        leaf: &mut Leaf<'_, R>,
+        cursor: Option<&[u8]>,
+        pass: Option<&[u8]>,
+        track: bool,
+        matched: &mut bool,
+        search: usize,
+        eq: &[CExpr],
+        g: &GeoQuery,
+        order: SearchOrder,
+    ) -> Result<bool, ExecError> {
+        let st = &q.steps[i];
+        let t = &self.schema.tables[st.table];
+        let def = &t.searches[search];
+        let by_distance = order == SearchOrder::Distance;
+        let be8 = |b: &[u8]| {
+            <[u8; 8]>::try_from(b)
+                .map(u64::from_be_bytes)
+                .map_err(|_| ExecError::BadCursor)
+        };
+        let resume: Option<(u64, u64)> = match cursor {
+            None => None,
+            Some(c) if by_distance && c.len() == 16 => Some((be8(&c[..8])?, be8(&c[8..])?)),
+            Some(c) if !by_distance && c.len() == 8 => Some((0, be8(c)?)),
+            Some(_) => return Err(ExecError::BadCursor),
+        };
+        let mut part = Vec::with_capacity(32);
+        let mut empty = false;
+        for (k, e) in eq.iter().enumerate() {
+            let Ok(v) = self.operand(e, s)?.narrow() else {
+                empty = true;
+                break;
+            };
+            let v = coerce(v, def.part[k].ty);
+            if v.is_null() {
+                empty = true;
+                break;
+            }
+            encode_key_part(&mut part, &def.part[k], &v);
+        }
+        let mut vals: Vec<(i64, u8)> = Vec::with_capacity(g.args.len());
+        for (e, &scale) in g.args.iter().zip(&g.scales) {
+            match self.eval(e, s)? {
+                Value::Int(n) => vals.push((n, scale)),
+                _ => empty = true,
+            }
+        }
+        if empty {
+            return if cursor.is_some() {
+                Err(ExecError::BadCursor)
+            } else {
+                Ok(true)
+            };
+        }
+        let area = crate::geo::Area::new(g.shape, &vals)?;
+        let (lat_s, lon_s) = (
+            lingot_store::geo::scale_of(t, def.cols[0]),
+            lingot_store::geo::scale_of(t, def.cols[1]),
+        );
+        let (center, r_m) = match area {
+            crate::geo::Area::Circle { lat, lon, r_m } => (Some((lat, lon)), r_m),
+            crate::geo::Area::Rect { .. } => (None, 0),
+        };
+        // Distance d'un point au centre, en mètres.
+        let dist = |lat: i64, lon: i64| -> u64 {
+            match center {
+                Some((clat, clon)) => lingot_store::geo::distance_m(
+                    clat,
+                    clon,
+                    lingot_store::geo::degrees(lat, lat_s),
+                    lingot_store::geo::degrees(lon, lon_s),
+                ),
+                None => 0,
+            }
+        };
+        // Une ligne trouvée : chargée, liée, puis la suite de la jointure.
+        let mut emit = |id: u64, d: u64, s: &mut Slots| -> Result<Option<bool>, ExecError> {
+            if track && !self.admit() {
+                return Ok(Some(false));
+            }
+            let slot = &mut s.rows[st.slot];
+            self.read_one()?;
+            if !self.r.get(t.tree, &id.to_be_bytes(), &mut slot.buf)? {
+                return Ok(None);
+            }
+            slot.present = true;
+            slot.table = st.table;
+            slot.id = id;
+            slot.dist = d as i64;
+            if track {
+                s.lead_key.clear();
+                if by_distance {
+                    s.lead_key.extend_from_slice(&d.to_be_bytes());
+                }
+                s.lead_key.extend_from_slice(&id.to_be_bytes());
+            }
+            Ok(Some(self.bound_row(q, i, s, leaf, matched, pass)?))
+        };
+        if !by_distance {
+            // Toute la zone, puis des plus récentes aux plus anciennes.
+            let mut found: Vec<(u64, u64)> = Vec::new();
+            let ranges = lingot_store::geo::cover(&area.boxes(r_m));
+            crate::geo::scan(self, def.tree, &part, &ranges, &mut |id, lat, lon| {
+                if resume.is_some_and(|(_, c)| id >= c) {
+                    return;
+                }
+                if center.is_some() {
+                    let d = dist(lat, lon);
+                    if d <= r_m {
+                        found.push((id, d));
+                    }
+                } else if area.rect_has((lat, lat_s), (lon, lon_s)) {
+                    found.push((id, 0));
+                }
+            })?;
+            found.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+            for &(id, d) in &found {
+                if let Some(false) = emit(id, d, s)? {
+                    return Ok(false);
+                }
+            }
+            return Ok(true);
+        }
+        // Par distance : disques de rayon croissant ; chacun rend les lignes
+        // au-delà du précédent (un anneau), rangées par (distance, `id`).
+        let resume_d = resume.map_or(0, |c| c.0);
+        if resume_d > r_m {
+            return Ok(true);
+        }
+        let mut r = crate::geo::first_ring(r_m, resume_d);
+        let mut inner: Option<u64> = None;
+        let mut found_any = false;
+        loop {
+            let mut found: Vec<(u64, u64)> = Vec::new();
+            let ranges = lingot_store::geo::cover(&area.boxes(r));
+            crate::geo::scan(self, def.tree, &part, &ranges, &mut |id, lat, lon| {
+                let d = dist(lat, lon);
+                if d <= r && inner.is_none_or(|p| d > p) && resume.is_none_or(|c| (d, id) > c) {
+                    found.push((d, id));
+                }
+            })?;
+            found.sort_unstable();
+            found_any |= !found.is_empty();
+            for &(d, id) in &found {
+                if let Some(false) = emit(id, d, s)? {
+                    return Ok(false);
+                }
+            }
+            if r >= r_m {
+                return Ok(true);
+            }
+            inner = Some(r);
+            r = crate::geo::next_ring(r, r_m, found_any);
+        }
     }
 
     /// Parcourt la requête depuis sa première source : la première table,

@@ -2043,6 +2043,7 @@ impl Ex<'_> {
             CExpr::SeriesValue(_) => "generate_series.value".into(),
             CExpr::EachValue(_) => "json_each.value".into(),
             CExpr::EachIndex(_) => "json_each.index".into(),
+            CExpr::Distance(_) => "distance".into(),
             CExpr::Contains(a, b) => format!("contains({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::StartsWith(a, b) => format!("starts_with({}, {})", self.expr(a, params), self.expr(b, params)),
             CExpr::Only(a, b) => format!("only({}, {})", self.expr(a, params), self.expr(b, params)),
@@ -2230,6 +2231,7 @@ impl Ex<'_> {
                     eq,
                     query,
                     order,
+                    geo,
                     ..
                 } => {
                     let x = &t.searches[*search];
@@ -2242,15 +2244,29 @@ impl Ex<'_> {
                         .map(|(k, e)| format!("{} = {}", t.cols[k.col].name, self.expr(e, params)))
                         .collect();
                     let cols: Vec<&str> = x.cols.iter().map(|&c| t.cols[c].name.as_str()).collect();
-                    conds.push(format!("matches({}, {})", cols.join(", "), self.expr(query, params)));
+                    match geo {
+                        Some(g) => {
+                            let args: Vec<String> = g.args.iter().map(|a| self.expr(a, params)).collect();
+                            let f = match g.shape {
+                                GeoShape::Within => "within",
+                                GeoShape::Inside => "inside",
+                            };
+                            conds.push(format!("{f}({}, {})", cols.join(", "), args.join(", ")));
+                        }
+                        None => conds.push(format!("matches({}, {})", cols.join(", "), self.expr(query, params))),
+                    }
+                    let (verb, how) = match (order, geo.is_some()) {
+                        (SearchOrder::Rank, _) => ("Search", "every match read, ranked (rank desc, id desc)"),
+                        (SearchOrder::Recent, false) => ("Search", "newest first (id desc)"),
+                        (SearchOrder::Recent, true) => {
+                            ("GeoSearch", "every row of the area read, newest first (id desc)")
+                        }
+                        (SearchOrder::Distance, _) => ("GeoSearch", "nearest first (distance, id), in growing rings"),
+                    };
                     format!(
-                        "{prefix}Search {} using {tree} where {}, {}",
+                        "{prefix}{verb} {} using {tree} where {}, {how}",
                         self.step_name(s),
                         conds.join(" and "),
-                        match order {
-                            SearchOrder::Rank => "every match read, ranked (rank desc, id desc)",
-                            SearchOrder::Recent => "newest first (id desc)",
-                        }
                     )
                 }
                 Access::Range {

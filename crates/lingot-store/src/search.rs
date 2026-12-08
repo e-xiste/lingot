@@ -58,8 +58,12 @@ pub struct SearchDef {
     /// Colonnes de partition : les égalités de la vue, dans cet ordre.
     pub part: Vec<KeyCol>,
     /// Colonnes `text` analysées, dans l'ordre de `matches(...)` : la
-    /// première pèse le plus.
+    /// première pèse le plus. Pour un index géographique : latitude, puis
+    /// longitude.
     pub cols: Vec<usize>,
+    /// Index géographique (`within`, `inside`) : une entrée par ligne, rangée
+    /// par cellule (`crate::geo`), et non par mot.
+    pub geo: bool,
 }
 
 /// Spécification de clé d'un mot.
@@ -451,6 +455,10 @@ pub fn insert_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<
     let mut s = Scratch::default();
     let mut rt = RowTerms::default();
     for def in &t.searches {
+        if def.geo {
+            crate::geo::insert_row(w, t, def, vals, id)?;
+            continue;
+        }
         part_key(def, vals, &mut s.part);
         let part = std::mem::take(&mut s.part);
         rt.fill(def, vals);
@@ -470,6 +478,10 @@ pub fn delete_row(w: &WriteTx, t: &TableDef, vals: &[Value], id: u64) -> Result<
     let mut s = Scratch::default();
     let mut rt = RowTerms::default();
     for def in &t.searches {
+        if def.geo {
+            crate::geo::delete_row(w, t, def, vals, id)?;
+            continue;
+        }
         part_key(def, vals, &mut s.part);
         let part = std::mem::take(&mut s.part);
         rt.fill(def, vals);
@@ -490,6 +502,10 @@ pub fn update_row(w: &WriteTx, t: &TableDef, old: &[Value], new: &[Value], id: u
     let mut pn = Vec::new();
     let (mut to, mut tn) = (RowTerms::default(), RowTerms::default());
     for def in &t.searches {
+        if def.geo {
+            crate::geo::update_row(w, t, def, old, new, id)?;
+            continue;
+        }
         let touched = def
             .cols
             .iter()
@@ -560,6 +576,10 @@ pub fn rebuild(w: &WriteTx, t: &TableDef, rows: &[(u64, Vec<u8>)]) -> Result<(),
     let ordered = rows.windows(2).all(|p| p[0].0 < p[1].0);
     let mut rt = RowTerms::default();
     for def in &t.searches {
+        if def.geo {
+            crate::geo::rebuild(w, t, def, rows)?;
+            continue;
+        }
         w.clear(def.tree)?;
         // Début de clé (partition, mot) → entrées `(id, poids)`.
         let mut lists: Lists = Lists::new();
@@ -674,6 +694,7 @@ mod tests {
             tree: 0,
             part: Vec::new(),
             cols,
+            geo: false,
         }
     }
 

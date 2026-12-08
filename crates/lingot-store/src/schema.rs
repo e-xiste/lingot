@@ -275,7 +275,10 @@ impl Schema {
             // paquet de 256 `id`, 8 décembre 2026) ; une base dont l'index a
             // l'ancien format (une clé par mot et par ligne) a une autre
             // empreinte : `serve` refuse, `migrate` reconstruit.
-            for x in &t.searches {
+            for x in t.searches.iter().filter(|x| x.geo) {
+                indexes.push_str(&format!("{} geo {:?} {:?} cells\n", self.trees[x.tree], x.part, x.cols));
+            }
+            for x in t.searches.iter().filter(|x| !x.geo) {
                 indexes.push_str(&format!(
                     "{} search {:?} {:?} buckets\n",
                     self.trees[x.tree], x.part, x.cols

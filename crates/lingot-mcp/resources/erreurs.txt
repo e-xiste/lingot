@@ -263,6 +263,16 @@ policy v: authenticated;
 --- good lingot
 view v(q text) as select n.id from notes n where n.owner = session.user_id and matches(n.title, :q) order by n.id desc page 9;
 policy v: authenticated;
+# E0226 Recherche géographique invalide (`within`, `inside`)
+Colonnes `decimal` de la première table, terme du `where` en `and`. Ordre : `order by distance, x.id` ou `order by x.id desc` (seul pour `inside`). Sans égalité qui borne la table : `public` ou `operator`. `lingot://recettes/geo`.
+--- bad lingot
+table spots (id id primary key, lat decimal(6), lon decimal(6));
+view v(lat decimal(6), lon decimal(6)) as select s.id from spots s where within(s.lat, s.lon, :lat, :lon, 5) order by s.lat page 9;
+policy v: public;
+--- good lingot
+table spots (id id primary key, lat decimal(6), lon decimal(6));
+view v(lat decimal(6), lon decimal(6)) as select s.id, distance from spots s where within(s.lat, s.lon, :lat, :lon, 5) order by distance, s.id page 9;
+policy v: public;
 # E0301 Vue ou action sans règle
 Refus par défaut : chaque vue et chaque action a exactement une `policy`.
 --- bad lingot

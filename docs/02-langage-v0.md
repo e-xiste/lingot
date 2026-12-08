@@ -1238,6 +1238,7 @@ Liste complète des codes :
 | E0223 | Usage invalide d'un `json` |
 | E0224 | Historique invalide (`with history`, `history(t)`) |
 | E0225 | Recherche plein texte invalide (`matches`) |
+| E0226 | Recherche géographique invalide (`within`, `inside`) |
 | E0301 | Vue ou action sans règle |
 | E0302 | Règle en double |
 | E0303 | Règle pour une cible inconnue ou intégrée |
@@ -2194,3 +2195,56 @@ policy search_notes: can_read(:notebook_id);
 **Coût.** Une ligne écrite ajoute une entrée par mot distinct et par index. La recherche suit le mot le plus rare et saute dans les autres ; chaque saut, chaque entrée lue et chaque ligne chargée comptent dans `max_rows_read`. Classer par pertinence lit toutes les lignes trouvées : un mot fréquent dans une grande partition peut rendre `too_costly`, la recherche par les plus récentes non. Mesures dans `docs/08-decisions.md`.
 
 **Cycle de vie.** Ajouter une vue qui cherche dans une table déjà remplie, ou changer ses colonnes, change le schéma : `lingot serve` refuse et montre le plan, `lingot migrate` construit l'index sur les lignes présentes. L'index n'est pas une donnée : sauvegarde et restauration le gardent, `lingot export` ne l'écrit pas, `lingot import` le reconstruit. Depuis le format de données 4, l'index range les lignes d'un mot par paquets de 256 `id` (même contenu, mêmes résultats, moins de clés) : un binaire plus ancien refuse la base, et une base dont l'index a l'ancien format le fait reconstruire par `lingot migrate` (`serve` refuse et montre le plan). `lingot-live` suit : une page qui cherche dans `t` est prévenue par toute écriture de `t`.
+
+
+## Recherche géographique (8 décembre 2026)
+
+Une vue peut trouver les lignes d'une table par leur position : à moins d'une distance d'un point, ou dans un rectangle de carte. Comme pour `matches`, le compilateur déduit un index (de cellules) ; la recherche ne parcourt jamais la table, et passe par le contrôle d'accès ordinaire.
+
+```sql
+table ads (
+  id id primary key,
+  seller id not null default session.user_id references auth_user(id) on delete cascade,
+  title text not null,
+  lat decimal(6) not null,
+  lon decimal(6) not null
+);
+
+view ads_near(lat decimal(6), lon decimal(6), km decimal(3) = 5) as
+  select a.id, a.title, distance
+  from ads a
+  where within(a.lat, a.lon, :lat, :lon, :km)
+  order by distance, a.id
+  page 20;
+policy ads_near: public;
+
+view ads_on_map(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select a.id, a.title, a.lat, a.lon
+  from ads a
+  where inside(a.lat, a.lon, :south, :west, :north, :east)
+  order by a.id desc
+  page 100;
+policy ads_on_map: public;
+```
+
+**Position.** Deux colonnes `decimal(s)` de la table, latitude puis longitude, en degrés ; `decimal(6)` donne environ 0,1 m. Pas de type `point`. Une ligne dont une coordonnée est `null`, ou hors des bornes (latitude hors de [−90, 90], longitude hors de [−180, 180]), n'est trouvée par aucune recherche.
+
+**Forme.** `within(x.lat, x.lon, lat, lon, km)` : les lignes à au plus `km` kilomètres du point. `inside(x.lat, x.lon, south, west, north, east)` : les lignes dans le rectangle, bornes comprises ; `west > east` est un rectangle qui passe l'antiméridien (de 170 à −170, il couvre 20 degrés). Les deux colonnes sont des colonnes `decimal` distinctes de la **première table** de la vue ; les autres arguments sont des `decimal` ou des `int` qui ne lisent que des paramètres, la session, l'horloge et des constantes. C'est un terme de premier niveau du `where`, joint par `and` ; une vue cherche une fois (`within`, `inside` ou `matches`). Les égalités de la table cherchée à un paramètre ou à `session.user_id` (hors `id`) partitionnent l'index ; les autres termes filtrent les lignes trouvées.
+
+**Distance.** Orthodromique (haversine) sur une sphère de 6 371 km, arrondie au mètre le plus proche ; l'écart avec l'ellipsoïde WGS 84 va jusqu'à 0,5 %. Une ligne est à moins de `km` si sa distance arrondie est au plus `km` (exactement). Le calcul est fait en `f64` par des séries à nombre de termes fixe, sans la bibliothèque mathématique du système : le même résultat, au mètre près et au bit près, sur toute machine. `inside` compare les décimaux exactement, sans calcul. Les pôles et l'antiméridien ne sont pas des bords : toutes les longitudes se rejoignent au pôle, 180 et −180 sont le même méridien pour la distance (pour `inside`, la valeur comparée est celle qui est rangée).
+
+**`distance`.** Dans une vue `within`, le nom seul `distance` vaut la distance de la ligne au point, un `decimal(3)` en kilomètres (au mètre), jamais nul : dans la projection (`select a.id, distance`, `round(distance, 1) as km`) et dans l'`order by`. Ailleurs, `distance` seul est E0210 ; une colonne nommée `distance` se lit qualifiée (`t.distance`). Aucune autre colonne projetée ne s'appelle `distance` dans une vue `within`.
+
+**Ordre.** Une vue `within` s'ordonne par `order by distance, x.id` (les plus proches d'abord, à distance égale le plus petit `id` ; `asc` permis) ou `order by x.id desc` (les plus récentes d'abord) ; une vue `inside` par `order by x.id desc` (un rectangle n'a pas de centre). La vue se pagine (`page n`, curseur) ou se borne (`limit n`) ; le curseur d'une vue ne vaut que pour elle.
+
+**Paramètres.** Un argument `null` : aucune ligne (et un curseur donné avec lui : curseur invalide). Latitude hors de [−90, 90], longitude hors de [−180, 180], rayon nul, négatif ou de plus de 1 000 km, `south > north` : 400 `invalid_param`. Un rayon plus grand n'est plus une recherche de proximité : `inside(x.lat, x.lon, -90, -180, 90, 180)` couvre le globe, sous le budget de lecture.
+
+**Accès (E0226).** La règle d'E0225 : sans égalité qui borne l'index, une vue cherche dans toute la table et n'est admise que sous `public` ou `operator`. Sous `authenticated` ou une règle, la vue borne la recherche aux lignes que l'appelant peut lire (`x.owner = session.user_id and within(...)`, ou `x.map_id = :map_id and within(...)` avec une règle qui contrôle `:map_id`) ; la correction proposée nomme la colonne. `scan (t)` avec une recherche géographique est E0406.
+
+**Refus (E0226).** `within` ou `inside` ailleurs que dans le `where` d'une vue (projection, jointure, sous-requête, `or`, `not`, `case`, règle, prédicat, `check`, action) ; une colonne qui n'est pas `decimal`, la même colonne deux fois, une colonne d'une autre table ; un argument de zone qui lit une colonne ; deux recherches dans une vue ; un autre ordre ; `group by` ou un agrégat ; une recherche dans `auth_user` ou un historique ; une colonne projetée nommée `distance` dans une vue `within`. Mauvais nombre d'arguments : E0204 ; un argument de zone qui n'est ni `decimal` ni `int` : E0205. Les noms `within` et `inside` sont réservés : aucun prédicat ne s'appelle ainsi.
+
+**Écriture.** L'index est déduit de chaque couple (colonnes d'égalité, colonnes de position) distinct ; une vue `within` et une vue `inside` sur les mêmes colonnes et les mêmes égalités le partagent. Une entrée par ligne : chaque `insert`, `update` (seulement s'il change une coordonnée ou une colonne d'égalité), `delete`, suppression en cascade, import et migration la tient à jour dans la même transaction.
+
+**Coût.** Une ligne écrite ajoute une entrée. La zone est couverte par au plus 32 cellules d'une grille à niveaux (courbe de Morton) ; chaque cellule lue, chaque entrée lue et chaque ligne chargée comptent dans `max_rows_read`. Par distance, la recherche lit des disques de rayon croissant à partir du point et s'arrête quand la page est pleine : la première page ne lit que le voisinage, la page `n` relit ce qui précède son curseur. Par récence, et pour un rectangle, toute la zone est lue puis rangée : une grande zone dans une ville dense peut rendre `too_costly`. Mesures dans `docs/08-decisions.md`.
+
+**Cycle de vie.** Ajouter une vue qui cherche par position dans une table déjà remplie change le schéma : `lingot serve` refuse et montre le plan (`rebuild indexes of <table>`), `lingot migrate` construit l'index. L'index n'est pas une donnée : sauvegarde et restauration le gardent, `lingot export` ne l'écrit pas, `lingot import` le reconstruit. Format de données inchangé (4). `lingot-live` suit : une page qui cherche dans `t` est prévenue par toute écriture de `t`.

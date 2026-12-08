@@ -7,6 +7,7 @@ pub mod db;
 pub mod export;
 pub mod filedir;
 pub mod format;
+pub mod geo;
 pub mod import;
 pub mod migrate;
 pub mod rows;

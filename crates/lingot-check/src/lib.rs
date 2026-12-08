@@ -144,9 +144,11 @@ const BUILTIN_TYPES: [&str; 10] = [
     "file",
     "json",
 ];
-const BUILTIN_FUNCS: [&str; 30] = [
+const BUILTIN_FUNCS: [&str; 32] = [
     "round",
     "matches",
+    "within",
+    "inside",
     "json_text",
     "json_int",
     "json_decimal",
@@ -404,6 +406,7 @@ pub fn check(src: &SourceSet) -> Checked {
         search_view: false,
         search_here: false,
         search_reqs: BTreeSet::new(),
+        geo_distance: None,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -1741,21 +1744,25 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     scan_ok?;
     let mut ok = true;
     if let Some(st) = p.query.steps.first()
-        && let Access::Search { eq, .. } = &st.access
+        && let Access::Search { eq, geo, .. } = &st.access
     {
-        ok &= search_policy(c, v, st.table, eq, &policy);
+        ok &= search_policy(c, v, st.table, eq, geo.as_ref(), &policy);
     }
     // Pas de `scan` de précaution : la table nommée doit en avoir besoin.
     if scan_ok == Some(compile::ViewScan::Declared)
         && let Some(st) = p.query.steps.first()
-        && matches!(st.access, Access::Search { .. })
+        && let Access::Search { geo, .. } = &st.access
     {
         let id = &v.scan[0];
         c.err(
             "E0406",
             id.span,
             format!("`scan ({})` is useless: the search index bounds the rows read", id.name),
-            "remove `scan (...)`: a view that searches reads only the rows that have the searched words",
+            if geo.is_some() {
+                "remove `scan (...)`: a view that searches places reads only the rows of the searched area"
+            } else {
+                "remove `scan (...)`: a view that searches reads only the rows that have the searched words"
+            },
         );
         return None;
     }
@@ -1878,20 +1885,30 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
 /// la table par son index : seule une vue `public` (chaque ligne est à tous)
 /// ou `operator` le peut. Toute autre règle dit que les lignes ne sont pas à
 /// tous : la recherche doit porter l'égalité que la règle contrôle.
-fn search_policy(c: &mut Compiler, v: &ast::ViewDecl, table: usize, eq: &[CExpr], policy: &Policy) -> bool {
+fn search_policy(
+    c: &mut Compiler,
+    v: &ast::ViewDecl,
+    table: usize,
+    eq: &[CExpr],
+    geo: Option<&GeoQuery>,
+    policy: &Policy,
+) -> bool {
     if eq.iter().any(compile::varies) || matches!(policy, Policy::Public | Policy::Operator) {
         return true;
     }
     let t = &c.schema.tables[table];
     let a = &v.select.from.alias.name;
+    // Même règle pour les deux recherches ; seul l'appel cité change.
+    let (code, call) = match geo.map(|g| g.shape) {
+        None => ("E0225", "matches(...)"),
+        Some(GeoShape::Within) => ("E0226", "within(...)"),
+        Some(GeoShape::Inside) => ("E0226", "inside(...)"),
+    };
     let example = match crate::writes::owner_col(&c.schema, table) {
-        Some(o) => format!("`{a}.{o} = session.user_id and matches(...)`"),
+        Some(o) => format!("`{a}.{o} = session.user_id and {call}`"),
         None => match t.cols.iter().find(|x| x.references.is_some()) {
-            Some(x) => format!(
-                "`{a}.{0} = :{0} and matches(...)`, the policy controlling `:{0}`",
-                x.name
-            ),
-            None => format!("`{a}.<column> = :<param> and matches(...)`, the policy controlling `:<param>`"),
+            Some(x) => format!("`{a}.{0} = :{0} and {call}`, the policy controlling `:{0}`", x.name),
+            None => format!("`{a}.<column> = :<param> and {call}`, the policy controlling `:<param>`"),
         },
     };
     let rule = match policy {
@@ -1899,7 +1916,7 @@ fn search_policy(c: &mut Compiler, v: &ast::ViewDecl, table: usize, eq: &[CExpr]
         _ => "its policy".to_string(),
     };
     c.err(
-        "E0225",
+        code,
         v.select.from.table.span,
         format!(
             "view `{}` searches all of `{}` under {rule}: only a `public` or `operator` view searches a whole table",

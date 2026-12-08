@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Données et API JSON avec Lingot
 h1: Données et API
-description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte et budgets.
+description: Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte, recherche géographique et budgets.
 ---
 <p class="lede">Ce qui va au-delà d'une liste paginée : catalogues et listes d'administration, créneaux calculés, contrat JSON écrit d'avance, prix exacts, documents reçus d'un partenaire.</p>
 
@@ -306,6 +306,51 @@ policy pinned_matches: owns(:notebook_id);
 <li>Ajouter une vue qui cherche dans une table déjà remplie passe par <a href="/docs/commands/"><code>lingot migrate</code></a>, qui construit l'index ; <code>lingot serve</code> refuse jusque-là. <code>lingot import</code> le reconstruit, <code>lingot-live</code> suit.</li>
 <li>Chaque entrée lue et chaque ligne chargée comptent dans le <a href="#budgets">budget</a>. Classer par pertinence lit toutes les lignes trouvées : un mot très fréquent dans une grande table peut répondre <code>too_costly</code>, l'ordre des plus récentes non.</li>
 <li><code>contains</code> et <code>starts_with</code> restent des comparaisons exactes, sans index.</li>
+</ul>
+
+<h2 id="geo">Recherche géographique</h2>
+<p>Depuis le 8 décembre 2026, une vue trouve les lignes proches d'un point, les plus proches d'abord, ou celles d'un rectangle de carte. La position tient dans deux colonnes <code>decimal</code> ; Lingot déduit un index de cellules, le tient à jour à chaque écriture, et la recherche passe par la règle de la vue.</p>
+```lingot
+table ads (
+  id id primary key,
+  seller id not null default session.user_id references auth_user(id) on delete cascade,
+  title text not null,
+  lat decimal(6) not null,
+  lon decimal(6) not null
+);
+
+view ads_near(lat decimal(6), lon decimal(6), km decimal(3) = 5) as
+  select a.id, a.title, round(distance, 1) as km
+  from ads a
+  where within(a.lat, a.lon, :lat, :lon, :km)
+  order by distance, a.id
+  page 20;
+policy ads_near: public;
+
+view ads_on_map(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select a.id, a.title, a.lat, a.lon
+  from ads a
+  where inside(a.lat, a.lon, :south, :west, :north, :east)
+  order by a.id desc
+  page 100;
+policy ads_on_map: public;
+
+view my_ads_near(lat decimal(6), lon decimal(6), km decimal(3) = 5) as
+  select a.id, a.title, distance
+  from ads a
+  where a.seller = session.user_id and within(a.lat, a.lon, :lat, :lon, :km)
+  order by distance, a.id
+  page 20;
+policy my_ads_near: authenticated;
+```
+<ul>
+<li><code>within(x.lat, x.lon, lat, lon, km)</code> : les lignes à au plus <code>km</code> kilomètres. <code>inside(x.lat, x.lon, south, west, north, east)</code> : celles du rectangle, bornes comprises ; <code>west &gt; east</code> passe l'antiméridien (de 170 à -170). Les colonnes sont deux <code>decimal</code> de la première table (<code>decimal(6)</code> : environ 10 cm) ; les autres arguments, des paramètres, la session ou des constantes. Un terme du <code>where</code> joint par <code>and</code>, une recherche par vue.</li>
+<li><code>distance</code>, nom seul dans une vue <code>within</code>, vaut la distance en kilomètres, au mètre (<code>decimal(3)</code>) : dans la projection, arrondie ou non, et dans l'ordre. Calculée sur une sphère de 6 371 km (écart avec le GPS jusqu'à 0,5 %), au bit près la même sur toute machine.</li>
+<li>Ordres : <code>order by distance, a.id</code> (les plus proches d'abord, à égalité le plus petit <code>id</code>) ou <code>order by a.id desc</code> (les plus récentes) ; un rectangle se range par <code>a.id desc</code>. Le curseur de <code>page n</code> marche dans les deux.</li>
+<li>Paramètres refusés par 400 <code>invalid_param</code> : latitude hors de [-90, 90], longitude hors de [-180, 180], rayon nul, négatif ou de plus de 1 000 km, <code>south &gt; north</code>. Un argument <code>null</code> ne trouve rien. Les pôles et l'antiméridien ne sont pas des bords.</li>
+<li><strong>E0226.</strong> Comme pour <code>matches</code>, une recherche dans toute la table n'est admise que sous <code>public</code> ou <code>operator</code> ; sinon une égalité borne les lignes lisibles (<code>a.seller = session.user_id</code>). Refusés aussi : <code>within</code> ou <code>inside</code> sous <code>or</code>, <code>not</code>, dans une projection, une règle ou une action ; une colonne qui n'est pas <code>decimal</code> ; un autre ordre ; un agrégat.</li>
+<li>Ajouter la vue sur une table déjà remplie passe par <a href="/docs/commands/"><code>lingot migrate</code></a>, qui construit l'index (un million de lieux en 1,5 s) ; <code>lingot import</code> le reconstruit, <code>lingot-live</code> suit.</li>
+<li>Coût : par distance, la page ne lit que le voisinage du point (moins de 0,1 ms au p50 sur un million de lieux, en ville comme en campagne). Par récence, et pour un rectangle, toute la zone est lue : une grande zone dans une ville dense compte dans le <a href="#budgets">budget</a> et peut répondre <code>too_costly</code>.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>

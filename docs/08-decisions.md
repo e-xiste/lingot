@@ -1738,3 +1738,48 @@ Défaut remonté par le même agent : `lingot import` refusait toute colonne `fi
 - **Site.** `docs-commands` (fr, en) : ligne `import` du tableau, paragraphe sur les chemins `files/`, paragraphe d'export sur `files/<référence>/<nom>`. `docs/03` : paragraphe d'architecture.
 
 Non fait : un contenu modifié dans un export garde sa référence, et l'`ETag` change avec l'empreinte (l'export n'est pas signé) ; un même chemin sur plusieurs lignes range plusieurs copies (pas de partage de contenu) ; ni `lingot import` ni `lingot export` ne vérifient que le type d'un fichier convient à l'usage de l'application (une action le fait à l'envoi, `check file_type(...)`).
+
+## Recherche géographique (8 décembre 2026)
+
+Demande : trouver les lignes près d'un point (« annonces à moins de 5 km, les plus proches d'abord ») ou dans un rectangle de carte, par un index déduit de la requête comme pour `matches`, sans parcours complet et sous le contrôle d'accès existant. Énoncé : `docs/02`, « Recherche géographique » ; architecture : `docs/03`, même titre ; recette `lingot://recettes/geo`, fiche `lingot://erreurs/E0226`.
+
+- **Retenu : deux colonnes `decimal(s)` et deux prédicats.** `within(x.lat, x.lon, lat, lon, km)` et `inside(x.lat, x.lon, south, west, north, east)`, terme de premier niveau du `where` (joint par `and`), une recherche par vue, sur la première table. Ordres : `order by distance, x.id` ou `order by x.id desc` pour `within`, `order by x.id desc` pour `inside`. `distance` (nom seul) : `decimal(3)` en kilomètres, au mètre, lisible dans la projection et l'ordre d'une vue `within`. Code E0226. Accès : la règle d'E0225 (une recherche dans toute la table seulement sous `public` ou `operator`) ; les égalités à un paramètre ou à la session partitionnent l'index.
+- **Distance déterministe.** Haversine sur une sphère de 6 371 km, arrondie au mètre. Les fonctions trigonométriques sont des séries à nombre de termes fixe écrites dans `lingot_store::geo` : seules les opérations exactement arrondies d'IEEE 754 (`+ − × ÷ sqrt`) servent, dans un ordre fixe, donc le même résultat sur toute machine. La valeur rendue est un entier de mètres (un `decimal(3)` en km) : aucun flottant ne sort. Le test « à moins de `km` » compare la distance arrondie à `⌊km × 1000⌋` : la vue et le filtre disent la même chose. `inside` compare les décimaux exactement.
+- **Index.** Grille de 2^32 × 2^32 cases, clé de Morton de 64 bits, arbre `i/<t>/<part>+geo(lat,lon)` : partition, Morton, `id` → latitude et longitude rangées. Une entrée par ligne, tenue dans la transaction d'écriture (journal d'annulation compris). La zone est couverte par au plus 32 intervalles (niveau le plus fin qui tient), filtrée exactement. Par distance, lecture par disques croissants (1/256 du rayon, au moins 100 m ; doublé, quadruplé tant que rien n'est trouvé) : la page se remplit sans lire la zone. Curseur : (distance, `id`).
+- **Paramètres.** Latitude hors de [−90, 90], longitude hors de [−180, 180], rayon ≤ 0 ou > 1 000 km, `south > north` : 400 `invalid_param`. Un argument nul : aucune ligne. Antiméridien : la boîte d'un disque qui le passe est coupée en deux ; `west > east` est un rectangle qui le passe. Pôles : un disque qui contient un pôle couvre toutes les longitudes au-delà de sa latitude.
+- **Format de données inchangé (4).** L'index n'est pas une donnée : un arbre de plus, déclaré par l'empreinte des index (ligne `geo ... cells`). Une base existante sans l'arbre est refusée par `serve` (« rebuild indexes of t ») et le reçoit de `migrate` ; une table sans recherche géographique garde son empreinte. Un binaire plus ancien ne connaît pas la ligne `geo` de l'empreinte et refuse la base par son plan, sans qu'un nouveau numéro soit nécessaire.
+- **Alternatives écartées.**
+  - *Un type `point`* : un type de plus pour le JSON, les formulaires, l'import CSV, les gabarits et l'historique, pour deux nombres que `decimal` sait déjà lire, valider et rendre exactement ; et une carte reçoit déjà latitude et longitude séparées.
+  - *Geohash en texte* : clés de 12 octets au lieu de 8, et les mêmes cellules qu'un Morton binaire.
+  - *Courbe de Hilbert ou cellules S2* : meilleure localité (moins d'intervalles par zone), mais un code plus long (S2 : projection sur un cube) ou une dépendance ; le Morton avec 32 intervalles fusionnés et un filtre exact suffit aux mesures ci-dessous.
+  - *R-arbre* : une structure à rééquilibrer hors de redb, avec son propre journal ; l'index ne serait plus un arbre trié ordinaire maintenu dans la transaction.
+  - *Approximation plane (équirectangulaire)* : fausse de plusieurs pour cent loin de l'équateur et fausse à l'antiméridien et aux pôles.
+  - *Fonctions trigonométriques de la bibliothèque standard* (`f64::sin`, `asin`) : leur précision n'est pas garantie et dépend de la plateforme ; deux machines pourraient rendre une ligne à 5 000 m sur l'une et 5 001 m sur l'autre, et le curseur ne reprendrait pas au même endroit.
+  - *Distance en entier de mètres (`int`)* : un nombre sans unité lisible ; `decimal(3)` en kilomètres s'affiche et s'arrondit (`round(distance, 1)`).
+  - *Pas de plafond de rayon* : un rayon de 20 000 km est un parcours complet déguisé ; 1 000 km garde l'esprit « proximité », le globe entier reste possible par `inside` sous le budget.
+  - *Distance triée sur toute la zone puis coupée* : la première page dans une ville dense lirait des dizaines de milliers de lignes (mesuré : 18 222 lignes pour l'ordre par récence à 5 km en ville, contre 178 par disques croissants).
+- **Tests existants changés délibérément.** `crates/lingot-check/tests/errors.rs` : un cas E0226 ajouté à la liste (chaque code du catalogue y a son cas). `crates/lingot-mcp/tests/mcp.rs` : 31 ressources au lieu de 30 (recette `geo`).
+- **Essais.** `crates/lingot-store/src/geo.rs` (6 tests : séries contre `f64`, distances connues, grille, couverture, antiméridien). `crates/lingot-exec/src/geo.rs` (3). `crates/lingot-check/tests/geo.rs` (7 : formes admises, chaque refus E0226 avec sa correction qui compile, E0225/E0226 d'accès, `distance` hors d'une vue `within`). `crates/lingot-exec/tests/geo.rs` (4 : antiméridien et pôles, rayon nul ou énorme, points identiques, égalité de distance rangée par `id` et curseurs, budget `too_costly` et voisinage seul lu). `crates/lingot-exec/tests/geo_equivalence.rs` : charges aléatoires (villes, pôles, antiméridien, colonne `decimal(5)`), quatre vues comparées à un modèle naïf page par page (13 952 lignes, 1 786 pages), modifications, suppressions, transaction annulée, reconstruction identique à l'index tenu, export puis import : même index, mêmes réponses. `crates/lingot-web/tests/geo.rs` : bout en bout par HTTP (distances vérifiées par un calcul indépendant, 401/403, `invalid_param`, rectangle à travers l'antiméridien, `serve` refuse et `migrate` reconstruit).
+- **Mesures** (`crates/lingot-exec/tests/geo_measure.rs`, ignoré ; 1 000 000 de lieux sur l'Europe de l'Ouest, 70 % dans 60 villes, 30 % en campagne ; 8 cœurs, disque à 54 °C ; essais d'écriture alternés, deux exécutions complètes concordantes) :
+  - Écriture de 100 000 lieux, transactions durables de 1 000 : sans index 182 000 à 200 000 lignes/s, avec l'index 75 600 à 77 700 lignes/s ; fichier 4 Mo contre 16 Mo.
+  - `lingot migrate` : index d'un million de lieux construit en 1,5 s (fichier de 68 à 133 Mo).
+  - Latences (200 recherches, page de 20, p50 / p99, lignes lues en moyenne) :
+
+    | Recherche | Ville | Campagne |
+    |---|---|---|
+    | 1 km, par distance, page 1 | 0,06 / 0,11 ms, 178 | 0,01 / 0,02 ms, 22 |
+    | 1 km, par distance, page 5 | 0,20 / 0,66 ms, 1 002 | (moins de 5 pages) |
+    | 1 km, par récence | 0,15 / 4,58 ms, 1 987 | 0,00 / 0,01 ms, 6 |
+    | 5 km, par distance, page 1 | 0,06 / 0,11 ms, 178 | 0,02 / 0,06 ms, 46 |
+    | 5 km, par distance, page 5 | 0,53 / 0,79 ms, 2 377 | 0,24 ms, 1 109 (une seule) |
+    | 5 km, par récence | 1,79 / 30,84 ms, 18 222 | 0,01 / 0,05 ms, 23 |
+    | 50 km, par distance, page 1 | 0,06 / 0,22 ms, 200 | 0,08 / 0,13 ms, 214 |
+    | 50 km, par distance, page 5 | 0,52 / 0,76 ms, 2 314 | 0,18 / 4,83 ms, 2 772 |
+    | 50 km, par récence | 3,17 / 32,19 ms, 27 749 | 0,14 / 4,82 ms, 2 569 |
+
+  - Rectangle, page de 50 : 2 km en ville 0,10 / 1,67 ms (2 017 lues) ; 10 km en ville 0,69 / 12,24 ms (18 252) ; 50 km en ville 1,23 / 12,92 ms (27 102) ; 100 km en campagne 0,09 / 1,87 ms (2 599). Aucun `too_costly` au budget par défaut.
+- **Ressources MCP.** Recette `geo` (moins de 2 000 octets) ; fiche E0226 ; `spec.md` : une ligne sur `within`/`inside`, payée par une coupe ailleurs (sous 19 500 octets).
+- **Site.** `docs-data` (fr, en) : section « Recherche géographique » ; `progress` : « Recherche géographique » faite, entrée du journal.
+- Aucune dépendance nouvelle.
+
+Non fait : ellipsoïde WGS 84 (sphère seulement, écart jusqu'à 0,5 %) ; polygones ; `distance` hors d'une vue `within` (par exemple dans une action) ; une vue par récence ou un rectangle dans une très grande zone dense lit toute la zone (bornée par le budget, `too_costly` au-delà) ; aucun regroupement de marqueurs pour une carte.

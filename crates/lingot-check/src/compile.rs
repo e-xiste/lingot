@@ -205,6 +205,9 @@ pub struct Compiler<'a> {
     pub search_here: bool,
     /// Index de recherche demandés par les vues (première passe).
     pub search_reqs: BTreeSet<SearchReq>,
+    /// Emplacement de la table cherchée par `within(...)`, pendant la
+    /// compilation de la projection de sa vue : `distance` s'y lit.
+    pub geo_distance: Option<usize>,
 }
 
 /// Index de recherche demandé : table, colonnes de partition (triées),
@@ -214,15 +217,23 @@ pub struct SearchReq {
     pub table: usize,
     pub part: Vec<usize>,
     pub cols: Vec<usize>,
+    /// Index géographique : `cols` est `[latitude, longitude]`.
+    pub geo: bool,
 }
 
-/// `matches(x.a, x.b, <texte>)` lu au premier niveau du `where` d'une vue.
+/// `matches(x.a, x.b, <texte>)`, `within(...)` ou `inside(...)` lu au premier
+/// niveau du `where` d'une vue.
 struct SearchSpec {
     slot: usize,
     cols: Vec<usize>,
     query: CExpr,
     span: Span,
+    /// Recherche géographique : zone et arguments.
+    geo: Option<GeoQuery>,
 }
+
+/// Formes admises d'une recherche géographique, pour les messages.
+pub(crate) const GEO_FORM: &str = "`where within(x.lat, x.lon, :lat, :lon, :km) order by distance, x.id page 20` (nearest first) or `... order by x.id desc page 20` (newest first), or `where inside(x.lat, x.lon, :south, :west, :north, :east) order by x.id desc page 50`, with `x.lat` and `x.lon` two `decimal(6)` columns";
 
 /// Formes admises d'une recherche, pour les messages.
 pub(crate) const SEARCH_FORM: &str = "`where x.<partition column> = :<param> and matches(x.<text column>, ..., :q) order by rank desc, x.id desc page 20` (most relevant first) or `... order by x.id desc page 20` (newest first)";
@@ -234,6 +245,8 @@ struct OrderKey {
     e: Option<CExpr>,
     /// `rank` : la pertinence d'une recherche.
     rank: bool,
+    /// `distance` : la distance au centre d'un `within(...)`.
+    distance: bool,
     /// Colonne projetée que la clé désigne par son alias.
     item: Option<usize>,
     desc: bool,
@@ -346,7 +359,11 @@ pub fn any_query(q: &Query, pred: &dyn Fn(&CExpr) -> bool) -> bool {
 /// Emplacements référencés par une expression, sous-requêtes comprises.
 pub fn slots_of(e: &CExpr, out: &mut Vec<usize>) {
     match e {
-        CExpr::Col { slot, .. } | CExpr::SeriesValue(slot) | CExpr::EachValue(slot) | CExpr::EachIndex(slot) => {
+        CExpr::Col { slot, .. }
+        | CExpr::SeriesValue(slot)
+        | CExpr::EachValue(slot)
+        | CExpr::EachIndex(slot)
+        | CExpr::Distance(slot) => {
             if !out.contains(slot) {
                 out.push(*slot);
             }
@@ -1864,6 +1881,15 @@ impl<'a> Compiler<'a> {
                 None
             }
             None => {
+                if name == "distance"
+                    && let Some(slot) = self.geo_distance
+                {
+                    return Some(Typed {
+                        e: CExpr::Distance(slot),
+                        ty: Some(ColType::Decimal(lingot_store::geo::DISTANCE_SCALE)),
+                        nullable: false,
+                    });
+                }
                 if let Some(sc) = scopes.last()
                     && sc.bare
                     && let Some(a) = sc.aliases.first()
@@ -1899,7 +1925,9 @@ impl<'a> Compiler<'a> {
                     "E0210",
                     span,
                     format!("column `{name}` must be qualified with its table alias"),
-                    if cands.is_empty() {
+                    if cands.is_empty() && name == "distance" {
+                        "write `alias.distance` for a column; `distance` alone is the distance of a `within(...)` search, read in the select list and the `order by` of its view".to_string()
+                    } else if cands.is_empty() {
                         format!("write `alias.{name}`; a parameter is written `:{name}`")
                     } else {
                         format!("write {}", cands.join(" or "))
@@ -1962,6 +1990,15 @@ impl<'a> Compiler<'a> {
                     e.span,
                     "`matches(...)` is only a condition of its own in the `where` of a view, joined by `and`",
                     format!("search in a view: {SEARCH_FORM}; it is refused under `or`, `not`, `case`, in a projection, a join, a subquery, a policy, a predicate, a `check` and an action"),
+                );
+                None
+            }
+            "within" | "inside" => {
+                self.err(
+                    "E0226",
+                    e.span,
+                    format!("`{name}(...)` is only a condition of its own in the `where` of a view, joined by `and`"),
+                    format!("search places in a view: {GEO_FORM}; it is refused under `or`, `not`, `case`, in a projection, a join, a subquery, a policy, a predicate, a `check` and an action"),
                 );
                 None
             }
@@ -2454,11 +2491,12 @@ impl<'a> Compiler<'a> {
 
     /// Demande l'index de recherche `(part, cols)` de `table` ; rend son rang
     /// dans `TableDef::searches` une fois les index figés.
-    fn request_search(&mut self, table: usize, part: &[usize], cols: &[usize]) -> Option<usize> {
+    fn request_search(&mut self, table: usize, part: &[usize], cols: &[usize], geo: bool) -> Option<usize> {
         let req = SearchReq {
             table,
             part: part.to_vec(),
             cols: cols.to_vec(),
+            geo,
         };
         let found = find_search(&self.schema, &req);
         if !self.frozen {
@@ -2601,11 +2639,185 @@ impl<'a> Compiler<'a> {
             cols,
             query: q.e,
             span: e.span,
+            geo: None,
         })
     }
 
-    /// Planifie un `select`.
+    /// `within(x.lat, x.lon, lat, lon, km)` ou `inside(x.lat, x.lon, south,
+    /// west, north, east)` au premier niveau du `where` d'une vue : deux
+    /// colonnes `decimal` distinctes de la première table, puis des valeurs
+    /// `decimal` ou `int` qui ne lisent aucune colonne.
+    fn geo_spec(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        e: &Expr,
+        sources: &[Source],
+    ) -> Option<SearchSpec> {
+        let ExprKind::Call { name, args, .. } = &e.kind else {
+            return None;
+        };
+        let first = sources.first()?;
+        let a = first.alias.clone();
+        let (shape, names, sig): (GeoShape, &[&str], String) = if name == "within" {
+            (
+                GeoShape::Within,
+                &[
+                    "latitude of the centre",
+                    "longitude of the centre",
+                    "radius in kilometres",
+                ],
+                format!("within({a}.lat, {a}.lon, :lat, :lon, :km)"),
+            )
+        } else {
+            (
+                GeoShape::Inside,
+                &["south edge", "west edge", "north edge", "east edge"],
+                format!("inside({a}.lat, {a}.lon, :south, :west, :north, :east)"),
+            )
+        };
+        if args.len() != 2 + names.len() {
+            self.err(
+                "E0204",
+                e.span,
+                format!("`{name}` takes {} argument(s), found {}", 2 + names.len(), args.len()),
+                format!("write `{sig}`: the latitude and longitude columns, then the area"),
+            );
+            return None;
+        }
+        let table = first.table;
+        let tn = self.schema.tables[table].name.clone();
+        if table == lingot_store::schema::TABLE_AUTH_USER || lingot_store::schema::history_base(&tn).is_some() {
+            self.err(
+                "E0226",
+                e.span,
+                format!("`{name}` cannot search `{tn}`"),
+                "search a table of the application: `auth_user` and the histories `history(t)` have no geographic index",
+            );
+            return None;
+        }
+        let mut cols: Vec<usize> = Vec::new();
+        let mut ok = true;
+        for (k, c) in args[..2].iter().enumerate() {
+            let what = if k == 0 { "latitude" } else { "longitude" };
+            if !matches!(c.kind, ExprKind::Column { .. }) {
+                self.err(
+                    "E0226",
+                    c.span,
+                    format!("the {what} of `{name}` is a column of the searched table"),
+                    format!("write the two columns first: `{sig}`"),
+                );
+                ok = false;
+                continue;
+            }
+            let t = self.expr(unit, scopes, penv, c, None, &mut None)?;
+            let CExpr::Col { slot, col } = t.e else {
+                ok = false;
+                continue;
+            };
+            if slot != first.slot {
+                self.err(
+                    "E0226",
+                    c.span,
+                    format!("`{name}` searches the first table of the view, `{a}`"),
+                    format!("use the columns of `{a}`, the table written after `from`; to search another table, write a view that starts from it"),
+                );
+                ok = false;
+                continue;
+            }
+            let col_def = &self.schema.tables[table].cols[col];
+            if !matches!(col_def.ty, ColType::Decimal(_)) {
+                let cn = col_def.name.clone();
+                self.err(
+                    "E0226",
+                    c.span,
+                    format!("column `{a}.{cn}` is not a `decimal`: `{name}` reads a {what} in degrees"),
+                    format!(
+                        "store the {what} in a `decimal(6)` column (about 0.1 m): `{what} decimal(6)`, then `{sig}`"
+                    ),
+                );
+                ok = false;
+                continue;
+            }
+            if cols.contains(&col) {
+                self.err(
+                    "E0226",
+                    c.span,
+                    "the latitude and the longitude are the same column",
+                    format!("name two columns: `{sig}`"),
+                );
+                ok = false;
+                continue;
+            }
+            cols.push(col);
+        }
+        let mut vals = Vec::new();
+        let mut scales = Vec::new();
+        for (arg, what) in args[2..].iter().zip(names) {
+            let t = self.expr(unit, scopes, penv, arg, Some(ColType::Decimal(6)), &mut None)?;
+            let scale = match t.ty {
+                Some(ColType::Decimal(s)) if !matches!(t.e, CExpr::Const(Value::Null)) => s,
+                Some(ColType::Int) if !matches!(t.e, CExpr::Const(Value::Null)) => 0,
+                got => {
+                    let got = got.filter(|_| !matches!(t.e, CExpr::Const(Value::Null)));
+                    self.mismatch(
+                        arg.span,
+                        &format!("{what} (argument of `{name}`)"),
+                        ColType::Decimal(6),
+                        got,
+                    );
+                    ok = false;
+                    continue;
+                }
+            };
+            let (mut slots, mut tables) = (Vec::new(), BTreeSet::new());
+            slots_of(&t.e, &mut slots);
+            expr_tables(&t.e, &mut tables);
+            if !slots.is_empty() || !tables.is_empty() {
+                self.err(
+                    "E0226",
+                    arg.span,
+                    format!("the {what} of `{name}` reads a column"),
+                    "give the area by parameters (`:lat`, `:km`), the session or constants, never a column or a subquery",
+                );
+                ok = false;
+                continue;
+            }
+            vals.push(t.e);
+            scales.push(scale);
+        }
+        ok.then_some(SearchSpec {
+            slot: first.slot,
+            cols,
+            query: CExpr::Const(Value::Null),
+            span: e.span,
+            geo: Some(GeoQuery {
+                shape,
+                args: vals,
+                scales,
+            }),
+        })
+    }
+
+    /// Planifie un `select`. `distance` (d'un `within(...)` englobant) ne s'y
+    /// lit pas : seulement dans la projection de la vue qui cherche.
     pub fn select(
+        &mut self,
+        unit: &mut Unit,
+        scopes: &mut Vec<Scope>,
+        penv: &PEnv,
+        sel: &Select,
+        mode: SelMode,
+        hints: &[ColType],
+    ) -> Option<Planned> {
+        let outer = self.geo_distance.take();
+        let planned = self.select_here(unit, scopes, penv, sel, mode, hints);
+        self.geo_distance = outer;
+        planned
+    }
+
+    fn select_here(
         &mut self,
         unit: &mut Unit,
         scopes: &mut Vec<Scope>,
@@ -3007,25 +3219,42 @@ impl<'a> Compiler<'a> {
         if let Some(w) = &sel.where_ {
             let mut parts = Vec::new();
             and_parts(w, &mut parts);
-            if search_ok && parts.iter().any(|p| is_matches(p)) {
-                // `matches(...)` au premier niveau : l'accès de la vue, pas
-                // une condition. Le reste se compile comme d'habitude.
+            if search_ok && parts.iter().any(|p| is_search(p)) {
+                // `matches(...)`, `within(...)` ou `inside(...)` au premier
+                // niveau : l'accès de la vue, pas une condition. Le reste se
+                // compile comme d'habitude.
+                let mut seen = false;
                 for p in parts {
-                    if !is_matches(p) {
+                    if !is_search(p) {
                         ok &= add_conjs(self, unit, scopes, p, None, &mut conjs);
                         continue;
                     }
-                    if search.is_some() {
-                        self.err(
-                            "E0225",
-                            p.span,
-                            "a view searches once: this is a second `matches(...)`",
-                            "name every searched column in one call: `matches(x.title, x.body, :q)`",
-                        );
+                    if seen {
+                        if is_matches(p) && search.as_ref().is_none_or(|s| s.geo.is_none()) {
+                            self.err(
+                                "E0225",
+                                p.span,
+                                "a view searches once: this is a second `matches(...)`",
+                                "name every searched column in one call: `matches(x.title, x.body, :q)`",
+                            );
+                        } else {
+                            self.err(
+                                "E0226",
+                                p.span,
+                                "a view searches once: this is a second search (`matches`, `within`, `inside`)",
+                                "keep one search per view: `within(...)` for a distance, `inside(...)` for a map rectangle, `matches(...)` for words; filter the rest with ordinary conditions",
+                            );
+                        }
                         ok = false;
                         continue;
                     }
-                    match self.search_spec(unit, scopes, penv, p, sources) {
+                    seen = true;
+                    let spec = if is_matches(p) {
+                        self.search_spec(unit, scopes, penv, p, sources)
+                    } else {
+                        self.geo_spec(unit, scopes, penv, p, sources)
+                    };
+                    match spec {
                         Some(sp) => search = Some(sp),
                         None => ok = false,
                     }
@@ -3034,7 +3263,26 @@ impl<'a> Compiler<'a> {
                 ok &= add_conjs(self, unit, scopes, w, None, &mut conjs);
             }
         }
-        if let Some(sp) = &search
+        let within = search
+            .as_ref()
+            .and_then(|sp| sp.geo.as_ref())
+            .is_some_and(|g| g.shape == GeoShape::Within);
+        if within
+            && let Some(sp) = &search
+            && let Some(item) = sel.items.iter().find(|i| {
+                i.alias.as_ref().is_some_and(|a| a.name == "distance")
+                    && !matches!(&i.expr.kind, ExprKind::Column { table: None, name } if name == "distance")
+            })
+        {
+            self.err(
+                "E0226",
+                item.alias.as_ref().map_or(sp.span, |a| a.span),
+                "`distance` names the distance of the search in this view: another selected column cannot take that name",
+                "select `distance` itself, or rename the column: `... as km`",
+            );
+            ok = false;
+        }
+        if let Some(sp) = search.as_ref().filter(|sp| sp.geo.is_none())
             && let Some(item) = sel
                 .items
                 .iter()
@@ -3053,10 +3301,27 @@ impl<'a> Compiler<'a> {
         // colonne projetée.
         let mut order: Vec<OrderKey> = Vec::new();
         for o in &sel.order_by {
-            if search.is_some() && matches!(&o.expr.kind, ExprKind::Column { table: None, name } if name == "rank") {
+            if search.as_ref().is_some_and(|sp| sp.geo.is_some())
+                && matches!(&o.expr.kind, ExprKind::Column { table: None, name } if name == "distance")
+            {
+                order.push(OrderKey {
+                    e: None,
+                    rank: false,
+                    distance: true,
+                    item: None,
+                    desc: o.desc,
+                    nulls_first: o.nulls_first.unwrap_or(o.desc),
+                    span: o.expr.span,
+                });
+                continue;
+            }
+            if search.as_ref().is_some_and(|sp| sp.geo.is_none())
+                && matches!(&o.expr.kind, ExprKind::Column { table: None, name } if name == "rank")
+            {
                 order.push(OrderKey {
                     e: None,
                     rank: true,
+                    distance: false,
                     item: None,
                     desc: o.desc,
                     nulls_first: o.nulls_first.unwrap_or(o.desc),
@@ -3080,6 +3345,7 @@ impl<'a> Compiler<'a> {
             let mut key = OrderKey {
                 e: None,
                 rank: false,
+                distance: false,
                 item,
                 desc: o.desc,
                 nulls_first: o.nulls_first.unwrap_or(o.desc),
@@ -3141,6 +3407,39 @@ impl<'a> Compiler<'a> {
         // plus récentes aux plus anciennes.
         let search_order = match &search {
             None => None,
+            Some(sp) if sp.geo.is_some() => {
+                let id_key = |k: &OrderKey| k.e == Some(CExpr::Col { slot: sp.slot, col: 0 });
+                let got = match order.as_slice() {
+                    [d, i] if within && d.distance && !d.desc && id_key(i) && !i.desc => Some(SearchOrder::Distance),
+                    [i] if id_key(i) && i.desc => Some(SearchOrder::Recent),
+                    _ => None,
+                };
+                if got.is_none() {
+                    let span = order.first().map_or(sp.span, |k| k.span);
+                    let a = &sources[0].alias;
+                    let fix = if within {
+                        format!(
+                            "end the view with `order by distance, {a}.id` (nearest first, ties by `id`) or `order by {a}.id desc` (newest first); write {GEO_FORM}"
+                        )
+                    } else {
+                        format!(
+                            "end the view with `order by {a}.id desc`: a rectangle has no centre to measure from; to list the nearest first, search with `within(...)`; write {GEO_FORM}"
+                        )
+                    };
+                    self.err(
+                        "E0226",
+                        span,
+                        if within {
+                            "a view that searches by distance orders its rows from the nearest or from the newest"
+                        } else {
+                            "a view that searches a rectangle orders its rows from the newest"
+                        },
+                        fix,
+                    );
+                    return None;
+                }
+                got
+            }
             Some(sp) => {
                 let id_desc = |k: &OrderKey| k.desc && k.e == Some(CExpr::Col { slot: sp.slot, col: 0 });
                 let got = match order.as_slice() {
@@ -3164,12 +3463,19 @@ impl<'a> Compiler<'a> {
                 got
             }
         };
-        if search.is_some() && (!sel.group_by.is_empty() || sel.items.iter().any(|i| has_aggregate(&i.expr))) {
+        if let Some(sp) = &search
+            && (!sel.group_by.is_empty() || sel.items.iter().any(|i| has_aggregate(&i.expr)))
+        {
+            let (code, form) = if sp.geo.is_some() {
+                ("E0226", GEO_FORM)
+            } else {
+                ("E0225", SEARCH_FORM)
+            };
             self.err(
-                "E0225",
+                code,
                 sel.span,
                 "a view that searches cannot aggregate or group its rows",
-                format!("list the rows found: {SEARCH_FORM}"),
+                format!("list the rows found: {form}"),
             );
             return None;
         }
@@ -3329,7 +3635,7 @@ impl<'a> Compiler<'a> {
                 let mut part: Vec<usize> = eqs.iter().filter(|e| e.0 != 0 && varies(&e.2)).map(|e| e.0).collect();
                 part.sort();
                 part.dedup();
-                let index = self.request_search(src.table, &part, &sp.cols);
+                let index = self.request_search(src.table, &part, &sp.cols, sp.geo.is_some());
                 let mut eq_exprs = Vec::new();
                 for col in &part {
                     if let Some(e) = eqs.iter().find(|e| e.0 == *col) {
@@ -3343,6 +3649,7 @@ impl<'a> Compiler<'a> {
                     eq_cols: part,
                     query: sp.query.clone(),
                     order: search_order.unwrap_or(SearchOrder::Recent),
+                    geo: sp.geo.clone(),
                 }
             } else if let Some(p) = eqs.iter().find(|e| e.0 == 0) {
                 conjs[p.1].used = true;
@@ -3528,7 +3835,11 @@ impl<'a> Compiler<'a> {
                 None => order_tail_used,
             };
 
-        // Projection.
+        // Projection. `distance` s'y lit dans une vue qui cherche par
+        // `within(...)`.
+        if within {
+            self.geo_distance = Some(sources[0].slot);
+        }
         let mut aggs: Vec<AggSpec> = Vec::new();
         let mut project: Vec<CExpr> = Vec::new();
         let mut fields: Vec<Field> = Vec::new();
@@ -3734,6 +4045,7 @@ impl<'a> Compiler<'a> {
                 i += 1;
             }
         }
+        self.geo_distance = None;
 
         // Groupement.
         let grouped = !aggs.is_empty() || !sel.group_by.is_empty();
@@ -6040,7 +6352,8 @@ pub(crate) fn varies(e: &CExpr) -> bool {
         | CExpr::Col { .. }
         | CExpr::SeriesValue(_)
         | CExpr::EachValue(_)
-        | CExpr::EachIndex(_) => true,
+        | CExpr::EachIndex(_)
+        | CExpr::Distance(_) => true,
         CExpr::Lower(a) | CExpr::Length(a) | CExpr::Unary(_, a) | CExpr::Json(_, a) => varies(a),
         CExpr::Coalesce(a, b) | CExpr::Arith(_, a, b) | CExpr::Round(_, a, b) => varies(a) || varies(b),
         CExpr::Concat(v) => v.iter().any(varies),
@@ -6056,7 +6369,9 @@ fn regroup(e: &CExpr, group_by: &[CExpr]) -> Option<CExpr> {
         return Some(CExpr::GroupKey(i));
     }
     Some(match e {
-        CExpr::Col { .. } | CExpr::SeriesValue(_) | CExpr::EachValue(_) | CExpr::EachIndex(_) => return None,
+        CExpr::Col { .. } | CExpr::SeriesValue(_) | CExpr::EachValue(_) | CExpr::EachIndex(_) | CExpr::Distance(_) => {
+            return None;
+        }
         CExpr::Contains(a, b) => CExpr::Contains(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::StartsWith(a, b) => CExpr::StartsWith(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
         CExpr::Only(a, b) => CExpr::Only(Box::new(regroup(a, group_by)?), Box::new(regroup(b, group_by)?)),
@@ -6347,12 +6662,17 @@ fn is_matches(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { name, star: false, filter: None, .. } if name == "matches")
 }
 
+/// Un appel `matches(...)`, `within(...)` ou `inside(...)` : la recherche
+/// d'une vue.
+fn is_search(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { name, star: false, filter: None, .. } if matches!(name.as_str(), "matches" | "within" | "inside"))
+}
+
 /// L'index de recherche qui sert exactement une demande.
 pub fn find_search(schema: &Schema, req: &SearchReq) -> Option<usize> {
-    schema.tables[req.table]
-        .searches
-        .iter()
-        .position(|x| x.cols == req.cols && x.part.iter().map(|k| k.col).eq(req.part.iter().copied()))
+    schema.tables[req.table].searches.iter().position(|x| {
+        x.geo == req.geo && x.cols == req.cols && x.part.iter().map(|k| k.col).eq(req.part.iter().copied())
+    })
 }
 
 /// Construit les index de recherche demandés : un par couple (partition,
@@ -6376,7 +6696,8 @@ pub fn build_searches(schema: &mut Schema, reqs: &BTreeSet<SearchReq>) {
             .collect();
         let mut name: Vec<String> = req.part.iter().map(|&c| t.cols[c].name.clone()).collect();
         let cols: Vec<&str> = req.cols.iter().map(|&c| t.cols[c].name.as_str()).collect();
-        name.push(format!("match({})", cols.join(",")));
+        let kind = if req.geo { "geo" } else { "match" };
+        name.push(format!("{kind}({})", cols.join(",")));
         let name = name.join("+");
         let tree = schema.trees.len();
         schema.trees.push(format!("i/{}/{}", t.name, name));
@@ -6385,6 +6706,7 @@ pub fn build_searches(schema: &mut Schema, reqs: &BTreeSet<SearchReq>) {
             tree,
             part,
             cols: req.cols.clone(),
+            geo: req.geo,
         });
     }
 }

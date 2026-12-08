@@ -217,6 +217,10 @@ pub enum CExpr {
     EachValue(usize),
     /// `e.index` : le rang de cet élément dans le tableau, à partir de 0.
     EachIndex(usize),
+    /// `distance` dans une vue qui cherche par `within(...)` : la distance de
+    /// la ligne liée à cet emplacement au centre, un `decimal(3)` en
+    /// kilomètres (au mètre près), jamais nul.
+    Distance(usize),
     Lower(Box<CExpr>),
     Length(Box<CExpr>),
     /// `contains(texte, motif)` : `motif` est une sous-chaîne de `texte`,
@@ -487,7 +491,30 @@ pub enum Access {
         eq_cols: Vec<usize>,
         query: CExpr,
         order: SearchOrder,
+        /// Recherche géographique (`within`, `inside`) par l'index de
+        /// cellules `search` : `query` est alors la constante nulle.
+        geo: Option<GeoQuery>,
     },
+}
+
+/// Zone d'une recherche géographique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GeoShape {
+    /// `within(x.lat, x.lon, lat, lon, km)` : à au plus `km` kilomètres du
+    /// centre.
+    Within,
+    /// `inside(x.lat, x.lon, south, west, north, east)` : dans le rectangle,
+    /// qui passe l'antiméridien quand `west > east`.
+    Inside,
+}
+
+/// Arguments d'une recherche géographique : `[lat, lon, km]` ou `[south,
+/// west, north, east]`, chacun avec son échelle (0 pour un `int`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GeoQuery {
+    pub shape: GeoShape,
+    pub args: Vec<CExpr>,
+    pub scales: Vec<u8>,
 }
 
 /// Ordre des lignes d'une recherche, tel que l'écrit le `order by` de la vue.
@@ -497,8 +524,13 @@ pub enum SearchOrder {
     /// Toutes les lignes trouvées sont lues pour être classées.
     Rank,
     /// `order by x.id desc` : les plus récentes d'abord, lues au fil de
-    /// l'index, une page à la fois.
+    /// l'index, une page à la fois. Pour une recherche géographique,
+    /// toutes les lignes de la zone sont lues, puis rangées.
     Recent,
+    /// `order by distance, x.id` : les plus proches du centre d'un
+    /// `within(...)` d'abord, à distance égale le plus petit `id`. Lues par
+    /// anneaux de rayon croissant.
+    Distance,
 }
 
 impl Access {
@@ -513,7 +545,11 @@ impl Access {
                 .chain(prefix)
                 .chain([lo, hi].into_iter().flatten().map(|b| &b.0))
                 .collect(),
-            Access::Search { eq, query, .. } => eq.iter().chain([query]).collect(),
+            Access::Search { eq, query, geo, .. } => eq
+                .iter()
+                .chain([query])
+                .chain(geo.iter().flat_map(|g| g.args.iter()))
+                .collect(),
         }
     }
 }

@@ -2,7 +2,7 @@ path: /docs/data/
 section: docs
 title: Data and JSON APIs with Lingot
 h1: Data and API
-description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search and budgets.
+description: Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search and budgets.
 ---
 <p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
 
@@ -306,6 +306,51 @@ policy pinned_matches: owns(:notebook_id);
 <li>Adding a view that searches a table that already has rows goes through <a href="/docs/commands/"><code>lingot migrate</code></a>, which builds the index; <code>lingot serve</code> refuses until then. <code>lingot import</code> rebuilds it, <code>lingot-live</code> follows.</li>
 <li>Each entry read and each row loaded count in the <a href="#budgets">budget</a>. Ranking reads every row found: a very frequent word in a large table may answer <code>too_costly</code>, the newest-first order does not.</li>
 <li><code>contains</code> and <code>starts_with</code> stay exact comparisons, without an index.</li>
+</ul>
+
+<h2 id="geo">Geographic search</h2>
+<p>Since December 8, 2026, a view finds the rows near a point, nearest first, or those inside a map rectangle. The position lives in two <code>decimal</code> columns; Lingot deduces a cell index, keeps it up to date on every write, and the search goes through the view's rule.</p>
+```lingot
+table ads (
+  id id primary key,
+  seller id not null default session.user_id references auth_user(id) on delete cascade,
+  title text not null,
+  lat decimal(6) not null,
+  lon decimal(6) not null
+);
+
+view ads_near(lat decimal(6), lon decimal(6), km decimal(3) = 5) as
+  select a.id, a.title, round(distance, 1) as km
+  from ads a
+  where within(a.lat, a.lon, :lat, :lon, :km)
+  order by distance, a.id
+  page 20;
+policy ads_near: public;
+
+view ads_on_map(south decimal(6), west decimal(6), north decimal(6), east decimal(6)) as
+  select a.id, a.title, a.lat, a.lon
+  from ads a
+  where inside(a.lat, a.lon, :south, :west, :north, :east)
+  order by a.id desc
+  page 100;
+policy ads_on_map: public;
+
+view my_ads_near(lat decimal(6), lon decimal(6), km decimal(3) = 5) as
+  select a.id, a.title, distance
+  from ads a
+  where a.seller = session.user_id and within(a.lat, a.lon, :lat, :lon, :km)
+  order by distance, a.id
+  page 20;
+policy my_ads_near: authenticated;
+```
+<ul>
+<li><code>within(x.lat, x.lon, lat, lon, km)</code>: the rows at most <code>km</code> kilometres away. <code>inside(x.lat, x.lon, south, west, north, east)</code>: those in the rectangle, bounds included; <code>west &gt; east</code> crosses the antimeridian (from 170 to -170). The columns are two <code>decimal</code> columns of the first table (<code>decimal(6)</code>: about 10 cm); the other arguments are parameters, the session or constants. A term of the <code>where</code> joined by <code>and</code>, one search per view.</li>
+<li><code>distance</code>, a bare name in a <code>within</code> view, is the distance in kilometres, to the metre (<code>decimal(3)</code>): in the projection, rounded or not, and in the order. Computed on a 6,371 km sphere (up to 0.5% off GPS), bit for bit the same on every machine.</li>
+<li>Orders: <code>order by distance, a.id</code> (nearest first, the smallest <code>id</code> on a tie) or <code>order by a.id desc</code> (newest first); a rectangle is ordered by <code>a.id desc</code>. The <code>page n</code> cursor works with both.</li>
+<li>Parameters refused with 400 <code>invalid_param</code>: latitude outside [-90, 90], longitude outside [-180, 180], a radius that is zero, negative or above 1,000 km, <code>south &gt; north</code>. A <code>null</code> argument finds nothing. The poles and the antimeridian are no edges.</li>
+<li><strong>E0226.</strong> As with <code>matches</code>, a search over the whole table is only accepted under <code>public</code> or <code>operator</code>; otherwise an equality bounds the readable rows (<code>a.seller = session.user_id</code>). Also refused: <code>within</code> or <code>inside</code> under <code>or</code>, <code>not</code>, in a projection, a rule or an action; a column that is not <code>decimal</code>; another order; an aggregate.</li>
+<li>Adding the view on a table that already holds rows goes through <a href="/docs/commands/"><code>lingot migrate</code></a>, which builds the index (a million places in 1.5 s); <code>lingot import</code> rebuilds it, <code>lingot-live</code> follows.</li>
+<li>Cost: by distance, the page only reads the point's neighbourhood (under 0.1 ms at p50 over a million places, in a city as in the countryside). Newest first, and for a rectangle, the whole area is read: a large area in a dense city counts against the <a href="#budgets">budget</a> and may answer <code>too_costly</code>.</li>
 </ul>
 
 <h2 id="budgets">Budgets</h2>

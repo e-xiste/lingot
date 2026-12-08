@@ -152,6 +152,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Recherche plein texte : matches(x.col, ..., :q), order by rank desc ou id desc, bornée par la règle",
         include_str!("../resources/recettes/recherche.md"),
     ),
+    (
+        "geo",
+        "Recherche géographique : within(x.lat, x.lon, :lat, :lon, :km) par distance, inside(...) pour un rectangle de carte",
+        include_str!("../resources/recettes/geo.md"),
+    ),
 ];
 
 macro_rules! example_files {
