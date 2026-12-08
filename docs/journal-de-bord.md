@@ -429,3 +429,25 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - autres thèmes (Lara, Material, Nora) ;
   - compression du HTML ;
   - contre-test du testeur sur les composants : fait (rapport n° 46, 2 défauts hauts, 7 moyens, 12 bas). Corrigé, sauf 4 bas laissés avec leur raison (`docs/08-decisions.md`).
+
+## Composants d'interface, deuxième tranche (9 décembre 2026)
+
+- **Fait** :
+  - icônes d'ExhaustiveUI (278, compressées dans le binaire, écrites dans la page à la vérification) ;
+  - dialogue, tiroir, menu, onglets, accordéon, infobulle et notification en HTML natif, sans JavaScript ;
+  - premier module JavaScript servi par Lingot, la liste filtrée, chargée seulement sur les pages qui l'emploient ; budget JavaScript par page dans `lingot check` ;
+  - vitrine `examples/ui` ; Fil enrichi (menu de compte, confirmation de suppression, notification après publication).
+- **Mesures** :
+  - binaire : +165 Ko, dont 38 Ko d'icônes ;
+  - Fil : CSS 6,4 Ko compressés, JavaScript inchangé (mise à jour en direct seule) ;
+  - vitrine : CSS 7,2 Ko et JavaScript 2,5 Ko compressés ; Lighthouse accessibilité et SEO 100 ; LCP local 56 ms.
+- **Écarts** :
+  - exception de plus à « aucun JavaScript » (modules servis par Lingot, décision datée) ;
+  - plafonds CSS par défaut relevés à 120 000 / 16 000 octets ;
+  - trois recettes MCP de plus (39 ressources).
+- **Questions ouvertes** :
+  - Échap sur l'infobulle ;
+  - annonce de la notification présente au chargement ;
+  - source paginée côté serveur pour la liste filtrée ;
+  - compression du HTML ;
+  - contre-test du testeur.
