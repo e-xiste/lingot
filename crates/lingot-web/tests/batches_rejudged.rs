@@ -122,6 +122,7 @@ expose action fill as post \"/api/fill\";
 
 action share(list_id id, who id, role mrole) as
 begin
+  check :role in ('reader', 'editor') else 'invalid_role';
   insert into members (list_id, user_id, role) values (:list_id, :who, :role) on conflict do nothing;
 end;
 policy share: owns(:list_id);

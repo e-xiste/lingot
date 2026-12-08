@@ -141,7 +141,7 @@ begin
   insert into board_members (board_id, user_id, role) values (:board_id, :who, :role)
     on conflict (board_id, user_id) do update set role = excluded.role;
 end;
-policy invite: exists (select 1 from board_members m where m.board_id = :board_id and m.user_id = session.user_id and m.role = 'editor');
+policy invite: exists (select 1 from board_members m where m.board_id = :board_id and m.user_id = session.user_id and m.role = 'editor') unscoped (board_members);
 expose action invite as post \"/api/invite\";
 
 view me() returns one as

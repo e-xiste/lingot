@@ -56,11 +56,32 @@
 //! l'éprouve est refusée (E0305, vue comme action). L'erreur nomme
 //! l'écriture fautive et propose d'ajouter à sa règle une règle de
 //! l'application qui exige un rôle suffisant, paramètre renommé.
+//!
+//! **Rôle donné par un membre (8 décembre 2026).** Une valeur est
+//! *fondatrice* si seules la ligne créatrice et la propriété du conteneur
+//! par sa colonne de compte l'écrivent (l'opérateur appelé par son seul
+//! jeton compte comme fondateur). Une écriture sûre par la condition 3 dont
+//! chaque rôle exigé suffisant contient une valeur non fondatrice est un
+//! *don par un membre* (un éditeur qui invite, un propriétaire par rôle qui
+//! nomme un autre propriétaire), sauf un `update` de la ligne de
+//! l'utilisateur lui-même. Il doit écrire, dans une colonne `g references
+//! M(id) on delete cascade` de `M`, la clé de la ligne de `M` de l'auteur
+//! dans le même conteneur (étape de l'`insert ... select`, `let` qui la lit,
+//! ou paramètre que la règle désigne ; ses colonnes fixées couvrent un
+//! `unique`), et pour un `do update`, `g = excluded.g`. Une suite d'effet
+//! ne porte pas cette ligne : refusée. Dans une table où un don est ainsi
+//! lié, un `update` du rôle qui peut retirer des droits (rétrograder) est
+//! refusé, la cascade ne courant qu'à la suppression ; toute écriture de
+//! `g` autre que la ligne de l'auteur (ou `null` à l'insertion) aussi.
+//! `unscoped (M)` déclare la survie. Faute : `Kind::Given`, E0305 comme
+//! ci-dessus. Une colonne qui référence `M` elle-même ne désigne pas le
+//! conteneur de la ligne écrite (elle comptait comme tel : un membre qui
+//! tenait sa propre ligne se donnait tout rôle).
 
 use crate::authority::{Launch, MAX_DEPTH, Site, SuiteArg, Trust, id_domain};
 use crate::ir::*;
 use crate::writes::{Pol, TopEq, created, domain, is_session_eq, owner_col, pool, same_row, top_eqs, top_terms};
-use lingot_store::schema::TABLE_AUTH_USER;
+use lingot_store::schema::{OnDelete, TABLE_AUTH_USER};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -278,28 +299,46 @@ impl Cluster<'_> {
             .collect()
     }
 
+    /// La ligne `y` est-elle, sans doute possible, la ligne de l'utilisateur
+    /// dans le conteneur désigné par `anchor` (ou sa ligne globale) ? Liée
+    /// au compte par une colonne de confiance, reliée à la ligne désignée,
+    /// et ses colonnes fixées par une égalité couvrent un `unique` de sa
+    /// table (sinon l'utilisateur pourrait y avoir deux lignes).
+    fn giver(&self, schema: &Schema, trust: &Trust, y: usize, anchor: Option<(usize, usize)>) -> bool {
+        let Some(m) = self.table_of(y) else { return false };
+        let tied = self
+            .eqs
+            .iter()
+            .any(|e| e.slot == y && is_session_eq(schema, e) && trust.is_ok(e.table, e.col));
+        let linked = match anchor {
+            None => true,
+            Some((p, d)) => {
+                let edges = self.edges(schema);
+                self.anchors(schema)
+                    .iter()
+                    .any(|&(z, p2, d2)| p2 == p && d2 == d && connected(&edges, y, z))
+            }
+        };
+        let fixed: Vec<usize> = self
+            .eqs
+            .iter()
+            .filter(|e| e.slot == y && e.col != 0)
+            .map(|e| e.col)
+            .collect();
+        tied && linked
+            && schema.tables[m]
+                .indexes
+                .iter()
+                .any(|ix| ix.unique && ix.cols.iter().all(|k| fixed.contains(&k.col)))
+    }
+
     /// Le rôle que cet `exists` exige dans `m.r` de l'utilisateur, pour la
     /// ligne désignée par `anchor` (paramètre, domaine) ou pour un rôle
     /// global.
     fn requires(&self, schema: &Schema, m: usize, r: usize, anchor: Option<(usize, usize)>) -> Option<Accept> {
         let edges = self.edges(schema);
         let anchors = self.anchors(schema);
-        let connected = |y: usize, z: usize| {
-            let mut seen = vec![y];
-            let mut i = 0;
-            while i < seen.len() {
-                let a = seen[i];
-                for &(u, v) in &edges {
-                    for (from, to) in [(u, v), (v, u)] {
-                        if from == a && !seen.contains(&to) {
-                            seen.push(to);
-                        }
-                    }
-                }
-                i += 1;
-            }
-            seen.contains(&z)
-        };
+        let connected = |y: usize, z: usize| connected(&edges, y, z);
         let mut acc: Option<Accept> = None;
         for &(y, t) in &self.steps {
             if t != m || !self.tied(schema, y) {
@@ -331,6 +370,24 @@ impl Cluster<'_> {
         }
         acc
     }
+}
+
+/// Deux lignes reliées par des égalités entre colonnes identifiantes.
+fn connected(edges: &[(usize, usize)], y: usize, z: usize) -> bool {
+    let mut seen = vec![y];
+    let mut i = 0;
+    while i < seen.len() {
+        let a = seen[i];
+        for &(u, v) in edges {
+            for (from, to) in [(u, v), (v, u)] {
+                if from == a && !seen.contains(&to) {
+                    seen.push(to);
+                }
+            }
+        }
+        i += 1;
+    }
+    seen.contains(&z)
 }
 
 /// Le rôle que la règle `e` exige dans `m.r` (voir l'en-tête).
@@ -491,8 +548,20 @@ pub struct Bad {
     pub col: usize,
     /// Sûre seulement par `unscoped (M)`.
     pub by_unscoped: bool,
+    /// Un rôle qui grimpe, ou un rôle donné qui survivrait à son donneur.
+    pub kind: Kind,
     pub text: String,
     pub fix: String,
+}
+
+/// La faute d'une écriture de rôle.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Kind {
+    /// L'auteur n'a pas un rôle au moins égal à celui qu'il écrit.
+    Climb,
+    /// Un rôle donné par un membre survivrait au retrait ou à la
+    /// rétrogradation de ce membre (8 décembre 2026).
+    Given,
 }
 
 /// Les colonnes de rôle d'une application et leurs écritures fautives.
@@ -580,15 +649,16 @@ impl Roles {
             }
         }
         let mut whys = Vec::new();
+        let mut given = false;
         let mut fixes: Vec<&str> = Vec::new();
         let mut names = Vec::new();
         for (m, r) in cols {
-            let bad: Vec<&Bad> = self
+            let all: Vec<&Bad> = self
                 .bad
                 .iter()
                 .filter(|b| !b.by_unscoped && b.table == m && b.col == r)
                 .collect();
-            if bad.is_empty() {
+            if all.is_empty() {
                 continue;
             }
             let tb = &schema.tables[m];
@@ -598,19 +668,33 @@ impl Roles {
                 .filter(|t| t.table == m && t.col == r)
                 .map(|t| format!("`{}`", show_test(schema, t)))
                 .collect();
-            let mut s: Vec<&str> = bad.iter().take(3).map(|b| b.text.as_str()).collect();
-            s.dedup();
-            let more = if bad.len() > 3 {
-                format!("; and {} more such writes", bad.len() - 3)
-            } else {
-                String::new()
-            };
-            whys.push(format!(
-                "{n} ({}), which a user may write without holding a role that grants as much, so the test proves nothing: {}{more}",
-                shown.join(", "),
-                s.join("; ")
-            ));
-            for b in bad {
+            let mut parts = Vec::new();
+            for (kind, what) in [
+                (
+                    Kind::Climb,
+                    "a user may write without holding a role that grants as much, so the test proves nothing",
+                ),
+                (
+                    Kind::Given,
+                    "a member may give to another without tying the role given to the giver's own row, so the role given would outlive the giver's removal or demotion",
+                ),
+            ] {
+                let bad: Vec<&&Bad> = all.iter().filter(|b| b.kind == kind).collect();
+                if bad.is_empty() {
+                    continue;
+                }
+                given |= kind == Kind::Given;
+                let mut s: Vec<&str> = bad.iter().take(3).map(|b| b.text.as_str()).collect();
+                s.dedup();
+                let more = if bad.len() > 3 {
+                    format!("; and {} more such writes", bad.len() - 3)
+                } else {
+                    String::new()
+                };
+                parts.push(format!("which {what}: {}{more}", s.join("; ")));
+            }
+            whys.push(format!("{n} ({}), {}", shown.join(", "), parts.join("; and ")));
+            for b in all {
                 if !fixes.contains(&b.fix.as_str()) {
                     fixes.push(&b.fix);
                 }
@@ -628,9 +712,14 @@ impl Roles {
                 whys.join("; and in ")
             ),
             format!(
-                "{}; then every write of {} is made by a user whose own role grants at least what is written, and the policy holds as written",
+                "{}; then every write of {} is made by a user whose own role grants at least what is written{}, and the policy holds as written",
                 fixes.join("; "),
-                names.join(", ")
+                names.join(", "),
+                if given {
+                    ", a role given by a member goes with that member's row"
+                } else {
+                    ""
+                }
             ),
         ))
     }
@@ -754,6 +843,71 @@ struct Write<'a> {
     creator: bool,
     values: Values<'a>,
     nth: usize,
+    /// L'instruction qui écrit.
+    stmt: &'a CStmt,
+    /// Un `update` de la ligne de l'utilisateur lui-même
+    /// (`<compte> = session.user_id` dans son `where`) : rien n'est donné.
+    own: bool,
+    /// Les valeurs que la ligne peut avoir avant l'écriture (un `update` :
+    /// resserrées par son `where`) ; `None` : toutes.
+    old: Option<Vec<Value>>,
+}
+
+/// Comment une écriture de rôle est sûre.
+enum How {
+    /// Aucune valeur écrite n'a de droit.
+    Free,
+    /// La ligne créatrice, la propriété du conteneur par sa colonne de
+    /// compte : un droit qu'aucun membre ne donne.
+    Founding,
+    /// La règle exige un rôle suffisant : (ligne désignée, rôle exigé).
+    Requires(Vec<(Option<(usize, usize)>, Accept)>),
+    /// Lancée par le code, chaque `perform` sous un rôle suffisant.
+    Traced,
+}
+
+/// Les valeurs d'un `where` sur la colonne `col` de la ligne `slot`.
+fn old_values(schema: &Schema, q: &Query, slot: usize, col: usize) -> Option<Vec<Value>> {
+    let ty = schema.tables[q.steps[0].table].cols[col].ty;
+    let mut acc: Option<Accept> = None;
+    let mut add = |a: Accept| {
+        acc = Some(match acc.take() {
+            None => a,
+            Some(b) => b.meet(a),
+        })
+    };
+    let is_c = |x: &CExpr| matches!(x, CExpr::Col { slot: s, col: c } if *s == slot && *c == col);
+    for e in top_eqs(q).iter().filter(|e| e.slot == slot && e.col == col) {
+        if let CExpr::Const(v) = e.rhs {
+            add(Accept::Only(vec![v.clone()]));
+        }
+    }
+    for t in top_terms(q) {
+        match t {
+            CExpr::InList(x, vs) if is_c(x) => add(Accept::Only(vs.clone())),
+            CExpr::Cmp(CmpOp::Ne, a, b) => {
+                for (x, v) in [(a, b), (b, a)] {
+                    if let (true, CExpr::Const(v)) = (is_c(x), &**v) {
+                        add(Accept::AllBut(vec![v.clone()]));
+                    }
+                }
+            }
+            CExpr::Not(inner) => {
+                if let CExpr::InList(x, vs) = &**inner
+                    && is_c(x)
+                {
+                    add(Accept::AllBut(vs.clone()));
+                }
+            }
+            _ => {}
+        }
+    }
+    match (acc, universe(schema, ty)) {
+        (Some(Accept::Only(v)), _) => Some(v),
+        (Some(a), Some(u)) => Some(u.into_iter().filter(|v| a.has(v)).collect()),
+        (None, Some(u)) => Some(u),
+        (_, None) => None,
+    }
 }
 
 /// Les colonnes de rôle de l'application et les écritures qui ne sont pas
@@ -770,6 +924,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
         return Roles { tests, bad };
     }
     let is_role = |t: usize, c: usize| tests.iter().any(|x| x.table == t && x.col == c);
+    let mut judged: Vec<(usize, Write, Result<How, Bad>)> = Vec::new();
     for (i, s) in sites.iter().enumerate() {
         let act = s.action;
         // L'opérateur, appelé par son seul jeton, écrit ce qu'il veut.
@@ -822,7 +977,7 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             if made.contains(&(*p, d)) {
                                 creator = true;
                             }
-                            if d != TABLE_AUTH_USER {
+                            if d != TABLE_AUTH_USER && d != *table {
                                 anchors.push((*p, d));
                             }
                         }
@@ -838,6 +993,9 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 creator,
                                 values: values(None),
                                 nth,
+                                stmt: st,
+                                own: false,
+                                old: None,
                             });
                         }
                     }
@@ -847,7 +1005,9 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             .cols
                             .iter()
                             .filter_map(|kc| match (expr_of(kc.col), domain(schema, *table, kc.col)) {
-                                (Some(CExpr::Param(p)), Some(d)) if d != TABLE_AUTH_USER => Some((*p, d)),
+                                (Some(CExpr::Param(p)), Some(d)) if d != TABLE_AUTH_USER && d != *table => {
+                                    Some((*p, d))
+                                }
                                 _ => None,
                             })
                             .collect();
@@ -864,6 +1024,9 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 creator: false,
                                 values: values(Some((u.excluded, vals.as_slice(), q))),
                                 nth,
+                                stmt: st,
+                                own: false,
+                                old: None,
                             });
                         }
                     }
@@ -879,6 +1042,9 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             _ => None,
                         })
                         .collect();
+                    let own = top_eqs(query)
+                        .iter()
+                        .any(|e| e.slot == slot && is_session_eq(schema, e) && trust.is_ok(e.table, e.col));
                     for (c, e) in sets.iter().filter(|(c, _)| is_role(*table, *c)) {
                         if matches!(e, CExpr::Col { slot: s2, col } if *s2 == slot && col == c) {
                             continue;
@@ -892,6 +1058,9 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             creator: false,
                             values: values(None),
                             nth,
+                            stmt: st,
+                            own,
+                            old: old_values(schema, query, slot, *c),
                         });
                     }
                     nth += 1;
@@ -900,10 +1069,15 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                 _ => {}
             }
             for w in writes {
-                if let Some(b) = judge(schema, units, &tests, sites, i, &w, files, trust) {
-                    bad.push(b);
-                }
+                let how = judge(schema, units, &tests, sites, i, &w, files, trust);
+                judged.push((i, w, how));
             }
+        }
+    }
+    given(schema, &tests, sites, files, trust, &judged, &mut bad);
+    for (_, _, how) in judged {
+        if let Err(b) = how {
+            bad.push(b);
         }
     }
     Roles { tests, bad }
@@ -948,13 +1122,16 @@ fn judge(
     w: &Write,
     files: &[String],
     trust: &Trust,
-) -> Option<Bad> {
+) -> Result<How, Bad> {
     let act = sites[i].action;
     let tests: Vec<&Test> = all.iter().filter(|t| t.table == w.table && t.col == w.col).collect();
     let vals = w.values.of(w.value);
     let need = rights(&tests, &vals);
-    if need.is_empty() || (w.insert && w.creator) {
-        return None;
+    if need.is_empty() {
+        return Ok(How::Free);
+    }
+    if w.insert && w.creator {
+        return Ok(How::Founding);
     }
     let launched = act.policy == Policy::Operator;
     let grant = Grant {
@@ -966,6 +1143,7 @@ fn judge(
         col: w.col,
         trust,
         memo: RefCell::new(HashMap::new()),
+        founding: None,
     };
     let mut asked: Option<Accept> = None;
     if launched {
@@ -976,21 +1154,26 @@ fn judge(
             .iter()
             .any(|&(p, d)| p < act.params.len() && grant.traced(i, p, d, 0))
         {
-            return None;
+            return Ok(How::Traced);
         }
     } else {
         for &(p, d) in &w.anchors {
             if grant.owner(&act.policy, p, d) {
-                return None;
+                return Ok(How::Founding);
             }
         }
+        let mut covering = Vec::new();
         for anchor in w.anchors.iter().map(|a| Some(*a)).chain([None]) {
             if let Some(s) = policy_requires(schema, &act.policy, w.table, w.col, anchor) {
                 if covers(&tests, &s, &need).is_ok() {
-                    return None;
+                    covering.push((anchor, s));
+                    continue;
                 }
                 asked.get_or_insert(s);
             }
+        }
+        if !covering.is_empty() {
+            return Ok(How::Requires(covering));
         }
     }
     let by_unscoped = act.unscoped.contains(&w.table);
@@ -1066,14 +1249,540 @@ fn judge(
         &vals,
         sites[i].action.unscoped.as_slice(),
     );
-    Some(Bad {
+    Err(Bad {
         site: i,
         table: w.table,
         col: w.col,
         by_unscoped,
+        kind: Kind::Climb,
         text,
         fix,
     })
+}
+
+/// Un rôle exigé qu'aucun membre ne donne : aucune de ses valeurs n'est
+/// parmi celles données autrement que par la ligne créatrice ou la
+/// propriété du conteneur (`nf`, `None` : toutes).
+fn founding(s: &Accept, nf: &Option<Vec<Value>>) -> bool {
+    match (s, nf) {
+        (Accept::Only(ws), Some(nf)) => ws.iter().all(|w| !nf.contains(w)),
+        _ => false,
+    }
+}
+
+/// La colonne qui lie une ligne de `m` à la ligne de celui qui l'a donnée :
+/// `references m(id) on delete cascade`.
+fn giver_col(schema: &Schema, m: usize) -> Option<usize> {
+    schema.tables[m]
+        .cols
+        .iter()
+        .enumerate()
+        .skip(1)
+        .find(|(_, c)| c.references == Some((m, OnDelete::Cascade)))
+        .map(|x| x.0)
+}
+
+/// La valeur qu'un `insert` met dans la colonne `c`, si elle est écrite.
+fn inserted<'a>(vals: &'a [InsertValue], q: Option<&'a Query>, c: usize) -> Option<&'a CExpr> {
+    match vals.get(c)? {
+        InsertValue::Expr(x) => Some(x),
+        InsertValue::FromSelect(j) => q?.project.get(*j),
+        _ => None,
+    }
+}
+
+/// `e` est-elle la clé de la ligne de `m` de l'utilisateur dans le
+/// conteneur désigné par `anchor` ? Une étape de l'`insert ... select`
+/// (`x.id`), une variable `let g = select x.id from m x where ...` qui
+/// précède, ou un paramètre que la règle désigne (`y.id = :g` dans un
+/// `exists` en conjonction).
+#[allow(clippy::too_many_arguments)]
+fn author_row(
+    schema: &Schema,
+    trust: &Trust,
+    act: &Action,
+    before: &[CStmt],
+    e: &CExpr,
+    q: Option<&Query>,
+    anchor: Option<(usize, usize)>,
+    m: usize,
+) -> bool {
+    let row = |q: &Query, y: usize| {
+        let cl = cluster(q);
+        cl.table_of(y) == Some(m) && cl.giver(schema, trust, y, anchor)
+    };
+    match e {
+        CExpr::Col { slot, col: 0 } => q.is_some_and(|q| row(q, *slot)),
+        CExpr::Param(p) => {
+            let by_let = before
+                .iter()
+                .rev()
+                .find_map(|st| match st {
+                    CStmt::LetSelect { param, query } if param == p => Some(query),
+                    _ => None,
+                })
+                .is_some_and(|lq| matches!(lq.project.first(), Some(CExpr::Col { slot, col: 0 }) if row(lq, *slot)));
+            let mut terms = Vec::new();
+            if let Policy::Expr(e) = &act.policy {
+                conj(e, &mut terms);
+            }
+            by_let
+                || terms.iter().any(|t| match t {
+                    CExpr::Exists { query, negated: false } => {
+                        let cl = cluster(query);
+                        cl.eqs.iter().any(|z| {
+                            z.table == m
+                                && z.col == 0
+                                && matches!(z.rhs, CExpr::Param(x) if x == p)
+                                && cl.giver(schema, trust, z.slot, anchor)
+                        })
+                    }
+                    _ => false,
+                })
+        }
+        _ => false,
+    }
+}
+
+/// L'écriture d'un rôle donné le lie-t-elle à la ligne de son donneur ?
+/// Rend la colonne qui l'y lie.
+fn tracks(schema: &Schema, trust: &Trust, act: &Action, w: &Write, anchor: Option<(usize, usize)>) -> Option<usize> {
+    let m = w.table;
+    let g = giver_col(schema, m)?;
+    let before = w.values.before;
+    let ok = match w.stmt {
+        CStmt::InsertValues { values, upsert, .. }
+        | CStmt::InsertSelect {
+            defaults: values,
+            upsert,
+            ..
+        } => {
+            let q = match w.stmt {
+                CStmt::InsertSelect { query, .. } => Some(query),
+                _ => None,
+            };
+            let ins = inserted(values, q, g).is_some_and(|e| author_row(schema, trust, act, before, e, q, anchor, m));
+            // Une mise à jour sur conflit reprend le donneur proposé.
+            ins && (w.insert
+                || upsert.as_ref().is_some_and(|u| {
+                    u.sets.iter().any(|(c, e)| {
+                        *c == g && matches!(e, CExpr::Col { slot, col } if *slot == u.excluded && *col == g)
+                    })
+                }))
+        }
+        CStmt::Update { sets, .. } => sets
+            .iter()
+            .find(|x| x.0 == g)
+            .is_some_and(|x| author_row(schema, trust, act, before, &x.1, None, anchor, m)),
+        _ => false,
+    };
+    ok.then_some(g)
+}
+
+/// Une écriture qui peut retirer des droits à la ligne : une valeur
+/// d'avant (`old`) a une épreuve qu'une valeur écrite (`new`) ne passe pas.
+fn lowers(tests: &[&Test], all: Option<Vec<Value>>, old: &Option<Vec<Value>>, new: &Option<Vec<Value>>) -> bool {
+    let r = |v: &Value| -> Vec<usize> { (0..tests.len()).filter(|&k| tests[k].accept.has(v)).collect() };
+    match (old.clone().or(all.clone()), new.clone().or(all)) {
+        (Some(o), Some(n)) => o.iter().any(|o| {
+            let ro = r(o);
+            n.iter().any(|v| {
+                let rv = r(v);
+                ro.iter().any(|k| !rv.contains(k))
+            })
+        }),
+        (Some(o), None) => o.iter().any(|o| !r(o).is_empty()),
+        (None, Some(n)) => n.iter().any(|v| r(v).len() < tests.len()),
+        (None, None) => true,
+    }
+}
+
+/// « (app.lingot:12) » : la ligne de l'écriture de rang `nth`.
+fn at(sites: &[Site], files: &[String], i: usize, nth: usize) -> String {
+    sites[i]
+        .spans
+        .get(nth)
+        .map(|sp| {
+            format!(
+                " ({}:{})",
+                files.get(sp.file as usize).map_or("?", |f| f.as_str()),
+                sp.line
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// La valeur écrite, lisible : « `:role` (any of `'reader'` or `'editor'`) ».
+fn shown_value(schema: &Schema, act: &Action, ty: ColType, value: &CExpr, vals: &Option<Vec<Value>>) -> String {
+    let names: Vec<&str> = act.params.iter().chain(&act.lets).map(|p| p.name.as_str()).collect();
+    let v = match value {
+        CExpr::Param(p) => format!("`:{}`", names.get(*p).unwrap_or(&"?")),
+        CExpr::Const(c) => format!("`{}`", show(schema, ty, c)),
+        CExpr::Col { .. } => "a value read by the statement".to_string(),
+        _ => "a computed value".to_string(),
+    };
+    let possible = match (vals, value) {
+        (Some(vs), CExpr::Param(_)) if vs.len() > 1 => {
+            let shown: Vec<String> = vs.iter().map(|v| format!("`{}`", show(schema, ty, v))).collect();
+            let (last, first) = shown.split_last().map_or(("", &[][..]), |(l, f)| (l.as_str(), f));
+            format!(" (any of {} or {last})", first.join(", "))
+        }
+        (None, CExpr::Param(_)) => " (any value)".to_string(),
+        _ => String::new(),
+    };
+    format!("{v}{possible}")
+}
+
+/// La variable à lire avant l'écriture : la ligne de l'utilisateur dans le
+/// conteneur désigné par `anchor`.
+fn giver_let(schema: &Schema, m: usize, anchor: Option<(usize, usize)>, names: &[&str]) -> String {
+    let tb = &schema.tables[m];
+    let acct = owner_col(schema, m).unwrap_or("user_id");
+    let col_of = |d: usize| {
+        (1..tb.cols.len())
+            .find(|c| domain(schema, m, *c) == Some(d))
+            .map(|c| tb.cols[c].name.as_str())
+    };
+    let tn = &tb.name;
+    match anchor {
+        Some((p, d)) if d == m => {
+            // La ligne écrite désignée par sa clé : le conteneur est le sien.
+            let cc = (1..tb.cols.len())
+                .find(|c| domain(schema, m, *c).is_some_and(|x| x != m && x != TABLE_AUTH_USER))
+                .map_or("list_id", |c| tb.cols[c].name.as_str());
+            format!(
+                "let giver = select x.id from {tn} x join {tn} t on t.{cc} = x.{cc} where t.id = :{} and x.{acct} = session.user_id;",
+                names.get(p).unwrap_or(&"?")
+            )
+        }
+        Some((p, d)) => format!(
+            "let giver = select x.id from {tn} x where x.{} = :{} and x.{acct} = session.user_id;",
+            col_of(d).unwrap_or("?"),
+            names.get(p).unwrap_or(&"?")
+        ),
+        None => format!("let giver = select x.id from {tn} x where x.{acct} = session.user_id;"),
+    }
+}
+
+/// La correction commune : lier la ligne donnée à celle du donneur, ou dire
+/// que le rôle survit.
+fn tie_fix(schema: &Schema, act: &Action, m: usize, anchor: Option<(usize, usize)>, how: &str) -> String {
+    let tb = &schema.tables[m];
+    let tn = &tb.name;
+    let names: Vec<&str> = act.params.iter().chain(&act.lets).map(|p| p.name.as_str()).collect();
+    let g = giver_col(schema, m).map_or("granted_by", |c| tb.cols[c].name.as_str());
+    let decl = if giver_col(schema, m).is_none() {
+        format!("declare `{g} id references {tn}(id) on delete cascade` in `table {tn}`; then, ")
+    } else {
+        String::new()
+    };
+    let write = how.replace("{g}", g);
+    let rule = act.policy_text.split(" unscoped (").next().unwrap_or(&act.policy_text);
+    format!(
+        "in action `{}`, tie the role given to the row of the member who gives it, so that removing that member removes it: {decl}read that row before the write, `{}`, and {write} (the row must be the only one of its user there: a `unique` on its columns); or, if the role must outlive its giver, say so: `policy {}: {};`",
+        act.name,
+        giver_let(schema, m, anchor, &names),
+        act.name,
+        crate::writes::unscoped_with(schema, rule, &act.unscoped, m)
+    )
+}
+
+/// Un rôle donné par un membre suit la ligne de ce membre (8 décembre 2026,
+/// voir l'en-tête) : les écritures qui ne l'y lient pas, les rétrogradations
+/// qui laisseraient ce qu'elle a donné, et les écritures de la colonne du
+/// donneur qui l'en détachent.
+#[allow(clippy::too_many_arguments)]
+fn given(
+    schema: &Schema,
+    tests: &[Test],
+    sites: &[Site],
+    files: &[String],
+    trust: &Trust,
+    judged: &[(usize, Write, Result<How, Bad>)],
+    bad: &mut Vec<Bad>,
+) {
+    // Les valeurs que donne autre chose que la ligne créatrice ou la
+    // propriété du conteneur. Ne comptent ni une écriture déjà refusée (son
+    // erreur suffit), ni celle qu'un membre fait sur sa propre ligne sous un
+    // rôle au moins égal (elle ne lui donne rien qu'il n'ait).
+    let mut nf: HashMap<(usize, usize), Option<Vec<Value>>> = HashMap::new();
+    for (_, w, how) in judged {
+        match how {
+            Ok(How::Founding) | Err(_) => continue,
+            Ok(How::Requires(_)) if w.own => continue,
+            _ => {}
+        }
+        let e = nf.entry((w.table, w.col)).or_insert_with(|| Some(Vec::new()));
+        *e = union(e.take(), w.values.of(w.value));
+    }
+    let none: Option<Vec<Value>> = Some(Vec::new());
+    let mut tracked: Vec<(usize, usize)> = Vec::new();
+    let add = |bad: &mut Vec<Bad>, i: usize, table: usize, col: usize, text: String, fix: String| {
+        let by_unscoped = sites[i].action.unscoped.contains(&table);
+        bad.push(Bad {
+            site: i,
+            table,
+            col,
+            by_unscoped,
+            kind: Kind::Given,
+            text,
+            fix,
+        });
+    };
+    for (i, w, how) in judged {
+        let act = sites[*i].action;
+        let nfv = nf.get(&(w.table, w.col)).unwrap_or(&none);
+        let mine: Vec<&Test> = tests.iter().filter(|t| t.table == w.table && t.col == w.col).collect();
+        let tb = &schema.tables[w.table];
+        let ty = tb.cols[w.col].ty;
+        let vals = w.values.of(w.value);
+        let where_ = format!(
+            "action `{}`{} writes {} into `{}.{}`",
+            act.name,
+            at(sites, files, *i, w.nth),
+            shown_value(schema, act, ty, w.value, &vals),
+            tb.name,
+            tb.cols[w.col].name
+        );
+        match how {
+            Ok(How::Requires(cov)) if !w.own && !cov.iter().any(|(_, s)| founding(s, nfv)) => {
+                match cov.iter().find_map(|(a, _)| tracks(schema, trust, act, w, *a)) {
+                    Some(g) => {
+                        if !tracked.contains(&(w.table, g)) {
+                            tracked.push((w.table, g));
+                        }
+                    }
+                    None => {
+                        let roles: Vec<String> = cov
+                            .iter()
+                            .filter_map(|(_, s)| match s {
+                                Accept::Only(ws) => Some(show_list(schema, ty, ws)),
+                                _ => None,
+                            })
+                            .collect();
+                        let anchor = cov.iter().find_map(|c| c.0.filter(|a| a.0 < act.params.len()));
+                        let how = match w.stmt {
+                            CStmt::Update { .. } => "add `{g} = :giver` to that `update`",
+                            _ if !w.insert => {
+                                "write `:giver` into `{g}` in that `insert`, and `{g} = excluded.{g}` in its `do update`"
+                            }
+                            _ => "write `:giver` into `{g}` in that `insert`",
+                        };
+                        let text = format!(
+                            "{where_} under its policy `{}`, whose required role ({}) is itself given by members, without tying the row written to the row of the member who gives it (a column `references {}(id) on delete cascade` filled with that row): when the giver is removed or demoted, the role given stays",
+                            act.policy_text,
+                            roles.join("; "),
+                            tb.name
+                        );
+                        let fix = tie_fix(schema, act, w.table, anchor, how);
+                        add(bad, *i, w.table, w.col, text, fix);
+                    }
+                }
+            }
+            Ok(How::Traced) => {
+                let need = rights(&mine, &vals);
+                let grant = Grant {
+                    schema,
+                    sites,
+                    tests: &mine,
+                    need: &need,
+                    table: w.table,
+                    col: w.col,
+                    trust,
+                    memo: RefCell::new(HashMap::new()),
+                    founding: Some(nfv),
+                };
+                if !w
+                    .anchors
+                    .iter()
+                    .any(|&(p, d)| p < act.params.len() && grant.traced(*i, p, d, 0))
+                {
+                    let text = format!(
+                        "{where_}; it is launched by the code, from a `perform` made under a role that members give, and the row of the member who gives it cannot be carried through an effect: when the giver is removed or demoted, the role given stays"
+                    );
+                    let fix = format!(
+                        "make that write in the action that performs the effect, tied to the row of the member who gives it (a column `references {}(id) on delete cascade`); or, if the role must outlive its giver, say so: `policy {}: operator unscoped ({});`",
+                        tb.name, act.name, tb.name
+                    );
+                    add(bad, *i, w.table, w.col, text, fix);
+                }
+            }
+            _ => {}
+        }
+    }
+    for &(m, g) in &tracked {
+        let tb = &schema.tables[m];
+        let gn = &tb.cols[g].name;
+        let mut role_cols: Vec<usize> = Vec::new();
+        for t in tests.iter().filter(|t| t.table == m) {
+            if !role_cols.contains(&t.col) {
+                role_cols.push(t.col);
+            }
+        }
+        // Rétrograder ne lance pas la cascade : ce que la ligne a donné
+        // resterait.
+        for (i, w, how) in judged {
+            let act = sites[*i].action;
+            if w.table != m || w.insert || how.is_err() {
+                continue;
+            }
+            let mine: Vec<&Test> = tests.iter().filter(|t| t.table == m && t.col == w.col).collect();
+            let ty = tb.cols[w.col].ty;
+            let vals = w.values.of(w.value);
+            if !lowers(&mine, universe(schema, ty), &w.old, &vals) {
+                continue;
+            }
+            let cn = &tb.cols[w.col].name;
+            let text = format!(
+                "action `{}`{} writes {} into `{}.{cn}` of a row whose role may grant more, in a table where a role given by a member goes with the giver's row (`{}.{gn}`): the cascade runs only when that row is deleted, so the roles it gave would outlive its demotion",
+                act.name,
+                at(sites, files, *i, w.nth),
+                shown_value(schema, act, ty, w.value, &vals),
+                tb.name,
+                tb.name
+            );
+            // Les rôles qu'on peut remplacer sans rien retirer.
+            let r = |v: &Value| -> Vec<usize> { (0..mine.len()).filter(|&k| mine[k].accept.has(v)).collect() };
+            let all = universe(schema, ty).unwrap_or_default();
+            let news = vals.clone().unwrap_or_else(|| all.clone());
+            let low: Vec<Value> = all
+                .iter()
+                .filter(|o| {
+                    let ro = r(o);
+                    news.iter().all(|v| {
+                        let rv = r(v);
+                        ro.iter().all(|k| rv.contains(k))
+                    })
+                })
+                .cloned()
+                .collect();
+            let mut ways = Vec::new();
+            // Borner l'ancien rôle n'a de sens que s'il reste une valeur à
+            // changer (rétrograder à `'reader'` ne garderait que `'reader'`).
+            if matches!(w.stmt, CStmt::Update { .. })
+                && !(news.len() == 1 && low.iter().all(|o| news.contains(o)))
+                && !low.is_empty()
+            {
+                ways.push(format!(
+                    "in action `{}`, change only a role that grants no more than the new one: add `and {cn} in ({})` to the `where` of that `update`",
+                    act.name,
+                    show_list(schema, ty, &low)
+                ));
+            }
+            let rule = act.policy_text.split(" unscoped (").next().unwrap_or(&act.policy_text);
+            ways.push(format!(
+                "in action `{}`, delete the row instead (`delete from {} where ...;`), so that the cascade on `{}.{gn}` removes the roles it gave, then insert its new role; or, if those roles must outlive the demotion, say so: `policy {}: {};`",
+                act.name,
+                tb.name,
+                tb.name,
+                act.name,
+                crate::writes::unscoped_with(schema, rule, &act.unscoped, m)
+            ));
+            add(bad, *i, m, w.col, text, ways.join("; or "));
+        }
+        // La colonne du donneur ne reçoit que la ligne de l'auteur (ou rien) :
+        // sinon un rôle se détache de son donneur.
+        for (i, s) in sites.iter().enumerate() {
+            let act = s.action;
+            if act.policy == Policy::Operator && s.launches.is_empty() {
+                continue;
+            }
+            let mut nth = 0;
+            for (k, st) in act.stmts.iter().enumerate() {
+                let before = &act.stmts[..k];
+                let ok = match st {
+                    CStmt::InsertValues {
+                        table, values, upsert, ..
+                    }
+                    | CStmt::InsertSelect {
+                        table,
+                        defaults: values,
+                        upsert,
+                        ..
+                    } if *table == m => {
+                        let q = match st {
+                            CStmt::InsertSelect { query, .. } => Some(query),
+                            _ => None,
+                        };
+                        let mut anchors: Vec<Option<(usize, usize)>> = (1..tb.cols.len())
+                            .filter_map(|c| match (inserted(values, q, c), id_domain(schema, m, c)) {
+                                (Some(CExpr::Param(p)), Some(d)) if d != TABLE_AUTH_USER && c != g => {
+                                    Some(Some((*p, d)))
+                                }
+                                _ => None,
+                            })
+                            .collect();
+                        if anchors.is_empty() {
+                            anchors.push(None);
+                        }
+                        let ins = match inserted(values, q, g) {
+                            None | Some(CExpr::Const(Value::Null)) => true,
+                            Some(e) => anchors
+                                .iter()
+                                .any(|a| author_row(schema, trust, act, before, e, q, *a, m)),
+                        };
+                        ins && upsert.as_ref().is_none_or(|u| {
+                            u.sets
+                                .iter()
+                                .filter(|x| x.0 == g)
+                                .all(|(_, e)| matches!(e, CExpr::Col { slot, col } if *slot == u.excluded && *col == g))
+                        })
+                    }
+                    CStmt::Update { table, query, sets, .. } if *table == m => match sets.iter().find(|x| x.0 == g) {
+                        None => true,
+                        Some((_, e)) => {
+                            let slot = query.steps[0].slot;
+                            let mut anchors: Vec<Option<(usize, usize)>> = top_eqs(query)
+                                .iter()
+                                .filter(|e| e.slot == slot)
+                                .filter_map(|e| match (e.rhs, domain(schema, e.table, e.col)) {
+                                    (CExpr::Param(p), Some(d)) if d != TABLE_AUTH_USER => Some(Some((*p, d))),
+                                    _ => None,
+                                })
+                                .collect();
+                            if anchors.is_empty() {
+                                anchors.push(None);
+                            }
+                            anchors
+                                .iter()
+                                .any(|a| author_row(schema, trust, act, before, e, None, *a, m))
+                        }
+                    },
+                    _ => true,
+                };
+                let this = nth;
+                if matches!(
+                    st,
+                    CStmt::InsertValues { .. }
+                        | CStmt::InsertSelect { .. }
+                        | CStmt::Update { .. }
+                        | CStmt::Delete { .. }
+                ) {
+                    nth += 1;
+                }
+                if ok {
+                    continue;
+                }
+                let text = format!(
+                    "action `{}`{} writes into `{}.{gn}`, which ties a role given by a member to the giver's row, a value that is not the row of its own user in the same container: a role given could be detached from its giver, or tied to another",
+                    act.name,
+                    at(sites, files, i, this),
+                    tb.name
+                );
+                let rule = act.policy_text.split(" unscoped (").next().unwrap_or(&act.policy_text);
+                let fix = format!(
+                    "write into `{}.{gn}` only the row of the user who gives the role, read in that statement or just before it (`{}`), and never change it afterwards; or, if roles may be detached from their giver, say so: `policy {}: {};`",
+                    tb.name,
+                    giver_let(schema, m, None, &[]),
+                    act.name,
+                    crate::writes::unscoped_with(schema, rule, &act.unscoped, m)
+                );
+                for &r in &role_cols {
+                    add(bad, i, m, r, text.clone(), fix.clone());
+                }
+            }
+        }
+    }
 }
 
 /// De quoi juger qu'une règle accorde le rôle écrit.
@@ -1086,6 +1795,9 @@ struct Grant<'a> {
     col: usize,
     trust: &'a Trust,
     memo: RefCell<HashMap<(usize, usize, usize, u8), bool>>,
+    /// Si présent : seul compte un rôle exigé qu'aucun membre ne donne (les
+    /// valeurs données par délégation ; `None` : toutes).
+    founding: Option<&'a Option<Vec<Value>>>,
 }
 
 impl Grant<'_> {
@@ -1095,8 +1807,9 @@ impl Grant<'_> {
     /// donne tout rôle dans sa liste).
     fn policy_grants(&self, policy: &Policy, p: usize, d: usize) -> bool {
         self.owner(policy, p, d)
-            || policy_requires(self.schema, policy, self.table, self.col, Some((p, d)))
-                .is_some_and(|s| covers(self.tests, &s, self.need).is_ok())
+            || policy_requires(self.schema, policy, self.table, self.col, Some((p, d))).is_some_and(|s| {
+                covers(self.tests, &s, self.need).is_ok() && self.founding.is_none_or(|nf| founding(&s, nf))
+            })
     }
 
     /// La règle prouve que l'utilisateur possède la ligne de `d` désignée

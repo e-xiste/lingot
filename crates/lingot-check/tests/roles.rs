@@ -52,6 +52,7 @@ policy new_list: authenticated;
 
 action share(list_id id, who id, role mrole) as
 begin
+  check :role in ('reader', 'editor') else 'invalid_role';
   insert into members (list_id, user_id, role) values (:list_id, :who, :role) on conflict do nothing;
 end;
 policy share: owns(:list_id);
@@ -212,18 +213,32 @@ policy leave: is_member(:list_id);");
 
 #[test]
 fn the_owner_promotes_and_invites_with_a_role() {
-    // Le propriétaire de la liste (par son rôle) promeut un membre.
-    ok("action promote(list_id id, who id, role mrole) as
+    // Le propriétaire de la liste (par son rôle) promeut un membre. Depuis
+    // le 8 décembre 2026 (« Rôle donné par un membre »), donner `'owner'`
+    // fait de `'owner'` un rôle que les membres se donnent : chaque
+    // promotion sous `owns` doit alors suivre la ligne de son donneur ; on
+    // borne donc la promotion aux rôles que seul le propriétaire donne.
+    let promote = "action promote(list_id id, who id, role mrole) as
 begin
   update members set role = :role where list_id = :list_id and user_id = :who;
 end;
-policy promote: owns(:list_id);");
+policy promote: owns(:list_id);";
+    let errs = refused(promote, "promote");
+    assert!(
+        errs[0]
+            .message
+            .contains("whose required role ('owner') is itself given by members"),
+        "{errs:#?}"
+    );
+    let bounded = "begin\n  check :role in ('reader', 'editor') else 'invalid_role';\n";
+    ok(&promote.replace("begin\n", bounded));
     // Par la clé de la ligne de membre, `owns` appelé sur sa liste.
-    ok("action promote_row(member_id id, role mrole) as
+    ok(&"action promote_row(member_id id, role mrole) as
 begin
   update members set role = :role where id = :member_id;
 end;
-policy promote_row: exists (select 1 from members x where x.id = :member_id and owns(x.list_id));");
+policy promote_row: exists (select 1 from members x where x.id = :member_id and owns(x.list_id));"
+        .replace("begin\n", bounded));
     // Le propriétaire par la colonne de compte du conteneur.
     ok("action grant(list_id id, who id, role mrole) as
 begin
@@ -244,9 +259,24 @@ policy invite: is_editor(:list_id);";
         errs[0].message.contains("action `invite` (app.lingot:") && errs[0].message.contains("`'editor'`"),
         "{errs:#?}"
     );
-    ok(&invite.replace(
+    // Bornée à ce qu'un éditeur a, l'invitation reste un rôle donné par un
+    // membre (8 décembre 2026) : sans colonne qui la lie à la ligne de
+    // l'éditeur, refusée ; `unscoped (members)` dit que le rôle survit.
+    // La forme liée est éprouvée dans `given.rs`.
+    let bounded = invite.replace(
         "begin\n",
         "begin\n  check :role in ('reader', 'editor') else 'invalid_role';\n",
+    );
+    let errs = refused(&bounded, "invite");
+    assert!(
+        errs.iter().all(|e| e
+            .message
+            .contains("which a member may give to another without tying the role given to the giver's own row")),
+        "{errs:#?}"
+    );
+    ok(&bounded.replace(
+        "policy invite: is_editor(:list_id);",
+        "policy invite: is_editor(:list_id) unscoped (members);",
     ));
 }
 
@@ -352,9 +382,22 @@ action joined(list_id id, uid id) as begin update members set role = 'owner' whe
 policy joined: operator;"
         )
     };
-    // Lancée par un propriétaire : sûre.
-    let res = run(&chain("owns(:list_id)"));
+    // Lancée par un propriétaire : sûre pour un rôle que seul le
+    // propriétaire donne (`'editor'`).
+    let res = run(&chain("owns(:list_id)").replace("set role = 'owner'", "set role = 'editor'"));
     assert!(res.errors.is_empty(), "{:#?}", res.errors);
+    // Donner `'owner'` par une suite fait de `'owner'` un rôle que les
+    // membres se donnent, et la ligne du donneur ne traverse pas un effet
+    // (8 décembre 2026) : refusée.
+    let res = run(&chain("owns(:list_id)"));
+    assert!(res.program.is_none());
+    assert!(
+        res.errors.iter().any(|e| e.code == "E0305"
+            && e.message.contains("action `joined` (app.lingot:")
+            && e.message.contains("cannot be carried through an effect")),
+        "{:#?}",
+        res.errors
+    );
     // Lancée par n'importe quel membre : il se fait propriétaire.
     let res = run(&chain("is_member(:list_id)"));
     assert!(res.program.is_none());

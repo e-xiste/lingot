@@ -107,6 +107,7 @@ expose action new_list as post \"/api/lists\";
 
 action share(list_id id, who id, role mrole) as
 begin
+  check :role in ('reader', 'editor') else 'invalid_role';
   insert into members (list_id, user_id, role) values (:list_id, :who, :role) on conflict do nothing;
 end;
 policy share: owns(:list_id);
@@ -114,6 +115,7 @@ expose action share as post \"/api/share\";
 
 action promote(list_id id, who id, role mrole) as
 begin
+  check :role in ('reader', 'editor') else 'invalid_role';
   update members set role = :role where list_id = :list_id and user_id = :who;
 end;
 policy promote: owns(:list_id);
