@@ -54,6 +54,10 @@ impl Drop for Served {
 }
 
 fn serve(name: &str) -> Served {
+    serve_with(std::path::Path::new(BIN), name)
+}
+
+fn serve_with(bin: &std::path::Path, name: &str) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-cli-image-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("app/templates")).unwrap();
@@ -77,7 +81,7 @@ fn serve(name: &str) -> Served {
         "{{#if request.error}}<p id=\"error\">{{request.error}}</p>{{/if}}<form lingot-action=\"publish\"><input name=\"body\"><input type=\"file\" name=\"photo\"><button>ok</button></form>{{#each posts.rows as p}}<p id=\"p{{p.id}}\">{{p.name}}|{{p.bytes}}</p>{{/each}}",
     )
     .unwrap();
-    let child = Command::new(BIN)
+    let child = Command::new(bin)
         .arg("serve")
         .arg("app")
         .current_dir(&dir)
@@ -304,14 +308,19 @@ fn the_served_binary_reduces_images_in_a_separate_process() {
     }
 }
 
-/// `lingot __reduce-image <côté>` : l'image sur l'entrée, un octet de tête
-/// puis le résultat sur la sortie.
+/// `lingot __reduce-image <côté> <taille produite au plus> <octets reçus>` :
+/// l'image sur l'entrée, un octet de tête puis le résultat sur la sortie.
+/// Changé délibérément le 8 décembre 2026 (rapport n° 45, D3) : l'enfant
+/// reçoit aussi la taille du fichier produit au plus, et la longueur exacte
+/// de l'image, qu'il lit sans recopie.
 #[test]
 fn the_reducer_process_reads_stdin_and_answers_on_stdout() {
     let run = |input: &[u8], side: &str| {
         let mut child = Command::new(BIN)
             .arg("__reduce-image")
             .arg(side)
+            .arg("1000000")
+            .arg(input.len().to_string())
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -331,4 +340,87 @@ fn the_reducer_process_reads_stdin_and_answers_on_stdout() {
     assert_eq!((code, out[0]), (Some(0), b'n'));
     let (code, _, _) = run(b"", "not-a-number");
     assert_eq!(code, Some(2));
+}
+
+/// Une limite de `/proc/<pid>/limits` : (souple, dure).
+fn limit(limits: &str, name: &str) -> (String, String) {
+    let line = limits
+        .lines()
+        .find(|l| l.starts_with(name))
+        .unwrap_or_else(|| panic!("{name}: {limits}"));
+    let mut f = line[name.len()..].split_whitespace();
+    (f.next().unwrap().to_string(), f.next().unwrap().to_string())
+}
+
+/// Rapport n° 45 (D2, D6) : avant de lire l'image, l'enfant se borne lui-
+/// même. Aucun nouveau privilège ; espace d'adresses et données à la mesure
+/// de l'image annoncée ; 11 s de processeur ; trois descripteurs ; aucun
+/// fichier écrit ni image mémoire. Vu de `/proc` pendant qu'il attend son
+/// entrée.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_reducer_confines_itself_before_reading() {
+    let mut child = Command::new(BIN)
+        .args(["__reduce-image", "1600", "2097152", "1000000"])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = child.id();
+    // Les bornes sont posées avant la première lecture : attendre qu'elles
+    // paraissent (au plus 5 s).
+    let t = Instant::now();
+    let limits = loop {
+        let l = std::fs::read_to_string(format!("/proc/{pid}/limits")).unwrap();
+        if limit(&l, "Max open files").0 == "3" || t.elapsed() > Duration::from_secs(5) {
+            break l;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).unwrap();
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(status.lines().any(|l| l == "NoNewPrivs:\t1"), "{status}");
+    // 32 Mio de base, l'image (1 000 000 octets), 64 Mio de réduction et
+    // 32 Mio de marge.
+    let memory = ((128u64 << 20) + 1_000_000).to_string();
+    assert_eq!(limit(&limits, "Max address space"), (memory.clone(), memory));
+    let data = ((112u64 << 20) + 1_000_000).to_string();
+    assert_eq!(limit(&limits, "Max data size"), (data.clone(), data));
+    assert_eq!(limit(&limits, "Max cpu time"), ("11".into(), "12".into()));
+    assert_eq!(limit(&limits, "Max open files"), ("3".into(), "3".into()));
+    assert_eq!(limit(&limits, "Max file size"), ("0".into(), "0".into()));
+    assert_eq!(limit(&limits, "Max core file size"), ("0".into(), "0".into()));
+}
+
+/// Rapport n° 45 (D6, D7) : le serveur n'est pas lisible par un autre
+/// processus du même utilisateur (`/proc/<pid>/environ`, sa mémoire), et
+/// il relance la réduction par `/proc/self/exe` : un binaire remplacé ou
+/// supprimé pendant qu'il sert réduit encore.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_server_hides_from_its_user_and_survives_its_binary() {
+    let dir = std::env::temp_dir().join(format!("lingot-cli-image-bin-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("lingot");
+    std::fs::copy(BIN, &copy).unwrap();
+    let s = serve_with(&copy, "deleted");
+    std::fs::remove_file(&copy).unwrap();
+    let pid = s.child.id();
+    let environ = std::fs::read(format!("/proc/{pid}/environ"));
+    assert_eq!(
+        environ.as_ref().map_err(|e| e.kind()).err(),
+        Some(std::io::ErrorKind::PermissionDenied),
+        "/proc/{pid}/environ is readable"
+    );
+    let ana = signup(s.port);
+    let done = publish(s.port, &ana, "IMG_8.jpg", &photo());
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let img = send(s.port, "GET", "/photos/1", &[("cookie", &ana)], b"");
+    assert_eq!(jpeg_size(&img.body), (192, 256));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
 }

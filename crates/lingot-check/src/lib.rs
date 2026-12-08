@@ -540,6 +540,9 @@ pub fn check(src: &SourceSet) -> Checked {
         compile::index_only(&c.schema, &mut v.query);
     }
     password_fields_are_secret(&mut actions, &templates);
+    if let Some(cfg) = &config {
+        request_bound_holds_images(&mut c, cfg, &actions, src.toml.as_deref(), toml_file as u32);
+    }
 
     let (pages, apis, downloads, error_layouts) = pages::compile_pages(
         &mut c,
@@ -2978,6 +2981,74 @@ fn error_fields(schema: &Schema, stmts: &[CStmt], auth: &AuthCalls, nparams: usi
     seen.into_iter()
         .filter_map(|(code, p)| Some((code, p.filter(|p| *p < nparams)?)))
         .collect()
+}
+
+/// `[uploads] max_request_bytes` reste une borne dure (rapport n° 45) : le
+/// corps d'un formulaire dont une action réduit une image
+/// (`file as image(n)`) doit y tenir entier, chaque fichier à sa taille
+/// admise (`max_image_input_bytes` pour une image, `max_file_bytes` sinon)
+/// plus 64 Kio pour les autres champs. Sinon E0130, sur la clé fautive de
+/// `lingot.toml`, avec la valeur qui convient.
+fn request_bound_holds_images(
+    c: &mut Compiler,
+    cfg: &Config,
+    actions: &[Option<ir::Action>],
+    toml: Option<&str>,
+    toml_file: u32,
+) {
+    let Some((a, need)) = actions
+        .iter()
+        .flatten()
+        .filter(|a| !a.images.is_empty())
+        .map(|a| {
+            let files: usize = (0..a.params.len())
+                .filter(|&i| a.params[i].ty == ColType::File)
+                .map(|i| {
+                    if a.image_side(i).is_some() {
+                        cfg.max_image_input_bytes
+                    } else {
+                        cfg.max_file_bytes
+                    }
+                })
+                .sum();
+            (a, files + MULTIPART_SLACK_BYTES)
+        })
+        .max_by_key(|(_, need)| *need)
+    else {
+        return;
+    };
+    if need <= cfg.max_request_bytes {
+        return;
+    }
+    let line = toml
+        .and_then(|t| {
+            let key = |k: &str| t.lines().position(|l| l.trim_start().starts_with(k));
+            key("max_request_bytes")
+                .or_else(|| key("max_image_input_bytes"))
+                .or_else(|| key("[uploads]"))
+        })
+        .map_or(1, |n| n as u32 + 1);
+    let mib = need.div_ceil(1 << 20);
+    let fix = if mib << 20 <= REQUEST_LIMIT_BYTES {
+        format!(
+            "in `[uploads]`, write `max_request_bytes = {}` ({mib} MiB), or lower `max_image_input_bytes`",
+            mib << 20
+        )
+    } else {
+        format!(
+            "lower `max_image_input_bytes` in `[uploads]` so that the files of `{}` and 65536 bytes fit in `max_request_bytes` (at most {REQUEST_LIMIT_BYTES})",
+            a.name
+        )
+    };
+    c.err(
+        "E0130",
+        Span::new(toml_file, line, 1),
+        format!(
+            "action `{}` receives up to {need} bytes (its files at their limits, with `max_image_input_bytes` = {} for an image, and 65536 bytes of other fields), more than `max_request_bytes` = {}: the hard bound of a form body",
+            a.name, cfg.max_image_input_bytes, cfg.max_request_bytes
+        ),
+        fix,
+    );
 }
 
 /// Un paramètre qu'un champ `type="password"` d'un gabarit envoie (ou d'un

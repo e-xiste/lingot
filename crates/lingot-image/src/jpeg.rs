@@ -14,14 +14,28 @@ pub struct Probe {
     pub progressive: bool,
     pub scans: usize,
     pub orientation: u8,
+    /// Identifiant de chaque composante (même ordre que `sampling`).
+    pub ids: Vec<u8>,
+    /// Chaque passe : composantes, début de la bande spectrale, bit de
+    /// raffinement (`Ah`), octets codés (bourrage et remises à zéro compris).
+    pub passes: Vec<Pass>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pass {
+    pub components: Vec<u8>,
+    pub ss: u8,
+    pub ah: u8,
+    pub bytes: usize,
 }
 
 fn be16(b: &[u8], at: usize) -> Option<usize> {
     Some(usize::from(u16::from_be_bytes([*b.get(at)?, *b.get(at + 1)?])))
 }
 
-/// En-tête d'image lu dans SOF : largeur, hauteur, échantillonnage, progressif.
-type Frame = (u32, u32, Vec<(u8, u8)>, bool);
+/// En-tête d'image lu dans SOF : largeur, hauteur, échantillonnage,
+/// progressif, identifiants des composantes.
+type Frame = (u32, u32, Vec<(u8, u8)>, bool, Vec<u8>);
 
 const BAD: Refusal = Refusal::NotAnImage("the JPEG is malformed");
 const CUT: Refusal = Refusal::NotAnImage("the JPEG is truncated");
@@ -34,6 +48,7 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
     let mut frame: Option<Frame> = None;
     let mut scans = 0usize;
     let mut orientation = 0u8;
+    let mut passes: Vec<Pass> = Vec::new();
     loop {
         if pos >= b.len() {
             return Err(CUT);
@@ -83,6 +98,7 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
                     return Err(BAD);
                 }
                 let mut sampling = Vec::with_capacity(n);
+                let mut ids = Vec::with_capacity(n);
                 for i in 0..n {
                     let hv = seg[6 + 3 * i + 1];
                     let (h, v) = (hv >> 4, hv & 15);
@@ -90,8 +106,9 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
                         return Err(BAD);
                     }
                     sampling.push((h, v));
+                    ids.push(seg[6 + 3 * i]);
                 }
-                frame = Some((width, height, sampling, m == 0xC2));
+                frame = Some((width, height, sampling, m == 0xC2, ids));
             }
             // Sans perte, hiérarchique, arithmétique : jamais produits par un
             // appareil photo ni un navigateur.
@@ -111,7 +128,15 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
                 if scans > MAX_JPEG_SCANS {
                     return Err(Refusal::NotAnImage("the JPEG has too many scans"));
                 }
+                // En-tête de passe : Ns, (Cs, Td/Ta) × Ns, Ss, Se, Ah/Al.
+                let ns = usize::from(*seg.first().ok_or(BAD)?);
+                if ns == 0 || seg.len() < 1 + 2 * ns + 3 {
+                    return Err(BAD);
+                }
+                let components: Vec<u8> = (0..ns).map(|i| seg[1 + 2 * i]).collect();
+                let (ss, ah) = (seg[1 + 2 * ns], seg[3 + 2 * ns] >> 4);
                 pos += len;
+                let start = pos;
                 // Données codées : jusqu'au prochain marqueur qui n'est ni un
                 // octet bourré (FF 00) ni une remise à zéro (FF D0 à D7).
                 loop {
@@ -126,13 +151,19 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
                         Some(_) => break,
                     }
                 }
+                passes.push(Pass {
+                    components,
+                    ss,
+                    ah,
+                    bytes: pos - start,
+                });
                 continue;
             }
             _ => {}
         }
         pos += len;
     }
-    let (width, height, sampling, progressive) = frame.ok_or(BAD)?;
+    let (width, height, sampling, progressive, ids) = frame.ok_or(BAD)?;
     if scans == 0 {
         return Err(BAD);
     }
@@ -143,10 +174,63 @@ pub fn probe(b: &[u8]) -> Result<Probe, Refusal> {
         progressive,
         scans,
         orientation: orientation.max(1),
+        ids,
+        passes,
     })
 }
 
 impl Probe {
+    /// Blocs de 8 × 8 de la composante de rang `i`, sans le remplissage d'une
+    /// passe entrelacée : le plus petit nombre qu'une passe doit coder.
+    fn blocks(&self, i: usize) -> u64 {
+        let hmax = u64::from(self.sampling.iter().map(|s| s.0).max().unwrap_or(1));
+        let vmax = u64::from(self.sampling.iter().map(|s| s.1).max().unwrap_or(1));
+        let (h, v) = self.sampling[i];
+        let cw = (u64::from(self.width) * u64::from(h)).div_ceil(hmax);
+        let ch = (u64::from(self.height) * u64::from(v)).div_ceil(vmax);
+        cw.div_ceil(8) * ch.div_ceil(8)
+    }
+
+    /// La donnée codée couvre-t-elle l'image annoncée ? Chaque bloc coûte au
+    /// moins un code : en séquentiel, un code DC et une fin de bloc (EOB),
+    /// soit 2 bits au moins par bloc ; dans la passe DC d'un JPEG progressif,
+    /// 1 bit au moins (un code de catégorie, ou le bit de raffinement). Une
+    /// passe plus courte n'a pas pu être écrite par un encodeur : c'est un
+    /// fichier tronqué ou dont l'en-tête ment (630 octets qui annoncent
+    /// 7071 × 7071), que le décodeur compléterait de gris à grand coût
+    /// (rapport n° 45). Chaque composante doit aussi recevoir sa passe DC
+    /// (progressif) ou une passe (séquentiel). Les passes AC d'un JPEG
+    /// progressif n'ont pas de plancher : une suite de blocs vides tient en
+    /// quelques bits (EOBRUN).
+    pub fn covers(&self) -> Result<(), Refusal> {
+        let index = |id: u8| self.ids.iter().position(|&c| c == id).ok_or(BAD);
+        let mut seen = vec![false; self.ids.len()];
+        for p in &self.passes {
+            let mut blocks = 0u64;
+            for &id in &p.components {
+                blocks += self.blocks(index(id)?);
+            }
+            // Bits au moins par bloc dans cette passe.
+            let bits = match (self.progressive, p.ss) {
+                (false, _) => 2,
+                (true, 0) => 1,
+                (true, _) => 0,
+            };
+            if (p.bytes as u64) * 8 < blocks * bits {
+                return Err(CUT);
+            }
+            if bits > 0 && (!self.progressive || p.ah == 0) {
+                for &id in &p.components {
+                    seen[index(id)?] = true;
+                }
+            }
+        }
+        if seen.iter().any(|s| !s) {
+            return Err(CUT);
+        }
+        Ok(())
+    }
+
     /// Mémoire que le décodeur demande pour sortir l'image au facteur
     /// `idct` / 8 : plans des composantes, image entrelacée, et, pour un
     /// JPEG progressif, tous les coefficients de l'image entière.

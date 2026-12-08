@@ -13,5 +13,8 @@ workspace = true
 [dependencies]
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
 png = "0.18.1"
+# Décompression bornée du profil iCCP d'une PNG (64 Kio au plus). Déjà
+# compilée par `png`, même version : aucune crate nouvelle.
+fdeflate = "0.3.7"
 image-webp = "0.2.5"
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }

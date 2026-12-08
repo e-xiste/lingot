@@ -22,6 +22,13 @@ webpki-roots = "1.0.12"
 ring = "0.17.14"
 tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time", "macros", "signal", "process", "io-util"] }
 
+# Appels système sans `unsafe` dans Lingot : limites du processus de
+# réduction des images (`setrlimit`, `PR_SET_NO_NEW_PRIVS`) et serveur non
+# lisible par un autre processus du même compte (`PR_SET_DUMPABLE`). Voir
+# docs/08-decisions.md, « Rapport n° 45 ».
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["process", "thread"] }
+
 [dev-dependencies]
 tokio = { version = "1.54", features = ["io-util"] }
 # Images des essais de réduction (mêmes versions que lingot-image).
