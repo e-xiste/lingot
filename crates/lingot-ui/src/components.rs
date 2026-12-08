@@ -153,6 +153,15 @@ pub const COMPONENTS: &[Component] = &[
         about: "on/off switch (a check box with `role=\"switch\"`)",
     },
     Component {
+        name: "file",
+        elements: &["input"],
+        input_types: &["file"],
+        base: &["ui-file"],
+        groups: &[("fluid", &[("fluid", "ui-file-fluid")])],
+        control: true,
+        about: "file field (native `<input type=\"file\">`): it can carry a `ui=\"error\"` message",
+    },
+    Component {
         name: "label",
         elements: &["label"],
         input_types: &[],
@@ -282,6 +291,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("datepicker", "input"),
     ("date", "input"),
     ("panel", "card"),
+    ("fileupload", "file"),
+    ("upload", "file"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -314,9 +325,16 @@ pub fn distance(a: &str, b: &str) -> usize {
 
 /// Le candidat le plus proche, s'il l'est assez (un tiers des lettres).
 pub fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
-    let limit = (word.chars().count() / 3).max(1);
+    // Rapport n° 46, M1 : pas de distance pour un mot démesuré, ni pour un
+    // candidat de longueur trop différente.
+    let len = word.chars().count();
+    if len > 64 {
+        return None;
+    }
+    let limit = (len / 3).max(1);
     candidates
         .into_iter()
+        .filter(|c| c.chars().count().abs_diff(len) <= limit)
         .map(|c| (distance(word, c), c))
         .filter(|(d, _)| *d <= limit)
         .min_by_key(|(d, _)| *d)
@@ -347,7 +365,7 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         let alias = ALIASES.iter().find(|a| a.0 == name).map(|a| a.1);
         let near = alias.or_else(|| closest(name, COMPONENTS.iter().map(|c| c.name)));
         return Err((
-            format!("unknown component `{name}` in `ui`"),
+            format!("unknown component `{}` in `ui`", crate::shown(name)),
             match near {
                 Some(n) => format!("did you mean `{n}`? components are {}", names()),
                 None => format!("components are {}", names()),
@@ -412,7 +430,7 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             let all: Vec<&str> = comp.groups.iter().flat_map(|g| g.1.iter().map(|o| o.0)).collect();
             let list: Vec<String> = all.iter().map(|o| format!("`{o}`")).collect();
             let near = closest(word, all.iter().copied());
-            let msg = format!("unknown option `{word}` for component `{name}`");
+            let msg = format!("unknown option `{}` for component `{name}`", crate::shown(word));
             return Err((
                 msg,
                 match (near, all.is_empty()) {

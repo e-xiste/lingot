@@ -74,10 +74,10 @@ pub fn stylesheet(
                     "E0519",
                     &file,
                     *sp,
-                    format!("class `{class}` is reserved for components"),
+                    format!("class `{}` is reserved for components", lingot_ui::shown(class)),
                     format!(
                         "write the component with its options, `ui=\"{}\"`, and keep `class` for Tailwind utilities",
-                        rest.split('-').next().unwrap_or(rest)
+                        lingot_ui::shown(rest.split('-').next().unwrap_or(rest))
                     ),
                 ));
                 continue;
@@ -129,9 +129,9 @@ pub fn stylesheet(
             at,
             format!("the stylesheet weighs {size} bytes{what}, over the budget of {max} bytes"),
             format!(
-                "use fewer distinct utility classes (one spacing scale, a few colors) or fewer components; raise `[ui] {key}` only if the pages need it ({} components, {} utility classes now)",
-                usage.components.len(),
-                usage.utilities.len()
+                "use fewer distinct utility classes (one spacing scale, a few colors) or fewer components; raise `[ui] {key}` only if the pages need it ({} now)",
+                counted(usage.components.len(), "component", "components") + ", "
+                    + &counted(usage.utilities.len(), "utility class", "utility classes")
             ),
         ));
         return None;
@@ -151,18 +151,29 @@ pub fn stylesheet(
     })
 }
 
-/// Insère `link` avant le premier `</head>` (hors commentaire).
+/// « 1 component », « 2 components ».
+fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// Insère `link` avant le premier vrai `</head>` : hors commentaire, et
+/// hors du texte d'un `<title>`, d'un `<textarea>` ou d'un `<style>`
+/// (rapport n° 46, B3), même quand ce texte s'étend sur plusieurs nœuds.
 fn link_before_head_end(nodes: &mut [TNode], link: &str) -> bool {
+    insert_link(nodes, link, &mut Scan::default())
+}
+
+fn insert_link(nodes: &mut [TNode], link: &str, st: &mut Scan) -> bool {
     for n in nodes {
         match n {
             TNode::Text(t) => {
-                if let Some(at) = head_end(t) {
+                if let Some(at) = head_end_from(t, st) {
                     t.insert_str(at, link);
                     return true;
                 }
             }
             TNode::If { then, els, .. } => {
-                if link_before_head_end(then, link) || link_before_head_end(els, link) {
+                if insert_link(then, link, st) || insert_link(els, link, st) {
                     return true;
                 }
             }
@@ -172,22 +183,55 @@ fn link_before_head_end(nodes: &mut [TNode], link: &str) -> bool {
     false
 }
 
+/// Où en est la lecture du HTML : dans un commentaire, ou dans le texte
+/// brut d'un élément (`title`, `textarea`, `style`).
+#[derive(Default)]
+struct Scan {
+    comment: bool,
+    raw: Option<&'static str>,
+}
+
+const RAW_TEXT: [&str; 3] = ["title", "textarea", "style"];
+
+#[cfg(test)]
 fn head_end(t: &str) -> Option<usize> {
+    head_end_from(t, &mut Scan::default())
+}
+
+fn head_end_from(t: &str, st: &mut Scan) -> Option<usize> {
     let lower = t.to_ascii_lowercase();
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("</head") {
-        let at = from + i;
-        let open = lower[..at].rfind("<!--");
-        let close = lower[..at].rfind("-->");
-        let in_comment = match (open, close) {
-            (Some(o), Some(c)) => o > c,
-            (Some(_), None) => true,
-            _ => false,
-        };
-        if !in_comment {
-            return Some(at);
+    let mut i = 0;
+    while i < lower.len() {
+        if st.comment {
+            let e = lower[i..].find("-->")?;
+            i += e + 3;
+            st.comment = false;
+            continue;
         }
-        from = at + 6;
+        if let Some(r) = st.raw {
+            let e = lower[i..].find(&format!("</{r}"))?;
+            i += e + 2 + r.len();
+            st.raw = None;
+            continue;
+        }
+        i += lower[i..].find('<')?;
+        let rest = &lower[i..];
+        if rest.starts_with("<!--") {
+            st.comment = true;
+            i += 4;
+            continue;
+        }
+        if rest.starts_with("</head") {
+            return Some(i);
+        }
+        st.raw = RAW_TEXT.into_iter().find(|r| {
+            rest[1..].starts_with(r)
+                && !rest[1 + r.len()..]
+                    .bytes()
+                    .next()
+                    .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'-')
+        });
+        i += 1;
     }
     None
 }
@@ -259,7 +303,7 @@ pub fn seo(
         if html.is_empty() || html.iter().any(|h| !h.0) {
             fault(
                 "has no `<html lang=\"...\">`",
-                "start the layout with `<!doctype html><html lang=\"en\">` (`lang=\"{{request.lang}}\"` in an application with several languages): search engines and screen readers read the language there",
+                "start the layout with `<!doctype html><html lang=\"en\">`, a language that is not empty (`lang=\"{{request.lang}}\"` in an application with several languages): search engines and screen readers read the language there",
             );
         }
         if !ts.iter().any(|(t, _)| t.seo.head_end) {
@@ -271,13 +315,13 @@ pub fn seo(
         if !ts.iter().any(|(t, _)| t.seo.title) {
             fault(
                 "has no `<title>`",
-                "write `<title>...</title>` in the `<head>` of the layout (or `<title>{{t 'app.name'}}</title>`): it is the name of the page in search results and tabs",
+                "write `<title>...</title>` in the `<head>` of the layout, outside `{{#if}}` (or `<title>{{t 'app.name'}}</title>`): it is the name of the page in search results and tabs",
             );
         }
         if !ts.iter().any(|(t, _)| t.seo.h1) {
             fault(
                 "has no `<h1>`",
-                "give the page one `<h1>` with its main title, in its template: search engines and screen readers start there",
+                "give the page one `<h1>` with its main title, in its template, outside `{{#if}}` and `{{#each}}` and without `hidden` (`<h1 class=\"sr-only\">` if it must not show): search engines and screen readers start there",
             );
         }
     }
@@ -292,7 +336,7 @@ pub fn seo(
                 &file_of(*f),
                 *sp,
                 format!("`<img>` has no {}", list.join(", ")),
-                "give every image `alt` (its text for people who do not see it, `alt=\"\"` if it is decorative), `width` and `height` (its size in pixels, or its aspect ratio: the page does not jump when it loads)",
+                "give every image `alt` (its text for people who do not see it, `alt=\"\"` if it is decorative), `width` and `height` (whole numbers above 0: its size in pixels, or its aspect ratio, so the page does not jump when it loads); an `<input type=\"image\">` needs `alt` too",
             ));
         }
     }
@@ -301,6 +345,26 @@ pub fn seo(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_head_end_is_not_read_in_raw_text() {
+        assert_eq!(head_end("<head><title>M</head></title></head>"), Some(29));
+        assert_eq!(head_end("<textarea></head></textarea></head>"), Some(28));
+        assert_eq!(head_end("<style>/* </head> */</style></head>"), Some(28));
+        assert_eq!(head_end("<titles></head>"), Some(8));
+        // Le texte d'un titre continue dans le nœud suivant.
+        let mut nodes = vec![
+            TNode::Text("<head><title>".into()),
+            TNode::Out {
+                path: vec!["x".into()],
+                ctx: lingot_syntax::template::EscCtx::Field,
+                span: Span::default(),
+            },
+            TNode::Text("</head></title></head>".into()),
+        ];
+        assert!(link_before_head_end(&mut nodes, "<link>"));
+        assert_eq!(nodes[2], TNode::Text("</head></title><link></head>".into()));
+    }
 
     #[test]
     fn the_head_end_is_found_outside_comments() {

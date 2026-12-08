@@ -18,3 +18,38 @@ pub mod utilities;
 
 /// Préfixe des classes des composants : réservé, jamais écrit à la main.
 pub const CLASS_PREFIX: &str = "ui-";
+
+/// Longueur au plus d'un nom recopié dans un message.
+pub const SHOWN_MAX_CHARS: usize = 64;
+
+/// Un nom écrit par l'auteur, tel qu'un message le recopie : coupé à
+/// [`SHOWN_MAX_CHARS`] caractères (`…` à la coupe), caractères de contrôle
+/// échappés (`\u{1b}`) pour qu'un terminal ne les interprète pas
+/// (rapport n° 46, M1 et B5).
+pub fn shown(s: &str) -> String {
+    let mut out = String::new();
+    for (n, c) in s.chars().enumerate() {
+        if n == SHOWN_MAX_CHARS {
+            out.push('…');
+            break;
+        }
+        if c.is_control() {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn names_are_clipped_and_controls_escaped() {
+        assert_eq!(super::shown("p-4"), "p-4");
+        assert_eq!(super::shown("\u{1b}]0;x\u{7}"), "\\u{1b}]0;x\\u{7}");
+        let long = super::shown(&"q".repeat(20_000));
+        assert_eq!(long.chars().count(), super::SHOWN_MAX_CHARS + 1);
+        assert!(long.ends_with('…'));
+    }
+}

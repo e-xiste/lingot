@@ -511,7 +511,7 @@ Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu de
 --- bad none
 --- good none
 # E0518 Champ sans libellé ou message d'erreur mal placé
-Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`) a un libellé : dans son `<label>`, nommé par `<label for="id">` du même gabarit, ou `aria-label`. `<small ui="error">...</small>` suit son champ (au `name` littéral) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que si `request.error_field` nomme ce champ. `lingot://recettes/interface`.
+Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé non vide : dans son `<label>`, nommé par `<label for="id">` du même gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">...</small>`, avec un texte, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ordinaire ni bouton entre eux) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que dans le formulaire qui a échoué, si `request.error_field` nomme ce champ. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0519 Classe hors du sous-ensemble Tailwind
@@ -519,11 +519,11 @@ Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 
 --- bad none
 --- good none
 # E0520 Page sans titre, `<h1>`, langue ou image sans dimensions
-Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">`, un `<head>` avec `<title>`, et un `<h1>`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` (taille ou rapport, la page ne saute pas au chargement). Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
+Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>`, et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0521 Feuille de style au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (60000 par défaut) et `max_css_gzip_bytes` compressée (12000). `lingot check` affiche son poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (100000 par défaut) et `max_css_gzip_bytes` compressée (14000). `lingot check` affiche son poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

@@ -2308,3 +2308,66 @@ Le sous-ensemble fermé tient dans une table générée par le vrai Tailwind ; l
 **Ressources MCP.** Recette `interface` (1 616 octets) ; fiches E0517 à E0521 (prose, sans exemple compilé : l'application d'exemple des fiches n'a pas `[ui]`) ; `spec.md` 19 490 → 19 496 octets, la ligne « Style » renvoie à la recette (la précision « à plat, 2 Mio » de `static/` en sort, elle reste dans la fiche E0108).
 
 **Limites.** Un seul préréglage (Aura) ; pas d'icônes ; pas de composant à JavaScript (liste filtrée, calendrier, dialogue) ; gzip seul ; pas de classe calculée ; la feuille de la démo emploie un rapport d'image fixe pour les photos ; le bouton de `<input type="file">` est stylé globalement (`::file-selector-button`) ; HTML non compressé.
+
+## Rapport n° 46 (8 décembre 2026, binaire b627fba, testeur sous-agent, composants d'interface)
+
+Le testeur a attaqué la première tranche des composants (`[ui]`, ExhaustiveUI, Tailwind 4) : deux défauts hauts, sept moyens, douze bas. Chaque correction a son test de non-régression : `crates/lingot-syntax/tests/rapport_46.rs`, `crates/lingot-check/tests/rapport_46.rs`, `crates/lingot-web/tests/rapport_46.rs`, et des tests unitaires de `lingot-ui` (`theme.rs`, `lib.rs`), `lingot-syntax` (`diag.rs`) et `lingot-check` (`ui.rs`).
+
+**H1. Un échec marquait tous les champs du même nom (haute).** `request.error_field` ne savait pas quel formulaire avait échoué : un envoi refusé dans une boucle marquait chaque ligne, avec des `id` en double. **Correction**, sans JavaScript :
+- Un formulaire qui contient un champ `ui` nommé reçoit un champ caché `_form` : son rang parmi les formulaires de la même action dans la page rendue (1, 2...). Les autres formulaires n'en ont pas.
+- L'échec garde dans `lingot_flash` l'action et ce rang (1 à 6 chiffres sans zéro de tête ; autre valeur ignorée). Au retour, le rendu compte les formulaires par action ; seul celui de même action et de même rang marque ses champs (`ui-invalid`, `aria-invalid`, `aria-describedby`) et montre ses `ui="error"`. `_form` absent ou invalide vaut 1 : un client qui poste à la main voit le premier formulaire marqué, comme avant.
+- `id="<action>-<champ>-error"` garde sa forme : un seul formulaire est marqué, l'`id` est donc unique.
+- `request.error_field` ne change pas : une condition écrite par l'auteur le lit partout.
+- `_form` rejoint les noms réservés (E0207) et les champs cachés admis (encodé et `multipart`).
+- Écartés : un identifiant de ligne donné par l'auteur (rien ne l'oblige à être unique) ; une empreinte des champs cachés (un formulaire sans paramètre de ligne n'en a pas). **Limite** : le rang se lit sur la page rendue de nouveau ; si une ligne s'insère avant le formulaire entre l'envoi et le retour, la marque passe au voisin.
+
+**H2. Fil : photo refusée sans message (haute).** `<input type="file">` n'admettait aucun composant, donc aucun `ui="error"`. **Correction** : composant `file` (`<input type="file">`, option `fluid`, alias `fileupload` et `upload`), champ `ui` comme les autres (libellé exigé, `ui-invalid`, message). Fil l'emploie à la publication, à la réponse et à l'avatar, avec un message par code (`file_too_large`, `not_an_image`, sinon générique). Vu dans Chrome, en clair et en sombre.
+
+**M1. Classe inconnue longue (moyenne).** `closest` (composants, options, clés) et la suggestion d'utilitaire ne cherchent plus de voisin au-delà de 64 et 48 caractères, et écartent d'abord les candidats dont l'écart de longueur dépasse la limite. Le nom cité dans un message est coupé à 64 caractères (`…`) et ses caractères de contrôle échappés (`lingot_ui::shown`). 40 classes de 4 000 caractères : 44 s → moins de 10 ms, et 14 Ko de diagnostics au lieu de 160.
+
+**M2. Libellés et messages vides ou cachés (moyenne).** Refusés (E0518) : un `<label>` sans texte ni interpolation, un `<label for>` vide, `aria-label=""`, `aria-labelledby` vers un `id` absent du gabarit, un `ui="error"` vide, un `ui="error"` avec `hidden` ou `aria-hidden`.
+
+**M3. Message rattaché au mauvais champ (moyenne).** Un `<input>` (non caché), `<select>`, `<textarea>` ou `<button>` sans `ui` placé entre un champ `ui` et un `ui="error"` le sépare de lui : E0518.
+
+**M4. E0520 contourné (moyenne).** Ne comptent plus : un `<h1>` dans `{{#if}}`, `{{#each}}`, `<template>` ou avec `hidden` ; un `<title>` hors de `<head>` ; `lang=""`. `width` et `height` d'une image : entier positif littéral ou interpolation (`width="abc"`, `0` refusés). `<input type="image">` exige `alt`.
+
+**M5. Contrastes non textuels sous 3:1 (moyenne).** Aura dessine le contour des champs en `surface.300` (1,48:1 sur blanc) et le fond d'un interrupteur éteint de même ; le WCAG 1.4.11 demande 3:1 pour ce qui dit où est un contrôle. **Écart délibéré à Aura**, dans un fichier à part, `crates/lingot-ui/data/lingot.tokens`, appliqué par `theme::lingot()` (`theme::aura()` reste Aura pure, pour que l'écart se lise) :
+- contour d'un champ : `surface.500` en clair et en sombre (survol `surface.600` en clair, `surface.400` en sombre) ;
+- interrupteur éteint : même chose ;
+- contour d'un champ invalide en clair : `red.600` (Aura : `red.400`, 2,77:1).
+
+Mesures (indigo, fonds des cartes et des champs) : contour clair 1,48 → 4,76:1 ; sombre 2,29 → 3,67:1 sur `#18181b`, 2,57 → 4,12:1 sur `#09090b` ; interrupteur 1,48 → 4,76:1 (clair), 1,70 → 3,67:1 (sombre) ; invalide clair 2,77 → 4,83:1. Un test (`lingot_raises_the_contours_to_three_to_one`) vérifie 3:1 pour les 22 palettes et les deux modes. **Écart à ExhaustiveUI** : ses champs gardent le contour pâle d'Aura et un focus par simple couleur de bordure ; Lingot est plus contrasté, formes, rayons et couleurs de fond restent ceux d'Aura.
+
+**Changement délibéré d'un test existant (8 décembre 2026).** `a_single_scheme_has_no_dark_block` (`crates/lingot-ui/src/sheet.rs`) cherchait `--color-surface-300:#cbd5e1` et `--color-surface-600:#52525b`, variables que la feuille déclarait parce que le contour d'Aura les lisait. Le contour lit désormais `surface.500` : le test cherche `--color-surface-500:#64748b` (clair) et `--color-surface-500:#71717a` (sombre). Ce qu'il vérifie (un seul mode, pas de bloc sombre) ne change pas.
+
+**M6. Texte atténué illisible en sombre (moyenne).** Fil écrivait `text-surface-500` (3,67:1 sur `#18181b`) : il écrit `text-surface-500 dark:text-surface-400` (6,91:1). La recette `interface` donne cette paire. Écarté : un utilitaire `text-muted` propre à Lingot (une classe hors de Tailwind, qu'un agent ne connaît pas).
+
+**M7. Budget par défaut trop court (moyenne).** Tous les composants et toutes leurs options pèsent 65 321 octets (8 340 en gzip), plus que l'ancien plafond de 60 000. Nouveaux défauts : `max_css_bytes = 100000`, `max_css_gzip_bytes = 14000`. Justification : l'ensemble des composants plus les utilitaires de Fil pèse 67 915 octets (8 973 en gzip) ; il reste un tiers de marge pour les utilitaires d'une application plus riche, et 14 Ko compressés tiennent dans la première fenêtre TCP (10 segments). Le budget garde son rôle : une application qui emploie des centaines d'utilitaires distincts le dépasse.
+
+**B1. Négociation HTTP (basse).** `Accept-Encoding` lu selon la RFC 9110 : `q` sans casse, valeur illisible vaut 0, `gzip` nommé l'emporte sur `*`. La variante gzip a son `ETag` (`"<empreinte>-gz"`). `If-None-Match` comprend `W/`, `*` et les listes (feuille et `static/`).
+
+**B2. `class` en double ou sans valeur sur un élément `ui` (basse).** E0517 (les classes du composant étaient perdues).
+
+**B3. Lien de la feuille dans du texte brut (basse).** Le `</head>` cherché ignore les commentaires et le texte de `<title>`, `<textarea>`, `<style>`, d'un nœud à l'autre.
+
+**B4. Marque interne `U+0001` (basse).** Un gabarit qui contient un caractère de contrôle (hors tabulation, saut de ligne, retour, saut de page) : E0501, `control character U+0001 in a template`.
+
+**B5. Caractères de contrôle dans les diagnostics (basse).** `Diagnostic::to_text` les écrit `\u{1b}` (`lingot_syntax::diag::printable`) ; `--json` les échappait déjà.
+
+**B6. `fluid` sans effet dans un `ui="label"` (basse).** `.ui-label` aligne ses enfants au début (`align-items: flex-start`) : `fluid` agit de nouveau.
+
+**B7. Focus des champs (basse).** Anneau plein de 2 px de la couleur primaire, sans décalage (Aura n'en dessine aucun, seule la bordure change). Vérifié dans Chrome (`outline: 2px solid #4338ca`).
+
+**B9. `lingot.toml` (basse).** E0130 pour une clé écrite deux fois dans sa section et pour une section ouverte deux fois, dans tout le fichier (sauf `[oidc.<nom>]`, qui se répète par fournisseur, et `[api.errors]`, déjà vérifiée à part). Clé inconnue : `did you mean \`primary\`?` avant la liste. « 1 utility class » au singulier.
+
+**B11. Fil (basse).** Badge des notifications rendu seulement si `me.unread != 0`. En-tête : `flex-wrap sm:flex-nowrap` ; à 1 280 px logo, navigation, badge et langue tiennent sur une ligne ; sur un téléphone, l'en-tête passe à la ligne comme avant.
+
+**Laissés.**
+- **B8** (survol et appui de `outlined`/`text` `danger` et `secondary`, 3,95 à 4,41:1) : états transitoires, le repos est ≥ 4,5:1 ; les relever écarte encore les variantes d'Aura. À reprendre avec un relevé complet des états.
+- **B9, borne basse** de `max_css_*` (1 000 → 8 000 proposé) : le déclencheur d'E0521 de `every_error_code_has_a_minimal_trigger` écrit `max_css_bytes = 1000` ; la borne reste, une feuille trop petite échoue de toute façon en E0521 avec son poids.
+- **B10** (suggestions : nuance 500/600 pour une couleur sans nuance, borne d'une échelle dépassée) : confort ; la suggestion actuelle reste un nom valide.
+- **B12** (`<meta name="viewport">` exigé par E0520) : règle nouvelle qui ferait échouer les applications `[ui]` existantes et leurs tests ; à décider avec la tranche suivante.
+
+**Mesures.** Feuille de Fil : 28 961 octets (5 136 en gzip) → 29 331 (5 207) : composant `file`, anneau de focus, variantes `dark:` du texte atténué. Captures dans `essais/correctifs-46/` (photo refusée en clair au bureau et en sombre sur téléphone, accueil en sombre, focus d'un champ en clair).
+
+**Ressources MCP.** Recette `interface` 1 616 → 1 879 octets (composant `file`, message limité au formulaire qui a échoué, texte atténué, budget) ; fiches E0518, E0520, E0521 ; recette `exploitation` : `_form` parmi les champs cachés.

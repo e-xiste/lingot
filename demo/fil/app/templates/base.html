@@ -8,7 +8,7 @@
 </head>
 <body class="bg-surface-50 dark:bg-surface-950">
   <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900 print:hidden">
-    <div class="mx-auto flex max-w-2xl flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+    <div class="mx-auto flex max-w-2xl flex-wrap items-center sm:flex-nowrap gap-x-4 gap-y-2 px-4 py-3">
       <a class="text-xl font-bold text-primary-600 no-underline dark:text-primary-400" href="/">{{t 'app.name'}}</a>
       {{#if session.user_id}}
       <nav class="flex flex-wrap items-center gap-3 text-sm">
@@ -25,7 +25,7 @@
         <a href="/signup">{{t 'nav.signup'}}</a>
       </nav>
       {{/if}}
-      <span class="text-sm" lingot-live>{{#if session.user_id}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}</span>
+      <span class="text-sm" lingot-live>{{#if session.user_id}}{{#if me.unread != 0}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}{{/if}}</span>
       <nav class="ml-auto text-sm">
         {{#if request.lang == 'fr'}}<a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>{{else}}<a href="/_lingot/lang/fr?then={{request.path}}" lang="fr">{{t 'lang.fr'}}</a>{{/if}}
       </nav>

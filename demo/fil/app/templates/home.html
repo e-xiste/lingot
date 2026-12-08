@@ -7,7 +7,10 @@
   </label>
   <small ui="error">{{t 'compose.body_error'}}</small>
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <label class="text-sm text-surface-500">{{t 'compose.photo'}} <input class="w-72 max-w-full text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+    <div class="flex flex-col gap-1">
+      <label ui="label" class="text-sm font-normal text-surface-500 dark:text-surface-400">{{t 'compose.photo'}} <input ui="file" class="w-72 text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+      <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+    </div>
     <button ui="button">{{t 'compose.publish'}}</button>
   </div>
 </form>

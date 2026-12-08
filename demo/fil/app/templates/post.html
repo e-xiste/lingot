@@ -3,13 +3,13 @@
 <article ui="card" class="flex-row items-start gap-3">
   <a class="shrink-0" tabindex="-1" aria-hidden="true" href="/u/{{post.author.handle}}">{{#if post.author.has_avatar}}<img ui="avatar large circle" src="/u/{{post.author.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{post.author.handle}}</span>{{/if}}</a>
   <div class="flex min-w-0 flex-1 flex-col gap-2">
-    <p class="text-sm text-surface-500">
+    <p class="text-sm text-surface-500 dark:text-surface-400">
       <a class="no-underline" href="/u/{{post.author.handle}}"><strong class="text-surface-900 dark:text-surface-0">{{post.author.name}}</strong> @{{post.author.handle}}</a>
       · {{t 'common.when' at=post.created_at}}
     </p>
     <p class="text-lg break-words whitespace-pre-wrap">{{post.body}}</p>
     {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="h-auto max-w-full rounded-lg border border-surface-200 dark:border-surface-700" src="/p/{{post.id}}/photo" alt="{{t 'post.photo_alt' handle=post.author.handle}}" width="1600" height="1200"></a>{{/if}}
-    <div class="flex flex-wrap items-center gap-3 text-sm text-surface-500">
+    <div class="flex flex-wrap items-center gap-3 text-sm text-surface-500 dark:text-surface-400">
       <span>{{t 'post.likes' count=post.like_count}}</span>
       <span>{{t 'post.replies' count=post.reply_count}}</span>
       {{#if session.user_id}}
@@ -35,7 +35,10 @@
   </label>
   <small ui="error">{{t 'compose.body_error'}}</small>
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <label class="text-sm text-surface-500">{{t 'compose.photo'}} <input class="text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+    <div class="flex flex-col gap-1">
+      <label ui="label" class="text-sm font-normal text-surface-500 dark:text-surface-400">{{t 'compose.photo'}} <input ui="file" class="w-72 text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+      <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
+    </div>
     <button ui="button">{{t 'compose.reply'}}</button>
   </div>
 </form>

@@ -25,6 +25,10 @@ pub struct Render<'a> {
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
     pub error_field: Option<&'a str>,
+    /// Action du dernier échec, et rang du formulaire envoyé parmi ceux de
+    /// cette action (`_form`, 1 s'il manquait) : seuls les champs `ui` de
+    /// ce formulaire-là sont marqués (rapport n° 46, H1).
+    pub error_form: Option<(&'a str, u32)>,
     /// `request.input.<nom>` : les valeurs saisies lors du dernier échec.
     pub input: &'a [(String, String)],
     /// HTML de l'erreur placé par [`Op::Slot`] (bâti par le serveur, déjà
@@ -38,6 +42,15 @@ pub struct Render<'a> {
 
 static NULL: Value = Value::Null;
 
+/// Formulaires d'action rendus jusqu'ici : combien par action, et le
+/// dernier ouvert (action, rang), auquel appartiennent les champs qui le
+/// suivent (un formulaire HTML n'en contient pas d'autre).
+#[derive(Default)]
+struct Forms {
+    count: Vec<u32>,
+    open: Option<(usize, u32)>,
+}
+
 impl<'a> Render<'a> {
     pub fn page(&self, page: &'a Page) -> String {
         self.template(&page.template, page.nvars)
@@ -47,7 +60,8 @@ impl<'a> Render<'a> {
     pub fn template(&self, template: &'a [Op], nvars: usize) -> String {
         let mut out = String::with_capacity(8192);
         let mut vars: Vec<&'a [Value]> = vec![&[]; nvars];
-        self.ops(template, &mut vars, &mut out);
+        let mut forms = Forms::default();
+        self.ops(template, &mut vars, &mut forms, &mut out);
         out
     }
 
@@ -124,8 +138,12 @@ impl<'a> Render<'a> {
         }
     }
 
-    fn cond(&self, c: &'a Cond, vars: &[&'a [Value]]) -> bool {
+    fn cond(&self, c: &'a Cond, vars: &[&'a [Value]], forms: &Forms) -> bool {
         match c {
+            Cond::FailedForm => match (self.error_form, forms.open) {
+                (Some((action, k)), Some((a, n))) => self.program.actions[a].name == action && k == n,
+                _ => false,
+            },
             Cond::Truthy(s) => self.truthy(s, vars),
             Cond::Eq(s, v) => *self.value(s, vars) == *v,
             Cond::EqSrc(a, b) => {
@@ -133,13 +151,13 @@ impl<'a> Render<'a> {
                 !x.is_null() && *x == *y
             }
             Cond::Const(b) => *b,
-            Cond::Not(a) => !self.cond(a, vars),
-            Cond::And(a, b) => self.cond(a, vars) && self.cond(b, vars),
-            Cond::Or(a, b) => self.cond(a, vars) || self.cond(b, vars),
+            Cond::Not(a) => !self.cond(a, vars, forms),
+            Cond::And(a, b) => self.cond(a, vars, forms) && self.cond(b, vars, forms),
+            Cond::Or(a, b) => self.cond(a, vars, forms) || self.cond(b, vars, forms),
         }
     }
 
-    fn ops(&self, ops: &'a [Op], vars: &mut Vec<&'a [Value]>, out: &mut String) {
+    fn ops(&self, ops: &'a [Op], vars: &mut Vec<&'a [Value]>, forms: &mut Forms, out: &mut String) {
         for op in ops {
             match op {
                 Op::Text(t) => out.push_str(t),
@@ -161,20 +179,20 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::If { cond, then, els } => {
-                    if self.cond(cond, vars) {
-                        self.ops(then, vars, out);
+                    if self.cond(cond, vars, forms) {
+                        self.ops(then, vars, forms, out);
                     } else {
-                        self.ops(els, vars, out);
+                        self.ops(els, vars, forms, out);
                     }
                 }
                 Op::Each { src, var, body, els } => {
                     let rows = self.rows(src, vars);
                     if rows.is_empty() {
-                        self.ops(els, vars, out);
+                        self.ops(els, vars, forms, out);
                     }
                     for row in rows {
                         vars[*var] = row;
-                        self.ops(body, vars, out);
+                        self.ops(body, vars, forms, out);
                     }
                 }
                 Op::Slot => out.push_str(self.slot),
@@ -211,11 +229,16 @@ impl<'a> Render<'a> {
                         }
                     }
                 }
-                Op::Form { action, attrs, then } => {
+                Op::Form {
+                    action,
+                    attrs,
+                    then,
+                    keyed,
+                } => {
                     out.push_str("<form method=\"post\" action=\"/_action/");
                     out.push_str(&self.program.actions[*action].name);
                     out.push('"');
-                    self.ops(attrs, vars, out);
+                    self.ops(attrs, vars, forms, out);
                     out.push_str("><input type=\"hidden\" name=\"_csrf\" value=\"");
                     out.push_str(self.csrf);
                     out.push_str("\"><input type=\"hidden\" name=\"_back\" value=\"");
@@ -225,7 +248,20 @@ impl<'a> Render<'a> {
                         // Le littéral vient du gabarit (déjà du HTML d'attribut),
                         // les valeurs interpolées sont encodées en pourcent.
                         out.push_str("<input type=\"hidden\" name=\"_then\" value=\"");
-                        self.ops(then, vars, out);
+                        self.ops(then, vars, forms, out);
+                        out.push_str("\">");
+                    }
+                    // Rang de ce formulaire parmi ceux de son action : il
+                    // désigne, après un échec, le seul formulaire à marquer.
+                    if forms.count.len() <= *action {
+                        forms.count.resize(*action + 1, 0);
+                    }
+                    forms.count[*action] += 1;
+                    let n = forms.count[*action];
+                    forms.open = Some((*action, n));
+                    if *keyed {
+                        out.push_str("<input type=\"hidden\" name=\"_form\" value=\"");
+                        out.push_str(&n.to_string());
                         out.push_str("\">");
                     }
                 }

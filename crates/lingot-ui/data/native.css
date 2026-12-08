@@ -428,10 +428,12 @@
     background: dt('toggleswitch.handle.disabled.background');
 }
 
-/* Libellé : au-dessus du champ qu'il entoure, à côté d'une case. */
+/* Libellé : au-dessus du champ qu'il entoure, à côté d'une case. Le champ
+   garde sa largeur ; `fluid` lui fait prendre toute la ligne. */
 .ui-label {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
     gap: 0.5rem;
     font-weight: 500;
 }
@@ -464,6 +466,25 @@
 
 .ui-label > .ui-select {
     font-weight: 400;
+}
+
+.ui-label > .ui-file {
+    font-weight: 400;
+}
+
+/* Champ fichier : un `<input type="file">` natif, son bouton stylé par la
+   base (`::file-selector-button`). Invalide : le contour du bouton. */
+.ui-file {
+    max-width: 100%;
+    color: dt('form.field.color');
+}
+
+.ui-file-fluid {
+    width: 100%;
+}
+
+.ui-file.ui-invalid::file-selector-button {
+    border-color: dt('form.field.invalid.border.color');
 }
 
 /* Message d'erreur d'un champ : le Message « simple », petit, de gravité

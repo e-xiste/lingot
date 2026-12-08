@@ -87,11 +87,23 @@ pub fn parse(text: &str) -> Result<Tokens, String> {
     Ok(t)
 }
 
-/// Le thème Aura d'ExhaustiveUI.
+/// Le thème Aura d'ExhaustiveUI, tel qu'importé.
 pub fn aura() -> Tokens {
     // Données du dépôt, vérifiées par les essais : une erreur ici est un
     // défaut de Lingot, pas de l'application.
     parse(include_str!("../data/aura.tokens")).unwrap_or_default()
+}
+
+/// Le thème que sert Lingot : Aura, puis les écarts de Lingot
+/// (`data/lingot.tokens` : contrastes et focus, rapport n° 46), qui
+/// remplacent les jetons de même portée et de même clé.
+pub fn lingot() -> Tokens {
+    let text = concat!(
+        include_str!("../data/aura.tokens"),
+        "\n",
+        include_str!("../data/lingot.tokens")
+    );
+    parse(text).unwrap_or_default()
 }
 
 /// Variable CSS de Tailwind 4 qui porte ce jeton, s'il en a une.
@@ -460,6 +472,55 @@ mod tests {
             "var(--color-surface-300)"
         );
         assert!(light.defs.is_empty());
+    }
+
+    /// Luminance relative (WCAG 2) d'une couleur `#rrggbb`.
+    fn luminance(hex: &str) -> f64 {
+        let c = |i: usize| {
+            let v = f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap()) / 255.0;
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * c(1) + 0.7152 * c(3) + 0.0722 * c(5)
+    }
+
+    fn contrast(a: &str, b: &str) -> f64 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    #[test]
+    fn lingot_raises_the_contours_to_three_to_one() {
+        // Rapport n° 46, M5 : contours des champs, piste de l'interrupteur
+        // éteint, contour invalide et anneau de focus, contre le fond de la
+        // page et celui d'un champ, dans les deux modes, pour chaque
+        // couleur primaire.
+        let t = lingot();
+        for primary in PALETTES {
+            let r = Resolver::new(&t, primary);
+            for s in [Scheme::Light, Scheme::Dark] {
+                let lit = |k: &str| r.literal(k, s).unwrap();
+                let grounds = [lit("content.background"), lit("form.field.background")];
+                for key in [
+                    "form.field.border.color",
+                    "toggleswitch.background",
+                    "form.field.invalid.border.color",
+                    "form.field.focus.ring.color",
+                ] {
+                    for g in &grounds {
+                        let ratio = contrast(&lit(key), g);
+                        assert!(ratio >= 3.0, "{primary} {s:?} {key} on {g}: {ratio:.2}");
+                    }
+                }
+            }
+        }
+        // Le focus d'un champ garde un anneau (B7).
+        let r = Resolver::new(&t, "indigo");
+        assert_eq!(r.literal("form.field.focus.ring.width", Scheme::Light).unwrap(), "2px");
+        assert_eq!(r.literal("form.field.focus.ring.style", Scheme::Dark).unwrap(), "solid");
     }
 
     #[test]
