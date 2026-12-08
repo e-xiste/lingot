@@ -138,7 +138,7 @@ policy join_notebook: authenticated;
 <ul>
 <li>la valeur n'a aucun droit (<code>'reader'</code> quand seuls <code>'owner'</code> et <code>'editor'</code> sont testés) : se rétrograder reste permis, se retirer aussi ;</li>
 <li>la ligne créatrice : l'<code>insert</code> qui range le créateur à côté de la clé d'une ligne que l'action vient de créer (<code>create_notebook</code> écrit <code>'owner'</code>) ;</li>
-<li>la règle de l'action exige, sur la ligne de l'utilisateur du même carnet que la ligne écrite, un rôle qui passe chaque test que passe la valeur écrite : le propriétaire invite ou promeut sous <code>owns(:notebook_id)</code> ; un éditeur n'invite qu'en bornant le rôle, <code>check :role in ('reader', 'editor') else 'invalid_role';</code> ;</li>
+<li>la règle de l'action exige, sur la ligne de l'utilisateur du même carnet que la ligne écrite, un rôle qui passe chaque test que passe la valeur écrite : le propriétaire invite ou promeut sous <code>owns(:notebook_id)</code> ; un éditeur n'invite qu'en bornant le rôle, <code>check :role in ('reader', 'editor') else 'invalid_role';</code>, et en liant le rôle donné à sa ligne (<a href="#donne">rôle donné par un membre</a>) ;</li>
 <li>la règle prouve que l'utilisateur possède le carnet par sa colonne de compte (<code>x.id = :notebook_id and x.owner = session.user_id</code>) ;</li>
 <li>pour une suite d'effet, chaque <code>perform</code> qui la lance est fait sous une telle règle ; une action planifiée ne vaut jamais ;</li>
 <li>l'action porte <code>unscoped (members)</code> (un administrateur qui nomme qui il veut) : <code>lingot access</code> le dit ; ou elle est <code>operator</code>, appelée par le jeton.</li>
@@ -162,7 +162,33 @@ policy join_notebook: authenticated;
 <li>Garder la table et lier chaque ligne à la ligne de membre dont elle vient : une colonne <code>member_id id not null references members(id) on delete cascade</code>, remplie dans la même instruction depuis la ligne de l'utilisateur, <code>insert into pins (member_id, notebook_id) select m.id, m.notebook_id from members m where m.notebook_id = :notebook_id and m.user_id = session.user_id</code>. Retirer le membre retire l'épingle. La colonne doit être en <code>on delete cascade</code>, ses autres références doivent venir de la même ligne, et aucune action ne doit la réécrire.</li>
 </ul>
 <p><code>lingot access</code> ajoute à la section <code>authority</code> une ligne <code>derived kept: pins (by `pins.member_id`)</code> par table dérivée retenue. Une table dérivée écartée fait échouer <code>lingot check</code>.</p>
-<p>Limites : seul le retrait par <code>delete</code> est suivi, pas un rôle rétrogradé ; une ligne de membre donnée par un membre reste quand celui-ci est retiré ; une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance.</p>
+<p>Limites : seul le retrait par <code>delete</code> est suivi, pas un rôle rétrogradé (sauf dans une table où un <a href="#donne">don par un membre</a> est lié : la rétrogradation par <code>update</code> y est refusée) ; une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance.</p>
+
+<h2 id="donne">Rôle donné par un membre</h2>
+<p>Un rôle au moins égal ne suffit pas quand celui qui donne tient lui-même son rôle d'un autre membre. Si Alice, éditrice, invite Carol éditrice, puis que le propriétaire retire Alice (ou la rétrograde lectrice), Carol reste éditrice. Parfois c'est voulu (des pairs égaux), parfois non (une délégation) : depuis le 8 décembre 2026, Lingot exige de le dire.</p>
+<p>Une valeur de rôle est <strong>fondatrice</strong> si seules l'écrivent la ligne créatrice, la propriété du carnet par sa colonne de compte ou l'opérateur appelé par son jeton : <code>'owner'</code> quand seul <code>create_notebook</code> l'écrit. Une écriture qui tient par le rôle de son auteur, alors que ce rôle peut être donné par un membre (un éditeur qui invite ; un propriétaire par rôle quand les propriétaires se nomment entre eux), est un <strong>don par un membre</strong>. Elle lie la ligne écrite à celle de son auteur :</p>
+```lingot
+table members (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role role not null,
+  granted_by id references members(id) on delete cascade,
+  unique (notebook_id, user_id)
+);
+
+action invite(notebook_id id, who id, role role) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  let giver = select x.id from members x where x.notebook_id = :notebook_id and x.user_id = session.user_id;
+  insert into members (notebook_id, user_id, role, granted_by) values (:notebook_id, :who, :role, :giver) on conflict do nothing;
+end;
+policy invite: can_edit(:notebook_id);
+```
+<p>La colonne du donneur référence la table elle-même, <code>on delete cascade</code>, et reçoit la ligne de l'auteur dans le même carnet (une variable <code>let</code>, une étape d'un <code>insert ... select</code>, ou un paramètre que la règle désigne ; la ligne est unique par un <code>unique</code>). Pour <code>on conflict ... do update</code>, ajouter <code>granted_by = excluded.granted_by</code>. Retirer Alice retire Carol, puis ceux que Carol a invités, en cascade.</p>
+<p>La cascade ne court qu'à la suppression. Dans une table où un don est lié, un <code>update</code> qui peut retirer des droits à une ligne (rétrograder) est refusé : supprimer la ligne puis en insérer une autre, ou borner l'ancien rôle (<code>and role in ('reader')</code> pour une promotion). Toute autre écriture de la colonne du donneur (<code>set granted_by = null</code>) est refusée aussi. Un don fait par une suite d'effet est refusé : la ligne du donneur ne traverse pas un effet.</p>
+<p>Quand le rôle doit survivre à son donneur, l'action le déclare : <code>policy invite: can_edit(:notebook_id) unscoped (members);</code>. <code>lingot access</code> le montre (<code>role under `unscoped`</code>). Sinon, <strong>toute règle qui teste le rôle est refusée</strong> (E0305) ; l'erreur nomme le don, son fichier et sa ligne, et propose les deux formes, chacune compilable.</p>
+<p>Le propriétaire par la colonne de compte du carnet donne tout rôle, et le propriétaire par rôle donne un rôle plus bas que le sien (<code>check :role &lt;&gt; 'owner'</code>) sans rien lier : la création n'est pas un don. Un administrateur global qui nomme un autre compte écrit déjà sous <code>unscoped (profiles)</code>, qui déclare aussi la survie. Limite : un fondateur qui supprime sa propre ligne laisse ce qu'il a donné.</p>
 
 <h2 id="comptes">Inscription et connexion dans une action</h2>
 <p>Les formulaires <code>auth_signup</code> et <code>auth_login</code> suffisent pour un compte nu. Pour créer un profil avec le compte, ou choisir la page qui suit la connexion, une action les appelle :</p>

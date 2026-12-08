@@ -138,7 +138,7 @@ policy join_notebook: authenticated;
 <ul>
 <li>the value has no right (<code>'reader'</code> when only <code>'owner'</code> and <code>'editor'</code> are tested): stepping down is still allowed, and so is leaving;</li>
 <li>the creating row: the <code>insert</code> that records the creator next to the key of a row the action has just created (<code>create_notebook</code> writes <code>'owner'</code>);</li>
-<li>the action's rule requires, on the user's row of the same notebook as the written row, a role that passes every test the written value passes: the owner invites or promotes under <code>owns(:notebook_id)</code>; an editor invites only with a bounded role, <code>check :role in ('reader', 'editor') else 'invalid_role';</code>;</li>
+<li>the action's rule requires, on the user's row of the same notebook as the written row, a role that passes every test the written value passes: the owner invites or promotes under <code>owns(:notebook_id)</code>; an editor invites only with a bounded role, <code>check :role in ('reader', 'editor') else 'invalid_role';</code>, and by tying the role given to their own row (<a href="#given">role given by a member</a>);</li>
 <li>the rule proves the user owns the notebook through its account column (<code>x.id = :notebook_id and x.owner = session.user_id</code>);</li>
 <li>for an effect's follow-up, every <code>perform</code> that launches it is made under such a rule; a scheduled action never qualifies;</li>
 <li>the action carries <code>unscoped (members)</code> (an administrator who appoints anyone): <code>lingot access</code> says so; or it is <code>operator</code>, called with the token.</li>
@@ -162,7 +162,33 @@ policy join_notebook: authenticated;
 <li>Keep the table and tie each row to the member row it comes from: a column <code>member_id id not null references members(id) on delete cascade</code>, filled in the same statement from the user's own row, <code>insert into pins (member_id, notebook_id) select m.id, m.notebook_id from members m where m.notebook_id = :notebook_id and m.user_id = session.user_id</code>. Removing the member removes the pin. The column must be <code>on delete cascade</code>, the row's other references must come from the same member row, and no action may rewrite it.</li>
 </ul>
 <p><code>lingot access</code> adds a <code>derived kept: pins (by `pins.member_id`)</code> line to the <code>authority</code> section for each derived table it keeps. A derived table it does not keep makes <code>lingot check</code> fail.</p>
-<p>Limits: only removal by <code>delete</code> is followed, not a downgraded role; a member row given by a member stays when that member is removed; a rule that reads a derived table is refused even if it also requires membership.</p>
+<p>Limits: only removal by <code>delete</code> is followed, not a downgraded role (except in a table where a <a href="#given">gift by a member</a> is tied: a downgrade by <code>update</code> is refused there); a rule that reads a derived table is refused even if it also requires membership.</p>
+
+<h2 id="given">Role given by a member</h2>
+<p>An equal or higher role is not enough when the giver holds that role from another member. If Alice, an editor, invites Carol as an editor, and the owner then removes Alice (or downgrades her to reader), Carol stays an editor. Sometimes that is intended (equal peers), sometimes not (a delegation): since December 8, 2026, Lingot requires the application to say which.</p>
+<p>A role value is <strong>founding</strong> if only the creating row, ownership of the notebook through its account column, or the operator called with its token write it: <code>'owner'</code> when only <code>create_notebook</code> writes it. A write that holds through its author's role, while that role can itself be given by a member (an editor who invites; an owner by role when owners appoint each other), is a <strong>gift by a member</strong>. It ties the written row to its author's row:</p>
+```lingot
+table members (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role role not null,
+  granted_by id references members(id) on delete cascade,
+  unique (notebook_id, user_id)
+);
+
+action invite(notebook_id id, who id, role role) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  let giver = select x.id from members x where x.notebook_id = :notebook_id and x.user_id = session.user_id;
+  insert into members (notebook_id, user_id, role, granted_by) values (:notebook_id, :who, :role, :giver) on conflict do nothing;
+end;
+policy invite: can_edit(:notebook_id);
+```
+<p>The giver column references the table itself, <code>on delete cascade</code>, and receives the author's row in the same notebook (a <code>let</code> variable, a step of an <code>insert ... select</code>, or a parameter the rule designates; the row is made unique by a <code>unique</code>). For <code>on conflict ... do update</code>, add <code>granted_by = excluded.granted_by</code>. Removing Alice removes Carol, then those Carol invited, by cascade.</p>
+<p>The cascade runs only on delete. In a table where a gift is tied, an <code>update</code> that may take rights away from a row (a downgrade) is refused: delete the row and insert another, or bound the former role (<code>and role in ('reader')</code> for a promotion). Any other write of the giver column (<code>set granted_by = null</code>) is refused too. A gift made by an effect's follow-up is refused: the giver's row does not cross an effect.</p>
+<p>When the role must outlive its giver, the action says so: <code>policy invite: can_edit(:notebook_id) unscoped (members);</code>. <code>lingot access</code> shows it (<code>role under `unscoped`</code>). Otherwise <strong>every rule that tests the role is refused</strong> (E0305); the error names the gift, its file and line, and proposes both forms, each of which compiles.</p>
+<p>The owner through the notebook's account column gives any role, and the owner by role gives a role below their own (<code>check :role &lt;&gt; 'owner'</code>) without tying anything: creation is not a gift. A global administrator who appoints another account already writes under <code>unscoped (profiles)</code>, which also declares survival. Limit: a founder who deletes their own row leaves what they gave.</p>
 
 <h2 id="accounts">Sign-up and login inside an action</h2>
 <p>The <code>auth_signup</code> and <code>auth_login</code> forms are enough for a bare account. To create a profile with the account, or to pick the page after login, an action calls them:</p>

@@ -1911,7 +1911,7 @@ Sinon `M.r` n'est pas de confiance, et **toute règle qui l'éprouve est refusé
 
 **`lingot access`.** La section `authority` ajoute `roles trusted: members.role` et, pour une colonne retenue par une dérogation, `role under `unscoped`: profiles.role: <écriture>`. En JSON : `{"name":"members.role","kind":"role","trusted":true}`. Une colonne de rôle écartée fait échouer `lingot check` : elle n'apparaît que dans les erreurs.
 
-**Limites.** Les épreuves se lisent dans les règles seulement, pas dans un `check` du corps d'une action. Un terme qui compare deux colonnes (`m.role = x.role`) n'est pas une épreuve. Un rôle donné reste donné : retirer à quelqu'un le rôle qui lui a permis d'en donner un autre ne retire pas celui-ci (« Autorité dérivée » ; « Droits dérivés » ne le lève pas, voir ses limites).
+**Limites.** Les épreuves se lisent dans les règles seulement, pas dans un `check` du corps d'une action. Un terme qui compare deux colonnes (`m.role = x.role`) n'est pas une épreuve. Un rôle donné restait donné quand son donneur perdait le sien : levé le 8 décembre 2026 par « Rôle donné par un membre ».
 
 `reference/todo`, `examples/notes`, `poc/a`, `reference/reservations` et `demo/fil` compilent sans changement (mêmes comptes) : leurs rôles ne s'écrivent qu'à la création (`new_list`, l'inscription, défaut `'client'`) et par le propriétaire (`share_list`, `invite_member` sous `owns`). `lingot access` ajoute `roles trusted: members.role` (les trois premières) et `roles trusted: profiles.role` (`reference/reservations`).
 
@@ -1956,9 +1956,53 @@ La ligne source est une étape `x` de l'`insert ... select`, liée par sa colonn
 
 **Ce qui reste admis.** Une règle qui lit la table des membres (`is_member`) devant une vue qui lit les épingles ; supprimer sa propre épingle (`p.id = :id and p.owner = session.user_id` : par la clé) ; une épingle posée par le propriétaire du conteneur (la propriété ne se retire pas) ; une référence posée sous la propriété puis recopiée dans la table des membres par une suite d'effet ou une action.
 
-**Limites.** Un rôle (ou une ligne de membre) donné par un membre reste donné quand celui-ci est retiré : la table se justifie par elle-même, c'est voulu (le propriétaire retire chaque ligne). Seul le retrait par `delete` est suivi : un membre « retiré » en changeant son rôle garde son épingle, même en cascade. Une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance (`pinned(:l) and is_member(:l)`) : lire la table primaire seule, ou la cascade. Une écriture dérivée faite par une action lancée par le code n'est jamais retenue par la cascade (pas de règle où lire la ligne source). La ligne source d'une cascade (`values (:m, ...)`) se lit dans un `exists` en conjonction de la règle seulement : sous `or`, elle n'est pas retenue.
+**Limites.** Un rôle (ou une ligne de membre) donné par un membre restait donné quand celui-ci était retiré : la table se justifie par elle-même ; depuis le 8 décembre 2026, un don par un membre est lié à sa ligne ou déclaré (« Rôle donné par un membre »). Seul le retrait par `delete` est suivi : un membre « retiré » en changeant son rôle garde son épingle, même en cascade. Une règle qui lit une table dérivée est refusée même si elle exige aussi l'appartenance (`pinned(:l) and is_member(:l)`) : lire la table primaire seule, ou la cascade. Une écriture dérivée faite par une action lancée par le code n'est jamais retenue par la cascade (pas de règle où lire la ligne source). La ligne source d'une cascade (`values (:m, ...)`) se lit dans un `exists` en conjonction de la règle seulement : sous `or`, elle n'est pas retenue.
 
 `reference/todo`, `examples/notes`, `poc/a`, `reference/reservations` et `demo/fil` compilent sans changement (mêmes comptes, même rapport `lingot access`) : leurs tables de membres ne sont écrites que par la création du conteneur et par le propriétaire (par rôle dans `members`, ou par `profiles` pour les rôles globaux, qui n'affirment aucune référence), et aucune règle ne s'appuie sur un contenu.
+
+### Rôle donné par un membre (8 décembre 2026)
+
+**Défaut.** « Colonnes de rôle » exigeait de qui écrit un rôle un rôle au moins égal, mais ne liait pas le rôle donné à son donneur : si Alice, éditrice, invite Carol éditrice, puis que le propriétaire retire Alice (ou la rétrograde lectrice), Carol reste éditrice. Parfois voulu (des pairs égaux), parfois non (une délégation) ; rien ne le disait. Cette section prévaut sur la limite « Un rôle donné reste donné » de « Colonnes de rôle » et sur la première limite de « Droits dérivés ».
+
+**Valeur fondatrice.** Une valeur de la colonne de rôle `M.r` est *fondatrice* si seules l'écrivent la ligne créatrice (condition 2), la propriété du conteneur par sa colonne de compte (condition 4) et l'opérateur appelé par son seul jeton (condition 7). Ne comptent pas : une écriture déjà refusée (son erreur suffit), un `update` de sa propre ligne (`<compte> = session.user_id` dans le `where`) sous un rôle suffisant (il ne donne rien). Dans `reference/todo`, `'owner'` est fondatrice : seule `new_list` l'écrit. Si une action permet à un propriétaire par rôle d'en nommer un autre, `'owner'` cesse de l'être.
+
+**Don par un membre.** Une écriture de `M.r` sûre par la condition 3 (la règle exige un rôle `S` suffisant) dont chaque `S` suffisant contient une valeur non fondatrice est un *don par un membre* : un éditeur qui invite, un administrateur de groupe qui en nomme un autre, un propriétaire par rôle quand les propriétaires se nomment entre eux. Sauf l'`update` de sa propre ligne, elle doit lier la ligne écrite à celle de son auteur :
+
+```sql
+table members (
+  id id primary key,
+  list_id id not null references lists(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role mrole not null,
+  granted_by id references members(id) on delete cascade,
+  unique (list_id, user_id)
+);
+action invite(list_id id, who id, role mrole) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  let giver = select x.id from members x where x.list_id = :list_id and x.user_id = session.user_id;
+  insert into members (list_id, user_id, role, granted_by) values (:list_id, :who, :role, :giver) on conflict do nothing;
+end;
+policy invite: is_editor(:list_id);
+```
+
+La colonne du donneur est une colonne de `M` qui `references M(id) on delete cascade` (`set null`, `restrict` : non). Elle reçoit la clé de la ligne de `M` de l'auteur **dans le même conteneur** : une variable `let g = select x.id from M x where ...` qui précède, une étape `x` d'un `insert ... select` (`x.id`), ou un paramètre que la règle désigne (`exists (select 1 from members y where y.id = :g and y.list_id = :list_id and y.user_id = session.user_id)`) ; la ligne est liée au compte par sa colonne de confiance, reliée à la ligne désignée par le paramètre de l'écriture (`x.list_id = :list_id`, ou par une jointure pour `where id = :member_id`), et ses colonnes fixées couvrent un `unique` de `M` (sinon l'auteur pourrait avoir deux lignes dans le conteneur ; un `let` l'exige déjà, E0216). Pour `on conflict ... do update set role = excluded.role`, aussi `granted_by = excluded.granted_by` ; pour un `update`, `set ..., granted_by = :giver`. Pour un rôle global (`profiles.role`), la ligne est `select x.id from profiles x where x.user_id = session.user_id` ; mais nommer un autre compte exige déjà `unscoped (profiles)`, qui déclare aussi la survie. Une suite d'effet ne porte pas la ligne du donneur : un don fait par une suite est refusé (faire l'écriture dans l'action qui lance l'effet, ou `unscoped`).
+
+**Retirer, c'est supprimer.** La cascade ne court qu'à la suppression. Dans une table où un don est lié, un `update` (ou `do update`) du rôle qui peut retirer des droits à la ligne (une valeur d'avant, resserrée par le `where` : `and role = 'reader'`, a une épreuve qu'une valeur écrite ne passe pas) est refusé : ce que la ligne a donné survivrait à sa rétrogradation. On supprime la ligne (la cascade retire ce qu'elle a donné, de proche en proche) puis on en insère une autre ; ou on borne l'ancien rôle (`and role in ('reader')` pour une promotion). Toute écriture de la colonne du donneur qui n'est pas la ligne de l'auteur (`set granted_by = null`, une valeur libre, un `do update` qui ne reprend pas `excluded.granted_by`) est refusée aussi.
+
+**Survie déclarée.** `unscoped (M)` sur l'action dit que le rôle donné survit à son donneur (pairs égaux, transfert) ; `lingot access` le montre : `role under `unscoped`: members.role: action `invite` (...) ...; it is written under `unscoped`, so its author answers for it`. Elle vaut aussi pour la rétrogradation et la colonne du donneur.
+
+**Règle (E0305).** Sinon, toute règle qui éprouve `M.r` est refusée, vue comme action, au nom de l'unité (même code que « Colonnes de rôle » : la faute est une écriture) : `` the policy `is_editor(:list_id)` of action `add_entry` tests the role in `members.role` (`members.role in ('editor', 'owner')`), which a member may give to another without tying the role given to the giver's own row, so the role given would outlive the giver's removal or demotion: action `invite` (app.lingot:56) writes `:role` (any of `'reader'` or `'editor'`) into `members.role` under its policy `is_editor(:list_id)`, whose required role ('editor', 'owner') is itself given by members, without tying the row written to the row of the member who gives it (a column `references members(id) on delete cascade` filled with that row): when the giver is removed or demoted, the role given stays ``. Rétrogradation : `` ... writes `'reader'` into `members.role` of a row whose role may grant more, in a table where a role given by a member goes with the giver's row (`members.granted_by`): the cascade runs only when that row is deleted, so the roles it gave would outlive its demotion ``.
+
+**Correction.** Pour un don : `` in action `invite`, tie the role given to the row of the member who gives it, so that removing that member removes it: declare `granted_by id references members(id) on delete cascade` in `table members`; then, read that row before the write, `let giver = select x.id from members x where x.list_id = :list_id and x.user_id = session.user_id;`, and write `:giver` into `granted_by` in that `insert` (...); or, if the role must outlive its giver, say so: `policy invite: is_editor(:list_id) unscoped (members);` `` ; la seconde forme, appliquée telle quelle, compile, et la première aussi, écrite comme elle le dit. Pour une rétrogradation : borner l'ancien rôle (`add `and role in ('reader')` to the `where``), supprimer puis insérer, ou `unscoped`.
+
+**Défaut voisin corrigé.** Une colonne d'un `insert` qui référence la table écrite elle-même (`granted_by`, `invited_by`) comptait comme la désignation du conteneur de la ligne écrite : tenir sa propre ligne de membre (`exists (select 1 from members y where y.id = :g and y.user_id = session.user_id)`) passait pour la propriété du conteneur (condition 4), et un simple membre insérait une ligne `'owner'`. Elle ne désigne plus rien.
+
+**Ce qui reste admis.** Le propriétaire par la colonne de compte du conteneur donne tout rôle ; le propriétaire par rôle donne un rôle que seule la création donne à son propre niveau (`share` borné à `('reader', 'editor')`) ; un membre se rétrograde ou change son propre rôle dans une table sans don lié ; se retirer (`delete`).
+
+**Limites.** Un fondateur qui se retire lui-même (supprime sa ligne) ou que l'on rétrograde dans une table sans don lié laisse ce qu'il a donné : la création n'est pas un don. Un rôle plus bas que celui du donneur ne survit pas davantage : la rétrogradation, même vers un rôle qui couvre encore ce qui a été donné, est refusée dans une table liée. L'ordre des rôles se lit dans les épreuves, comme dans « Colonnes de rôle ». Les épingles et autres tables dérivées suivent la ligne de membre (« Droits dérivés ») ; dans une table de membres liée, la rétrogradation par `update` étant refusée, elles la suivent aussi.
+
+`reference/todo`, `examples/notes`, `poc/a`, `reference/reservations` et `demo/fil` compilent sans changement (mêmes comptes, même rapport `lingot access`, texte et JSON) : leurs rôles ne sont donnés que par la création et par le propriétaire, à des valeurs que lui seul a.
 
 ## Historique par ligne (8 décembre 2026)
 

@@ -289,7 +289,7 @@ policy v: exists (select 1 from notes x where x.id = :a);
 view v(a id) as select n.id from notes n where n.id = :a limit 1;
 policy v: exists (select 1 from notes x where x.id = :a and x.owner = session.user_id);
 # E0305 Écriture non couverte par la règle
-Hors `operator`, le `where` d'`update`/`delete` porte en `and` : `colonne = session.user_id` ; un `exists` relié qui la porte ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque branche d'`or`) ; `id = :x` de `let x = insert ... returning id`. Compte : `session.user_id` seul. `insert`/`set` en conteneur gardé : clé contrôlée. Rôle éprouvé : écrit sous un rôle au moins égal. Règle : membres, pas table remplie par eux. Sinon : `policy a: is_admin() unscoped (notes);`.
+Hors `operator`, le `where` d'`update`/`delete` a en `and` : `colonne = session.user_id` ; un `exists` relié la portant ; `id = :p` si un `exists` de la règle lie `:p` à une colonne de même cible (chaque `or`) ; `id = :x` de `let x = insert ...`. Compte : `session.user_id` seul. `insert`/`set` gardé : clé contrôlée. Rôle testé : sous un rôle au moins égal ; par un membre, sa ligne en `on delete cascade`. Règle : membres, pas table remplie par eux. Sinon : `policy a: is_admin() unscoped (notes);`.
 --- bad lingot
 action a(id id) as begin delete from notes where id = :id; end;
 policy a: authenticated;

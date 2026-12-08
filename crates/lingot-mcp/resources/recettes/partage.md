@@ -6,10 +6,10 @@ Une table de membres porte tous les accès, propriétaire compris. Un seul chemi
 enum role ('owner', 'editor', 'reader');
 
 table members (
-  id          id primary key,
+  id id primary key,
   notebook_id id not null references notebooks(id) on delete cascade,
-  user_id     id not null references auth_user(id) on delete cascade,
-  role        role not null,
+  user_id id not null references auth_user(id) on delete cascade,
+  role role not null,
   unique (notebook_id, user_id)
 );
 
@@ -30,13 +30,13 @@ predicate can_edit_note(note_id id) as
             and m.role in ('owner', 'editor'));
 
 policy notebook_notes: can_read(:notebook_id);
-policy create_note:    can_edit(:notebook_id);
-policy delete_note:    can_edit_note(:note_id);
+policy create_note: can_edit(:notebook_id);
+policy delete_note: can_edit_note(:note_id);
 ```
 
 Insérer ou déplacer dans un carnet exige de contrôler `:notebook_id` (E0305) ; ouvert à tous : `unscoped (notebooks)`.
 
-Le créateur devient propriétaire dans la même action :
+Le créateur devient propriétaire :
 
 ```sql
 action create_notebook(name text) as
@@ -46,4 +46,4 @@ begin
 end;
 ```
 
-Inviter par adresse sous un rôle au moins égal (`m.role = 'owner'`) : `insert into members (notebook_id, user_id, role) select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);` après `check exists (...) else 'user_not_found';`. Boutons : la vue rend `m.role`, le gabarit teste `{{#if notebook.role != 'reader'}}`.
+Inviter par adresse sous `m.role = 'owner'`, à un rôle plus bas (`check :role <> 'owner' else 'bad_role';`) : `insert into members (notebook_id, user_id, role) select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);` après `check exists (...) else 'user_not_found';`. Boutons : la vue rend `m.role`, le gabarit teste `{{#if notebook.role != 'reader'}}`.
