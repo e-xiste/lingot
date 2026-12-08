@@ -1488,3 +1488,67 @@ Non fait : pas de racinisation, de synonymes, de phrase exacte, de `OR` ni d'exc
 ### Recherche plein texte : règle d'accès d'une recherche bornée (8 décembre 2026, coordinateur)
 
 Question laissée par l'agent : une recherche bornée par un paramètre (`n.notebook_id = :notebook_id and matches(...)`) suit la règle ordinaire des vues ; elle n'exige pas, comme l'historique (E0224), que la règle contrôle le paramètre. Décision : on garde. Une règle plus stricte pour la recherche que pour la vue de liste du même conteneur ne protégerait rien : la vue de liste rend déjà les mêmes lignes. Si la lecture par paramètre doit devenir plus stricte, ce sera pour toutes les vues à la fois, par une tranche dédiée (à étudier : signaler dans `lingot access` toute vue `authenticated` atteinte par un paramètre identifiant, sous `review first`).
+
+## Recherche plein texte : coût de l'écriture de l'index (8 décembre 2026)
+
+Demande : réduire le coût de l'index de recherche à l'écriture (≈ 4 500 lignes/s avec un index global, 3 700 avec un index par carnet, contre 118 000 sans index ; 81 à 103 s de construction pour un million de lignes), sans changer le langage ni le résultat des recherches : mêmes lignes, même ordre, mêmes pages et curseurs, mêmes budgets, index toujours tenu dans la transaction de la ligne.
+
+**Profil d'abord** (100 000 lignes, transactions de 1 000, banc instrumenté hors dépôt ; ni `perf` ni droits root sur la machine, donc chronométrage par étape) :
+
+- l'analyse du texte (`row_terms`) : 1,4 s sur ≈ 21 s, environ 7 % ;
+- les insertions redb dans la transaction : ≈ 9,5 s (2,4 µs par entrée) ; trier les entrées d'une transaction avant de les insérer ne gagne que 10 % de ce temps, écrire sans journal d'annulation (`put_raw`) rien ;
+- la validation durable : ≈ 10 s sur disque contre 1,8 s en mémoire (`/dev/shm`) : c'est l'écriture des pages modifiées. Chaque mot d'une ligne tombe sur une feuille différente de l'arbre (clé rangée par mot) : une transaction de 1 000 lignes salit des dizaines de milliers de pages, que la validation recopie puis écrit.
+
+Le coût suit donc le nombre de clés distinctes touchées par transaction, pas l'analyse ni le journal. Ce qui a été fait, et gardé parce que c'est mesuré :
+
+- **Index par paquets** (format de données 4). Une clé par (partition, mot, paquet de 256 `id`), valeur de deux octets par ligne (octet bas de l'`id`, poids), rangées de l'`id` le plus grand au plus petit. Le paquet ne dépend que de l'`id` : le contenu de l'arbre ne dépend que des lignes, la reconstruction rend le même arbre octet pour octet (le test `a_rebuilt_index_equals_the_one_kept_by_writes` passe inchangé). Un million de lignes : 38,8 M entrées en **17,2 M clés** pour l'index global ; l'index par carnet (1 000 carnets) garde 38,2 M clés, car 256 `id` voisins n'ont presque jamais deux lignes d'un même carnet.
+- **Écritures différées à la validation** (`WriteTx::modify_deferred`). Les paquets changés dans une transaction restent dans une table en mémoire (clé → valeur) et n'entrent dans l'arbre qu'une fois chacun, dans l'ordre des clés, à la validation (ou avant un parcours, `len` ou `clear` de l'arbre). Chaque changement va au journal d'annulation comme un `put` ; `rollback_to` le défait dans la table en mémoire ; `get` et `contains` voient la table ; une transaction défaite ne laisse rien. Sur 100 000 lignes en mémoire : 3,9 M changements de paquets deviennent 1,5 M écritures redb ; le temps dans la transaction passe de 9,5 s à 4,7 s.
+- **Mots sans allocation par mot** (`search::RowTerms`) : occurrences bout à bout dans un tampon réutilisé, triées par octets, poids additionnés ; mêmes poids que `row_terms` (qui l'utilise désormais). 1,38 s → 0,86 s pour 100 000 lignes.
+- **Modification** : `update_row` comparait déjà les mots (seuls ceux qui disparaissent, apparaissent ou changent de poids sont écrits, rien si aucune colonne cherchée ou de partition ne change) ; la comparaison se fait maintenant par fusion des deux listes rangées. Une modification qui ne change aucun mot (casse, accents, ponctuation, autre colonne) n'écrit rien dans l'index : test ajouté.
+- **Reconstruction** (`migrate`, `import`) : les lignes sont lues par morceaux d'environ 4 M entrées coupés entre deux paquets, rangées en mémoire par (partition, mot), puis chaque paquet est écrit une fois dans l'ordre des clés. Un seul morceau pour tout le million (tri complet) ne gagne que 25 % (30 → 23 s ; 88 → 75 s par carnet) pour 3,6 Go de mémoire : écarté.
+- **Lecture** : un saut lit le paquet de la cible et, si aucune de ses lignes n'est sous la cible, le suivant ; une lecture complète (`read_all`) compte une entrée lue par ligne du paquet. Les budgets restent ceux de l'ancien format, entrée pour entrée.
+
+**Mesures** (`LINGOT_MEASURE_ROWS=1000000 cargo test --release -p lingot-exec --test search_measure -- --ignored --nocapture`, même machine, même million de lignes généré, trois passages de chaque binaire en alternance, chacun lancé quand la sonde 2 du disque (`hwmon2/temp3`) était sous 58 °C ; elle monte à 73-76 °C pendant chaque passage). Avant : binaire 3562237 (avec la mesure de modification ajoutée) ; après : ce binaire. Écriture de 100 000 lignes par transactions durables de 1 000, puis modification du titre de chacune (nouveaux mots), par transactions de 1 000 :
+
+| | Avant (3 passages) | Après (3 passages) |
+|---|---|---|
+| Insertion, index global | 4 728 / 4 646 / 4 790 lignes/s | 5 770 / 5 897 / 5 818 (**+23 %**) |
+| Modification du titre, index global | 5 648 / 5 563 / 5 639 | 7 465 / 7 316 / 7 492 (**+32 %**) |
+| Insertion, index par carnet | 3 510 / 3 591 / 3 780 | 3 402 / 3 394 / 3 441 (**−6 %**) |
+| Modification du titre, index par carnet | 3 805 / 3 671 / 3 617 | 3 824 / 3 830 / 3 889 (+3 %) |
+| Sans index (repère, bruit du disque) | 107 673 / 72 856 / 109 273 | 120 137 / 85 189 / 69 732 |
+| Fichier après 100 000 lignes, index global | 272 Mo | **151 Mo** |
+| Fichier après 100 000 lignes, index par carnet | 297 Mo | 300 Mo |
+| Construction sur 1 M lignes (`migrate`), index global | 80,7 / 80,7 / 81,3 s | **29,5 / 31,2 / 30,4 s** (÷ 2,7) |
+| Construction, index par carnet | 103,5 / 106,5 / 110,1 s | 85,8 / 86,3 / 87,7 s (−18 %) |
+
+Latences (200 recherches, sauf 20 pour le mot fréquent classé ; lignes lues identiques avant et après, à l'unité) :
+
+| | Avant p50 / p99 | Après p50 / p99 |
+|---|---|---|
+| Global, mot rare, pertinence | 0,16 / 0,84-0,87 ms | 0,16 / 0,81-0,99 ms |
+| Global, mot fréquent, pertinence (`too_costly` 20/20) | 10,7-10,9 / 19 ms | **0,67-0,75 / 1,3-1,5 ms** |
+| Global, mot fréquent, plus récentes | 0,05 / 1,5-1,8 ms | 0,05 / 1,5 ms |
+| Global, deux mots, pertinence | 5,4 / 49-50 ms | 4,5 / 50-51 ms |
+| Global, deux mots, plus récentes | 1,16 / 2,1-2,2 ms | 1,07 / 2,1 ms |
+| Par carnet, mot fréquent, pertinence | 0,28 / 0,37-0,41 ms (4 passages) | 0,26 / 0,36-0,37 ms (2 passages sur 6) ; 1,4 à 6,2 / 5,4 à 14,7 ms (4 passages) ; relancé aussitôt : 0,13 / 0,17 ms |
+| Par carnet, mot rare / deux mots | 0,01 / 0,06 ; 0,02 / 0,05 ms | 0,01 / 0,06 ; 0,03 / 0,05-0,06 ms (mêmes 2 passages) ; p99 2 à 6 ms et 0,4 à 0,65 ms dans les 4 autres |
+
+Les recherches par carnet lentes de quatre passages « après » (p50 et p99 montent ensemble, mot rare compris, pour les mêmes lignes lues) tombent juste après la construction de l'index par carnet, sur un disque à 73-76 °C ; deux passages du même binaire, et un passage qui relance la même série aussitôt (0,13 ms), sont aussi rapides ou plus rapides qu'avant. Hypothèse, non prouvée : lectures froides en concurrence avec l'écriture sur disque des 2,4 Go que la construction vient de valider, plus tôt après la fin de la construction qu'avant (88 s au lieu de 107 s). Rien dans le chemin de lecture ne lit plus qu'avant (lignes lues identiques, un paquet d'une ligne par clé dans cet index).
+
+Ce qui n'a pas gagné, ou peu :
+
+- **Le débit d'écriture reste borné par l'index inversé tenu dans la transaction**, ≈ 20 fois plus lent que sans index (global) au lieu de 26. Un mot rare d'une ligne reste une clé, donc une feuille, qui lui est propre : une transaction de 1 000 lignes touche encore ≈ 15 000 clés distinctes, et leur écriture redb (≈ 3 µs par clé même triées, recopie de page) puis l'écriture des pages sur disque à la validation dominent. Seule une structure en niveaux (arbre récent petit, fusions périodiques, lectures sur plusieurs arbres) l'abaisserait vraiment ; écartée ici : plus de lectures par saut, des fusions qui tombent dans la transaction d'un écrivain, un chantier à part.
+- **Index par carnet** : rien à partager entre lignes d'un même paquet ; la table différée coûte un peu (−6 % à l'insertion) sans rien gagner. Gardée quand même : une seule voie d'écriture, et elle gagne dès qu'une transaction écrit plusieurs lignes d'un même carnet (import d'un carnet, action qui insère en masse).
+- Trier les entrées d'une transaction sans différer (+10 % du temps dans la transaction), écrire sans journal (`put_raw`, rien), une reconstruction en un seul morceau (+25 %, 3,6 Go) : non gardés.
+- Pour une écriture d'une ligne par transaction (une action ordinaire), le coût est d'environ une clé par mot distinct, avant comme après ; la validation (`fsync`) domine.
+
+**Format de données 4.** Une base écrite par ce binaire passe au format 4 (comme pour 2 et 3) : un binaire de format 3 la refuse, au lieu de lire un paquet comme une ligne. L'empreinte des index porte `buckets` à la fin de chaque ligne d'index de recherche : une base de format 3 qui a un index de recherche voit son plan dire `rebuild indexes of <table>` ; `serve` refuse, `lingot migrate` reconstruit au nouveau format. Une table sans recherche garde son empreinte. Limite : une sauvegarde d'avant ce binaire qui a un index de recherche est refusée par `lingot restore` (`backup_schema`, empreinte d'index différente) : la restaurer avec le binaire d'avant, puis `migrate` avec celui-ci. La recherche date du même jour : aucune base en service n'est concernée.
+
+**Tests.**
+
+- Nouveau : `crates/lingot-exec/tests/search_equivalence.rs` (2). (1) Un jeu aléatoire déterministe : 1 300 lignes en transactions de tailles diverses, six tours de modifications (texte, mêmes mots autrement écrits, partition, autre colonne), de suppressions et d'`id` donnés (trou, ancien, lointain), une transaction défaite, un `rollback_to` partiel ; vocabulaire avec accents composés et écrits à part, mots répétés, mots trop courts ou trop longs, 60 mots `num…` (début de mot vérifié sur la ligne), colonnes vides et nulles ; deux index (par carnet et global), quatre vues (deux ordres chacune), toutes les pages. Chaque recherche est comparée à un modèle naïf (mêmes lignes, même ordre), et l'empreinte FNV de toutes les réponses (lignes, curseurs, `rows_read`, `too_costly` sous un budget de 300) doit égaler celle relevée sur l'ancien format (binaire 3562237, commit d6b5f5b, où le test a été écrit avant tout changement) ; l'index reconstruit doit égaler, octet pour octet, celui tenu par les écritures ; tout supprimé, l'index est vide. (2) Une modification qui ne change aucun mot (autre colonne, casse, accents, ponctuation) n'écrit dans aucun index (`take_written`) ; un mot de plus écrit dans les deux.
+- Nouveaux dans `crates/lingot-store/src/search.rs` (2) : paquet (rang, remplacement, recherche sous une cible, retrait) ; `RowTerms` (plafond, ordre, réemploi).
+- `crates/lingot-exec/tests/search_measure.rs` (ignoré) : mesure de la modification du titre ajoutée ; entrées et clés comptées à part.
+- **Tests existants changés délibérément** : `crates/lingot-store/src/search.rs`, `keys_order_ids_from_the_newest` : `push_id` / `key_id` (une clé par ligne) n'existent plus, le test vérifie l'ordre des paquets (`push_bucket` / `key_bucket`) ; `crates/lingot-exec/tests/history.rs` : `DATA_FORMAT` 3 → 4. Tous les autres tests de recherche passent inchangés (`crates/lingot-exec/tests/search.rs`, `crates/lingot-check/tests/search.rs`, `crates/lingot-web/tests/search.rs`).
+- Aucune dépendance nouvelle. Langage, MCP et site inchangés (le site ne publie pas de chiffre de débit pour la recherche).
