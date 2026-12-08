@@ -7,9 +7,8 @@ table photos (
   pic file not null
 );
 
-action add_photo(pic file) as
+action add_photo(pic file as image(1600)) as
 begin
-  check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
   insert into photos (pic) values (:pic);
 end;
 policy add_photo: authenticated;
@@ -29,8 +28,9 @@ download "/photos/{id}" (id id) from photo_file(id => :id) as image;
 <form lingot-action="add_photo"><input type="file" name="pic"><button>Envoyer</button></form>
 ```
 
-- `as image` : servie en ligne, seulement png, jpeg, gif ou webp reconnus au contenu. Tout autre fichier (PDF, SVG, HTML, inconnu) : 404 `not_an_image`. Vérifie quand même le type à l'envoi.
+- `pic file as image(1600)` : Lingot réduit l'image reçue (JPEG, PNG, WebP ; jusqu'à `[uploads] max_image_input_bytes`, 16 Mio) pour tenir dans 1600 × 1600 px, la redresse, retire EXIF et position GPS, range un JPEG (PNG si transparente) de `max_file_bytes` au plus. Sinon : `not_an_image`, `file_too_large`. Avatar : `as image(256)`. De 16 à 4096.
+- `as image` (route) : servie en ligne, seulement png, jpeg, gif ou webp reconnus au contenu ; sinon 404 `not_an_image`. Sans `as image(n)`, vérifie le type à l'envoi.
 - La règle de la vue est jugée à chaque requête : anonyme renvoyé à la connexion, 403, 404.
 - Cache : `ETag` et `no-cache` ; le navigateur revalide, 304 si l'image n'a pas changé. `private`, sauf vue `public` qui ne lit pas `session.user_id` (`public`).
 - `<img src>` vers un `download` sans `as image` : E0513. Un lien `<a href>` reste libre.
-- Ni redimensionnement, ni largeur ou hauteur lues dans l'image : écris `width` ou une règle de `static/app.css`.
+- Taille d'affichage : `width` ou `static/app.css`.

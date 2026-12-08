@@ -62,6 +62,7 @@ path = "data/notes.redb"
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> next to the file</td><td>Where the server writes a hot backup.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 MiB</td><td>Maximum size of an uploaded file (up to 32 MiB).</td></tr>
 <tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB).</td></tr>
+<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 MiB</td><td>Largest image received by an <code>as image(n)</code> parameter, before reduction (up to 64 MiB).</td></tr>
 <tr><th><code>[effects] concurrency</code></th><td>8</td><td>Concurrent outgoing calls (1 to 64).</td></tr>
 <tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
 <tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>

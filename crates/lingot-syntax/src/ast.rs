@@ -85,6 +85,8 @@ pub struct Reference {
 pub struct Param {
     pub name: Ident,
     pub ty: Ident,
+    /// `as image(n)` après `file` : côté du carré de réduction, en pixels.
+    pub image: Option<(u32, Span)>,
     pub default: Option<Expr>,
     /// `else '<code>'` après le défaut : sur une page, une valeur mal formée
     /// de la chaîne de requête donne le défaut et ce code dans

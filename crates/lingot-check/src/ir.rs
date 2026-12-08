@@ -36,6 +36,10 @@ pub struct Config {
     /// fichier. Entre la borne de l'action et elle, le surplus est lu et
     /// jeté, et l'utilisateur revient au formulaire avec `file_too_large`.
     pub max_request_bytes: usize,
+    /// `[uploads] max_image_input_bytes` : taille maximale d'une image reçue
+    /// par un paramètre `file as image(n)`, avant sa réduction. L'image
+    /// réduite respecte `max_file_bytes`.
+    pub max_image_input_bytes: usize,
     /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
     pub max_rows_read: u64,
     /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
@@ -301,6 +305,11 @@ pub const UPLOAD_LIMIT_BYTES: usize = 32 << 20;
 pub const REQUEST_DEFAULT_BYTES: usize = 32 << 20;
 pub const REQUEST_MIN_BYTES: usize = 1 << 20;
 pub const REQUEST_LIMIT_BYTES: usize = 256 << 20;
+/// Taille maximale d'une image reçue avant réduction : défaut et plafond de
+/// `[uploads] max_image_input_bytes`. Le défaut tient une photo de
+/// téléphone (3 à 12 Mo) avec de la marge.
+pub const IMAGE_INPUT_DEFAULT_BYTES: usize = 16 << 20;
+pub const IMAGE_INPUT_LIMIT_BYTES: usize = 64 << 20;
 /// Nombre maximal de paramètres `file` d'une action.
 pub const ACTION_MAX_FILES: usize = 4;
 /// Part du corps d'un formulaire `multipart/form-data` laissée aux champs
@@ -1188,9 +1197,18 @@ pub struct Action {
     /// un paramètre. Un code ambigu n'y figure pas. Lu par
     /// `request.error_field`.
     pub fields: Vec<(String, usize)>,
+    /// Paramètres `file as image(n)` : (rang du paramètre, côté du carré en
+    /// pixels). L'image reçue est réduite avant que l'action ne s'exécute.
+    pub images: Vec<(usize, u32)>,
 }
 
 impl Action {
+    /// Côté du carré de réduction du paramètre de rang `i`, s'il est déclaré
+    /// `as image(n)`.
+    pub fn image_side(&self, i: usize) -> Option<u32> {
+        self.images.iter().find(|m| m.0 == i).map(|m| m.1)
+    }
+
     /// Le paramètre fautif d'un code d'erreur, s'il est connu.
     pub fn field_of(&self, code: &str) -> Option<&str> {
         let i = self.fields.iter().find(|f| f.0 == code)?.1;

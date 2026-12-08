@@ -4,7 +4,7 @@
   {{#if me.has_avatar}}<img class="avatar big" src="/u/{{me.handle}}/avatar" alt="{{t 'settings.your_avatar'}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{me.handle}}</span>{{/if}}
   <div>
     <form lingot-action="set_avatar" lingot-then="/settings">
-      <label>{{t 'settings.avatar_hint'}} <input type="file" name="avatar" accept="image/png,image/jpeg,image/gif,image/webp" required></label>
+      <label>{{t 'settings.avatar_hint'}} <input type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required></label>
       <button>{{t 'settings.upload'}}</button>
     </form>
     {{#if me.has_avatar}}

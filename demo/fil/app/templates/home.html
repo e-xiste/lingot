@@ -1,7 +1,7 @@
 <h1>{{t 'home.title'}}</h1>
 <form lingot-action="publish" lingot-then="/">
   <textarea name="body" maxlength="280" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
-  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
+  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
   <button>{{t 'compose.publish'}}</button>
 </form>
 <section lingot-live>

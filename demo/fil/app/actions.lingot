@@ -22,12 +22,13 @@ policy register: public;
 -- Publier un message, ou répondre (reply_to), avec une photo facultative.
 -- Une seule action pour la page et pour POST /api/posts : la photo vient du
 -- formulaire ; l'API ne fournit jamais de fichier, elle vaut alors null.
-action publish(body text, reply_to id = null, photo file = null) as
+-- La photo d'un téléphone (jusqu'à 12 Mo) est réduite à 1600 px, redressée
+-- et débarrassée de ses métadonnées (position GPS comprise) avant d'arriver
+-- ici ; ce qui n'est pas une image lisible est refusé (not_an_image).
+action publish(body text, reply_to id = null, photo file as image(1600) = null) as
 begin
   check length(trim(:body)) between 1 and 280 else 'body_length';
   check length(:body) <= 280 else 'body_length';
-  check file_size(:photo) is null or file_type(:photo) in ('png', 'jpeg', 'gif', 'webp')
-    else 'not_an_image';
   check :reply_to is null or exists (select 1 from posts r where r.id = :reply_to)
     else 'not_found' status 404;
   let post_id = insert into posts (author_id, reply_to, body, photo)
@@ -49,9 +50,9 @@ end;
 policy publish: authenticated unscoped (posts);
 
 -- Avatar : remplace le précédent ; retirer l'avatar rend l'avatar par défaut.
-action set_avatar(avatar file) as
+-- Réduit à 256 px (affiché en 96 px, net sur un écran dense).
+action set_avatar(avatar file as image(256)) as
 begin
-  check file_type(:avatar) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
   update profiles set avatar = :avatar where user_id = session.user_id;
 end;
 policy set_avatar: authenticated;

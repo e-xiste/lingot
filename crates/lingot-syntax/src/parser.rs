@@ -664,6 +664,13 @@ impl<'a> Parser<'a> {
                 self.ident("a parameter name")?
             };
             let ty = self.type_name("a parameter type")?;
+            // `photo file as image(1600)` : l'image reçue est réduite pour
+            // tenir dans un carré de 1600 px.
+            let image = if self.is_kw("as") {
+                Some(self.image_bound(&ty)?)
+            } else {
+                None
+            };
             let default = if self.eat(&Tok::Eq) {
                 Some(self.primary()?)
             } else if self.is_kw("default") {
@@ -681,6 +688,7 @@ impl<'a> Parser<'a> {
             out.push(Param {
                 name,
                 ty,
+                image,
                 default,
                 else_code,
             });
@@ -690,6 +698,46 @@ impl<'a> Parser<'a> {
         }
         self.expect(Tok::RParen, "separate parameters with `,` and close the list with `)`")?;
         Ok(out)
+    }
+
+    /// `as image(n)` après le type `file` d'un paramètre : le côté du carré
+    /// dans lequel l'image reçue est réduite, de 16 à 4096 px.
+    fn image_bound(&mut self, ty: &Ident) -> PResult<(u32, Span)> {
+        let fix = "write `as image(n)` after `file`, `n` from 16 to 4096, the side in pixels of the square the image is reduced to fit: `photo file as image(1600) = null`";
+        let at = self.bump().span;
+        if ty.name != "file" {
+            return self.fail(
+                "E0101",
+                at,
+                format!("`as image` follows a `file` parameter, not a `{}`", ty.name),
+                fix.to_string(),
+            );
+        }
+        if !self.is_kw("image") {
+            return self.unexpected("`image(n)`", fix);
+        }
+        self.bump();
+        self.expect(Tok::LParen, fix)?;
+        let span = self.span();
+        let side = match self.peek().clone() {
+            Tok::Int(s) => s.parse::<u32>().ok().filter(|n| (16..=4096).contains(n)),
+            _ => None,
+        };
+        let Some(side) = side else {
+            if matches!(self.peek(), Tok::Int(_)) {
+                let found = self.peek().show();
+                return self.fail(
+                    "E0101",
+                    span,
+                    format!("{found} is not a side for `as image`"),
+                    fix.to_string(),
+                );
+            }
+            return self.unexpected("a side in pixels", fix);
+        };
+        self.bump();
+        self.expect(Tok::RParen, fix)?;
+        Ok((side, span))
     }
 
     fn predicate_decl(&mut self, value: bool) -> PResult<PredicateDecl> {

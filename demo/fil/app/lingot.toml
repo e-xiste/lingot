@@ -13,3 +13,10 @@ path = "data/fil.redb"
 
 [i18n]
 languages = "fr en"
+
+# Photos de téléphone : reçues jusqu’à 12 Mio, puis réduites (1600 px pour un
+# message, 256 px pour un avatar) ; l’image réduite tient dans max_file_bytes
+# (2 Mio par défaut). La base vit en mémoire (128 Mo) : une photo y pèse
+# quelques centaines de Ko.
+[uploads]
+max_image_input_bytes = 12582912

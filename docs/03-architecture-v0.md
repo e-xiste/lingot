@@ -29,6 +29,7 @@ Une lecture traverse le serveur, le routeur, l'exécuteur et redb en lecture seu
 | `lingot-check` | Résolution des noms, typage, règles d'accès, choix des index, plans, catalogue d'erreurs | `lingot-syntax` |
 | `lingot-store` | redb : encodage des lignes et des clés, tables, index, journal, compteurs, import et export CSV, sauvegarde | redb |
 | `lingot-exec` | Interprétation des plans de vues et des actions, évaluation des règles | `lingot-check`, `lingot-store` |
+| `lingot-image` | Réduction des images envoyées (`as image(n)`) : lecture JPEG, PNG, WebP, réduction, orientation, encodage JPEG ou PNG, sans métadonnées | jpeg-decoder, png, image-webp, jpeg-encoder |
 | `lingot-web` | Serveur hyper, routeur, sessions, authentification, formulaires, rendu des gabarits, passerelle JSON | `lingot-exec` |
 | `lingot-cli` | Binaire `lingot` et ses commandes | tous |
 | `lingot-mcp` | Serveur MCP (jalon 9) | `lingot-check` |
@@ -190,6 +191,17 @@ Module `lingot-web/src/oidc.rs`, routes `GET /_lingot/oidc/<nom>/start` et `/cal
 Les gabarits sont compilés au démarrage en une suite d'instructions : texte littéral, sortie échappée, boucle, condition, inclusion. Le contexte d'échappement (texte, attribut, URL) est déterminé à la compilation à partir de la position dans le HTML.
 
 Dans un attribut d'URL, chaque interpolation est encodée en pourcent.
+
+### Images réduites à l'envoi (8 décembre 2026)
+
+Un paramètre `file as image(n)` (spécification, « Image réduite à l'envoi ») est traité dans `App::form` (`crates/lingot-web/src/app.rs`), après la lecture du corps multipart, puis par `lingot-web/src/images.rs` et la crate `lingot-image`.
+
+- **Bornes du corps.** La borne d'un champ image est `[uploads] max_image_input_bytes` au lieu de `max_file_bytes` ; la borne du formulaire est la somme des bornes de ses champs fichier plus 64 Kio. Le budget mémoire des envois en cours (`UPLOAD_BUDGET_KIB`, 256 Mio) est ramené au quart de la mémoire du groupe de contrôle (cgroup v2, la plus petite `memory.max` du groupe et de ses parents, 8 Mio au moins) : dans un conteneur de 192 Mio, 48 Mio de corps en cours, puis 503.
+- **Ordre.** Les champs image reçoivent d'abord `null` ; la règle de l'action est jugée (`verdict`) ; puis chaque image est réduite et remplace son `null` par un `FileValue` neuf (nom `<racine>.jpg` ou `.png`, type reconnu au contenu). Un refus revient au formulaire comme toute erreur d'action, saisie gardée.
+- **Processus à part.** `Reducer` lance `<binaire courant> __reduce-image <n>` (`tokio::process`, `env_clear`, dossier `/`, `kill_on_drop`) : l'image sur l'entrée standard, la réponse sur la sortie, un octet (`j`, `p`, `n` refus, `l` trop grande) puis les octets produits. Le profil `release` est `panic = "abort"` : une panique d'un décodeur dans le serveur l'arrêterait tout entier ; dans un enfant, elle ne coûte que `not_an_image`. La mémoire du décodage est rendue au système à la sortie de l'enfant. Échéance 10 s (l'enfant est tué), un sémaphore de `available_parallelism` places (1 à 4), 20 s d'attente au plus (503 `busy`). Sans binaire désigné (tests de `lingot-web`), la réduction se fait dans `spawn_blocking`.
+- **Lecture.** JPEG : une sonde écrite à la main lit les segments (SOF0, SOF1, SOF2 seulement, 8 bits, 1 ou 3 composantes), compte les passes (64 au plus), exige la fin d'image (un fichier tronqué est refusé, là où le décodeur remplirait de gris), lit l'orientation EXIF dans APP1 et estime la mémoire du décodage, coefficients d'un JPEG progressif compris, avant tout décodage. `jpeg-decoder` décode ensuite à l'échelle (IDCT réduite 1/2, 1/4, 1/8) la plus petite qui garde au moins `n` px. PNG : `png` avec `Limits`, refus des APNG, orientation dans le bloc `eXIf`. WebP : `image-webp`, refus des animations, orientation dans le bloc `EXIF`. Plus de 50 Mpx ou de 64 Mio estimés : `file_too_large`.
+- **Calcul.** Réduction par moyenne des surfaces (deux passes séparables, alpha prémultiplié), orientation EXIF appliquée après la réduction, encodage JPEG qualité 85 4:2:0 Huffman optimisé avec profil ICC (64 Kio au plus), ou PNG (compression rapide) si un pixel n'est pas opaque. Aucun bloc EXIF, XMP ni commentaire n'est écrit.
+- **Mesures** (Ryzen, binaire `release`, `crates/lingot-image/examples/reduce.rs`) : photo de 12 Mpx (4032 × 3024, 6,4 Mo, EXIF 6 et GPS) réduite à 1600 px en 0,16 s pour 36 Mio de pointe dans l'enfant, 271 Ko produits ; à 256 px, 0,07 s et 12 Mio ; 48 Mpx vers 1600 px, 0,17 s et 36 Mio ; JPEG progressif de 12 Mpx, 0,28 s et 56 Mio. Fil sous 0,5 cœur et 192 Mio (cgroup), photos de 6,4 Mo : 2,7 par seconde pour un client (384 ms chacune), 2,2 à 2,6 par seconde pour 8 ou 16 clients simultanés (la part de processeur borne ; latence médiane 3 s). Avec le budget au quart (48 Mio), 7 corps au plus sont lus à la fois : les envois en trop reçoivent 503 dès l'en-tête. Pointe du groupe entier (cache de pages compris) 130 à 173 Mio, du serveur 93 Mio, aucun arrêt pour manque de mémoire ; avec un budget au tiers (64 Mio), 16 clients menaient le groupe à 199,5 Mio, à 1,5 Mio de sa limite : d'où le quart.
 
 ### En-têtes
 

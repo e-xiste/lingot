@@ -1,0 +1,17 @@
+[package]
+name = "lingot-image"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+# Décodeurs et encodeurs en Rust pur, sans fil de calcul ni SIMD dangereux :
+# voir docs/08-decisions.md, « Réduction des images à l'envoi ».
+[dependencies]
+jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
+png = "0.18.1"
+image-webp = "0.2.5"
+jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }

@@ -32,6 +32,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
         max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
+        max_image_input_bytes: crate::ir::IMAGE_INPUT_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
@@ -423,6 +424,20 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "uploads.max_image_input_bytes" => match val.parse::<usize>() {
+                Ok(n) if (1..=crate::ir::IMAGE_INPUT_LIMIT_BYTES).contains(&n) => cfg.max_image_input_bytes = n,
+                _ => {
+                    fail(
+                        ln,
+                        format!(
+                            "`max_image_input_bytes` must be a number of bytes between 1 and {}",
+                            crate::ir::IMAGE_INPUT_LIMIT_BYTES
+                        ),
+                        "write `max_image_input_bytes = 16777216` (16 MiB, the default), without quotes or unit: the largest image a `file as image(n)` parameter receives before it is reduced",
+                    );
+                    ok = false;
+                }
+            },
             "effects.concurrency" => match val.parse::<usize>() {
                 Ok(n) if (1..=crate::ir::EFFECTS_CONCURRENCY_MAX).contains(&n) => cfg.effects_concurrency = n,
                 _ => {
@@ -571,7 +586,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
                 );
                 ok = false;
             }

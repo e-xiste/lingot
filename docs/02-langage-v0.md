@@ -704,7 +704,7 @@ Le `fix` d'E0305 nomme la table et la colonne et propose, selon le cas : `and <c
 
 ## Fichiers téléversés (6 décembre 2026)
 
-Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge, ou, pour une image déclarée `as image`, la voit dans la page (section « Image affichée dans la page », 8 décembre 2026). Rien d'autre : ni traitement du contenu, ni fichier dans l'API JSON. L'opérateur en charge aussi par `lingot import` (section « Import et export des fichiers », 8 décembre 2026).
+Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge, ou, pour une image déclarée `as image`, la voit dans la page (section « Image affichée dans la page », 8 décembre 2026). Un paramètre déclaré `as image(n)` reçoit une image réduite, redressée et sans métadonnées (section « Image réduite à l'envoi », 8 décembre 2026). Rien d'autre : aucun autre traitement du contenu, ni fichier dans l'API JSON. L'opérateur en charge aussi par `lingot import` (section « Import et export des fichiers », 8 décembre 2026).
 
 ```sql
 table attachments (
@@ -834,7 +834,34 @@ Réponse 200 : les octets exacts, et ces en-têtes.
 
 **Gabarits.** La page écrit le chemin à la main, comme tout lien : `<img src="/photos/{{p.id}}">` (valeurs encodées en pourcent). Un `<img src>` dont le chemin désigne à coup sûr un `download` sans `as image` est refusé (**E0513**) : le navigateur n'afficherait rien. Le jugement compare les segments avant `?` et `#` : un segment littéral doit être égal au segment de la route, un segment interpolé tient lieu d'un `{param}` ; un segment interpolé face à un segment littéral de la route ne conclut pas (pas d'erreur). Seul `src` d'un `<img>` est jugé (ni `srcset`, ni `<source>`, ni `<input type="image">`).
 
-**Hors périmètre.** Ni redimensionnement, ni vignette, ni largeur ou hauteur lues dans l'image : la taille d'affichage s'écrit dans le gabarit (`width`) ou la feuille de style. Ni SVG téléversé, ni requête partielle (`Range`).
+**Hors périmètre.** Ni largeur ou hauteur lues dans l'image, ni vignette tirée d'une image rangée : la taille d'affichage s'écrit dans le gabarit (`width`) ou la feuille de style ; la réduction se déclare à l'envoi (section suivante). Ni SVG téléversé, ni requête partielle (`Range`).
+
+### Image réduite à l'envoi (8 décembre 2026)
+
+Une photo de téléphone pèse de 3 à 12 Mo, mesure 4000 × 3000 px et porte dans ses métadonnées EXIF la position GPS où elle a été prise. Un paramètre `file` d'action déclaré `as image(n)` reçoit l'image **réduite** : Lingot la décode, la réduit pour tenir dans un carré de `n` × `n` px, la redresse et la réencode, avant que l'action ne s'exécute.
+
+```sql
+action publish(body text, photo file as image(1600) = null) as
+begin
+  insert into posts (body, photo) values (:body, :photo);
+end;
+
+action set_avatar(avatar file as image(256)) as
+begin
+  update profiles set avatar = :avatar where user_id = session.user_id;
+end;
+```
+
+- **Forme.** `as image(n)` suit le type `file` d'un paramètre d'action, avant le défaut ; `n` est un entier de 16 à 4096. Autre type, autre mot que `image`, nombre absent ou hors bornes : E0101, correction `photo file as image(1600) = null`. `image` n'est pas réservé. Rien ne change pour la colonne, `file_name`, `file_size`, `file_type`, `download` ni `as image` d'une route : ils voient l'image réduite.
+- **Formats lus.** JPEG (séquentiel ou progressif, gris ou couleur), PNG (y compris palette, gris, 16 bits) et WebP (avec ou sans perte), reconnus au contenu. Un iPhone envoie du JPEG : le navigateur convertit le HEIC quand le champ n'accepte que `image/jpeg,image/png,image/webp`. Refusés avec `not_an_image` : tout autre type (GIF, HEIC, AVIF, SVG, PDF...), une image animée (PNG ou WebP), un JPEG sans perte, arithmétique ou CMJN, un fichier tronqué ou mal formé, un JPEG de plus de 64 passes.
+- **Réduction.** Proportions gardées, plus grand côté ramené à `n` ; une image qui tient déjà n'est jamais agrandie, mais elle est réencodée. Moyenne des surfaces couvertes ; la transparence ne teinte pas les pixels voisins. Un JPEG est décodé directement au 1/2, 1/4 ou 1/8 quand cela suffit.
+- **Orientation.** L'étiquette EXIF d'orientation (1 à 8) est appliquée aux pixels : l'image rangée est droite pour tout lecteur.
+- **Métadonnées retirées.** Rien d'EXIF (position GPS, appareil, date), de XMP, de commentaire ni de vignette n'est recopié. Seul le profil de couleur ICC de l'image reçue (64 Kio au plus) est recopié dans un JPEG produit, pour que les couleurs d'un écran Display P3 restent justes.
+- **Résultat.** Un JPEG de qualité 85 (4:2:0, tables de Huffman optimisées) ; une PNG si un pixel au moins n'est pas opaque. Le nom d'origine prend l'extension du format produit (`IMG_0042.HEIC` devient `IMG_0042.jpg`). L'image produite doit tenir dans `[uploads] max_file_bytes`, sinon `file_too_large`.
+- **Bornes.** L'image reçue fait au plus `[uploads] max_image_input_bytes` (16 Mio par défaut, de 1 octet à 64 Mio) : c'est la borne de ce champ dans la borne du formulaire, au lieu de `max_file_bytes` ; au-delà, `file_too_large` comme pour tout fichier. Avant tout décodage, Lingot lit les dimensions dans l'en-tête et refuse (`file_too_large`) une image de plus de 50 millions de pixels ou dont le décodage demanderait plus de 64 Mio : une PNG de quelques octets qui annonce 50 000 × 50 000 px n'alloue rien.
+- **Hors du serveur.** La règle de l'action est jugée d'abord : un compte qu'elle écarte reçoit 403 sans que rien soit décodé. Puis chaque image est réduite par un processus à part (le même binaire, `lingot __reduce-image`, sans variable d'environnement), une réduction par cœur et quatre au plus ; une image attend sa place au plus 20 s (au-delà, 503 `busy`, `Retry-After: 5`). Un processus qui dépasse 10 s est tué ; un décodeur qui s'arrête sur une entrée hostile n'emporte que ce processus : `not_an_image`.
+- **API.** Rien ne change : l'API ne reçoit pas de fichier (`expose` d'une action dont chaque `file` est `= null`).
+- **Hors périmètre.** Ni GIF animé, ni vidéo, ni plusieurs tailles d'une même image (deux paramètres, ou deux actions, si l'application en veut), ni recadrage, ni sortie WebP ou AVIF. `lingot import` range les fichiers tels quels (jeu de démonstration de l'opérateur).
 
 ### Le formulaire
 
@@ -866,15 +893,16 @@ Un champ fichier laissé vide (ni nom, ni octet) vaut `null` : le paramètre pre
 [uploads]
 max_file_bytes = 2097152      # facultatif ; 2 Mio par défaut, de 1 à 33 554 432
 max_request_bytes = 33554432  # facultatif ; 32 Mio par défaut, de 1 048 576 à 268 435 456
+max_image_input_bytes = 16777216  # facultatif ; 16 Mio par défaut, de 1 à 67 108 864
 ```
 
-- **Borne du formulaire** : `nombre de champs fichier × max_file_bytes + 65 536` octets : Lingot ne garde jamais en mémoire plus que cette borne d'un corps. Les autres formulaires gardent leur borne de 64 Kio (413 au-delà).
+- **Borne du formulaire** : `nombre de champs fichier × max_file_bytes + 65 536` octets (`max_image_input_bytes` pour un champ `as image(n)`) : Lingot ne garde jamais en mémoire plus que cette borne d'un corps. Les autres formulaires gardent leur borne de 64 Kio (413 au-delà).
 - Un fichier de plus de `max_file_bytes` : retour au formulaire, comme toute erreur d'action. `request.error` vaut `file_too_large`, `request.error_field` nomme le paramètre, les champs texte reçus sont réécrits (`request.input.<nom>`), rien n'est exécuté ni écrit. La règle de l'action est jugée d'abord (403 pour un compte qu'elle écarte).
 - **Corps plus long que la borne du formulaire (8 décembre 2026).** Une photo de téléphone (3 à 12 Mo) dépasse la borne de 2 Mio. Lingot garde le début du corps, jusqu'à la borne du formulaire, et le juge : les parties entières sont bien formées, l'une est le jeton CSRF juste de ce navigateur (`_csrf`, que Lingot écrit en tête de chaque formulaire), et la partie coupée est un champ fichier de l'action. Alors seulement il lit et **jette** le reste, jusqu'à `max_request_bytes`, puis répond `file_too_large` comme ci-dessus ; les champs placés après le fichier sont perdus. Sans jeton juste, avant le fichier, rien n'est lu au-delà de la borne du formulaire.
 - **413** (`body_too_large`, réponse nue) : longueur annoncée au-delà de `max_request_bytes`, sans lire le corps ; lecture qui dépasse `max_request_bytes` ; corps plus long que la borne du formulaire dont le début ne remplit pas ces conditions (jeton absent, faux ou placé après le fichier, champ texte trop long, partie inconnue), dès cette borne. Lingot ne lit jamais un corps sans borne. Les délais d'un corps (20 s sans octet, 30 s plus 64 Kio/s) valent aussi pour la part jetée.
 - Un fichier nommé de zéro octet : `file_empty`.
 
-Ces deux codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file`.
+Ces deux codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file` ; `not_an_image` aussi, pour une action qui a un paramètre `as image(n)`.
 
 ### Stockage
 
@@ -1169,7 +1197,7 @@ Trois limites à connaître pour lire cette ligne (formulées par l'agent testeu
 
 **3. `routes`** : une ligne par porte, « méthode, chemin, origine, cible [règle] ». Origines : `page` (`public` ou `authenticated`, puis chaque `load` et la règle de sa vue), `download`, `form`, `expose` (les vues d'un `or` dans l'ordre, la vue d'un `returns`), `schedule` (sans méthode, la période pour chemin), `static`, `health`.
 
-**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
+**4. `settings`** : les réglages de `lingot.toml` qui touchent la sécurité et s'écartent du défaut, avec ce défaut : `[server] max_rows_read`, `[server] proxies`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[auth] password_min_length`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[operator]` (en-tête et nom de la variable d'environnement, jamais sa valeur).
 
 `--json` rend un tableau. Les entrées de vues et d'actions viennent d'abord, avec leurs clés d'avant (`name`, `kind`, `policy`, `reads`, `writes`, et selon le cas `scans`, `declared_scans`, `auth`, `unscoped`, `or`) et, en plus, `scope` (`{"kind", "by": [...], "where": [...]}`, vues), `routes`, `form` (actions) et `api`. Suivent des éléments d'autres `kind` : `predicate` (`name`, `params`, `body`), `route` (`name`, `via`, `method`, `path`, `policy`, `targets` : `[{"kind", "name", "policy", "role"}]`, `role` valant `load <nom>`, `alternative` ou `response`, absent pour la cible même) et `setting` (`name`, `value`, `default`). Qui ne veut que les vues et les actions filtre sur `kind`.
 
