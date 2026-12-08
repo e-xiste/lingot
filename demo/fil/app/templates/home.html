@@ -1,6 +1,6 @@
 <h1>Mon fil</h1>
-<form lingot-action="publish_with_photo" lingot-then="/">
-  <textarea name="body" maxlength="280" required placeholder="Quoi de neuf ?"></textarea>
+<form lingot-action="publish" lingot-then="/">
+  <textarea name="body" maxlength="280" required placeholder="Quoi de neuf ?">{{request.input.body}}</textarea>
   <label class="attach">Photo (facultative) <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
   <button>Publier</button>
 </form>

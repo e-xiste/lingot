@@ -153,6 +153,36 @@ fn part_head(head: &[u8]) -> Result<(String, Option<String>), &'static str> {
 /// Découpe un corps en parties. `max_parts` : au-delà, le corps est refusé.
 /// Deux parties ne portent jamais le même nom.
 pub fn parse<'a>(body: &'a [u8], boundary: &str, max_parts: usize) -> Result<Vec<Part<'a>>, &'static str> {
+    walk(body, boundary, max_parts, false).map(|(parts, _)| parts)
+}
+
+/// La partie que la fin d'un début de corps coupe : son nom, si elle porte
+/// un nom de fichier, et les octets de contenu déjà reçus.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Cut {
+    pub name: String,
+    pub file: bool,
+    pub seen: usize,
+}
+
+/// Découpe le **début** d'un corps, coupé à la borne de lecture : les
+/// parties complètes, analysées aussi strictement que par `parse`, et la
+/// partie coupée si ses en-têtes sont complets (`None` si la coupure tombe
+/// dans une ligne de frontière ou dans des en-têtes). Sert à répondre
+/// `file_too_large` à un corps trop long sans le garder en mémoire.
+pub fn parse_prefix<'a>(
+    body: &'a [u8],
+    boundary: &str,
+    max_parts: usize,
+) -> Result<(Vec<Part<'a>>, Option<Cut>), &'static str> {
+    walk(body, boundary, max_parts, true)
+}
+
+/// Parties entières d'un corps ; `prefix` : le corps peut s'arrêter
+/// n'importe où, et la partie coupée est rendue à part.
+type Walked<'a> = (Vec<Part<'a>>, Option<Cut>);
+
+fn walk<'a>(body: &'a [u8], boundary: &str, max_parts: usize, prefix: bool) -> Result<Walked<'a>, &'static str> {
     let truncated = "the body ends before the closing boundary `--<boundary>--`";
     let mut delim = Vec::with_capacity(boundary.len() + 4);
     delim.extend_from_slice(b"\r\n--");
@@ -168,29 +198,38 @@ pub fn parse<'a>(body: &'a [u8], boundary: &str, max_parts: usize) -> Result<Vec
             Some(b"--") => {
                 // Fin : rien après, sinon un saut de ligne.
                 return match &body[at + 2..] {
-                    b"" | b"\r\n" => Ok(parts),
+                    b"" | b"\r\n" => Ok((parts, None)),
                     _ => Err("unexpected bytes after the closing boundary"),
                 };
             }
             Some(b"\r\n") => at += 2,
             Some(_) => return Err("a boundary line must end with CRLF, or with `--` for the last one"),
+            None if prefix => return Ok((parts, None)),
             None => return Err(truncated),
         }
         if parts.len() == max_parts {
             return Err("the body has more parts than the form has fields");
         }
         let window = &body[at..body.len().min(at + MAX_PART_HEAD + 4)];
-        let head_len = find(window, b"\r\n\r\n", 0).ok_or(if window.len() < MAX_PART_HEAD + 4 {
-            truncated
-        } else {
-            "the headers of a part are longer than 1024 bytes"
-        })?;
+        let Some(head_len) = find(window, b"\r\n\r\n", 0) else {
+            if window.len() < MAX_PART_HEAD + 4 {
+                return if prefix { Ok((parts, None)) } else { Err(truncated) };
+            }
+            return Err("the headers of a part are longer than 1024 bytes");
+        };
         let (name, filename) = part_head(&body[at..at + head_len])?;
         if parts.iter().any(|p| p.name == name) {
             return Err("two parts have the same `name`");
         }
         let start = at + head_len + 4;
-        let end = find(body, &delim, start).ok_or(truncated)?;
+        let Some(end) = find(body, &delim, start) else {
+            if prefix {
+                let seen = body.len() - start;
+                let file = filename.is_some();
+                return Ok((parts, Some(Cut { name, file, seen })));
+            }
+            return Err(truncated);
+        };
         parts.push(Part {
             name,
             filename,
@@ -373,5 +412,48 @@ mod tests {
         let three = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"c\"\r\n\r\n2\r\n--b\r\nContent-Disposition: form-data; name=\"d\"\r\n\r\n3\r\n--b--\r\n";
         assert_eq!(parse(three, "b", 3).map(|p| p.len()), Ok(3));
         assert!(parse(three, "b", 2).is_err());
+    }
+
+    #[test]
+    fn the_start_of_a_body_gives_its_whole_parts_and_the_cut_one() {
+        let body = b"--b\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\ntok\r\n--b\r\nContent-Disposition: form-data; name=\"_back\"\r\n\r\n/p/1\r\n--b\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"a.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n\xff\xd8\xff0123456789";
+        let (parts, cut) = parse_prefix(body, "b", 8).unwrap();
+        assert_eq!(parts, vec![part("_csrf", None, b"tok"), part("_back", None, b"/p/1")]);
+        assert_eq!(
+            cut,
+            Some(Cut {
+                name: "photo".into(),
+                file: true,
+                seen: 13
+            })
+        );
+        // Coupé à chaque longueur : jamais de panique, jamais d'autre partie
+        // que celles qui sont entières, et une partie coupée seulement quand
+        // ses en-têtes sont complets.
+        for n in 0..body.len() {
+            match parse_prefix(&body[..n], "b", 8) {
+                Ok((parts, cut)) => {
+                    assert!(parts.len() <= 2, "{n}");
+                    for (p, want) in parts.iter().zip([&b"tok"[..], &b"/p/1"[..]]) {
+                        assert_eq!(p.data, want, "{n}");
+                    }
+                    if let Some(c) = cut {
+                        assert!(["_csrf", "_back", "photo"].contains(&c.name.as_str()), "{n}");
+                    }
+                }
+                Err(_) => assert!(n < 3, "only a body that does not start with the boundary: {n}"),
+            }
+        }
+        // Une partie complète mal formée reste refusée, comme par `parse`.
+        let bad = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\nX-Other: 1\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x\"\r\n\r\nabc";
+        assert!(parse_prefix(bad, "b", 8).is_err());
+        let twice = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b\r\nContent-Disposition: form-data; name=\"a\"; filename=\"x\"\r\n\r\nabc";
+        assert!(parse_prefix(twice, "b", 8).is_err());
+        // Un corps entier se lit pareil par les deux.
+        let whole = b"--b\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--b--\r\n";
+        assert_eq!(
+            parse_prefix(whole, "b", 8).unwrap(),
+            (parse(whole, "b", 8).unwrap(), None)
+        );
     }
 }

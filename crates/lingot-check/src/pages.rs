@@ -837,12 +837,23 @@ pub fn compile_pages(
             );
             continue;
         }
-        if !e.is_view && actions[target].as_ref().is_some_and(|a| a.file_params() > 0) {
+        // Une action à fichier s'expose si chaque paramètre `file` est
+        // facultatif (`= null`) : l'API ne le fournit jamais, il vaut `null`.
+        if !e.is_view
+            && let Some(a) = actions[target].as_ref()
+            && let Some(p) = a.params.iter().find(|p| p.ty == ColType::File && p.required)
+        {
             c.err(
                 "E0603",
                 e.name.span,
-                format!("action `{}` takes a `file` and cannot be exposed", e.name.name),
-                "call it from a form: `<form lingot-action=\"...\">` with `<input type=\"file\" name=\"...\">`; the JSON API carries no file",
+                format!(
+                    "action `{}` requires the file `{}` and cannot be exposed",
+                    e.name.name, p.name
+                ),
+                format!(
+                    "the JSON API never carries a file: declare `{} file = null` (the API then calls the action without it, and the form of a page still sends it), or call the action from a form only",
+                    p.name
+                ),
             );
             continue;
         }

@@ -817,13 +817,17 @@ async fn limits_are_enforced() {
     assert_eq!(blobs(&s.store).len(), 1);
 
     // Au-delà de la borne du corps : 413 sur la longueur annoncée, sans
-    // qu'un octet du corps soit envoyé.
+    // qu'un octet du corps soit envoyé. Changé délibérément le 8 décembre
+    // 2026 (docs/08, « Fichier trop gros : retour au formulaire ») : entre
+    // la borne du formulaire et la borne dure (`max_request_bytes`, 32 Mio
+    // par défaut), le corps est lu pour répondre `file_too_large` ; le refus
+    // sans lecture vaut au-delà de la borne dure.
     let token = csrf(port, &ana).await;
     let limit = MAX + 65_536;
     let mut c = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let head = format!(
         "POST /_action/attach HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\ncookie: {ana}\r\ncontent-type: multipart/form-data; boundary={BOUNDARY}\r\ncontent-length: {}\r\n\r\n",
-        limit + 1
+        (32 << 20) + 1
     );
     c.write_all(head.as_bytes()).await.unwrap();
     let mut raw = Vec::new();

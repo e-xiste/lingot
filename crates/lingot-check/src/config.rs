@@ -31,6 +31,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         signups_per_minute: crate::ir::DEFAULT_SIGNUPS_PER_MINUTE,
         operator: None,
         max_file_bytes: crate::ir::UPLOAD_DEFAULT_BYTES,
+        max_request_bytes: crate::ir::REQUEST_DEFAULT_BYTES,
         max_rows_read: crate::ir::DEFAULT_MAX_ROWS_READ,
         api_errors: Vec::new(),
         effects_concurrency: crate::ir::EFFECTS_CONCURRENCY_DEFAULT,
@@ -291,6 +292,23 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "uploads.max_request_bytes" => match val.parse::<usize>() {
+                Ok(n) if (crate::ir::REQUEST_MIN_BYTES..=crate::ir::REQUEST_LIMIT_BYTES).contains(&n) => {
+                    cfg.max_request_bytes = n
+                }
+                _ => {
+                    fail(
+                        ln,
+                        format!(
+                            "`max_request_bytes` must be a number of bytes between {} and {}",
+                            crate::ir::REQUEST_MIN_BYTES,
+                            crate::ir::REQUEST_LIMIT_BYTES
+                        ),
+                        "write `max_request_bytes = 33554432` (32 MiB, the default), without quotes or unit: the largest body of a form with a file that is read, then dropped, to answer `file_too_large`; above it, 413",
+                    );
+                    ok = false;
+                }
+            },
             "effects.concurrency" => match val.parse::<usize>() {
                 Ok(n) if (1..=crate::ir::EFFECTS_CONCURRENCY_MAX).contains(&n) => cfg.effects_concurrency = n,
                 _ => {
@@ -359,7 +377,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, and the section `[api.errors]`",
                 );
                 ok = false;
             }

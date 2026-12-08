@@ -22,9 +22,9 @@
   </div>
 </article>
 {{#if session.user_id}}
-<form lingot-action="publish_with_photo">
+<form lingot-action="publish">
   <input type="hidden" name="reply_to" value="{{post.id}}">
-  <textarea name="body" maxlength="280" required placeholder="Répondre"></textarea>
+  <textarea name="body" maxlength="280" required placeholder="Répondre">{{request.input.body}}</textarea>
   <label class="attach">Photo (facultative) <input type="file" name="photo" accept="image/png,image/jpeg,image/gif,image/webp"></label>
   <button>Répondre</button>
 </form>

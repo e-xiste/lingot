@@ -773,6 +773,15 @@ fn api_view_error(live: &Live, view: &View, e: &ExecError) -> Resp {
     }
 }
 
+/// Un paramètre `file` nommé par un appel de l'API : jamais admis.
+fn file_by_api(def: &ParamDef) -> BadParam {
+    BadParam {
+        param: def.name.clone(),
+        expected: "no value: a `file` is sent by a form of a page (`multipart/form-data`), never through the JSON API"
+            .to_string(),
+    }
+}
+
 fn unknown_param(name: &str) -> BadParam {
     BadParam {
         param: name.to_string(),
@@ -1910,6 +1919,66 @@ impl App {
         }
     }
 
+    /// Corps d'un formulaire à fichier. Garde les `keep` premiers octets ;
+    /// au-delà, et seulement si `admit` accepte ce début (jeton CSRF lu et
+    /// juste, partie coupée qui est un fichier), lit et jette le reste
+    /// jusqu'à `hard` octets en tout. Rend le début et s'il a été coupé.
+    /// 413 : longueur annoncée au-delà de `hard`, début refusé par `admit`,
+    /// ou lecture qui dépasse `hard`. La mémoire ne dépasse jamais `keep`.
+    async fn body_kept(
+        req: Request<Incoming>,
+        keep: usize,
+        hard: usize,
+        admit: impl FnOnce(&[u8]) -> bool,
+    ) -> Result<(Bytes, bool), StatusCode> {
+        let hard = hard.max(keep);
+        let announced = req
+            .headers()
+            .get(header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        if announced.is_some_and(|n| n > hard as u64) {
+            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+        }
+        // Délais : comme `body_within`, sur la part gardée d'abord ; sur la
+        // borne dure une fois le début admis.
+        let started = tokio::time::Instant::now();
+        let allowed = |n: u64| BODY_GRACE + Duration::from_secs(n / BODY_MIN_RATE);
+        let mut deadline = started + allowed(announced.unwrap_or(keep as u64).min(keep as u64));
+        let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
+        let mut body = Limited::new(req.into_body(), hard);
+        let mut out = Vec::with_capacity(announced.unwrap_or(0).min(keep as u64) as usize);
+        let mut total = 0usize;
+        let mut admit = Some(admit);
+        loop {
+            let wait = BODY_IDLE.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
+            match tokio::time::timeout(wait, body.frame()).await {
+                Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
+                Ok(None) => {
+                    if let Some(phase) = phase {
+                        phase.received();
+                    }
+                    return Ok((Bytes::from(out), total > keep));
+                }
+                Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(Ok(frame))) => {
+                    let Ok(data) = frame.into_data() else { continue };
+                    total += data.len();
+                    let room = keep - out.len();
+                    out.extend_from_slice(&data[..room.min(data.len())]);
+                    if total > keep
+                        && let Some(admit) = admit.take()
+                    {
+                        if !admit(&out) {
+                            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+                        }
+                        deadline = started + allowed(announced.unwrap_or(hard as u64));
+                    }
+                }
+            }
+        }
+    }
+
     /// Réserve la place d'une tentative de connexion dans la fenêtre
     /// glissante (voir `LoginLimiter::reserve`). Faux : limite atteinte.
     fn login_reserve(&self, key: LimitKey, at: i64, limit: u32) -> bool {
@@ -2252,17 +2321,37 @@ impl App {
         } else {
             None
         };
-        let body = if nfiles > 0 {
+        // Au plus une partie par paramètre et par champ caché.
+        let max_parts = action.params.len() + 3;
+        let mut cut = false;
+        let body = if let Some(b) = &boundary {
             // Borne du corps : chaque fichier à sa taille maximale, plus les
-            // autres champs.
-            match Self::body_within(req, nfiles * max_file + MULTIPART_SLACK_BYTES).await {
-                Ok(b) => b,
+            // autres champs. Au-delà, jusqu'à la borne dure, le reste est lu
+            // et jeté pour rendre le formulaire avec `file_too_large` : à
+            // condition que le début porte le bon jeton CSRF et que la partie
+            // coupée soit un fichier de l'action. Sinon, 413 à la borne.
+            let token = self.csrf(binding);
+            let admit = |start: &[u8]| {
+                let Ok((parts, Some(c))) = multipart::parse_prefix(start, b, max_parts) else {
+                    return false;
+                };
+                let file_cut = c.file && action.params.iter().any(|p| p.ty == ColType::File && p.name == c.name);
+                let csrf = parts.iter().find(|p| p.name == "_csrf" && p.filename.is_none());
+                file_cut && csrf.is_some_and(|p| auth::ct_eq(token.as_bytes(), p.data))
+            };
+            let keep = nfiles * max_file + MULTIPART_SLACK_BYTES;
+            match Self::body_kept(req, keep, program.config.max_request_bytes, admit).await {
+                Ok((b, over)) => {
+                    cut = over;
+                    b
+                }
                 Err(s) => {
                     return error_why(
                         s,
                         body_code(s),
                         &format!(
-                            "this form accepts {nfiles} file(s) of {max_file} bytes at most, sent without stalling"
+                            "this form accepts {nfiles} file(s) of {max_file} bytes at most, sent without stalling; a body of more than {} bytes is refused",
+                            program.config.max_request_bytes.max(keep)
                         ),
                     );
                 }
@@ -2282,6 +2371,8 @@ impl App {
         // Champs texte, et parties fichier d'un corps `multipart`.
         let mut files: Vec<multipart::Part> = Vec::new();
         let mut stray_part = false;
+        // Corps coupé à la borne : le paramètre `file` dont la partie dépasse.
+        let mut too_large: Option<String> = None;
         let pairs = match &boundary {
             None => match std::str::from_utf8(&body).ok().and_then(parse_pairs) {
                 Some(pairs) => pairs,
@@ -2294,11 +2385,26 @@ impl App {
                 }
             },
             Some(b) => {
-                // Au plus une partie par paramètre et par champ caché.
-                let parts = match multipart::parse(&body, b, action.params.len() + 3) {
-                    Ok(p) => p,
+                let parsed = if cut {
+                    multipart::parse_prefix(&body, b, max_parts)
+                } else {
+                    multipart::parse(&body, b, max_parts).map(|p| (p, None))
+                };
+                let parts = match parsed {
+                    Ok((p, c)) => {
+                        // Admis par `body_kept` : la partie coupée est un fichier.
+                        too_large = c.map(|c| c.name);
+                        p
+                    }
                     Err(why) => return error_why(StatusCode::BAD_REQUEST, "bad_body", why),
                 };
+                if cut && too_large.is_none() {
+                    return error_why(
+                        StatusCode::PAYLOAD_TOO_LARGE,
+                        "body_too_large",
+                        "the body is longer than the form accepts",
+                    );
+                }
                 let mut pairs = Vec::with_capacity(parts.len());
                 for part in parts {
                     if stray_part {
@@ -2446,6 +2552,18 @@ impl App {
                 .take(40)
                 .collect();
             return fail("invalid_param", None, &format!("unknown field `{name}`"));
+        }
+        // Corps coupé : le fichier dépasse, quels que soient les champs qui
+        // le suivaient (jetés sans être lus). Rien n'est exécuté.
+        if let Some(name) = &too_large {
+            if let Some(resp) = verdict() {
+                return resp;
+            }
+            return fail(
+                "file_too_large",
+                Some(name),
+                &format!("field `{name}`: more than {max_file} bytes, the limit"),
+            );
         }
         let mut params = Vec::with_capacity(action.params.len());
         for def in &action.params {
@@ -2680,6 +2798,10 @@ impl App {
                     continue;
                 }
                 match defs.iter().position(|d| d.name == *k) {
+                    Some(pi) if defs[pi].ty == ColType::File => {
+                        taken[pi] = true;
+                        fault = fault.or_else(|| Some(file_by_api(&defs[pi])));
+                    }
                     Some(pi) if !taken[pi] => {
                         taken[pi] = true;
                         match param_from_text(&defs[pi], Some(v), &live.enums, false) {
@@ -2727,6 +2849,13 @@ impl App {
             };
             for (k, v) in &items {
                 match defs.iter().position(|d| d.name == *k) {
+                    // Le JSON ne porte jamais un fichier : un champ du même
+                    // nom est refusé, `null` compris (le paramètre est
+                    // facultatif, E0603, et vaut `null` par l'API).
+                    Some(pi) if defs[pi].ty == ColType::File => {
+                        taken[pi] = true;
+                        fault = fault.or_else(|| Some(file_by_api(&defs[pi])));
+                    }
                     Some(pi) if !taken[pi] => {
                         taken[pi] = true;
                         match param_from_json(&defs[pi], Some(v), &live.enums) {

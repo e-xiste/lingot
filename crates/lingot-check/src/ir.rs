@@ -32,6 +32,10 @@ pub struct Config {
     pub operator: Option<Operator>,
     /// `[uploads] max_file_bytes` : taille maximale d'un fichier téléversé.
     pub max_file_bytes: usize,
+    /// `[uploads] max_request_bytes` : borne dure du corps d'un formulaire à
+    /// fichier. Entre la borne de l'action et elle, le surplus est lu et
+    /// jeté, et l'utilisateur revient au formulaire avec `file_too_large`.
+    pub max_request_bytes: usize,
     /// `[server] max_rows_read` : lignes qu'une vue ou une action peut lire.
     pub max_rows_read: u64,
     /// `[api.errors]` : (code du serveur, nom rendu dans les réponses JSON
@@ -127,6 +131,12 @@ pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 /// `[uploads] max_file_bytes`.
 pub const UPLOAD_DEFAULT_BYTES: usize = 2 << 20;
 pub const UPLOAD_LIMIT_BYTES: usize = 32 << 20;
+/// Borne dure du corps d'un formulaire à fichier : défaut, plancher et
+/// plafond de `[uploads] max_request_bytes`. Le défaut laisse passer une
+/// photo de téléphone (3 à 12 Mo) jusqu'au message `file_too_large`.
+pub const REQUEST_DEFAULT_BYTES: usize = 32 << 20;
+pub const REQUEST_MIN_BYTES: usize = 1 << 20;
+pub const REQUEST_LIMIT_BYTES: usize = 256 << 20;
 /// Nombre maximal de paramètres `file` d'une action.
 pub const ACTION_MAX_FILES: usize = 4;
 /// Part du corps d'un formulaire `multipart/form-data` laissée aux champs

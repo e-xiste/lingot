@@ -19,35 +19,10 @@ begin
 end;
 policy register: public;
 
--- Publier un message, ou répondre (reply_to).
-action publish(body text, reply_to id = null) as
-begin
-  check length(trim(:body)) between 1 and 280 else 'body_length';
-  check length(:body) <= 280 else 'body_length';
-  check :reply_to is null or exists (select 1 from posts r where r.id = :reply_to)
-    else 'not_found' status 404;
-  let post_id = insert into posts (author_id, reply_to, body)
-    values (session.user_id, :reply_to, :body) returning id;
-  update profiles set post_count = post_count + 1 where user_id = session.user_id;
-  update posts set reply_count = reply_count + 1 where id = :reply_to;
-  insert into notifications (user_id, actor_id, kind, post_id, reply_id)
-    select r.author_id, session.user_id, 'reply', r.id, :post_id
-    from posts r where r.id = :reply_to and r.author_id <> session.user_id;
-  insert into feed (owner_id, author_id, post_id, created_at)
-    values (session.user_id, session.user_id, :post_id, now());
-  insert into feed (owner_id, author_id, post_id, created_at)
-    select f.follower_id, session.user_id, :post_id, now()
-    from follows f where f.followee_id = session.user_id
-    on conflict do nothing
-    in batches;
-  return :post_id as id;
-end;
-policy publish: authenticated unscoped (posts);
-
--- Publier depuis la page, avec une photo facultative. Même effet que publish ;
--- action à part, parce qu'une action à paramètre `file` ne s'expose pas en JSON
--- (E0603) et que publish sert aussi POST /api/posts.
-action publish_with_photo(body text, photo file = null, reply_to id = null) as
+-- Publier un message, ou répondre (reply_to), avec une photo facultative.
+-- Une seule action pour la page et pour POST /api/posts : la photo vient du
+-- formulaire ; l'API ne fournit jamais de fichier, elle vaut alors null.
+action publish(body text, reply_to id = null, photo file = null) as
 begin
   check length(trim(:body)) between 1 and 280 else 'body_length';
   check length(:body) <= 280 else 'body_length';
@@ -71,7 +46,7 @@ begin
     in batches;
   return :post_id as id;
 end;
-policy publish_with_photo: authenticated unscoped (posts);
+policy publish: authenticated unscoped (posts);
 
 -- Avatar : remplace le précédent ; retirer l'avatar rend l'avatar par défaut.
 action set_avatar(avatar file) as
