@@ -149,12 +149,73 @@ pub struct TableDef {
     pub layout: RowLayout,
     pub indexes: Vec<IndexDef>,
     pub children: Vec<ChildRef>,
+    /// `with history` : la table de son historique (`history(<nom>)`), où
+    /// chaque écriture d'une ligne ajoute une entrée dans la même
+    /// transaction (`rows::record_history`).
+    pub history: Option<usize>,
 }
 
 impl TableDef {
     pub fn col(&self, name: &str) -> Option<usize> {
         self.cols.iter().position(|c| c.name == name)
     }
+}
+
+/// Colonnes propres d'une table d'historique, avant celles de sa table :
+/// `id` (l'entrée, dans l'ordre des écritures), `row_id` (la ligne écrite),
+/// `at` (l'instant de l'écriture, horloge de la source, à la seconde),
+/// `author` (`session.user_id` de l'action, `null` sans utilisateur),
+/// `action` (l'action qui a écrit) et `kind` (`insert`, `update` ou
+/// `delete`). Une table qui déclare `with history` ne prend aucun de ces
+/// noms pour ses propres colonnes.
+pub const HISTORY_COLS: [&str; 6] = ["id", "row_id", "at", "author", "action", "kind"];
+
+/// Nom de la table d'historique d'une table, tel que la source le lit :
+/// `from history(notes) h`. Aucun nom de table déclaré ne peut le prendre.
+pub fn history_name(table: &str) -> String {
+    format!("history({table})")
+}
+
+/// La table dont `name` est l'historique, s'il en est un.
+pub fn history_base(name: &str) -> Option<&str> {
+    name.strip_prefix("history(")?.strip_suffix(')')
+}
+
+/// Colonnes de la table d'historique de `base` : les colonnes propres
+/// (`HISTORY_COLS`), puis chaque colonne de `base` sauf `id`, au même type,
+/// toutes facultatives, sans défaut ni référence. Une entrée garde les
+/// valeurs de la ligne après l'écriture (avant, pour `delete`) ; une colonne
+/// ajoutée plus tard est `null` dans les entrées plus anciennes.
+pub fn history_columns(base: &TableDef) -> Vec<ColumnDef> {
+    let own = [
+        ColType::Id,
+        ColType::Id,
+        ColType::Timestamp,
+        ColType::Id,
+        ColType::Text,
+        ColType::Text,
+    ];
+    let mut cols: Vec<ColumnDef> = HISTORY_COLS
+        .iter()
+        .zip(own)
+        .enumerate()
+        .map(|(i, (name, ty))| ColumnDef {
+            name: name.to_string(),
+            ty,
+            // `id`, `row_id`, `at`, `action` et `kind` ont toujours une valeur.
+            not_null: i != 3,
+            default: DefaultKind::None,
+            references: None,
+        })
+        .collect();
+    cols.extend(base.cols.iter().skip(1).map(|c| ColumnDef {
+        name: c.name.clone(),
+        ty: c.ty,
+        not_null: false,
+        default: DefaultKind::None,
+        references: None,
+    }));
+    cols
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]

@@ -192,6 +192,11 @@ pub struct Compiler<'a> {
     /// Colonnes de confiance de l'application (`authority.rs`), calculées
     /// une fois toutes les actions compilées.
     pub authority: Vec<crate::ir::AuthorityCol>,
+    /// La prochaine requête planifiée est celle d'une vue : sa première
+    /// table peut être un historique, `from history(t) h`. Consommé à
+    /// l'entrée de `select` : jamais hérité par une jointure ou une
+    /// sous-requête.
+    pub history_from: bool,
 }
 
 /// Clé de tri demandée par `order by`.
@@ -2323,6 +2328,34 @@ impl<'a> Compiler<'a> {
     pub(crate) fn table_idx(&mut self, id: &Ident) -> Option<usize> {
         match self.schema.table(&id.name) {
             Some(t) => Some(t),
+            None if lingot_store::schema::history_base(&id.name).is_some() => {
+                let base = lingot_store::schema::history_base(&id.name).unwrap_or_default();
+                let fix = match self.schema.table(base) {
+                    Some(lingot_store::schema::TABLE_AUTH_USER) => {
+                        "`auth_user` keeps no history: read the accounts by `auth_user`, and keep what an account changes in a table of yours declared `with history`".to_string()
+                    }
+                    Some(_) => format!(
+                        "declare the table with its history: `table {base} (...) with history;`, then read `from history({base}) h where h.row_id = :id`"
+                    ),
+                    None => {
+                        let mut names: Vec<&str> = self
+                            .schema
+                            .tables
+                            .iter()
+                            .map(|t| t.name.as_str())
+                            .filter(|n| lingot_store::schema::history_base(n).is_some())
+                            .collect();
+                        names.sort();
+                        if names.is_empty() {
+                            format!("no table keeps a history: declare one `table {base} (...) with history;`")
+                        } else {
+                            format!("histories declared: {}", names.join(", "))
+                        }
+                    }
+                };
+                self.err("E0224", id.span, format!("table `{base}` has no history"), fix);
+                None
+            }
             None => {
                 let mut names: Vec<&str> = self.schema.tables.iter().map(|t| t.name.as_str()).collect();
                 names.sort();
@@ -2386,6 +2419,7 @@ impl<'a> Compiler<'a> {
         mode: SelMode,
         hints: &[ColType],
     ) -> Option<Planned> {
+        let history_ok = std::mem::take(&mut self.history_from);
         // Sources et portée.
         let mut scope = Scope::default();
         let mut sources: Vec<Source> = Vec::new();
@@ -2416,11 +2450,25 @@ impl<'a> Compiler<'a> {
         }
         let from = (sel.series.is_none()).then_some((&sel.from, false));
         let refs = from.into_iter().chain(sel.joins.iter().map(|j| (&j.table, j.left)));
-        for (tr, left) in refs {
+        for (k, (tr, left)) in refs.enumerate() {
             let Some(table) = self.table_idx(&tr.table) else {
                 ok = false;
                 continue;
             };
+            if let Some(base) = lingot_store::schema::history_base(&self.schema.tables[table].name)
+                && !(history_ok && k == 0 && sel.series.is_none())
+            {
+                self.err(
+                    "E0224",
+                    tr.table.span,
+                    format!("the history of `{base}` is read only as the first table of a view"),
+                    format!(
+                        "write a view of its own: `view {base}_history(id id) as select h.at, h.author, h.kind from history({base}) h where h.row_id = :id order by h.id desc page 20;`, its policy controlling `:id` for `{base}`; a join, a subquery, a policy, a predicate or an action does not read a history"
+                    ),
+                );
+                ok = false;
+                continue;
+            }
             if scope.aliases.iter().any(|a| a.name == tr.alias.name)
                 || scopes.iter().any(|s| s.aliases.iter().any(|a| a.name == tr.alias.name))
             {
@@ -3742,8 +3790,11 @@ impl<'a> Compiler<'a> {
         let fk = t.cols.iter().find(|c| c.references.is_some()).map(|c| c.name.clone());
         let example = match fk {
             Some(col) => format!("`{a}.{col} = :{col}`"),
+            None if lingot_store::schema::history_base(&tn).is_some() => format!("`{a}.row_id = :id`"),
             None => format!("`{a}.id = :id`"),
         };
+        // Un historique ne se parcourt jamais, même déclaré (`history.rs`).
+        let scan_hint = scan_hint && lingot_store::schema::history_base(&tn).is_none();
         let scan = if scan_hint {
             format!(
                 "; or end the view with `scan ({tn})` if it really must read the whole table (a catalogue, an administration list)"

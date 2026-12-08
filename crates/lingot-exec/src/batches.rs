@@ -953,7 +953,12 @@ pub fn run_one(w: &WriteTx, program: &Program, id: u64, limits: Limits, clock_no
         }
         s = Slots::new(action.nslots);
     }
-    match run_batch(&ex, &mut s, stmt, &job.cursor, job.bound, limits) {
+    // L'historique des tables écrites par ce lot nomme l'action d'origine,
+    // son utilisateur et son instant, comme pour le premier lot.
+    w.set_author(Some(crate::action::author_of(session, &action.name, job.now)));
+    let ran = run_batch(&ex, &mut s, stmt, &job.cursor, job.bound, limits);
+    w.set_author(None);
+    match ran {
         Ok((rows, cursor, finished, walked)) => {
             let changed = w.mark() != mark;
             job.rows += rows;

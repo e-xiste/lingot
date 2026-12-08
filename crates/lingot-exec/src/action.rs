@@ -397,7 +397,8 @@ fn action_as(
 ) -> Result<Done, ExecError> {
     let mark = w.mark();
     params.resize(action.params.len() + action.nlets, Value::Null);
-    match run_body(
+    w.set_author(Some(author_of(user, &action.name, now)));
+    let ran = run_body(
         schema,
         w,
         action,
@@ -408,7 +409,9 @@ fn action_as(
         foreign,
         now,
         auth,
-    ) {
+    );
+    w.set_author(None);
+    match ran {
         Ok(out) => {
             journal(schema, w, action, &params, user, real_now)?;
             Ok(out)
@@ -417,6 +420,17 @@ fn action_as(
             w.rollback_to(mark)?;
             Err(e)
         }
+    }
+}
+
+/// L'auteur que l'historique (`with history`) garde pour les écritures
+/// d'une exécution : `session.user_id` (`None` sans utilisateur), l'action,
+/// et l'instant de la source à la seconde, celui de `now()`.
+pub(crate) fn author_of(user: Option<u64>, action: &str, now: i64) -> lingot_store::Author {
+    lingot_store::Author {
+        user,
+        action: action.into(),
+        at: now.div_euclid(1_000_000) * 1_000_000,
     }
 }
 

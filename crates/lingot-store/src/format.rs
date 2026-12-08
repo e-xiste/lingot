@@ -25,7 +25,12 @@ use crate::schema::TREE_META;
 /// pas. Toute base ouverte en écriture par ce binaire passe au format 2,
 /// qu'elle ait une colonne `json` ou non : la règle la plus simple à tenir,
 /// et la plus stricte.
-pub const DATA_FORMAT: u64 = 2;
+///
+/// 3 : l'historique par ligne (`with history`, 8 décembre 2026). Une table
+/// `history(<t>)` que chaque écriture de `<t>` doit remplir : un binaire de
+/// format 2 écrirait `<t>` sans entrée d'historique. Même règle : toute base
+/// ouverte en écriture par ce binaire passe au format 3.
+pub const DATA_FORMAT: u64 = 3;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.

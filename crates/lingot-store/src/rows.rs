@@ -172,6 +172,85 @@ fn drop_file(w: &WriteTx, v: &Value) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Sorte d'une entrée d'historique.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Insert,
+    Update,
+    Delete,
+}
+
+impl Change {
+    pub fn word(self) -> &'static str {
+        match self {
+            Change::Insert => "insert",
+            Change::Update => "update",
+            Change::Delete => "delete",
+        }
+    }
+}
+
+/// Ajoute à l'historique de la table `ti`, si elle en a un, l'entrée d'une
+/// écriture de la ligne `vals` (`id` compris) : valeurs après l'écriture,
+/// avant pour `delete`. Un fichier n'y laisse que son nom, sa taille et son
+/// type : sa référence est mise à 0, son contenu n'est jamais copié. Écrite
+/// par la même transaction que la ligne, défaite avec elle. Sans auteur
+/// (`WriteTx::set_author`), l'écriture est refusée : une entrée sans auteur
+/// connu serait fausse.
+fn record_history(w: &WriteTx, s: &Schema, ti: usize, change: Change, vals: &[Value]) -> Result<(), StoreError> {
+    let Some(hi) = s.tables[ti].history else {
+        return Ok(());
+    };
+    let h = &s.tables[hi];
+    let mut row: Vec<Value> = Vec::with_capacity(h.cols.len());
+    {
+        let author = w.author();
+        let Some(a) = author.as_ref() else {
+            return Err(StoreError(format!(
+                "table `{}` keeps a history, but this write has no author",
+                s.tables[ti].name
+            )));
+        };
+        row.push(Value::Null);
+        row.push(vals[0].clone());
+        row.push(Value::Ts(a.at));
+        row.push(a.user.map_or(Value::Null, Value::Id));
+        row.push(Value::Text(a.action.clone()));
+        row.push(Value::text(change.word()));
+    }
+    for v in &vals[1..] {
+        row.push(match v {
+            Value::File(f) => Value::File(Box::new(crate::value::FileValue {
+                blob: 0,
+                name: f.name.clone(),
+                size: f.size,
+                kind: f.kind,
+                content: None,
+            })),
+            v => v.clone(),
+        });
+    }
+    // Une colonne retirée de la table et pas encore de son historique (ou
+    // l'inverse) ne se produit pas : les deux viennent de la même source.
+    row.resize(h.cols.len(), Value::Null);
+    let id = next_id(w, h)?;
+    row[0] = Value::Id(id);
+    let mut buf = Vec::new();
+    h.layout.encode(&row, &mut buf);
+    w.put(h.tree, &id_key(id), &buf)?;
+    let mut key = Vec::new();
+    for idx in &h.indexes {
+        if index_key(idx, &row, id, &mut key) {
+            if idx.unique {
+                w.put(idx.tree, &key, &id_key(id))?;
+            } else {
+                w.put(idx.tree, &key, &[])?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Insère une ligne. `vals[0]` est l'identifiant, ou `Null` pour en attribuer
 /// un. Rend l'identifiant, ou `None` si un conflit `unique` a été ignoré
 /// (`on conflict do nothing`).
@@ -226,6 +305,7 @@ pub fn insert_row(
             }
         }
     }
+    record_history(w, s, ti, Change::Insert, vals)?;
     Ok(Some(id))
 }
 
@@ -314,10 +394,16 @@ pub fn update_row(w: &WriteTx, s: &Schema, ti: usize, id: u64, old: &[Value], ne
             }
         }
         t.layout.encode(&stored, &mut row);
-    } else {
-        t.layout.encode(new, &mut row);
+        w.put(t.tree, &id_key(id), &row)?;
+        record_history(w, s, ti, Change::Update, &stored)?;
+        return Ok(());
     }
+    t.layout.encode(new, &mut row);
     w.put(t.tree, &id_key(id), &row)?;
+    // Une ligne récrite à l'identique n'est pas une modification.
+    if old != new {
+        record_history(w, s, ti, Change::Update, new)?;
+    }
     Ok(())
 }
 
@@ -413,6 +499,7 @@ pub fn delete_row(w: &WriteTx, s: &Schema, ti: usize, id: u64) -> Result<bool, W
             drop_file(w, &vals[c])?;
         }
         w.del(t.tree, &id_key(id))?;
+        record_history(w, s, ti, Change::Delete, &vals)?;
     }
     Ok(true)
 }

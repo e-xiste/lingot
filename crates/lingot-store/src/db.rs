@@ -234,6 +234,7 @@ impl Store {
                 undo: RefCell::new(Vec::new()),
                 dirty: RefCell::new(vec![false; trees.len()]),
                 counted: Cell::new(0),
+                author: RefCell::new(None),
             };
             f(&w)
         };
@@ -336,9 +337,36 @@ pub struct WriteTx<'t> {
     dirty: RefCell<Vec<bool>>,
     /// Entrées du journal déjà relevées par `take_written`.
     counted: Cell<usize>,
+    /// Qui écrit en ce moment, pour l'historique des tables `with history`
+    /// (`set_author`). `None` hors d'une exécution d'action : écrire alors
+    /// une table à historique est une erreur, jamais une entrée sans auteur.
+    author: RefCell<Option<Author>>,
+}
+
+/// L'auteur d'une écriture, tel que l'historique le garde.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Author {
+    /// `session.user_id` de l'exécution ; `None` sans utilisateur
+    /// (opérateur, action planifiée, suite d'effet).
+    pub user: Option<u64>,
+    /// L'action qui écrit.
+    pub action: Box<str>,
+    /// Instant de l'exécution (horloge de la source), en microsecondes,
+    /// arrondi à la seconde comme `now()`.
+    pub at: i64,
 }
 
 impl<'t> WriteTx<'t> {
+    /// L'auteur des écritures qui suivent, jusqu'au prochain appel.
+    pub fn set_author(&self, author: Option<Author>) {
+        *self.author.borrow_mut() = author;
+    }
+
+    /// L'auteur des écritures en cours.
+    pub fn author(&self) -> std::cell::Ref<'_, Option<Author>> {
+        self.author.borrow()
+    }
+
     fn ensure(&self, tree: usize) -> Result<(), StoreError> {
         if self.tables[tree].borrow().is_none() {
             let t = self.txn.open_table(def(&self.trees[tree]))?;

@@ -37,6 +37,8 @@ pub struct TableDecl {
     pub name: Ident,
     pub columns: Vec<ColumnDecl>,
     pub uniques: Vec<UniqueDecl>,
+    /// `with history` après la liste des colonnes : la position de `with`.
+    pub history: Option<Span>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -499,8 +499,23 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(Tok::RParen, "separate columns with `,` and close the table with `)`")?;
+        let history = if self.is_kw("with") {
+            let span = self.bump().span;
+            self.expect_kw(
+                "history",
+                "the only option of a table is `with history`: `table t (...) with history;`",
+            )?;
+            Some(span)
+        } else {
+            None
+        };
         self.end_decl("table")?;
-        Ok(TableDecl { name, columns, uniques })
+        Ok(TableDecl {
+            name,
+            columns,
+            uniques,
+            history,
+        })
     }
 
     fn column_decl(&mut self) -> PResult<ColumnDecl> {
@@ -1598,7 +1613,17 @@ impl<'a> Parser<'a> {
         } else {
             return self.unexpected("`table` or `column`", fix);
         };
-        let table = self.ident("a table name")?;
+        let history = self.is_kw("history") && matches!(self.peek_at(1), Tok::LParen);
+        if history && (rename || column) {
+            let span = self.span();
+            return self.fail(
+                "E0701",
+                span,
+                "the history of a table is renamed and changed with its table".into(),
+                "rename or drop the table or its columns (`migrate rename table <a> to <b>;`, `migrate drop column <t>.<c>;`): its history follows; only `migrate drop table history(<t>);` names a history, to delete it once `with history` is removed".into(),
+            );
+        }
+        let table = self.table_name()?;
         let col = if column {
             self.expect(Tok::Dot, fix)?;
             Some(self.ident("a column name")?)
@@ -1855,6 +1880,23 @@ impl<'a> Parser<'a> {
         })
     }
 
+    /// Le nom d'une table lue : un identifiant, ou `history(<table>)`,
+    /// l'historique d'une table `with history`, dont le nom porte alors les
+    /// parenthèses (le vérificateur dit où il se lit).
+    fn table_name(&mut self) -> PResult<Ident> {
+        if self.is_kw("history") && matches!(self.peek_at(1), Tok::LParen) {
+            let span = self.bump().span;
+            self.bump();
+            let inner = self.ident("the table whose history is read")?;
+            self.expect(Tok::RParen, "write `history(<table>) h`: the history of one table")?;
+            return Ok(Ident {
+                name: format!("history({})", inner.name),
+                span,
+            });
+        }
+        self.ident("a table name")
+    }
+
     fn table_ref(&mut self) -> PResult<TableRef> {
         if matches!(self.peek(), Tok::LParen) {
             return self.unsupported(
@@ -1881,7 +1923,7 @@ impl<'a> Parser<'a> {
                 "start from the series and join the tables: `from generate_series(0, 6) g join slots s on s.day_no = g.value`".into(),
             );
         }
-        let table = self.ident("a table name")?;
+        let table = self.table_name()?;
         if self.is_kw("as") {
             return self.unexpected("an alias", &format!("write the alias without `as`: `{} x`", table.name));
         }

@@ -512,6 +512,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0224",
+            "table drafts (id id primary key, owner id references auth_user(id) on delete cascade, body text) with history; view v(d id) as select h.kind from history(drafts) h where h.row_id = :d order by h.id page 9; policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        (
             "E0510",
             "page \"/day\" (day date else 'bad_day') render \"login.html\";",
             HOME,

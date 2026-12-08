@@ -13,6 +13,7 @@ pub mod compile;
 pub mod config;
 mod derived;
 pub(crate) mod effects;
+mod history;
 mod ingest;
 pub mod ir;
 pub mod pages;
@@ -398,6 +399,7 @@ pub fn check(src: &SourceSet) -> Checked {
         json_id_at: Vec::new(),
         insert_target: None,
         authority: Vec::new(),
+        history_from: false,
     };
     build_schema(&mut c, &d);
     declare_names(&mut c, &d);
@@ -444,6 +446,22 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
 
+    // Un historique ne garde jamais un jeton tiré par `random_token()`.
+    for (table, action, col) in history::tokens(&c.schema, &actions) {
+        let name = c.schema.tables[table].name.clone();
+        if let Some(t) = d.tables.iter().find(|t| t.name.name == name) {
+            c.err(
+                "E0224",
+                t.history.unwrap_or(t.name.span),
+                format!(
+                    "table `{name}` keeps a history, and action `{action}` writes a value from `random_token()` into `{name}.{col}`: the history would keep the token after it is used"
+                ),
+                format!(
+                    "keep the token in a table without history (`table {name}_tokens (...)`, joined by its `id`), or remove `with history` from `{name}`"
+                ),
+            );
+        }
+    }
     let schedules = compile_schedules(&mut c, &d.schedules, &views, &actions);
     let migrations = compile_migrations(&mut c, &d.migrations);
     let sigs = std::mem::take(&mut c.effects);
@@ -630,6 +648,7 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
         push_table(&mut c.schema, &t.name.name, Vec::new());
         declared.push((c.schema.tables.len() - 1, t));
     }
+    let histories: Vec<(usize, &ast::TableDecl)> = declared.iter().filter(|d| d.1.history.is_some()).copied().collect();
     for (ti, t) in declared {
         let mut cols: Vec<ColumnDef> = Vec::new();
         for (i, cd) in t.columns.iter().enumerate() {
@@ -867,6 +886,35 @@ fn build_schema(c: &mut Compiler, d: &Decls) {
             });
         }
     }
+    build_histories(c, &histories);
+}
+
+/// `with history` : la table `history(<t>)` de chaque table qui le déclare,
+/// après toutes les tables de la source (`history.rs`).
+fn build_histories(c: &mut Compiler, histories: &[(usize, &ast::TableDecl)]) {
+    for (ti, t) in histories {
+        let span = t.history.unwrap_or(t.name.span);
+        let clash = history::clashes(&c.schema, *ti);
+        if !clash.is_empty() {
+            let list = clash.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            c.err(
+                "E0224",
+                span,
+                format!(
+                    "table `{}` keeps a history, whose own columns are `row_id`, `at`, `author`, `action` and `kind`: its column {list} takes one of these names",
+                    t.name.name
+                ),
+                format!(
+                    "rename {list} in `table {}` (for example `{}_`), or remove `with history`",
+                    t.name.name, clash[0]
+                ),
+            );
+            continue;
+        }
+        let cols = lingot_store::schema::history_columns(&c.schema.tables[*ti]);
+        push_table(&mut c.schema, &lingot_store::schema::history_name(&t.name.name), cols);
+        c.schema.tables[*ti].history = Some(c.schema.tables.len() - 1);
+    }
 }
 
 fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
@@ -880,6 +928,7 @@ fn push_table(schema: &mut Schema, name: &str, cols: Vec<ColumnDef>) {
         cols,
         indexes: Vec::new(),
         children: Vec::new(),
+        history: None,
     });
 }
 
@@ -1379,6 +1428,14 @@ fn compile_units<'a>(c: &mut Compiler<'a>, d: &Decls<'a>) -> (Vec<Option<View>>,
         })
         .collect();
     let trust = authority::compute(&c.schema, &sites, c.files);
+    // Une vue d'historique : sa règle contrôle la ligne qu'elle lit
+    // (`history.rs`).
+    for (k, v) in views.iter_mut().enumerate() {
+        if let Some((msg, fix)) = v.as_ref().and_then(|v| history::rule(&c.schema, v, &trust)) {
+            c.err("E0224", d.views[k].name.span, msg, fix);
+            *v = None;
+        }
+    }
     // Colonnes de rôle (`roles.rs`) : une règle qui éprouve le rôle de
     // l'utilisateur ne vaut que si chacun ne peut pas s'écrire le rôle qu'il
     // veut.
@@ -1646,13 +1703,19 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
     // pour ne pas ajouter une erreur de parcours.
     c.view_scan = scan_ok.unwrap_or(compile::ViewScan::Declared);
     c.paged_view = v.page.is_some();
+    c.history_from = true;
     let planned = c.select(&mut unit, &mut scopes, &PEnv::Unit, &v.select, SelMode::View, &[]);
+    c.history_from = false;
     c.file_view = false;
     c.view_scan = compile::ViewScan::No;
     c.paged_view = false;
     let (policy, policy_text) = pol?;
     let mut p = planned?;
     let checks = checks?;
+    if let Some((msg, fix)) = history::shape(&c.schema, &v.name.name, &p.query, &p.cols, prm.len()) {
+        c.err("E0224", v.name.span, msg, fix);
+        return None;
+    }
     if !no_files {
         return None;
     }
@@ -3008,6 +3071,19 @@ fn compile_migrations(c: &mut Compiler, decls: &[&ast::MigrateDecl]) -> Vec<Dire
                 "no table is renamed to the built-in table `auth_user`".into(),
                 "remove this `migrate` declaration".into(),
             )),
+            Op::DropTable(t) if has_table(c, &t.name) && lingot_store::schema::history_base(&t.name).is_some() => {
+                let base = lingot_store::schema::history_base(&t.name).unwrap_or_default();
+                Some((
+                    t.span,
+                    format!(
+                        "`migrate drop table {}` but the table `{base}` still declares `with history`",
+                        t.name
+                    ),
+                    format!(
+                        "remove `with history` from `table {base}` to delete its history, or remove this `migrate` declaration"
+                    ),
+                ))
+            }
             Op::DropTable(t) if has_table(c, &t.name) => Some((
                 t.span,
                 format!("`migrate drop table {0}` but the table `{0}` is still declared", t.name),

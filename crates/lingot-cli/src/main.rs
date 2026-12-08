@@ -54,10 +54,17 @@ fn main() -> ExitCode {
     match pos.as_slice() {
         ["check", app] => match checked(app, json) {
             Ok(p) => {
+                // Les tables déclarées : ni `auth_user`, ni les historiques.
+                let histories = p.schema.tables.iter().filter(|t| t.history.is_some()).count();
+                let tables = p.schema.tables.len() - 1 - histories;
+                let with = match histories {
+                    0 => String::new(),
+                    n => format!(" ({n} with history)"),
+                };
                 if json {
                     println!(
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}}}",
-                        p.schema.tables.len() - 1,
+                        tables,
                         p.views.len(),
                         p.declared_actions(),
                         p.pages.len(),
@@ -65,8 +72,8 @@ fn main() -> ExitCode {
                     );
                 } else {
                     println!(
-                        "ok: {} tables, {} views, {} actions, {} pages, {} API routes",
-                        p.schema.tables.len() - 1,
+                        "ok: {} tables{with}, {} views, {} actions, {} pages, {} API routes",
+                        tables,
                         p.views.len(),
                         p.declared_actions(),
                         p.pages.len(),

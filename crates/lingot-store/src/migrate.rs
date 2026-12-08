@@ -1092,6 +1092,36 @@ pub fn unknown_system_trees<'a>(old: &'a Model, schema: &Schema) -> Vec<&'a str>
 
 const DIFFER: &str = "the tables declared by the source differ from the tables of the data file";
 
+/// Les déclarations, plus celles qu'elles impliquent pour les historiques
+/// (`with history`) : l'historique d'une table la suit, renommée ou
+/// supprimée, ses colonnes renommées ou supprimées, sans déclaration de
+/// plus. Une déclaration qui ne trouve rien à faire (la table n'avait pas
+/// d'historique) est sans effet.
+pub fn with_histories(directives: &[Directive]) -> Vec<Directive> {
+    use crate::schema::{history_base, history_name};
+    let mut out = directives.to_vec();
+    for d in directives {
+        let table = match d {
+            Directive::DropTable(t) | Directive::DropColumn(t, _) | Directive::RenameColumn(t, _, _) => t,
+            Directive::RenameTable(a, _) => a,
+        };
+        // Un historique n'a pas d'historique.
+        if history_base(table).is_some() {
+            continue;
+        }
+        let mirrored = match d {
+            Directive::DropTable(t) => Directive::DropTable(history_name(t)),
+            Directive::DropColumn(t, col) => Directive::DropColumn(history_name(t), col.clone()),
+            Directive::RenameTable(a, b) => Directive::RenameTable(history_name(a), history_name(b)),
+            Directive::RenameColumn(t, a, b) => Directive::RenameColumn(history_name(t), a.clone(), b.clone()),
+        };
+        if !out.contains(&mirrored) {
+            out.push(mirrored);
+        }
+    }
+    out
+}
+
 /// Met la base au schéma de la source, selon `mode`, et enregistre le schéma.
 ///
 /// Le magasin doit avoir été ouvert avec `schema.trees` ; il les retrouve à
@@ -1190,6 +1220,7 @@ pub fn sync_gated(
         (KEY_INDEXES, indexes_fp.as_str()),
         (KEY_MODEL, model_text.as_str()),
     ];
+    let directives = &with_histories(directives);
     let result = run(store, &cx, directives, old_indexes.as_deref(), mode, &stamps, gate);
     if widened {
         let back = store.set_trees(&schema.trees);
@@ -1349,6 +1380,7 @@ mod tests {
                 cols,
                 indexes,
                 children: Vec::new(),
+                history: None,
             });
         }
         s
@@ -1991,5 +2023,36 @@ mod tests {
         let mut indexed = s.clone();
         indexed.trees.push("i/notes/title".into());
         assert!(unknown_system_trees(&Model::of(&indexed), &s).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::{Directive, with_histories};
+    use crate::schema::{history_base, history_name};
+
+    #[test]
+    fn a_history_is_named_after_its_table_and_follows_its_directives() {
+        assert_eq!(history_name("notes"), "history(notes)");
+        assert_eq!(history_base("history(notes)"), Some("notes"));
+        assert_eq!(history_base("notes"), None);
+        let d = vec![
+            Directive::RenameTable("memos".into(), "notes".into()),
+            Directive::DropColumn("notes".into(), "body".into()),
+            Directive::DropTable("history(drafts)".into()),
+        ];
+        let got: Vec<String> = with_histories(&d).iter().map(|d| d.to_string()).collect();
+        assert_eq!(
+            got,
+            [
+                "migrate rename table memos to notes;",
+                "migrate drop column notes.body;",
+                "migrate drop table history(drafts);",
+                "migrate rename table history(memos) to history(notes);",
+                "migrate drop column history(notes).body;",
+            ]
+        );
+        // Une déclaration déjà écrite n'est pas doublée.
+        assert_eq!(with_histories(&with_histories(&d)).len(), 5);
     }
 }
