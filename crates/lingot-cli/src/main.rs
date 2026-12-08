@@ -229,7 +229,14 @@ fn import(app: &str, dir: &str) -> ExitCode {
         let program = lingot_web::load_program(Path::new(app))?;
         let store = lingot_web::open_store(&program)?;
         lingot_web::sync_schema(&store, &program, false)?;
-        lingot_store::import::import_dir(&store, &program.schema, Path::new(dir), &hash_all).map_err(|e| e.to_string())
+        lingot_store::import::import_dir_limited(
+            &store,
+            &program.schema,
+            Path::new(dir),
+            &hash_all,
+            program.config.max_file_bytes,
+        )
+        .map_err(|e| e.to_string())
     };
     match run() {
         Ok(stats) => {

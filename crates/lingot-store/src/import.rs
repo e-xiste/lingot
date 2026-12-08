@@ -4,11 +4,18 @@
 use crate::codec::encode_key_part;
 use crate::db::{Reader, Store, StoreError, WriteTx};
 use crate::export::{MANIFEST, MANIFEST_HEADER};
-use crate::rows::{bump_counter, id_key, index_key};
-use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_META, TableDef};
-use crate::value::{ColType, Value, now_micros, parse_text};
+use crate::filedir::{self, MANIFEST_FILES};
+use crate::rows::{FILE_COUNTER, bump_counter, id_key, index_key};
+use crate::schema::{Schema, TABLE_AUTH_USER, TREE_AUTH_PW, TREE_FILES, TREE_META, TableDef, history_base};
+use crate::value::{ColType, FileValue, Value, now_micros, parse_text};
+use std::collections::HashSet;
 use std::ops::Bound;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// Taille maximale d'un fichier importé par `import_dir` : le défaut de
+/// `[uploads] max_file_bytes`. `lingot import` passe celle de l'application
+/// (`import_dir_limited`).
+pub const DEFAULT_MAX_FILE_BYTES: usize = 2 << 20;
 
 #[derive(Debug)]
 pub struct ImportError(pub String);
@@ -129,9 +136,16 @@ struct Expected {
     next_id: u64,
 }
 
+/// Ce que dit le manifeste d'un export : par table, et pour les fichiers
+/// (ligne `lingot-files` : nombre de fichiers, prochaine référence).
+struct Manifest {
+    tables: Vec<Option<Expected>>,
+    files: Option<Expected>,
+}
+
 /// Lit le manifeste d'un export (`lingot-export.csv`), s'il y en a un :
 /// pour chaque table du schéma, ce qu'il en dit.
-fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Vec<Option<Expected>>>, ImportError> {
+fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Manifest>, ImportError> {
     let path = dir.join(MANIFEST);
     let text = match std::fs::read_to_string(&path) {
         Ok(s) => s,
@@ -139,6 +153,7 @@ fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Vec<Option<Expect
         Err(e) => return Err(ImportError(format!("{}: {e}", path.display()))),
     };
     let mut out: Vec<Option<Expected>> = vec![None; schema.tables.len()];
+    let mut files: Option<Expected> = None;
     let mut header = true;
     parse_csv(&text, |line, rec| {
         if header {
@@ -152,6 +167,17 @@ fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Vec<Option<Expect
         }
         let bad = || ImportError(format!("{MANIFEST}:{line}: expected `<table>,<rows>,<next_id>`"));
         let [table, rows, next] = rec else { return Err(bad()) };
+        if table == MANIFEST_FILES {
+            let (Ok(rows), Ok(next_id)) = (rows.parse::<u64>(), next.parse::<u64>()) else {
+                return Err(bad());
+            };
+            if files.replace(Expected { rows, next_id }).is_some() {
+                return Err(ImportError(format!(
+                    "{MANIFEST}:{line}: `{MANIFEST_FILES}` is listed twice"
+                )));
+            }
+            return Ok(());
+        }
         let Some(ti) = schema.table(table) else {
             return Err(ImportError(format!(
                 "{MANIFEST}:{line}: no table named `{table}` in the source; import the export with the source it was exported from"
@@ -167,7 +193,20 @@ fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Vec<Option<Expect
         }
         Ok(())
     })?;
-    Ok(Some(out))
+    Ok(Some(Manifest { tables: out, files }))
+}
+
+/// Fichiers chargés par un import : dossier, taille maximale, références.
+struct Files {
+    dir: PathBuf,
+    max: usize,
+    /// Le dossier est un export qui compte ses fichiers : chaque chemin est
+    /// `files/<référence>/<nom>`, et la référence est reprise.
+    exact: bool,
+    /// Prochaine référence libre (compteur `seq.files`).
+    next: u64,
+    loaded: u64,
+    used: HashSet<u64>,
 }
 
 /// Importe les fichiers CSV d'un dossier. Rend le nombre de lignes par table.
@@ -183,9 +222,38 @@ pub fn import_dir(
     dir: &Path,
     hash: &HashFn,
 ) -> Result<Vec<(String, u64)>, ImportError> {
+    import_dir_limited(store, schema, dir, hash, DEFAULT_MAX_FILE_BYTES)
+}
+
+/// `import_dir`, avec la taille maximale d'un fichier de l'application
+/// (`[uploads] max_file_bytes`). Une colonne `file` d'un CSV donne le
+/// chemin d'un fichier sous `files/` (module `filedir`).
+pub fn import_dir_limited(
+    store: &Store,
+    schema: &Schema,
+    dir: &Path,
+    hash: &HashFn,
+    max_file_bytes: usize,
+) -> Result<Vec<(String, u64)>, ImportError> {
     let enums = schema.enum_values();
     let mut stats = Vec::new();
     let manifest = read_manifest(schema, dir)?;
+    let mut files = Files {
+        dir: dir.to_path_buf(),
+        max: max_file_bytes,
+        exact: manifest.as_ref().is_some_and(|m| m.files.is_some()),
+        next: {
+            let r = store.read()?;
+            let mut buf = Vec::new();
+            if crate::db::Reader::get(&r, TREE_META, FILE_COUNTER, &mut buf)? && buf.len() == 8 {
+                u64::from_le_bytes(buf.as_slice().try_into().unwrap_or([0; 8])).max(1)
+            } else {
+                1
+            }
+        },
+        loaded: 0,
+        used: HashSet::new(),
+    };
     // Un fichier qui ne correspond à aucune table est une erreur, pas un oubli silencieux.
     if let Ok(rd) = std::fs::read_dir(dir) {
         for e in rd.flatten() {
@@ -194,7 +262,7 @@ pub fn import_dir(
                 continue;
             }
             if let (Some(m), Some(ti)) = (&manifest, name.strip_suffix(".csv").and_then(|t| schema.table(t)))
-                && m[ti].is_none()
+                && m.tables[ti].is_none()
             {
                 return Err(ImportError(format!(
                     "{name}: table `{}` is not listed in {MANIFEST}; an export is imported as written",
@@ -214,7 +282,7 @@ pub fn import_dir(
     }
     for (ti, t) in schema.tables.iter().enumerate() {
         let path = dir.join(format!("{}.csv", t.name));
-        let expected = manifest.as_ref().and_then(|m| m[ti]);
+        let expected = manifest.as_ref().and_then(|m| m.tables[ti]);
         let text = match std::fs::read_to_string(&path) {
             Ok(s) => s,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -234,7 +302,7 @@ pub fn import_dir(
             expected,
         };
         let n = store.write(false, |w| {
-            import_table(w, schema, ti, &file, &text, &enums, hash, exact)
+            import_table(w, schema, ti, &file, &text, &enums, hash, exact, &mut files)
         })?;
         stats.push((t.name.clone(), n));
     }
@@ -275,8 +343,23 @@ pub fn import_dir(
             }
         }
     }
+    // Un export compte ses fichiers : tous chargés, et le compteur reprend.
+    if let Some(e) = manifest.as_ref().and_then(|m| m.files) {
+        if e.rows != files.loaded {
+            return Err(ImportError(format!(
+                "{MANIFEST}: import_file_count: {} file(s) loaded, but `{MANIFEST_FILES}` says {}; the export is incomplete or was changed: export again",
+                files.loaded, e.rows
+            )));
+        }
+        files.next = files.next.max(e.next_id);
+    }
     // Validation durable finale.
-    store.write(true, |w| w.put(TREE_META, b"imported_at", &now_micros().to_le_bytes()))?;
+    store.write(true, |w| {
+        if files.loaded > 0 || files.exact {
+            w.put_raw(TREE_META, FILE_COUNTER, &files.next.to_le_bytes())?;
+        }
+        w.put(TREE_META, b"imported_at", &now_micros().to_le_bytes())
+    })?;
     Ok(stats)
 }
 
@@ -297,8 +380,10 @@ fn import_table(
     enums: &[Vec<String>],
     hash: &HashFn,
     exact: Exact,
+    files: &mut Files,
 ) -> Result<u64, ImportError> {
     let t = &schema.tables[ti];
+    let is_history = history_base(&t.name).is_some();
     let is_auth = ti == TABLE_AUTH_USER;
     // Colonne de la table pour chaque colonne du fichier ; `usize::MAX` = mot de passe.
     let mut map: Vec<usize> = Vec::new();
@@ -327,22 +412,29 @@ fn import_table(
             if !map.contains(&0) {
                 return Err(ImportError(format!("{file}: column `id` is missing")));
             }
-            // Un fichier ne s'importe pas : sa colonne reste hors du CSV, et
-            // doit alors pouvoir être nulle.
+            // Une colonne `file` donne le chemin d'un fichier sous `files/`.
+            // Absente du CSV, elle est nulle : elle doit pouvoir l'être.
+            // L'historique ne garde aucun contenu.
             for (c, col) in t.cols.iter().enumerate() {
                 if col.ty != ColType::File {
                     continue;
                 }
-                if map.contains(&c) {
+                if is_history && map.contains(&c) {
                     return Err(ImportError(format!(
-                        "{file}: column `{}` is a `file`, which `lingot import` cannot load; remove it from the CSV (files are uploaded through a form)",
+                        "{file}: import_file_column: column `{}` is a `file`, and a history keeps no file content; remove the column from the CSV",
                         col.name
                     )));
                 }
-                if col.not_null {
+                if !map.contains(&c) && col.not_null {
                     return Err(ImportError(format!(
-                        "{file}: table `{}` has the column `{} file not null`, which `lingot import` cannot fill; import this table through its upload form, or declare the column without `not null`",
-                        t.name, col.name
+                        "{file}: import_file_column: table `{}` has the column `{} file not null`, missing from the CSV; add the column `{}` with the path of each file under `files/` (like `files/a.png`)",
+                        t.name, col.name, col.name
+                    )));
+                }
+                if map.contains(&c) && exact.on && !files.exact {
+                    return Err(ImportError(format!(
+                        "{file}: import_file_count: column `{}` names files, but {MANIFEST} has no `{MANIFEST_FILES}` line; the export is incomplete or was changed: export again",
+                        col.name
                     )));
                 }
             }
@@ -370,6 +462,14 @@ fn import_table(
                 continue;
             }
             let col = &t.cols[c];
+            if col.ty == ColType::File {
+                vals[c] = if field.is_empty() {
+                    Value::Null
+                } else {
+                    load_file(w, files, file, line, &col.name, field)?
+                };
+                continue;
+            }
             // Dans un export, `""` est le texte vide, et un champ vide `null`.
             let empty_text = if exact.on { q } else { col.not_null };
             vals[c] = if field.is_empty() && !(col.ty == ColType::Text && empty_text) {
@@ -485,6 +585,47 @@ fn import_table(
         w.forget_undo();
     }
     Ok(count)
+}
+
+/// Charge le fichier qu'une colonne `file` nomme, range son contenu sous une
+/// référence neuve (ou celle de l'export), et rend la valeur de la colonne.
+fn load_file(
+    w: &WriteTx,
+    files: &mut Files,
+    file: &str,
+    line: usize,
+    col: &str,
+    path: &str,
+) -> Result<Value, ImportError> {
+    let at = |code: &str, why: &str, fix: &str| {
+        ImportError(format!("{file}:{line}: {code}: column `{col}`, `{path}`: {why}; {fix}"))
+    };
+    let loaded = filedir::load(&files.dir, path, files.exact, files.max).map_err(|f| at(f.code, &f.why, &f.fix))?;
+    let reference = match loaded.reference {
+        Some(r) => {
+            if files.used.contains(&r) || w.contains(TREE_FILES, &id_key(r))? {
+                return Err(at(
+                    "import_file_ref",
+                    &format!("the reference {r} is named twice, or is already in the data file"),
+                    "import an export, as written, into an empty data file",
+                ));
+            }
+            r
+        }
+        None => files.next,
+    };
+    files.next = files.next.max(reference + 1);
+    files.used.insert(reference);
+    files.loaded += 1;
+    w.put_raw(TREE_FILES, &id_key(reference), &loaded.content)?;
+    w.put_raw(TREE_META, FILE_COUNTER, &files.next.to_le_bytes())?;
+    Ok(Value::File(Box::new(FileValue {
+        blob: reference,
+        name: loaded.name.into(),
+        size: loaded.content.len() as u64,
+        kind: loaded.kind,
+        content: None,
+    })))
 }
 
 /// Reconstruit tous les index à partir des lignes (mode `dev`, après un

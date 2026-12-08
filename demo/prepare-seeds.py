@@ -8,7 +8,7 @@ aléatoire, jeté aussitôt. Tout est remis à zéro chaque nuit.
 Usage, depuis la racine du dépôt :
     python3 -I demo/prepare-seeds.py <jeu Réservations>   # par exemple acceptance-reservations/data/petit
 """
-import csv, os, re, secrets, shutil, subprocess, sys, tempfile
+import csv, os, re, secrets, shutil, struct, subprocess, sys, tempfile, zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SEED = os.path.join(ROOT, 'demo', 'seed')
@@ -65,10 +65,67 @@ def reservations(src):
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 
+def png(width, height, pixel):
+    """Une image PNG en couleurs vraies, sans bibliothèque : pixel(x, y) -> (r, g, b)."""
+    def chunk(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    raw = b''.join(b'\0' + bytes(c for x in range(width) for c in pixel(x, y)) for y in range(height))
+    head = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', head) + chunk(b'IDAT', zlib.compress(raw, 9)) + chunk(b'IEND', b'')
+
+
+PALETTE = [(0xE0, 0x6C, 0x4F), (0x3D, 0x8B, 0xC9), (0x5B, 0xA8, 0x6B), (0xE8, 0xB9, 0x3C),
+           (0x8E, 0x6C, 0xC4), (0x2F, 0x9E, 0x9A), (0xD9, 0x5D, 0x8C), (0x55, 0x60, 0x70)]
+
+
+def motif(n, size):
+    """Motif n : disque, damier, bandes, dégradé, anneaux ; deux couleurs de PALETTE."""
+    a, b = PALETTE[n % len(PALETTE)], PALETTE[(n * 3 + 1) % len(PALETTE)]
+    c = size / 2
+    kind = n % 5
+    def pixel(x, y):
+        if kind == 0:
+            on = (x - c) ** 2 + (y - c) ** 2 < (size * 0.32) ** 2
+        elif kind == 1:
+            on = (x // (size // 6) + y // (size // 6)) % 2 == 0
+        elif kind == 2:
+            on = ((x + y) // (size // 8)) % 2 == 0
+        elif kind == 3:
+            t = x / size
+            return tuple(int(a[i] * (1 - t) + b[i] * t) for i in range(3))
+        else:
+            on = int(((x - c) ** 2 + (y - c) ** 2) ** 0.5 // (size // 10)) % 2 == 0
+        return a if on else b
+    return png(size, size, pixel)
+
+
+def add_files(out, table, col, folder, pick, size):
+    """Ajoute la colonne `file` col à table.csv : une image sous files/<folder>/ pour les lignes choisies."""
+    path = os.path.join(out, table + '.csv')
+    with open(path, newline='') as f:
+        rows = list(csv.DictReader(f))
+    cols = list(rows[0].keys()) + [col]
+    os.makedirs(os.path.join(out, 'files', folder), exist_ok=True)
+    n = 0
+    for i, r in enumerate(rows):
+        r[col] = ''
+        if pick(i, r):
+            name = f'{folder}/{table}-{r["id"]}.png'
+            with open(os.path.join(out, 'files', name), 'wb') as f:
+                f.write(motif(n, size))
+            r[col] = 'files/' + name
+            n += 1
+    with open(path, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=cols)
+        w.writeheader()
+        w.writerows(rows)
+    return n
+
+
 def fil():
-    """Sans image : `lingot import` ne charge pas de colonne `file` (docs/02-langage-v0.md,
-    « Fichiers téléversés », Hors périmètre). Avatars et photos restent vides au départ ;
-    on les envoie par les formulaires de l'application (réglages, publication)."""
+    """Avatars et photos : de petites images PNG à motifs (disques, damiers, bandes), écrites
+    sous files/ et nommées par les colonnes `file` des CSV, que `lingot import` charge
+    (docs/02-langage-v0.md, « Import et export des fichiers »)."""
     out = fresh('fil')
     tools = os.path.join(ROOT, 'demo', 'fil', 'tools')
     with tempfile.TemporaryDirectory() as raw:
@@ -77,6 +134,11 @@ def fil():
                        stdout=subprocess.DEVNULL)
         subprocess.run([sys.executable, '-I', os.path.join(tools, 'convert.py'), raw, out], check=True,
                        stdout=subprocess.DEVNULL)
+    # Un avatar pour un profil sur trois (les deux comptes de démonstration compris),
+    # une photo pour un message sur onze.
+    avatars = add_files(out, 'profiles', 'avatar', 'avatars', lambda i, r: i % 3 == 0 or i < 2, 96)
+    photos = add_files(out, 'posts', 'photo', 'photos', lambda i, r: i % 11 == 0, 240)
+    print(f'fil : {avatars} avatars, {photos} photos')
     return scramble(os.path.join(out, 'auth_user.csv'))
 
 

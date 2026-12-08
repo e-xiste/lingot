@@ -323,23 +323,25 @@ fn an_export_imports_back_to_the_same_rows_ids_values_and_counters() {
     let file = |name: &str| String::from_utf8(got.iter().find(|(n, _)| n == name).unwrap().1.clone()).unwrap();
 
     // Le manifeste garde les compteurs : items 10 (9 supprimé), tags 12.
+    // Changé délibérément le 8 décembre 2026 (docs/08, « Import et export
+    // des fichiers ») : la colonne `file` est exportée (chemin sous
+    // `files/`, ici toujours vide) et le manifeste compte les fichiers.
     assert_eq!(
         file("lingot-export.csv"),
-        "table,rows,next_id\nauth_user,3,8\nitems,4,10\ntags,3,12\n"
+        "table,rows,next_id\nauth_user,3,8\nitems,4,10\ntags,3,12\nlingot-files,0,1\n"
     );
     let items = file("items.csv");
     assert!(
-        items.starts_with("id,owner,title,note,dflt,n,ok,day,at,m,price,doc\n"),
+        items.starts_with("id,owner,title,note,dflt,n,ok,day,at,m,price,doc,pic\n"),
         "{items}"
     );
-    // La colonne `file` n'est pas dans le CSV ; le texte vide est `""`, le
-    // `null` un champ vide.
+    // Le texte vide est `""`, le `null` un champ vide (`pic` compris).
     assert!(
-        items.contains("\n2,4,plain,\"\",,0,false,1999-01-31,2026-01-01T00:00:00Z,\"busy, loud\",-0.05,[]\n"),
+        items.contains("\n2,4,plain,\"\",,0,false,1999-01-31,2026-01-01T00:00:00Z,\"busy, loud\",-0.05,[],\n"),
         "{items}"
     );
     assert!(
-        items.contains("\n3,,  spaces  ,,zz,,,,,\"say \"\"hi\"\"\",,\n"),
+        items.contains("\n3,,  spaces  ,,zz,,,,,\"say \"\"hi\"\"\",,,\n"),
         "{items}"
     );
     assert!(!items.contains("doomed"), "{items}");
@@ -385,7 +387,7 @@ fn an_export_imports_back_to_the_same_rows_ids_values_and_counters() {
     let out = lingot(&other, &["export", "app", "out3"]);
     assert!(out.status.success(), "{}", text(&out));
     let items = std::fs::read_to_string(other.dir.join("out3/items.csv")).unwrap();
-    assert!(items.ends_with("\n10,,new,,zz,,,,,,,\n"), "{items}");
+    assert!(items.ends_with("\n10,,new,,zz,,,,,,,,\n"), "{items}");
     // Les comptes importés n'ont pas de mot de passe.
     assert!(tree_values(&other.dir.join("data/ex.redb"), "auth/pw").is_empty());
 

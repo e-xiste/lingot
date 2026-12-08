@@ -1280,9 +1280,12 @@ async fn import_refuses_file_columns() {
             .status,
         404
     );
-    // Colonne `file` dans le CSV, ou colonne obligatoire.
+    // Colonne `file` dans le CSV, ou colonne obligatoire. Changé
+    // délibérément le 8 décembre 2026 (docs/08, « Import et export des
+    // fichiers ») : la colonne `file` est admise et donne un chemin sous
+    // `files/` ; `abc` n'en est pas un.
     let e = import("col", "memos.csv", "id,booking_id,body,scan\n2,1,x,abc\n").unwrap_err();
-    assert!(e.contains("column `scan` is a `file`"), "{e}");
+    assert!(e.contains("import_file_path: column `scan`, `abc`"), "{e}");
     let e = import("req", "attachments.csv", "id,booking_id\n1,1\n").unwrap_err();
     assert!(e.contains("`doc file not null`"), "{e}");
     assert!(blobs(&s.store).is_empty());

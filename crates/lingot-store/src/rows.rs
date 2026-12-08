@@ -132,7 +132,7 @@ fn check_fk(w: &WriteTx, s: &Schema, ti: usize, c: usize, v: &Value) -> Result<(
 
 /// Clé du compteur des références de fichiers dans `meta`. Sans `:` après
 /// `seq` : aucun nom de table ne peut la prendre.
-const FILE_COUNTER: &[u8] = b"seq.files";
+pub(crate) const FILE_COUNTER: &[u8] = b"seq.files";
 
 /// Range le contenu de chaque fichier reçu de `vals` dans l'arbre des
 /// fichiers, et le remplace par sa référence. Un fichier qui porte déjà une

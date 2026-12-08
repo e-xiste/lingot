@@ -6,9 +6,10 @@
 //! le texte vide, et les compteurs d'identifiants sont rétablis.
 //!
 //! Ce qui n'est jamais exporté : les arbres système (hachages des mots de
-//! passe, sessions, jetons, clé du serveur, journal, travaux en attente,
-//! contenu des fichiers téléversés). Une colonne `file` est laissée hors du
-//! CSV, comme `lingot import` l'exige.
+//! passe, sessions, jetons, clé du serveur, journal, travaux en attente).
+//! Les fichiers téléversés sont écrits sous `files/<référence>/<nom>`, et la
+//! colonne `file` du CSV porte ce chemin, que `lingot import` relit (module
+//! `filedir`) ; le manifeste compte les fichiers (`lingot-files`).
 //!
 //! L'export lit un seul instantané (une transaction de lecture de redb) :
 //! toutes les tables sont celles d'un même instant. Il s'écrit dans un
@@ -16,11 +17,12 @@
 //! le dossier est renommé sous le nom demandé : jamais de dossier partiel.
 
 use crate::backup::{BackupError, IN_USE, Summary, hold, storage, summarize, sync_dir};
+use crate::filedir::{FALLBACK_NAME, FILES_DIR, MANIFEST_FILES, export_segment};
 use crate::format::DATA_FORMAT;
-use crate::rows::counter_key;
-use crate::schema::{SYS_TREES, Schema, TREE_META, TableDef};
+use crate::rows::{FILE_COUNTER, counter_key, id_key};
+use crate::schema::{SYS_TREES, Schema, TREE_FILES, TREE_META, TableDef, history_base};
 use crate::value::{ColType, Value, write_text};
-use redb::{ReadTransaction, ReadableTable, ReadableTableMetadata, TableDefinition};
+use redb::{ReadTransaction, ReadableTable, TableDefinition};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,12 +41,11 @@ pub const MANIFEST_HEADER: &str = "table,rows,next_id";
 pub struct Exported {
     /// Par table, dans l'ordre du schéma : nom, lignes, prochain identifiant.
     pub tables: Vec<(String, u64, u64)>,
-    /// Colonnes `file` (sans `not null`) laissées hors de l'export : table,
-    /// colonne, nombre de fichiers non nuls.
-    pub files_left: Vec<(String, String, u64)>,
-    /// Tables laissées entières hors de l'export, parce qu'une colonne
-    /// `file not null` les rend impossibles à importer : nom, lignes.
-    pub tables_left: Vec<(String, u64)>,
+    /// Fichiers téléversés écrits sous `files/`.
+    pub files: u64,
+    /// Parmi eux, ceux dont le nom d'origine ne pouvait pas être un nom de
+    /// fichier, écrits sous le nom `file`.
+    pub renamed: u64,
     /// Format de données de la base lue.
     pub format: u64,
 }
@@ -133,13 +134,10 @@ struct Staging(Option<PathBuf>);
 
 impl Drop for Staging {
     fn drop(&mut self) {
+        // Le dossier temporaire que `staging_beside` a créé, et lui seul
+        // (`.<nom>.export-<pid>-<n>`) : jamais `.` ni le dossier demandé.
         if let Some(dir) = self.0.take() {
-            if let Ok(entries) = std::fs::read_dir(&dir) {
-                for e in entries.flatten() {
-                    let _ = std::fs::remove_file(e.path());
-                }
-            }
-            let _ = std::fs::remove_dir(&dir);
+            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 }
@@ -196,14 +194,7 @@ pub fn export_snapshot(txn: &ReadTransaction, schema: &Schema, out: &Path) -> Re
         ..Exported::default()
     };
     for t in &schema.tables {
-        // `lingot import` refuse une table qui a une colonne `file not
-        // null` : elle n'est pas écrite, et son absence est dite.
-        if t.cols.iter().any(|c| c.ty == ColType::File && c.not_null) {
-            let tree = txn.open_table(TableDefinition::<Bytes, Bytes>::new(&schema.trees[t.tree]))?;
-            done.tables_left.push((t.name.clone(), tree.len()?));
-            continue;
-        }
-        let rows = write_table(txn, schema, t, &enums, &dir.join(format!("{}.csv", t.name)), &mut done)?;
+        let rows = write_table(txn, schema, t, &enums, &dir, &mut done)?;
         let next = match meta.get(counter_key(t).as_slice())? {
             Some(v) => <[u8; 8]>::try_from(v.value()).map_or(1, u64::from_le_bytes),
             None => 1,
@@ -215,6 +206,18 @@ pub fn export_snapshot(txn: &ReadTransaction, schema: &Schema, out: &Path) -> Re
     m.push('\n');
     for (name, rows, next) in &done.tables {
         m.push_str(&format!("{name},{rows},{next}\n"));
+    }
+    // Les fichiers, quand une table peut en porter : leur nombre et la
+    // prochaine référence, que l'import reprend.
+    if schema.tables.iter().any(exports_files) {
+        let next = match meta.get(FILE_COUNTER)? {
+            Some(v) => <[u8; 8]>::try_from(v.value()).map_or(1, u64::from_le_bytes),
+            None => 1,
+        };
+        m.push_str(&format!("{MANIFEST_FILES},{},{next}\n", done.files));
+    }
+    if done.files > 0 {
+        std::fs::File::open(dir.join(FILES_DIR))?.sync_all()?;
     }
     let mut f = crate::backup::create_private(&dir.join(MANIFEST))?;
     f.write_all(m.as_bytes())?;
@@ -261,18 +264,69 @@ fn push_field(line: &mut String, s: &str) {
     }
 }
 
+/// Une table dont les colonnes `file` sont exportées : toutes, sauf un
+/// historique, qui ne garde que le nom, la taille et le type d'un fichier.
+fn exports_files(t: &TableDef) -> bool {
+    history_base(&t.name).is_none() && t.cols.iter().any(|c| c.ty == ColType::File)
+}
+
+/// Crée un dossier en `0700`.
+fn private_dir(path: &Path) -> Result<(), BackupError> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    match b.create(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(storage(e)),
+    }
+}
+
+/// Écrit le contenu d'un fichier sous `files/<référence>/<nom>` ; rend le
+/// chemin relatif que porte le CSV.
+fn write_file(dir: &Path, blob: u64, name: &str, content: &[u8], done: &mut Exported) -> Result<String, BackupError> {
+    let seg = export_segment(name).unwrap_or_else(|| {
+        done.renamed += 1;
+        FALLBACK_NAME
+    });
+    let files = dir.join(FILES_DIR);
+    if done.files == 0 {
+        private_dir(&files)?;
+    }
+    let holder = files.join(blob.to_string());
+    private_dir(&holder)?;
+    let mut f = crate::backup::create_private(&holder.join(seg))?;
+    f.write_all(content)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::File::open(&holder)?.sync_all()?;
+    done.files += 1;
+    Ok(format!("{FILES_DIR}/{blob}/{seg}"))
+}
+
 /// Écrit une table ; rend son nombre de lignes.
 fn write_table(
     txn: &ReadTransaction,
     schema: &Schema,
     t: &TableDef,
     enums: &[Vec<String>],
-    path: &Path,
+    dir: &Path,
     done: &mut Exported,
 ) -> Result<u64, BackupError> {
-    let cols: Vec<usize> = (0..t.cols.len()).filter(|c| t.cols[*c].ty != ColType::File).collect();
-    let mut files: Vec<u64> = vec![0; t.cols.len()];
-    let file = crate::backup::create_private(path)?;
+    let with_files = exports_files(t);
+    let cols: Vec<usize> = (0..t.cols.len())
+        .filter(|c| with_files || t.cols[*c].ty != ColType::File)
+        .collect();
+    // L'arbre des fichiers naît avec le premier fichier rangé.
+    let blobs = match txn.open_table(TableDefinition::<Bytes, Bytes>::new(SYS_TREES[TREE_FILES])) {
+        Ok(b) => Some(b),
+        Err(redb::TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let file = crate::backup::create_private(&dir.join(format!("{}.csv", t.name)))?;
     let mut w = std::io::BufWriter::with_capacity(1 << 20, file);
     let mut line = String::new();
     for (i, &c) in cols.iter().enumerate() {
@@ -319,6 +373,25 @@ fn write_table(
             if v.is_null() {
                 continue;
             }
+            if let Value::File(f) = &v {
+                let found = match &blobs {
+                    Some(b) => b.get(id_key(f.blob).as_slice())?,
+                    None => None,
+                };
+                let Some(content) = found else {
+                    return Err(BackupError::new(
+                        "export_unreadable",
+                        format!(
+                            "row {id} of `{}` names a file whose content is missing from the data file; nothing was written",
+                            t.name
+                        ),
+                        "check the data file with `lingot backup` then `lingot verify-backup`, or restore a backup",
+                    ));
+                };
+                let rel = write_file(dir, f.blob, &f.name, content.value(), done)?;
+                push_field(&mut line, &rel);
+                continue;
+            }
             if let (Value::Enum(r), ColType::Enum(e)) = (&v, ty)
                 && enums.get(e as usize).is_none_or(|vs| usize::from(*r) >= vs.len())
             {
@@ -335,20 +408,12 @@ fn write_table(
             write_text(&v, ty, enums, &mut text);
             push_field(&mut line, &text);
         }
-        for &c in t.layout.file_cols() {
-            if !t.layout.is_null(row, c) {
-                files[c] += 1;
-            }
-        }
         line.push('\n');
         w.write_all(line.as_bytes())?;
         count += 1;
     }
     let file = w.into_inner().map_err(|e| storage(e.error()))?;
     file.sync_all()?;
-    for &c in t.layout.file_cols() {
-        done.files_left.push((t.name.clone(), t.cols[c].name.clone(), files[c]));
-    }
     Ok(count)
 }
 

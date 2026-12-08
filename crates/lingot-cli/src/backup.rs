@@ -345,21 +345,16 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
     println!(
         "not exported: password hashes, sessions, API tokens, the server key, the journal, pending jobs; accounts imported from this export have no password and must set a new one"
     );
-    for (table, col, n) in &done.files_left {
-        if *n > 0 {
-            eprintln!(
-                "lingot: warning: column `{table}.{col}` is a `file`: its {n} file(s) are not exported (`lingot import` cannot load files), and the column is empty after an import; keep a backup (`lingot backup`) to keep the files"
-            );
-        }
+    if done.files > 0 {
+        println!(
+            "  uploaded files: {} under `files/<reference>/<name>`, imported back under the same references",
+            done.files
+        );
     }
-    for (table, n) in &done.tables_left {
-        let what = if *n > 0 {
-            format!("lingot: warning: {n} row(s) of `{table}` are not exported")
-        } else {
-            format!("lingot: table `{table}` (empty) is not exported")
-        };
+    if done.renamed > 0 {
         eprintln!(
-            "{what}: it has a `file not null` column, and `lingot import` cannot load files; keep a backup (`lingot backup`) to keep them, or re-create them through their upload form after an import"
+            "lingot: warning: {} uploaded file name(s) cannot be a file name on disk (empty, `.`, `..` or longer than 255 bytes): written as `file`, and imported back under that name",
+            done.renamed
         );
     }
     ExitCode::SUCCESS
