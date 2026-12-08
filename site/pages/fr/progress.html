@@ -45,7 +45,8 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <li><span class="tag tag-done">Fait</span>Type JSON : document validé, lectures typées, réponse d'un service lue champ par champ.</li>
 <li><span class="tag tag-done">Fait</span>Historique par ligne avec son auteur.</li>
 <li><span class="tag tag-todo">À faire</span>Un point d'extension pour le code métier qu'une déclaration ne décrit pas : connecteurs de flux, moteurs de calcul.</li>
-<li><span class="tag tag-todo">À faire</span>Recherche plein texte et géographique.</li>
+<li><span class="tag tag-done">Fait</span>Recherche plein texte.</li>
+<li><span class="tag tag-todo">À faire</span>Recherche géographique.</li>
 <li><span class="tag tag-todo">À faire</span>Connexion par un fournisseur d'identité (OIDC), traductions, exports de documents.</li>
 <li><span class="tag tag-todo">À faire</span>Interface riche : formulaires sans rechargement, sauvegarde automatique, composants fournis par Lingot (tableaux éditables, éditeur de texte, sélecteurs).</li>
 <li><span class="tag tag-done">Fait</span>Défauts relevés par le POC : champ fautif lisible dans un gabarit, page 403 dans la mise en page.</li>
@@ -93,6 +94,7 @@ description: Ce qui est fait, ce qui est en cours et ce qui reste avant un frame
 <h2 class="bar-purple">Journal des livraisons</h2>
 <dl class="log">
 <dt>8 décembre 2026</dt>
+<dd><p><strong>Recherche plein texte.</strong> Une vue écrit <code>matches(n.title, n.body, :q)</code> : Lingot déduit un index inversé, partitionné par la borne de la vue (un carnet, un compte), ignore accents et majuscules, exige tous les mots et accepte le début du dernier ; tri par pertinence ou du plus récent au plus ancien, avec pagination. Une recherche sur toute une table n'est admise que sous une règle publique. Mesures sur un million de lignes : un mot rare en 0,17 ms (p99 0,85 ms), deux mots en 5,5 ms (p99 51 ms) ; le prix est à l'écriture, environ 4 500 lignes par seconde sur une table indexée au lieu de 118 000. Ni racinisation, ni phrase exacte pour l'instant. <a href="/docs/data/#recherche">Documentation</a>.</p></dd>
 <dd><p><strong>Historique par ligne.</strong> <code>table notes (...) with history;</code> garde chaque insertion, modification et suppression avec son instant, son auteur et l'action qui l'a faite, dans la même transaction : une écriture refusée ne laisse rien. L'historique se lit dans une vue, sous une règle qui doit contrôler la ligne lue ; il suit la sauvegarde, l'export et les migrations, et se met à jour en direct. Coût mesuré : −20 % de débit d'écriture quand personne ne le lit, environ 34 000 modifications par seconde (au lieu de 120 000) avec une vue qui le lit. Pas encore de rétention. <a href="/docs/data/#historique">Documentation</a>.</p></dd>
 <dt>7 décembre 2026</dt>
 <dd><p><strong>Export des données.</strong> <code>lingot export</code> écrit toutes les tables en CSV, dans le format que relit <code>lingot import</code> : réimporté dans une base vide, l'export redonne les mêmes lignes, valeurs, identifiants et compteurs. Aucun secret n'en sort : ni hachage de mot de passe, ni session, ni jeton, ni clé du serveur. Un million de tâches s'exporte en 0,8 s serveur arrêté, en 6,6 s à chaud, sans ralentir les écritures. <a href="/docs/commands/#export">Exporter des données</a>.</p></dd>

@@ -1484,3 +1484,7 @@ Demande : trouver des lignes par les mots de leurs colonnes `text`, par un index
 - **Applications.** `reference/todo`, `examples/notes`, `poc/a`, `reference/reservations`, `demo/fil` : `lingot check` sans changement.
 
 Non fait : pas de racinisation, de synonymes, de phrase exacte, de `OR` ni d'exclusion ; pas de surlignage des mots trouvés ; pas de fréquence inverse dans le classement ; classer un mot très fréquent dans une grande partition rend `too_costly` (l'ordre des plus récentes reste servi) ; l'écriture d'une ligne indexée coûte environ 26 fois celle d'une ligne sans index ; aucune recherche dans une jointure ou une autre table que la première.
+
+### Recherche plein texte : règle d'accès d'une recherche bornée (8 décembre 2026, coordinateur)
+
+Question laissée par l'agent : une recherche bornée par un paramètre (`n.notebook_id = :notebook_id and matches(...)`) suit la règle ordinaire des vues ; elle n'exige pas, comme l'historique (E0224), que la règle contrôle le paramètre. Décision : on garde. Une règle plus stricte pour la recherche que pour la vue de liste du même conteneur ne protégerait rien : la vue de liste rend déjà les mêmes lignes. Si la lecture par paramètre doit devenir plus stricte, ce sera pour toutes les vues à la fois, par une tranche dédiée (à étudier : signaler dans `lingot access` toute vue `authenticated` atteinte par un paramètre identifiant, sous `review first`).
