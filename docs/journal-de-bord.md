@@ -428,4 +428,4 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - icônes ;
   - autres thèmes (Lara, Material, Nora) ;
   - compression du HTML ;
-  - contre-test du testeur sur les composants.
+  - contre-test du testeur sur les composants : fait (rapport n° 46, 2 défauts hauts, 7 moyens, 12 bas). Corrigé, sauf 4 bas laissés avec leur raison (`docs/08-decisions.md`).
