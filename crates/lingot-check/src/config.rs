@@ -55,6 +55,10 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     // Ligne de `[data] backup_dir`, contrôlé contre `path` à la fin.
     let mut backup_line: Option<usize> = None;
     let mut section = String::new();
+    // Sections et clés déjà lues : TOML interdit de les répéter (rapport
+    // n° 46, B9).
+    let mut sections_seen: Vec<String> = Vec::new();
+    let mut keys_seen: Vec<(String, String)> = Vec::new();
     let mut ok = true;
     let mut fail = |line: usize, msg: String, fix: &str| {
         errs.push(Diagnostic::new(
@@ -72,6 +76,17 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         }
         if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = sec.trim().to_string();
+            if !section.starts_with("oidc.") {
+                if sections_seen.contains(&section) {
+                    fail(
+                        ln,
+                        format!("section `[{section}]` appears twice"),
+                        "write each section once, with all its keys: TOML forbids a second `[...]` of the same name",
+                    );
+                    ok = false;
+                }
+                sections_seen.push(section.clone());
+            }
             if section == "ui" && cfg.ui.is_none() {
                 cfg.ui = Some(UiConfig {
                     line: ln as u32 + 1,
@@ -161,6 +176,24 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             continue;
         };
         let (key, val) = (key.trim(), val.trim());
+        if section != "api.errors" {
+            let id = (section.clone(), key.to_string());
+            if keys_seen.contains(&id) {
+                let place = if section.is_empty() {
+                    String::new()
+                } else {
+                    format!(" in `[{section}]`")
+                };
+                fail(
+                    ln,
+                    format!("key `{key}` is written twice{place}"),
+                    "keep one line per key: TOML forbids a key twice, and the second would silently win",
+                );
+                ok = false;
+                continue;
+            }
+            keys_seen.push(id);
+        }
         let as_str = |v: &str| {
             v.strip_prefix('"')
                 .and_then(|x| x.strip_suffix('"'))
@@ -611,11 +644,24 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 }
             },
             _ => {
-                fail(
-                    ln,
-                    format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`",
-                );
+                // Une clé voisine de la même section (rapport n° 46, B9).
+                let prefix = if section.is_empty() {
+                    String::new()
+                } else {
+                    format!("{section}.")
+                };
+                let same: Vec<&str> = KEYS
+                    .iter()
+                    .filter_map(|k| k.strip_prefix(prefix.as_str()))
+                    .filter(|k| !k.contains('.') || !prefix.is_empty())
+                    .collect();
+                let near = lingot_ui::components::closest(key, same.iter().copied());
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let fix = match near {
+                    Some(n) => format!("did you mean `{n}`? {all}"),
+                    None => all.to_string(),
+                };
+                fail(ln, format!("unknown key `{full}`"), &fix);
                 ok = false;
             }
         }
@@ -719,6 +765,41 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     }
     ok.then_some(cfg)
 }
+
+/// Clés connues, préfixées par leur section (hors `[api.errors]` et
+/// `[oidc.<nom>]`) : le voisin d'une clé inconnue s'y cherche.
+const KEYS: &[&str] = &[
+    "name",
+    "i18n.languages",
+    "server.port",
+    "server.timezone",
+    "server.proxies",
+    "server.max_rows_read",
+    "server.max_export_rows",
+    "auth.login_attempts_per_minute",
+    "auth.signups_per_minute",
+    "auth.login_page",
+    "auth.password_min_length",
+    "data.path",
+    "data.backup_dir",
+    "uploads.max_file_bytes",
+    "uploads.max_request_bytes",
+    "uploads.max_image_input_bytes",
+    "effects.concurrency",
+    "effects.timeout_seconds",
+    "operator.token_env",
+    "operator.header",
+    "monitor.alerts.webhook",
+    "monitor.alerts.secret",
+    "monitor.alerts.error_rate_percent",
+    "monitor.alerts.p95_ms",
+    "monitor.alerts.jobs_pending",
+    "ui.theme",
+    "ui.primary",
+    "ui.dark",
+    "ui.max_css_bytes",
+    "ui.max_css_gzip_bytes",
+];
 
 /// Une clé de `[ui]`. Rend (message, correction) si elle est refusée.
 fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Result<(), (String, String)> {

@@ -98,19 +98,21 @@ pub fn check(class: &str, dark: bool) -> Result<(), (String, String)> {
 fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     let t = table();
     let err = |msg: String, fix: String| Err((msg, fix));
+    // Le nom tel que le message le recopie (rapport n° 46, M1 et B5).
+    let shown = crate::shown(class);
     if class.is_empty() {
         return err("empty class name".into(), "remove the extra spaces".into());
     }
     if class.contains('[') || class.contains(']') {
         return err(
-            format!("class `{class}` uses an arbitrary value `[...]`"),
+            format!("class `{shown}` uses an arbitrary value `[...]`"),
             format!("{SUBSET}: arbitrary values are not in it; pick a value of the scale (`p-4`, `w-64`, `text-sm`)"),
         );
     }
     if class.starts_with('!') || class.ends_with('!') {
         let plain = class.trim_matches('!');
         return err(
-            format!("class `{class}` asks for `!important`"),
+            format!("class `{shown}` asks for `!important`"),
             format!("{SUBSET}: `!important` is not in it; write `{plain}`, and put it on the element that needs it"),
         );
     }
@@ -121,7 +123,8 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
         let Some(bit) = VARIANTS.iter().position(|k| k == v) else {
             let fix = match *v {
                 "focus" | "focus-within" => format!(
-                    "write `focus-visible:{base}`: {SUBSET}; its variants are `sm:`, `md:`, `lg:`, `hover:`, `focus-visible:`, `dark:` and `print:`"
+                    "write `focus-visible:{}`: {SUBSET}; its variants are `sm:`, `md:`, `lg:`, `hover:`, `focus-visible:`, `dark:` and `print:`",
+                    crate::shown(base)
                 ),
                 "xl" | "2xl" | "xs" | "max-sm" | "max-md" | "max-lg" => {
                     format!("use the breakpoints `sm:` (40rem), `md:` (48rem) or `lg:` (64rem): {SUBSET}")
@@ -131,19 +134,22 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
                 ),
             };
             return err(
-                format!("variant `{v}:` of class `{class}` is not in Lingot's subset of Tailwind 4"),
+                format!(
+                    "variant `{}:` of class `{shown}` is not in Lingot's subset of Tailwind 4",
+                    crate::shown(v)
+                ),
                 fix,
             );
         };
         if mask & (1 << bit) != 0 {
             return err(
-                format!("class `{class}` repeats the variant `{v}:`"),
+                format!("class `{shown}` repeats the variant `{v}:`"),
                 format!("write `{v}:` once"),
             );
         }
         if *v == "dark" && !dark {
             return err(
-                format!("class `{class}` uses `dark:`, but the theme follows a single color scheme"),
+                format!("class `{shown}` uses `dark:`, but the theme follows a single color scheme"),
                 "set `[ui] dark = \"auto\"` in `lingot.toml` to follow the visitor's preference, or remove the `dark:` classes".into(),
             );
         }
@@ -155,7 +161,7 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     let prefix: String = parts.iter().map(|v| format!("{v}:")).collect();
     if base.is_empty() {
         return err(
-            format!("class `{class}` has no utility after its variant"),
+            format!("class `{shown}` has no utility after its variant"),
             "write a utility after the variant, for example `md:flex`".into(),
         );
     }
@@ -163,7 +169,7 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
         && t.index.contains_key(head)
     {
         return err(
-            format!("class `{class}` uses the opacity modifier `/{tail}`"),
+            format!("class `{shown}` uses the opacity modifier `/{tail}`"),
             format!(
                 "{SUBSET}: opacity modifiers are not in it; write `{prefix}{head}`, or pick a lighter or darker shade"
             ),
@@ -171,7 +177,7 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     }
     if base.starts_with('-') && t.index.contains_key(&base[1..]) {
         return err(
-            format!("class `{class}` is a negative value"),
+            format!("class `{shown}` is a negative value"),
             format!(
                 "{SUBSET}: negative values are not in it; lay the elements out with `gap-*`, `flex` or `grid` instead"
             ),
@@ -179,7 +185,7 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     }
     if let Some(p) = MISSING_PALETTES.iter().find(|p| base.split('-').any(|s| s == **p)) {
         return err(
-            format!("class `{class}` names the palette `{p}`, which the Aura theme does not have"),
+            format!("class `{shown}` names the palette `{p}`, which the Aura theme does not have"),
             format!(
                 "use one of the palettes of the theme: {}; or `primary-*` and `surface-*`",
                 palettes()
@@ -193,7 +199,7 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
         }
     };
     err(
-        format!("class `{class}` is not in Lingot's subset of the Tailwind 4 utilities"),
+        format!("class `{shown}` is not in Lingot's subset of the Tailwind 4 utilities"),
         fix,
     )
 }
@@ -202,12 +208,22 @@ fn palettes() -> String {
     "`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`".into()
 }
 
+/// Longueur au-delà de laquelle aucune classe voisine n'est cherchée.
+const MAX_NAME_CHARS: usize = 48;
+
 /// La classe connue la plus proche, si elle l'est assez.
 fn suggest(base: &str) -> Option<&'static str> {
-    let limit = (base.chars().count() / 3).clamp(1, 3);
+    // Rapport n° 46, M1 : la distance ne se calcule que pour un nom de
+    // longueur voisine ; aucun utilitaire ne dépasse 40 caractères.
+    let len = base.chars().count();
+    if len > MAX_NAME_CHARS {
+        return None;
+    }
+    let limit = (len / 3).clamp(1, 3);
     table()
         .names
         .iter()
+        .filter(|n| n.len().abs_diff(len) <= limit)
         .map(|n| (distance(base, n), *n))
         .filter(|(d, _)| *d <= limit)
         .min_by_key(|(d, n)| (*d, n.len()))

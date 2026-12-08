@@ -1382,14 +1382,14 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
             ok = false;
             continue;
         }
-        // `_csrf`, `_back`, `_then` : les champs que le serveur ajoute à un
+        // `_csrf`, `_back`, `_then`, `_form` : les champs que le serveur ajoute à un
         // formulaire. Un paramètre de ce nom recevrait le jeton CSRF.
         if p.name.name.starts_with('_') {
             c.err(
                 "E0207",
                 p.name.span,
                 format!("parameter name `{}` is reserved", p.name.name),
-                "rename it without the leading `_`: names starting with `_` belong to the form fields the server adds (`_csrf`, `_back`, `_then`)",
+                "rename it without the leading `_`: names starting with `_` belong to the form fields the server adds (`_csrf`, `_back`, `_then`, `_form`)",
             );
             ok = false;
             continue;

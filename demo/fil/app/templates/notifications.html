@@ -10,7 +10,7 @@
     {{#if n.kind == 'follow'}}{{t 'notif.follows'}}{{/if}}
     {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
     {{#if n.kind == 'reply'}}<a href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
-    <small class="text-surface-500">{{t 'common.when' at=n.created_at}}</small>
+    <small class="text-surface-500 dark:text-surface-400">{{t 'common.when' at=n.created_at}}</small>
   </li>
   {{else}}
   <li><p ui="message secondary">{{t 'notif.none'}}</p></li>

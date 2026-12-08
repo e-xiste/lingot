@@ -25,7 +25,7 @@
         <a href="/signup">{{t 'nav.signup'}}</a>
       </nav>
       {{/if}}
-      <span class="text-sm" lingot-live>{{#if session.user_id}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}</span>
+      <span class="text-sm" lingot-live>{{#if session.user_id}}{{#if me.unread}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}{{/if}}</span>
       <nav class="ml-auto text-sm">
         {{#if request.lang == 'fr'}}<a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>{{else}}<a href="/_lingot/lang/fr?then={{request.path}}" lang="fr">{{t 'lang.fr'}}</a>{{/if}}
       </nav>

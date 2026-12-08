@@ -2769,8 +2769,20 @@ fn compile_nodes(
                 }
                 None => ok = false,
             },
-            TNode::If { cond: e, then, els, .. } => {
-                let cd = cond(c, env, e);
+            TNode::If {
+                cond: e,
+                then,
+                els,
+                failed_form,
+                ..
+            } => {
+                let cd = cond(c, env, e).map(|cd| {
+                    if *failed_form {
+                        Cond::And(Box::new(Cond::FailedForm), Box::new(cd))
+                    } else {
+                        cd
+                    }
+                });
                 env.blocks += 1;
                 let t = compile_nodes(c, env, tpl, then, content);
                 let f = compile_nodes(c, env, tpl, els, content);
@@ -3041,6 +3053,7 @@ fn compile_nodes(
                         action: ai,
                         attrs: merge_text(attrs),
                         then: then.map(merge_text),
+                        keyed: info.keyed,
                     }),
                     _ => ok = false,
                 }

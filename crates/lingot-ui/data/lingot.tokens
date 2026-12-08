@@ -1,0 +1,24 @@
+# Écarts de Lingot au préréglage Aura d'ExhaustiveUI (rapport n° 46, M5 et B7).
+# Lus après aura.tokens, même format : une clé écrite ici remplace celle d'Aura.
+# Modifiés à la main, contrairement à aura.tokens ; chaque écart est noté dans
+# docs/08-decisions.md (« Rapport n° 46 »).
+#
+# Contours des champs et piste de l'interrupteur éteint : au moins 3:1 contre le
+# fond (WCAG 1.4.11). Aura : surface.300 en clair (1,48:1), surface.600 en
+# sombre (2,29:1 sur une carte).
+l form.field.border.color {surface.500}
+l form.field.hover.border.color {surface.600}
+d form.field.border.color {surface.500}
+d form.field.hover.border.color {surface.400}
+l toggleswitch.background {surface.500}
+l toggleswitch.hover.background {surface.600}
+d toggleswitch.background {surface.500}
+d toggleswitch.hover.background {surface.400}
+# Contour d'un champ invalide en clair : red.400 (2,77:1) devient red.600.
+l form.field.invalid.border.color {red.600}
+# Focus d'un champ : Aura ne change que la couleur du contour (1 px) et retire
+# l'anneau. Lingot garde un anneau de 2 px de la couleur primaire.
+c form.field.focus.ring.width 2px
+c form.field.focus.ring.style solid
+c form.field.focus.ring.color {primary.color}
+c form.field.focus.ring.offset 0

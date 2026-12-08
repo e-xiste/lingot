@@ -51,6 +51,10 @@ pub enum TNode {
         then: Vec<TNode>,
         els: Vec<TNode>,
         span: Span,
+        /// Condition posée par Lingot sur un champ `ui` ou son message
+        /// `ui="error"` : vraie seulement dans le formulaire qui a échoué
+        /// (même action, même rang sur la page ; rapport n° 46, H1).
+        failed_form: bool,
     },
     Each {
         list: Vec<String>,
@@ -99,6 +103,10 @@ pub struct FormInfo {
     pub action: String,
     pub span: Span,
     pub fields: Vec<FormField>,
+    /// Le formulaire porte un champ `ui` nommé : Lingot y ajoute le champ
+    /// caché `_form`, son rang parmi les formulaires de la même action sur
+    /// la page, pour ne marquer que lui quand l'envoi échoue.
+    pub keyed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -198,8 +206,13 @@ struct Control {
     span: Span,
     /// `id` littéral, cherché parmi les `<label for>` du gabarit.
     id: Option<String>,
-    /// Dans un `<label>`, ou nommé par `aria-label` / `aria-labelledby`.
-    labelled: bool,
+    /// Rang du `<label>` qui l'entoure (le plus proche), dans `labels`.
+    in_label: Option<usize>,
+    /// `aria-label` non vide (ou interpolé).
+    aria_label: bool,
+    /// `aria-labelledby` : sa valeur littérale (`Some(None)` si elle ne
+    /// l'est pas). Chaque `id` nommé doit exister dans le gabarit.
+    labelledby: Option<Option<String>>,
     /// Formulaire `lingot-action` et nom du champ : son message d'erreur.
     field: Option<(usize, String)>,
     /// `id` du message `ui="error"` qui le décrit.
@@ -324,10 +337,22 @@ struct P<'a> {
     classes: Vec<(String, Span)>,
     dynamic_classes: Vec<Span>,
     seo: Seo,
-    /// `<label>` ouverts.
-    label_depth: usize,
-    /// Valeurs littérales des `<label for>`.
-    label_fors: Vec<String>,
+    /// `<label>` ouverts : (rang dans `labels`, indice de sa balise dans
+    /// les nœuds du bloc, profondeur du bloc).
+    label_stack: Vec<(usize, usize, usize)>,
+    /// Chaque `<label>` lu : porte-t-il un texte (ou une sortie) ? Jugé à
+    /// sa fermeture ; vrai s'il se ferme dans un autre bloc.
+    labels: Vec<bool>,
+    /// Valeurs littérales des `<label for>`, avec le rang du libellé.
+    label_fors: Vec<(String, usize)>,
+    /// `id` littéraux du gabarit (cibles d'`aria-labelledby`).
+    ids: Vec<String>,
+    /// Le dernier champ du formulaire ouvert n'a pas de composant `ui` :
+    /// son nom d'élément (un `ui="error"` qui le suit est refusé).
+    plain_field: Option<String>,
+    /// `<head>` ouvert, et `<template>` ouverts.
+    in_head: bool,
+    template_depth: usize,
     controls: Vec<Control>,
     /// Dernier champ `ui` du formulaire ouvert : celui que décrit un
     /// `ui="error"` qui le suit.
@@ -351,6 +376,30 @@ enum Stop {
 
 /// Analyse un gabarit.
 pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<Diagnostic>) {
+    // Rapport n° 46, B4 : un caractère de contrôle n'a rien à faire dans un
+    // gabarit (U+0001 sert aussi de marque interne).
+    if let Some((at, c)) = src
+        .char_indices()
+        .find(|(_, c)| c.is_control() && !matches!(c, '\t' | '\n' | '\r' | '\u{c}'))
+    {
+        let before = &src[..at];
+        let line = before.matches('\n').count() as u32 + 1;
+        let col = before.rsplit('\n').next().map_or(0, |l| l.chars().count()) as u32 + 1;
+        let diag = Diagnostic::new(
+            "E0501",
+            file_name,
+            Span::new(file, line, col),
+            format!("control character U+{:04X} in a template", c as u32),
+            "remove it: a template is text; write a visible character, or `&#...;` for a symbol",
+        );
+        return (
+            Template {
+                broken: true,
+                ..Template::default()
+            },
+            vec![diag],
+        );
+    }
     let mut p = P {
         src,
         b: src.as_bytes(),
@@ -381,8 +430,13 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         classes: Vec::new(),
         dynamic_classes: Vec::new(),
         seo: Seo::default(),
-        label_depth: 0,
+        label_stack: Vec::new(),
+        labels: Vec::new(),
         label_fors: Vec::new(),
+        ids: Vec::new(),
+        plain_field: None,
+        in_head: false,
+        template_depth: 0,
         controls: Vec::new(),
         last_control: None,
         error_zone: None,
@@ -561,7 +615,13 @@ impl<'a> P<'a> {
                                 Vec::new()
                             }
                         };
-                        out.push(TNode::If { cond, then, els, span });
+                        out.push(TNode::If {
+                            cond,
+                            then,
+                            els,
+                            span,
+                            failed_form: false,
+                        });
                     }
                     Tag::Each(list, var) => {
                         flush!();
@@ -646,11 +706,20 @@ impl<'a> P<'a> {
                     // Le message d'erreur d'un champ n'existe que si l'envoi
                     // a échoué sur ce champ.
                     let then = out.split_off(z.start.min(out.len()));
+                    if !has_content(&then) {
+                        return self.fail(
+                            "E0518",
+                            z.span,
+                            "an empty `ui=\"error\"` element",
+                            "write the message inside the element, as text or `{{t '...'}}`: `<small ui=\"error\">...</small>`",
+                        );
+                    }
                     out.push(TNode::If {
                         cond: z.cond,
                         then,
                         els: Vec::new(),
                         span: z.span,
+                        failed_form: true,
                     });
                 }
             } else {
@@ -739,11 +808,20 @@ impl<'a> P<'a> {
                 self.open_form = None;
                 self.last_control = None;
             }
-            if name == "label" {
-                self.label_depth = self.label_depth.saturating_sub(1);
+            if name == "label"
+                && let Some((k, start, depth)) = self.label_stack.pop()
+            {
+                // Un libellé vide ne nomme pas son champ (rapport n° 46, M2).
+                self.labels[k] = depth != self.depth || out.get(start..).is_none_or(has_content);
             }
-            if name == "head" {
+            // Le vrai `</head>` : pas celui qu'on lit dans le texte d'un
+            // `<title>` ou d'un `<textarea>` (rapport n° 46, B3).
+            if name == "head" && self.field.is_none() {
                 self.seo.head_end = true;
+                self.in_head = false;
+            }
+            if name == "template" {
+                self.template_depth = self.template_depth.saturating_sub(1);
             }
             if let Some(z) = &mut self.error_zone
                 && z.element == name
@@ -793,11 +871,6 @@ impl<'a> P<'a> {
         {
             z.open += 1;
         }
-        match name.as_str() {
-            "title" => self.seo.title = true,
-            "h1" => self.seo.h1 = true,
-            _ => {}
-        }
         if name == "script" {
             return self.fail(
                 "E0501",
@@ -835,6 +908,15 @@ impl<'a> P<'a> {
         // Attributs présents, en minuscules, et `id` littéral.
         let mut seen_attrs: Vec<String> = Vec::new();
         let mut id_value: Option<String> = None;
+        // `aria-label` non vide, `aria-labelledby` littéral (rapport n° 46, M2).
+        let mut aria_label = false;
+        let mut labelledby: Option<Option<String>> = None;
+        // `class` écrits sur la balise, et `class` sans valeur (B2).
+        let mut class_count = 0usize;
+        let mut class_bare = false;
+        // `<html lang>` non vide ; `width` et `height` d'une image valides (M4).
+        let mut lang_filled = false;
+        let mut bad_dims: Vec<&'static str> = Vec::new();
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1087,12 +1169,52 @@ impl<'a> P<'a> {
             }
             if attr == "id" {
                 id_value = literal_value.as_deref().and_then(decode_attr);
+                if let Some(id) = &id_value {
+                    self.ids.push(id.trim().to_string());
+                }
             }
             if attr == "for"
                 && name == "label"
                 && let Some(v) = literal_value.as_deref().and_then(decode_attr)
             {
-                self.label_fors.push(v.trim().to_string());
+                self.label_fors.push((v.trim().to_string(), self.labels.len()));
+            }
+            // Un texte : littéral non blanc, ou interpolé.
+            let filled = || match literal_value.as_deref() {
+                Some(v) => decode_attr(v)
+                    .unwrap_or_else(|| v.to_string())
+                    .trim()
+                    .chars()
+                    .next()
+                    .is_some(),
+                None => true,
+            };
+            if attr == "aria-label" {
+                aria_label = has_value && filled();
+            }
+            if attr == "aria-labelledby" {
+                labelledby = Some(literal_value.as_deref().and_then(decode_attr));
+            }
+            if attr == "class" {
+                class_count += 1;
+                class_bare |= !has_value;
+            }
+            if name == "html" && attr == "lang" {
+                lang_filled = has_value && filled();
+            }
+            if name == "img" && (attr == "width" || attr == "height") {
+                let ok = match literal_value.as_deref() {
+                    _ if !has_value => false,
+                    Some(v) => {
+                        let v = decode_attr(v).unwrap_or_else(|| v.to_string());
+                        let v = v.trim();
+                        !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit()) && v.bytes().any(|b| b != b'0')
+                    }
+                    None => true,
+                };
+                if !ok {
+                    bad_dims.push(if attr == "width" { "width" } else { "height" });
+                }
             }
             if attr == "attributename" && SVG_ANIMATIONS.contains(&name.as_str()) {
                 let target = literal_value
@@ -1283,16 +1405,44 @@ impl<'a> P<'a> {
         }
         if name == "html" {
             self.html.push((html_lang == Some(true), tag_span));
-            self.seo.html.push((seen_attrs.iter().any(|a| a == "lang"), tag_span));
+            self.seo.html.push((lang_filled, tag_span));
         }
+        // Après le rapport n° 46 (M4) : `width` et `height` sont des entiers
+        // positifs ; un `<input type="image">` a aussi un `alt`.
         if name == "img" {
             let missing: Vec<&'static str> = ["alt", "width", "height"]
                 .into_iter()
-                .filter(|a| !seen_attrs.iter().any(|s| s == a))
+                .filter(|a| !seen_attrs.iter().any(|s| s == a) || bad_dims.contains(a))
                 .collect();
             if !missing.is_empty() {
                 self.seo.images.push((missing, tag_span));
             }
+        }
+        if name == "input" && input_type.as_deref() == Some("image") && !seen_attrs.iter().any(|s| s == "alt") {
+            self.seo.images.push((vec!["alt"], tag_span));
+        }
+        // Le `<title>` dans `<head>` et le `<h1>` comptent hors des blocs,
+        // hors du texte d'un `<title>` ou d'un `<textarea>`, hors d'un
+        // `<template>` ; un `<h1 hidden>` ne compte pas (rapport n° 46, M4).
+        let counted = self.depth == 1 && self.field.is_none() && self.template_depth == 0;
+        match name.as_str() {
+            "title" if counted && self.in_head => self.seo.title = true,
+            "h1" if counted && !seen_attrs.iter().any(|s| s == "hidden") => self.seo.h1 = true,
+            "head" => self.in_head = true,
+            "template" => self.template_depth += 1,
+            _ => {}
+        }
+        if ui_attr.is_some() && (class_count > 1 || class_bare) {
+            return self.fail(
+                "E0517",
+                tag_span,
+                if class_bare {
+                    "a `class` attribute without value on a `ui` element".to_string()
+                } else {
+                    "two `class` attributes on a `ui` element: the browser keeps the first one".to_string()
+                },
+                "write a single `class=\"...\"` with all the utility classes; Lingot puts the component classes in front of them",
+            );
         }
         let field_for_ui = field_name.as_ref().map(|f| f.0.clone());
         // Composant : vérifié ici, rendu après le cas du formulaire.
@@ -1361,6 +1511,7 @@ impl<'a> P<'a> {
                     action,
                     span: aspan,
                     fields: Vec::new(),
+                    keyed: false,
                 });
                 let idx = self.forms.len() - 1;
                 self.open_form = Some(idx);
@@ -1394,7 +1545,20 @@ impl<'a> P<'a> {
             self.field = Some(name.clone());
         }
         if name == "label" && !self_closing {
-            self.label_depth += 1;
+            self.label_stack.push((self.labels.len(), entry_len, self.depth));
+            self.labels.push(true);
+        }
+        // Un champ du formulaire sans composant `ui` (un bouton aussi) : un
+        // `ui="error"` qui le suit ne décrit pas le champ `ui` d'avant
+        // (rapport n° 46, M3). Un champ caché ne compte pas.
+        let is_ui_control = ui.as_ref().is_some_and(|(e, _)| e.control);
+        if self.open_form.is_some()
+            && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
+            && !is_ui_control
+            && input_type.as_deref() != Some("hidden")
+        {
+            self.last_control = None;
+            self.plain_field = Some(name.clone());
         }
         let mut invalid: Option<(Vec<TNode>, TExpr)> = None;
         if let Some((e, sp)) = ui {
@@ -1410,6 +1574,8 @@ impl<'a> P<'a> {
                     id: id_value,
                     field: field_for_ui,
                     entry_len,
+                    aria_label,
+                    labelledby,
                 },
             )?;
         }
@@ -1428,6 +1594,7 @@ impl<'a> P<'a> {
                     then: merge_text(then),
                     els: merge_text(all),
                     span: tag_span,
+                    failed_form: true,
                 });
             }
             None => out.extend(merge_text(all)),
@@ -1502,6 +1669,14 @@ impl<'a> P<'a> {
         if e.component == "error" {
             let control = self.last_control.filter(|_| self.open_form.is_some());
             let Some((k, (form, field))) = control.and_then(|k| self.controls[k].field.clone().map(|f| (k, f))) else {
+                if let Some(el) = self.plain_field.clone().filter(|_| self.open_form.is_some()) {
+                    return self.fail(
+                        "E0518",
+                        sp,
+                        format!("`ui=\"error\"` follows a `<{el}>` without a `ui` component"),
+                        format!("a message describes the `ui` field right before it: give the `<{el}>` its component (`ui=\"input\"`, `textarea`, `select`, `checkbox`, `radio`, `switch` or `file`), or move the message right after its `ui` field"),
+                    );
+                }
                 return self.fail(
                     "E0518",
                     sp,
@@ -1515,6 +1690,19 @@ impl<'a> P<'a> {
                     sp,
                     format!("field `{field}` already has a `ui=\"error\"` message"),
                     "keep one message per field; to vary the text, put `{{#if request.error == '...'}}` inside it",
+                );
+            }
+            if let Some(a) = ["hidden", "aria-hidden"]
+                .iter()
+                .find(|a| t.seen.iter().any(|s| s == *a))
+            {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    format!(
+                        "a `ui=\"error\"` message with `{a}`: it would describe its field without being seen or read"
+                    ),
+                    format!("remove `{a}`: Lingot shows the message only when the form failed on its field"),
                 );
             }
             if t.self_closing {
@@ -1572,7 +1760,6 @@ impl<'a> P<'a> {
         if !e.control {
             return Ok(None);
         }
-        let labelled = self.label_depth > 0 || t.seen.iter().any(|s| s == "aria-label" || s == "aria-labelledby");
         let field = match (self.open_form, t.field) {
             (Some(f), Some(n)) => Some((f, n)),
             _ => None,
@@ -1581,16 +1768,20 @@ impl<'a> P<'a> {
         self.controls.push(Control {
             span: sp,
             id: t.id,
-            labelled,
+            in_label: self.label_stack.last().map(|l| l.0),
+            aria_label: t.aria_label,
+            labelledby: t.labelledby,
             field: field.clone(),
             described: None,
         });
         if self.open_form.is_some() {
             self.last_control = Some(k);
+            self.plain_field = None;
         }
-        let Some((_, field)) = field else {
+        let Some((f, field)) = field else {
             return Ok(None);
         };
+        self.forms[f].keyed = true;
         let mark = format!(" aria-invalid=\"true\"{DESCRIBED_MARK}{k}{DESCRIBED_MARK}");
         Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp))))
     }
@@ -1631,8 +1822,20 @@ impl<'a> P<'a> {
             ));
         }
         for c in &self.controls {
-            let named = c.id.as_ref().is_some_and(|id| self.label_fors.iter().any(|f| f == id));
-            if !c.labelled && !named {
+            // Après le rapport n° 46 (M2) : un libellé vide ne nomme rien,
+            // `aria-label` est non vide, `aria-labelledby` nomme des `id`
+            // littéraux du gabarit.
+            let named =
+                c.id.as_ref()
+                    .is_some_and(|id| self.label_fors.iter().any(|(f, k)| f == id && self.labels[*k]));
+            let wrapped = c.in_label.is_some_and(|k| self.labels[k]);
+            let by = c.labelledby.as_ref().is_some_and(|v| {
+                v.as_ref().is_some_and(|v| {
+                    let mut ids = v.split_ascii_whitespace().peekable();
+                    ids.peek().is_some() && ids.all(|id| self.ids.iter().any(|x| x == id))
+                })
+            });
+            if !(c.aria_label || wrapped || named || by) {
                 self.errs.push(Diagnostic::new(
                     "E0518",
                     self.file_name,
@@ -1922,6 +2125,8 @@ struct UiTag<'a> {
     id: Option<String>,
     field: Option<String>,
     entry_len: usize,
+    aria_label: bool,
+    labelledby: Option<Option<String>>,
 }
 
 /// `request.error_field == 'champ'`.
@@ -1959,6 +2164,54 @@ fn patch_described(nodes: &mut [TNode], ids: &[Option<String>]) {
                 patch_described(els, ids);
             }
             _ => {}
+        }
+    }
+}
+
+/// Les nœuds montrent-ils quelque chose à lire : un texte non blanc hors
+/// des balises et des commentaires, une sortie, un message, une inclusion
+/// (rapport n° 46, M2).
+fn has_content(nodes: &[TNode]) -> bool {
+    nodes.iter().any(|n| match n {
+        TNode::Text(t) => text_outside_tags(t),
+        TNode::If { then, els, .. } => has_content(then) || has_content(els),
+        TNode::Each { body, els, .. } => has_content(body) || has_content(els),
+        TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
+        TNode::Form { .. } => false,
+    })
+}
+
+fn text_outside_tags(t: &str) -> bool {
+    let mut rest = t;
+    loop {
+        let Some(at) = rest.find('<') else {
+            return !rest.trim().is_empty();
+        };
+        if !rest[..at].trim().is_empty() {
+            return true;
+        }
+        rest = &rest[at..];
+        let end = if rest.starts_with("<!--") {
+            rest.find("-->").map(|e| e + 3)
+        } else {
+            // Fin de la balise, hors des valeurs entre guillemets.
+            let mut quote: Option<char> = None;
+            rest.char_indices().find_map(|(i, c)| match (quote, c) {
+                (None, '"' | '\'') => {
+                    quote = Some(c);
+                    None
+                }
+                (Some(q), c) if c == q => {
+                    quote = None;
+                    None
+                }
+                (None, '>') => Some(i + 1),
+                _ => None,
+            })
+        };
+        match end {
+            Some(e) => rest = &rest[e..],
+            None => return false,
         }
     }
 }

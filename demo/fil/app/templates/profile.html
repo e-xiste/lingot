@@ -3,7 +3,7 @@
     {{#if profile.has_avatar}}<img ui="avatar xlarge circle" src="/u/{{profile.handle}}/avatar" alt="{{t 'profile.avatar_alt' handle=profile.handle}}" width="96" height="96">{{else}}<span ui="avatar xlarge circle" aria-hidden="true">{{profile.handle}}</span>{{/if}}
     <div class="flex min-w-0 flex-col gap-1">
       <h1 class="text-2xl font-bold">{{profile.name}}</h1>
-      <p class="text-surface-500">@{{profile.handle}}</p>
+      <p class="text-surface-500 dark:text-surface-400">@{{profile.handle}}</p>
     </div>
   </div>
   <p class="flex flex-wrap gap-2 text-sm">
@@ -14,10 +14,10 @@
   <div class="print:hidden">
   {{#if session.user_id}}
   {{#if profile.me}}
-  <p class="text-sm text-surface-500">{{t 'profile.you'}}</p>
+  <p class="text-sm text-surface-500 dark:text-surface-400">{{t 'profile.you'}}</p>
   {{else}}
   {{#if profile.following}}
-  <form lingot-action="unfollow" class="flex items-center gap-3"><input type="hidden" name="handle" value="{{profile.handle}}"><span class="text-sm text-surface-500">{{t 'profile.you_follow'}}</span><button ui="button small outlined secondary">{{t 'profile.unfollow'}}</button></form>
+  <form lingot-action="unfollow" class="flex items-center gap-3"><input type="hidden" name="handle" value="{{profile.handle}}"><span class="text-sm text-surface-500 dark:text-surface-400">{{t 'profile.you_follow'}}</span><button ui="button small outlined secondary">{{t 'profile.unfollow'}}</button></form>
   {{else}}
   <form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button ui="button small">{{t 'profile.follow'}}</button></form>
   {{/if}}

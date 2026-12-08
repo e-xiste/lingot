@@ -81,9 +81,12 @@ pub struct UiConfig {
     pub line: u32,
 }
 
-/// Plafonds par défaut de la feuille d'une application.
-pub const UI_MAX_CSS_BYTES: usize = 60_000;
-pub const UI_MAX_CSS_GZIP_BYTES: usize = 12_000;
+/// Plafonds par défaut de la feuille d'une application. Après le rapport
+/// n° 46 (M7) : la feuille de tous les composants avec toutes leurs options
+/// pèse environ 66 000 octets (8 500 compressés) ; le défaut lui laisse la
+/// moitié en plus pour les utilitaires (ceux de Fil en ajoutent 2 600).
+pub const UI_MAX_CSS_BYTES: usize = 100_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 14_000;
 
 impl Default for UiConfig {
     fn default() -> Self {
@@ -1534,6 +1537,11 @@ pub enum Cond {
     Not(Box<Cond>),
     And(Box<Cond>, Box<Cond>),
     Or(Box<Cond>, Box<Cond>),
+    /// Le dernier formulaire ouvert au point rendu est celui dont l'envoi a
+    /// échoué : même action, même rang parmi les formulaires de cette
+    /// action sur la page (`_form`, 1 s'il manque). Posée par Lingot sur un
+    /// champ `ui` et son message (rapport n° 46, H1).
+    FailedForm,
 }
 
 /// Instruction d'un gabarit compilé.
@@ -1561,6 +1569,8 @@ pub enum Op {
         action: usize,
         attrs: Vec<Op>,
         then: Option<Vec<Op>>,
+        /// Ajouter le champ caché `_form` (le formulaire a un champ `ui`).
+        keyed: bool,
     },
     /// Place du contenu dans une mise en page d'erreur : le titre et la
     /// phrase de l'erreur.

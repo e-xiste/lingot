@@ -474,10 +474,7 @@ fn html(status: StatusCode, body: String) -> Resp {
 /// script, et une politique de contenu fermée pour un SVG ouvert seul).
 fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     let file = &live.program.statics[i];
-    let fresh = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == file.etag));
+    let fresh = etag_matches(headers, &file.etag);
     let mut r = if fresh {
         base(StatusCode::NOT_MODIFIED, file.content_type, Bytes::new())
     } else {
@@ -495,23 +492,35 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     r
 }
 
-/// Le client accepte-t-il gzip (`Accept-Encoding`, `q=0` exclu) ?
+/// Le client accepte-t-il gzip ? `Accept-Encoding` lu comme le veut la
+/// RFC 9110 (§ 12.5.3) : `gzip` nommé l'emporte sur `*` ; un poids `q` nul,
+/// illisible ou NaN refuse ; le nom du paramètre `q` ignore la casse
+/// (rapport n° 46, B1).
 fn accepts_gzip(headers: &HeaderMap) -> bool {
-    headers.get_all(header::ACCEPT_ENCODING).iter().any(|v| {
-        v.to_str().is_ok_and(|v| {
-            v.split(',').any(|item| {
-                let mut parts = item.split(';');
-                let name = parts.next().unwrap_or("").trim();
-                let refused = parts.any(|p| {
-                    p.trim()
-                        .strip_prefix("q=")
-                        .and_then(|q| q.trim().parse::<f32>().ok())
-                        .is_some_and(|q| q <= 0.0)
-                });
-                (name.eq_ignore_ascii_case("gzip") || name == "*") && !refused
-            })
-        })
-    })
+    let (mut named, mut any): (Option<bool>, Option<bool>) = (None, None);
+    for v in headers.get_all(header::ACCEPT_ENCODING) {
+        let Ok(v) = v.to_str() else { continue };
+        for item in v.split(',') {
+            let mut parts = item.split(';');
+            let name = parts.next().unwrap_or("").trim();
+            let mut weight = 1.0f32;
+            for p in parts {
+                if let Some((k, q)) = p.split_once('=')
+                    && k.trim().eq_ignore_ascii_case("q")
+                {
+                    weight = q.trim().parse::<f32>().ok().filter(|q| q.is_finite()).unwrap_or(0.0);
+                }
+            }
+            let ok = weight > 0.0;
+            if name.eq_ignore_ascii_case("gzip") {
+                // Deux mentions : un refus l'emporte.
+                named = Some(named.unwrap_or(true) && ok);
+            } else if name == "*" {
+                any = Some(any.unwrap_or(true) && ok);
+            }
+        }
+    }
+    named.or(any).unwrap_or(false)
 }
 
 /// Feuille de style d'une application `[ui]` : son nom porte l'empreinte
@@ -521,11 +530,15 @@ fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
     let Some(sheet) = &live.program.stylesheet else {
         return error_why(StatusCode::NOT_FOUND, "no_route", "");
     };
-    let fresh = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.split(',').any(|t| t.trim() == sheet.etag));
+    // Deux suites d'octets, deux validateurs : l'ETag de la version
+    // compressée finit par `-gz` (rapport n° 46, B1).
     let gzip = accepts_gzip(headers);
+    let etag = if gzip {
+        format!("{}-gz\"", sheet.etag.trim_end_matches('"'))
+    } else {
+        sheet.etag.clone()
+    };
+    let fresh = etag_matches(headers, &etag);
     let ctype = "text/css; charset=utf-8";
     let mut r = if fresh {
         base(StatusCode::NOT_MODIFIED, ctype, Bytes::new())
@@ -543,7 +556,7 @@ fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
         h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
     }
     h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-    if let Ok(v) = HeaderValue::from_str(&sheet.etag) {
+    if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
     }
     h.insert(
@@ -772,6 +785,13 @@ fn bad_param_page(b: &BadParam) -> Resp {
 /// avant encodage : le cookie signé reste sous les 4 Kio qu'un navigateur
 /// garde.
 const FLASH_INPUT_BYTES: usize = 2800;
+
+/// Rang d'un formulaire (`_form`) : un entier de 1 à 999 999, écrit sans
+/// zéro de tête.
+fn form_rank(k: &str) -> Option<u32> {
+    let ok = (1..=6).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_digit()) && !k.starts_with('0');
+    ok.then(|| k.parse().ok()).flatten()
+}
 
 const CSRF_HINT: &str = "missing or invalid CSRF token: GET the page that contains the form, keep the cookies it sets, and post the form's hidden `_csrf` field with them";
 
@@ -1487,6 +1507,7 @@ impl App {
             error: None,
             result: &[],
             error_field: None,
+            error_form: None,
             input: &[],
             slot: &main,
             csrf: &csrf,
@@ -2061,12 +2082,17 @@ impl App {
         };
         let (mut error, mut result) = (None, Vec::new());
         let (mut error_field, mut input) = (None, Vec::new());
+        let (mut error_action, mut error_form) = (None, 1u32);
         if let Some(pairs) = flash {
             for (k, v) in pairs {
                 if k == "e" {
                     error = Some(v);
                 } else if k == "f" {
                     error_field = Some(v);
+                } else if k == "a" {
+                    error_action = Some(v);
+                } else if k == "k" {
+                    error_form = v.parse().unwrap_or(0);
                 } else if let Some(name) = k.strip_prefix("r.") {
                     result.push((name.to_string(), v));
                 } else if let Some(name) = k.strip_prefix("i.") {
@@ -2111,6 +2137,7 @@ impl App {
             error: error.as_deref(),
             result: &result,
             error_field: error_field.as_deref(),
+            error_form: error_action.as_deref().map(|a| (a, error_form)),
             input: &input,
             slot: "",
             csrf: &csrf,
@@ -3045,7 +3072,7 @@ impl App {
             None
         };
         // Au plus une partie par paramètre et par champ caché.
-        let max_parts = action.params.len() + 3;
+        let max_parts = action.params.len() + 4;
         let mut cut = false;
         let body = if let (Some(b), Some(upload)) = (&boundary, upload.as_mut()) {
             // Borne du corps : chaque fichier à sa taille maximale, plus les
@@ -3140,7 +3167,7 @@ impl App {
                         .iter()
                         .any(|p| p.ty == ColType::File && p.name == part.name);
                     let known = file_param
-                        || matches!(part.name.as_str(), "_csrf" | "_back" | "_then")
+                        || matches!(part.name.as_str(), "_csrf" | "_back" | "_then" | "_form")
                         || action.params.iter().any(|p| p.name == part.name);
                     if !known {
                         // Signalée après le jeton et la règle.
@@ -3194,6 +3221,12 @@ impl App {
             crate::flash::push(&mut payload, "e", code);
             if let Some(f) = field {
                 crate::flash::push(&mut payload, "f", f);
+            }
+            // Le formulaire envoyé : son action et son rang sur la page
+            // (`_form`, posé par Lingot), pour ne marquer que ses champs.
+            crate::flash::push(&mut payload, "a", &action.name);
+            if let Some(k) = last(&pairs, "_form").filter(|k| form_rank(k).is_some()) {
+                crate::flash::push(&mut payload, "k", k);
             }
             for (i, def) in action.params.iter().enumerate() {
                 let Some(v) = last(&pairs, &def.name).filter(|_| action.echoes(i)) else {
@@ -3266,7 +3299,8 @@ impl App {
             });
         }
         // Paramètres. Un champ inconnu est une requête forgée.
-        let known = |k: &str| matches!(k, "_csrf" | "_back" | "_then") || action.params.iter().any(|p| p.name == k);
+        let known =
+            |k: &str| matches!(k, "_csrf" | "_back" | "_then" | "_form") || action.params.iter().any(|p| p.name == k);
         if let Some((k, _)) = pairs.iter().find(|(k, _)| !known(k)) {
             if let Some(resp) = verdict() {
                 return resp;

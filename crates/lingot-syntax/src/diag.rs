@@ -51,13 +51,38 @@ impl Diagnostic {
         )
     }
 
-    /// Forme lisible sur un terminal.
+    /// Forme lisible sur un terminal. Un caractère de contrôle recopié de
+    /// la source (`ESC`, `BEL`, `NUL`) est écrit `\u{1b}` : il ne change ni
+    /// le titre ni l'écran du terminal (rapport n° 46, B5).
     pub fn to_text(&self) -> String {
         format!(
             "{}:{}:{}: error[{}]: {}\n  fix: {}",
-            self.file, self.line, self.column, self.code, self.message, self.fix
+            printable(&self.file),
+            self.line,
+            self.column,
+            self.code,
+            printable(&self.message),
+            printable(&self.fix)
         )
     }
+}
+
+/// Le texte, caractères de contrôle échappés (`\u{1b}`), sauf le saut de
+/// ligne et la tabulation.
+pub fn printable(s: &str) -> String {
+    let bad = |c: char| c.is_control() && c != '\n' && c != '\t';
+    if !s.chars().any(bad) {
+        return s.to_string();
+    }
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if bad(c) {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Encode une chaîne JSON, guillemets compris.
@@ -95,6 +120,20 @@ pub fn clip(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn control_characters_are_escaped_on_a_terminal() {
+        let d = Diagnostic::new(
+            "E0519",
+            "t.html",
+            Span::default(),
+            "class `\u{1b}]0;pwned\u{7}\u{0}`",
+            "x",
+        );
+        let text = d.to_text();
+        assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
+        assert!(text.contains("\\u{1b}]0;pwned\\u{7}\\u{0}"), "{text}");
+    }
 
     #[test]
     fn excerpts_are_clipped() {

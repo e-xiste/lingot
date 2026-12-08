@@ -5,7 +5,8 @@
     {{#if me.has_avatar}}<img ui="avatar xlarge circle" src="/u/{{me.handle}}/avatar" alt="{{t 'settings.your_avatar'}}" width="96" height="96">{{else}}<span ui="avatar xlarge circle" aria-hidden="true">{{me.handle}}</span>{{/if}}
     <div class="flex flex-col gap-3">
       <form lingot-action="set_avatar" lingot-then="/settings" class="flex flex-col gap-3">
-        <label ui="label">{{t 'settings.avatar_hint'}} <input class="text-sm" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required></label>
+        <label ui="label">{{t 'settings.avatar_hint'}} <input ui="file" class="text-sm" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required></label>
+        <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
         <button ui="button small" class="self-start">{{t 'settings.upload'}}</button>
       </form>
       {{#if me.has_avatar}}

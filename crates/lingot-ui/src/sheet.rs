@@ -78,7 +78,7 @@ fn reads(value: &str, out: &mut BTreeSet<String>) {
 
 /// Bâtit la feuille. Une erreur est un défaut des données du thème.
 pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
-    let tokens = theme::aura();
+    let tokens = theme::lingot();
     let r = Resolver::new(&tokens, &cfg.primary);
     let mut vars = Vars::default();
 
@@ -226,9 +226,12 @@ mod tests {
         let s = build(&cfg(Mode::Light), &usage(&["input"], &["ui-inputtext"], &[])).unwrap();
         assert!(!s.css.contains("prefers-color-scheme"));
         assert!(s.css.contains("color-scheme:light;"));
-        assert!(s.css.contains("--color-surface-300:#cbd5e1"));
+        // Contour des champs : `surface.500` dans les deux modes, et non
+        // `surface.300` / `surface.600` d'Aura (rapport n° 46, M5 ; essai
+        // modifié le 8 décembre 2026, voir docs/08-decisions.md).
+        assert!(s.css.contains("--color-surface-500:#64748b"), "{}", s.css);
         let d = build(&cfg(Mode::Dark), &usage(&["input"], &["ui-inputtext"], &[])).unwrap();
-        assert!(d.css.contains("--color-surface-600:#52525b"), "{}", d.css);
+        assert!(d.css.contains("--color-surface-500:#71717a"), "{}", d.css);
     }
 
     #[test]

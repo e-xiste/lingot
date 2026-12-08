@@ -5,7 +5,7 @@
 </form>
 <ul class="flex flex-col gap-2">
   {{#each results.rows as u}}
-  <li ui="card" class="flex-row items-center gap-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a> <span class="ml-auto text-sm text-surface-500">{{t 'profile.followers' count=u.follower_count}}</span></li>
+  <li ui="card" class="flex-row items-center gap-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a> <span class="ml-auto text-sm text-surface-500 dark:text-surface-400">{{t 'profile.followers' count=u.follower_count}}</span></li>
   {{else}}
   <li><p ui="message secondary">{{t 'search.none'}}</p></li>
   {{/each}}
