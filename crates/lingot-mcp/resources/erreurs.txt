@@ -408,7 +408,7 @@ policy a: authenticated;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
 # E0501 Interpolation ou balise interdite
-`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate>`, `<animateMotion>`, `<animateTransform>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : valeur littérale, ou `{{#if}}` entre deux littéraux. Aucun JavaScript n'est envoyé. Une interpolation va dans le texte ou dans la valeur d'un attribut (`href="/x/{{a.id}}"`, `value="{{a.name}}"`), jamais dans le nom d'une balise ou d'un attribut.
+`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : valeur littérale, ou `{{#if}}` entre deux littéraux. Aucun JavaScript n'est envoyé. `command` (`show-modal`, `close`...) et `commandfor` vont ensemble, sur un `<button>`. Une interpolation va dans le texte ou une valeur d'attribut, jamais dans un nom de balise ou d'attribut.
 --- bad home
 <p onclick="go()">Notes</p>
 --- good home
@@ -507,11 +507,11 @@ Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu de
 --- bad none
 --- good none
 # E0517 Attribut `ui` invalide
-`ui="<composant> <option>..."` exige la section `[ui]` de `lingot.toml`. Valeur littérale, un composant connu sur un élément qu'il admet (`button` sur `<button>` ou `<a>`, `input` sur `<input>` texte, `switch` sur `<input type="checkbox">`, `card` sur `<div>`, `<section>`, `<li>`...), des options connues, une seule par groupe (`outlined` ou `text`). Le `fix` propose le nom voisin : `ui="button outline"` → `did you mean outlined?`. Lingot pose lui-même `aria-invalid` et `aria-describedby` d'un champ, et l'`id` d'un `ui="error"` : ne les écris pas. Pour varier l'aspect selon les données, deux éléments dans `{{#if}}` et `{{else}}`. `lingot://recettes/interface`.
+`ui="<composant> <option>..."` exige la section `[ui]` de `lingot.toml`. Valeur littérale, un composant connu sur un élément qu'il admet (`button` sur `<button>` ou `<a>`, `input` sur `<input>` texte, `switch` sur `<input type="checkbox">`, `card` sur `<div>`, `<section>`, `<li>`...), des options connues, une seule par groupe (`outlined` ou `text`). Le `fix` propose le nom voisin : `ui="button outline"` → `did you mean outlined?`. Lingot pose lui-même `aria-invalid` et `aria-describedby` d'un champ, et l'`id` d'un `ui="error"` : ne les écris pas. Pour varier l'aspect, deux éléments dans `{{#if}}` et `{{else}}`. Icône : `<svg ui="icon nom">` vide, sans `viewBox` ni `fill` (`lingot://recettes/icones`). `dialog`, `drawer`, `menu`, `popover` ont un `id` ; `tooltip` va dans un `<button>` ou un `<a>`. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0518 Champ sans libellé ou message d'erreur mal placé
-Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé non vide : dans son `<label>`, nommé par `<label for="id">` du même gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">...</small>`, avec un texte, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ordinaire ni bouton entre eux) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que dans le formulaire qui a échoué, si `request.error_field` nomme ce champ. `lingot://recettes/interface`.
+Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé non vide : dans son `<label>`, nommé par `<label for="id">` du même gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">...</small>`, avec un texte, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ordinaire ni bouton entre eux) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que dans le formulaire qui a échoué, si `request.error_field` nomme ce champ. Un `<button>` ou `<a>` qui n'a qu'une icône a un nom (`<span ui="tooltip">`, `<span class="sr-only">`, `aria-label`) ; un `dialog` aussi. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0519 Classe hors du sous-ensemble Tailwind
@@ -522,8 +522,8 @@ Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>`, et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
 --- bad none
 --- good none
-# E0521 Feuille de style au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (100000 par défaut) et `max_css_gzip_bytes` compressée (14000). `lingot check` affiche son poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+# E0521 Feuille ou JavaScript au-delà du budget
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (120000 par défaut) et `max_css_gzip_bytes` compressée (16000) ; le JavaScript d'une page (liste filtrée, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

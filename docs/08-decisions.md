@@ -2371,3 +2371,47 @@ Mesures (indigo, fonds des cartes et des champs) : contour clair 1,48 → 4,76:1
 **Mesures.** Feuille de Fil : 28 961 octets (5 136 en gzip) → 29 331 (5 207) : composant `file`, anneau de focus, variantes `dark:` du texte atténué. Captures dans `essais/correctifs-46/` (photo refusée en clair au bureau et en sombre sur téléphone, accueil en sombre, focus d'un champ en clair).
 
 **Ressources MCP.** Recette `interface` 1 616 → 1 879 octets (composant `file`, message limité au formulaire qui a échoué, texte atténué, budget) ; fiches E0518, E0520, E0521 ; recette `exploitation` : `_form` parmi les champs cachés.
+
+
+## Composants d'interface, tranche 2 : icônes, composants sans JavaScript, premier module (9 décembre 2026)
+
+**Icônes.** Les 278 icônes d'ExhaustiveUI (`packages/icons`, MIT ; mention dans `crates/lingot-ui/data/LICENSE-THIRD-PARTY`), chacune en quatre tracés (arrondi ou `sharp`, trait ou `solid`). `scripts/import-icons.py` les range dans `crates/lingot-ui/data/icons.z` : une ligne par icône, plus les renommages (`>ancien nouveau`) et les marques retirées (`!nom`), compressé par zlib (niveau 9) et décompressé une fois au premier usage par `miniz_oxide`, déjà dépendance. 131 424 octets bruts, 37 934 compressés : compresser plutôt que réduire le jeu, puisqu'un nom manquant serait une erreur pour l'agent qui écrit l'application. Syntaxe `<svg ui="icon nom options">` vide : un élément HTML que l'agent connaît, sans balise propre à Lingot. Le tracé est écrit dans la page à la vérification (seules les icônes employées partent, ni police ni requête, ni rien que la politique `default-src 'self'` refuserait). Décorative par défaut (`aria-hidden="true"`) ; `aria-label` ou `aria-labelledby` la rend lue (`role="img"`). Un `<button>` ou un `<a>` qui ne contient qu'une icône sans nom : E0518 (règle la plus stricte : le WCAG 4.1.2 l'exige, et l'agent l'oublie). Un bouton `ui="button"` qui ne montre qu'une icône reçoit `ui-button-icon-only` (carré, comme dans ExhaustiveUI), décidé à la fermeture de la balise.
+
+**Composants riches sans JavaScript.** `accordion`, `tabs`, `dialog`, `drawer`, `menu`, `popover`, `tooltip`, `toast`, sur les éléments du navigateur : `<details name>`, `popover`, `<dialog>` et les commandes `commandfor`/`command`. Feuille propre à Lingot (`crates/lingot-ui/data/rich.css`), écrite sur les jetons d'ExhaustiveUI réimportés (`scripts/import-exhaustive-ui.mjs`, `TOKENS` étendu : 242 jetons de plus, aucun retiré). Les commandes `--x` (qui demanderaient un script de l'application) sont refusées (E0501). Un dialogue, un tiroir, un menu, un popover ont un `id` littéral (E0517) ; un dialogue, un nom (E0518).
+
+Prise en charge relevée le 9 décembre 2026 sur caniuse et MDN (pages `mdn-html_elements_details_name`, `mdn-html_global_attributes_popover`, `mdn-html_elements_button_commandfor`, `mdn-css_properties_position-area`, `mdn-css_selectors_details-content`, `mdn-css_at-rules_starting-style`, `mdn-html_elements_dialog_closedby`, `mdn-html_elements_a_interestfor` ; MDN *Invoker Commands API*, *popover*, *anchor positioning*) :
+
+| Fonction | Chrome | Firefox | Safari | Repli choisi |
+|---|---|---|---|---|
+| `<details name>` | 120 | 130 | 17.2 | plusieurs panneaux ouverts |
+| `popover` | 114 | 125 | 17 | (Baseline avril 2024) |
+| `commandfor` / `command` | 135 | 144 | 26.2 | Lingot ajoute `popovertarget` : le dialogue s'ouvre en popover non modal |
+| `::details-content` | 131 | 143 | 18.4 | onglets empilés (`@supports selector()`) |
+| `position-area` | 129 | 147 | 26 | menu centré par le style du navigateur (`@supports`) |
+| `@starting-style` | 117 | 129 | 17.5 | pas d'animation d'entrée |
+| `closedby` sur `<dialog>` | oui | oui | non | non employé |
+| `interestfor` (infobulle) | 142 | non | non | non employé : infobulle en CSS (`:hover`, `:focus-visible`) |
+
+Vérifié dans Chrome 157 sans tête : un bouton qui porte `commandfor`, `command="show-modal"` et `popovertarget` ouvre le dialogue modal (la commande l'emporte) ; sans `command`, `popovertarget` l'ouvre en popover.
+
+**Limites notées.** L'infobulle ne se ferme pas par Échap (WCAG 1.4.13) ; la notification présente au chargement n'est pas annoncée par un lecteur d'écran (une région `status` n'annonce que ce qui change) et s'efface en CSS après 6 s, sauf survol ou focus ; `sticky` la garde.
+
+**Exception à « aucun JavaScript » : la liste filtrée (9 décembre 2026).** `ui="select filter"` sur un `<select>` natif. Un module, `crates/lingot-ui/data/js/combobox.js`, remplace sa vue par un champ `role="combobox"` et une `role="listbox"` (W3C APG, *Editable Combobox With List Autocomplete*) ; le `<select>` caché garde la valeur et part avec le formulaire. Sans script, le `<select>` reste. Règles de l'exception, aussi strictes que celle de `lingot-live` :
+- le JavaScript est servi par Lingot, jamais écrit par l'application (`<script>` reste refusé dans un gabarit) ;
+- un fichier par composant, sous `/_lingot/ui/<nom>.<empreinte>.js`, `Cache-Control: immutable`, `ETag`, gzip fait à la vérification ;
+- chargé par `<script type="module" src>` avant `</body>`, sur les seules pages dont le HTML porte la classe du composant ;
+- politique des pages inchangée (`default-src 'self'`) : ni script en ligne, ni `eval`, ni `new Function`, ni `innerHTML`, ni `.style` (vérifié par un test de `lingot-ui`) ; aucune dépendance npm ;
+- budget : le JavaScript de chaque page (modules et `lingot-live`) est compté par `lingot check` comme la feuille : `max_js_bytes` 24 000 et `max_js_gzip_bytes` 8 000 par défaut, E0521 au-delà, poids de la page la plus lourde affiché.
+Mesure : 7 502 octets, 2 518 compressés. `live.js` a rejoint `crates/lingot-ui/data/js/` (même route `/_lingot/live.js`). Options lues dans la page seulement : une source paginée côté serveur viendra avec une liste plus longue que ce qu'une page porte.
+
+**Budgets relevés, changement délibéré (9 décembre 2026).** Tous les composants et toutes leurs options pèsent maintenant 78 640 octets (10 387 en gzip). `m7_every_component_fits_the_default_budget` (rapport n° 46) exige que ce soit au plus les deux tiers du plafond : le test ne change pas, les défauts passent à `max_css_bytes = 120000` et `max_css_gzip_bytes = 16000`. Une application n'emploie qu'une partie des composants : la vitrine `examples/ui` en emploie presque tous pour 39 986 octets (7 176 en gzip).
+
+**Test existant modifié (9 décembre 2026).** `every_resource_answers_and_fits_its_budget` (`crates/lingot-mcp/tests/mcp.rs`) compte les ressources : 36 → 39, trois recettes de plus (`interface-riche`, `icones`, `icones-suite`). Les 278 noms ne tiennent pas dans une recette de 2 000 octets : deux recettes, noms groupés par préfixe.
+
+**Démonstrations.** Fil : icônes dans la navigation et les boutons, menu du compte (`ui="menu end"`, déconnexion comprise), dialogue de confirmation avant la suppression d'un message, notification après la publication (`request.result.id`), messages en anglais et en français. `examples/ui` : vitrine de tous les composants (port 8102). Captures dans `essais/tranche-2/`.
+
+**Mesures.** Binaire de publication : 9 145 248 → 9 310 568 octets (+165 320, +1,8 %, dont 37 934 pour les icônes). Fil : feuille 29 331 → 35 184 octets (5 207 → 6 381 en gzip), JavaScript au plus 3 040 octets (1 365) par page (`lingot-live` seul). `examples/ui` : HTML de l'accueil 21 919 octets (4 428 en gzip ; 38 icônes en ligne), feuille 39 986 (7 176), JavaScript 7 502 (2 518) sur l'accueil, aucun sur `/settings`. LCP local 56 ms, CLS 0. Lighthouse (bureau) : accessibilité 100, bonnes pratiques 96 (favicon absent de la vitrine), SEO 100.
+
+**Dépendances.** Aucune nouvelle. `lingot-web` dépend de `lingot-ui` (même dépôt) pour servir les modules.
+
+**Ressources MCP.** Recette `interface` 1 879 → 1 983 octets (renvois, budgets) ; nouvelles recettes `interface-riche` (1 801), `icones` (1 741), `icones-suite` (1 629) ; fiches E0501, E0517, E0518, E0521 ; `spec.md` 19 498 octets.

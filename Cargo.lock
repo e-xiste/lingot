@@ -422,6 +422,7 @@ dependencies = [
  "lingot-image",
  "lingot-store",
  "lingot-syntax",
+ "lingot-ui",
  "png",
  "ring",
  "rustix",

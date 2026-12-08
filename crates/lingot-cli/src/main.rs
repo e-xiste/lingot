@@ -71,13 +71,22 @@ fn main() -> ExitCode {
                 };
                 // Application `[ui]` : le poids de sa feuille, brute et
                 // compressée (budget E0521).
-                let (sheet_json, sheet_text) = match &p.stylesheet {
+                let (mut sheet_json, mut sheet_text) = match &p.stylesheet {
                     Some(s) => (
                         format!(",\"css_bytes\":{},\"css_gzip_bytes\":{}", s.css.len(), s.gzip.len()),
                         format!(", stylesheet {} B ({} B gzip)", s.css.len(), s.gzip.len()),
                     ),
                     None => (String::new(), String::new()),
                 };
+                // Le JavaScript de la page qui en charge le plus (budget
+                // E0521, tranche 2).
+                if let Some((page, raw, gz)) = p.stylesheet.as_ref().and_then(|s| s.heaviest_page_js.as_ref()) {
+                    sheet_json.push_str(&format!(
+                        ",\"js_page\":\"{}\",\"js_bytes\":{raw},\"js_gzip_bytes\":{gz}",
+                        page.replace('\\', "\\\\").replace('"', "\\\"")
+                    ));
+                    sheet_text.push_str(&format!(", JavaScript at most {raw} B ({gz} B gzip) on \"{page}\""));
+                }
                 if json {
                     println!(
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}{sheet_json}}}",

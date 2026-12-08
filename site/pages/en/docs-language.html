@@ -278,7 +278,7 @@ note.likes.other = "{count} likes"
 </ul>
 
 <h2 id="interface">Interface components</h2>
-<p>An application that declares <code>[ui]</code> gets a stylesheet made by Lingot: the form and base components of ExhaustiveUI (Aura theme), in native HTML without JavaScript, and a closed subset of the Tailwind 4 utilities. Without <code>[ui]</code>, nothing changes.</p>
+<p>An application that declares <code>[ui]</code> gets a stylesheet made by Lingot: the components of ExhaustiveUI (Aura theme) in native HTML, its 278 icons, and a closed subset of the Tailwind 4 utilities. No component sends JavaScript, except the filtered list. Without <code>[ui]</code>, nothing changes.</p>
 ```toml
 # lingot.toml
 [ui]
@@ -304,8 +304,46 @@ dark = "auto"        # auto (follows the system), light or dark
 <li>Classes: Tailwind 4 utilities, exact names and values (layout, spacing, text, colors of the 22 palettes and of the theme, borders, radius, shadows), with <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> and <code>dark:</code>. A class outside the list, an arbitrary value <code>[...]</code> or an interpolation in <code>class</code> do not compile (E0519), with the nearest class suggested.</li>
 <li>The stylesheet holds only what the templates use. It is linked by itself before <code>&lt;/head&gt;</code>, served under a hashed name, kept for a year by the browser (<code>immutable</code>) and compressed with gzip. The content policy does not change: no <code>&lt;style&gt;</code>, no <code>style=</code>. <code>lingot check</code> prints its weight.</li>
 <li>Field borders and focus are raised above Aura to reach 3:1 (WCAG 1.4.11). Muted text: <code>text-surface-500 dark:text-surface-400</code>.</li>
-<li>Budget: 100,000 bytes, 14,000 compressed by default (all the components use 66,000 and 8,500) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>); above it, the check fails (E0521). Every page has <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> and an <code>&lt;h1&gt;</code>, every image <code>alt</code>, <code>width</code> and <code>height</code> (E0520).</li>
-<li>Limits: a single theme, no icons, no component that would need JavaScript (filtered list, calendar, dialog): native <code>&lt;select&gt;</code> and <code>&lt;input type="date"&gt;</code>.</li>
+<li>Budget: 120,000 bytes, 16,000 compressed by default (all the components use 79,000 and 10,400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), and 24,000 bytes of JavaScript per page, 8,000 compressed (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>); above it, the check fails (E0521). Every page has <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> and an <code>&lt;h1&gt;</code>, every image <code>alt</code>, <code>width</code> and <code>height</code> (E0520).</li>
+<li>Limits: a single theme, no brand logos, no calendar (native <code>&lt;input type="date"&gt;</code>), the filtered list reads only the options of the page.</li>
+</ul>
+
+<h3 id="rich-interface">Icons, dialogs, menus, tabs</h3>
+```html
+<button ui="button danger" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Delete</button>
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete the note?</h2>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Cancel</button>
+    <form lingot-action="delete_note"><input type="hidden" name="id" value="{{note.id}}"><button ui="button danger">Delete</button></form>
+  </footer>
+</dialog>
+
+<button ui="button text" popovertarget="account"><svg ui="icon user"></svg> Account</button>
+<div ui="menu end" id="account">
+  <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+  <hr>
+  <form lingot-action="auth_logout"><button><svg ui="icon sign-out"></svg> Sign out</button></form>
+</div>
+
+<a ui="button text" href="/alerts"><svg ui="icon bell"></svg><span ui="tooltip">Alerts</span></a>
+
+<div ui="tabs">
+  <details name="period" open><summary>Week</summary><p>…</p></details>
+  <details name="period"><summary>Month</summary><p>…</p></details>
+</div>
+
+<label ui="label">Country <select ui="select filter fluid" name="country">
+  <option value="">Choose a country</option><option>France</option><option>Germany</option>
+</select></label>
+
+{{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>Saved.</p></div>{{/if}}
+```
+<ul>
+<li>Icons: an empty <code>&lt;svg ui="icon name"&gt;</code>; options <code>sharp</code>, <code>solid</code>, <code>light</code>, <code>bold</code>, <code>small</code>, <code>large</code>, <code>xlarge</code>, <code>spin</code>. The drawing is written into the page at check time: only the icons used are sent, with no font and no request. An unknown name does not compile, with the nearest suggested (E0517). An icon is decorative (<code>aria-hidden</code>); a button that holds only an icon needs a name, a tooltip, <code>sr-only</code> text or <code>aria-label</code> (E0518), and becomes square.</li>
+<li>Dialog and drawer (<code>ui="drawer right"</code>): a <code>&lt;dialog&gt;</code> with an <code>id</code> and a name, opened by <code>commandfor</code> and <code>command="show-modal"</code>, closed by <code>command="close"</code> or Escape. Menu and popover: <code>popovertarget</code>, under the button; Escape or a click elsewhere closes. Tabs: <code>&lt;details&gt;</code> sharing a <code>name</code>, or a <code>&lt;nav&gt;</code> of links with <code>aria-current="page"</code>. Accordion: <code>&lt;details ui="accordion"&gt;</code>. Toast: a corner of the screen, gone after 6 s.</li>
+<li>None of this runs a script: they are browser elements. Commands (<code>commandfor</code>) arrived in Chrome 135, Firefox 144 and Safari 26.2; before, Lingot adds <code>popovertarget</code> and the dialog opens without a backdrop. Before <code>::details-content</code>, tabs stack; before <code>position-area</code>, the menu opens in the middle of the window.</li>
+<li>Filtered list: <code>ui="select filter"</code>. Without a script, a plain <code>&lt;select&gt;</code>. With it, a field where typing filters the options, by keyboard (arrows, Enter, Escape) and read by screen readers (the W3C <code>combobox</code>). It is the only JavaScript module: served by Lingot, never written by the application, 7.5 KB (2.5 KB compressed), loaded only on the pages that use it, with no inline script and no <code>eval</code>.</li>
 </ul>
 
 <h2 id="files">Uploaded files</h2>

@@ -1,0 +1,7 @@
+-- Vitrine des composants d'interface de Lingot : aucune donnée, aucune
+-- action ; le formulaire de la liste filtrée revient à la page en GET.
+page "/" (country text = null, plan text = null)
+  render "home.html" layout "base.html";
+
+page "/settings" ()
+  render "settings.html" layout "base.html";

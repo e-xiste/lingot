@@ -13,9 +13,9 @@
       <a href="/p/{{p.id}}">{{t 'post.replies' count=p.reply_count}}</a>
       {{#if session.user_id}}
       {{#if p.liked}}
-      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small">{{t 'post.unlike'}}</button></form>
+      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small"><svg ui="icon heart solid"></svg>{{t 'post.unlike'}}</button></form>
       {{else}}
-      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small outlined">{{t 'post.like'}}</button></form>
+      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small outlined"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
       {{/if}}
       {{/if}}
     </div>

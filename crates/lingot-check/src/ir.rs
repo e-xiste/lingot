@@ -77,6 +77,10 @@ pub struct UiConfig {
     /// Plafond de la feuille, brute et compressée (E0521).
     pub max_css_bytes: usize,
     pub max_css_gzip_bytes: usize,
+    /// Plafond du JavaScript d'une page, brut et compressé : modules des
+    /// composants et `lingot-live` (E0521, tranche 2).
+    pub max_js_bytes: usize,
+    pub max_js_gzip_bytes: usize,
     /// Ligne de la section, pour situer les erreurs de budget.
     pub line: u32,
 }
@@ -85,8 +89,12 @@ pub struct UiConfig {
 /// n° 46 (M7) : la feuille de tous les composants avec toutes leurs options
 /// pèse environ 66 000 octets (8 500 compressés) ; le défaut lui laisse la
 /// moitié en plus pour les utilitaires (ceux de Fil en ajoutent 2 600).
-pub const UI_MAX_CSS_BYTES: usize = 100_000;
-pub const UI_MAX_CSS_GZIP_BYTES: usize = 14_000;
+pub const UI_MAX_CSS_BYTES: usize = 120_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 16_000;
+/// Plafonds par défaut du JavaScript d'une page (9 décembre 2026) : la
+/// liste filtrée et `lingot-live` ensemble pèsent moins de la moitié.
+pub const UI_MAX_JS_BYTES: usize = 24_000;
+pub const UI_MAX_JS_GZIP_BYTES: usize = 8_000;
 
 impl Default for UiConfig {
     fn default() -> Self {
@@ -96,6 +104,8 @@ impl Default for UiConfig {
             dark: "auto".into(),
             max_css_bytes: UI_MAX_CSS_BYTES,
             max_css_gzip_bytes: UI_MAX_CSS_GZIP_BYTES,
+            max_js_bytes: UI_MAX_JS_BYTES,
+            max_js_gzip_bytes: UI_MAX_JS_GZIP_BYTES,
             line: 1,
         }
     }
@@ -109,6 +119,26 @@ pub struct Stylesheet {
     pub css: Vec<u8>,
     pub gzip: Vec<u8>,
     /// Valeur de l'en-tête `ETag`.
+    pub etag: String,
+    /// Modules JavaScript des composants employés (tranche 2), servis sous
+    /// `/_lingot/ui/<nom>.<empreinte>.js`.
+    pub scripts: Vec<Script>,
+    /// Le JavaScript de la page qui en charge le plus : (chemin de la page,
+    /// octets, octets compressés), modules et `lingot-live` compris.
+    pub heaviest_page_js: Option<(String, usize, usize)>,
+}
+
+/// Module d'un composant, servi par Lingot (jamais écrit par l'application).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Script {
+    /// `combobox`.
+    pub name: String,
+    /// Classe qui l'appelle dans une page rendue (`ui-select-filter`).
+    pub class: String,
+    /// `/_lingot/ui/combobox.<empreinte>.js`.
+    pub path: String,
+    pub js: Vec<u8>,
+    pub gzip: Vec<u8>,
     pub etag: String,
 }
 

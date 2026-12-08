@@ -14,17 +14,27 @@
       <span>{{t 'post.replies' count=post.reply_count}}</span>
       {{#if session.user_id}}
       {{#if post.liked}}
-      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small">{{t 'post.unlike'}}</button></form>
+      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small"><svg ui="icon heart solid"></svg>{{t 'post.unlike'}}</button></form>
       {{else}}
-      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small outlined">{{t 'post.like'}}</button></form>
+      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small outlined"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
       {{/if}}
       {{#if post.mine}}
-      <form lingot-action="delete_post" lingot-then="/" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small text danger">{{t 'post.delete'}}</button></form>
+      <button ui="button small text danger" class="print:hidden" type="button" commandfor="delete-post" command="show-modal"><svg ui="icon trash"></svg>{{t 'post.delete'}}</button>
       {{/if}}
       {{/if}}
     </div>
   </div>
 </article>
+{{#if post.mine}}
+<dialog ui="dialog small" id="delete-post" aria-labelledby="delete-post-title">
+  <h2 id="delete-post-title">{{t 'post.delete_title'}}</h2>
+  <p>{{t 'post.delete_text'}}</p>
+  <footer>
+    <button ui="button text secondary" type="button" commandfor="delete-post" command="close">{{t 'common.cancel'}}</button>
+    <form lingot-action="delete_post" lingot-then="/"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button danger"><svg ui="icon trash"></svg>{{t 'post.delete'}}</button></form>
+  </footer>
+</dialog>
+{{/if}}
 {{#if session.user_id}}
 <div ui="card" class="print:hidden">
 <form lingot-action="publish" class="flex flex-col gap-3">
@@ -39,7 +49,7 @@
       <label ui="label" class="text-sm font-normal text-surface-500 dark:text-surface-400">{{t 'compose.photo'}} <input ui="file" class="w-72 text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
       <small ui="error">{{#if request.error == 'file_too_large'}}{{t 'error.file_too_large'}}{{else}}{{#if request.error == 'not_an_image'}}{{t 'error.not_an_image'}}{{else}}{{t 'error.generic'}}{{/if}}{{/if}}</small>
     </div>
-    <button ui="button">{{t 'compose.reply'}}</button>
+    <button ui="button"><svg ui="icon reply"></svg>{{t 'compose.reply'}}</button>
   </div>
 </form>
 </div>

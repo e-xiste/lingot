@@ -316,7 +316,7 @@ impl Routes {
             Some(Target::Download(i)) => self.downloads + i,
             Some(Target::Api(i)) => self.apis + i,
             Some(Target::Form(i)) => self.forms.get(i).copied().unwrap_or(UNMATCHED),
-            Some(Target::Static(_) | Target::Stylesheet) => STATIC,
+            Some(Target::Static(_) | Target::Stylesheet | Target::UiScript(_)) => STATIC,
             Some(Target::Health) => HEALTH,
             Some(Target::DevStatus) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,

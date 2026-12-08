@@ -2459,7 +2459,7 @@ Pas de bouton « Imprimer » : `window.print()` est du JavaScript, qu'une applic
 
 ## Composants d'interface (8 décembre 2026)
 
-Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de style que Lingot produit à la vérification : les composants de formulaire et de base d'ExhaustiveUI (préréglage Aura), rendus en HTML natif sans JavaScript, et un sous-ensemble fermé des utilitaires de Tailwind 4. Sans `[ui]`, rien ne change : `static/` et ses feuilles restent la voie, et seul l'attribut `ui` est refusé (E0517).
+Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de style que Lingot produit à la vérification : les composants d'ExhaustiveUI (préréglage Aura), rendus en HTML natif, ses icônes, et un sous-ensemble fermé des utilitaires de Tailwind 4. Aucun composant n'envoie de JavaScript, sauf la liste filtrée (`ui="select filter"`), servie par Lingot (9 décembre 2026, tranche 2). Sans `[ui]`, rien ne change : `static/` et ses feuilles restent la voie, et seul l'attribut `ui` est refusé (E0517).
 
 ### `[ui]`
 
@@ -2468,8 +2468,10 @@ Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de st
 theme = "aura"       # seul préréglage pour l'instant
 primary = "indigo"   # palette de la couleur primaire ; défaut emerald
 dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
-max_css_bytes = 100000       # plafond de la feuille, défaut 100000
-max_css_gzip_bytes = 14000   # plafond compressée, défaut 14000
+max_css_bytes = 120000       # plafond de la feuille, défaut 120000
+max_css_gzip_bytes = 16000   # plafond compressée, défaut 16000
+max_js_bytes = 24000         # JavaScript d'une page, défaut 24000
+max_js_gzip_bytes = 8000     # compressé, défaut 8000
 ```
 
 - `primary` : une des 22 palettes de Tailwind (`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`).
@@ -2502,8 +2504,19 @@ max_css_gzip_bytes = 14000   # plafond compressée, défaut 14000
 | `tag` | `<span>`, `<a>` | `secondary`, `success`, `info`, `warn`, `danger`, `contrast` |
 | `badge` | `<span>` | gravités de `tag` ; `small`, `large`, `xlarge` |
 | `avatar` | `<img>`, `<span>` (la première lettre de son texte) | `large`, `xlarge` ; `circle` |
+| `icon` | `<svg>` vide | un nom d'icône d'abord ; `sharp` ; `solid` ; `light`, `bold` ; `small`, `large`, `xlarge` ; `spin` |
+| `accordion` | `<details>` (`name` : un seul ouvert) | `outlined` |
+| `tabs` | `<div>` de `<details name>`, ou `<nav>` de liens (`aria-current="page"`) | `fluid` |
+| `dialog` | `<dialog>` avec `id` et un nom | `small`, `large`, `xlarge` ; `top`, `bottom` |
+| `drawer` | `<dialog>` avec `id` et un nom | `left` (défaut), `right`, `top`, `bottom` ; `large`, `full` |
+| `menu` | `<div>`, `<nav>` avec `id` | `top` ; `end` |
+| `popover` | `<div>`, `<section>`, `<aside>` avec `id` | `top` ; `end` |
+| `tooltip` | `<span>` dans un `<button>` ou un `<a>` | `top` (défaut), `bottom`, `left`, `right` |
+| `toast` | `<div>`, `<p>`, `<section>` | gravités de `message` ; `top-left`, `top-center`, `top-right` (défaut), `bottom-left`, `bottom-center`, `bottom-right` ; `sticky` |
 
-Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`, `fileupload` → `file`).
+`select` admet aussi `filter` : la liste filtrée (section suivante).
+
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast`).
 
 Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
 
@@ -2518,6 +2531,74 @@ Un gabarit (avec ou sans `[ui]`) ne contient aucun caractère de contrôle, sauf
 - `ui="error"` suit son champ `ui` dans le même formulaire : il est rendu seulement quand ce formulaire a échoué et que `request.error_field` nomme ce champ, reçoit `id="<action>-<champ>-error"`, et le champ reçoit `aria-describedby` vers lui. Un seul message par champ, fermé dans le même bloc (`{{#if}}`, `{{#each}}`), avec un texte ou une interpolation, sans `hidden` ni `aria-hidden`. Un `<input>`, `<select>`, `<textarea>` ou `<button>` sans `ui` placé entre le champ et le message le sépare de lui : refusé (le message parlerait du mauvais champ).
 - **Le formulaire qui a échoué.** Un formulaire qui contient un champ `ui` nommé porte un champ caché de plus, `_form`, son rang parmi les formulaires de la même action dans la page (1, 2...). L'échec garde l'action et ce rang dans `lingot_flash` ; au retour, seuls les champs et messages du formulaire de même action et de même rang sont marqués. Deux formulaires `like` dans un `{{#each}}`, un formulaire de connexion dans l'en-tête et un autre dans la page : un seul est marqué, et les `id` restent uniques. `_form` absent ou invalide (client qui poste à la main) vaut 1. `request.error_field` et `request.error` restent lisibles partout, pour les conditions écrites par l'auteur. Limite : le rang se lit sur la page rendue de nouveau ; si une ligne s'ajoute avant le formulaire entre l'envoi et le retour, la marque passe au voisin.
 - Contrastes et focus : ceux d'Aura, relevés là où Aura reste sous les seuils du WCAG (1.4.11, 3:1 pour un contour qui dit où est le champ). Le contour d'un champ et le fond d'un interrupteur éteint passent à `surface.500` (`surface.600` au survol ; en sombre `surface.500`, survol `surface.400`), le contour d'un champ invalide en clair à `red.600`, et l'anneau de focus des champs devient un trait plein de 2 px de la couleur primaire (Aura n'en dessine aucun). Ces écarts vivent dans `crates/lingot-ui/data/lingot.tokens`. La feuille ne retire aucun contour. Texte atténué lisible dans les deux modes : `text-surface-500 dark:text-surface-400`.
+
+### Icônes
+
+```html
+<button ui="button"><svg ui="icon plus"></svg> New project</button>
+<a ui="button text" href="/alerts"><svg ui="icon bell"></svg><span ui="tooltip">Notifications</span></a>
+<svg ui="icon heart solid large" class="text-red-500"></svg>
+```
+
+- Les 278 icônes d'ExhaustiveUI (`packages/icons`, MIT), chacune en deux styles : arrondi (défaut) et `sharp` ; trait (défaut) ou `solid` ; épaisseur `light`, normale ou `bold` (exclue avec `solid`). Taille `1em` : l'icône suit la taille du texte ; `small`, `large`, `xlarge` la changent, `spin` la fait tourner (arrêtée sous `prefers-reduced-motion`). Couleur : `currentColor`, donc `text-*`.
+- Le dessin est écrit dans la page à la vérification (`<path d="...">` dans le `<svg>`, avec `viewBox`, `width`, `height`, `fill`, `stroke`) : seules les icônes employées partent, sans requête ni police. L'élément s'écrit vide (`<svg ui="icon x"></svg>` ou `<svg ui="icon x" />`).
+- Nom inconnu : **E0517**, avec le voisin (`hom` → `home`), le nom d'ExhaustiveUI renommé (`star-fill` → `star` avec `solid`), l'alias courant (`close` → `times`, `settings` → `cog`, `delete` → `trash`), le préfixe `pi-` retiré ; les logos de marque ne sont pas fournis. Les noms sont listés dans la recette `interface`.
+- Accessibilité : une icône est décorative (`aria-hidden="true"`), sauf si elle porte `aria-label` ou `aria-labelledby` (`role="img"`). Un `<button>` ou un `<a>` qui ne contient qu'une icône doit avoir un nom : un texte `sr-only`, une infobulle, ou `aria-label` (**E0518**, `a <button> that holds only an icon has no name`). Un bouton `ui="button"` qui ne montre qu'une icône (hors infobulle et `sr-only`) devient carré (`ui-button-icon-only`).
+- Refusés (E0517) : `viewBox`, `fill`, `stroke`, `width`, `height`... écrits sur une icône (Lingot les pose) ; un contenu dans le `<svg>`.
+
+### Composants riches sans JavaScript
+
+Ils reposent sur des éléments et attributs du navigateur : `<details name>`, `popover`, `<dialog>` et les commandes `commandfor` / `command`.
+
+```html
+<button ui="button danger" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Delete</button>
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete the project?</h2>
+  <p>This cannot be undone.</p>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Cancel</button>
+    <form lingot-action="delete_project"><input type="hidden" name="id" value="{{project.id}}"><button ui="button danger">Delete</button></form>
+  </footer>
+</dialog>
+
+<button ui="button text" popovertarget="account">Account</button>
+<div ui="menu end" id="account">
+  <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+  <hr>
+  <form lingot-action="auth_logout"><button><svg ui="icon sign-out"></svg> Sign out</button></form>
+</div>
+
+<div ui="tabs">
+  <details name="plan" open><summary>Personal</summary><p>One seat.</p></details>
+  <details name="plan"><summary>Team</summary><p>Ten seats.</p></details>
+</div>
+
+{{#if request.result.id}}<div ui="toast success"><p>Published.</p></div>{{/if}}
+```
+
+- **Dialogue et tiroir.** `<dialog ui="dialog">` ou `ui="drawer"`, avec un `id` littéral et un nom (`aria-label` ou `aria-labelledby`, sinon **E0518**). Un bouton l'ouvre par `commandfor="<id>" command="show-modal"` et le ferme par `command="close"` (ou `request-close`) ; Échap ferme. Un premier titre est le titre, un `<footer>` porte les boutons, à droite.
+- **Menu et popover.** `ui="menu"` ou `ui="popover"`, avec un `id`, reçoivent `popover="auto"` ; un bouton `popovertarget="<id>"` les ouvre sous lui (`top` : au-dessus ; `end` : alignés à droite). Échap ou un clic ailleurs ferme. Dans un menu, `<a>`, `<button>` et `<form>` sont des entrées, `<hr>` un séparateur, un `<p>` un en-tête.
+- **Commandes.** `command` et `commandfor` vont ensemble, sur un `<button>`. Commandes admises : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover` ; une commande `--x` (qui demanderait un script) ou inconnue : **E0501**. Lingot ajoute `popovertarget` et `popovertargetaction` au bouton, et `popover="auto"` au dialogue : un navigateur sans commandes ouvre le dialogue en popover.
+- **Onglets.** `ui="tabs"` sur un `<div>` de `<details>` de même `name` : les `<summary>` forment la barre, un seul panneau est ouvert. Ou sur un `<nav>` de liens : l'onglet courant porte `aria-current="page"` (onglets entre pages).
+- **Accordéon.** `<details ui="accordion">` ; même `name` sur plusieurs : un seul ouvert.
+- **Infobulle.** `<span ui="tooltip">` dans un `<button>` ou un `<a>` (ailleurs : **E0517**) : visible au survol et au focus clavier, lue comme le nom du bouton.
+- **Notification.** `ui="toast"` : fixée dans un coin, elle s'efface après 6 s (pas au survol ni au focus) ; `sticky` la garde. Elle se rend dans un `{{#if}}`, d'ordinaire sur `request.result` après une action. `role="alert"` pour `error` et `warn`, sinon `status`.
+
+**Prise en charge et repli** (relevés sur MDN et caniuse, décembre 2026). `popover`, `<dialog>`, `<details name>` : tous les navigateurs actuels. Commandes `commandfor` : Chrome 135, Firefox 144, Safari 26.2 (Baseline décembre 2025) ; avant, le dialogue s'ouvre en popover non modal, sans fond. Onglets : `::details-content` (Chrome 131, Firefox 143, Safari 18.4) ; avant, panneaux empilés. Position du menu (`position-area`, Chrome 129, Firefox 147, Safari 26) ; avant, centré dans la fenêtre. Sans `@starting-style`, pas d'animation d'entrée.
+
+### Liste filtrée : le premier module JavaScript
+
+```html
+<label ui="label" for="country">Country</label>
+<select ui="select filter fluid" id="country" name="country" required>
+  <option value="">Choose a country</option>
+  <optgroup label="Europe"><option>France</option><option>Germany</option></optgroup>
+</select>
+```
+
+- Sans script, c'est un `<select>` natif. Avec, un module remplace sa vue par un champ `role="combobox"` et une `role="listbox"` (modèle du W3C APG, liste à complétion) : la frappe filtre les options (sans accents ni casse), ↓ ↑ Page↑ Page↓ déplacent, Entrée choisit, Échap ferme puis efface, Tab sort. Le `<select>` caché garde la valeur et part avec le formulaire ; libellé, `required`, `aria-invalid`, `aria-describedby` passent au champ. Une option vide donne le texte d'attente, `<optgroup>` les en-têtes.
+- Le module est servi par Lingot, jamais écrit par l'application : `/_lingot/ui/combobox.<empreinte>.js`, `text/javascript`, immuable, gzip, `ETag` ; chargé par `<script type="module">` avant `</body>`, sur les seules pages qui emploient `select filter`. La politique des pages reste `default-src 'self'` : ni script en ligne ni `eval`.
+- Options : celles de la page. Pas de source paginée côté serveur.
 
 ### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
 
@@ -2538,14 +2619,14 @@ Refusés : une classe hors de la liste (classe voisine proposée), une valeur ar
 - Seuls entrent les composants, options et utilitaires que les gabarits emploient. Minifiée ; en-tête de licence (ExhaustiveUI et Tailwind CSS, MIT).
 - Réponse : `text/css; charset=utf-8`, `Cache-Control: public, max-age=31536000, immutable`, `ETag`, `Vary: Accept-Encoding`, compressée en gzip (faite une fois, à la vérification) pour le client qui l'accepte (RFC 9110 : `gzip;q=0` refuse, `gzip` nommé l'emporte sur `*`), avec son propre `ETag` (`"<empreinte>-gz"`) ; `If-None-Match` comprend `W/` et `*`, `Content-Security-Policy: default-src 'none'; sandbox`. Une autre empreinte : 404.
 - La politique des pages ne change pas (`default-src 'self'`) : ni `<style>` ni `style=`.
-- `lingot check` affiche son poids : `stylesheet 29331 B (5207 B gzip)` ; `--json` : `css_bytes`, `css_gzip_bytes`.
+- `lingot check` affiche son poids et le JavaScript de la page la plus lourde : `stylesheet 39986 B (7176 B gzip), JavaScript at most 7502 B (2518 B gzip) on "/"` ; `--json` : `css_bytes`, `css_gzip_bytes`, `js_page`, `js_bytes`, `js_gzip_bytes`.
 
 ### Budget (E0521)
 
-La feuille pèse au plus `max_css_bytes` (100000) et `max_css_gzip_bytes` compressée (14000) : tous les composants et toutes leurs options en emploient 66 000 et 8 500, il reste la place des utilitaires d’Ne application. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
+La feuille pèse au plus `max_css_bytes` (120000) et `max_css_gzip_bytes` compressée (16000) : tous les composants et toutes leurs options en emploient 79 000 et 10 400, il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, le script de mise à jour en direct) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
 
 ### Référencement (E0520)
 
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
-**Limites.** Un seul préréglage (Aura) ; pas d'icônes ; pas de composants à JavaScript (liste déroulante filtrée, calendrier, dialogue) : `<select>` et `<input type="date">` natifs ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
+**Limites.** Un seul préréglage (Aura) ; pas de logos de marque ; un seul module JavaScript (liste filtrée, options de la page) : pas de calendrier (`<input type="date">` natif) ; la notification n'est pas annoncée par un lecteur d'écran quand elle est présente au chargement, et l'infobulle ne se ferme pas par Échap (WCAG 1.4.13) ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.

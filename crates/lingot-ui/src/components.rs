@@ -112,9 +112,10 @@ pub const COMPONENTS: &[Component] = &[
             ("size", &[("small", "ui-select-sm"), ("large", "ui-select-lg")]),
             ("filled", &[("filled", "ui-variant-filled")]),
             ("fluid", &[("fluid", "ui-select-fluid")]),
+            ("filter", &[("filter", "ui-select-filter")]),
         ],
         control: true,
-        about: "drop-down list (native `<select>`)",
+        about: "drop-down list (native `<select>`); `filter` adds a search box with a filtered list (a JavaScript module served by Lingot, the `<select>` works without it)",
     },
     Component {
         name: "checkbox",
@@ -276,6 +277,160 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "avatar: an image, or the first letter of its text",
     },
+    // Tranche 2 (9 décembre 2026) : icônes et composants riches, en HTML
+    // natif (`<details>`, `<dialog>`, `popover`), sans JavaScript.
+    Component {
+        name: "icon",
+        elements: &["svg"],
+        input_types: &[],
+        base: &["ui-icon"],
+        groups: &[
+            ("style", &[("sharp", "")]),
+            ("fill", &[("solid", "")]),
+            ("weight", &[("light", ""), ("bold", "")]),
+            (
+                "size",
+                &[
+                    ("small", "ui-icon-sm"),
+                    ("large", "ui-icon-lg"),
+                    ("xlarge", "ui-icon-xl"),
+                ],
+            ),
+            ("spin", &[("spin", "ui-icon-spin")]),
+        ],
+        control: false,
+        about: "icon of ExhaustiveUI, `<svg ui=\"icon check\"></svg>`: the name comes first, then the options",
+    },
+    Component {
+        name: "accordion",
+        elements: &["details"],
+        input_types: &[],
+        base: &["ui-accordion"],
+        groups: &[("variant", &[("outlined", "ui-accordion-outlined")])],
+        control: false,
+        about: "accordion panel: a `<details>` with its `<summary>`; the same `name` on several panels opens one at a time",
+    },
+    Component {
+        name: "tabs",
+        elements: &["div", "nav"],
+        input_types: &[],
+        base: &["ui-tabs"],
+        groups: &[("fluid", &[("fluid", "ui-tabs-fluid")])],
+        control: false,
+        about: "tabs: a `<div>` of `<details name=\"...\">` (one panel per tab), or a `<nav>` of links with `aria-current=\"page\"` on the current one",
+    },
+    Component {
+        name: "dialog",
+        elements: &["dialog"],
+        input_types: &[],
+        base: &["ui-dialog"],
+        groups: &[
+            (
+                "size",
+                &[
+                    ("small", "ui-dialog-sm"),
+                    ("large", "ui-dialog-lg"),
+                    ("xlarge", "ui-dialog-xl"),
+                ],
+            ),
+            ("position", &[("top", "ui-dialog-top"), ("bottom", "ui-dialog-bottom")]),
+        ],
+        control: false,
+        about: "modal dialog, opened by `<button commandfor=\"id\" command=\"show-modal\">`",
+    },
+    Component {
+        name: "drawer",
+        elements: &["dialog"],
+        input_types: &[],
+        base: &["ui-drawer"],
+        groups: &[
+            (
+                "position",
+                &[
+                    ("left", "ui-drawer-left"),
+                    ("right", "ui-drawer-right"),
+                    ("top", "ui-drawer-top"),
+                    ("bottom", "ui-drawer-bottom"),
+                ],
+            ),
+            ("size", &[("large", "ui-drawer-lg"), ("full", "ui-drawer-full")]),
+        ],
+        control: false,
+        about: "side panel (a modal `<dialog>` against an edge, left by default), opened like a dialog",
+    },
+    Component {
+        name: "menu",
+        elements: &["div", "nav"],
+        input_types: &[],
+        base: &["ui-menu"],
+        groups: &[
+            ("placement", &[("top", "ui-menu-top")]),
+            ("align", &[("end", "ui-menu-end")]),
+        ],
+        control: false,
+        about: "menu of links and buttons that pops up under the `<button popovertarget=\"id\">` that opens it",
+    },
+    Component {
+        name: "popover",
+        elements: &["div", "section", "aside"],
+        input_types: &[],
+        base: &["ui-popover"],
+        groups: &[
+            ("placement", &[("top", "ui-popover-top")]),
+            ("align", &[("end", "ui-popover-end")]),
+        ],
+        control: false,
+        about: "panel that pops up under the `<button popovertarget=\"id\">` that opens it",
+    },
+    Component {
+        name: "tooltip",
+        elements: &["span"],
+        input_types: &[],
+        base: &["ui-tooltip"],
+        groups: &[(
+            "position",
+            &[
+                ("top", "ui-tooltip-top"),
+                ("bottom", "ui-tooltip-bottom"),
+                ("left", "ui-tooltip-left"),
+                ("right", "ui-tooltip-right"),
+            ],
+        )],
+        control: false,
+        about: "tooltip: a `<span>` inside the `<button>` or `<a>` it describes, shown on hover and keyboard focus; its text is part of the name of that button or link",
+    },
+    Component {
+        name: "toast",
+        elements: &["div", "p", "section"],
+        input_types: &[],
+        base: &["ui-toast"],
+        groups: &[
+            (
+                "severity",
+                &[
+                    ("success", "ui-toast-success"),
+                    ("warn", "ui-toast-warn"),
+                    ("error", "ui-toast-error"),
+                    ("secondary", "ui-toast-secondary"),
+                    ("contrast", "ui-toast-contrast"),
+                ],
+            ),
+            (
+                "position",
+                &[
+                    ("top-left", "ui-toast-top-left"),
+                    ("top-center", "ui-toast-top-center"),
+                    ("top-right", "ui-toast-top-right"),
+                    ("bottom-left", "ui-toast-bottom-left"),
+                    ("bottom-center", "ui-toast-bottom-center"),
+                    ("bottom-right", "ui-toast-bottom-right"),
+                ],
+            ),
+            ("sticky", &[("sticky", "ui-toast-sticky")]),
+        ],
+        control: false,
+        about: "short-lived notification in a corner, for the message after an action (`{{#if request.result.id}}`); fades out after 6 seconds unless `sticky`, stays while hovered",
+    },
 ];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
@@ -293,6 +448,20 @@ const ALIASES: &[(&str, &str)] = &[
     ("panel", "card"),
     ("fileupload", "file"),
     ("upload", "file"),
+    ("autocomplete", "select"),
+    ("combobox", "select"),
+    ("tabview", "tabs"),
+    ("tab", "tabs"),
+    ("modal", "dialog"),
+    ("confirmdialog", "dialog"),
+    ("sidebar", "drawer"),
+    ("overlaypanel", "popover"),
+    ("tieredmenu", "menu"),
+    ("dropdownmenu", "menu"),
+    ("svgicon", "icon"),
+    ("pi", "icon"),
+    ("notification", "toast"),
+    ("snackbar", "toast"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -305,7 +474,26 @@ pub struct Expanded {
     pub control: bool,
     /// Attribut ajouté (nom, valeur) si l'auteur ne l'a pas écrit.
     pub attrs: Vec<(&'static str, &'static str)>,
+    /// Une icône : les attributs de son `<svg>` (posés par Lingot, que
+    /// l'auteur n'écrit pas) et son contenu, `<path d="..."/>`.
+    pub svg: Option<(Vec<(&'static str, String)>, String)>,
 }
+
+/// Attributs d'un `<svg ui="icon">` que Lingot pose.
+pub const ICON_ATTRS: &[&str] = &[
+    "viewbox",
+    "width",
+    "height",
+    "fill",
+    "stroke",
+    "stroke-width",
+    "stroke-linecap",
+    "stroke-linejoin",
+    "focusable",
+    "role",
+    "aria-hidden",
+    "xmlns",
+];
 
 /// Distance d'édition de Levenshtein, bornée aux mots courts.
 pub fn distance(a: &str, b: &str) -> usize {
@@ -421,6 +609,29 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
     }
     let mut classes: Vec<&'static str> = comp.base.to_vec();
     let mut taken: Vec<(&str, &str)> = Vec::new();
+    // Une icône : son nom d'abord.
+    let mut icon: Option<&'static crate::icons::Icon> = None;
+    if comp.name == "icon" {
+        let Some(n) = words.next() else {
+            return Err((
+                "an icon needs a name".into(),
+                "write its name after `icon`: `<svg ui=\"icon check\"></svg>`, then the options (`sharp`, `solid`, `light`, `bold`, `small`, `large`, `xlarge`, `spin`)".into(),
+            ));
+        };
+        let option = comp.groups.iter().any(|g| g.1.iter().any(|o| o.0 == n));
+        match crate::icons::get(n) {
+            Some(i) => icon = Some(i),
+            None if option => {
+                return Err((
+                    format!("an icon needs a name before its option `{n}`"),
+                    format!("write the name first: `ui=\"icon check {n}\"`"),
+                ));
+            }
+            None => {
+                return Err((format!("unknown icon `{}`", crate::shown(n)), crate::icons::suggest(n)));
+            }
+        }
+    }
     for word in words {
         let found = comp
             .groups
@@ -451,8 +662,11 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             ));
         }
         taken.push((group, word));
-        classes.push(class);
+        if !class.is_empty() {
+            classes.push(class);
+        }
     }
+    let has = |g: &str| taken.iter().any(|t| t.0 == g);
     let mut attrs = Vec::new();
     match comp.name {
         "switch" => attrs.push(("role", "switch")),
@@ -473,13 +687,65 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
                 },
             ));
         }
+        // Repli des navigateurs sans commandes d'invocation : le dialogue
+        // est aussi un `popover`, que `popovertarget` ouvre (non modal).
+        "dialog" | "menu" | "popover" => attrs.push(("popover", "auto")),
+        "drawer" => {
+            if !has("position") {
+                classes.insert(1, "ui-drawer-left");
+            }
+            attrs.push(("popover", "auto"));
+        }
+        "tooltip" if !has("position") => classes.insert(1, "ui-tooltip-top"),
+        "toast" => {
+            let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);
+            if sev.is_none() {
+                classes.insert(1, "ui-toast-info");
+            }
+            if !has("position") {
+                classes.push("ui-toast-top-right");
+            }
+            attrs.push((
+                "role",
+                if matches!(sev, Some("error" | "warn")) {
+                    "alert"
+                } else {
+                    "status"
+                },
+            ));
+        }
         _ => {}
     }
+    let w = |o: &str| taken.iter().any(|t| t.1 == o);
+    let svg = match icon {
+        Some(i) => {
+            if w("solid") && (w("light") || w("bold")) {
+                return Err((
+                    "options `solid` and a weight exclude each other".to_string(),
+                    "a solid icon has no stroke weight: remove `light` or `bold`, or `solid`".to_string(),
+                ));
+            }
+            let look = crate::icons::Look {
+                sharp: w("sharp"),
+                solid: w("solid"),
+                weight: if w("light") {
+                    0
+                } else if w("bold") {
+                    2
+                } else {
+                    1
+                },
+            };
+            Some(crate::icons::render(i, look))
+        }
+        None => None,
+    };
     Ok(Expanded {
         component: comp.name,
         classes,
         control: comp.control,
         attrs,
+        svg,
     })
 }
 

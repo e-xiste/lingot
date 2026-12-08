@@ -1,0 +1,820 @@
+/* Composants riches d'ExhaustiveUI, tranche 2 de Lingot (9 décembre 2026) :
+   icône, accordéon, onglets, dialogue, tiroir, menu, panneau surgissant,
+   infobulle, notification, liste filtrée. Rendus sur les éléments natifs
+   (`<details>`, `<dialog>`, attribut `popover`), sans JavaScript, sauf la
+   liste filtrée (module `combobox`, amélioration progressive).
+   Jetons d'ExhaustiveUI (MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG,
+   (c) 2016-2026 PrimeTek), mêmes valeurs ; la structure change. Une règle
+   ne sort que si toutes ses classes sont employées par l'application. */
+
+/* Icône : un `<svg>` écrit dans la page, à la taille et à la couleur du
+   texte (règles de `p-icon`). */
+.ui-icon {
+    display: inline-block;
+    width: 1em;
+    height: 1em;
+    vertical-align: -0.125em;
+    flex-shrink: 0;
+}
+
+.ui-icon-sm {
+    width: 0.875em;
+    height: 0.875em;
+}
+
+.ui-icon-lg {
+    width: 1.25em;
+    height: 1.25em;
+}
+
+.ui-icon-xl {
+    width: 1.5em;
+    height: 1.5em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ui-icon-spin {
+        animation: ui-icon-spin 1s linear infinite;
+    }
+}
+
+@keyframes ui-icon-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+/* Accordéon : un `<details>` et son `<summary>`. Le même `name` sur
+   plusieurs panneaux n'en ouvre qu'un à la fois. */
+.ui-accordion {
+    border-style: solid;
+    border-width: dt('accordion.panel.border.width');
+    border-color: dt('accordion.panel.border.color');
+    background: dt('accordion.content.background');
+    color: dt('accordion.content.color');
+    padding-inline: 1.125rem;
+}
+
+.ui-accordion > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    margin-inline: -1.125rem;
+    padding: dt('accordion.header.padding');
+    background: dt('accordion.header.background');
+    color: dt('accordion.header.color');
+    font-weight: dt('accordion.header.font.weight');
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    transition: color dt('accordion.transition.duration');
+}
+
+.ui-accordion > summary::-webkit-details-marker {
+    display: none;
+}
+
+/* Le chevron d'ExhaustiveUI, dessiné par deux bordures. */
+.ui-accordion > summary::after {
+    content: '';
+    flex-shrink: 0;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-inline-end: 0.25rem;
+    border-right: 2px solid dt('accordion.header.toggle.icon.color');
+    border-bottom: 2px solid dt('accordion.header.toggle.icon.color');
+    transform: translateY(-25%) rotate(45deg);
+    transition: transform dt('accordion.transition.duration');
+}
+
+.ui-accordion > summary:hover {
+    color: dt('accordion.header.hover.color');
+}
+
+.ui-accordion[open] > summary {
+    color: dt('accordion.header.active.color');
+}
+
+.ui-accordion[open] > summary::after {
+    transform: translateY(25%) rotate(225deg);
+}
+
+.ui-accordion > summary:focus-visible {
+    outline: dt('accordion.header.focus.ring.width') dt('accordion.header.focus.ring.style') dt('accordion.header.focus.ring.color');
+    outline-offset: dt('accordion.header.focus.ring.offset');
+}
+
+.ui-accordion[open] {
+    padding-bottom: 1.125rem;
+}
+
+.ui-accordion-outlined {
+    border-width: 1px;
+    border-radius: dt('content.border.radius');
+}
+
+.ui-accordion-outlined + .ui-accordion-outlined {
+    margin-top: 0.5rem;
+}
+
+/* Onglets : un `<div>` de `<details name="...">`, les titres en ligne, le
+   panneau ouvert dessous (`::details-content`). Sans lui, les panneaux
+   s'empilent, comme un accordéon. */
+.ui-tabs {
+    background: dt('tabs.tablist.background');
+}
+
+.ui-tabs > details > summary,
+nav.ui-tabs > a {
+    display: flex;
+    align-items: center;
+    gap: dt('tabs.tab.gap');
+    padding: dt('tabs.tab.padding');
+    border-style: solid;
+    border-width: dt('tabs.tab.border.width');
+    border-color: dt('tabs.tab.border.color');
+    background: dt('tabs.tab.background');
+    color: dt('tabs.tab.color');
+    font-weight: dt('tabs.tab.font.weight');
+    text-decoration: none;
+    white-space: nowrap;
+    list-style: none;
+    cursor: pointer;
+    user-select: none;
+    transition:
+        color dt('tabs.transition.duration'),
+        border-color dt('tabs.transition.duration');
+}
+
+.ui-tabs > details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.ui-tabs > details > summary:hover,
+nav.ui-tabs > a:hover {
+    color: dt('tabs.tab.hover.color');
+}
+
+.ui-tabs > details[open] > summary,
+nav.ui-tabs > a[aria-current='page'] {
+    color: dt('tabs.tab.active.color');
+    border-color: dt('tabs.tab.active.border.color');
+    box-shadow: inset 0 -1px 0 dt('tabs.active.bar.background');
+}
+
+.ui-tabs > details > summary:focus-visible,
+nav.ui-tabs > a:focus-visible {
+    outline: dt('tabs.tab.focus.ring.width') dt('tabs.tab.focus.ring.style') dt('tabs.tab.focus.ring.color');
+    outline-offset: dt('tabs.tab.focus.ring.offset');
+}
+
+nav.ui-tabs > a {
+    margin: dt('tabs.tab.margin');
+}
+
+nav.ui-tabs {
+    display: flex;
+    overflow-x: auto;
+    border-style: solid;
+    border-width: dt('tabs.tablist.border.width');
+    border-color: dt('tabs.tablist.border.color');
+}
+
+.ui-tabs-fluid > details > summary,
+nav.ui-tabs-fluid > a {
+    flex: 1 1 0;
+    justify-content: center;
+}
+
+@supports selector(::details-content) {
+    .ui-tabs {
+        display: flex;
+        flex-wrap: wrap;
+    }
+
+    .ui-tabs > details {
+        display: contents;
+    }
+
+    /* La ligne sous les titres, jusqu'au bord. */
+    .ui-tabs::after {
+        content: '';
+        flex: 1 1 0;
+        border-bottom: 1px solid dt('tabs.tablist.border.color');
+    }
+
+    .ui-tabs > details[open] > summary {
+        cursor: default;
+    }
+
+    .ui-tabs > details::details-content {
+        order: 1;
+        flex-basis: 100%;
+        padding: dt('tabs.tabpanel.padding');
+        background: dt('tabs.tabpanel.background');
+        color: dt('tabs.tabpanel.color');
+    }
+
+    .ui-tabs > details:not([open])::details-content {
+        display: none;
+    }
+}
+
+/* Dialogue : un `<dialog>` modal, ouvert par `command="show-modal"`. Il
+   est aussi un `popover` : un navigateur sans commandes d'invocation
+   l'ouvre par `popovertarget`, non modal. */
+.ui-dialog {
+    width: min(32rem, calc(100vw - 2rem));
+    max-height: calc(100dvh - 2rem);
+    margin: auto;
+    padding: dt('dialog.header.padding');
+    background: dt('dialog.background');
+    color: dt('dialog.color');
+    border: 1px solid dt('dialog.border.color');
+    border-radius: dt('dialog.border.radius');
+    box-shadow: dt('dialog.shadow');
+    overflow: auto;
+}
+
+.ui-dialog:is([open], :popover-open),
+.ui-drawer:is([open], :popover-open) {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+}
+
+.ui-dialog::backdrop,
+.ui-drawer::backdrop {
+    background: dt('mask.background');
+}
+
+.ui-dialog > :is(h1, h2, h3):first-child {
+    font-size: dt('dialog.title.font.size');
+    font-weight: dt('dialog.title.font.weight');
+}
+
+.ui-drawer > :is(h1, h2, h3):first-child {
+    font-size: dt('drawer.title.font.size');
+    font-weight: dt('drawer.title.font.weight');
+}
+
+.ui-dialog > footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: dt('dialog.footer.gap');
+}
+
+.ui-drawer > footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: auto;
+}
+
+.ui-dialog-sm {
+    width: min(24rem, calc(100vw - 2rem));
+}
+
+.ui-dialog-lg {
+    width: min(48rem, calc(100vw - 2rem));
+}
+
+.ui-dialog-xl {
+    width: min(64rem, calc(100vw - 2rem));
+}
+
+.ui-dialog-top {
+    margin-top: 2rem;
+}
+
+.ui-dialog-bottom {
+    margin-bottom: 2rem;
+}
+
+/* Tiroir : un dialogue contre un bord. */
+.ui-drawer {
+    margin: 0;
+    max-width: none;
+    max-height: none;
+    padding: dt('drawer.header.padding');
+    background: dt('drawer.background');
+    color: dt('drawer.color');
+    border: 0 solid dt('drawer.border.color');
+    box-shadow: dt('drawer.shadow');
+    overflow: auto;
+}
+
+.ui-drawer-left {
+    inset: 0 auto 0 0;
+    width: min(20rem, 100vw);
+    height: 100%;
+    border-right-width: 1px;
+}
+
+.ui-drawer-right {
+    inset: 0 0 0 auto;
+    width: min(20rem, 100vw);
+    height: 100%;
+    border-left-width: 1px;
+}
+
+.ui-drawer-top {
+    inset: 0 0 auto 0;
+    width: 100%;
+    height: auto;
+    max-height: 80dvh;
+    border-bottom-width: 1px;
+}
+
+.ui-drawer-bottom {
+    inset: auto 0 0 0;
+    width: 100%;
+    height: auto;
+    max-height: 80dvh;
+    border-top-width: 1px;
+}
+
+.ui-drawer-lg.ui-drawer-left,
+.ui-drawer-lg.ui-drawer-right {
+    width: min(32rem, 100vw);
+}
+
+.ui-drawer-full {
+    width: 100vw;
+    height: 100%;
+    max-height: none;
+}
+
+/* Menu et panneau surgissant : l'attribut `popover`, placés sous le bouton
+   qui les ouvre (ancre implicite de `popovertarget`). Sans positionnement
+   par ancre, au centre de la fenêtre. */
+.ui-menu,
+.ui-popover {
+    background: dt('menu.background');
+    color: dt('menu.color');
+    border: 1px solid dt('menu.border.color');
+    border-radius: dt('menu.border.radius');
+    box-shadow: dt('menu.shadow');
+}
+
+.ui-popover {
+    max-width: min(24rem, calc(100vw - 1rem));
+    padding: dt('popover.content.padding');
+    background: dt('popover.background');
+    color: dt('popover.color');
+    border-color: dt('popover.border.color');
+    border-radius: dt('popover.border.radius');
+    box-shadow: dt('popover.shadow');
+}
+
+.ui-menu {
+    min-width: 12rem;
+    padding: dt('menu.list.padding');
+}
+
+.ui-menu:popover-open {
+    display: flex;
+    flex-direction: column;
+    gap: dt('menu.list.gap');
+}
+
+.ui-menu form {
+    display: contents;
+}
+
+.ui-menu :is(a, button) {
+    display: flex;
+    align-items: center;
+    gap: dt('menu.item.gap');
+    width: 100%;
+    padding: dt('menu.item.padding');
+    border: 0;
+    border-radius: dt('menu.item.border.radius');
+    background: transparent;
+    color: dt('menu.item.color');
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.ui-menu :is(a, button):is(:hover, :focus-visible) {
+    background: dt('menu.item.focus.background');
+    color: dt('menu.item.focus.color');
+}
+
+.ui-menu :is(a, button):focus-visible {
+    outline-offset: -2px;
+}
+
+.ui-menu .ui-icon {
+    color: dt('menu.item.icon.color');
+}
+
+.ui-menu hr {
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid dt('menu.separator.border.color');
+}
+
+.ui-menu :is(h2, h3, p):first-child {
+    padding: dt('menu.item.padding');
+    font-size: 0.875rem;
+    font-weight: 600;
+    color: dt('text.muted.color');
+}
+
+@supports (position-area: bottom) {
+    .ui-menu,
+    .ui-popover {
+        inset: auto;
+        margin: 0.25rem 0;
+        position-area: bottom span-right;
+        position-try-fallbacks: flip-block, flip-inline;
+    }
+
+    .ui-menu-end,
+    .ui-popover-end {
+        position-area: bottom span-left;
+    }
+
+    .ui-menu-top,
+    .ui-popover-top {
+        position-area: top span-right;
+    }
+
+    .ui-menu-top.ui-menu-end,
+    .ui-popover-top.ui-popover-end {
+        position-area: top span-left;
+    }
+}
+
+/* Entrée en fondu des surcouches (sortie immédiate). */
+@media (prefers-reduced-motion: no-preference) {
+    .ui-dialog:is([open], :popover-open),
+    .ui-menu:popover-open,
+    .ui-popover:popover-open {
+        transition:
+            opacity 0.15s,
+            transform 0.15s;
+    }
+
+    .ui-drawer:is([open], :popover-open) {
+        transition: transform 0.25s;
+    }
+}
+
+@starting-style {
+    .ui-dialog:is([open], :popover-open) {
+        opacity: 0;
+        transform: scale(0.96);
+    }
+
+    .ui-menu:popover-open,
+    .ui-popover:popover-open {
+        opacity: 0;
+        transform: translateY(-0.25rem);
+    }
+
+    .ui-drawer-left:is([open], :popover-open) {
+        transform: translateX(-100%);
+    }
+
+    .ui-drawer-right:is([open], :popover-open) {
+        transform: translateX(100%);
+    }
+
+    .ui-drawer-top:is([open], :popover-open) {
+        transform: translateY(-100%);
+    }
+
+    .ui-drawer-bottom:is([open], :popover-open) {
+        transform: translateY(100%);
+    }
+}
+
+/* Infobulle : un `<span>` dans le bouton ou le lien qu'il décrit. Caché,
+   il garde sa place dans l'arbre d'accessibilité (son texte nomme le
+   bouton) et ne déborde pas de la page ; au survol ou au focus clavier, il
+   se montre. */
+:where(:has(> .ui-tooltip)) {
+    position: relative;
+}
+
+.ui-button-icon-only > .ui-icon {
+    width: 1.125em;
+    height: 1.125em;
+}
+
+.ui-button:has(> .ui-tooltip) {
+    overflow: visible;
+}
+
+.ui-tooltip {
+    position: absolute;
+    z-index: 30;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.25rem;
+    letter-spacing: normal;
+    text-align: center;
+    text-transform: none;
+    text-decoration: none;
+    background: dt('tooltip.background');
+    color: dt('tooltip.color');
+    border-radius: dt('tooltip.border.radius');
+    box-shadow: dt('tooltip.shadow');
+    transition: opacity 0.15s;
+}
+
+:is(:hover, :focus-visible) > .ui-tooltip {
+    width: max-content;
+    max-width: dt('tooltip.max.width');
+    height: auto;
+    margin: 0;
+    padding: dt('tooltip.padding');
+    overflow: visible;
+    clip-path: none;
+    white-space: normal;
+    opacity: 1;
+}
+
+.ui-tooltip-top {
+    bottom: calc(100% + dt('tooltip.gutter'));
+    left: 50%;
+    translate: -50% 0;
+}
+
+.ui-tooltip-bottom {
+    top: calc(100% + dt('tooltip.gutter'));
+    left: 50%;
+    translate: -50% 0;
+}
+
+.ui-tooltip-left {
+    right: calc(100% + dt('tooltip.gutter'));
+    top: 50%;
+    translate: 0 -50%;
+}
+
+.ui-tooltip-right {
+    left: calc(100% + dt('tooltip.gutter'));
+    top: 50%;
+    translate: 0 -50%;
+}
+
+/* Notification : posée dans un coin, elle s'efface après six secondes,
+   sauf `sticky` ; le survol ou le focus la retiennent. */
+.ui-toast {
+    position: fixed;
+    z-index: 40;
+    display: flex;
+    align-items: flex-start;
+    gap: dt('toast.content.gap');
+    width: min(dt('toast.width'), calc(100vw - 2rem));
+    padding: dt('toast.content.padding');
+    border: dt('toast.border.width') solid;
+    border-radius: dt('toast.border.radius');
+    backdrop-filter: blur(dt('toast.blur'));
+    font-size: dt('toast.summary.font.size');
+    font-weight: dt('toast.summary.font.weight');
+    animation: ui-toast 6s forwards;
+}
+
+.ui-toast:is(:hover, :focus-within) {
+    animation-play-state: paused;
+}
+
+.ui-toast-sticky {
+    animation: ui-toast-sticky 0.3s;
+}
+
+.ui-toast > .ui-icon {
+    width: dt('toast.icon.size');
+    height: dt('toast.icon.size');
+    margin-top: 0.125rem;
+}
+
+.ui-toast small {
+    display: block;
+    font-size: dt('toast.detail.font.size');
+    font-weight: dt('toast.detail.font.weight');
+}
+
+@keyframes ui-toast {
+    0% {
+        opacity: 0;
+    }
+
+    5% {
+        opacity: 1;
+    }
+
+    92% {
+        opacity: 1;
+    }
+
+    100% {
+        opacity: 0;
+        visibility: hidden;
+    }
+}
+
+@keyframes ui-toast-sticky {
+    from {
+        opacity: 0;
+    }
+}
+
+.ui-toast-top-right {
+    top: 1rem;
+    right: 1rem;
+}
+
+.ui-toast-top-left {
+    top: 1rem;
+    left: 1rem;
+}
+
+.ui-toast-top-center {
+    top: 1rem;
+    left: 50%;
+    translate: -50% 0;
+}
+
+.ui-toast-bottom-right {
+    bottom: 1rem;
+    right: 1rem;
+}
+
+.ui-toast-bottom-left {
+    bottom: 1rem;
+    left: 1rem;
+}
+
+.ui-toast-bottom-center {
+    bottom: 1rem;
+    left: 50%;
+    translate: -50% 0;
+}
+
+.ui-toast-info {
+    background: dt('toast.info.background');
+    border-color: dt('toast.info.border.color');
+    color: dt('toast.info.color');
+    box-shadow: dt('toast.info.shadow');
+}
+
+.ui-toast-success {
+    background: dt('toast.success.background');
+    border-color: dt('toast.success.border.color');
+    color: dt('toast.success.color');
+    box-shadow: dt('toast.success.shadow');
+}
+
+.ui-toast-warn {
+    background: dt('toast.warn.background');
+    border-color: dt('toast.warn.border.color');
+    color: dt('toast.warn.color');
+    box-shadow: dt('toast.warn.shadow');
+}
+
+.ui-toast-error {
+    background: dt('toast.error.background');
+    border-color: dt('toast.error.border.color');
+    color: dt('toast.error.color');
+    box-shadow: dt('toast.error.shadow');
+}
+
+.ui-toast-secondary {
+    background: dt('toast.secondary.background');
+    border-color: dt('toast.secondary.border.color');
+    color: dt('toast.secondary.color');
+    box-shadow: dt('toast.secondary.shadow');
+}
+
+.ui-toast-contrast {
+    background: dt('toast.contrast.background');
+    border-color: dt('toast.contrast.border.color');
+    color: dt('toast.contrast.color');
+    box-shadow: dt('toast.contrast.shadow');
+}
+
+.ui-toast-info small,
+.ui-toast-success small,
+.ui-toast-warn small,
+.ui-toast-error small {
+    color: dt('toast.info.detail.color');
+}
+
+/* Liste filtrée : le module `combobox` remplace à l'écran un
+   `<select class="ui-select-filter">` par un champ et une liste (rôles
+   `combobox` et `listbox`). */
+.ui-combobox {
+    position: relative;
+    display: inline-block;
+}
+
+.ui-combobox-fluid {
+    display: block;
+    width: 100%;
+}
+
+.ui-combobox-input {
+    width: 100%;
+    padding-inline-end: dt('autocomplete.dropdown.width');
+}
+
+.ui-combobox::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: 1rem;
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border-right: 1.5px solid dt('form.field.icon.color');
+    border-bottom: 1.5px solid dt('form.field.icon.color');
+    transform: translateY(-70%) rotate(45deg);
+    pointer-events: none;
+}
+
+.ui-combobox-list {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 2px);
+    left: 0;
+    display: flex;
+    flex-direction: column;
+    gap: dt('autocomplete.list.gap');
+    min-width: 100%;
+    max-height: 15rem;
+    margin: 0;
+    padding: dt('autocomplete.list.padding');
+    overflow: auto;
+    list-style: none;
+    background: dt('autocomplete.overlay.background');
+    color: dt('autocomplete.overlay.color');
+    border: 1px solid dt('autocomplete.overlay.border.color');
+    border-radius: dt('autocomplete.overlay.border.radius');
+    box-shadow: dt('autocomplete.overlay.shadow');
+}
+
+.ui-combobox-list[hidden] {
+    display: none;
+}
+
+.ui-combobox-option {
+    padding: dt('autocomplete.option.padding');
+    border-radius: dt('autocomplete.option.border.radius');
+    color: dt('autocomplete.option.color');
+    cursor: pointer;
+}
+
+.ui-combobox-option:hover,
+.ui-combobox-option[aria-selected='true'] {
+    background: dt('autocomplete.option.focus.background');
+    color: dt('autocomplete.option.focus.color');
+}
+
+.ui-combobox-chosen {
+    background: dt('autocomplete.option.selected.background');
+    color: dt('autocomplete.option.selected.color');
+}
+
+.ui-combobox-chosen[aria-selected='true'] {
+    background: dt('autocomplete.option.selected.focus.background');
+    color: dt('autocomplete.option.selected.focus.color');
+}
+
+.ui-combobox-option[aria-disabled='true'] {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.ui-combobox-group {
+    padding: dt('autocomplete.option.group.padding');
+    background: dt('autocomplete.option.group.background');
+    color: dt('autocomplete.option.group.color');
+    font-weight: dt('autocomplete.option.group.font.weight');
+    font-size: 0.75rem;
+    letter-spacing: 0.025em;
+    text-transform: uppercase;
+}
+
+@media (forced-colors: active) {
+    .ui-combobox-option[aria-selected='true'] {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}

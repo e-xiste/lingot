@@ -393,7 +393,7 @@ pub fn check(src: &SourceSet) -> Checked {
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
     // Composants et classes des gabarits, feuille de l'application, liée
     // avant `</head>` (section « Composants d'interface »).
-    let stylesheet = match &config {
+    let mut stylesheet = match &config {
         Some(cfg) => ui::stylesheet(cfg.ui.as_ref(), &mut templates, &files, toml_file as u32, &mut errs),
         None => None,
     };
@@ -565,6 +565,9 @@ pub fn check(src: &SourceSet) -> Checked {
     pages::image_sources(&mut c, &downloads, &templates);
     if config.as_ref().is_some_and(|cfg| cfg.ui.is_some()) {
         ui::seo(&d.pages, &templates, &files, &mut c.errs);
+    }
+    if let (Some(ui_cfg), Some(sheet)) = (config.as_ref().and_then(|cfg| cfg.ui.as_ref()), stylesheet.as_mut()) {
+        ui::page_scripts(&d.pages, &templates, &files, ui_cfg, sheet, &mut c.errs);
     }
 
     // Un historique ne garde jamais un jeton tiré par `random_token()`.

@@ -624,7 +624,13 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
-            "ui.theme" | "ui.primary" | "ui.dark" | "ui.max_css_bytes" | "ui.max_css_gzip_bytes" => {
+            "ui.theme"
+            | "ui.primary"
+            | "ui.dark"
+            | "ui.max_css_bytes"
+            | "ui.max_css_gzip_bytes"
+            | "ui.max_js_bytes"
+            | "ui.max_js_gzip_bytes" => {
                 if let Some(ui) = cfg.ui.as_mut()
                     && let Err((msg, fix)) = ui_key(ui, key, val, as_str(val))
                 {
@@ -656,7 +662,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -799,6 +805,8 @@ const KEYS: &[&str] = &[
     "ui.dark",
     "ui.max_css_bytes",
     "ui.max_css_gzip_bytes",
+    "ui.max_js_bytes",
+    "ui.max_js_gzip_bytes",
 ];
 
 /// Une clé de `[ui]`. Rend (message, correction) si elle est refusée.
@@ -858,13 +866,12 @@ fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Resu
         _ => {
             let (lo, hi) = (1_000usize, 1_000_000usize);
             match val.replace('_', "").parse::<usize>() {
-                Ok(n) if (lo..=hi).contains(&n) => {
-                    if key == "max_css_bytes" {
-                        ui.max_css_bytes = n
-                    } else {
-                        ui.max_css_gzip_bytes = n
-                    }
-                }
+                Ok(n) if (lo..=hi).contains(&n) => match key {
+                    "max_css_bytes" => ui.max_css_bytes = n,
+                    "max_css_gzip_bytes" => ui.max_css_gzip_bytes = n,
+                    "max_js_bytes" => ui.max_js_bytes = n,
+                    _ => ui.max_js_gzip_bytes = n,
+                },
                 _ => {
                     return Err((
                         format!("`{key}` must be a number of bytes between {lo} and {hi}"),

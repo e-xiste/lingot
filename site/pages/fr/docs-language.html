@@ -278,7 +278,7 @@ note.likes.other = "{count} j'aime"
 </ul>
 
 <h2 id="interface">Composants d'interface</h2>
-<p>Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants de formulaire et de base d'ExhaustiveUI (thème Aura), en HTML natif et sans JavaScript, et un sous-ensemble fermé des utilitaires de Tailwind 4. Sans <code>[ui]</code>, rien ne change.</p>
+<p>Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants d'ExhaustiveUI (thème Aura) en HTML natif, ses 278 icônes, et un sous-ensemble fermé des utilitaires de Tailwind 4. Aucun composant n'envoie de JavaScript, sauf la liste filtrée. Sans <code>[ui]</code>, rien ne change.</p>
 ```toml
 # lingot.toml
 [ui]
@@ -304,8 +304,46 @@ dark = "auto"        # auto (selon le système), light ou dark
 <li>Classes : utilitaires de Tailwind 4, noms et valeurs exacts (mise en page, espacements, texte, couleurs des 22 palettes et du thème, bordures, arrondis, ombres), avec <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> et <code>dark:</code>. Une classe hors de la liste, une valeur arbitraire <code>[...]</code> ou une interpolation dans <code>class</code> ne compilent pas (E0519), avec la classe voisine proposée.</li>
 <li>La feuille ne contient que ce que les gabarits emploient. Elle est liée seule avant <code>&lt;/head&gt;</code>, servie sous un nom à empreinte, gardée un an par le navigateur (<code>immutable</code>) et compressée en gzip. La politique de contenu ne change pas : ni <code>&lt;style&gt;</code> ni <code>style=</code>. <code>lingot check</code> affiche son poids.</li>
 <li>Contours des champs et focus relevés au-dessus d'Aura pour atteindre 3:1 (WCAG 1.4.11). Texte atténué : <code>text-surface-500 dark:text-surface-400</code>.</li>
-<li>Budget : 100 000 octets, 14 000 compressés par défaut (tous les composants en emploient 66 000 et 8 500) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>) ; au-delà, la vérification échoue (E0521). Chaque page a <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> et un <code>&lt;h1&gt;</code>, chaque image <code>alt</code>, <code>width</code> et <code>height</code> (E0520).</li>
-<li>Limites : un seul thème, pas d'icônes, pas de composant qui demanderait du JavaScript (liste filtrée, calendrier, dialogue) : <code>&lt;select&gt;</code> et <code>&lt;input type="date"&gt;</code> natifs.</li>
+<li>Budget : 120 000 octets, 16 000 compressés par défaut (tous les composants en emploient 79 000 et 10 400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), et 24 000 octets de JavaScript par page, 8 000 compressés (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>) ; au-delà, la vérification échoue (E0521). Chaque page a <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> et un <code>&lt;h1&gt;</code>, chaque image <code>alt</code>, <code>width</code> et <code>height</code> (E0520).</li>
+<li>Limites : un seul thème, pas de logos de marque, pas de calendrier (<code>&lt;input type="date"&gt;</code> natif), la liste filtrée ne lit que les options de la page.</li>
+</ul>
+
+<h3 id="interface-riche">Icônes, dialogues, menus, onglets</h3>
+```html
+<button ui="button danger" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Supprimer</button>
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Supprimer la note ?</h2>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Annuler</button>
+    <form lingot-action="delete_note"><input type="hidden" name="id" value="{{note.id}}"><button ui="button danger">Supprimer</button></form>
+  </footer>
+</dialog>
+
+<button ui="button text" popovertarget="account"><svg ui="icon user"></svg> Compte</button>
+<div ui="menu end" id="account">
+  <a href="/settings"><svg ui="icon cog"></svg> Réglages</a>
+  <hr>
+  <form lingot-action="auth_logout"><button><svg ui="icon sign-out"></svg> Déconnexion</button></form>
+</div>
+
+<a ui="button text" href="/alerts"><svg ui="icon bell"></svg><span ui="tooltip">Alertes</span></a>
+
+<div ui="tabs">
+  <details name="period" open><summary>Semaine</summary><p>…</p></details>
+  <details name="period"><summary>Mois</summary><p>…</p></details>
+</div>
+
+<label ui="label">Pays <select ui="select filter fluid" name="country">
+  <option value="">Choisir un pays</option><option>France</option><option>Germany</option>
+</select></label>
+
+{{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>Enregistré.</p></div>{{/if}}
+```
+<ul>
+<li>Icônes : <code>&lt;svg ui="icon nom"&gt;</code> vide ; options <code>sharp</code>, <code>solid</code>, <code>light</code>, <code>bold</code>, <code>small</code>, <code>large</code>, <code>xlarge</code>, <code>spin</code>. Le dessin est écrit dans la page à la vérification : seules les icônes employées partent, sans police ni requête. Un nom inconnu ne compile pas, avec le voisin proposé (E0517). Une icône est décorative (<code>aria-hidden</code>) ; un bouton qui n'a qu'une icône doit avoir un nom, infobulle, texte <code>sr-only</code> ou <code>aria-label</code> (E0518), et devient carré.</li>
+<li>Dialogue et tiroir (<code>ui="drawer right"</code>) : un <code>&lt;dialog&gt;</code> avec <code>id</code> et un nom, ouvert par <code>commandfor</code> et <code>command="show-modal"</code>, fermé par <code>command="close"</code> ou Échap. Menu et popover : <code>popovertarget</code>, sous le bouton ; Échap ou un clic ailleurs ferme. Onglets : des <code>&lt;details&gt;</code> de même <code>name</code>, ou un <code>&lt;nav&gt;</code> de liens avec <code>aria-current="page"</code>. Accordéon : <code>&lt;details ui="accordion"&gt;</code>. Notification : coin de l'écran, effacée après 6 s.</li>
+<li>Rien de tout cela n'exécute de script : ce sont des éléments du navigateur. Les commandes (<code>commandfor</code>) datent de Chrome 135, Firefox 144 et Safari 26.2 ; avant, Lingot ajoute <code>popovertarget</code> et le dialogue s'ouvre sans fond. Avant <code>::details-content</code>, les onglets s'empilent ; avant <code>position-area</code>, le menu s'ouvre au milieu de la fenêtre.</li>
+<li>Liste filtrée : <code>ui="select filter"</code>. Sans script, un <code>&lt;select&gt;</code> ordinaire. Avec, un champ où la frappe filtre les options, au clavier (flèches, Entrée, Échap) et lu par les lecteurs d'écran (<code>combobox</code> du W3C). C'est le seul module JavaScript : servi par Lingot, jamais écrit par l'application, 7,5 Ko (2,5 Ko compressés), chargé sur les seules pages qui l'emploient, sans script en ligne ni <code>eval</code>.</li>
 </ul>
 
 <h2 id="fichiers">Fichiers téléversés</h2>

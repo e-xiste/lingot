@@ -4,7 +4,10 @@ Third-party data in this folder
 aura.tokens and exhaustive/*.css are taken from ExhaustiveUI (the Aura
 preset and the button, inputtext, textarea, tag, badge and avatar styles),
 imported by scripts/import-exhaustive-ui.mjs and pruned by
-scripts/prune-ui-tokens.py. native.css and base.css use its design tokens.
+scripts/prune-ui-tokens.py. native.css, rich.css and base.css use its design
+tokens. icons.z holds the icons of its packages/icons (Round and Sharp
+styles, and the renamed OpenNG Icons names), imported by
+scripts/import-icons.py. js/combobox.js follows the AutoComplete component.
 
 The MIT License (MIT)
 

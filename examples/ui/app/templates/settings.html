@@ -1,0 +1,15 @@
+<h1 class="text-3xl font-bold">Settings</h1>
+<nav ui="tabs" aria-label="Settings sections">
+  <a href="/settings" aria-current="page"><svg ui="icon user"></svg> Profile</a>
+  <a href="/"><svg ui="icon bell"></svg> Notifications</a>
+  <a href="/"><svg ui="icon lock"></svg> Security</a>
+</nav>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="profile-title">
+  <h2 id="profile-title" class="text-xl font-semibold">Profile</h2>
+  <form method="get" action="/settings" class="flex flex-col gap-4">
+    <label ui="label">Name <input ui="input fluid" name="name" value="Ada Lovelace"></label>
+    <label ui="label">Email <input ui="input fluid" type="email" name="email" value="ada@example.org"></label>
+    <label ui="label"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
+    <div class="flex gap-2"><button ui="button"><svg ui="icon save"></svg> Save</button><a ui="button text secondary" href="/">Cancel</a></div>
+  </form>
+</section>
