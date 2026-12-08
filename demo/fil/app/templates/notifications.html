@@ -1,19 +1,21 @@
-<h1>{{t 'nav.notifications'}}</h1>
-<form lingot-action="mark_all_read"><button>{{t 'notif.mark_all'}}</button></form>
-<ul lingot-live>
+<div class="flex flex-wrap items-center justify-between gap-3">
+  <h1 class="text-2xl font-bold">{{t 'nav.notifications'}}</h1>
+  <form lingot-action="mark_all_read" class="print:hidden"><button ui="button small outlined">{{t 'notif.mark_all'}}</button></form>
+</div>
+<ul class="flex flex-col gap-2" lingot-live>
   {{#each notifs.rows as n}}
-  <li>
-    {{#if n.seen}}{{else}}<strong>{{t 'notif.new'}}</strong>{{/if}}
+  <li ui="card" class="block text-sm">
+    {{#if n.seen}}{{else}}<span ui="tag info">{{t 'notif.new'}}</span>{{/if}}
     <a href="/u/{{n.actor.handle}}">{{n.actor.name}} @{{n.actor.handle}}</a>
     {{#if n.kind == 'follow'}}{{t 'notif.follows'}}{{/if}}
     {{#if n.kind == 'like'}}{{t 'notif.likes'}} <a href="/p/{{n.post_id}}">{{t 'notif.your_post'}}</a>{{t 'notif.quote' body=n.post.body}}{{/if}}
     {{#if n.kind == 'reply'}}<a href="/p/{{n.reply_id}}">{{t 'notif.replied'}}</a>{{t 'notif.replied_to' body=n.post.body}}{{/if}}
-    <small>{{t 'common.when' at=n.created_at}}</small>
+    <small class="text-surface-500">{{t 'common.when' at=n.created_at}}</small>
   </li>
   {{else}}
-  <li>{{t 'notif.none'}}</li>
+  <li><p ui="message secondary">{{t 'notif.none'}}</p></li>
   {{/each}}
 </ul>
 {{#if notifs.next_cursor}}
-<a href="/notifications?cursor={{notifs.next_cursor}}">{{t 'common.older'}}</a>
+<a ui="button outlined" href="/notifications?cursor={{notifs.next_cursor}}">{{t 'common.older'}}</a>
 {{/if}}

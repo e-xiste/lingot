@@ -2262,3 +2262,49 @@ Binaire : 8 546 752 → 8 566 976 octets (+20 Kio).
 **JavaScript.** Aucun sur une page sans composant interactif. Un composant ne charge que son propre module, et seulement sur les pages où il est employé. Chaque composant marche sans JavaScript : un formulaire s'envoie et une liste s'ouvre avec les éléments natifs.
 
 **Budgets vérifiés par `lingot check`.** Poids du CSS et du JS par page, et règles SEO de base : `title`, `h1`, `alt`, largeur et hauteur des images.
+
+## Composants d'interface, tranche 1 : `[ui]`, ExhaustiveUI et Tailwind 4 (8 décembre 2026)
+
+Première tranche de la feuille de route « Composants d'interface : ExhaustiveUI et Tailwind 4 ». Spécification : section « Composants d'interface » de `docs/02-langage-v0.md`. Nouvelle crate `lingot-ui` (jetons, composants, utilitaires, feuille, gzip) ; l'analyseur des gabarits développe `ui="..."` ; `lingot-check` construit la feuille ; `lingot-web` la sert.
+
+**Choix, du plus strict.**
+- **Tout est opt-in par `[ui]`.** Vérification des classes, budgets et règles de référencement ne s'appliquent qu'aux applications qui déclarent `[ui]`. Les applications gelées (`reference/`, `examples/`, `poc/`) n'ont pas de `<h1>` partout ni de classes Tailwind ; les leur imposer les casserait sans raison. Seul changement pour elles : un attribut `ui` sans `[ui]` est refusé (E0517), alors qu'il était recopié tel quel.
+- **Composants par attribut sur l'élément natif** (`<button ui="button outlined">`), pas par balise nouvelle : le HTML reste celui qu'un agent connaît, l'échappement et les règles E05xx ne changent pas, et le rendu est une classe (`ui-button ui-button-outlined`). Valeur littérale seulement.
+- **Un champ et son message.** Le lien `aria-describedby` et `aria-invalid` sont posés par Lingot à partir de `request.error_field` (déjà calculé à la compilation) : l'auteur n'écrit ni `id` ni `aria-*` (E0517 s'il le fait), ce qui supprime l'erreur classique d'un `id` qui ne correspond plus. Le message ne s'affiche que pour son champ.
+- **Libellé obligatoire** pour tout champ `ui` (E0518), y compris hors formulaire d'action (recherche) : `aria-label` suffit.
+- **Classe interpolée refusée** dans une application `[ui]` (E0519) : la feuille se calcule sur les classes lues ; admettre `class="{{x}}"` obligerait à tout émettre ou à deviner. Varier l'aspect : `{{#if}}`/`{{else}}`.
+- **`dark:` seulement avec `dark = "auto"`** : en mode fixe, la variante ne s'appliquerait jamais ou toujours.
+- **`ui-*` réservé** : une classe `ui-...` écrite à la main est refusée (E0519) ; elle contournerait la vérification des options.
+- **Budget en erreur, pas en avertissement** (E0521). Lingot n'a pas d'avertissements (chaque diagnostic a un code, une position et une correction, et `check` réussit ou échoue) ; un plafond qu'on peut ignorer ne protège rien. Défauts 60 000 octets bruts, 12 000 compressés : deux fois la feuille de Fil, qui emploie presque tous les composants ; relevables dans `[ui]`.
+- **Référencement** (E0520) : `<html lang>`, `<head>`, `<title>`, `<h1>` par page (gabarit, mise en page et inclusions), et `alt`, `width`, `height` sur chaque `<img>`. Existant avant : E0515 exige `lang="{{request.lang}}"` dans une application `[i18n]` ; rien d'autre. Le contenu du titre n'est pas jugé.
+- **Lien injecté** avant le premier `</head>` (hors commentaire) des gabarits qui en ont un, plutôt qu'exposé dans une variable : rien à écrire, rien à oublier. La politique des pages (`default-src 'self'`) est intacte : ni `<style>` ni `style=`.
+- **Couches** `@layer theme, base, components, utilities` : un utilitaire l'emporte sur un composant (`<li ui="card" class="p-3">`).
+- **Noms des variables** : ceux de Tailwind 4 (`--color-indigo-600`, `--radius-md`) pour les jetons qui en ont un équivalent, `--color-primary-*` et `--color-surface-*` pour les couleurs du thème ; `--ui-<jeton>` pour une valeur qui change en mode sombre. Seules les variables lues sont déclarées.
+
+**Sources, vérifiées et non de mémoire.** Tailwind CSS 4.3.5 installé dans `exhaustive-ui/node_modules` (lecture seule) : `theme.css`, `preflight.css` et le compilateur (`compile` de `dist/lib.mjs`) produisent, par `scripts/import-tailwind.mjs` lancé une fois avec Node, la table des 2 466 utilitaires du sous-ensemble (`crates/lingot-ui/data/tailwind-utilities.txt`, règle exacte de Tailwind par classe), le thème et le preflight résolus. Points de rupture `sm` 40rem, `md` 48rem, `lg` 64rem et forme de `dark:` (`@media (prefers-color-scheme: dark)`) confirmés dans la documentation de Tailwind 4 (Context7). ExhaustiveUI : `scripts/import-exhaustive-ui.mjs` lit le préréglage Aura et les feuilles de `button`, `inputtext`, `textarea`, `tag`, `badge`, `avatar` ; `scripts/prune-ui-tokens.py` ne garde que les 808 jetons atteignables. Les composants natifs (case, bouton radio, interrupteur, `<select>`, message, carte) sont réécrits dans `data/native.css` avec les jetons d'Aura, car ExhaustiveUI les construit avec des éléments et du JavaScript que Lingot n'envoie pas. Mentions MIT (e-xiste, OpenNG, PrimeTek ; Tailwind Labs) dans `crates/lingot-ui/data/LICENSE-THIRD-PARTY` et en tête de chaque feuille servie.
+
+**Compilateur Tailwind en Rust : relevé sur crates.io, non adopté.**
+- `tailwind` 0.6.2 (Apache-2.0, « Tailwind CSS 4 compiler in Rust ») : sans fonctions par défaut, il ne dépend que d'`indexmap` et `rustc-hash`, mais pèse 5,4 Mo de source, réimplémente tout Tailwind (valeurs arbitraires, toutes les variantes) que Lingot refuse justement, et ses options tirent `lightningcss` et un moteur JavaScript compilé par `cc`.
+- `snapfire_tailwind` 0.3.2 (MPL-2.0) dépend de `lightningcss` et `regex`.
+Le sous-ensemble fermé tient dans une table générée par le vrai Tailwind ; le générateur de Lingot (`utilities.rs`) ne fait que l'assembler.
+
+**Dépendances.** `lingot-ui` → `miniz_oxide` 0.9.1 (version courante sur crates.io), compression gzip de la feuille. Déjà dans le graphe normal (`png` → `flate2` → `miniz_oxide` 0.9.1) : aucune crate nouvelle compilée ; l'en-tête gzip et le CRC-32 sont écrits à la main (40 lignes). `lingot-syntax` et `lingot-check` → `lingot-ui` (chemin local). **Brotli refusé** : la crate `brotli` n'est pas dans l'arbre et pèse lourd (encodeur de 4 Mo de source) ; mesuré avec `/usr/bin/brotli -q 11`, la feuille de Fil passerait de 5 080 (gzip -9) à 4 392 octets, 14 % de moins, gain qui ne justifie pas la dépendance.
+
+**`static/` existant** : `ETag`, `Cache-Control: no-cache`, aucune compression. La feuille `[ui]` a un nom à empreinte, donc `immutable` d'un an, et est compressée une fois à la vérification.
+
+**Démo Fil.** `demo/fil` passe à `[ui]` (`primary = "indigo"`, `dark = "auto"`) : composants et utilitaires partout, `static/app.css` supprimé (l'avatar à initiale devient `ui="avatar"`, l'impression passe par `print:hidden`), messages d'erreur par champ à l'inscription et à la publication, `<h1 class="sr-only">` sur la page d'un message, `width`/`height` aux photos (rapport 4:3 indicatif, `h-auto`), lien d'avatar doublon caché aux lecteurs d'écran, `meta description` littérale (interpolation refusée dans `<meta>`, E0501). Sept clés de messages ajoutées (`post.title`, `settings.token_label`, `compose.body_error` et les quatre `signup.*_error`).
+
+**Mesures** (Fil, 91 comptes, page d'accueil connectée, Chrome sur la machine locale, avant → après) :
+- CSS : `static/app.css` 2 455 octets (966 en gzip -9, servi sans compression) → feuille Lingot 28 961 octets, **5 136 octets servis en gzip**, mise en cache immuable (0 octet aux visites suivantes).
+- JavaScript : 3 040 octets avant comme après (`lingot-live`, servi par Lingot ; aucun script d'application).
+- HTML de l'accueil : 16,5 → 25,8 Kio (les classes) ; Lingot ne compresse pas encore le HTML.
+- LCP local : 43 ms → 43 ms ; CLS 0.
+- Lighthouse (bureau) : accessibilité 93 → 100, bonnes pratiques 96 → 96 (seule faute : `/favicon.ico` absent), SEO 90 → 100.
+- Captures : avant (`login`, `home`, `settings`, `profile`), après (`login`, `home`, `profile`, `settings` en sombre, `signup` avec champ en erreur).
+- Binaire `release` : 9 113 240 octets (8 566 976 au rapport n° 45, avant aussi les exports CSV) ; la table des utilitaires (156 Kio) et les jetons (43 Kio) y sont compris.
+
+**Tests.** `lingot-ui` (jetons : résolution, cycles, références inconnues ; minifieur ; élagage ; gzip ; options et voisins ; génération des utilitaires et variantes), `lingot-syntax/tests/ui.rs` (développement, champ invalide et décrit, libellés, erreurs), `lingot-check/tests/ui.rs` (feuille, opt-in, `[ui]`, E0519, E0520, E0521), `lingot-web/tests/ui_stylesheet.rs` (lien, en-têtes, gzip, 304, champ refusé de bout en bout). Le compte des ressources MCP de `crates/lingot-mcp/tests/mcp.rs` passe de 35 à 36 (nouvelle recette `interface`), comme à chaque recette ajoutée. `every_error_code_has_a_minimal_trigger` (`lingot-check/tests/errors.rs`) reçoit un cas par code nouveau, comme à chaque code ajouté. Sous la charge de la suite entière, `a_changed_password_tells_the_streams_of_that_account_and_no_other` a échoué une fois sur deux passages (2 notifications au lieu de 1) et passe seule : sensible au temps, sans rapport avec la feuille.
+
+**Ressources MCP.** Recette `interface` (1 616 octets) ; fiches E0517 à E0521 (prose, sans exemple compilé : l'application d'exemple des fiches n'a pas `[ui]`) ; `spec.md` 19 490 → 19 496 octets, la ligne « Style » renvoie à la recette (la précision « à plat, 2 Mio » de `static/` en sort, elle reste dans la fiche E0108).
+
+**Limites.** Un seul préréglage (Aura) ; pas d'icônes ; pas de composant à JavaScript (liste filtrée, calendrier, dialogue) ; gzip seul ; pas de classe calculée ; la feuille de la démo emploie un rapport d'image fixe pour les photos ; le bouton de `<input type="file">` est stylé globalement (`::file-selector-button`) ; HTML non compressé.

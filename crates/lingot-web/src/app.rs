@@ -130,6 +130,9 @@ pub struct Live {
     pub(crate) page_session: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
+    /// Feuille de style `[ui]`, brute et compressée (vides sans `[ui]`).
+    stylesheet: Bytes,
+    stylesheet_gzip: Bytes,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
     gate: Option<Gate>,
     /// Valeurs des `secret('NOM')` des effets, par nom. Jamais écrites,
@@ -210,7 +213,13 @@ impl Live {
             .iter()
             .map(|f| Bytes::copy_from_slice(&f.body))
             .collect();
+        let (stylesheet, stylesheet_gzip) = match &program.stylesheet {
+            Some(s) => (Bytes::copy_from_slice(&s.css), Bytes::copy_from_slice(&s.gzip)),
+            None => (Bytes::new(), Bytes::new()),
+        };
         Live {
+            stylesheet,
+            stylesheet_gzip,
             routes: Arc::new(crate::monitor::Routes::new(&program)),
             topics: Arc::new(crate::live::Topics::new(&program)),
             program: Arc::new(program),
@@ -482,6 +491,64 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
+    r
+}
+
+/// Le client accepte-t-il gzip (`Accept-Encoding`, `q=0` exclu) ?
+fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers.get_all(header::ACCEPT_ENCODING).iter().any(|v| {
+        v.to_str().is_ok_and(|v| {
+            v.split(',').any(|item| {
+                let mut parts = item.split(';');
+                let name = parts.next().unwrap_or("").trim();
+                let refused = parts.any(|p| {
+                    p.trim()
+                        .strip_prefix("q=")
+                        .and_then(|q| q.trim().parse::<f32>().ok())
+                        .is_some_and(|q| q <= 0.0)
+                });
+                (name.eq_ignore_ascii_case("gzip") || name == "*") && !refused
+            })
+        })
+    })
+}
+
+/// Feuille de style d'une application `[ui]` : son nom porte l'empreinte
+/// de son contenu, elle se garde donc pour toujours. Compressée une fois,
+/// à la vérification ; servie compressée au client qui l'accepte.
+fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
+    let Some(sheet) = &live.program.stylesheet else {
+        return error_why(StatusCode::NOT_FOUND, "no_route", "");
+    };
+    let fresh = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == sheet.etag));
+    let gzip = accepts_gzip(headers);
+    let ctype = "text/css; charset=utf-8";
+    let mut r = if fresh {
+        base(StatusCode::NOT_MODIFIED, ctype, Bytes::new())
+    } else if gzip {
+        base(StatusCode::OK, ctype, live.stylesheet_gzip.clone())
+    } else {
+        base(StatusCode::OK, ctype, live.stylesheet.clone())
+    };
+    let h = r.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("public, max-age=31536000, immutable"),
+    );
+    if gzip && !fresh {
+        h.insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+    }
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Ok(v) = HeaderValue::from_str(&sheet.etag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
     );
     r
 }
@@ -1479,7 +1546,7 @@ impl App {
         let no_route = |h: &HeaderMap| {
             if api_path {
                 api_error(&live, StatusCode::NOT_FOUND, "not_found")
-            } else if path.starts_with("/static/") {
+            } else if path.starts_with("/static/") || path.starts_with("/_lingot/ui/") {
                 // Un fichier `static/` absent : 404 nue, sans lecture de
                 // la base pour la mise en page.
                 error_why(StatusCode::NOT_FOUND, "no_route", "")
@@ -1602,6 +1669,7 @@ impl App {
                 }
             }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
+            Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {
                     let err = self.dev_error();

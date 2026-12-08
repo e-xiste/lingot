@@ -1,33 +1,39 @@
-<div class="profile-head">
-  {{#if profile.has_avatar}}<img class="avatar big" src="/u/{{profile.handle}}/avatar" alt="{{t 'profile.avatar_alt' handle=profile.handle}}" width="96" height="96">{{else}}<span class="avatar big none" aria-hidden="true">{{profile.handle}}</span>{{/if}}
-  <h1>{{profile.name}} <small>@{{profile.handle}}</small></h1>
-</div>
-<p>
-  {{t 'profile.posts' count=profile.post_count}} ·
-  <a href="/u/{{profile.handle}}/followers">{{t 'profile.followers' count=profile.follower_count}}</a> ·
-  <a href="/u/{{profile.handle}}/following">{{t 'profile.following' count=profile.following_count}}</a>
-</p>
-{{#if session.user_id}}
-{{#if profile.me}}
-<p>{{t 'profile.you'}}</p>
-{{else}}
-{{#if profile.following}}
-<p>{{t 'profile.you_follow'}}</p>
-<form lingot-action="unfollow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>{{t 'profile.unfollow'}}</button></form>
-{{else}}
-<form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button>{{t 'profile.follow'}}</button></form>
-{{/if}}
-{{/if}}
-{{else}}
-<p><a href="/login">{{t 'profile.sign_in'}}</a> {{t 'profile.sign_in_to_follow'}}</p>
-{{/if}}
-<section>
+<section ui="card">
+  <div class="flex items-center gap-4">
+    {{#if profile.has_avatar}}<img ui="avatar xlarge circle" src="/u/{{profile.handle}}/avatar" alt="{{t 'profile.avatar_alt' handle=profile.handle}}" width="96" height="96">{{else}}<span ui="avatar xlarge circle" aria-hidden="true">{{profile.handle}}</span>{{/if}}
+    <div class="flex min-w-0 flex-col gap-1">
+      <h1 class="text-2xl font-bold">{{profile.name}}</h1>
+      <p class="text-surface-500">@{{profile.handle}}</p>
+    </div>
+  </div>
+  <p class="flex flex-wrap gap-2 text-sm">
+    <span ui="tag secondary">{{t 'profile.posts' count=profile.post_count}}</span>
+    <a ui="tag secondary" href="/u/{{profile.handle}}/followers">{{t 'profile.followers' count=profile.follower_count}}</a>
+    <a ui="tag secondary" href="/u/{{profile.handle}}/following">{{t 'profile.following' count=profile.following_count}}</a>
+  </p>
+  <div class="print:hidden">
+  {{#if session.user_id}}
+  {{#if profile.me}}
+  <p class="text-sm text-surface-500">{{t 'profile.you'}}</p>
+  {{else}}
+  {{#if profile.following}}
+  <form lingot-action="unfollow" class="flex items-center gap-3"><input type="hidden" name="handle" value="{{profile.handle}}"><span class="text-sm text-surface-500">{{t 'profile.you_follow'}}</span><button ui="button small outlined secondary">{{t 'profile.unfollow'}}</button></form>
+  {{else}}
+  <form lingot-action="follow"><input type="hidden" name="handle" value="{{profile.handle}}"><button ui="button small">{{t 'profile.follow'}}</button></form>
+  {{/if}}
+  {{/if}}
+  {{else}}
+  <p class="text-sm"><a href="/login">{{t 'profile.sign_in'}}</a> {{t 'profile.sign_in_to_follow'}}</p>
+  {{/if}}
+  </div>
+</section>
+<section class="flex flex-col gap-3">
   {{#each posts.rows as p}}
   {{> post}}
   {{else}}
-  <p>{{t 'profile.no_posts'}}</p>
+  <p ui="message secondary">{{t 'profile.no_posts'}}</p>
   {{/each}}
   {{#if posts.next_cursor}}
-  <a href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
+  <a ui="button outlined" href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
   {{/if}}
 </section>

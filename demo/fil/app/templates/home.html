@@ -1,16 +1,24 @@
-<h1>{{t 'home.title'}}</h1>
-<form lingot-action="publish" lingot-then="/">
-  <textarea name="body" maxlength="280" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
-  <label class="attach">{{t 'compose.photo'}} <input type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
-  <button>{{t 'compose.publish'}}</button>
+<h1 class="text-2xl font-bold">{{t 'home.title'}}</h1>
+<div ui="card" class="print:hidden">
+<form lingot-action="publish" lingot-then="/" class="flex flex-col gap-3">
+  <label ui="label">
+    <span class="sr-only">{{t 'home.placeholder'}}</span>
+    <textarea ui="textarea fluid" name="body" maxlength="280" rows="3" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>
+  </label>
+  <small ui="error">{{t 'compose.body_error'}}</small>
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <label class="text-sm text-surface-500">{{t 'compose.photo'}} <input class="text-sm" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></label>
+    <button ui="button">{{t 'compose.publish'}}</button>
+  </div>
 </form>
-<section lingot-live>
+</div>
+<section class="flex flex-col gap-3" lingot-live>
   {{#each posts.rows as p}}
   {{> post}}
   {{else}}
-  <p>{{t 'home.empty'}}</p>
+  <p ui="message secondary">{{t 'home.empty'}}</p>
   {{/each}}
   {{#if posts.next_cursor}}
-  <a href="/?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
+  <a ui="button outlined" href="/?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
   {{/if}}
 </section>

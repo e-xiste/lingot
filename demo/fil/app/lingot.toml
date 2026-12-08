@@ -20,3 +20,9 @@ languages = "fr en"
 # quelques centaines de Ko.
 [uploads]
 max_image_input_bytes = 12582912
+
+# Composants et utilitaires : Lingot produit la feuille de style.
+[ui]
+theme = "aura"
+primary = "indigo"
+dark = "auto"

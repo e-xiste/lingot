@@ -152,7 +152,76 @@ pub struct Template {
     /// L'analyse a rendu une erreur : les nœuds sont incomplets, et ce qui
     /// y manque ne se signale pas une seconde fois.
     pub broken: bool,
+    /// Composants `ui="..."` du gabarit, vérifiés ici (E0517) ;
+    /// l'application doit déclarer `[ui]` (jugé par le vérificateur).
+    pub ui: Vec<UiUse>,
+    /// Classes écrites dans un attribut `class` littéral : (classe,
+    /// position de l'attribut). Jugées dans une application `[ui]` (E0519).
+    pub classes: Vec<(String, Span)>,
+    /// Attributs `class` qui portent une interpolation (E0519 dans une
+    /// application `[ui]`).
+    pub dynamic_classes: Vec<Span>,
+    /// Ce que les règles de référencement lisent (E0520).
+    pub seo: Seo,
 }
+
+/// Un attribut `ui` lu et développé.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiUse {
+    pub component: &'static str,
+    pub classes: Vec<&'static str>,
+    pub span: Span,
+}
+
+/// Faits d'un gabarit pour les règles de référencement d'une page
+/// (`<title>`, `<h1>`, images, `<html lang>`), jugées sur la page entière :
+/// mise en page, gabarit et inclusions.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Seo {
+    /// Un élément `<title>`.
+    pub title: bool,
+    /// Un élément `<h1>`.
+    pub h1: bool,
+    /// Une balise fermante `</head>` : la feuille de l'application s'insère
+    /// juste avant.
+    pub head_end: bool,
+    /// Chaque `<html>` : porte-t-il un attribut `lang` ?
+    pub html: Vec<(bool, Span)>,
+    /// Chaque `<img>` à qui manque `alt`, `width` ou `height` : (attributs
+    /// absents, position).
+    pub images: Vec<(Vec<&'static str>, Span)>,
+}
+
+/// Un champ de formulaire `ui` : il lui faut un libellé (E0518).
+#[derive(Clone, Debug)]
+struct Control {
+    span: Span,
+    /// `id` littéral, cherché parmi les `<label for>` du gabarit.
+    id: Option<String>,
+    /// Dans un `<label>`, ou nommé par `aria-label` / `aria-labelledby`.
+    labelled: bool,
+    /// Formulaire `lingot-action` et nom du champ : son message d'erreur.
+    field: Option<(usize, String)>,
+    /// `id` du message `ui="error"` qui le décrit.
+    described: Option<String>,
+}
+
+/// Élément `ui="error"` ouvert : affiché seulement si l'envoi a échoué sur
+/// son champ.
+#[derive(Clone, Debug)]
+struct ErrorZone {
+    element: String,
+    open: usize,
+    /// Indice, dans les nœuds du bloc, de sa balise ouvrante.
+    start: usize,
+    depth: usize,
+    cond: TExpr,
+    span: Span,
+}
+
+/// Marque provisoire de l'`aria-describedby` d'un champ, remplacée à la fin
+/// de l'analyse (le message d'erreur vient après le champ).
+const DESCRIBED_MARK: char = '\u{1}';
 
 /// Segments du chemin d'une URL locale (`/a/{{x}}?q`) : `None` pour un
 /// segment qui porte une interpolation. Une valeur interpolée est encodée en
@@ -251,6 +320,21 @@ struct P<'a> {
     /// Première zone du gabarit, et inclusions écrites dans une zone.
     first_live: Option<Span>,
     live_includes: Vec<Span>,
+    ui: Vec<UiUse>,
+    classes: Vec<(String, Span)>,
+    dynamic_classes: Vec<Span>,
+    seo: Seo,
+    /// `<label>` ouverts.
+    label_depth: usize,
+    /// Valeurs littérales des `<label for>`.
+    label_fors: Vec<String>,
+    controls: Vec<Control>,
+    /// Dernier champ `ui` du formulaire ouvert : celui que décrit un
+    /// `ui="error"` qui le suit.
+    last_control: Option<usize>,
+    error_zone: Option<ErrorZone>,
+    /// Zone d'erreur fermée par la dernière balise lue, à envelopper.
+    error_done: Option<ErrorZone>,
 }
 
 /// Imbrication maximale des blocs, et taille maximale d'une condition.
@@ -293,6 +377,16 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         live: None,
         first_live: None,
         live_includes: Vec::new(),
+        ui: Vec::new(),
+        classes: Vec::new(),
+        dynamic_classes: Vec::new(),
+        seo: Seo::default(),
+        label_depth: 0,
+        label_fors: Vec::new(),
+        controls: Vec::new(),
+        last_control: None,
+        error_zone: None,
+        error_done: None,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -314,6 +408,8 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         }
         Err(Abort) => Vec::new(),
     };
+    let mut nodes = nodes;
+    p.finish_controls(&mut nodes);
     (
         Template {
             nodes,
@@ -331,6 +427,10 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             live: p.first_live,
             live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
+            ui: p.ui,
+            classes: p.classes,
+            dynamic_classes: p.dynamic_classes,
+            seo: p.seo,
         },
         p.errs,
     )
@@ -432,6 +532,7 @@ impl<'a> P<'a> {
         loop {
             if self.eof() {
                 flush!();
+                self.zone_closed_here()?;
                 return Ok((out, Stop::Eof));
             }
             if self.at("{{") {
@@ -503,10 +604,12 @@ impl<'a> P<'a> {
                     }
                     Tag::Else => {
                         flush!();
+                        self.zone_closed_here()?;
                         return Ok((out, Stop::Else));
                     }
                     Tag::Close(name) => {
                         flush!();
+                        self.zone_closed_here()?;
                         return Ok((out, Stop::Close(name)));
                     }
                 }
@@ -539,6 +642,17 @@ impl<'a> P<'a> {
             {
                 flush!();
                 self.tag(&mut out)?;
+                if let Some(z) = self.error_done.take() {
+                    // Le message d'erreur d'un champ n'existe que si l'envoi
+                    // a échoué sur ce champ.
+                    let then = out.split_off(z.start.min(out.len()));
+                    out.push(TNode::If {
+                        cond: z.cond,
+                        then,
+                        els: Vec::new(),
+                        span: z.span,
+                    });
+                }
             } else {
                 if human_at.is_none() {
                     human_at = Some(self.span());
@@ -574,6 +688,7 @@ impl<'a> P<'a> {
     /// Lit une balise HTML entière (ouvrante, fermante ou déclaration).
     fn tag(&mut self, out: &mut Vec<TNode>) -> TResult<()> {
         let tag_span = self.span();
+        let entry_len = out.len();
         let mut text = String::new();
         text.push(self.next()); // '<'
         if self.b[self.i] == b'!' {
@@ -622,6 +737,32 @@ impl<'a> P<'a> {
             }
             if name == "form" {
                 self.open_form = None;
+                self.last_control = None;
+            }
+            if name == "label" {
+                self.label_depth = self.label_depth.saturating_sub(1);
+            }
+            if name == "head" {
+                self.seo.head_end = true;
+            }
+            if let Some(z) = &mut self.error_zone
+                && z.element == name
+            {
+                z.open -= 1;
+                if z.open == 0 {
+                    let z = self.error_zone.take();
+                    if let Some(z) = &z
+                        && z.depth != self.depth
+                    {
+                        return self.fail(
+                            "E0518",
+                            tag_span,
+                            format!("`</{name}>` closes a `ui=\"error\"` element in another block"),
+                            "open and close the `ui=\"error\"` element in the same block, outside `{{#if}}` and `{{#each}}`: Lingot shows it only when the form failed on its field",
+                        );
+                    }
+                    self.error_done = z;
+                }
             }
             // `</option>` est facultatif : `</select>`, `</datalist>` ou
             // `</optgroup>` ferment aussi l'option ouverte.
@@ -646,6 +787,16 @@ impl<'a> P<'a> {
             && *zone == name
         {
             *open += 1;
+        }
+        if let Some(z) = &mut self.error_zone
+            && z.element == name
+        {
+            z.open += 1;
+        }
+        match name.as_str() {
+            "title" => self.seo.title = true,
+            "h1" => self.seo.h1 = true,
+            _ => {}
         }
         if name == "script" {
             return self.fail(
@@ -677,6 +828,13 @@ impl<'a> P<'a> {
         // champ (décodé, en minuscules) : texte en dur si c'est un bouton.
         let mut input_value: Option<(String, Span)> = None;
         let mut input_type: Option<String> = None;
+        // `ui="..."` : (valeur littérale, position).
+        let mut ui_attr: Option<(String, Span)> = None;
+        // Rang, dans `parts`, du début de l'attribut `class`.
+        let mut class_at: Option<usize> = None;
+        // Attributs présents, en minuscules, et `id` littéral.
+        let mut seen_attrs: Vec<String> = Vec::new();
+        let mut id_value: Option<String> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -903,6 +1061,39 @@ impl<'a> P<'a> {
                 [TNode::Text(t)] => Some(t.clone()),
                 _ => None,
             };
+            seen_attrs.push(attr.clone());
+            if attr == "ui" {
+                // Composant d'interface : développé à la fin de la balise,
+                // jamais réécrit tel quel.
+                let decoded = literal_value.as_deref().and_then(decode_attr);
+                let Some(v) = decoded else {
+                    return self.fail(
+                        "E0517",
+                        attr_span,
+                        "the `ui` attribute must be literal",
+                        "write the component and its options literally, `ui=\"button outlined\"`; to choose between two looks, write two elements in `{{#if}}` and `{{else}}`",
+                    );
+                };
+                if ui_attr.is_some() {
+                    return self.fail(
+                        "E0517",
+                        attr_span,
+                        "two `ui` attributes on one element",
+                        "keep one: `ui=\"<component> <option>...\"`",
+                    );
+                }
+                ui_attr = Some((v, attr_span));
+                continue;
+            }
+            if attr == "id" {
+                id_value = literal_value.as_deref().and_then(decode_attr);
+            }
+            if attr == "for"
+                && name == "label"
+                && let Some(v) = literal_value.as_deref().and_then(decode_attr)
+            {
+                self.label_fors.push(v.trim().to_string());
+            }
             if attr == "attributename" && SVG_ANIMATIONS.contains(&name.as_str()) {
                 let target = literal_value
                     .as_deref()
@@ -1062,6 +1253,21 @@ impl<'a> P<'a> {
                 "enctype" | "formenctype" => fixed_by_lingot = Some((attr.clone(), attr_span)),
                 _ => {}
             }
+            if attr == "class" && has_value {
+                class_at = Some(parts.len());
+                if value.iter().all(|n| matches!(n, TNode::Text(_))) {
+                    for n in &value {
+                        if let TNode::Text(t) = n {
+                            let t = decode_attr(t).unwrap_or_else(|| t.clone());
+                            for c in t.split_ascii_whitespace() {
+                                self.classes.push((c.to_string(), attr_span));
+                            }
+                        }
+                    }
+                } else {
+                    self.dynamic_classes.push(attr_span);
+                }
+            }
             // Réémission de l'attribut tel qu'écrit.
             let mut lead = if ws.is_empty() { " ".to_string() } else { ws.to_string() };
             lead.push_str(attr_raw);
@@ -1077,7 +1283,26 @@ impl<'a> P<'a> {
         }
         if name == "html" {
             self.html.push((html_lang == Some(true), tag_span));
+            self.seo.html.push((seen_attrs.iter().any(|a| a == "lang"), tag_span));
         }
+        if name == "img" {
+            let missing: Vec<&'static str> = ["alt", "width", "height"]
+                .into_iter()
+                .filter(|a| !seen_attrs.iter().any(|s| s == a))
+                .collect();
+            if !missing.is_empty() {
+                self.seo.images.push((missing, tag_span));
+            }
+        }
+        let field_for_ui = field_name.as_ref().map(|f| f.0.clone());
+        // Composant : vérifié ici, rendu après le cas du formulaire.
+        let ui = match ui_attr {
+            Some((v, sp)) => match lingot_ui::components::expand(&v, &name, input_type.as_deref()) {
+                Ok(e) => Some((e, sp)),
+                Err((msg, fix)) => return self.fail("E0517", sp, msg, fix),
+            },
+            None => None,
+        };
         // Un bouton montre sa valeur. Un champ texte sans `name` aussi
         // (rapport n° 44, B9) : jamais envoyé, il n'est que montré. Avec un
         // `name`, sa valeur est une donnée par défaut, renvoyée par le
@@ -1139,6 +1364,7 @@ impl<'a> P<'a> {
                 });
                 let idx = self.forms.len() - 1;
                 self.open_form = Some(idx);
+                self.last_control = None;
                 out.push(TNode::Form {
                     form: idx,
                     attrs: merge_text(parts),
@@ -1167,10 +1393,45 @@ impl<'a> P<'a> {
         if matches!(name.as_str(), "textarea" | "option" | "title") && !self_closing {
             self.field = Some(name.clone());
         }
-        let mut all = vec![TNode::Text(text)];
+        if name == "label" && !self_closing {
+            self.label_depth += 1;
+        }
+        let mut invalid: Option<(Vec<TNode>, TExpr)> = None;
+        if let Some((e, sp)) = ui {
+            invalid = self.ui_tag(
+                &e,
+                sp,
+                &name,
+                &mut parts,
+                UiTag {
+                    class_at,
+                    self_closing,
+                    seen: &seen_attrs,
+                    id: id_value,
+                    field: field_for_ui,
+                    entry_len,
+                },
+            )?;
+        }
+        let mut all = vec![TNode::Text(text.clone())];
         all.extend(parts);
         all.push(TNode::Text(">".into()));
-        out.extend(merge_text(all));
+        match invalid {
+            // Un champ du formulaire : `aria-invalid` et la classe
+            // `ui-invalid` quand l'envoi a échoué sur lui.
+            Some((inv, cond)) => {
+                let mut then = vec![TNode::Text(text)];
+                then.extend(inv);
+                then.push(TNode::Text(">".into()));
+                out.push(TNode::If {
+                    cond,
+                    then: merge_text(then),
+                    els: merge_text(all),
+                    span: tag_span,
+                });
+            }
+            None => out.extend(merge_text(all)),
+        }
         if name == "style" {
             // Contenu brut jusqu'à </style>, sans interpolation.
             let span = self.span();
@@ -1195,6 +1456,194 @@ impl<'a> P<'a> {
             out.push(TNode::Text(css));
         }
         Ok(())
+    }
+
+    /// Pose les classes et les attributs d'un composant sur la balise ; pour
+    /// un champ de formulaire, rend aussi la version de la balise marquée
+    /// invalide et sa condition.
+    fn ui_tag(
+        &mut self,
+        e: &lingot_ui::components::Expanded,
+        sp: Span,
+        name: &str,
+        parts: &mut Vec<TNode>,
+        t: UiTag,
+    ) -> TResult<Option<(Vec<TNode>, TExpr)>> {
+        let own: &[&str] = if e.control {
+            &["aria-invalid", "aria-describedby"]
+        } else if e.component == "error" {
+            &["id"]
+        } else {
+            &[]
+        };
+        if let Some(a) = own.iter().find(|a| t.seen.iter().any(|s| s == *a)) {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{a}` on a `ui=\"{}\"` element: Lingot sets it", e.component),
+                format!(
+                    "remove `{a}`: Lingot links a field to its `ui=\"error\"` message and marks it invalid when the form fails on it"
+                ),
+            );
+        }
+        let end = if t.self_closing { parts.len() - 1 } else { parts.len() };
+        let classes = e.classes.join(" ");
+        let mut tail = String::new();
+        for (k, v) in &e.attrs {
+            if !t.seen.iter().any(|s| s == k) {
+                tail.push_str(&format!(" {k}=\"{v}\""));
+            }
+        }
+        self.ui.push(UiUse {
+            component: e.component,
+            classes: e.classes.clone(),
+            span: sp,
+        });
+        if e.component == "error" {
+            let control = self.last_control.filter(|_| self.open_form.is_some());
+            let Some((k, (form, field))) = control.and_then(|k| self.controls[k].field.clone().map(|f| (k, f))) else {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    "`ui=\"error\"` follows no field of a `lingot-action` form",
+                    "write the message right after its field, inside the form: `<input ui=\"input\" name=\"email\">` then `<small ui=\"error\">...</small>`; the field needs a literal `name`",
+                );
+            };
+            if self.controls[k].described.is_some() {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    format!("field `{field}` already has a `ui=\"error\"` message"),
+                    "keep one message per field; to vary the text, put `{{#if request.error == '...'}}` inside it",
+                );
+            }
+            if t.self_closing {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    "an empty `ui=\"error\"` element",
+                    "write the message inside the element: `<small ui=\"error\">...</small>`",
+                );
+            }
+            if self.error_zone.is_some() {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    "`ui=\"error\"` inside another `ui=\"error\"` element",
+                    "close the first message before the next field",
+                );
+            }
+            let safe = |s: &str| -> String {
+                s.chars()
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
+                    .collect()
+            };
+            let id = format!("{}-{}-error", safe(&self.forms[form].action), safe(&field));
+            tail.push_str(&format!(" id=\"{id}\""));
+            self.controls[k].described = Some(id);
+            self.error_zone = Some(ErrorZone {
+                element: name.to_string(),
+                open: 1,
+                start: t.entry_len,
+                depth: self.depth,
+                cond: error_field_is(&field, sp),
+                span: sp,
+            });
+        }
+        let base = parts.clone();
+        let with = |extra: &str, more: &str| -> Vec<TNode> {
+            let mut p = base.clone();
+            let mut tail = tail.clone();
+            tail.push_str(more);
+            p.insert(end, TNode::Text(tail));
+            match t.class_at {
+                Some(i) => p.insert(i + 1, TNode::Text(format!("{classes}{extra} "))),
+                None => p.insert(end, TNode::Text(format!(" class=\"{classes}{extra}\""))),
+            }
+            p
+        };
+        *parts = with("", "");
+        if !e.control {
+            return Ok(None);
+        }
+        let labelled = self.label_depth > 0 || t.seen.iter().any(|s| s == "aria-label" || s == "aria-labelledby");
+        let field = match (self.open_form, t.field) {
+            (Some(f), Some(n)) => Some((f, n)),
+            _ => None,
+        };
+        let k = self.controls.len();
+        self.controls.push(Control {
+            span: sp,
+            id: t.id,
+            labelled,
+            field: field.clone(),
+            described: None,
+        });
+        if self.open_form.is_some() {
+            self.last_control = Some(k);
+        }
+        let Some((_, field)) = field else {
+            return Ok(None);
+        };
+        let mark = format!(" aria-invalid=\"true\"{DESCRIBED_MARK}{k}{DESCRIBED_MARK}");
+        Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp))))
+    }
+
+    /// Fin d'un bloc : un message `ui="error"` ouvert dans ce bloc devait
+    /// s'y fermer.
+    fn zone_closed_here(&mut self) -> TResult<()> {
+        if let Some(z) = &self.error_zone
+            && z.depth == self.depth
+        {
+            let (sp, el) = (z.span, z.element.clone());
+            return self.fail(
+                "E0518",
+                sp,
+                format!("the `ui=\"error\"` element `<{el}>` is not closed in its block"),
+                format!(
+                    "close it with `</{el}>` before `{{{{else}}}}`, `{{{{/if}}}}` or `{{{{/each}}}}`: Lingot shows the whole element only when the form failed on its field"
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    /// Fin de l'analyse : chaque champ `ui` a un libellé (E0518), et son
+    /// `aria-describedby` nomme son message d'erreur s'il en a un.
+    fn finish_controls(&mut self, nodes: &mut [TNode]) {
+        if self.errs.is_empty()
+            && let Some(z) = &self.error_zone
+        {
+            let sp = z.span;
+            let el = z.element.clone();
+            self.errs.push(Diagnostic::new(
+                "E0518",
+                self.file_name,
+                sp,
+                format!("the `ui=\"error\"` element `<{el}>` is never closed"),
+                format!("close it with `</{el}>` in the same block"),
+            ));
+        }
+        for c in &self.controls {
+            let named = c.id.as_ref().is_some_and(|id| self.label_fors.iter().any(|f| f == id));
+            if !c.labelled && !named {
+                self.errs.push(Diagnostic::new(
+                    "E0518",
+                    self.file_name,
+                    c.span,
+                    "form field has no label",
+                    "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
+                ));
+            }
+        }
+        let ids: Vec<Option<String>> = self.controls.iter().map(|c| c.described.clone()).collect();
+        patch_described(nodes, &ids);
     }
 
     /// Ce qu'une feuille de style (`<style>` ou attribut `style`) montre à
@@ -1461,6 +1910,55 @@ impl<'a> P<'a> {
                 format!("`{{{{{}}}}}` is not a path", crate::diag::clip(trimmed)),
                 "an output is a single path such as `{{item.title}}`; put conditions in `{{#if ...}}`, there are no helpers",
             )
+        }
+    }
+}
+
+/// Ce que `ui_tag` lit de la balise.
+struct UiTag<'a> {
+    class_at: Option<usize>,
+    self_closing: bool,
+    seen: &'a [String],
+    id: Option<String>,
+    field: Option<String>,
+    entry_len: usize,
+}
+
+/// `request.error_field == 'champ'`.
+fn error_field_is(field: &str, sp: Span) -> TExpr {
+    TExpr::Eq(
+        Box::new(TExpr::Path(vec!["request".into(), "error_field".into()], sp)),
+        Box::new(TExpr::Str(field.to_string())),
+    )
+}
+
+/// Remplace les marques `aria-describedby` des champs.
+fn patch_described(nodes: &mut [TNode], ids: &[Option<String>]) {
+    for n in nodes {
+        match n {
+            TNode::Text(t) if t.contains(DESCRIBED_MARK) => {
+                let mut out = String::with_capacity(t.len());
+                let mut parts = t.split(DESCRIBED_MARK);
+                if let Some(first) = parts.next() {
+                    out.push_str(first);
+                }
+                while let (Some(k), Some(rest)) = (parts.next(), parts.next()) {
+                    if let Some(Some(id)) = k.parse::<usize>().ok().and_then(|k| ids.get(k)) {
+                        out.push_str(&format!(" aria-describedby=\"{id}\""));
+                    }
+                    out.push_str(rest);
+                }
+                *t = out;
+            }
+            TNode::If { then, els, .. } => {
+                patch_described(then, ids);
+                patch_described(els, ids);
+            }
+            TNode::Each { body, els, .. } => {
+                patch_described(body, ids);
+                patch_described(els, ids);
+            }
+            _ => {}
         }
     }
 }

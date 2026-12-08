@@ -11,6 +11,9 @@ pub enum Target {
     Api(usize),
     /// Fichier de `static/` : `GET /static/<nom>`.
     Static(usize),
+    /// Feuille de style d'une application `[ui]` :
+    /// `GET /_lingot/ui/<empreinte>.css`.
+    Stylesheet,
     /// Fichier téléversé : route d'un `download`.
     Download(usize),
     Health,
@@ -144,6 +147,16 @@ impl Router {
                 Method::Get,
                 false,
                 Target::Static(i),
+            );
+        }
+        if let Some(sheet) = &p.stylesheet
+            && let Some(name) = sheet.path.strip_prefix("/_lingot/ui/")
+        {
+            r.add(
+                &[Some("_lingot"), Some("ui"), Some(name)],
+                Method::Get,
+                false,
+                Target::Stylesheet,
             );
         }
         r.add(&[Some("_lingot"), Some("health")], Method::Get, false, Target::Health);

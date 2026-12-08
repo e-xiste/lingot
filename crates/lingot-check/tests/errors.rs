@@ -587,6 +587,11 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[i18n]\nlanguages = \"en fr\"\n",
         ),
+        ("E0517", "", "<button ui=\"button\">x</button>", TOML),
+        ("E0518", "", "<input ui=\"input\" name=\"q\">", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        ("E0519", "", "<p class=\"font-blod\">x</p>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        ("E0520", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
         (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",

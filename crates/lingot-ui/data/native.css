@@ -1,0 +1,670 @@
+/* Composants d'ExhaustiveUI rendus sur les éléments natifs, sans JavaScript.
+   Repris des styles d'ExhaustiveUI (MIT : Copyright (c) 2026 e-xiste,
+   (c) 2026 OpenNG, (c) 2016-2026 PrimeTek) : mêmes jetons, mêmes valeurs ;
+   la structure change (un seul élément au lieu d'une boîte et d'une icône),
+   et la coche, le point et la poignée sont dessinés en CSS (la politique de
+   contenu refuse les images `data:`). Une règle ne sort que si toutes ses
+   classes sont employées par l'application. */
+
+/* Bouton : ExhaustiveUI met le texte dans `.p-button-label`. */
+.ui-button {
+    font-weight: dt('button.label.font.weight');
+    text-decoration: none;
+    line-height: inherit;
+}
+
+.ui-button-link:not(:disabled):hover {
+    text-decoration: underline;
+}
+
+.ui-button:disabled,
+.ui-button[aria-disabled='true'] {
+    opacity: dt('disabled.opacity');
+}
+
+/* Champ texte : date et heure natives. */
+.ui-inputtext::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.6;
+}
+
+.ui-inputtext::-webkit-date-and-time-value {
+    text-align: start;
+}
+
+.ui-textarea {
+    resize: vertical;
+}
+
+/* Liste déroulante : un `<select>` natif. La flèche est dessinée par deux
+   dégradés à la place de l'icône d'ExhaustiveUI. */
+.ui-select {
+    appearance: none;
+    font-family: inherit;
+    font-feature-settings: inherit;
+    font-size: 1rem;
+    color: dt('select.color');
+    background-color: dt('select.background');
+    background-image:
+        linear-gradient(45deg, transparent 50%, dt('select.dropdown.color') 50%),
+        linear-gradient(135deg, dt('select.dropdown.color') 50%, transparent 50%);
+    background-position:
+        calc(100% - 1.125rem) 55%,
+        calc(100% - 0.8125rem) 55%;
+    background-size: 0.3125rem 0.3125rem;
+    background-repeat: no-repeat;
+    border: 1px solid dt('select.border.color');
+    border-radius: dt('select.border.radius');
+    padding-block: dt('select.padding.y');
+    padding-inline: dt('select.padding.x') dt('select.dropdown.width');
+    box-shadow: dt('select.shadow');
+    outline-color: transparent;
+    cursor: pointer;
+    transition:
+        background-color dt('select.transition.duration'),
+        color dt('select.transition.duration'),
+        border-color dt('select.transition.duration'),
+        outline-color dt('select.transition.duration'),
+        box-shadow dt('select.transition.duration');
+}
+
+.ui-select:enabled:hover {
+    border-color: dt('select.hover.border.color');
+}
+
+.ui-select:enabled:focus {
+    border-color: dt('select.focus.border.color');
+    box-shadow: dt('select.focus.ring.shadow');
+    outline: dt('select.focus.ring.width') dt('select.focus.ring.style') dt('select.focus.ring.color');
+    outline-offset: dt('select.focus.ring.offset');
+}
+
+.ui-select.ui-invalid {
+    border-color: dt('select.invalid.border.color');
+}
+
+.ui-select.ui-variant-filled {
+    background-color: dt('select.filled.background');
+}
+
+.ui-select.ui-variant-filled:enabled:hover {
+    background-color: dt('select.filled.hover.background');
+}
+
+.ui-select.ui-variant-filled:enabled:focus {
+    background-color: dt('select.filled.focus.background');
+}
+
+.ui-select:disabled {
+    cursor: default;
+    background-color: dt('select.disabled.background');
+    color: dt('select.disabled.color');
+}
+
+.ui-select option {
+    background: dt('select.overlay.background');
+    color: dt('select.overlay.color');
+}
+
+.ui-select-sm {
+    font-size: dt('select.sm.font.size');
+    padding-block: dt('select.sm.padding.y');
+    padding-inline: dt('select.sm.padding.x') dt('select.dropdown.width');
+}
+
+.ui-select-lg {
+    font-size: dt('select.lg.font.size');
+    padding-block: dt('select.lg.padding.y');
+    padding-inline: dt('select.lg.padding.x') dt('select.dropdown.width');
+}
+
+.ui-select-fluid {
+    width: 100%;
+}
+
+/* Case à cocher : la coche est un polygone découpé. */
+.ui-checkbox {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    margin: 0;
+    vertical-align: bottom;
+    width: dt('checkbox.width');
+    height: dt('checkbox.height');
+    border: 1px solid dt('checkbox.border.color');
+    border-radius: dt('checkbox.border.radius');
+    background: dt('checkbox.background');
+    box-shadow: dt('checkbox.shadow');
+    outline-color: transparent;
+    cursor: pointer;
+    transition:
+        background dt('checkbox.transition.duration'),
+        color dt('checkbox.transition.duration'),
+        border-color dt('checkbox.transition.duration'),
+        box-shadow dt('checkbox.transition.duration'),
+        outline-color dt('checkbox.transition.duration');
+}
+
+.ui-checkbox::before {
+    content: '';
+    width: dt('checkbox.icon.size');
+    height: dt('checkbox.icon.size');
+    clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+    background: dt('checkbox.icon.checked.color');
+    transform: scale(0);
+    transition: transform dt('checkbox.transition.duration');
+}
+
+.ui-checkbox:checked {
+    border-color: dt('checkbox.checked.border.color');
+    background: dt('checkbox.checked.background');
+}
+
+.ui-checkbox:checked::before {
+    transform: scale(1);
+}
+
+.ui-checkbox:enabled:hover {
+    border-color: dt('checkbox.hover.border.color');
+}
+
+.ui-checkbox:checked:enabled:hover {
+    background: dt('checkbox.checked.hover.background');
+    border-color: dt('checkbox.checked.hover.border.color');
+}
+
+.ui-checkbox:checked:enabled:hover::before {
+    background: dt('checkbox.icon.checked.hover.color');
+}
+
+.ui-checkbox:focus-visible {
+    border-color: dt('checkbox.focus.border.color');
+    box-shadow: dt('checkbox.focus.ring.shadow');
+    outline: dt('checkbox.focus.ring.width') dt('checkbox.focus.ring.style') dt('checkbox.focus.ring.color');
+    outline-offset: dt('checkbox.focus.ring.offset');
+}
+
+.ui-checkbox:checked:focus-visible {
+    border-color: dt('checkbox.checked.focus.border.color');
+}
+
+.ui-checkbox.ui-invalid {
+    border-color: dt('checkbox.invalid.border.color');
+}
+
+.ui-checkbox.ui-variant-filled {
+    background: dt('checkbox.filled.background');
+}
+
+.ui-checkbox.ui-variant-filled:checked {
+    background: dt('checkbox.checked.background');
+}
+
+.ui-checkbox:disabled {
+    cursor: default;
+    background: dt('checkbox.disabled.background');
+    border-color: dt('checkbox.checked.disabled.border.color');
+}
+
+.ui-checkbox:disabled::before {
+    background: dt('checkbox.icon.disabled.color');
+}
+
+.ui-checkbox-sm {
+    width: dt('checkbox.sm.width');
+    height: dt('checkbox.sm.height');
+}
+
+.ui-checkbox-sm::before {
+    width: dt('checkbox.icon.sm.size');
+    height: dt('checkbox.icon.sm.size');
+}
+
+.ui-checkbox-lg {
+    width: dt('checkbox.lg.width');
+    height: dt('checkbox.lg.height');
+}
+
+.ui-checkbox-lg::before {
+    width: dt('checkbox.icon.lg.size');
+    height: dt('checkbox.icon.lg.size');
+}
+
+/* Bouton radio : un point au centre. */
+.ui-radiobutton {
+    appearance: none;
+    flex: none;
+    display: inline-grid;
+    place-content: center;
+    margin: 0;
+    vertical-align: bottom;
+    width: dt('radiobutton.width');
+    height: dt('radiobutton.height');
+    border: 1px solid dt('radiobutton.border.color');
+    border-radius: 50%;
+    background: dt('radiobutton.background');
+    box-shadow: dt('radiobutton.shadow');
+    outline-color: transparent;
+    cursor: pointer;
+    transition:
+        background dt('radiobutton.transition.duration'),
+        color dt('radiobutton.transition.duration'),
+        border-color dt('radiobutton.transition.duration'),
+        box-shadow dt('radiobutton.transition.duration'),
+        outline-color dt('radiobutton.transition.duration');
+}
+
+.ui-radiobutton::before {
+    content: '';
+    width: dt('radiobutton.icon.size');
+    height: dt('radiobutton.icon.size');
+    border-radius: 50%;
+    background: dt('radiobutton.icon.checked.color');
+    transform: scale(0);
+    transition: transform dt('radiobutton.transition.duration');
+}
+
+.ui-radiobutton:checked {
+    border-color: dt('radiobutton.checked.border.color');
+    background: dt('radiobutton.checked.background');
+}
+
+.ui-radiobutton:checked::before {
+    transform: scale(1);
+}
+
+.ui-radiobutton:enabled:hover {
+    border-color: dt('radiobutton.hover.border.color');
+}
+
+.ui-radiobutton:checked:enabled:hover {
+    background: dt('radiobutton.checked.hover.background');
+    border-color: dt('radiobutton.checked.hover.border.color');
+}
+
+.ui-radiobutton:checked:enabled:hover::before {
+    background: dt('radiobutton.icon.checked.hover.color');
+}
+
+.ui-radiobutton:focus-visible {
+    border-color: dt('radiobutton.focus.border.color');
+    box-shadow: dt('radiobutton.focus.ring.shadow');
+    outline: dt('radiobutton.focus.ring.width') dt('radiobutton.focus.ring.style') dt('radiobutton.focus.ring.color');
+    outline-offset: dt('radiobutton.focus.ring.offset');
+}
+
+.ui-radiobutton:checked:focus-visible {
+    border-color: dt('radiobutton.checked.focus.border.color');
+}
+
+.ui-radiobutton.ui-invalid {
+    border-color: dt('radiobutton.invalid.border.color');
+}
+
+.ui-radiobutton.ui-variant-filled {
+    background: dt('radiobutton.filled.background');
+}
+
+.ui-radiobutton.ui-variant-filled:checked {
+    background: dt('radiobutton.checked.background');
+}
+
+.ui-radiobutton:disabled {
+    cursor: default;
+    background: dt('radiobutton.disabled.background');
+    border-color: dt('radiobutton.checked.disabled.border.color');
+}
+
+.ui-radiobutton:disabled::before {
+    background: dt('radiobutton.icon.disabled.color');
+}
+
+.ui-radiobutton-sm {
+    width: dt('radiobutton.sm.width');
+    height: dt('radiobutton.sm.height');
+}
+
+.ui-radiobutton-sm::before {
+    width: dt('radiobutton.icon.sm.size');
+    height: dt('radiobutton.icon.sm.size');
+}
+
+.ui-radiobutton-lg {
+    width: dt('radiobutton.lg.width');
+    height: dt('radiobutton.lg.height');
+}
+
+.ui-radiobutton-lg::before {
+    width: dt('radiobutton.icon.lg.size');
+    height: dt('radiobutton.icon.lg.size');
+}
+
+/* Interrupteur : une case à cocher `role="switch"`, la poignée en `::before`. */
+.ui-toggleswitch {
+    appearance: none;
+    position: relative;
+    flex: none;
+    display: inline-block;
+    margin: 0;
+    vertical-align: middle;
+    width: dt('toggleswitch.width');
+    height: dt('toggleswitch.height');
+    border-width: dt('toggleswitch.border.width');
+    border-style: solid;
+    border-color: dt('toggleswitch.border.color');
+    border-radius: dt('toggleswitch.border.radius');
+    background: dt('toggleswitch.background');
+    box-shadow: dt('toggleswitch.shadow');
+    outline-color: transparent;
+    cursor: pointer;
+    transition:
+        background dt('toggleswitch.transition.duration'),
+        color dt('toggleswitch.transition.duration'),
+        border-color dt('toggleswitch.transition.duration'),
+        outline-color dt('toggleswitch.transition.duration'),
+        box-shadow dt('toggleswitch.transition.duration');
+}
+
+.ui-toggleswitch::before {
+    content: '';
+    position: absolute;
+    top: 50%;
+    inset-inline-start: dt('toggleswitch.gap');
+    width: dt('toggleswitch.handle.size');
+    height: dt('toggleswitch.handle.size');
+    margin-block-start: calc(-1 * calc(dt('toggleswitch.handle.size') / 2));
+    border-radius: dt('toggleswitch.handle.border.radius');
+    background: dt('toggleswitch.handle.background');
+    transition:
+        background dt('toggleswitch.transition.duration'),
+        inset-inline-start dt('toggleswitch.slide.duration');
+}
+
+.ui-toggleswitch:checked {
+    background: dt('toggleswitch.checked.background');
+    border-color: dt('toggleswitch.checked.border.color');
+}
+
+.ui-toggleswitch:checked::before {
+    background: dt('toggleswitch.handle.checked.background');
+    inset-inline-start: calc(100% - calc(dt('toggleswitch.handle.size') + dt('toggleswitch.gap')));
+}
+
+.ui-toggleswitch:enabled:hover {
+    background: dt('toggleswitch.hover.background');
+    border-color: dt('toggleswitch.hover.border.color');
+}
+
+.ui-toggleswitch:enabled:hover::before {
+    background: dt('toggleswitch.handle.hover.background');
+}
+
+.ui-toggleswitch:checked:enabled:hover {
+    background: dt('toggleswitch.checked.hover.background');
+    border-color: dt('toggleswitch.checked.hover.border.color');
+}
+
+.ui-toggleswitch:checked:enabled:hover::before {
+    background: dt('toggleswitch.handle.checked.hover.background');
+}
+
+.ui-toggleswitch:focus-visible {
+    box-shadow: dt('toggleswitch.focus.ring.shadow');
+    outline: dt('toggleswitch.focus.ring.width') dt('toggleswitch.focus.ring.style') dt('toggleswitch.focus.ring.color');
+    outline-offset: dt('toggleswitch.focus.ring.offset');
+}
+
+.ui-toggleswitch.ui-invalid {
+    border-color: dt('toggleswitch.invalid.border.color');
+}
+
+.ui-toggleswitch:disabled {
+    cursor: default;
+    background: dt('toggleswitch.disabled.background');
+}
+
+.ui-toggleswitch:disabled::before {
+    background: dt('toggleswitch.handle.disabled.background');
+}
+
+/* Libellé : au-dessus du champ qu'il entoure, à côté d'une case. */
+.ui-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    font-weight: 500;
+}
+
+.ui-label:has(> .ui-checkbox) {
+    flex-direction: row;
+    align-items: center;
+    font-weight: 400;
+}
+
+.ui-label:has(> .ui-radiobutton) {
+    flex-direction: row;
+    align-items: center;
+    font-weight: 400;
+}
+
+.ui-label:has(> .ui-toggleswitch) {
+    flex-direction: row;
+    align-items: center;
+    font-weight: 400;
+}
+
+.ui-label > .ui-inputtext {
+    font-weight: 400;
+}
+
+.ui-label > .ui-textarea {
+    font-weight: 400;
+}
+
+.ui-label > .ui-select {
+    font-weight: 400;
+}
+
+/* Message d'erreur d'un champ : le Message « simple », petit, de gravité
+   erreur d'ExhaustiveUI. */
+.ui-error {
+    display: block;
+    color: dt('message.error.simple.color');
+    font-size: dt('message.text.sm.font.size');
+    font-weight: dt('message.text.font.weight');
+}
+
+/* Message : ExhaustiveUI met le texte dans `.p-message-content`. */
+.ui-message {
+    display: flex;
+    align-items: center;
+    gap: dt('message.content.gap');
+    padding: dt('message.content.padding');
+    border-radius: dt('message.border.radius');
+    outline-width: dt('message.border.width');
+    outline-style: solid;
+    font-size: dt('message.text.font.size');
+    font-weight: dt('message.text.font.weight');
+}
+
+.ui-message-info {
+    background: dt('message.info.background');
+    outline-color: dt('message.info.border.color');
+    color: dt('message.info.color');
+    box-shadow: dt('message.info.shadow');
+}
+
+.ui-message-success {
+    background: dt('message.success.background');
+    outline-color: dt('message.success.border.color');
+    color: dt('message.success.color');
+    box-shadow: dt('message.success.shadow');
+}
+
+.ui-message-warn {
+    background: dt('message.warn.background');
+    outline-color: dt('message.warn.border.color');
+    color: dt('message.warn.color');
+    box-shadow: dt('message.warn.shadow');
+}
+
+.ui-message-error {
+    background: dt('message.error.background');
+    outline-color: dt('message.error.border.color');
+    color: dt('message.error.color');
+    box-shadow: dt('message.error.shadow');
+}
+
+.ui-message-secondary {
+    background: dt('message.secondary.background');
+    outline-color: dt('message.secondary.border.color');
+    color: dt('message.secondary.color');
+    box-shadow: dt('message.secondary.shadow');
+}
+
+.ui-message-contrast {
+    background: dt('message.contrast.background');
+    outline-color: dt('message.contrast.border.color');
+    color: dt('message.contrast.color');
+    box-shadow: dt('message.contrast.shadow');
+}
+
+.ui-message-outlined {
+    background: transparent;
+    outline-width: dt('message.outlined.border.width');
+}
+
+.ui-message-info.ui-message-outlined {
+    color: dt('message.info.outlined.color');
+    outline-color: dt('message.info.outlined.border.color');
+}
+
+.ui-message-success.ui-message-outlined {
+    color: dt('message.success.outlined.color');
+    outline-color: dt('message.success.outlined.border.color');
+}
+
+.ui-message-warn.ui-message-outlined {
+    color: dt('message.warn.outlined.color');
+    outline-color: dt('message.warn.outlined.border.color');
+}
+
+.ui-message-error.ui-message-outlined {
+    color: dt('message.error.outlined.color');
+    outline-color: dt('message.error.outlined.border.color');
+}
+
+.ui-message-secondary.ui-message-outlined {
+    color: dt('message.secondary.outlined.color');
+    outline-color: dt('message.secondary.outlined.border.color');
+}
+
+.ui-message-contrast.ui-message-outlined {
+    color: dt('message.contrast.outlined.color');
+    outline-color: dt('message.contrast.outlined.border.color');
+}
+
+.ui-message-simple {
+    background: transparent;
+    outline-color: transparent;
+    box-shadow: none;
+    padding: dt('message.simple.content.padding');
+}
+
+.ui-message-info.ui-message-simple {
+    color: dt('message.info.simple.color');
+}
+
+.ui-message-success.ui-message-simple {
+    color: dt('message.success.simple.color');
+}
+
+.ui-message-warn.ui-message-simple {
+    color: dt('message.warn.simple.color');
+}
+
+.ui-message-error.ui-message-simple {
+    color: dt('message.error.simple.color');
+}
+
+.ui-message-secondary.ui-message-simple {
+    color: dt('message.secondary.simple.color');
+}
+
+.ui-message-contrast.ui-message-simple {
+    color: dt('message.contrast.simple.color');
+}
+
+.ui-message-sm {
+    padding: dt('message.content.sm.padding');
+    font-size: dt('message.text.sm.font.size');
+}
+
+.ui-message-lg {
+    padding: dt('message.content.lg.padding');
+    font-size: dt('message.text.lg.font.size');
+}
+
+.ui-message-simple.ui-message-sm {
+    padding: dt('message.simple.content.padding');
+}
+
+.ui-message-simple.ui-message-lg {
+    padding: dt('message.simple.content.padding');
+}
+
+/* Carte : ExhaustiveUI met la marge intérieure dans `.p-card-body`. */
+.ui-card {
+    display: flex;
+    flex-direction: column;
+    gap: dt('card.body.gap');
+    padding: dt('card.body.padding');
+    background: dt('card.background');
+    color: dt('card.color');
+    box-shadow: dt('card.shadow');
+    border-radius: dt('card.border.radius');
+}
+
+/* Avatar : sur un `<span>`, la première lettre de son texte. */
+.ui-avatar-image {
+    flex: none;
+    object-fit: cover;
+    background: transparent;
+}
+
+/* `::first-letter` ne vaut que dans un bloc : pas de `inline-flex` ici,
+   la lettre est centrée par `text-align` et `line-height`. */
+.ui-avatar-letter {
+    display: inline-block;
+    flex: none;
+    text-align: center;
+    line-height: dt('avatar.height');
+    overflow: hidden;
+    white-space: nowrap;
+    font-size: 0;
+    font-weight: 600;
+    text-transform: uppercase;
+    background: dt('primary.color');
+    color: dt('primary.contrast.color');
+}
+
+.ui-avatar-letter::first-letter {
+    font-size: dt('avatar.font.size');
+}
+
+.ui-avatar-lg.ui-avatar-letter {
+    line-height: dt('avatar.lg.height');
+}
+
+.ui-avatar-xl.ui-avatar-letter {
+    line-height: dt('avatar.xl.height');
+}
+
+.ui-avatar-lg.ui-avatar-letter::first-letter {
+    font-size: dt('avatar.lg.font.size');
+}
+
+.ui-avatar-xl.ui-avatar-letter::first-letter {
+    font-size: dt('avatar.xl.font.size');
+}

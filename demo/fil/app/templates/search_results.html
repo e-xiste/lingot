@@ -1,12 +1,12 @@
-<h1>{{t 'search.results' q=params.q}}</h1>
-<form method="get" action="/search/results">
-  <input name="q" minlength="2" required value="{{params.q}}">
-  <button>{{t 'search.submit'}}</button>
+<h1 class="text-2xl font-bold">{{t 'search.results' q=params.q}}</h1>
+<form method="get" action="/search/results" class="flex gap-2">
+  <input ui="input fluid" name="q" minlength="2" required value="{{params.q}}" aria-label="{{t 'search.title'}}">
+  <button ui="button">{{t 'search.submit'}}</button>
 </form>
-<ul>
+<ul class="flex flex-col gap-2">
   {{#each results.rows as u}}
-  <li><a class="person" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img class="avatar small" src="/u/{{u.handle}}/avatar" alt="" width="24" height="24">{{else}}<span class="avatar small none" aria-hidden="true">{{u.handle}}</span>{{/if}} {{u.name}} @{{u.handle}}</a> ({{t 'profile.followers' count=u.follower_count}})</li>
+  <li ui="card" class="flex-row items-center gap-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a> <span class="ml-auto text-sm text-surface-500">{{t 'profile.followers' count=u.follower_count}}</span></li>
   {{else}}
-  <li>{{t 'search.none'}}</li>
+  <li><p ui="message secondary">{{t 'search.none'}}</p></li>
   {{/each}}
 </ul>

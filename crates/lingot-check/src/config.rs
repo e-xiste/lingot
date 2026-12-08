@@ -1,7 +1,7 @@
 //! Lecture de `lingot.toml` : un sous-ensemble de TOML suffit (sections,
 //! chaînes, entiers), lu à la main.
 
-use crate::ir::{API_ERROR_CODES, Config, OIDC_PROVIDERS_MAX, OidcProvider, Operator, parse_http_url};
+use crate::ir::{API_ERROR_CODES, Config, OIDC_PROVIDERS_MAX, OidcProvider, Operator, UiConfig, parse_http_url};
 use lingot_syntax::{Diagnostic, Span};
 
 const FILE: &str = "lingot.toml";
@@ -41,6 +41,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         monitor_alerts: None,
         oidc: Vec::new(),
         languages: Vec::new(),
+        ui: None,
     };
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
@@ -71,6 +72,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         }
         if let Some(sec) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             section = sec.trim().to_string();
+            if section == "ui" && cfg.ui.is_none() {
+                cfg.ui = Some(UiConfig {
+                    line: ln as u32 + 1,
+                    ..UiConfig::default()
+                });
+            }
             if section == "operator" {
                 op_line.get_or_insert(ln);
             }
@@ -131,6 +138,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     | "api.errors"
                     | "monitor.alerts"
                     | "i18n"
+                    | "ui"
             ) {
                 fail(
                     ln,
@@ -140,7 +148,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]` and `[oidc.<name>]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -583,6 +591,14 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "ui.theme" | "ui.primary" | "ui.dark" | "ui.max_css_bytes" | "ui.max_css_gzip_bytes" => {
+                if let Some(ui) = cfg.ui.as_mut()
+                    && let Err((msg, fix)) = ui_key(ui, key, val, as_str(val))
+                {
+                    fail(ln, msg, &fix);
+                    ok = false;
+                }
+            }
             "monitor.alerts.jobs_pending" => match val.parse::<u64>() {
                 Ok(n) if (1..=10_000_000).contains(&n) => alerts.jobs_pending = Some(n),
                 _ => {
@@ -598,7 +614,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 fail(
                     ln,
                     format!("unknown key `{full}`"),
-                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, and the sections `[api.errors]` and `[oidc.<name>]`",
+                    "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`",
                 );
                 ok = false;
             }
@@ -702,6 +718,82 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         ok = false;
     }
     ok.then_some(cfg)
+}
+
+/// Une clé de `[ui]`. Rend (message, correction) si elle est refusée.
+fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Result<(), (String, String)> {
+    let one_of = |what: &str, v: &str, known: &[&str]| -> (String, String) {
+        let list: Vec<String> = known.iter().map(|k| format!("`{k}`")).collect();
+        let near = lingot_ui::components::closest(v, known.iter().copied());
+        (
+            format!("`{v}` is not a known {what}"),
+            match near {
+                Some(n) => format!(
+                    "did you mean `{n}`? write `{key} = \"{n}\"`; known: {}",
+                    list.join(", ")
+                ),
+                None => format!("write `{key} = \"{}\"`; known: {}", known[0], list.join(", ")),
+            },
+        )
+    };
+    let quoted = || {
+        (
+            format!("`{key}` must be a quoted word"),
+            format!("write `{key} = \"...\"`"),
+        )
+    };
+    match key {
+        "theme" => {
+            let v = text.ok_or_else(quoted)?;
+            if !lingot_ui::theme::THEMES.contains(&v.as_str()) {
+                let (msg, fix) = one_of("theme", &v, lingot_ui::theme::THEMES);
+                return Err((
+                    msg,
+                    format!("{fix}; the other ExhaustiveUI presets (Lara, Material, Nora) are not in Lingot yet"),
+                ));
+            }
+            ui.theme = v;
+        }
+        "primary" => {
+            let v = text.ok_or_else(quoted)?;
+            if !lingot_ui::theme::PALETTES.contains(&v.as_str()) {
+                return Err(one_of("color palette", &v, lingot_ui::theme::PALETTES));
+            }
+            ui.primary = v;
+        }
+        "dark" => {
+            let v = text.ok_or_else(quoted)?;
+            match lingot_ui::theme::Mode::parse(&v) {
+                Some(_) => ui.dark = v,
+                None => {
+                    let (msg, fix) = one_of("color scheme", &v, &["auto", "light", "dark"]);
+                    return Err((
+                        msg,
+                        format!("{fix}: `auto` follows the visitor's `prefers-color-scheme`"),
+                    ));
+                }
+            }
+        }
+        _ => {
+            let (lo, hi) = (1_000usize, 1_000_000usize);
+            match val.replace('_', "").parse::<usize>() {
+                Ok(n) if (lo..=hi).contains(&n) => {
+                    if key == "max_css_bytes" {
+                        ui.max_css_bytes = n
+                    } else {
+                        ui.max_css_gzip_bytes = n
+                    }
+                }
+                _ => {
+                    return Err((
+                        format!("`{key}` must be a number of bytes between {lo} and {hi}"),
+                        format!("write `{key} = 20000`, or remove the line to keep the default"),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Clés lues de `[monitor.alerts]`, contrôlées ensemble à la fin.

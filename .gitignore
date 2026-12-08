@@ -1,5 +1,7 @@
 /target
 data/
+# Données compilées dans le binaire (thème et utilitaires de `lingot-ui`).
+!/crates/lingot-ui/data/
 node_modules/
 .lingot/
 /acceptance/tools/bin/

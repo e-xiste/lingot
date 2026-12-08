@@ -1,11 +1,11 @@
-<h1>{{t 'people.following_of'}} <a href="/u/{{profile.handle}}">@{{profile.handle}}</a></h1>
-<ul>
+<h1 class="text-2xl font-bold">{{t 'people.following_of'}} <a href="/u/{{profile.handle}}">@{{profile.handle}}</a></h1>
+<ul class="flex flex-col gap-2">
   {{#each people.rows as u}}
-  <li><a class="person" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img class="avatar small" src="/u/{{u.handle}}/avatar" alt="" width="24" height="24">{{else}}<span class="avatar small none" aria-hidden="true">{{u.handle}}</span>{{/if}} {{u.name}} @{{u.handle}}</a></li>
+  <li ui="card" class="p-3"><a class="flex items-center gap-3 no-underline" href="/u/{{u.handle}}">{{#if u.has_avatar}}<img ui="avatar circle" src="/u/{{u.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{u.handle}}</span>{{/if}} <span><strong>{{u.name}}</strong> @{{u.handle}}</span></a></li>
   {{else}}
-  <li>{{t 'people.no_following'}}</li>
+  <li><p ui="message secondary">{{t 'people.no_following'}}</p></li>
   {{/each}}
 </ul>
 {{#if people.next_cursor}}
-<a href="/u/{{profile.handle}}/following?cursor={{people.next_cursor}}">{{t 'common.next'}}</a>
+<a ui="button outlined" href="/u/{{profile.handle}}/following?cursor={{people.next_cursor}}">{{t 'common.next'}}</a>
 {{/if}}

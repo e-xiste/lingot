@@ -20,6 +20,7 @@ pub mod ir;
 pub mod pages;
 pub mod report;
 mod roles;
+pub mod ui;
 mod writes;
 
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
@@ -390,6 +391,12 @@ pub fn check(src: &SourceSet) -> Checked {
         templates.insert(name.clone(), (t, file));
     }
     let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
+    // Composants et classes des gabarits, feuille de l'application, liée
+    // avant `</head>` (section « Composants d'interface »).
+    let stylesheet = match &config {
+        Some(cfg) => ui::stylesheet(cfg.ui.as_ref(), &mut templates, &files, toml_file as u32, &mut errs),
+        None => None,
+    };
     // Un lien de connexion nomme un fournisseur déclaré (E0514). Sans
     // configuration lisible, son erreur suffit.
     if let Some(cfg) = &config {
@@ -556,6 +563,9 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
     pages::image_sources(&mut c, &downloads, &templates);
+    if config.as_ref().is_some_and(|cfg| cfg.ui.is_some()) {
+        ui::seo(&d.pages, &templates, &files, &mut c.errs);
+    }
 
     // Un historique ne garde jamais un jeton tiré par `random_token()`.
     for (table, action, col) in history::tokens(&c.schema, &actions) {
@@ -631,6 +641,7 @@ pub fn check(src: &SourceSet) -> Checked {
             pages,
             apis,
             statics,
+            stylesheet,
             schedules,
             migrations,
             effects,

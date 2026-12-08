@@ -438,7 +438,7 @@ Le dossier `static/`, à côté de `templates/`, est servi sous `/static/<nom>`,
 - Le préfixe `/static/` est réservé : une page ne peut pas s'y déclarer (E0508).
 - Réponse : type de contenu déduit de l'extension, `ETag` (empreinte du contenu), `Cache-Control: no-cache` (le navigateur revalide, 304 si inchangé), `X-Content-Type-Options: nosniff` et une politique de contenu fermée, pour qu'un SVG ouvert seul n'exécute rien.
 - Les fichiers sont chargés en mémoire à la vérification ; `lingot dev` les recharge comme le reste de la source.
-- L'attribut `style` et la balise `<style>` restent neutralisés par `Content-Security-Policy: default-src 'self'` : le style passe par une feuille de `static/`.
+- L'attribut `style` et la balise `<style>` restent neutralisés par `Content-Security-Policy: default-src 'self'` : le style passe par une feuille de `static/`. Une application `[ui]` reçoit aussi la feuille de Lingot (section « Composants d'interface »).
 
 ## L'opérateur (6 décembre 2026)
 
@@ -1303,6 +1303,11 @@ Liste complète des codes :
 | E0513 | `<img src>` vers un `download` servi en pièce jointe |
 | E0515 | Lien de langue invalide ou `<html>` sans `lang="{{request.lang}}"` |
 | E0516 | Texte écrit dans un gabarit d'une application à plusieurs langues |
+| E0517 | Attribut `ui` invalide : sans `[ui]`, interpolé, composant, option ou élément refusé |
+| E0518 | Champ `ui` sans libellé, ou message `ui="error"` mal placé |
+| E0519 | Classe hors du sous-ensemble Tailwind 4, interpolée ou `ui-*` écrite (application `[ui]`) |
+| E0520 | Page sans `<html lang>`, `<title>` ou `<h1>`, ou `<img>` sans `alt`, `width`, `height` (application `[ui]`) |
+| E0521 | Feuille de style au-delà de son budget |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -2451,3 +2456,92 @@ Pas de bouton « Imprimer » : `window.print()` est du JavaScript, qu'une applic
 
 **Limites.** Pas de XLSX ni d'ODS (le CSV suffit aux deux tableurs) ; pas de choix du séparateur hors de la langue ; un export n'est pas un instantané ; un en-tête n'est traduit que dans une application à `[i18n]` ; pas de PDF généré par le serveur, pas d'en-tête ni de pied de page par feuille (`@page` avec marges seulement : les navigateurs ignorent la plupart des boîtes de marge).
 
+
+## Composants d'interface (8 décembre 2026)
+
+Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de style que Lingot produit à la vérification : les composants de formulaire et de base d'ExhaustiveUI (préréglage Aura), rendus en HTML natif sans JavaScript, et un sous-ensemble fermé des utilitaires de Tailwind 4. Sans `[ui]`, rien ne change : `static/` et ses feuilles restent la voie, et seul l'attribut `ui` est refusé (E0517).
+
+### `[ui]`
+
+```toml
+[ui]
+theme = "aura"       # seul préréglage pour l'instant
+primary = "indigo"   # palette de la couleur primaire ; défaut emerald
+dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
+max_css_bytes = 60000        # plafond de la feuille, défaut 60000
+max_css_gzip_bytes = 12000   # plafond compressée, défaut 12000
+```
+
+- `primary` : une des 22 palettes de Tailwind (`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`).
+- Valeur inconnue, clé inconnue, nombre hors de 1000..1000000 : **E0130**, avec le nom voisin (`indgo` → `did you mean indigo?`).
+- Jetons : les valeurs d'ExhaustiveUI (`{primary.color}`, `{form.field.border.color}`...) sont résolues à la vérification ; une référence inconnue ou un cycle est un défaut des données de Lingot, refusé à la construction (tests de `lingot-ui`). Les variables CSS suivent les noms de Tailwind 4 (`--color-indigo-600`, `--color-primary-500`, `--color-surface-200`, `--radius-md`) ; une valeur qui change avec le mode sombre devient `--ui-<jeton>`. La feuille ne déclare que les variables qu'elle lit.
+
+### Composants : `ui="<composant> <option>..."`
+
+```html
+<form lingot-action="register" class="flex flex-col gap-4">
+  <label ui="label">Email <input ui="input fluid" type="email" name="email"></label>
+  <small ui="error">Invalid address, or already registered.</small>
+  <label ui="label"><input type="checkbox" ui="switch" name="news"> News</label>
+  <button ui="button">Create the account</button>
+</form>
+```
+
+| Composant | Éléments | Options |
+|---|---|---|
+| `button` | `<button>`, `<a>` | gravité `secondary`, `success`, `info`, `warn`, `help`, `danger`, `contrast` ; `outlined`, `text`, `link` ; `small`, `large` ; `rounded` ; `raised` ; `fluid` |
+| `input` | `<input>` texte (`text`, `email`, `password`, `search`, `tel`, `url`, `number`, `date`, `time`...) | `small`, `large` ; `filled` ; `fluid` |
+| `textarea`, `select` | `<textarea>`, `<select>` natif | `small`, `large` ; `filled` ; `fluid` |
+| `checkbox`, `radio` | `<input type="checkbox">`, `<input type="radio">` | `small`, `large` ; `filled` |
+| `switch` | `<input type="checkbox">` (ajoute `role="switch"`) | |
+| `label` | `<label>` | |
+| `error` | `<small>`, `<p>`, `<span>`, `<div>` | |
+| `message` | `<div>`, `<p>`, `<section>`, `<aside>` | `success`, `warn`, `error`, `secondary`, `contrast` (défaut info ; `role="alert"` pour `error` et `warn`, sinon `status`) ; `outlined`, `simple` ; `small`, `large` |
+| `card` | `<div>`, `<article>`, `<section>`, `<aside>`, `<li>` | |
+| `tag` | `<span>`, `<a>` | `secondary`, `success`, `info`, `warn`, `danger`, `contrast` |
+| `badge` | `<span>` | gravités de `tag` ; `small`, `large`, `xlarge` |
+| `avatar` | `<img>`, `<span>` (la première lettre de son texte) | `large`, `xlarge` ; `circle` |
+
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`).
+
+Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
+
+**Refusés (E0517)** : `ui` sans `[ui]` ; valeur interpolée ; composant ou option inconnus (nom voisin proposé) ; deux options d'un même groupe ; composant sur un élément qu'il n'admet pas ; `aria-invalid` ou `aria-describedby` écrits sur un champ `ui`, `id` écrit sur un `ui="error"` (Lingot les pose).
+
+**Accessibilité (E0518).**
+
+- Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`) a un libellé : il est dans un `<label>`, ou son `id` littéral est nommé par un `<label for>` du même gabarit, ou il porte `aria-label` ou `aria-labelledby`.
+- Un champ `ui` à `name` littéral dans un formulaire `lingot-action` est rendu, quand `request.error_field` le nomme, avec la classe `ui-invalid` et `aria-invalid="true"`.
+- `ui="error"` suit son champ dans le même formulaire : il est rendu seulement quand `request.error_field` nomme ce champ, reçoit `id="<action>-<champ>-error"`, et le champ reçoit `aria-describedby` vers lui. Un seul message par champ, fermé dans le même bloc (`{{#if}}`, `{{#each}}`), jamais vide.
+- Le focus visible (anneau `focus.ring` du thème) et les contrastes sont ceux d'Aura ; la feuille ne retire aucun contour.
+
+### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
+
+Dans une application `[ui]`, chaque classe d'un `class` littéral est un utilitaire de Tailwind 4, nom et valeur exacts, de la liste de Lingot :
+
+- mise en page : `block`, `flex`, `grid`, `hidden`, `sr-only`, positions, `flex-*`, `items-*`, `justify-*`, `self-*`, `grid-cols-*`, `col-span-*`, `gap-*`, `space-x-*`, `space-y-*`, marges et marges intérieures (`m-*`, `p-*`, `mx-auto`...), tailles (`w-*`, `h-*`, `min-*`, `max-w-*`, `size-*`), débordements, `z-*`, `object-*` ;
+- texte : `text-xs` à `text-6xl`, `font-*`, `leading-*`, `tracking-*`, alignements, `underline`, `no-underline`, `uppercase`, `truncate`, `whitespace-*`, `break-*` ;
+- couleurs : `text-`, `bg-`, `border-`, `ring-` avec les 22 palettes, `primary-*` et `surface-*` du thème, `white`, `black`, `transparent`, `current` ;
+- bordures, `rounded-*`, `shadow-*`, `ring-*`, `opacity-*`, transitions ;
+- préfixes : `sm:` (40rem), `md:` (48rem), `lg:` (64rem), `hover:`, `focus-visible:`, `print:`, et `dark:` quand `dark = "auto"`. Ils se combinent (`md:hover:bg-primary-700`).
+
+Refusés : une classe hors de la liste (classe voisine proposée), une valeur arbitraire `[...]`, `!important`, un préfixe hors de la liste, une interpolation dans `class` (règle la plus stricte : la feuille se fait sur les classes lues ; pour varier l'aspect, deux éléments dans `{{#if}}` et `{{else}}`), une classe `ui-*` écrite à la main.
+
+### La feuille
+
+- Une par application, sous `/_lingot/ui/<empreinte>.css` (16 chiffres hexadécimaux du contenu), liée par `<link rel="stylesheet">` juste avant le premier `</head>` de chaque gabarit qui en a un.
+- Couches `@layer theme, base, components, utilities` : les utilitaires l'emportent sur les composants. `:root` porte les variables, `@media (prefers-color-scheme: dark)` leurs valeurs sombres en mode `auto` ; la base est le preflight de Tailwind 4 suivi des couleurs du thème.
+- Seuls entrent les composants, options et utilitaires que les gabarits emploient. Minifiée ; en-tête de licence (ExhaustiveUI et Tailwind CSS, MIT).
+- Réponse : `text/css; charset=utf-8`, `Cache-Control: public, max-age=31536000, immutable`, `ETag`, `Vary: Accept-Encoding`, compressée en gzip (faite une fois, à la vérification) pour le client qui l'accepte, `Content-Security-Policy: default-src 'none'; sandbox`. Une autre empreinte : 404.
+- La politique des pages ne change pas (`default-src 'self'`) : ni `<style>` ni `style=`.
+- `lingot check` affiche son poids : `stylesheet 28961 B (5136 B gzip)` ; `--json` : `css_bytes`, `css_gzip_bytes`.
+
+### Budget (E0521)
+
+La feuille pèse au plus `max_css_bytes` (60000) et `max_css_gzip_bytes` compressée (12000). Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
+
+### Référencement (E0520)
+
+Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">`, un `<head>`, un `<title>` et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`.
+
+**Limites.** Un seul préréglage (Aura) ; pas d'icônes ; pas de composants à JavaScript (liste déroulante filtrée, calendrier, dialogue) : `<select>` et `<input type="date">` natifs ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.

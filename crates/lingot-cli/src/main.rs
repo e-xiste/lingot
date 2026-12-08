@@ -69,9 +69,18 @@ fn main() -> ExitCode {
                     0 => String::new(),
                     n => format!(" ({n} with history)"),
                 };
+                // Application `[ui]` : le poids de sa feuille, brute et
+                // compressée (budget E0521).
+                let (sheet_json, sheet_text) = match &p.stylesheet {
+                    Some(s) => (
+                        format!(",\"css_bytes\":{},\"css_gzip_bytes\":{}", s.css.len(), s.gzip.len()),
+                        format!(", stylesheet {} B ({} B gzip)", s.css.len(), s.gzip.len()),
+                    ),
+                    None => (String::new(), String::new()),
+                };
                 if json {
                     println!(
-                        "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}}}",
+                        "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}{sheet_json}}}",
                         tables,
                         p.views.len(),
                         p.declared_actions(),
@@ -80,7 +89,7 @@ fn main() -> ExitCode {
                     );
                 } else {
                     println!(
-                        "ok: {} tables{with}, {} views, {} actions, {} pages, {} API routes",
+                        "ok: {} tables{with}, {} views, {} actions, {} pages, {} API routes{sheet_text}",
                         tables,
                         p.views.len(),
                         p.declared_actions(),

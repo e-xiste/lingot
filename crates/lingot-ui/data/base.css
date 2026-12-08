@@ -1,0 +1,37 @@
+/* Base d'une application Lingot (couche `base`, après le preflight de
+   Tailwind) : couleurs du texte et du fond selon le thème. Les valeurs
+   `dt('...')` sont des jetons d'ExhaustiveUI (MIT : e-xiste, OpenNG,
+   PrimeTek), résolus à la vérification. */
+body {
+    color: dt('text.color');
+    background: dt('content.background');
+}
+
+::placeholder {
+    color: dt('form.field.placeholder.color');
+    opacity: 1;
+}
+
+:focus-visible {
+    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline-offset: dt('focus.ring.offset');
+}
+
+a {
+    color: dt('primary.color');
+}
+
+a:hover {
+    color: dt('primary.hover.color');
+}
+
+/* Le bouton d'un `<input type="file">`, que le preflight dépouille. */
+::file-selector-button {
+    margin-inline-end: 0.75rem;
+    padding: 0.25rem 0.75rem;
+    border: 1px solid dt('form.field.border.color');
+    border-radius: dt('form.field.border.radius');
+    background: dt('content.background');
+    color: dt('text.color');
+    cursor: pointer;
+}

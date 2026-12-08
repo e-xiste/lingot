@@ -1,0 +1,557 @@
+//! Les composants : `ui="<composant> <option>..."` sur un élément HTML natif.
+//!
+//! Chaque composant nomme les éléments qui le portent et ses options,
+//! rangées par groupes exclusifs (une gravité, une variante, une taille).
+//! Une option inconnue, deux options d'un même groupe, un élément qui ne
+//! convient pas : erreur, avec la correction la plus proche. La sortie est
+//! une liste de classes `ui-*`, celles du CSS d'ExhaustiveUI.
+
+/// Un groupe d'options exclusives : (option, classe).
+type Group = &'static [(&'static str, &'static str)];
+
+/// Un composant.
+pub struct Component {
+    pub name: &'static str,
+    /// Éléments admis ; pour `input`, les `type` admis à part.
+    pub elements: &'static [&'static str],
+    /// `type` admis d'un `<input>` (`""` : sans `type`, champ texte).
+    pub input_types: &'static [&'static str],
+    /// Classes toujours posées.
+    pub base: &'static [&'static str],
+    /// (nom du groupe, options).
+    pub groups: &'static [(&'static str, Group)],
+    /// Un champ de formulaire : il lui faut un libellé, et il porte
+    /// `aria-invalid` quand l'envoi échoue sur lui.
+    pub control: bool,
+    /// Ce qu'il fait, pour la documentation et les messages.
+    pub about: &'static str,
+}
+
+const SEVERITY_BUTTON: Group = &[
+    ("secondary", "ui-button-secondary"),
+    ("success", "ui-button-success"),
+    ("info", "ui-button-info"),
+    ("warn", "ui-button-warn"),
+    ("help", "ui-button-help"),
+    ("danger", "ui-button-danger"),
+    ("contrast", "ui-button-contrast"),
+];
+const TEXT_TYPES: &[&str] = &[
+    "",
+    "text",
+    "email",
+    "password",
+    "search",
+    "url",
+    "tel",
+    "number",
+    "date",
+    "time",
+    "datetime-local",
+    "month",
+    "week",
+];
+
+/// Les composants de cette tranche.
+pub const COMPONENTS: &[Component] = &[
+    Component {
+        name: "button",
+        elements: &["button", "a"],
+        input_types: &[],
+        base: &["ui-button"],
+        groups: &[
+            ("severity", SEVERITY_BUTTON),
+            (
+                "variant",
+                &[
+                    ("outlined", "ui-button-outlined"),
+                    ("text", "ui-button-text"),
+                    ("link", "ui-button-link"),
+                ],
+            ),
+            ("size", &[("small", "ui-button-sm"), ("large", "ui-button-lg")]),
+            ("rounded", &[("rounded", "ui-button-rounded")]),
+            ("raised", &[("raised", "ui-button-raised")]),
+            ("fluid", &[("fluid", "ui-button-fluid")]),
+        ],
+        control: false,
+        about: "button or link styled as a button",
+    },
+    Component {
+        name: "input",
+        elements: &["input"],
+        input_types: TEXT_TYPES,
+        base: &["ui-inputtext"],
+        groups: &[
+            ("size", &[("small", "ui-inputtext-sm"), ("large", "ui-inputtext-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-inputtext-fluid")]),
+        ],
+        control: true,
+        about: "text field, also email, password, search, number, date and time",
+    },
+    Component {
+        name: "textarea",
+        elements: &["textarea"],
+        input_types: &[],
+        base: &["ui-textarea"],
+        groups: &[
+            ("size", &[("small", "ui-textarea-sm"), ("large", "ui-textarea-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-textarea-fluid")]),
+        ],
+        control: true,
+        about: "multi-line text field",
+    },
+    Component {
+        name: "select",
+        elements: &["select"],
+        input_types: &[],
+        base: &["ui-select"],
+        groups: &[
+            ("size", &[("small", "ui-select-sm"), ("large", "ui-select-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-select-fluid")]),
+        ],
+        control: true,
+        about: "drop-down list (native `<select>`)",
+    },
+    Component {
+        name: "checkbox",
+        elements: &["input"],
+        input_types: &["checkbox"],
+        base: &["ui-checkbox"],
+        groups: &[
+            ("size", &[("small", "ui-checkbox-sm"), ("large", "ui-checkbox-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+        ],
+        control: true,
+        about: "check box",
+    },
+    Component {
+        name: "radio",
+        elements: &["input"],
+        input_types: &["radio"],
+        base: &["ui-radiobutton"],
+        groups: &[
+            (
+                "size",
+                &[("small", "ui-radiobutton-sm"), ("large", "ui-radiobutton-lg")],
+            ),
+            ("filled", &[("filled", "ui-variant-filled")]),
+        ],
+        control: true,
+        about: "radio button",
+    },
+    Component {
+        name: "switch",
+        elements: &["input"],
+        input_types: &["checkbox"],
+        base: &["ui-toggleswitch"],
+        groups: &[],
+        control: true,
+        about: "on/off switch (a check box with `role=\"switch\"`)",
+    },
+    Component {
+        name: "label",
+        elements: &["label"],
+        input_types: &[],
+        base: &["ui-label"],
+        groups: &[],
+        control: false,
+        about: "label of a field; wrap the field in it, or name it with `for`",
+    },
+    Component {
+        name: "error",
+        elements: &["small", "p", "span", "div"],
+        input_types: &[],
+        base: &["ui-error"],
+        groups: &[],
+        control: false,
+        about: "error message of the field before it, shown when the form fails on that field",
+    },
+    Component {
+        name: "message",
+        elements: &["div", "p", "section", "aside"],
+        input_types: &[],
+        base: &["ui-message"],
+        groups: &[
+            (
+                "severity",
+                &[
+                    ("success", "ui-message-success"),
+                    ("warn", "ui-message-warn"),
+                    ("error", "ui-message-error"),
+                    ("secondary", "ui-message-secondary"),
+                    ("contrast", "ui-message-contrast"),
+                ],
+            ),
+            (
+                "variant",
+                &[("outlined", "ui-message-outlined"), ("simple", "ui-message-simple")],
+            ),
+            ("size", &[("small", "ui-message-sm"), ("large", "ui-message-lg")]),
+        ],
+        control: false,
+        about: "message or alert (info unless a severity is given)",
+    },
+    Component {
+        name: "card",
+        elements: &["div", "article", "section", "aside", "li"],
+        input_types: &[],
+        base: &["ui-card"],
+        groups: &[],
+        control: false,
+        about: "card: a raised surface with padding",
+    },
+    Component {
+        name: "tag",
+        elements: &["span", "a"],
+        input_types: &[],
+        base: &["ui-tag"],
+        groups: &[
+            (
+                "severity",
+                &[
+                    ("secondary", "ui-tag-secondary"),
+                    ("success", "ui-tag-success"),
+                    ("info", "ui-tag-info"),
+                    ("warn", "ui-tag-warn"),
+                    ("danger", "ui-tag-danger"),
+                    ("contrast", "ui-tag-contrast"),
+                ],
+            ),
+            ("rounded", &[("rounded", "ui-tag-rounded")]),
+        ],
+        control: false,
+        about: "tag: a short label",
+    },
+    Component {
+        name: "badge",
+        elements: &["span"],
+        input_types: &[],
+        base: &["ui-badge"],
+        groups: &[
+            (
+                "severity",
+                &[
+                    ("secondary", "ui-badge-secondary"),
+                    ("success", "ui-badge-success"),
+                    ("info", "ui-badge-info"),
+                    ("warn", "ui-badge-warn"),
+                    ("danger", "ui-badge-danger"),
+                    ("contrast", "ui-badge-contrast"),
+                ],
+            ),
+            (
+                "size",
+                &[
+                    ("small", "ui-badge-sm"),
+                    ("large", "ui-badge-lg"),
+                    ("xlarge", "ui-badge-xl"),
+                ],
+            ),
+        ],
+        control: false,
+        about: "badge: a count or a status",
+    },
+    Component {
+        name: "avatar",
+        elements: &["span", "img"],
+        input_types: &[],
+        base: &["ui-avatar"],
+        groups: &[
+            ("size", &[("large", "ui-avatar-lg"), ("xlarge", "ui-avatar-xl")]),
+            ("circle", &[("circle", "ui-avatar-circle")]),
+        ],
+        control: false,
+        about: "avatar: an image, or the first letter of its text",
+    },
+];
+
+/// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
+/// de Lingot.
+const ALIASES: &[(&str, &str)] = &[
+    ("inputtext", "input"),
+    ("radiobutton", "radio"),
+    ("toggleswitch", "switch"),
+    ("toggle", "switch"),
+    ("dropdown", "select"),
+    ("chip", "tag"),
+    ("alert", "message"),
+    ("datepicker", "input"),
+    ("date", "input"),
+    ("panel", "card"),
+];
+
+/// Ce qu'un attribut `ui` produit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Expanded {
+    pub component: &'static str,
+    /// Classes, dans l'ordre : celles du composant, puis des options.
+    pub classes: Vec<&'static str>,
+    /// Le composant est un champ de formulaire.
+    pub control: bool,
+    /// Attribut ajouté (nom, valeur) si l'auteur ne l'a pas écrit.
+    pub attrs: Vec<(&'static str, &'static str)>,
+}
+
+/// Distance d'édition de Levenshtein, bornée aux mots courts.
+pub fn distance(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.iter().enumerate() {
+        let mut cur = vec![i + 1];
+        for (j, cb) in b.iter().enumerate() {
+            let cost = usize::from(ca != cb);
+            cur.push((prev[j] + cost).min(prev[j + 1] + 1).min(cur[j] + 1));
+        }
+        prev = cur;
+    }
+    prev[b.len()]
+}
+
+/// Le candidat le plus proche, s'il l'est assez (un tiers des lettres).
+pub fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<&'a str> {
+    let limit = (word.chars().count() / 3).max(1);
+    candidates
+        .into_iter()
+        .map(|c| (distance(word, c), c))
+        .filter(|(d, _)| *d <= limit)
+        .min_by_key(|(d, _)| *d)
+        .map(|(_, c)| c)
+}
+
+fn names() -> String {
+    let n: Vec<String> = COMPONENTS.iter().map(|c| format!("`{}`", c.name)).collect();
+    n.join(", ")
+}
+
+pub fn component(name: &str) -> Option<&'static Component> {
+    COMPONENTS.iter().find(|c| c.name == name)
+}
+
+/// Lit la valeur d'un attribut `ui` posé sur `element` (en minuscules) ;
+/// `input_type` : le `type` d'un `<input>`, décodé, en minuscules (`None`
+/// sans attribut `type`). `Err((message, fix))` en anglais.
+pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Expanded, (String, String)> {
+    let mut words = value.split_ascii_whitespace();
+    let Some(name) = words.next() else {
+        return Err((
+            "empty `ui` attribute".into(),
+            format!("name a component: `ui=\"button\"`; components are {}", names()),
+        ));
+    };
+    let Some(comp) = component(name) else {
+        let alias = ALIASES.iter().find(|a| a.0 == name).map(|a| a.1);
+        let near = alias.or_else(|| closest(name, COMPONENTS.iter().map(|c| c.name)));
+        return Err((
+            format!("unknown component `{name}` in `ui`"),
+            match near {
+                Some(n) => format!("did you mean `{n}`? components are {}", names()),
+                None => format!("components are {}", names()),
+            },
+        ));
+    };
+    if !comp.elements.contains(&element) {
+        let on: Vec<String> = comp.elements.iter().map(|e| format!("`<{e}>`")).collect();
+        let fits: Vec<&str> = COMPONENTS
+            .iter()
+            .filter(|c| c.elements.contains(&element) && fits_type(c, element, input_type))
+            .map(|c| c.name)
+            .collect();
+        return Err((
+            format!("component `{name}` does not go on `<{element}>`"),
+            if fits.is_empty() {
+                format!("put `ui=\"{name}\"` on {}", on.join(" or "))
+            } else {
+                let f: Vec<String> = fits.iter().map(|f| format!("`{f}`")).collect();
+                format!(
+                    "put `ui=\"{name}\"` on {}; on `<{element}>`, use {}",
+                    on.join(" or "),
+                    f.join(" or ")
+                )
+            },
+        ));
+    }
+    if !fits_type(comp, element, input_type) {
+        let t = input_type.unwrap_or("");
+        let fits: Vec<String> = COMPONENTS
+            .iter()
+            .filter(|c| c.elements.contains(&"input") && fits_type(c, "input", input_type))
+            .map(|c| format!("`ui=\"{}\"`", c.name))
+            .collect();
+        let types: Vec<String> = comp
+            .input_types
+            .iter()
+            .filter(|t| !t.is_empty())
+            .map(|t| format!("`{t}`"))
+            .collect();
+        return Err((
+            format!("component `{name}` does not go on `<input type=\"{t}\">`"),
+            if fits.is_empty() {
+                format!("`{name}` takes `type` {}", types.join(", "))
+            } else {
+                format!(
+                    "use {} on this field; `{name}` takes `type` {}",
+                    fits.join(" or "),
+                    types.join(", ")
+                )
+            },
+        ));
+    }
+    let mut classes: Vec<&'static str> = comp.base.to_vec();
+    let mut taken: Vec<(&str, &str)> = Vec::new();
+    for word in words {
+        let found = comp
+            .groups
+            .iter()
+            .find_map(|(g, opts)| opts.iter().find(|o| o.0 == word).map(|o| (*g, o.1)));
+        let Some((group, class)) = found else {
+            let all: Vec<&str> = comp.groups.iter().flat_map(|g| g.1.iter().map(|o| o.0)).collect();
+            let list: Vec<String> = all.iter().map(|o| format!("`{o}`")).collect();
+            let near = closest(word, all.iter().copied());
+            let msg = format!("unknown option `{word}` for component `{name}`");
+            return Err((
+                msg,
+                match (near, all.is_empty()) {
+                    (_, true) => format!("`{name}` takes no option: write `ui=\"{name}\"`"),
+                    (Some(n), _) => format!("did you mean `{n}`? options of `{name}`: {}", list.join(", ")),
+                    (None, _) => format!("options of `{name}`: {}", list.join(", ")),
+                },
+            ));
+        };
+        if let Some((_, first)) = taken.iter().find(|t| t.0 == group) {
+            return Err((
+                if *first == word {
+                    format!("option `{word}` is written twice")
+                } else {
+                    format!("options `{first}` and `{word}` of component `{name}` exclude each other")
+                },
+                format!("keep one {group}: remove `{word}` or `{first}`"),
+            ));
+        }
+        taken.push((group, word));
+        classes.push(class);
+    }
+    let mut attrs = Vec::new();
+    match comp.name {
+        "switch" => attrs.push(("role", "switch")),
+        "avatar" if element != "img" => classes.push("ui-avatar-letter"),
+        "avatar" => classes.push("ui-avatar-image"),
+        "message" => {
+            let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);
+            if sev.is_none() {
+                classes.insert(1, "ui-message-info");
+            }
+            // Une erreur ou un avertissement s'annonce ; le reste se lit.
+            attrs.push((
+                "role",
+                if matches!(sev, Some("error" | "warn")) {
+                    "alert"
+                } else {
+                    "status"
+                },
+            ));
+        }
+        _ => {}
+    }
+    Ok(Expanded {
+        component: comp.name,
+        classes,
+        control: comp.control,
+        attrs,
+    })
+}
+
+fn fits_type(c: &Component, element: &str, input_type: Option<&str>) -> bool {
+    element != "input" || c.input_types.contains(&input_type.unwrap_or(""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn options_become_classes() {
+        let e = expand("button outlined small danger", "button", None).unwrap();
+        assert_eq!(
+            e.classes,
+            vec!["ui-button", "ui-button-outlined", "ui-button-sm", "ui-button-danger"]
+        );
+        assert!(!e.control);
+        let e = expand("input", "input", Some("email")).unwrap();
+        assert_eq!(e.classes, vec!["ui-inputtext"]);
+        assert!(e.control);
+        assert_eq!(
+            expand("input fluid", "input", None).unwrap().classes[1],
+            "ui-inputtext-fluid"
+        );
+        assert_eq!(expand("input", "input", Some("date")).unwrap().component, "input");
+        let s = expand("switch", "input", Some("checkbox")).unwrap();
+        assert_eq!(s.attrs, vec![("role", "switch")]);
+        let m = expand("message", "div", None).unwrap();
+        assert_eq!(m.classes, vec!["ui-message", "ui-message-info"]);
+        assert_eq!(m.attrs, vec![("role", "status")]);
+        let m = expand("message error small", "p", None).unwrap();
+        assert_eq!(m.classes, vec!["ui-message", "ui-message-error", "ui-message-sm"]);
+        assert_eq!(m.attrs, vec![("role", "alert")]);
+        assert_eq!(
+            expand("avatar circle", "span", None).unwrap().classes,
+            vec!["ui-avatar", "ui-avatar-circle", "ui-avatar-letter"]
+        );
+    }
+
+    #[test]
+    fn an_unknown_option_proposes_the_closest() {
+        let (msg, fix) = expand("button outline", "button", None).unwrap_err();
+        assert_eq!(msg, "unknown option `outline` for component `button`");
+        assert!(fix.starts_with("did you mean `outlined`?"), "{fix}");
+        let (_, fix) = expand("label big", "label", None).unwrap_err();
+        assert!(fix.contains("takes no option"), "{fix}");
+    }
+
+    #[test]
+    fn an_unknown_component_proposes_the_closest_or_the_alias() {
+        let (msg, fix) = expand("buton", "button", None).unwrap_err();
+        assert_eq!(msg, "unknown component `buton` in `ui`");
+        assert!(fix.starts_with("did you mean `button`?"), "{fix}");
+        let (_, fix) = expand("toggleswitch", "input", Some("checkbox")).unwrap_err();
+        assert!(fix.starts_with("did you mean `switch`?"), "{fix}");
+        let (_, fix) = expand("", "div", None).unwrap_err();
+        assert!(fix.contains("`button`"), "{fix}");
+    }
+
+    #[test]
+    fn exclusive_options_are_refused() {
+        let (msg, _) = expand("button small large", "button", None).unwrap_err();
+        assert_eq!(
+            msg,
+            "options `small` and `large` of component `button` exclude each other"
+        );
+        let (msg, _) = expand("tag info info", "span", None).unwrap_err();
+        assert_eq!(msg, "option `info` is written twice");
+    }
+
+    #[test]
+    fn the_element_must_fit() {
+        let (msg, fix) = expand("button", "div", None).unwrap_err();
+        assert_eq!(msg, "component `button` does not go on `<div>`");
+        assert!(fix.contains("`<button>` or `<a>`"), "{fix}");
+        let (msg, fix) = expand("input", "input", Some("checkbox")).unwrap_err();
+        assert_eq!(msg, "component `input` does not go on `<input type=\"checkbox\">`");
+        assert!(fix.contains("`ui=\"checkbox\"` or `ui=\"switch\"`"), "{fix}");
+        let (_, fix) = expand("checkbox", "input", None).unwrap_err();
+        assert!(fix.contains("`ui=\"input\"`"), "{fix}");
+        let (_, fix) = expand("input", "textarea", None).unwrap_err();
+        assert!(fix.contains("use `textarea`"), "{fix}");
+    }
+
+    #[test]
+    fn distances() {
+        assert_eq!(distance("outline", "outlined"), 1);
+        assert_eq!(closest("secundary", ["secondary", "success"]), Some("secondary"));
+        assert_eq!(closest("zzzz", ["secondary"]), None);
+    }
+}
