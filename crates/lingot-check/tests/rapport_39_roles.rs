@@ -133,7 +133,10 @@ fn admitted(list_ref: &str, extra_cols: &str, extra: &str) {
 #[test]
 fn base_compiles() {
     admitted(REF, "", "");
-    admitted("", "", "");
+    // Changé le 8 décembre 2026 (rapport n° 39, docs/08) : sans
+    // `references`, `members.list_id` peut désigner une ligne de toute table ;
+    // la liste créée par `register` n'y fonde plus le rôle.
+    refused_for("register", "", "", "");
 }
 
 /// Piste sans défaut : `do update set list_id = excluded.list_id` quand
@@ -229,7 +232,6 @@ policy grab2: is_member(:list_id);",
 /// ou exiger des colonnes que lisent les épreuves de rôle (`Test`) un
 /// domaine connu.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn a_new_account_founds_a_role_when_the_container_column_has_no_references() {
     refused_for(
         "join_as_owner",
@@ -249,7 +251,6 @@ policy join_as_owner: is_member(:list_id);",
 /// `made_container`, et `list_id`, sans domaine, n'est pas vue. Un simple
 /// lecteur fait d'un compte quelconque le propriétaire de la liste.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn an_unrelated_created_row_founds_a_role_when_the_container_column_has_no_references() {
     refused_for(
         "grab",
@@ -312,7 +313,6 @@ policy cross: owns(:mine);",
 /// une règle (`founding` des valeurs « non données »), ou exiger de la
 /// règle de l'action le rôle écrit comme pour toute autre écriture.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn a_public_action_does_not_make_admins_through_auth_signup() {
     let src = "
 enum srole ('client', 'admin');

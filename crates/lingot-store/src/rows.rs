@@ -87,9 +87,20 @@ pub fn peek_id(r: &impl Reader, t: &TableDef) -> Result<u64, StoreError> {
     })
 }
 
-/// Prochain identifiant libre d'une table.
+/// Le plus grand identifiant de ligne : 2^53 - 1 (rapport n° 39). L'API
+/// rend un identifiant comme un nombre JSON, qu'un client JavaScript ne lit
+/// exactement que jusqu'à `Number.MAX_SAFE_INTEGER` ; au-delà, deux lignes
+/// voisines y deviennent la même. Un compteur qui part de 1 n'y arrive pas :
+/// seul un import peut l'approcher, et il refuse tout identifiant au-delà.
+pub const MAX_ID: u64 = (1 << 53) - 1;
+
+/// Prochain identifiant libre d'une table. Au-delà de [`MAX_ID`], une
+/// erreur, ni débordement ni panique.
 pub fn next_id(w: &WriteTx, t: &TableDef) -> Result<u64, StoreError> {
     let next = peek_id(w, t)?;
+    if next > MAX_ID {
+        return Err(StoreError(format!("table `{}` has no identifier left", t.name)));
+    }
     w.put(TREE_META, &counter_key(t), &(next + 1).to_le_bytes())?;
     Ok(next)
 }
@@ -107,7 +118,7 @@ pub fn bump_counter(w: &WriteTx, t: &TableDef, max_id: u64) -> Result<(), StoreE
         1
     };
     if max_id >= cur {
-        w.put(TREE_META, &key, &(max_id + 1).to_le_bytes())?;
+        w.put(TREE_META, &key, &max_id.saturating_add(1).to_le_bytes())?;
     }
     Ok(())
 }

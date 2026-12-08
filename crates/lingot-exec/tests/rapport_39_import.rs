@@ -199,7 +199,6 @@ fn a_refused_import_into_a_filled_store_keeps_its_rows() {
 /// `max_id.saturating_add(1)` dans `bump_counter`, `next.checked_add(1)`
 /// dans `next_id` (erreur plutôt que repli).
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn the_largest_row_id_is_refused_without_overflow() {
     let p = program();
     let d = dir("maxid");
@@ -223,7 +222,6 @@ fn the_largest_row_id_is_refused_without_overflow() {
 /// seulement ; le comportement release est déduit du code). Attendu : une
 /// erreur, pas une panique.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn inserting_past_the_largest_id_fails_without_panic() {
     let p = program();
     let d = dir("nearmax");

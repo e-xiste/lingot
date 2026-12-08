@@ -186,6 +186,13 @@ fn read_manifest(schema: &Schema, dir: &Path) -> Result<Option<Manifest>, Import
         let (Ok(rows), Ok(next_id)) = (rows.parse::<u64>(), next.parse::<u64>()) else {
             return Err(bad());
         };
+        // Rapport n° 39 : le compteur ne dépasse pas la borne des identifiants.
+        if next_id > crate::rows::MAX_ID + 1 {
+            return Err(ImportError(format!(
+                "{MANIFEST}:{line}: next_id {next_id} of table `{table}` is past the largest identifier {}",
+                crate::rows::MAX_ID
+            )));
+        }
         if out[ti].replace(Expected { rows, next_id }).is_some() {
             return Err(ImportError(format!(
                 "{MANIFEST}:{line}: table `{table}` is listed twice"
@@ -482,6 +489,16 @@ fn import_table(
                 Value::Null
             } else {
                 match parse_text(col.ty, field, enums) {
+                    // Rapport n° 39 : un identifiant au-delà de `MAX_ID`
+                    // ferait déborder le compteur de la table, ou se lirait
+                    // faux dans un client JavaScript.
+                    Some(Value::Id(n)) if n > crate::rows::MAX_ID => {
+                        return Err(ImportError(format!(
+                            "{file}:{line}: invalid value `{field}` for column `{}`: an identifier is at most {}",
+                            col.name,
+                            crate::rows::MAX_ID
+                        )));
+                    }
                     Some(v) => v,
                     None => {
                         return Err(ImportError(format!(

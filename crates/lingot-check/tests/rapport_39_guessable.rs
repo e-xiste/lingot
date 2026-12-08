@@ -101,7 +101,6 @@ fn a_guessed_id_bound_to_the_caller_in_an_exists_is_not_flagged() {
 /// comparaison qui porte sur un emplacement de la requête extérieure n'est
 /// jamais couverte par la session de la sous-requête.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn a_guessed_id_beside_an_unrelated_session_equality_in_an_exists_is_flagged() {
     flagged(
         "view v(a id) as select n.id, n.title from notes n
@@ -113,7 +112,6 @@ fn a_guessed_id_beside_an_unrelated_session_equality_in_an_exists_is_flagged() {
 /// Même cause, l'emplacement du paramètre étant dans la sous-requête : une
 /// deuxième table de l'`exists`, non liée à l'appelant, choisie par `:a`.
 #[test]
-#[ignore = "rapport 39 : défaut à corriger"]
 fn a_guessed_id_on_an_unbound_table_of_an_exists_is_flagged() {
     flagged(
         "view v(a id) as select n.id, n.title from notes n

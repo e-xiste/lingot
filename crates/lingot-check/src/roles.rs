@@ -36,7 +36,10 @@
 //! 1. aucune valeur de `V` n'a de droit (une constante sans droit, `null`) ;
 //! 2. l'instruction est un `insert` dont une colonne identifiante reçoit la
 //!    clé d'une ligne créée par l'action (`let x = insert ... returning id`,
-//!    `auth_signup`) : la ligne créatrice, celle du premier propriétaire ;
+//!    `auth_signup`) : la ligne créatrice, celle du premier propriétaire
+//!    (rapport n° 39 : une colonne `id` sans domaine connu qui reçoit une
+//!    valeur l'empêche ; un compte neuf sans conteneur écrit ne fonde que
+//!    les droits de la valeur par défaut de la colonne) ;
 //! 3. la règle de l'action exige un rôle `S` dans `M.r`, sur la ligne de
 //!    l'utilisateur **du même conteneur** que la ligne écrite (son `exists`
 //!    relie la ligne de rôle, par des égalités entre colonnes identifiantes,
@@ -81,7 +84,7 @@
 use crate::authority::{Launch, MAX_DEPTH, Site, SuiteArg, Trust, id_domain};
 use crate::ir::*;
 use crate::writes::{Pol, TopEq, created, domain, is_session_eq, owner_col, pool, same_row, top_eqs, top_terms};
-use lingot_store::schema::{OnDelete, TABLE_AUTH_USER};
+use lingot_store::schema::{DefaultKind, OnDelete, TABLE_AUTH_USER};
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -841,6 +844,14 @@ struct Write<'a> {
     anchors: Vec<(usize, usize)>,
     /// Une colonne identifiante reçoit la clé d'une ligne créée par l'action.
     creator: bool,
+    /// La ligne créatrice ne l'est que par le compte créé (rôle global,
+    /// aucun conteneur écrit) : elle ne fonde que les droits de la valeur
+    /// par défaut de la colonne (rapport n° 39).
+    by_account: bool,
+    /// Colonnes `id` sans domaine connu (ni `references`, ni `default
+    /// session.user_id`) qui reçoivent une valeur : (colonne, table de la
+    /// ligne créée qu'elle reçoit). Elles empêchent la ligne créatrice.
+    unknown: Vec<(usize, Option<usize>)>,
     values: Values<'a>,
     nth: usize,
     /// L'instruction qui écrit.
@@ -977,8 +988,28 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                     let mut made_container = false;
                     let mut other_container = false;
                     let mut made_account = false;
+                    // Rapport n° 39 : une colonne `id` sans domaine connu peut
+                    // désigner une ligne de toute table (les identifiants sont
+                    // comptés par table) ; ce qu'elle reçoit n'est pas la
+                    // preuve d'un conteneur créé : elle compte comme un autre
+                    // conteneur dès qu'elle reçoit autre chose que `null`.
+                    let mut unknown: Vec<(usize, Option<usize>)> = Vec::new();
                     for c in 1..ncols {
                         let Some(d) = id_domain(schema, *table, c) else {
+                            let e = expr_of(c);
+                            if schema.tables[*table].cols[c].ty == ColType::Id
+                                && !matches!(e, None | Some(CExpr::Const(Value::Null)))
+                            {
+                                other_container = true;
+                                let from = match e {
+                                    Some(CExpr::Param(p)) => made
+                                        .iter()
+                                        .find(|(q, t)| q == p && *t != TABLE_AUTH_USER && *t != *table)
+                                        .map(|x| x.1),
+                                    _ => None,
+                                };
+                                unknown.push((c, from));
+                            }
                             continue;
                         };
                         let e = expr_of(c);
@@ -1000,6 +1031,13 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                         }
                     }
                     let creator = !other_container && (made_container || made_account);
+                    let by_account = creator && !made_container;
+                    // L'erreur nomme la colonne inconnue quand, sans elle, la
+                    // ligne aurait pu être créatrice : elle reçoit une ligne
+                    // créée, ou l'action crée un conteneur ou un compte.
+                    if !(made_container || made_account) {
+                        unknown.retain(|u| u.1.is_some());
+                    }
                     for c in (1..ncols).filter(|c| is_role(*table, *c)) {
                         if let Some(e) = expr_of(c) {
                             writes.push(Write {
@@ -1009,6 +1047,8 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 insert: true,
                                 anchors: anchors.clone(),
                                 creator,
+                                by_account,
+                                unknown: unknown.clone(),
                                 values: values(None),
                                 nth,
                                 stmt: st,
@@ -1040,6 +1080,8 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                                 insert: false,
                                 anchors: key_anchors.clone(),
                                 creator: false,
+                                by_account: false,
+                                unknown: Vec::new(),
                                 values: values(Some((u.excluded, vals.as_slice(), q))),
                                 nth,
                                 stmt: st,
@@ -1074,6 +1116,8 @@ pub fn compute(schema: &Schema, units: &[Unit], sites: &[Site], files: &[String]
                             insert: false,
                             anchors: anchors.clone(),
                             creator: false,
+                            by_account: false,
+                            unknown: Vec::new(),
                             values: values(None),
                             nth,
                             stmt: st,
@@ -1148,7 +1192,17 @@ fn judge(
     if need.is_empty() {
         return Ok(How::Free);
     }
-    if w.insert && w.creator {
+    // Rapport n° 39 : un compte créé par l'action ne fonde un rôle global
+    // que dans les droits de la valeur par défaut de la colonne (le rôle
+    // d'un compte ordinaire) ; au-delà, la règle exige le rôle écrit.
+    let default = match &schema.tables[w.table].cols[w.col].default {
+        DefaultKind::Const(v) if !v.is_null() => Some(v.clone()),
+        _ => None,
+    };
+    let within_default = default
+        .as_ref()
+        .is_some_and(|d| need.iter().all(|&k| tests[k].accept.has(d)));
+    if w.insert && w.creator && (!w.by_account || within_default) {
         return Ok(How::Founding);
     }
     let launched = act.policy == Policy::Operator;
@@ -1252,8 +1306,38 @@ fn judge(
             act.policy_text
         ),
     };
+    let mut why_not_founding = String::new();
+    let mut fix_founding = String::new();
+    if w.insert && w.creator && w.by_account {
+        why_not_founding = match &default {
+            Some(d) => format!(
+                "; the account it creates founds only the rights of the default role `{}` of `{tn}.{cn}`",
+                show(schema, col.ty, d)
+            ),
+            None => format!("; the account it creates founds no role, `{tn}.{cn}` having no default"),
+        };
+        if let Some(d) = &default {
+            fix_founding = format!(
+                "; or write into `{tn}.{cn}` only its default `{}`, the role of an ordinary account",
+                show(schema, col.ty, d)
+            );
+        }
+    }
+    for &(c, from) in &w.unknown {
+        let un = &tb.cols[c].name;
+        why_not_founding.push_str(&format!(
+            "; `{tn}.{un}` is an `id` without `references`, so the row it designates is unknown and a row created by the action founds no role through it"
+        ));
+        if let Some(t) = from {
+            let target = &schema.tables[t].name;
+            let nn = if tb.cols[c].not_null { " not null" } else { "" };
+            fix_founding.push_str(&format!(
+                "; or declare `{un} id{nn} references {target}(id) on delete cascade` in table `{tn}`, so that the `{target}` row the action creates founds the role"
+            ));
+        }
+    }
     let text = format!(
-        "action `{an}`{at} writes {v}{possible} into `{tn}.{cn}`, a role that passes {}, while {required}",
+        "action `{an}`{at} writes {v}{possible} into `{tn}.{cn}`, a role that passes {}, while {required}{why_not_founding}",
         passes.join(" and ")
     );
     let fix = role_fix(
@@ -1267,6 +1351,7 @@ fn judge(
         &vals,
         sites[i].action.unscoped.as_slice(),
     );
+    let fix = fix + &fix_founding;
     Err(Bad {
         site: i,
         table: w.table,

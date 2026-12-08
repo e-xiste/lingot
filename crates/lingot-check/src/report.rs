@@ -3,7 +3,7 @@
 
 use crate::compile::{any_query, expr_tables, query_tables};
 use crate::ir::*;
-use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
+use crate::writes::{TopEq, is_session_eq, same_row, top_eqs, top_terms};
 use lingot_store::OnDelete;
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
@@ -538,18 +538,61 @@ fn push_once(v: &mut Vec<String>, s: String) {
 /// Les comparaisons d'une colonne `id` ou `references` à une expression qui
 /// lit un paramètre, quel que soit l'opérateur et où qu'elles soient dans
 /// les conditions et les accès de `q` et de ses sous-requêtes : (emplacement,
-/// table, colonne, paramètre). Une sous-requête qui porte elle-même une
-/// égalité de premier niveau avec `session.user_id` n'est pas relevée : ce
-/// qu'elle lit par le paramètre est lié à l'appelant (rapport n° 38).
-fn param_reads(p: &Program, q: &Query, outer: &[(usize, usize)], out: &RefCell<Vec<(usize, usize, usize, usize)>>) {
+/// table, colonne, paramètre). Dans une sous-requête, une comparaison n'est
+/// pas relevée si **son propre emplacement** est lié à l'appelant : une
+/// égalité de premier niveau `compte = session.user_id` sur cet
+/// emplacement, ou une égalité de premier niveau entre colonnes qui
+/// désignent la même ligne (`same_row`) avec un emplacement lié, ou un lien
+/// fait par une requête englobante (`bound`). Une égalité de session qui
+/// lie une autre ligne ne couvre rien (rapport n° 39 ; le rapport n° 38
+/// sautait toute la sous-requête).
+fn param_reads(
+    p: &Program,
+    q: &Query,
+    outer: &[(usize, usize)],
+    bound: &[usize],
+    out: &RefCell<Vec<(usize, usize, usize, usize)>>,
+) {
     let mut tables: Vec<(usize, usize)> = outer.to_vec();
     tables.extend(q.steps.iter().map(|s| (s.slot, s.table)));
-    let skip = !outer.is_empty() && top_eqs(q).iter().any(|e| is_session_eq(&p.schema, e));
+    let mut bound: Vec<usize> = bound.to_vec();
+    if !outer.is_empty() {
+        let eqs = top_eqs(q);
+        for e in &eqs {
+            if is_session_eq(&p.schema, e) && !bound.contains(&e.slot) {
+                bound.push(e.slot);
+            }
+        }
+        let table_of = |slot: usize| tables.iter().rev().find(|x| x.0 == slot).map(|x| x.1);
+        loop {
+            let mut grew = false;
+            for e in &eqs {
+                let CExpr::Col { slot: s2, col: c2 } = *e.rhs else {
+                    continue;
+                };
+                let Some(t2) = table_of(s2) else { continue };
+                if !same_row(&p.schema, (e.table, e.col), (t2, c2)) {
+                    continue;
+                }
+                for (a, b) in [(e.slot, s2), (s2, e.slot)] {
+                    if bound.contains(&a) && !bound.contains(&b) {
+                        bound.push(b);
+                        grew = true;
+                    }
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+    }
     let record = |slot: usize, col: usize, rhs: &CExpr| {
         let Some(t) = tables.iter().rev().find(|x| x.0 == slot).map(|x| x.1) else {
             return;
         };
-        if skip || !(col == 0 || p.schema.tables[t].cols.get(col).is_some_and(|c| c.references.is_some())) {
+        if bound.contains(&slot)
+            || !(col == 0 || p.schema.tables[t].cols.get(col).is_some_and(|c| c.references.is_some()))
+        {
             return;
         }
         fn params(e: &CExpr, out: &RefCell<Vec<usize>>) -> bool {
@@ -568,7 +611,7 @@ fn param_reads(p: &Program, q: &Query, outer: &[(usize, usize)], out: &RefCell<V
         }
     };
     let sub = |query: &Query| {
-        param_reads(p, query, &tables, out);
+        param_reads(p, query, &tables, &bound, out);
         false
     };
     fn walk(e: &CExpr, record: &dyn Fn(usize, usize, &CExpr), sub: &dyn Fn(&Query) -> bool) -> bool {
@@ -826,7 +869,7 @@ fn view_scope(p: &Program, v: &View) -> Scope {
         // des lignes.
         let deep = RefCell::new(Vec::new());
         for q in &queries {
-            param_reads(p, q, &[], &deep);
+            param_reads(p, q, &[], &[], &deep);
         }
         for x in deep.into_inner() {
             if !ruled.contains(&x.3) && x.3 < v.params.len() && !picked.contains(&x) {
