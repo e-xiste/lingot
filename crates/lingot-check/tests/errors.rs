@@ -554,6 +554,12 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         (
+            "E0513",
+            "table scans (id id primary key, owner id not null references auth_user(id) on delete cascade, doc file not null); view scan_file(id id) returns one as select s.doc from scans s where s.id = :id and s.owner = session.user_id; policy scan_file: authenticated; download \"/scans/{id}\" (id id) from scan_file(id => :id);",
+            "{{#each notes.rows as n}}<img src=\"/scans/{{n.id}}\">{{/each}}",
+            TOML,
+        ),
+        (
             "E0511",
             "view who() returns one as select u.email from auth_user u where u.id = session.user_id; policy who: authenticated; layout \"login.html\" load me = who();",
             HOME,

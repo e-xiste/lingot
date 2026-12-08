@@ -451,6 +451,7 @@ pub fn check(src: &SourceSet) -> Checked {
         &templates,
         config.as_ref(),
     );
+    pages::image_sources(&mut c, &downloads, &templates);
 
     // Un historique ne garde jamais un jeton tiré par `random_token()`.
     for (table, action, col) in history::tokens(&c.schema, &actions) {

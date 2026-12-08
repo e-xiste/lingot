@@ -93,6 +93,11 @@ pub struct Template {
     pub forms: Vec<FormInfo>,
     /// Fichiers statiques nommés par une URL `/static/<nom>` : (nom, position).
     pub statics: Vec<(String, Span)>,
+    /// URL locales des `<img src>` : segments du chemin (avant `?` et `#`),
+    /// `None` pour un segment qui contient une interpolation ; avec la
+    /// position de l'attribut. Le vérificateur refuse celles qui désignent
+    /// un `download` servi en pièce jointe (E0513).
+    pub images: Vec<(Vec<Option<String>>, Span)>,
     /// Position du premier attribut `lingot-live` de ce gabarit, s'il porte
     /// une zone.
     pub live: Option<Span>,
@@ -103,6 +108,49 @@ pub struct Template {
     /// L'analyse a rendu une erreur : les nœuds sont incomplets, et ce qui
     /// y manque ne se signale pas une seconde fois.
     pub broken: bool,
+}
+
+/// Segments du chemin d'une URL locale (`/a/{{x}}?q`) : `None` pour un
+/// segment qui porte une interpolation. Une valeur interpolée est encodée en
+/// pourcent : elle ne peut pas écrire `/`, `?` ni `#`. `None` en entier pour
+/// une URL qui n'est pas un chemin local.
+fn url_segments(value: &[TNode]) -> Option<Vec<Option<String>>> {
+    let first = match value.first() {
+        Some(TNode::Text(t)) => t.as_str(),
+        _ => return None,
+    };
+    if !first.starts_with('/') || first.starts_with("//") || first.starts_with("/\\") {
+        return None;
+    }
+    let mut segs: Vec<Option<String>> = Vec::new();
+    let mut cur = Some(String::new());
+    let mut started = false;
+    'nodes: for n in value {
+        match n {
+            TNode::Text(t) => {
+                for c in t.chars() {
+                    match c {
+                        '?' | '#' => break 'nodes,
+                        '/' => {
+                            if started {
+                                segs.push(cur.take());
+                            }
+                            started = true;
+                            cur = Some(String::new());
+                        }
+                        c => {
+                            if let Some(s) = cur.as_mut() {
+                                s.push(c);
+                            }
+                        }
+                    }
+                }
+            }
+            _ => cur = None,
+        }
+    }
+    segs.push(cur);
+    Some(segs)
 }
 
 const URL_ATTRS: &[&str] = &[
@@ -139,6 +187,7 @@ struct P<'a> {
     errs: Vec<Diagnostic>,
     forms: Vec<FormInfo>,
     statics: Vec<(String, Span)>,
+    images: Vec<(Vec<Option<String>>, Span)>,
     open_form: Option<usize>,
     depth: usize,
     /// Zone `lingot-live` ouverte : nom de son élément et nombre
@@ -174,6 +223,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         errs: Vec::new(),
         forms: Vec::new(),
         statics: Vec::new(),
+        images: Vec::new(),
         open_form: None,
         depth: 0,
         live: None,
@@ -205,6 +255,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             nodes,
             forms: p.forms,
             statics: p.statics,
+            images: p.images,
             live: p.first_live,
             live_includes: p.live_includes,
             broken: !p.errs.is_empty(),
@@ -675,6 +726,12 @@ impl<'a> P<'a> {
             }
             if URL_ATTRS.contains(&attr.as_str()) && has_value && !(name == "form" && attr == "action") {
                 self.check_url(&attr, &value, attr_span)?;
+                if name == "img"
+                    && attr == "src"
+                    && let Some(segs) = url_segments(&value)
+                {
+                    self.images.push((segs, attr_span));
+                }
             }
             if attr == "lingot-live" {
                 let fault = if has_value {

@@ -352,7 +352,7 @@ pub fn compile_pages(
                     l.view.span,
                     format!("page \"{}\" loads view `{}`, which returns a `file`", p.path, view.name),
                     format!(
-                        "a file is served by `download \"/files/{{id}}\" (id id) from {}(id => :id);` and linked from the page with `<a href=\"/files/{{{{x.id}}}}\">`; to show its name or size, load a view that selects `file_name(x.doc)` and `file_size(x.doc)`",
+                        "a file is served by `download \"/files/{{id}}\" (id id) from {}(id => :id);` and linked from the page with `<a href=\"/files/{{{{x.id}}}}\">`; an image is shown with `<img src=\"/files/{{{{x.id}}}}\">` when the download ends with `as image`; to show its name or size, load a view that selects `file_name(x.doc)` and `file_size(x.doc)`",
                         view.name
                     ),
                 );
@@ -617,12 +617,21 @@ pub fn compile_pages(
         }
         let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
         if ok && args_ok {
+            let is_user = |e: &CExpr| *e == CExpr::SessionUser;
+            let shared = d.image
+                && view.policy == Policy::Public
+                && view.user_conds.is_empty()
+                && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser))
+                && !crate::compile::any_query(&view.query, &is_user)
+                && !view.checks.iter().any(|k| crate::compile::any_expr(&k.cond, &is_user));
             dls.push(Download {
                 path: d.path.clone(),
                 segs,
                 params,
                 view: vi,
                 args,
+                image: d.image,
+                shared,
             });
         }
     }
@@ -2557,4 +2566,44 @@ fn compile_nodes(
         }
     }
     ok.then_some(out)
+}
+
+/// E0513 : un `<img src>` qui désigne à coup sûr un `download` servi en
+/// pièce jointe. Le navigateur n'afficherait rien : la route répond
+/// `attachment` et `sandbox`. Un segment interpolé tient lieu d'un
+/// paramètre du chemin, jamais d'un segment littéral : seul le cas sûr est
+/// refusé.
+pub fn image_sources(c: &mut Compiler, downloads: &[Download], templates: &HashMap<String, (Template, u32)>) {
+    let mut names: Vec<&String> = templates.keys().collect();
+    names.sort();
+    for name in names {
+        let (t, _) = &templates[name];
+        for (url, span) in &t.images {
+            let Some(d) = downloads.iter().find(|d| {
+                d.segs.len() == url.len()
+                    && d.segs.iter().zip(url).all(|(s, u)| match (s, u) {
+                        (Seg::Lit(l), Some(u)) => l == u,
+                        (Seg::Lit(_), None) => false,
+                        (Seg::Param(_), _) => true,
+                    })
+            }) else {
+                continue;
+            };
+            if d.image {
+                continue;
+            }
+            c.err(
+                "E0513",
+                *span,
+                format!(
+                    "`<img src>` points to download \"{}\", which is served as an attachment: the browser shows no image",
+                    d.path
+                ),
+                format!(
+                    "end the declaration `download \"{}\" ... ;` with `as image` (`... from <view>(...) as image;`): it is then shown in the page, for png, jpeg, gif and webp files only; or link to the file with `<a href=\"...\">` instead of `<img>`",
+                    d.path
+                ),
+            );
+        }
+    }
 }

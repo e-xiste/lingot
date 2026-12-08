@@ -802,8 +802,8 @@ pub struct Route {
     pub method: &'static str,
     /// Chemin ; pour un `schedule`, sa période (`every 1 minute`).
     pub path: String,
-    /// `page`, `form`, `expose`, `download`, `schedule`, `effect`, `static`,
-    /// `health`.
+    /// `page`, `form`, `expose`, `download`, `image` (`download ... as image`),
+    /// `schedule`, `effect`, `static`, `health`.
     pub via: &'static str,
     /// Règle qui garde la route : `public` ou `authenticated` pour une page
     /// (chaque `load` garde en plus sa règle), celle de la cible sinon.
@@ -868,7 +868,7 @@ pub fn routes(p: &Program) -> Vec<Route> {
         out.push(Route {
             method: "get",
             path: d.path.clone(),
-            via: "download",
+            via: if d.image { "image" } else { "download" },
             policy: p.views[d.view].policy_text.clone(),
             targets: vec![view_target(p, d.view, "")],
         });

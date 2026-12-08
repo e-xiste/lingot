@@ -1125,6 +1125,14 @@ pub struct Download {
     pub view: usize,
     /// Un argument par paramètre de la vue.
     pub args: Vec<ArgSrc>,
+    /// `as image` : servie `inline` (`<img src>`), pour les seuls types
+    /// d'image reconnus au contenu ; tout autre fichier répond 404.
+    pub image: bool,
+    /// Image qu'un cache partagé peut garder (`Cache-Control: public`) : la
+    /// règle de la vue est `public`, et ni la requête, ni ses `check`, ni
+    /// ses arguments ne lisent `session.user_id`. Le même chemin rend donc
+    /// la même image à tout appelant. Faux pour toute autre route.
+    pub shared: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

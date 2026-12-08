@@ -704,7 +704,7 @@ Le `fix` d'E0305 nomme la table et la colonne et propose, selon le cas : `and <c
 
 ## Fichiers téléversés (6 décembre 2026)
 
-Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge. Rien d'autre : ni affichage dans la page, ni traitement du contenu, ni API JSON.
+Un utilisateur joint un fichier à une ligne par un formulaire ; qui a le droit de lire la ligne le télécharge, ou, pour une image déclarée `as image`, la voit dans la page (section « Image affichée dans la page », 8 décembre 2026). Rien d'autre : ni traitement du contenu, ni API JSON.
 
 ```sql
 table attachments (
@@ -791,7 +791,50 @@ Réponse 200 : les octets exacts, et ces en-têtes.
 | `Cache-Control` | `private, no-store` |
 | `Content-Length` | La taille. |
 
-Un fichier n'est jamais servi dans la page (`inline`) ni comme du HTML.
+Un fichier n'est jamais servi comme du HTML. Seule une route `download ... as image` le sert dans la page (`inline`), pour les seules images (section suivante).
+
+### Image affichée dans la page (8 décembre 2026)
+
+Un avatar, la photo d'un message : une image envoyée s'affiche par `<img src>` quand sa route se termine par `as image`.
+
+```sql
+download "<chemin>" (<paramètres>) from <vue>(<arguments nommés>) as image;
+```
+
+```sql
+view photo_file(id id) returns one as select p.pic from photos p where p.id = :id;
+policy photo_file: exists (select 1 from photos p where p.id = :id and p.owner = session.user_id);
+download "/photos/{id}" (id id) from photo_file(id => :id) as image;
+```
+
+```html
+{{#each photos.rows as p}}<img src="/photos/{{p.id}}" alt="{{p.name}}">{{/each}}
+```
+
+`as image` est la seule option de `download` ; `image` n'est pas un mot réservé. Tout le reste suit `download` : chemin, paramètres, vue, règle, réponses d'accès (anonyme renvoyé à `login_page`, règle refusée 403, aucune ligne ou fichier `null` 404, paramètre mal formé 400), `HEAD`.
+
+**Types servis.** Seulement `png`, `jpeg`, `gif` et `webp`, reconnus au début du contenu (`file_type`). Tout autre fichier, `pdf`, SVG, HTML ou type inconnu, répond **404** (`X-Lingot-Error: not_an_image`) : pour cette route, il n'y a pas d'image. Le type n'est jamais lu au nom ni au type annoncé à l'envoi. L'action qui écrit la colonne devrait le vérifier (`check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';`) ; la route ne compte pas dessus.
+
+Réponse 200 : les octets exacts, et ces en-têtes.
+
+| En-tête | Valeur |
+|---|---|
+| `Content-Type` | `image/png`, `image/jpeg`, `image/gif` ou `image/webp`. |
+| `Content-Disposition` | `inline`, avec le nom comme pour un téléchargement (`inline; filename="..."; filename*=UTF-8''...`). |
+| `X-Content-Type-Options` | `nosniff` |
+| `Content-Security-Policy` | `default-src 'none'; sandbox` : ouverte seule, l'image n'exécute rien. |
+| `Cross-Origin-Resource-Policy` | `same-origin` : un autre site ne l'affiche pas. |
+| `ETag` | `"i<référence>-<empreinte>"` : la référence du contenu dans le fichier de données et une empreinte FNV-1a 64 bits du contenu. |
+| `Cache-Control` | `private, no-cache` ; `public, no-cache` pour une image partagée (ci-dessous). |
+| `Content-Length` | La taille. |
+
+**Revalidation.** Un contenu ne change jamais sous sa référence : remplacer la colonne (`update ... set pic = :pic`) range un nouveau contenu sous une nouvelle référence, donc un nouvel `ETag`. `If-None-Match` qui nomme l'`ETag` courant (comparaison faible, `*` compris) donne **304** sans corps, avec `ETag` et `Cache-Control`. La règle de la vue est jugée **avant** : un appelant refusé reçoit 403 ou le renvoi à la connexion, jamais 304. `no-cache` fait revalider à chaque affichage : un droit retiré ou une image remplacée prennent effet à la requête suivante.
+
+**Cache partagé.** `public` seulement si la règle de la vue est `public` et que ni sa requête, ni ses `check`, ni les arguments de la route ne lisent `session.user_id` : le même chemin rend alors la même image à tout appelant. Sinon `private` : un mandataire ou un CDN ne garde jamais une image privée, ni une image qu'une vue `public` choisit d'après l'appelant (`where p.owner = session.user_id`). Les réponses d'erreur gardent `no-store`.
+
+**Gabarits.** La page écrit le chemin à la main, comme tout lien : `<img src="/photos/{{p.id}}">` (valeurs encodées en pourcent). Un `<img src>` dont le chemin désigne à coup sûr un `download` sans `as image` est refusé (**E0513**) : le navigateur n'afficherait rien. Le jugement compare les segments avant `?` et `#` : un segment littéral doit être égal au segment de la route, un segment interpolé tient lieu d'un `{param}` ; un segment interpolé face à un segment littéral de la route ne conclut pas (pas d'erreur). Seul `src` d'un `<img>` est jugé (ni `srcset`, ni `<source>`, ni `<input type="image">`).
+
+**Hors périmètre.** Ni redimensionnement, ni vignette, ni largeur ou hauteur lues dans l'image : la taille d'affichage s'écrit dans le gabarit (`width`) ou la feuille de style. Ni SVG téléversé, ni requête partielle (`Range`).
 
 ### Le formulaire
 
@@ -1186,6 +1229,7 @@ Liste complète des codes :
 | E0510 | `else` d'un paramètre invalide |
 | E0511 | Déclaration `layout` invalide |
 | E0512 | Zone `lingot-live` invalide |
+| E0513 | `<img src>` vers un `download` servi en pièce jointe |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |

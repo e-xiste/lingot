@@ -272,6 +272,38 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 <li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite.</li>
 </ul>
 
+<h3 id="images">Images affichées dans la page</h3>
+<p>Un avatar ou la photo d'un message s'affichent par <code>&lt;img src&gt;</code> quand la route se termine par <code>as image</code>.</p>
+```lingot
+table photos (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  pic file not null
+);
+
+action add_photo(pic file) as
+begin
+  check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
+  insert into photos (pic) values (:pic);
+end;
+policy add_photo: authenticated;
+
+view photo_file(id id) returns one as select p.pic from photos p where p.id = :id;
+policy photo_file: exists (select 1 from photos p where p.id = :id and p.owner = session.user_id);
+
+download "/photos/{id}" (id id) from photo_file(id => :id) as image;
+```
+```html
+<img src="/photos/{{p.id}}" alt="{{p.name}}" width="160">
+```
+<ul>
+<li>La route sert l'image en ligne, seulement si son contenu commence comme un png, un jpeg, un gif ou un webp. Tout autre fichier, SVG et PDF compris, répond 404 : un fichier piégé n'est jamais lu comme une page ni comme un script.</li>
+<li>La règle de la vue est jugée à chaque requête, comme pour un téléchargement : visiteur anonyme renvoyé à la connexion, 403, 404.</li>
+<li>Le navigateur garde l'image et la revalide à chaque affichage (<code>ETag</code>, 304 si elle n'a pas changé). Un cache partagé ne la garde que si la vue est <code>public</code> et ne lit pas <code>session.user_id</code> : une image privée reste privée.</li>
+<li>Un <code>&lt;img src&gt;</code> vers un <code>download</code> sans <code>as image</code> ne compile pas (E0513).</li>
+<li>Pas de redimensionnement : la taille d'affichage se règle dans le gabarit ou la feuille de style.</li>
+</ul>
+
 <h2 id="erreurs">Erreurs du compilateur</h2>
 <p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent, et le serveur MCP sert une fiche par code (<code>lingot://erreurs/E0305</code>) : cause, exemple fautif, exemple corrigé.</p>
 <div class="table-scroll">

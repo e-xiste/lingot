@@ -108,6 +108,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/fichiers.md"),
     ),
     (
+        "images",
+        "Image envoyée affichée dans une page : download ... as image, <img src>, cache",
+        include_str!("../resources/recettes/images.md"),
+    ),
+    (
         "listes",
         "Catalogue et liste d'administration avec scan (...), recherche contains, total par jour",
         include_str!("../resources/recettes/listes.md"),

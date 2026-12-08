@@ -272,6 +272,38 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 <li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit.</li>
 </ul>
 
+<h3 id="images">Images shown in the page</h3>
+<p>An avatar or the photo of a post is shown with <code>&lt;img src&gt;</code> when the route ends with <code>as image</code>.</p>
+```lingot
+table photos (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  pic file not null
+);
+
+action add_photo(pic file) as
+begin
+  check file_type(:pic) in ('png', 'jpeg', 'gif', 'webp') else 'not_an_image';
+  insert into photos (pic) values (:pic);
+end;
+policy add_photo: authenticated;
+
+view photo_file(id id) returns one as select p.pic from photos p where p.id = :id;
+policy photo_file: exists (select 1 from photos p where p.id = :id and p.owner = session.user_id);
+
+download "/photos/{id}" (id id) from photo_file(id => :id) as image;
+```
+```html
+<img src="/photos/{{p.id}}" alt="{{p.name}}" width="160">
+```
+<ul>
+<li>The route serves the image inline, only if its content starts like a png, jpeg, gif or webp. Any other file, SVG and PDF included, answers 404: a booby-trapped file is never read as a page or a script.</li>
+<li>The view's rule is judged on every request, as for a download: anonymous visitor sent to the login page, 403, 404.</li>
+<li>The browser keeps the image and revalidates it on every display (<code>ETag</code>, 304 when unchanged). A shared cache keeps it only if the view is <code>public</code> and does not read <code>session.user_id</code>: a private image stays private.</li>
+<li>An <code>&lt;img src&gt;</code> pointing to a <code>download</code> without <code>as image</code> does not compile (E0513).</li>
+<li>No resizing: the displayed size is set in the template or the style sheet.</li>
+</ul>
+
 <h2 id="errors">Compiler errors</h2>
 <p>Every error has a stable code, a position, a message in English and a <code>fix</code> field that says what to write. <code>lingot check app --json</code> returns them in a form an agent can read, and the MCP server serves one sheet per code (<code>lingot://erreurs/E0305</code>): cause, faulty example, corrected example.</p>
 <div class="table-scroll">

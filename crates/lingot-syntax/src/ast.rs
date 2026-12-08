@@ -310,8 +310,9 @@ pub struct ExposeReturns {
     pub args: Vec<(Ident, Ident)>,
 }
 
-/// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);` : sert en
-/// téléchargement le fichier que rend une vue.
+/// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image];`
+/// : sert en téléchargement le fichier que rend une vue ; avec `as image`,
+/// l'affiche dans la page (`<img src>`), pour les seuls types d'image.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DownloadDecl {
     pub path: String,
@@ -319,6 +320,8 @@ pub struct DownloadDecl {
     pub params: Vec<Param>,
     pub view: Ident,
     pub args: Vec<(Ident, Expr)>,
+    /// `as image` : servie `inline`, png, jpeg, gif ou webp seulement.
+    pub image: bool,
 }
 
 /// Méthode HTTP d'une route `expose`.

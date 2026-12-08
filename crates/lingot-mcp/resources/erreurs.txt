@@ -459,6 +459,10 @@ layout "login.html" load me = who();
 {{#each notes.rows as n}}<p lingot-live>{{n.title}}</p>{{/each}}
 --- good home
 <div lingot-live>{{#each notes.rows as n}}<p>{{n.title}}</p>{{/each}}</div>
+# E0513 `<img>` vers un `download` en pièce jointe
+`<img src="/scans/{{s.id}}">` désigne un `download` sans `as image` : il répond en pièce jointe, et le navigateur n'affiche rien. Termine la déclaration par `as image` : `download "/scans/{id}" (id id) from scan_file(id => :id) as image;`. La route sert alors en ligne les seuls png, jpeg, gif et webp (reconnus au contenu ; tout autre fichier : 404) ; vérifie `file_type(:doc) in ('png', 'jpeg', 'gif', 'webp')` à l'envoi. Pour un autre fichier, garde un lien `<a href>`. `lingot://recettes/images`.
+--- bad none
+--- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

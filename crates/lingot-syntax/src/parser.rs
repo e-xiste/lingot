@@ -1410,7 +1410,7 @@ impl<'a> Parser<'a> {
         })
     }
 
-    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>);`
+    /// `download "<chemin>" (<params>) from <vue>(<arguments nommés>) [as image];`
     fn download_decl(&mut self) -> PResult<DownloadDecl> {
         self.bump();
         let fix = "write `download \"/files/{id}\" (id id) from file_view(id => :id);`";
@@ -1419,6 +1419,16 @@ impl<'a> Parser<'a> {
         self.expect_kw("from", fix)?;
         let view = self.ident("a view name")?;
         let args = self.named_args(fix)?;
+        // `as image` : la seule option, lue sans réserver le mot `image`.
+        let image = if self.eat_kw("as") {
+            self.expect_kw(
+                "image",
+                "the only option of a download is `as image`: `download \"/avatars/{id}\" (id id) from avatar_file(id => :id) as image;`",
+            )?;
+            true
+        } else {
+            false
+        };
         self.end_decl("download")?;
         Ok(DownloadDecl {
             path,
@@ -1426,6 +1436,7 @@ impl<'a> Parser<'a> {
             params,
             view,
             args,
+            image,
         })
     }
 

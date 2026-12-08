@@ -448,6 +448,11 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 /// encodé en pourcent (RFC 6266). Rien d'autre que ces deux formes n'entre
 /// dans l'en-tête.
 fn disposition(name: &str) -> String {
+    disposition_as("attachment", name)
+}
+
+/// `disposition` sous la forme `kind` (`attachment` ou `inline`).
+fn disposition_as(kind: &str, name: &str) -> String {
     let mut ascii: String = name
         .chars()
         .take(100)
@@ -464,9 +469,9 @@ fn disposition(name: &str) -> String {
     // la forme complète si elle était donnée.
     if ascii.is_empty() || ascii.starts_with('.') {
         ascii.insert_str(0, "file");
-        return format!("attachment; filename=\"{ascii}\"");
+        return format!("{kind}; filename=\"{ascii}\"");
     }
-    let mut out = format!("attachment; filename=\"{ascii}\"; filename*=UTF-8''");
+    let mut out = format!("{kind}; filename=\"{ascii}\"; filename*=UTF-8''");
     pct_encode(name, &mut out);
     out
 }
@@ -483,6 +488,78 @@ fn file_response(file: &FileValue, content: Vec<u8>) -> Resp {
     );
     let disp = HeaderValue::from_str(&disposition(&file.name))
         .unwrap_or(HeaderValue::from_static("attachment; filename=\"file\""));
+    h.insert(header::CONTENT_DISPOSITION, disp);
+    r
+}
+
+/// Le fichier est une image qu'un navigateur affiche sans rien exécuter :
+/// png, jpeg, gif ou webp, reconnue au début du contenu. Ni SVG (un
+/// document qui peut porter du script), ni PDF, ni type inconnu.
+fn is_image(kind: FileKind) -> bool {
+    matches!(kind, FileKind::Png | FileKind::Jpeg | FileKind::Gif | FileKind::Webp)
+}
+
+/// `ETag` d'une image : la référence du contenu, qu'aucune autre ligne ne
+/// reprend dans un même fichier de données (compteur croissant ; remplacer
+/// la colonne donne une nouvelle référence), et une empreinte FNV-1a du
+/// contenu, qui distingue deux contenus de même référence après une
+/// restauration ou sur une autre base.
+fn image_etag(file: &FileValue, content: &[u8]) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in content {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("\"i{:x}-{h:016x}\"", file.blob)
+}
+
+/// `If-None-Match` désigne `etag` : comparaison faible (RFC 9110), `*`
+/// compris.
+fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == etag)
+}
+
+/// Une image d'une route `download ... as image` : affichée dans la page
+/// (`inline`), jamais devinée (`nosniff`), jamais exécutée (politique
+/// fermée et `sandbox` si on l'ouvre seule), jamais lue par un autre site
+/// (`Cross-Origin-Resource-Policy`). Revalidée à chaque usage (`no-cache`) :
+/// la règle de la vue est jugée à chaque requête, 304 si l'image n'a pas
+/// changé. `shared` : un cache partagé peut la garder (`public`) ; sinon
+/// `private`, que seul le navigateur garde.
+fn image_response(file: &FileValue, content: Vec<u8>, etag: &str, shared: bool, fresh: bool) -> Resp {
+    let mut r = if fresh {
+        base(StatusCode::NOT_MODIFIED, file.kind.content_type(), Bytes::new())
+    } else {
+        base(StatusCode::OK, file.kind.content_type(), content)
+    };
+    let h = r.headers_mut();
+    h.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(if shared {
+            "public, no-cache"
+        } else {
+            "private, no-cache"
+        }),
+    );
+    if let Ok(v) = HeaderValue::from_str(etag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    h.insert(
+        header::HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    let disp = HeaderValue::from_str(&disposition_as("inline", &file.name))
+        .unwrap_or(HeaderValue::from_static("inline; filename=\"file\""));
     h.insert(header::CONTENT_DISPOSITION, disp);
     r
 }
@@ -1766,9 +1843,23 @@ impl App {
             Err(ExecError::Unauthenticated) => return self.login_redirect(live),
             Err(e) => return view_page(&e, view),
         };
+        // Une route d'image ne sert qu'une image : tout autre fichier (PDF,
+        // type inconnu, SVG, HTML) est absent pour elle.
+        if dl.image && !is_image(file.kind) {
+            return error_why(
+                StatusCode::NOT_FOUND,
+                "not_an_image",
+                "this file is not a png, jpeg, gif or webp image; it cannot be shown in a page",
+            );
+        }
         // Le contenu se lit dans la transaction qui a lu la ligne.
         let mut content = Vec::new();
         match r.get(TREE_FILES, &file.blob.to_be_bytes(), &mut content) {
+            Ok(true) if dl.image => {
+                let etag = image_etag(&file, &content);
+                let fresh = etag_matches(headers, &etag);
+                image_response(&file, content, &etag, dl.shared, fresh)
+            }
             Ok(true) => file_response(&file, content),
             _ => error_page(StatusCode::INTERNAL_SERVER_ERROR),
         }
