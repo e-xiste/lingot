@@ -1,27 +1,40 @@
-//! Journal structuré et consultable (8 décembre 2026).
+//! Journal structuré et consultable (8 décembre 2026 ; rapport n° 42).
 //!
 //! Une entrée par requête (identifiant, route déclarée, méthode, statut,
 //! durées, compte en identifiant seulement, code d'erreur), par événement
 //! des travaux de fond (appels sortants, travaux par lots, planifiés) et par
-//! événement du serveur (démarrage, arrêt, migration, rechargement, alerte).
-//! Jamais d'URL brute, de paramètre, de corps, de cookie, de valeur de
-//! ligne ni de secret.
+//! événement du serveur (démarrage, arrêt, rechargement, ticket échangé,
+//! alerte). Jamais d'URL brute, de paramètre, de corps, de cookie, de valeur
+//! de ligne ni de secret, ni sur disque ni sur la console.
 //!
 //! La requête ne fait que remettre l'entrée à une file bornée
 //! (`QUEUE` entrées, `try_send`) : un fil à part (`lingot-log`) formate et
 //! écrit. File pleine : l'entrée est perdue et comptée (`dropped`).
 //!
-//! Disque : `<dossier>/.<fichier>.logs/journal-<instant>.jsonl`, une ligne
-//! JSON par entrée, dossier `0700`, fichiers `0600`. Un segment neuf à
-//! chaque démarrage et tous les `SEGMENT_BYTES` ; `SEGMENTS_MAX` segments
-//! gardés au plus (128 Mio) et aucun de plus de `MAX_AGE` (7 jours). Les
-//! requêtes réussies ou refusées sans erreur (niveau `info`) sont écrites à
-//! `INFO_PER_SEC` par seconde au plus ; au-delà elles sont comptées
-//! (`sampled`) mais pas écrites. Avertissements et erreurs le sont toujours.
+//! Disque : `<dossier>/.<fichier>.logs/`, dossier `0700`, fichiers `0600`,
+//! une ligne JSON par entrée, en deux suites de segments :
+//! - `journal-<instant>.jsonl` : requêtes et travaux. Segments de
+//!   `SEGMENT_BYTES`, `SEGMENTS_MAX × SEGMENT_BYTES` octets (128 Mio) et
+//!   `MAX_AGE` (7 jours) au plus. Requêtes réussies (`info`) écrites à
+//!   `INFO_PER_SEC` par seconde au plus, avertissements de requête (4xx,
+//!   échecs d'action) à `WARN_PER_SEC` ; au-delà elles sont comptées
+//!   (`sampled`, `sampled_warn`) mais pas écrites. Les 5xx et les travaux
+//!   sont toujours écrits.
+//! - `events-<instant>.jsonl` : la part réservée. Les événements du serveur,
+//!   et les 5xx jusqu'à `ERRORS_TO_EVENTS_PER_MIN` par minute (au-delà, dans
+//!   `journal-`). `EVENT_SEGMENTS_MAX × EVENT_SEGMENT_BYTES` (16 Mio) et
+//!   `EVENTS_MAX_AGE` (30 jours) au plus. Aucune requête anonyme n'y écrit,
+//!   sauf une 5xx, et celles-ci au plus 6 par minute : même sous un déluge
+//!   continu de 5xx, la part tient plus de 7 jours.
 //!
-//! Console (`LINGOT_LOG`) : la ligne texte d'avant pour chaque requête
-//! (défaut de `lingot serve`), `json` pour les mêmes lignes JSON que le
-//! disque (requêtes, travaux, serveur), `off` pour rien.
+//! Au démarrage, le dernier segment de chaque suite est repris s'il a encore
+//! de la place : des redémarrages en boucle n'ouvrent pas un segment chacun.
+//! La rétention se juge aux octets et à l'âge, jamais au nombre de fichiers.
+//!
+//! Console (`LINGOT_LOG`) : une ligne texte par requête (défaut de
+//! `lingot serve`), avec la route déclarée et non le chemin demandé ; `json`
+//! pour les mêmes lignes JSON que le disque (requêtes, travaux, serveur) ;
+//! `off` pour rien.
 
 use lingot_store::value::{ColType, Value, now_micros, write_text};
 use lingot_syntax::diag::json_str;
@@ -31,13 +44,30 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, SyncSender, TrySendError};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const SEGMENT_BYTES: u64 = 16 << 20;
+/// Requêtes et travaux : `SEGMENTS_MAX × SEGMENT_BYTES` octets au plus
+/// (128 Mio), le segment en cours compté plein.
 pub const SEGMENTS_MAX: usize = 8;
 pub const MAX_AGE: Duration = Duration::from_secs(7 * 86_400);
+/// Part réservée aux événements du serveur et aux 5xx.
+pub const EVENT_SEGMENT_BYTES: u64 = 4 << 20;
+pub const EVENT_SEGMENTS_MAX: usize = 4;
+pub const EVENTS_MAX_AGE: Duration = Duration::from_secs(30 * 86_400);
+/// 5xx copiées dans la part réservée, par minute (les suivantes vont au
+/// journal des requêtes). 6 par minute × ≈ 260 octets ≈ 2,2 Mio par jour :
+/// 16 Mio tiennent plus de 7 jours sous un déluge continu de 5xx.
+pub const ERRORS_TO_EVENTS_PER_MIN: u32 = 6;
 pub const QUEUE: usize = 16_384;
 pub const INFO_PER_SEC: u32 = 2_000;
+/// Avertissements de requête (4xx, échecs d'action) écrits par seconde au
+/// plus : un anonyme qui enchaîne les 404 écrit ≈ 50 Kio/s, et il lui faut
+/// plus de 40 minutes pour faire tourner les 128 Mio du journal.
+pub const WARN_PER_SEC: u32 = 200;
+
+const JOURNAL: &str = "journal";
+const EVENTS: &str = "events";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
@@ -106,9 +136,6 @@ pub struct Entry {
     pub code: String,
     /// Phrase fixe d'un événement (jamais une valeur).
     pub msg: String,
-    /// Console texte seulement (format d'avant) : le chemin de la requête,
-    /// sans chaîne de requête. Jamais écrit sur disque.
-    pub path: String,
 }
 
 impl Entry {
@@ -127,7 +154,6 @@ impl Entry {
             user: None,
             code: code.to_string(),
             msg: msg.to_string(),
-            path: String::new(),
         }
     }
 }
@@ -144,23 +170,33 @@ enum Msg {
     Flush(mpsc::Sender<()>),
 }
 
+/// Tours du réseau de Feistel des identifiants de requête.
+const ROUNDS: usize = 4;
+
 pub struct Journal {
     tx: OnceLock<SyncSender<Msg>>,
     /// Entrées perdues, file pleine.
     pub dropped: AtomicU64,
     /// Requêtes `info` non écrites sur disque (au-delà de `INFO_PER_SEC`).
     pub sampled: Arc<AtomicU64>,
+    /// Avertissements de requête non écrits (au-delà de `WARN_PER_SEC`).
+    pub sampled_warn: Arc<AtomicU64>,
     /// Entrées écrites sur disque.
     pub written: Arc<AtomicU64>,
     next: AtomicU64,
+    /// 24 bits tirés au démarrage, en bits hauts de l'entrée de la
+    /// permutation : deux démarrages ne donnent pas les mêmes identifiants.
     prefix: u64,
+    /// Clés des tours de la permutation des identifiants (`set_key`).
+    keys: [u64; ROUNDS],
     dir: OnceLock<PathBuf>,
-    /// Le disque seul écrit les requêtes : le plafond se juge à la source.
+    /// Le disque seul écrit les requêtes : les plafonds se jugent à la source.
     disk_only: AtomicBool,
-    /// Seconde courante (bits hauts) et requêtes réussies admises pendant
-    /// elle (`WINDOW_BITS` bits bas).
-    window: AtomicU64,
-    /// Requêtes réussies écartées à la source, par bande de fils.
+    /// Par plafond (`info`, puis `warn`) : seconde courante (bits hauts) et
+    /// requêtes admises pendant elle (`WINDOW_BITS` bits bas).
+    window: [Padded; 2],
+    /// Requêtes écartées à la source, par bande de fils : `STRIPES` pour
+    /// `info`, puis `STRIPES` pour `warn`.
     skipped: Box<[Padded]>,
 }
 
@@ -170,22 +206,28 @@ pub struct Journal {
 struct Padded(AtomicU64);
 
 const WINDOW_BITS: u32 = 24;
+const COUNTER_BITS: u32 = 40;
 
 impl Default for Journal {
     fn default() -> Self {
         let r = lingot_exec::auth::random_bytes::<3>();
-        Journal {
+        let mut j = Journal {
             tx: OnceLock::new(),
             dropped: AtomicU64::new(0),
             sampled: Arc::default(),
+            sampled_warn: Arc::default(),
             written: Arc::default(),
             next: AtomicU64::new(1),
-            prefix: (u64::from(r[0]) << 16 | u64::from(r[1]) << 8 | u64::from(r[2])) << 40,
+            prefix: (u64::from(r[0]) << 16 | u64::from(r[1]) << 8 | u64::from(r[2])) << COUNTER_BITS,
+            keys: [0; ROUNDS],
             dir: OnceLock::new(),
             disk_only: AtomicBool::new(false),
-            window: AtomicU64::new(0),
-            skipped: (0..super::STRIPES).map(|_| Padded::default()).collect(),
-        }
+            window: [Padded::default(), Padded::default()],
+            skipped: (0..2 * super::STRIPES).map(|_| Padded::default()).collect(),
+        };
+        // Sans clé du serveur (essais) : une clé tirée au hasard.
+        j.set_key(&lingot_exec::auth::random_bytes::<32>());
+        j
     }
 }
 
@@ -214,67 +256,128 @@ pub fn id_bytes(id: u64) -> [u8; 16] {
     out
 }
 
+/// Fonction de tour : 32 bits de sortie, une multiplication (les bits du
+/// milieu du produit, 29 à 60, dépendent de tous les bits de `r`).
+#[inline]
+fn round(r: u32, k: u64) -> u32 {
+    let x = (u64::from(r) ^ k).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (x >> 29) as u32
+}
+
 impl Journal {
-    /// Un identifiant de requête neuf : 24 bits tirés au démarrage, puis un
-    /// compteur. Unique dans un processus, et presque sûrement d'un
-    /// démarrage à l'autre.
-    /// Un identifiant neuf. Chaque fil prend les numéros par blocs de 1 024
-    /// (un seul compteur partagé coûtait plus que tout le reste du relevé
-    /// sous des requêtes simultanées) : uniques, pas dans l'ordre du temps.
+    /// Clés de la permutation des identifiants, tirées de la clé du serveur.
+    pub fn set_key(&mut self, key: &[u8; 32]) {
+        let d = lingot_exec::auth::hmac_sha256(key, b"lingot\0request-id");
+        for (i, k) in self.keys.iter_mut().enumerate() {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(&d[8 * i..8 * i + 8]);
+            *k = u64::from_le_bytes(b);
+        }
+    }
+
+    /// Permutation à clé de 64 bits (Feistel à 4 tours sur deux moitiés de
+    /// 32 bits) : bijective, donc deux numéros distincts donnent deux
+    /// identifiants distincts ; sans la clé, deux identifiants ne disent ni
+    /// leur ordre ni leur écart.
+    #[inline]
+    fn permute(&self, x: u64) -> u64 {
+        let (mut l, mut r) = ((x >> 32) as u32, x as u32);
+        for k in self.keys {
+            (l, r) = (r, l ^ round(r, k));
+        }
+        u64::from(l) << 32 | u64::from(r)
+    }
+
+    #[cfg(test)]
+    fn unpermute(&self, y: u64) -> u64 {
+        let (mut l, mut r) = ((y >> 32) as u32, y as u32);
+        for k in self.keys.iter().rev() {
+            (l, r) = (r ^ round(l, *k), l);
+        }
+        u64::from(l) << 32 | u64::from(r)
+    }
+
+    /// Un identifiant de requête neuf : un numéro (24 bits tirés au
+    /// démarrage, puis un compteur de 40 bits) passé dans la permutation à
+    /// clé. Chaque fil prend les numéros par blocs de 1 024 (un seul
+    /// compteur partagé coûtait plus que tout le reste du relevé sous des
+    /// requêtes simultanées). Unique dans un processus ; jamais 0.
     pub fn request_id(&self) -> u64 {
         const BLOCK: u64 = 1024;
         thread_local! {
             /// (préfixe du journal, prochain numéro, fin du bloc).
             static IDS: Cell<(u64, u64, u64)> = const { Cell::new((0, 0, 0)) };
         }
-        IDS.with(|c| {
+        let n = IDS.with(|c| {
             let (prefix, mut n, mut end) = c.get();
             if prefix != self.prefix || n >= end {
                 n = self.next.fetch_add(BLOCK, Ordering::Relaxed);
                 end = n + BLOCK;
             }
             c.set((self.prefix, n + 1, end));
-            self.prefix | (n & ((1 << 40) - 1))
-        })
+            n
+        });
+        let id = self.permute(self.prefix | (n & ((1 << COUNTER_BITS) - 1)));
+        // Un seul numéro donne 0 (« aucune requête ») : on prend le suivant.
+        if id == 0 { self.request_id() } else { id }
     }
 
     /// L'entrée d'une requête de ce niveau part-elle ? Quand seul le disque
-    /// écrit les requêtes, au-delà de `INFO_PER_SEC` requêtes réussies dans
-    /// la même seconde, les suivantes sont écartées ici, avant d'être mises
-    /// en forme (comptées dans `sampled_total`). Avertissements et erreurs
-    /// partent toujours.
+    /// écrit les requêtes, au-delà de `INFO_PER_SEC` requêtes réussies (ou
+    /// de `WARN_PER_SEC` avertissements) dans la même seconde, les suivantes
+    /// sont écartées ici, avant d'être mises en forme (comptées). Les
+    /// erreurs partent toujours.
     pub fn admit(&self, level: Level, now: i64) -> bool {
         if !self.active() {
             return false;
         }
-        if level != Level::Info || !self.disk_only.load(Ordering::Relaxed) {
+        let (w, cap) = match level {
+            Level::Error => return true,
+            Level::Info => (0, INFO_PER_SEC),
+            Level::Warn => (1, WARN_PER_SEC),
+        };
+        if !self.disk_only.load(Ordering::Relaxed) {
             return true;
         }
+        let window = &self.window[w].0;
         let second = now.div_euclid(1_000_000) as u64;
-        let w = self.window.load(Ordering::Relaxed);
-        if w >> WINDOW_BITS == second {
-            if w & ((1 << WINDOW_BITS) - 1) >= u64::from(INFO_PER_SEC) {
-                self.skipped[super::stripe()].0.fetch_add(1, Ordering::Relaxed);
+        let cur = window.load(Ordering::Relaxed);
+        if cur >> WINDOW_BITS == second {
+            if cur & ((1 << WINDOW_BITS) - 1) >= u64::from(cap) {
+                self.skipped[w * super::STRIPES + super::stripe()]
+                    .0
+                    .fetch_add(1, Ordering::Relaxed);
                 return false;
             }
-            self.window.fetch_add(1, Ordering::Relaxed);
+            window.fetch_add(1, Ordering::Relaxed);
             return true;
         }
         // Seconde neuve : un seul fil la remet à zéro, les autres comptent.
-        if self
-            .window
-            .compare_exchange(w, second << WINDOW_BITS | 1, Ordering::Relaxed, Ordering::Relaxed)
+        if window
+            .compare_exchange(cur, second << WINDOW_BITS | 1, Ordering::Relaxed, Ordering::Relaxed)
             .is_err()
         {
-            self.window.fetch_add(1, Ordering::Relaxed);
+            window.fetch_add(1, Ordering::Relaxed);
         }
         true
+    }
+
+    fn skipped_sum(&self, w: usize) -> u64 {
+        self.skipped[w * super::STRIPES..(w + 1) * super::STRIPES]
+            .iter()
+            .map(|p| p.0.load(Ordering::Relaxed))
+            .sum()
     }
 
     /// Requêtes réussies non écrites : écartées à la source et par le fil
     /// d'écriture.
     pub fn sampled_total(&self) -> u64 {
-        self.sampled.load(Ordering::Relaxed) + self.skipped.iter().map(|p| p.0.load(Ordering::Relaxed)).sum::<u64>()
+        self.sampled.load(Ordering::Relaxed) + self.skipped_sum(0)
+    }
+
+    /// Avertissements de requête (4xx, échecs) non écrits.
+    pub fn sampled_warn_total(&self) -> u64 {
+        self.sampled_warn.load(Ordering::Relaxed) + self.skipped_sum(1)
     }
 
     /// Le journal écrit-il quelque part ?
@@ -321,35 +424,99 @@ impl Journal {
             .store(dir.is_some() && console == Console::Off, Ordering::Relaxed);
         let disk = match dir {
             Some(d) => {
-                let seg = Segments::open(&d).map_err(|e| format!("cannot open the journal `{}`: {e}", d.display()))?;
+                let disk = Disk::open(&d).map_err(|e| format!("cannot open the journal `{}`: {e}", d.display()))?;
                 let _ = self.dir.set(d);
-                Some(seg)
+                Some(disk)
             }
             None => None,
         };
         let (tx, rx) = mpsc::sync_channel::<Msg>(QUEUE);
-        let sampled = self.sampled.clone();
-        let written = self.written.clone();
+        let counters = Counters {
+            sampled: self.sampled.clone(),
+            sampled_warn: self.sampled_warn.clone(),
+            written: self.written.clone(),
+        };
         std::thread::Builder::new()
             .name("lingot-log".into())
-            .spawn(move || run(rx, disk, console, &sampled, &written))
+            .spawn(move || run(rx, disk, console, &counters))
             .map_err(|e| format!("cannot start the journal thread: {e}"))?;
         let _ = self.tx.set(tx);
         Ok(())
     }
 }
 
-fn run(
-    rx: mpsc::Receiver<Msg>,
-    mut disk: Option<Segments>,
-    console: Console,
-    sampled: &AtomicU64,
-    written: &AtomicU64,
-) {
+struct Counters {
+    sampled: Arc<AtomicU64>,
+    sampled_warn: Arc<AtomicU64>,
+    written: Arc<AtomicU64>,
+}
+
+/// Où va une entrée sur disque.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Dest {
+    Journal,
+    Events,
+}
+
+/// Les plafonds du fil d'écriture : par seconde pour les requêtes `info` et
+/// `warn`, par minute pour les 5xx copiées dans la part réservée.
+#[derive(Default)]
+struct Caps {
+    second: i64,
+    info: u32,
+    warn: u32,
+    minute: i64,
+    errors: u32,
+}
+
+impl Caps {
+    /// La destination de `e`, ou `None` : non écrite (plafond).
+    fn dest(&mut self, e: &Entry, c: &Counters) -> Option<Dest> {
+        let s = e.at.div_euclid(1_000_000);
+        if s > self.second {
+            (self.second, self.info, self.warn) = (s, 0, 0);
+        }
+        let m = e.at.div_euclid(60_000_000);
+        if m > self.minute {
+            (self.minute, self.errors) = (m, 0);
+        }
+        match (e.kind, e.level) {
+            (EntryKind::Server, _) => Some(Dest::Events),
+            (EntryKind::Job, _) => Some(Dest::Journal),
+            (EntryKind::Request, Level::Error) => {
+                if self.errors < ERRORS_TO_EVENTS_PER_MIN {
+                    self.errors += 1;
+                    Some(Dest::Events)
+                } else {
+                    Some(Dest::Journal)
+                }
+            }
+            (EntryKind::Request, Level::Info) => {
+                if self.info < INFO_PER_SEC {
+                    self.info += 1;
+                    Some(Dest::Journal)
+                } else {
+                    c.sampled.fetch_add(1, Ordering::Relaxed);
+                    None
+                }
+            }
+            (EntryKind::Request, Level::Warn) => {
+                if self.warn < WARN_PER_SEC {
+                    self.warn += 1;
+                    Some(Dest::Journal)
+                } else {
+                    c.sampled_warn.fetch_add(1, Ordering::Relaxed);
+                    None
+                }
+            }
+        }
+    }
+}
+
+fn run(rx: mpsc::Receiver<Msg>, mut disk: Option<Disk>, console: Console, c: &Counters) {
     let mut out = std::io::BufWriter::with_capacity(64 * 1024, std::io::stdout());
     let mut line = String::with_capacity(512);
-    // Requêtes `info` écrites pendant la seconde en cours.
-    let (mut second, mut in_second) = (0i64, 0u32);
+    let mut caps = Caps::default();
     let mut last_prune = now_micros();
     let mut last_flush = now_micros();
     loop {
@@ -360,36 +527,22 @@ fn run(
             last_flush = now;
             let _ = out.flush();
             if let Some(d) = disk.as_mut() {
-                let _ = d.flush();
+                d.flush();
                 if now - last_prune > 60_000_000 {
                     last_prune = now;
-                    prune(&d.dir, None);
+                    d.prune();
                 }
             }
         }
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(Msg::Entry(e)) => {
-                // Le plafond des requêtes réussies se juge avant de mettre la
-                // ligne en forme : au-delà, rien n'est calculé pour le disque.
-                let mut to_disk = disk.is_some();
-                if to_disk {
-                    let s = e.at.div_euclid(1_000_000);
-                    if s != second {
-                        (second, in_second) = (s, 0);
-                    }
-                    if e.kind == EntryKind::Request && e.level == Level::Info {
-                        if in_second >= INFO_PER_SEC {
-                            sampled.fetch_add(1, Ordering::Relaxed);
-                            to_disk = false;
-                        } else {
-                            in_second += 1;
-                        }
-                    }
-                }
+                // Les plafonds se jugent avant de mettre la ligne en forme :
+                // au-delà, rien n'est calculé pour le disque.
+                let dest = if disk.is_some() { caps.dest(&e, c) } else { None };
                 if console == Console::Text && e.kind == EntryKind::Request {
                     text_line(&e, &mut out);
                 }
-                if !to_disk && console != Console::Json {
+                if dest.is_none() && console != Console::Json {
                     continue;
                 }
                 line.clear();
@@ -397,17 +550,16 @@ fn run(
                 if console == Console::Json {
                     let _ = out.write_all(line.as_bytes());
                 }
-                if to_disk
-                    && let Some(d) = disk.as_mut()
-                    && d.write(line.as_bytes()).is_ok()
+                if let (Some(dest), Some(d)) = (dest, disk.as_mut())
+                    && d.write(dest, line.as_bytes()).is_ok()
                 {
-                    written.fetch_add(1, Ordering::Relaxed);
+                    c.written.fetch_add(1, Ordering::Relaxed);
                 }
             }
             Ok(Msg::Flush(ack)) => {
                 let _ = out.flush();
                 if let Some(d) = disk.as_mut() {
-                    let _ = d.flush();
+                    d.flush();
                 }
                 let _ = ack.send(());
             }
@@ -419,18 +571,32 @@ fn run(
     }
     let _ = out.flush();
     if let Some(d) = disk.as_mut() {
-        let _ = d.flush();
+        d.flush();
     }
 }
 
-/// La ligne texte d'avant le journal (`LINGOT_LOG`), inchangée.
+/// La route sans sa méthode en tête (`GET /items/{id}` → `/items/{id}`).
+fn route_path(route: &str) -> &str {
+    match route.split_once(' ') {
+        Some(("GET" | "POST" | "PUT" | "DELETE", rest)) => rest,
+        _ => route,
+    }
+}
+
+/// La ligne texte de la console (`LINGOT_LOG`, défaut de `lingot serve`) :
+/// méthode, **route déclarée** (jamais le chemin demandé, qui peut porter
+/// un identifiant ou un jeton), statut, durées, code d'échec.
 fn text_line(e: &Entry, out: &mut impl std::io::Write) {
     let mut ts = String::new();
     write_text(&Value::Ts(e.at), ColType::Timestamp, &[], &mut ts);
     let _ = write!(
         out,
         "{ts} {} {} {} total_us={} exec_us={}",
-        e.method, e.path, e.status, e.total_us, e.exec_us
+        e.method,
+        route_path(&e.route),
+        e.status,
+        e.total_us,
+        e.exec_us
     );
     if !e.code.is_empty() {
         let _ = write!(out, " error={:?}", e.code);
@@ -476,88 +642,210 @@ pub fn json_line(e: &Entry, out: &mut String) {
     out.push_str("}\n");
 }
 
-/// Segment en cours d'écriture.
+/// Les deux suites de segments.
+struct Disk {
+    journal: Segments,
+    events: Segments,
+}
+
+impl Disk {
+    fn open(dir: &Path) -> std::io::Result<Disk> {
+        Ok(Disk {
+            journal: Segments::open(dir)?,
+            events: Segments::open_kind(dir, EVENTS, EVENT_SEGMENT_BYTES, EVENT_SEGMENTS_MAX, EVENTS_MAX_AGE)?,
+        })
+    }
+
+    fn write(&mut self, dest: Dest, line: &[u8]) -> std::io::Result<()> {
+        match dest {
+            Dest::Journal => self.journal.write(line),
+            Dest::Events => self.events.write(line),
+        }
+    }
+
+    fn flush(&mut self) {
+        let _ = self.journal.flush();
+        let _ = self.events.flush();
+    }
+
+    fn prune(&mut self) {
+        self.journal.prune();
+        self.events.prune();
+    }
+}
+
+/// Segment en cours d'écriture d'une suite.
 struct Segments {
     dir: PathBuf,
+    prefix: &'static str,
     file: std::io::BufWriter<std::fs::File>,
+    path: PathBuf,
     bytes: u64,
     /// Taille d'un segment (`SEGMENT_BYTES` ; plus petite dans les tests).
     limit: u64,
+    /// Octets gardés : `count × limit`.
+    count: usize,
+    max_age: Duration,
 }
 
-fn segment_name(at: i64) -> String {
-    format!("journal-{at:020}.jsonl")
+fn segment_name(prefix: &str, at: i64) -> String {
+    format!("{prefix}-{at:020}.jsonl")
 }
 
 /// Instant de début d'un segment, lu dans son nom.
 fn segment_start(p: &Path) -> Option<i64> {
-    p.file_name()?
-        .to_str()?
-        .strip_prefix("journal-")?
-        .strip_suffix(".jsonl")?
-        .parse()
-        .ok()
+    let name = p.file_name()?.to_str()?;
+    let rest = name.strip_prefix("journal-").or_else(|| name.strip_prefix("events-"))?;
+    rest.strip_suffix(".jsonl")?.parse().ok()
 }
 
-/// Les segments d'un dossier, du plus ancien au plus récent.
-pub fn segments(dir: &Path) -> Vec<PathBuf> {
+/// Les segments d'une suite, du plus ancien au plus récent.
+fn segments_of(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let mut v: Vec<(i64, PathBuf)> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
         .map(|e| e.path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(prefix) && n.as_bytes().get(prefix.len()) == Some(&b'-'))
+        })
         .filter_map(|p| Some((segment_start(&p)?, p)))
         .collect();
     v.sort();
     v.into_iter().map(|(_, p)| p).collect()
 }
 
-/// Retire les segments en trop (`SEGMENTS_MAX`, le plus ancien d'abord) et
-/// ceux de plus de `MAX_AGE`. `keep` : le segment en cours, jamais retiré.
-fn prune(dir: &Path, keep: Option<&Path>) {
-    let all = segments(dir);
-    let over = all.len().saturating_sub(SEGMENTS_MAX);
-    let old = now_micros() - MAX_AGE.as_micros() as i64;
-    for (i, p) in all.iter().enumerate() {
-        if Some(p.as_path()) == keep {
+/// Les segments des requêtes et travaux, du plus ancien au plus récent.
+pub fn segments(dir: &Path) -> Vec<PathBuf> {
+    segments_of(dir, JOURNAL)
+}
+
+/// Les segments de la part réservée (événements du serveur, 5xx).
+pub fn event_segments(dir: &Path) -> Vec<PathBuf> {
+    segments_of(dir, EVENTS)
+}
+
+/// Retire, dans une suite, les plus anciens segments au-delà de `budget`
+/// octets (le segment en cours, `keep`, compte pour `limit` : il grandira
+/// jusque-là) et ceux de plus de `max_age`. `keep` n'est jamais retiré.
+fn prune(dir: &Path, prefix: &str, keep: Option<&Path>, limit: u64, budget: u64, max_age: Duration) {
+    let all = segments_of(dir, prefix);
+    let old = now_micros() - max_age.as_micros() as i64;
+    let mut used = 0u64;
+    let mut over = false;
+    for (i, p) in all.iter().enumerate().rev() {
+        let current = Some(p.as_path()) == keep;
+        let size = if current {
+            limit
+        } else {
+            p.metadata().map_or(0, |m| m.len())
+        };
+        used = used.saturating_add(size);
+        if current {
             continue;
         }
         // Un segment est périmé quand le suivant a commencé avant la limite :
         // sa dernière entrée est plus vieille que lui.
-        let next_start = all.get(i + 1).and_then(|n| segment_start(n));
-        if i < over || next_start.is_some_and(|s| s < old) {
+        let stale = all.get(i + 1).and_then(|n| segment_start(n)).is_some_and(|s| s < old);
+        if over || used > budget || stale {
+            over = true;
             let _ = std::fs::remove_file(p);
         }
     }
 }
 
-impl Segments {
-    fn open(dir: &Path) -> std::io::Result<Segments> {
-        let mut b = std::fs::DirBuilder::new();
-        b.recursive(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            b.mode(0o700);
+fn create_dir(dir: &Path) -> std::io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(dir)
+}
+
+/// Rouvre `path` en ajout ; rend sa taille. Une dernière ligne coupée (arrêt
+/// brutal pendant une écriture) est close par un saut de ligne : la ligne
+/// suivante ne s'y colle pas, et la lecture saute la ligne coupée.
+fn reopen(path: &Path) -> std::io::Result<(std::fs::File, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+    let mut len = file.metadata()?.len();
+    if len > 0 {
+        let mut r = std::fs::File::open(path)?;
+        r.seek(SeekFrom::End(-1))?;
+        let mut last = [0u8; 1];
+        r.read_exact(&mut last)?;
+        if last[0] != b'\n' {
+            file.write_all(b"\n")?;
+            len += 1;
         }
-        b.create(dir)?;
-        let (file, path) = new_file(dir)?;
-        prune(dir, Some(&path));
-        Ok(Segments {
+    }
+    Ok((file, len))
+}
+
+impl Segments {
+    /// La suite des requêtes et travaux.
+    fn open(dir: &Path) -> std::io::Result<Segments> {
+        Segments::open_kind(dir, JOURNAL, SEGMENT_BYTES, SEGMENTS_MAX, MAX_AGE)
+    }
+
+    /// Ouvre une suite : reprend son dernier segment s'il a encore de la
+    /// place, sinon en ouvre un neuf.
+    fn open_kind(
+        dir: &Path,
+        prefix: &'static str,
+        limit: u64,
+        count: usize,
+        max_age: Duration,
+    ) -> std::io::Result<Segments> {
+        create_dir(dir)?;
+        let last = segments_of(dir, prefix)
+            .pop()
+            .filter(|p| p.metadata().is_ok_and(|m| m.len() < limit));
+        let (file, path, bytes) = match last.and_then(|p| reopen(&p).ok().map(|(f, n)| (f, p, n))) {
+            Some(open) => open,
+            None => {
+                let (f, p) = new_file(dir, prefix)?;
+                (f, p, 0)
+            }
+        };
+        let s = Segments {
             dir: dir.to_path_buf(),
+            prefix,
             file: std::io::BufWriter::with_capacity(64 * 1024, file),
-            bytes: 0,
-            limit: SEGMENT_BYTES,
-        })
+            path,
+            bytes,
+            limit,
+            count,
+            max_age,
+        };
+        s.prune();
+        Ok(s)
+    }
+
+    fn prune(&self) {
+        prune(
+            &self.dir,
+            self.prefix,
+            Some(&self.path),
+            self.limit,
+            self.limit.saturating_mul(self.count as u64),
+            self.max_age,
+        );
     }
 
     fn write(&mut self, line: &[u8]) -> std::io::Result<()> {
-        if self.bytes + line.len() as u64 > self.limit {
+        if self.bytes + line.len() as u64 > self.limit && self.bytes > 0 {
             self.file.flush()?;
-            let (file, path) = new_file(&self.dir)?;
+            let (file, path) = new_file(&self.dir, self.prefix)?;
             self.file = std::io::BufWriter::with_capacity(64 * 1024, file);
+            self.path = path;
             self.bytes = 0;
-            prune(&self.dir, Some(&path));
+            self.prune();
         }
         self.file.write_all(line)?;
         self.bytes += line.len() as u64;
@@ -569,10 +857,10 @@ impl Segments {
     }
 }
 
-fn new_file(dir: &Path) -> std::io::Result<(std::fs::File, PathBuf)> {
+fn new_file(dir: &Path, prefix: &str) -> std::io::Result<(std::fs::File, PathBuf)> {
     let mut at = now_micros();
     loop {
-        let path = dir.join(segment_name(at));
+        let path = dir.join(segment_name(prefix, at));
         let mut opts = std::fs::OpenOptions::new();
         opts.append(true).create_new(true);
         #[cfg(unix)]
@@ -666,18 +954,28 @@ impl Default for Filter {
     }
 }
 
-/// Lit une durée relative : `15m`, `1h`, `24h`, `7d`, `30s`.
+/// Lit une durée relative : `15m`, `1h`, `24h`, `7d`, `30s`. `None` pour
+/// toute autre chaîne, y compris non ASCII ou trop grande (arithmétique
+/// vérifiée : rien ne panique ni ne déborde, quelle que soit l'entrée).
 pub fn parse_since(s: &str) -> Option<i64> {
-    let (n, unit) = s.split_at(s.len().checked_sub(1)?);
-    let n: i64 = n.parse().ok().filter(|n| *n > 0)?;
+    let unit = s.chars().last()?;
+    let n: i64 = s[..s.len() - unit.len_utf8()].parse().ok().filter(|n| *n > 0)?;
     let secs = match unit {
-        "s" => n,
-        "m" => n * 60,
-        "h" => n * 3600,
-        "d" => n * 86_400,
-        _ => return None,
-    };
-    Some(secs.saturating_mul(1_000_000))
+        's' => Some(n),
+        'm' => n.checked_mul(60),
+        'h' => n.checked_mul(3600),
+        'd' => n.checked_mul(86_400),
+        _ => None,
+    }?;
+    secs.checked_mul(1_000_000)
+}
+
+fn status_ok(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'x')
+}
+
+fn id_ok(v: &str) -> bool {
+    !v.is_empty() && v.len() <= 16 && v.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Filter {
@@ -691,17 +989,35 @@ impl Filter {
                 "level" => f.level = Level::parse(v).unwrap_or(Level::Info),
                 "kind" => f.kind = EntryKind::parse(v),
                 "route" => f.route = v.chars().take(200).collect(),
-                "status" if v.len() <= 3 && v.bytes().all(|b| b.is_ascii_digit() || b == b'x') => {
-                    f.status = v.to_string()
-                }
-                "since" => f.since = parse_since(v).map(|d| now - d),
-                "id" if v.len() <= 16 && v.bytes().all(|b| b.is_ascii_hexdigit()) => f.id = v.to_ascii_lowercase(),
+                "status" if status_ok(v) => f.status = v.to_string(),
+                "since" => f.since = parse_since(v).and_then(|d| now.checked_sub(d)),
+                "id" if id_ok(v) => f.id = v.to_ascii_lowercase(),
                 "q" => f.q = v.chars().take(200).collect::<String>().to_lowercase(),
                 "limit" => f.limit = v.parse().unwrap_or(200).clamp(1, 1000),
                 _ => {}
             }
         }
         f
+    }
+
+    /// La première clé dont la valeur ne se lit pas (`lingot logs` la
+    /// refuse, plutôt que de l'ignorer en silence) ; `None` si tout se lit.
+    pub fn invalid_pair(pairs: &[(String, String)]) -> Option<&str> {
+        pairs
+            .iter()
+            .find(|(k, v)| {
+                let v = v.trim();
+                !match k.as_str() {
+                    "level" => Level::parse(v).is_some(),
+                    "kind" => EntryKind::parse(v).is_some(),
+                    "status" => status_ok(v),
+                    "since" => parse_since(v).is_some(),
+                    "id" => id_ok(v),
+                    "limit" => v.parse::<usize>().is_ok_and(|n| (1..=1000).contains(&n)),
+                    _ => true,
+                }
+            })
+            .map(|(k, _)| k.as_str())
     }
 
     fn matches_text(&self, line: &str) -> bool {
@@ -733,29 +1049,70 @@ impl Filter {
 
 fn status_matches(want: &str, status: u16) -> bool {
     match want.as_bytes() {
-        [c, b'x', b'x'] => status / 100 == u16::from(c - b'0'),
+        [c @ b'0'..=b'9', b'x', b'x'] => status / 100 == u16::from(c - b'0'),
         _ => want.parse::<u16>().is_ok_and(|w| w == status),
     }
 }
 
-/// Cherche dans le journal, du plus récent au plus ancien ; rend au plus
-/// `f.limit` entrées, la plus récente d'abord.
-pub fn query(dir: &Path, f: &Filter) -> Vec<Found> {
-    let mut out = Vec::new();
-    let all = segments(dir);
-    for (i, p) in all.iter().enumerate().rev() {
+/// Ce que rend une recherche.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Results {
+    /// Au plus `limit` entrées, la plus récente d'abord.
+    pub found: Vec<Found>,
+    /// Lignes sautées : pas de l'UTF-8 (fin de segment coupée, disque
+    /// abîmé). Le reste du segment est lu.
+    pub unreadable: u64,
+    /// La recherche s'est arrêtée à son échéance, avant d'avoir tout lu.
+    pub truncated: bool,
+}
+
+/// Cherche dans le journal et la part réservée, du plus récent au plus
+/// ancien ; s'arrête à `deadline` s'il y en a une.
+pub fn search(dir: &Path, f: &Filter, deadline: Option<Instant>) -> Results {
+    let mut r = Results::default();
+    // La part réservée d'abord : à date égale, ses entrées passent devant.
+    for prefix in [EVENTS, JOURNAL] {
+        scan(dir, prefix, f, deadline, &mut r);
+    }
+    r.found.sort_by(|a, b| b.ts.cmp(&a.ts));
+    r.found.truncate(f.limit);
+    r
+}
+
+fn scan(dir: &Path, prefix: &str, f: &Filter, deadline: Option<Instant>, r: &mut Results) {
+    let late = || deadline.is_some_and(|d| Instant::now() >= d);
+    let mut found = Vec::new();
+    let all = segments_of(dir, prefix);
+    'segments: for (i, p) in all.iter().enumerate().rev() {
         // Tout ce segment est plus récent que `until` : on passe.
         if let (Some(u), Some(start)) = (f.until, segment_start(p))
             && start > u
         {
             continue;
         }
-        let Ok(text) = std::fs::read_to_string(p) else { continue };
-        for line in text.lines().rev() {
+        if late() {
+            r.truncated = true;
+            break;
+        }
+        let Ok(bytes) = std::fs::read(p) else { continue };
+        // Ligne à ligne : une ligne qui n'est pas de l'UTF-8 est sautée et
+        // comptée, les autres restent lisibles.
+        for (n, raw) in bytes.split(|b| *b == b'\n').rev().enumerate() {
+            if raw.is_empty() {
+                continue;
+            }
+            if n % 4096 == 4095 && late() {
+                r.truncated = true;
+                break 'segments;
+            }
+            let Ok(line) = std::str::from_utf8(raw) else {
+                r.unreadable += 1;
+                continue;
+            };
             if let Some(e) = f.accept(line) {
-                out.push(e);
-                if out.len() >= f.limit {
-                    return out;
+                found.push(e);
+                if found.len() >= f.limit {
+                    break 'segments;
                 }
             }
         }
@@ -766,18 +1123,24 @@ pub fn query(dir: &Path, f: &Filter) -> Vec<Found> {
             break;
         }
     }
-    out
+    r.found.extend(found);
 }
 
-/// Taille totale du journal sur disque, en octets.
+/// Cherche sans échéance ; rend au plus `f.limit` entrées, la plus récente
+/// d'abord.
+pub fn query(dir: &Path, f: &Filter) -> Vec<Found> {
+    search(dir, f, None).found
+}
+
+/// Taille totale du journal sur disque (deux suites), en octets.
 pub fn disk_bytes(dir: &Path) -> u64 {
     segments(dir)
         .iter()
+        .chain(&event_segments(dir))
         .filter_map(|p| p.metadata().ok())
         .map(|m| m.len())
         .sum()
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,7 +1159,6 @@ mod tests {
             user: Some(12),
             code: code.into(),
             msg: String::new(),
-            path: "/items/42?secret=1".into(),
         }
     }
 
@@ -970,8 +1332,285 @@ mod tests {
         all.sort_unstable();
         all.dedup();
         assert_eq!(all.len(), n);
-        // Un autre journal dans le même fil ne reprend pas le bloc du premier.
+        // Un autre journal dans le même fil ne reprend pas le bloc du premier
+        // (changement délibéré du rapport n° 42 : le préfixe ne se lit plus
+        // dans l'identifiant, il se retrouve en défaisant la permutation).
         let k = Journal::default();
-        assert_eq!(k.request_id() >> 40, k.prefix >> 40);
+        assert_eq!(k.unpermute(k.request_id()) >> 40, k.prefix >> 40);
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lingot-journal-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// Rapport n° 42, défaut 1 : `since=1é` faisait paniquer `split_at` (et
+    /// tomber le serveur, `panic = "abort"`) ; `99999999999999999d`
+    /// débordait. Aucune entrée ne panique ; une valeur illisible est
+    /// ignorée par la page et nommée pour `lingot logs`.
+    #[test]
+    fn parse_since_never_panics_and_never_overflows() {
+        for s in [
+            "1é",
+            "é",
+            "",
+            "é1",
+            "1ß",
+            "１h",
+            "99999999999999999d",
+            "9223372036854775807s",
+            "9223372036854775807d",
+            "-1h",
+            "0m",
+            "1",
+            "h",
+            "+",
+            "\u{0}",
+            "1\u{10FFFF}",
+        ] {
+            assert_eq!(parse_since(s), None, "{s:?}");
+        }
+        assert_eq!(parse_since("15m"), Some(900_000_000));
+        assert_eq!(parse_since("7d"), Some(7 * 86_400 * 1_000_000));
+        let now = now_micros();
+        for k in ["level", "kind", "route", "status", "since", "id", "q", "limit", "x"] {
+            for v in ["1é", "é", "", "ẍẍ", "99999999999999999d", "\u{FFFD}", "x\u{301}x"] {
+                let pairs = vec![(k.to_string(), v.to_string())];
+                let _ = Filter::from_pairs(&pairs, now);
+                let _ = Filter::invalid_pair(&pairs);
+            }
+        }
+        let pairs = |p: &[(&str, &str)]| -> Vec<(String, String)> {
+            p.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+        };
+        assert_eq!(Filter::invalid_pair(&pairs(&[("since", "1é")])), Some("since"));
+        assert_eq!(
+            Filter::invalid_pair(&pairs(&[("since", "1h"), ("limit", "0")])),
+            Some("limit")
+        );
+        assert_eq!(
+            Filter::invalid_pair(&pairs(&[("level", "warn"), ("status", "5xx"), ("id", "ab")])),
+            None
+        );
+        assert!(!status_matches("xxx", 500));
+    }
+
+    /// Rapport n° 42, défaut 2 : les avertissements de requête (404 d'un
+    /// anonyme) ont leur propre plafond par seconde, compté ; les 5xx et
+    /// les événements du serveur partent toujours.
+    #[test]
+    fn warnings_are_capped_per_second_and_counted() {
+        let dir = tmp("warn");
+        let j = Journal::default();
+        j.start(Some(dir.clone()), Console::Off).unwrap();
+        let at = 1_800_000_000_000_000;
+        let n = u64::from(WARN_PER_SEC) + 300;
+        for i in 0..n {
+            let mut e = entry(Level::Warn, "(no route)", 404, "no_route");
+            e.at = at + i as i64;
+            j.send(e);
+            if i % 4096 == 0 {
+                j.flush();
+            }
+        }
+        let mut e = entry(Level::Error, "GET /a", 500, "internal");
+        e.at = at + n as i64;
+        j.send(e);
+        let mut e = Entry::event(Level::Info, EntryKind::Server, "server", "started", "server started");
+        e.at = at + n as i64;
+        j.send(e);
+        j.flush();
+        assert_eq!(j.written.load(Ordering::Relaxed), u64::from(WARN_PER_SEC) + 2);
+        assert_eq!(j.sampled_warn_total(), 300);
+        assert_eq!(j.sampled_total(), 0);
+        // À la source aussi, quand le disque est seul à écrire.
+        let t = at + 10_000_000;
+        let admitted = (0..WARN_PER_SEC + 40)
+            .filter(|i| j.admit(Level::Warn, t + i64::from(*i)))
+            .count();
+        assert_eq!(admitted, WARN_PER_SEC as usize);
+        assert_eq!(j.sampled_warn_total(), 340);
+        assert!(j.admit(Level::Error, t + 1), "errors always pass");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn counters() -> Counters {
+        Counters {
+            sampled: Arc::default(),
+            sampled_warn: Arc::default(),
+            written: Arc::default(),
+        }
+    }
+
+    /// Rapport n° 42, défaut 2 : la part réservée. Un déluge de requêtes
+    /// fait tourner le journal des requêtes jusqu'à sa borne ; le
+    /// démarrage, le ticket échangé, l'alerte et la 5xx restent.
+    #[test]
+    fn server_events_survive_a_flood_of_requests() {
+        let dir = tmp("flood");
+        let mut d = Disk {
+            journal: Segments::open_kind(&dir, JOURNAL, 2_000, 8, MAX_AGE).unwrap(),
+            events: Segments::open_kind(&dir, EVENTS, 1_000, 4, EVENTS_MAX_AGE).unwrap(),
+        };
+        let c = counters();
+        let mut caps = Caps::default();
+        let at = 1_800_000_000_000_000;
+        let mut put = |e: &Entry, d: &mut Disk| {
+            if let Some(dest) = caps.dest(e, &c) {
+                let mut line = String::new();
+                json_line(e, &mut line);
+                d.write(dest, line.as_bytes()).unwrap();
+            }
+        };
+        for code in ["started", "ticket_redeemed", "p95"] {
+            let mut e = Entry::event(Level::Info, EntryKind::Server, "server", code, "event");
+            e.at = at;
+            put(&e, &mut d);
+        }
+        let mut five = entry(Level::Error, "GET /a", 500, "internal");
+        five.at = at;
+        put(&five, &mut d);
+        // Le déluge : vingt secondes de 404 et de requêtes réussies.
+        for i in 0..20_000i64 {
+            let lvl = if i % 2 == 0 { Level::Warn } else { Level::Info };
+            let mut e = entry(lvl, "(no route)", 404, "");
+            e.at = at + 1_000 * i;
+            put(&e, &mut d);
+        }
+        d.flush();
+        assert!(segments(&dir).len() <= 8, "the request journal stays bounded");
+        assert!(disk_bytes(&dir) <= 8 * 2_000 + 4 * 1_000);
+        let f = Filter {
+            kind: Some(EntryKind::Server),
+            ..Filter::default()
+        };
+        let codes: Vec<String> = query(&dir, &f).into_iter().map(|e| e.code).collect();
+        for code in ["started", "ticket_redeemed", "p95"] {
+            assert!(codes.iter().any(|c| c == code), "{code} lost: {codes:?}");
+        }
+        let f = Filter {
+            status: "5xx".into(),
+            ..Filter::default()
+        };
+        assert_eq!(query(&dir, &f).len(), 1, "the 5xx is kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Au plus `ERRORS_TO_EVENTS_PER_MIN` 5xx par minute dans la part
+    /// réservée ; les suivantes vont au journal des requêtes (toujours
+    /// écrites).
+    #[test]
+    fn errors_go_to_the_reserved_part_within_a_per_minute_cap() {
+        let c = counters();
+        let mut caps = Caps::default();
+        let mut e = entry(Level::Error, "GET /a", 500, "internal");
+        e.at = 1_800_000_000_000_000;
+        let dests: Vec<_> = (0..10).map(|_| caps.dest(&e, &c)).collect();
+        let reserved = dests.iter().filter(|d| **d == Some(Dest::Events)).count();
+        assert_eq!(reserved, ERRORS_TO_EVENTS_PER_MIN as usize);
+        assert!(dests.iter().all(Option::is_some), "a 5xx is always written");
+        e.at += 60_000_000;
+        assert_eq!(caps.dest(&e, &c), Some(Dest::Events), "a new minute");
+        let j = Entry::event(Level::Error, EntryKind::Job, "effect x", "failed", "");
+        assert_eq!(caps.dest(&j, &c), Some(Dest::Journal));
+    }
+
+    /// Rapport n° 42, défaut 3 : des redémarrages en boucle ne suppriment
+    /// plus l'historique ; le dernier segment est repris, et une dernière
+    /// ligne coupée est close.
+    #[test]
+    fn restarts_do_not_erase_the_journal() {
+        let dir = tmp("restarts");
+        create_dir(&dir).unwrap();
+        let t = now_micros() - 3_600_000_000;
+        let mut old = Vec::new();
+        for i in 0..7i64 {
+            let p = dir.join(segment_name(JOURNAL, t + i));
+            std::fs::write(&p, b"{\"ts\":1}\n").unwrap();
+            old.push(p);
+        }
+        // La dernière ligne du dernier segment est coupée (arrêt brutal).
+        std::fs::write(old.last().unwrap(), b"{\"ts\":1}\n{\"ts\":").unwrap();
+        for _ in 0..20 {
+            let mut s = Segments::open(&dir).unwrap();
+            s.write(b"{\"ts\":2}\n").unwrap();
+            s.flush().unwrap();
+        }
+        for p in &old {
+            assert!(p.exists(), "{} was removed", p.display());
+        }
+        assert_eq!(segments(&dir).len(), 7, "the last segment is reused");
+        let last = std::fs::read_to_string(old.last().unwrap()).unwrap();
+        assert!(last.starts_with("{\"ts\":1}\n{\"ts\":\n{\"ts\":2}\n"), "{last}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rapport n° 42, défaut 7 : un octet invalide ne cache plus que sa
+    /// ligne, comptée ; une recherche s'arrête à son échéance.
+    #[test]
+    fn an_invalid_byte_hides_only_its_line() {
+        let dir = tmp("utf8");
+        let j = Journal::default();
+        j.start(Some(dir.clone()), Console::Off).unwrap();
+        for _ in 0..3 {
+            j.send(entry(Level::Info, "GET /café", 200, ""));
+        }
+        j.flush();
+        let seg = segments(&dir).pop().unwrap();
+        let mut f = std::fs::OpenOptions::new().append(true).open(&seg).unwrap();
+        f.write_all(b"{\"ts\":1,\"route\":\"GET /caf\xc3\n").unwrap();
+        let mut good = String::new();
+        json_line(&entry(Level::Info, "GET /après", 200, ""), &mut good);
+        f.write_all(good.as_bytes()).unwrap();
+        drop(f);
+        let r = search(&dir, &Filter::default(), None);
+        assert_eq!(r.found.len(), 4, "{r:?}");
+        assert_eq!(r.unreadable, 1);
+        assert!(!r.truncated);
+        let late = search(&dir, &Filter::default(), Some(Instant::now()));
+        assert!(late.truncated && late.found.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rapport n° 42, défaut 8 : la ligne console porte la route déclarée,
+    /// jamais le chemin demandé.
+    #[test]
+    fn the_console_line_carries_the_declared_route() {
+        let mut out = Vec::new();
+        text_line(&entry(Level::Warn, "GET /reset/{token}", 404, "no_route"), &mut out);
+        let line = String::from_utf8(out).unwrap();
+        assert!(
+            line.contains(" GET /reset/{token} 404 total_us=1200 exec_us=300"),
+            "{line}"
+        );
+        let mut out = Vec::new();
+        text_line(&entry(Level::Info, "(no route)", 404, ""), &mut out);
+        assert!(String::from_utf8(out).unwrap().contains(" GET (no route) 404 "));
+    }
+
+    /// Rapport n° 42, défaut 6 : l'identifiant ne trahit plus le volume.
+    /// Permutation à clé, bijective ; deux identifiants qui se suivent ne
+    /// partagent ni préfixe ni écart constant.
+    #[test]
+    fn request_ids_are_a_keyed_permutation() {
+        let j = Journal::default();
+        for x in [0u64, 1, 2, 0xffff_ffff, 1 << 40, u64::MAX, 0x1234_5678_9abc_def0] {
+            assert_eq!(j.unpermute(j.permute(x)), x);
+        }
+        let ids: Vec<u64> = (0..2000).map(|_| j.request_id()).collect();
+        let same_prefix = ids.windows(2).filter(|w| w[0] >> 40 == w[1] >> 40).count();
+        assert!(same_prefix < 10, "{same_prefix} neighbours share their top 24 bits");
+        let rising = ids.windows(2).filter(|w| w[1] > w[0]).count();
+        assert!((600..1400).contains(&rising), "{rising}");
+        let gaps: std::collections::HashSet<u64> = ids.windows(2).map(|w| w[1].wrapping_sub(w[0])).collect();
+        assert!(gaps.len() > 1900, "gaps tell the volume");
+        // La clé du serveur fixe la permutation.
+        let (mut a, mut b) = (Journal::default(), Journal::default());
+        a.set_key(&[3u8; 32]);
+        b.set_key(&[3u8; 32]);
+        assert_eq!(a.permute(42), b.permute(42));
+        b.set_key(&[4u8; 32]);
+        assert_ne!(a.permute(42), b.permute(42));
     }
 }

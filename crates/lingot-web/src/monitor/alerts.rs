@@ -5,7 +5,10 @@
 //! - `error_rate_percent` : part des réponses 5xx sur les 5 dernières
 //!   minutes (20 requêtes au moins) ;
 //! - `p95_ms` : p95 d'une route sur la dernière minute (10 requêtes au
-//!   moins), route par route ;
+//!   moins), route par route, hors routes du serveur (supervision,
+//!   `/_lingot/jobs`, santé, mode `dev`) et « (no route) » : consulter le
+//!   journal ne déclenche pas d'alerte (rapport n° 42). Elles restent dans
+//!   les mesures ;
 //! - `jobs_pending` : appels sortants et travaux par lots en attente.
 //!
 //! Anti-rebond : une alerte part après `STREAK` jugements consécutifs au
@@ -99,7 +102,7 @@ pub fn evaluate(cfg: &MonitorAlerts, s: &Series, last: u64, jobs: u64, state: &m
         }
     }
     if let Some(t) = cfg.p95_ms {
-        for r in &s.routes {
+        for r in s.routes.iter().filter(|r| judged(r.kind, &r.name)) {
             let v = r.rings[0].get(last).copied().unwrap_or_default();
             let p95_ms = v[4] / 1000;
             let over = v[0] >= MIN_REQUESTS_P95 && p95_ms >= t;
@@ -126,6 +129,18 @@ pub fn evaluate(cfg: &MonitorAlerts, s: &Series, last: u64, jobs: u64, state: &m
         });
     }
     out
+}
+
+/// La route est-elle jugée par l'alerte `p95` ? Non pour « (no route) »
+/// et les routes du serveur, sauf la connexion par un fournisseur
+/// d'identité, que les comptes de l'application empruntent.
+pub fn judged(kind: crate::monitor::Kind, name: &str) -> bool {
+    use crate::monitor::Kind;
+    match kind {
+        Kind::Unmatched => false,
+        Kind::Lingot => name.starts_with("GET /_lingot/oidc/"),
+        _ => true,
+    }
 }
 
 /// Le corps JSON envoyé au webhook.
@@ -169,7 +184,16 @@ pub fn notify(app: &Arc<App>, cfg: &MonitorAlerts, c: Change) {
     if let Some(name) = &cfg.secret {
         match live.secret(name) {
             Some(v) => headers.push(("authorization".to_string(), format!("Bearer {v}"))),
-            None => return,
+            // `lingot serve` ne démarre pas sans ce secret ; en `dev`, le
+            // manque est dit, pas tu.
+            None => {
+                let why = format!("secret {}{name} is not set", lingot_check::ir::SECRET_ENV_PREFIX);
+                eprintln!("lingot: monitor alert not delivered: {why}");
+                app.monitor
+                    .journal
+                    .event(Level::Warn, EntryKind::Server, "alert", "alert_not_delivered", &why);
+                return;
+            }
         }
     }
     let out = lingot_exec::effects::Outgoing {
@@ -249,6 +273,41 @@ mod tests {
         assert!(changes.contains(&(108, "jobs_pending", false)));
         assert!(changes.iter().any(|c| c.1 == "error_rate" && !c.2));
         assert_eq!(changes.len(), 6, "{changes:?}");
+    }
+
+    /// Rapport n° 42, défaut 13 : une page de supervision lente (une
+    /// recherche dans le journal) ne déclenche pas d'alerte p95 ; une
+    /// route de l'application, si.
+    #[test]
+    fn server_routes_do_not_raise_p95_alerts() {
+        use crate::monitor::Kind;
+        let mut s = Series::empty();
+        let mut state = State::default();
+        let slow = |name: &str, kind| {
+            let mut r = RouteSeries::new(name.into(), kind);
+            let mut v = [0u64; R];
+            v[0] = 50;
+            v[4] = 900_000;
+            for m in 100..104u64 {
+                r.rings[0].put(m, v);
+            }
+            r
+        };
+        s.routes = vec![
+            slow("GET /_lingot/monitor", Kind::Lingot),
+            slow("/_lingot/jobs", Kind::Lingot),
+            slow("(no route)", Kind::Unmatched),
+            slow("GET /_lingot/oidc/idp/callback", Kind::Lingot),
+            slow("GET /items/{id}", Kind::Page),
+        ];
+        let mut fired = Vec::new();
+        for m in 100..104u64 {
+            for c in evaluate(&cfg(), &s, m, 0, &mut state) {
+                fired.push(c.route);
+            }
+        }
+        fired.sort();
+        assert_eq!(fired, ["GET /_lingot/oidc/idp/callback", "GET /items/{id}"]);
     }
 
     #[test]

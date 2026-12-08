@@ -212,7 +212,7 @@ fn missing_secrets(missing: &[String]) -> String {
         .map(|n| format!("`{}{n}`", lingot_check::ir::SECRET_ENV_PREFIX))
         .collect();
     format!(
-        "missing secret(s) for the effects or the identity providers: set the environment variable(s) {} (one line, no control character)",
+        "missing secret(s) for the effects, the identity providers or the monitor alerts webhook: set the environment variable(s) {} (one line, no control character)",
         vars.join(", ")
     )
 }
@@ -357,10 +357,11 @@ pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
     let app = App::with_secrets(store, program, None, mode == Mode::Dev, token, secrets)?;
     // La supervision : séries relues du fichier d'à côté, journal sur disque.
     *app.monitor.data_path.lock().unwrap_or_else(|p| p.into_inner()) = Some(PathBuf::from(&data_path));
-    monitor::run::load(&app, monitor::persist::file_path(&data_path));
+    // Le journal d'abord : un fichier des séries illisible y est signalé.
     app.monitor
         .journal
         .start(Some(monitor::journal::dir_path(&data_path)), console)?;
+    monitor::run::load(&app, monitor::persist::file_path(&data_path));
     Ok(app)
 }
 
