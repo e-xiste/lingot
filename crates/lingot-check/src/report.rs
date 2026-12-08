@@ -3,7 +3,7 @@
 
 use crate::compile::{any_query, expr_tables, query_tables};
 use crate::ir::*;
-use crate::writes::{TopEq, is_session_eq, same_row, top_eqs, top_terms};
+use crate::writes::{TopEq, is_session_eq, top_eqs, top_terms};
 use lingot_store::OnDelete;
 use lingot_syntax::ast::{Expr, ExprKind, PredicateDecl, Select};
 use lingot_syntax::diag::json_str;
@@ -541,11 +541,12 @@ fn push_once(v: &mut Vec<String>, s: String) {
 /// table, colonne, paramètre). Dans une sous-requête, une comparaison n'est
 /// pas relevée si **son propre emplacement** est lié à l'appelant : une
 /// égalité de premier niveau `compte = session.user_id` sur cet
-/// emplacement, ou une égalité de premier niveau entre colonnes qui
-/// désignent la même ligne (`same_row`) avec un emplacement lié, ou un lien
-/// fait par une requête englobante (`bound`). Une égalité de session qui
-/// lie une autre ligne ne couvre rien (rapport n° 39 ; le rapport n° 38
-/// sautait toute la sous-requête).
+/// emplacement, une égalité de premier niveau qui en fait l'enfant direct
+/// d'un emplacement lié (`enfant.fk = parent.id`, rapport n° 40 : deux
+/// sœurs qui désignent un même parent ne se lient pas), ou un lien fait
+/// par une requête englobante ou par `view_scope` (`bound`). Une égalité de
+/// session qui lie une autre ligne ne couvre rien (rapport n° 39 ; le
+/// rapport n° 38 sautait toute la sous-requête).
 fn param_reads(
     p: &Program,
     q: &Query,
@@ -571,12 +572,25 @@ fn param_reads(
                     continue;
                 };
                 let Some(t2) = table_of(s2) else { continue };
-                if !same_row(&p.schema, (e.table, e.col), (t2, c2)) {
-                    continue;
-                }
-                for (a, b) in [(e.slot, s2), (s2, e.slot)] {
-                    if bound.contains(&a) && !bound.contains(&b) {
-                        bound.push(b);
+                // Rapport n° 40 : seul l'enfant direct d'une ligne liée l'est
+                // (`enfant.fk = parent.id`, `fk references` la table du
+                // parent). Deux colonnes qui désignent une même troisième
+                // ligne (`x.product_id = o.product_id`) ne lient pas deux
+                // lignes sœurs.
+                let points = |ct: usize, fk: usize, pt: usize, pc: usize| {
+                    pc == 0
+                        && fk != 0
+                        && p.schema.tables[ct].cols.get(fk).and_then(|c| c.references).map(|r| r.0) == Some(pt)
+                };
+                for (child, parent) in [
+                    ((e.slot, e.table, e.col), (s2, t2, c2)),
+                    ((s2, t2, c2), (e.slot, e.table, e.col)),
+                ] {
+                    if points(child.1, child.2, parent.1, parent.2)
+                        && bound.contains(&parent.0)
+                        && !bound.contains(&child.0)
+                    {
+                        bound.push(child.0);
                         grew = true;
                     }
                 }
@@ -869,7 +883,9 @@ fn view_scope(p: &Program, v: &View) -> Scope {
         // des lignes.
         let deep = RefCell::new(Vec::new());
         for q in &queries {
-            param_reads(p, q, &[], &[], &deep);
+            // Les emplacements que `view_scope` a liés à l'appelant le
+            // restent dans les sous-requêtes (rapport n° 40).
+            param_reads(p, q, &[], &bound, &deep);
         }
         for x in deep.into_inner() {
             if !ruled.contains(&x.3) && x.3 < v.params.len() && !picked.contains(&x) {

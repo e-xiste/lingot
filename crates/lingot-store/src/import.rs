@@ -499,6 +499,15 @@ fn import_table(
                             crate::rows::MAX_ID
                         )));
                     }
+                    // Rapport n° 40 : `0` n'est l'identifiant d'aucune ligne
+                    // (les travaux par lots et les effets le lisent comme
+                    // « sans compte ») ; un compte `0` y perdrait son identité.
+                    Some(Value::Id(0)) => {
+                        return Err(ImportError(format!(
+                            "{file}:{line}: invalid value `{field}` for column `{}`: an identifier is at least 1",
+                            col.name
+                        )));
+                    }
                     Some(v) => v,
                     None => {
                         return Err(ImportError(format!(

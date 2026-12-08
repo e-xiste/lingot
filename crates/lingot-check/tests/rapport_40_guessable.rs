@@ -79,7 +79,6 @@ fn witness_a_sibling_order_at_top_level_is_flagged() {
 /// acheté. Au premier niveau (`view_scope`), on ne remonte pas au parent
 /// pour redescendre vers ses autres enfants ; dans une sous-requête, si.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_sibling_order_in_an_exists_is_flagged() {
     flagged(
         "view v(oid id) as select p.name from products p
@@ -104,7 +103,6 @@ fn witness_a_page_of_the_callers_notebook_at_top_level_is_not_flagged() {
 /// est appelé avec `bound = []` pour la requête de premier niveau : le
 /// lien de `nb` à l'appelant n'est pas transmis à la sous-requête.
 #[test]
-#[ignore = "rapport 40 : défaut à corriger"]
 fn a_page_of_the_callers_notebook_in_an_exists_is_not_flagged() {
     not_flagged(
         "view v(pid id) as select nb.slug from notebooks nb
