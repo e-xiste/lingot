@@ -56,8 +56,10 @@ reservations.lingot.run {
 fil.lingot.run {
 	encode zstd gzip
 	header X-Robots-Tag "noindex, nofollow"
+	# Lingot borne lui-même les envois ([uploads] max_request_bytes, 32 Mio) et ramène un fichier
+	# trop gros au formulaire (file_too_large) : le proxy ne doit pas couper avant lui (413 vide).
 	request_body {
-		max_size 4MB
+		max_size 40MB
 	}
 	reverse_proxy 127.0.0.1:8803 {
 		header_up X-Forwarded-Proto https

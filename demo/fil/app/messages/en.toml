@@ -13,6 +13,9 @@ nav.signup = "Sign up"
 nav.unread.one = "unread"
 nav.unread.other = "unread"
 
+error.file_too_large = "Image too large: 2 MB at most. Resize it before sending."
+error.not_an_image = "This file is not an image (PNG, JPEG, GIF or WebP)."
+
 common.when = "{at}"
 common.next = "Next"
 common.older = "Older"

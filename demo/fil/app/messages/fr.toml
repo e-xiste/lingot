@@ -13,6 +13,9 @@ nav.signup = "Inscription"
 nav.unread.one = "non lue"
 nav.unread.other = "non lues"
 
+error.file_too_large = "Image trop lourde : 2 Mo au plus. Réduisez-la avant de l’envoyer."
+error.not_an_image = "Ce fichier n’est pas une image (PNG, JPEG, GIF ou WebP)."
+
 common.when = "{at}"
 common.next = "Suivants"
 common.older = "Plus anciens"

@@ -29,7 +29,9 @@
       <a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>
     </nav>
   </header>
-  {{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+  {{#if request.error == 'file_too_large'}}<p class="error">{{t 'error.file_too_large'}}</p>
+  {{else}}{{#if request.error == 'not_an_image'}}<p class="error">{{t 'error.not_an_image'}}</p>
+  {{else}}{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}{{/if}}{{/if}}
   <main>{{> content}}</main>
 </body>
 </html>
