@@ -168,6 +168,16 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     if let Some((head, tail)) = base.split_once('/')
         && t.index.contains_key(head)
     {
+        // Rapport n° 50, B7 : `/n` après une classe sans couleur n'est pas
+        // une opacité.
+        if !is_color(head) {
+            return err(
+                format!("class `{shown}` has `/{tail}` after `{head}`, which takes no fraction"),
+                format!(
+                    "{SUBSET}: fractions are widths of their own (`w-1/2`, `w-2/3`); write `{prefix}{head}`, or another step of its scale"
+                ),
+            );
+        }
         return err(
             format!("class `{shown}` uses the opacity modifier `/{tail}`"),
             format!(
@@ -204,6 +214,42 @@ fn parse(class: &str, dark: bool) -> Result<(u32, usize), (String, String)> {
     )
 }
 
+/// Une classe de couleur : un de ses segments nomme une couleur.
+fn is_color(class: &str) -> bool {
+    const WORDS: &[&str] = &[
+        "slate",
+        "gray",
+        "zinc",
+        "neutral",
+        "stone",
+        "red",
+        "orange",
+        "amber",
+        "yellow",
+        "lime",
+        "green",
+        "emerald",
+        "teal",
+        "cyan",
+        "sky",
+        "blue",
+        "indigo",
+        "violet",
+        "purple",
+        "fuchsia",
+        "pink",
+        "rose",
+        "primary",
+        "surface",
+        "white",
+        "black",
+        "transparent",
+        "current",
+        "inherit",
+    ];
+    class.split('-').any(|s| WORDS.contains(&s))
+}
+
 fn palettes() -> String {
     "`slate`, `gray`, `zinc`, `neutral`, `stone`, `red`, `orange`, `amber`, `yellow`, `lime`, `green`, `emerald`, `teal`, `cyan`, `sky`, `blue`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`".into()
 }
@@ -219,6 +265,12 @@ fn suggest(base: &str) -> Option<&'static str> {
     if len > MAX_NAME_CHARS {
         return None;
     }
+    // Rapport n° 50, B7 : la casse d'abord (`P-4` → `p-4`, pas `m-4`).
+    let lower = base.to_ascii_lowercase();
+    if let Some((n, _)) = table().index.get_key_value(lower.as_str()) {
+        return Some(*n);
+    }
+    let base = lower.as_str();
     let limit = (len / 3).clamp(1, 3);
     table()
         .names

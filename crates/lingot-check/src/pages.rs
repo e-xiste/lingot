@@ -2641,6 +2641,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     "request.path",
                     "request.target",
                     "request.lang",
+                    "request.theme",
                     "request.error",
                     "request.error_field",
                     "request.input.<field>",

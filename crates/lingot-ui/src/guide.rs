@@ -38,14 +38,17 @@ const fn req(what: &'static str, code: &'static str, cut: &'static str) -> Requi
 pub const GUIDES: &[Guide] = &[
     Guide {
         name: "button",
-        required: &[req(
-            "à icône seule : un nom (`<span ui=\"tooltip\">`, `<span class=\"sr-only\">` ou `aria-label`)",
-            "E0518",
-            "<span ui=\"tooltip\">Delete</span>",
-        )],
+        required: &[
+            req(
+                "à icône seule : un nom (`<span ui=\"tooltip\">`, `<span class=\"sr-only\">` ou `aria-label`)",
+                "E0518",
+                "<span ui=\"tooltip\">Delete</span>",
+            ),
+            req("`<a>` : un `href`", "E0517", " href=\"/\""),
+        ],
         rules: &[(
-            "E0517",
-            "`<a>` pour aller à une page, `<button>` pour envoyer un formulaire ou ouvrir un dialogue",
+            "",
+            "`<a href>` pour aller à une page, `<button>` pour envoyer un formulaire ou ouvrir un dialogue",
         )],
         example: "<button ui=\"button\"><svg ui=\"icon plus\"></svg> New note</button>\n<a ui=\"button outlined secondary\" href=\"/\">Cancel</a>\n<button ui=\"button text danger small\"><svg ui=\"icon trash\"></svg><span ui=\"tooltip\">Delete</span></button>",
     },
@@ -171,7 +174,10 @@ pub const GUIDES: &[Guide] = &[
             req("`<img>` : `alt`", "E0520", " alt=\"Ada Lovelace\""),
             req("`<img>` : `width` et `height` entiers", "E0520", " width=\"48\""),
         ],
-        rules: &[],
+        rules: &[(
+            "E0509",
+            "`<img src>` : un fichier de `static/` qui existe ; l'exemple lit `static/ada.png`",
+        )],
         example: "<span ui=\"avatar circle\">Ada</span>\n<img ui=\"avatar large circle\" src=\"/static/ada.png\" alt=\"Ada Lovelace\" width=\"48\" height=\"48\">",
     },
     Guide {
@@ -258,7 +264,7 @@ pub const GUIDES: &[Guide] = &[
         required: &[req("un `id` littéral", "E0517", " id=\"me\"")],
         rules: &[(
             "E0517",
-            "ouvert par `<button popovertarget=\"id\">` ; liens, boutons, `<p>` titres, `<hr>` ; hors `{{#each}}`",
+            "ouvert par `<button popovertarget=\"id\">` ; liens, boutons, `<p>` titres, `<hr>` ; hors `{{#each}}` : actions d'une ligne en liens dans la ligne",
         )],
         example: "<button ui=\"button text\" popovertarget=\"me\"><svg ui=\"icon user\"></svg> Account</button>\n<div ui=\"menu end\" id=\"me\">\n  <a href=\"/\"><svg ui=\"icon cog\"></svg> Settings</a>\n  <hr>\n  <form lingot-action=\"auth_logout\"><button>Sign out</button></form>\n</div>",
     },
@@ -305,6 +311,10 @@ pub const GUIDES: &[Guide] = &[
                 "`<thead>` et `<tbody>` ; lignes par `{{#each <chargement>.rows as r}}` ; `{{else}}` : une cellule `ui=\"empty\"`",
             ),
             ("E0522", "tri : `<th ui=\"sort col\">` ; pages : `ui=\"paginator\"`"),
+            (
+                "",
+                "date lisible : `{{t 'cle' d=n.due}}` (`lingot://recettes/traductions`) ; `{{n.due}}` rend `2027-02-11`",
+            ),
         ],
         example: "<table ui=\"datatable striped hover\">\n  <thead><tr><th ui=\"sort title\">Title</th><th ui=\"sort due\">Due</th></tr></thead>\n  <tbody>{{#each notes.rows as n}}<tr><td>{{n.title}}</td><td>{{n.due}}</td></tr>\n  {{else}}<tr><td colspan=\"2\" ui=\"empty\">No note yet.</td></tr>{{/each}}</tbody>\n</table>",
     },
@@ -323,6 +333,10 @@ pub const GUIDES: &[Guide] = &[
             (
                 "E0522",
                 "la vue déclare la colonne dans `sort (...)` ; la page déclare `sort text = null` et passe `sort => :sort`",
+            ),
+            (
+                "",
+                "`null` compte comme la plus grande valeur : en fin de liste sur `?sort=col`, en tête sur `?sort=-col`",
             ),
         ],
         example: "<table ui=\"datatable\">\n  <thead><tr><th ui=\"sort title\">Title</th><th>Color</th></tr></thead>\n  <tbody>{{#each notes.rows as n}}<tr><td>{{n.title}}</td><td>{{n.color}}</td></tr>{{/each}}</tbody>\n</table>",
@@ -350,7 +364,7 @@ pub const GUIDES: &[Guide] = &[
         required: &[],
         rules: &[(
             "E0517",
-            "dans le `{{else}}` d'un `{{#each}}` ; dans un tableau, `<td colspan=\"n\" ui=\"empty\">` ouvert et fermé dans le même bloc",
+            "jamais dans le corps d'un `{{#each}}` : dans son `{{else}}`, ou hors boucle ; dans un tableau, `<td colspan=\"n\" ui=\"empty\">` ouvert et fermé dans le même bloc",
         )],
         example: "<ul class=\"flex flex-col gap-2\">\n  {{#each notes.rows as n}}<li>{{n.title}}</li>\n  {{else}}<li ui=\"empty\"><svg ui=\"icon inbox xlarge\"></svg><p>No note yet.</p><a ui=\"button outlined small\" href=\"/\">Write the first one</a></li>{{/each}}\n</ul>",
     },

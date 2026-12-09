@@ -538,6 +538,9 @@ struct P<'a> {
     /// `{{#each}}` ouverts (rapport n° 48) : un en-tête triable répété par
     /// une liste est refusé.
     each_depth: usize,
+    /// Dans le corps d'un `{{#each}}`, hors de son `{{else}}` (rapport
+    /// n° 50, B4) : un état vide y serait répété à chaque ligne.
+    in_each_body: bool,
     /// `<td ui="empty">` ouverts : (`<td>` ouverts dedans, profondeur des
     /// blocs).
     empty_cells: Vec<(usize, usize)>,
@@ -762,6 +765,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         pager: None,
         currents: Vec::new(),
         each_depth: 0,
+        in_each_body: false,
         empty_cells: Vec::new(),
         skeleton: None,
         id_open: Vec::new(),
@@ -987,9 +991,17 @@ impl<'a> P<'a> {
                         let k = self.interactive.len();
                         let before = self.take_text(k);
                         self.each_depth += 1;
+                        let outer_body = std::mem::replace(&mut self.in_each_body, true);
                         let body = self.nodes();
                         self.each_depth -= 1;
-                        let (body, stop) = body?;
+                        self.in_each_body = false;
+                        let (body, stop) = match body {
+                            Ok(b) => b,
+                            Err(e) => {
+                                self.in_each_body = outer_body;
+                                return Err(e);
+                            }
+                        };
                         if let Some(b) = before
                             && let Some(i) = self.interactive.get_mut(k - 1)
                         {
@@ -1006,6 +1018,7 @@ impl<'a> P<'a> {
                                 Vec::new()
                             }
                         };
+                        self.in_each_body = outer_body;
                         out.push(TNode::Each {
                             list,
                             var,
@@ -2463,6 +2476,7 @@ impl<'a> P<'a> {
             self.ui_rules(
                 e,
                 *sp,
+                &name,
                 &seen_attrs,
                 aria_label || labelledby.is_some(),
                 id_value.is_some(),
@@ -3655,6 +3669,7 @@ impl<'a> P<'a> {
         &mut self,
         e: &lingot_ui::components::Expanded,
         sp: Span,
+        element: &str,
         seen: &[String],
         labelled: bool,
         has_id: bool,
@@ -3720,7 +3735,33 @@ impl<'a> P<'a> {
                     "E0517",
                     sp,
                     format!("a `ui=\"{}\"` inside `{{{{#each}}}}`", e.component),
-                    "every row would repeat its `id`, and the button of every row would open the first row's: put it on the page of one row (`page \"/notes/{id}\"`, a hidden field `value=\"{{note.id}}\"` in its form), or confirm inside the row with `<details><summary>Delete</summary><form lingot-action=\"...\">...</form></details>`",
+                    // Rapport n° 50, B6 : la correction d'un menu ou d'un
+                    // popover n'est pas celle d'un dialogue de confirmation.
+                    if matches!(e.component, "dialog" | "drawer") {
+                        "every row would repeat its `id`, and the button of every row would open the first row's: put it on the page of one row (`page \"/notes/{id}\"`, a hidden field `value=\"{{note.id}}\"` in its form), or confirm inside the row with `<details><summary>Delete</summary><form lingot-action=\"...\">...</form></details>`"
+                    } else {
+                        "every row would repeat its `id`, and the button of every row would open the first row's: write the row's actions as links or buttons in the row itself (`<a ui=\"button text small\" href=\"/notes/{{n.id}}\">Edit</a>`), keep one menu outside the list, or move the menu to the page of one row"
+                    },
+                );
+            }
+            // Rapport n° 50, B4 : un état vide se montre quand la liste est
+            // vide, pas à chaque ligne.
+            "empty" if self.in_each_body => {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a `ui=\"empty\"` in the body of `{{#each}}`: it would show once per row",
+                    "move it to the `{{else}}` of the loop, shown when the list is empty: `{{#each notes.rows as n}}<li>{{n.title}}</li>{{else}}<li ui=\"empty\">No note yet.</li>{{/each}}`",
+                );
+            }
+            // Rapport n° 50, B5 : un lien sans `href` n'est ni focalisable ni
+            // annoncé comme un lien.
+            "button" if element == "a" && !seen.iter().any(|a| a == "href") => {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "an `<a ui=\"button\">` has no `href`",
+                    "give the link its page (`<a ui=\"button\" href=\"/notes\">`), or write a `<button ui=\"button\">` to send a form or open a dialog: a link without `href` cannot be reached with the keyboard",
                 );
             }
             "dialog" | "drawer" if !labelled => {
@@ -4091,6 +4132,24 @@ impl<'a> P<'a> {
                 span,
                 format!("literal URL in attribute `{attr}` uses a form that is not allowed"),
                 "literal URLs are local (`/path`, `?query`, `#anchor`) or start with `https://`, `http://`, `mailto:` or `tel:`",
+            );
+        }
+        // Rapport n° 50, A5 : une adresse de la base dans `mailto:` ou `tel:`
+        // est refusée à dessein (une valeur `a@b.c?bcc=...` ajouterait des
+        // destinataires ou un message) ; le dire, et quoi écrire.
+        if lower.starts_with("mailto:") || lower.starts_with("tel:") {
+            let (scheme, sample) = if lower.starts_with("tel:") {
+                ("tel:", "+33100000000")
+            } else {
+                ("mailto:", "contact@example.com")
+            };
+            return self.fail(
+                "E0502",
+                span,
+                format!("`{scheme}` link in attribute `{attr}` contains an interpolation"),
+                format!(
+                    "a `{scheme}` link is literal only: a value from the data could add recipients or a message after `?`. Show the value as text (`<span>{{{{c.email}}}}</span>`), or write a literal link (`href=\"{scheme}{sample}\"`)"
+                ),
             );
         }
         self.fail(

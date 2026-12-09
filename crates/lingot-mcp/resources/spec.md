@@ -149,23 +149,23 @@ expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 20
 
 API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (sauf vue `public`). `post`, `put` : corps JSON (`application/json`, vide = `{}`). Sans jeton : 401. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
 
-Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Vue refusée ou vide : son erreur répond, l'action reste faite. Détail et `[api.errors]` de `lingot.toml` : `lingot://recettes/api-contrat`.
+Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Vue refusée ou vide : son erreur répond, l'action reste faite. Détail et `[api.errors]` de `lingot.toml` : recette `api-contrat`.
 
 Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` rend `{"rows": [...]}`.
 
 Plusieurs vues, une route : `expose view all_bookings or my_bookings as get "/api/bookings";` (et `load`). La première vue qui admet l'appelant répond, sinon le dernier refus ; deux à quatre vues de mêmes colonnes et forme (E0607).
 
-Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : recette `effets`. Écritures en masse (`in batches`) : recette `lots`.
+Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[operator]`), horloge réglable, `schedule <action> every interval '60 seconds';`. Appel HTTP sortant (`effect`) : recette `effets`. Écritures en masse (`in batches`) : recette `lots`.
 
 ## Gabarits
 
 `{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
 
-- Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.error`, `request.result.<nom>` (dernière action réussie, lu une fois).
+- Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target`, `request.lang`, `request.theme`, `request.error`, `request.result.<nom>` (dernière action, lu une fois).
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
-- Direct : `<ul lingot-live>` se relit seul quand une action écrit (`lingot://recettes/direct`).
-- Langues : `{{t 'clé'}}`, `lingot://recettes/traductions`.
+- Direct : `<ul lingot-live>` se relit seul quand une action écrit (recette `direct`).
+- Langues : `{{t 'clé'}}`, recette `traductions`.
 - Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>`, `<base>`, une animation SVG ou un attribut `url()`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières.
 
@@ -177,7 +177,7 @@ Opérateur (`lingot://recettes/operateur`) : `policy x: operator;` (en-tête sec
 </form>
 ```
 
-Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a le sien. Lingot ajoute méthode, cible, jeton CSRF. Succès : redirection vers `lingot-then` (défaut : cette page). Échec : retour à la page, `request.error` (code), `request.error_field` (champ), `request.input.<champ>` (saisie) : `lingot://recettes/formulaires`.
+Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a le sien. Lingot ajoute méthode, cible, jeton CSRF. Succès : redirection vers `lingot-then` (défaut : cette page). Échec : retour à la page, `request.error` (code), `request.error_field` (champ), `request.input.<champ>` (saisie) : recette `formulaires`.
 
 ## Outils
 

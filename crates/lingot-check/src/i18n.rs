@@ -789,6 +789,7 @@ pub fn load(
     catalogs: &[(String, String, u32)],
     unreadable: &[String],
     templates: &HashMap<String, (Template, u32)>,
+    templates_failed: bool,
     csv_views: &[String],
     files: &[String],
     errs: &mut Vec<Diagnostic>,
@@ -1134,7 +1135,10 @@ pub fn load(
             .strip_prefix("csv.")
             .and_then(|r| r.split_once('.'))
             .is_some_and(|(v, _)| csv_views.iter().any(|c| c == v));
-        if !used.contains(base.as_str()) && !csv_header {
+        // Rapport n° 50, A1 : quand un gabarit est refusé, ses clés ne sont
+        // pas lues ; « inutilisée » serait faux, et masquait la vraie erreur
+        // sous la limite de `lingot_check`.
+        if !used.contains(base.as_str()) && !csv_header && !templates_failed {
             errs.push(Diagnostic::new(
                 "E0228",
                 &fname(*ffile),

@@ -2750,3 +2750,51 @@ Livraison des points 1 à 3 de la feuille de route ci-dessus ; le point 4 (color
 - `crates/lingot-mcp/tests/mcp.rs` : 40 → 41 ressources, pour la recette `site`.
 
 **Ressources MCP.** Recette `site` (1 834 octets) ; fiches E0108, E0508, E0515 complétées, E0523 ajoutée ; `spec.md` : une ligne qui renvoie à la recette, payée par des phrases raccourcies sans perte de sens (19 495 octets, inchangé).
+
+## Rapport n° 50 (9 décembre 2026, binaire 33af31a, testeur sous-agent, CRM par le MCP seul et attaque de `ui_component`, `ui_class` et des fiches)
+
+Chaque reproduction a été rejouée sur 33af31a avant correction (`essais/testeur-50/`).
+
+**B1 (majeur). Boucle stdio du MCP.** `serve` lisait par `BufRead::lines()` filtré par `map_while(Result::ok)` : le premier octet non UTF-8 rendait une erreur de lecture, la boucle s'arrêtait sans message, code 0. Elle lit désormais des octets : une ligne non UTF-8 reçoit `-32700` (`Parse error: the line is not valid UTF-8 (byte n)`, `id` null) et la session continue. Autres causes d'arrêt ou d'épuisement examinées : une ligne de plus de 1 Mio (`MAX_LINE`) est lue jusqu'à son `\n` sans être gardée et reçoit `-32700` (avant : toute la ligne en mémoire) ; le `\r` d'une fin CRLF est retiré ; une dernière ligne sans `\n` est traitée ; une lecture interrompue (`EINTR`) est reprise. Seules la fin de l'entrée et une erreur de lecture ou d'écriture arrêtent la boucle. Une requête qui n'est pas un objet JSON (`5`) recevait le silence d'une notification : `-32600`.
+
+**B13. `id` objet.** Un `id` objet, tableau ou booléen reçoit `-32600` (« `id` must be a string, a number or null »), `id` null, comme le veut JSON-RPC.
+
+**B8. Types JSON.** Un argument absent (« missing argument `name` (a string) ») et un argument d'un autre type (« argument `name` must be a string, not a number ») se distinguent. `dark` de `ui_class` doit être un booléen : `"false"`, `0` et `null` étaient lus comme `true` et acceptaient `dark:p-4` ; ils sont refusés (`-32602`, « argument `dark` must be a boolean »). `params` sans `name` : « missing `name`: the tool to call, a string » au lieu de « Unknown tool: ». `arguments` qui n'est pas un objet est refusé.
+
+**B2, B10, B11. `ui_component`.** Les noms sont séparés par tout blanc Unicode ou une virgule, mis en minuscules, dédoublonnés (et les fiches dédoublonnées après alias : `dialog modal` rend une fiche) ; au plus 8 noms différents par appel, au-delà un `isError` qui le dit ; une entrée de plus de 4 096 octets est refusée sans être lue. 35 Ko de `button ` rendaient 3,59 Mo ; ils rendent un refus de 309 octets, et 500 `button` une seule fiche. Tous les noms inconnus sont cités en un message (la liste des composants une seule fois) ; un appel qui en contient reste un `isError`, plus simple à lire qu'un mélange de fiches et d'erreurs.
+
+**B3. Écho borné.** `ui_class` renvoie la classe refusée tronquée comme les messages (`lingot_ui::shown`, 64 caractères puis `…`) et refuse une entrée de plus de 4 096 octets. `resources/read` ne cherche pas une URI de plus de 256 octets et la renvoie tronquée dans `data.uri` ; de même le nom d'une méthode ou d'un outil inconnus et le journal d'usage.
+
+**B9. Casse.** Comme `lingot://erreurs/e0517`, `lingot://ui/composants/BUTTON` et `lingot://recettes/ECRAN-CRUD` répondent (nom en minuscules avant la recherche). `ui_component` lit `BUTTON` et `Modal`. `closest` (composants, options) essaie d'abord l'égalité sans casse : `ui="BUTTON"` propose `button`.
+
+**B7. Suggestions de `ui_class`.** La classe en minuscules est essayée d'abord : `P-4` propose `p-4` (la distance d'édition donnait `m-4`, à égalité). `/n` après une classe sans couleur n'est plus « opacity modifier » : « class `md:p-4/2` has `/2` after `p-4`, which takes no fraction », correction `md:p-4` ; une couleur se reconnaît à un segment de palette, `primary`, `surface`, `white`, `black`, `transparent`, `current` ou `inherit`.
+
+**B12. Alias.** Ajoutés : `spinner` et `loader` (→ `icon spinner spin`), `offcanvas` et `sheet` (→ `drawer`), `popup` et `confirm` (→ `dialog`), `navbar` (→ `sidenav`), `pill` (→ `tag rounded`). La ligne d'alias de `ui_component` donne désormais la valeur entière (`` `spinner` → `ui="icon spinner spin"` ``). **`dropdown` mène à `menu`**, non plus à `select` : Bootstrap, Radix, shadcn, DaisyUI et Flowbite appellent « dropdown » un menu d'actions, et PrimeNG a renommé son `Dropdown` en `Select` (v18) ; le sens « champ de choix » recule. Pour ne pas perdre l'autre lecture, la ligne d'alias cite `select` (« pour un choix dans un formulaire : `<select ui="select">` »), et `<select ui="dropdown">` propose `select` dans E0517.
+
+**A1 (moyen). Fausses E0228.** Un gabarit refusé n'est pas lu jusqu'au bout : ses `{{t}}` manquaient, et chaque clé était dite « used by no template ». Règle : « clé inutilisée » n'est émise que si tous les gabarits ont été analysés sans erreur (`templates_failed`, passé à `i18n::load`) ; les autres E0228 (catalogues entre eux) restent. Ordre des erreurs : une clé inutilisée se déduit des gabarits et passe après toutes les autres, même après les erreurs de gabarit (`lingot_check` en montre 20). Reproduction : le CRM du testeur avec `{{t}}` dans `<meta>` rendait 13 E0228 et l'E0501 ; il rend l'E0501 seule.
+
+**B4, B5. Fiches alignées sur `check`, règle la plus stricte raisonnable.**
+- `ui="empty"` : refusé dans le corps d'un `{{#each}}` (E0517, « a `ui="empty"` in the body of `{{#each}}`: it would show once per row »), y compris sous un `{{#if}}` de ce corps ; permis dans le `{{else}}` de la boucle, dans le `{{else}}` d'une boucle imbriquée, et hors boucle. Exiger le `{{else}}` d'un `{{#each}}` aurait refusé l'état vide sous `{{#if}}` et la vitrine `examples/ui`, légitimes. La fiche dit : « jamais dans le corps d'un `{{#each}}` : dans son `{{else}}`, ou hors boucle ».
+- `<a ui="button">` sans `href` : refusé (E0517) ; la fiche le porte en « Obligatoire » (`<a>` : un `href`), prouvé par le test des obligatoires ; la règle `<a>`/`<button>` devient un conseil, puisque seul le `href` est vérifié.
+
+**B6.** La correction de « `ui="menu"` inside `{{#each}}` » (et `popover`) est la sienne : actions de la ligne en liens ou boutons dans la ligne, un seul menu hors de la liste, ou le menu sur la page de la ligne. Le dialogue et le tiroir gardent la leur.
+
+**A3.** Le contexte des exemples de `lingot://ui` nomme `static/ada.png`, et la fiche `avatar` dit que `<img src>` lit un fichier de `static/` qui existe (E0509).
+
+**A5. `mailto:`.** Un lien `mailto:` ou `tel:` **littéral** était déjà permis ; c'est l'adresse interpolée (`href="mailto:{{c.email}}"`) qui est refusée, à dessein : une valeur de la base (`a@b.c?bcc=...&body=...`) ajouterait des destinataires ou un message. Le refus reste (règle la plus stricte) ; l'erreur le dit désormais : « `mailto:` link in attribute `href` contains an interpolation », avec la correction (afficher l'adresse en texte, ou un lien littéral). Spécification (règle des URL) complétée.
+
+**A6, A7.** Fiche `datatable` : « date lisible : `{{t 'cle' d=n.due}}` ; `{{n.due}}` rend `2027-02-11` ». Fiche `sort` : l'ordre des `null` est voulu (celui de PostgreSQL : `null` est la plus grande valeur, `nulls_first` vaut `desc` par défaut dans `compile.rs`) : en fin de liste sur `?sort=col`, en tête sur `?sort=-col`. `sort (col nulls last)` n'est pas ajouté (extension du langage).
+
+**A9. Favicon.** `lingot://ui`, règles communes : « Icône d'onglet : `<link rel="icon" href="/static/icon.svg">` dans `<head>` ; sans elle, le navigateur demande `/favicon.ico` » (vérifié : compile, `.svg` et `.ico` sont servis depuis `static/`). Servir un `/favicon.ico` par défaut relève des fichiers à la racine, chantier du référencement en cours : laissé.
+
+**A10.** `spec.md`, section Gabarits : `request.target`, `request.lang`, `request.theme` ajoutés aux chemins. Pour tenir le budget, cinq renvois `lingot://recettes/<nom>` de la spec deviennent « recette `<nom>` », la forme déjà employée dans sa section Outils : 19 495 → 19 487 octets. La correction de E0505 cite `request.theme`.
+
+**A8.** `lingot://ui` dit que `dark = "auto"` suit le système du visiteur, qui ne le bascule pas (aucun lien `/_lingot/dark/...` : extension non demandée).
+
+**Laissés.**
+- A2 (`<meta name="description">` traduisible, `<title>` propre à chaque page) : au chantier du référencement (langue dans le chemin, cache, fichiers à la racine), en cours dans `crates/lingot-web` et `crates/lingot-check` ; le rendu de `<head>` n'est pas touché ici.
+- A4 (noms propres de thèmes et E0516), A11 (`aria-hidden` sur l'avatar texte), A12 (`data_file_in_use` juste après un `kill`, message déjà clair).
+
+**Tests.** Aucun test existant modifié. Ajoutés : `crates/lingot-mcp/tests/rapport_50.rs` (11), `crates/lingot-check/tests/rapport_50.rs` (5), `crates/lingot-syntax/tests/rapport_50.rs` (4), `lingot-ui` : `case_and_dropdown_suggestions`. Le test des obligatoires de `crates/lingot-mcp/tests/ui.rs` vérifie le nouvel obligatoire de `button`.
+
+**Dépendances.** Aucune.

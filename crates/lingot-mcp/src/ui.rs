@@ -61,7 +61,7 @@ page \"/\" (q text = null, sort text = null, cursor text = null)
     pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
 }
 
-const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, et `delete_note(id)` ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>`.";
+const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, et `delete_note(id)` ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>` ; fichier `static/ada.png`.";
 
 /// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
 /// nommée comme lui, s'écrit seule.
@@ -144,7 +144,7 @@ pub fn index() -> String {
     let others: Vec<&str> = theme::THEMES.iter().copied().filter(|t| *t != d.theme).collect();
     let palettes: Vec<&str> = theme::PALETTES.iter().copied().filter(|p| *p != d.primary).collect();
     let mut out = format!(
-        "# Composants d'interface\n\n`ui=\"<composant> <option>...\"` sur un élément HTML natif ; Lingot écrit la feuille (thème et utilitaires employés). Aucun `<script>`.\n\n## `[ui]` dans `lingot.toml`\n\n- `theme = \"{}\"` (défaut) ou {}.\n- `themes = \"lara nora\"` : autres thèmes au choix du visiteur, lien `/_lingot/theme/<nom>?then={{{{request.target}}}}`.\n- `primary = \"{}\"` (défaut) ou {}.\n- `dark = \"{}\"` (défaut : suit le visiteur, permet `dark:`), `light` ou `dark`.\n- Budgets (E0521) : `max_css_bytes = {}`, `max_css_gzip_bytes = {}`, `max_js_bytes = {}`, `max_js_gzip_bytes = {}`.\n\n## Composants\n\nNom, éléments, options (une par groupe). Fiche : `{SHEET_PREFIX}<nom>` ou outil `ui_component`.\n\n",
+        "# Composants d'interface\n\n`ui=\"<composant> <option>...\"` sur un élément HTML natif ; Lingot écrit la feuille (thème et utilitaires employés). Aucun `<script>`.\n\n## `[ui]` dans `lingot.toml`\n\n- `theme = \"{}\"` (défaut) ou {}.\n- `themes = \"lara nora\"` : autres thèmes au choix du visiteur, lien `/_lingot/theme/<nom>?then={{{{request.target}}}}`.\n- `primary = \"{}\"` (défaut) ou {}.\n- `dark = \"{}\"` (défaut : suit le système du visiteur, qui ne le bascule pas ; permet `dark:`), `light` ou `dark`.\n- Budgets (E0521) : `max_css_bytes = {}`, `max_css_gzip_bytes = {}`, `max_js_bytes = {}`, `max_js_gzip_bytes = {}`.\n\n## Composants\n\nNom, éléments, options (une par groupe). Fiche : `{SHEET_PREFIX}<nom>` ou outil `ui_component`.\n\n",
         d.theme,
         others.join(", "),
         d.primary,
@@ -172,7 +172,7 @@ pub fn index() -> String {
     }
     let variants: Vec<String> = utilities::VARIANTS.iter().map(|v| format!("`{v}:`")).collect();
     out.push_str(&format!(
-        "\n## Règles communes\n\n- Page : `<html lang>`, `<title>`, un `<h1>` hors `{{{{#if}}}}` et `{{{{#each}}}}` ; `<img>` : `alt`, `width`, `height` (E0520).\n- `ui` littéral, composant et options connus, une option par groupe (E0517) ; ne pas écrire ce que Lingot pose.\n- Champ `ui` : un libellé (E0518) ; message d'erreur `<small ui=\"error\">` juste après.\n- `class` : utilitaires Tailwind 4 du sous-ensemble, variantes {} (E0519) ; familles : `lingot://ui/classes`, une classe : outil `ui_class`. Ni `ui-*`, ni interpolation.\n\n{CONTEXT}\n\nÉcran complet : `lingot://recettes/ecran-crud`.\n",
+        "\n## Règles communes\n\n- Page : `<html lang>`, `<title>`, un `<h1>` hors `{{{{#if}}}}` et `{{{{#each}}}}` ; `<img>` : `alt`, `width`, `height` (E0520).\n- `ui` littéral, composant et options connus, une option par groupe (E0517) ; ne pas écrire ce que Lingot pose.\n- Champ `ui` : un libellé (E0518) ; message d'erreur `<small ui=\"error\">` juste après.\n- Icône d'onglet : `<link rel=\"icon\" href=\"/static/icon.svg\">` dans `<head>` (fichier de `static/`) ; sans elle, le navigateur demande `/favicon.ico`.\n- `class` : utilitaires Tailwind 4 du sous-ensemble, variantes {} (E0519) ; familles : `lingot://ui/classes`, une classe : outil `ui_class`. Ni `ui-*`, ni interpolation.\n\n{CONTEXT}\n\nÉcran complet : `lingot://recettes/ecran-crud`.\n",
         variants.join(" ")
     ));
     out
@@ -193,17 +193,24 @@ pub fn classes() -> String {
     )
 }
 
+/// Un alias suivi : (nom écrit, valeur de `ui`).
+pub type Alias = (&'static str, &'static str);
+
 /// Un nom de composant tel qu'un agent l'écrit : le composant, et l'alias
-/// suivi s'il y en a un.
-pub fn resolve(name: &str) -> Result<(&'static Component, Option<&'static str>), String> {
-    let name = name.trim().trim_start_matches("ui=").trim_matches('"');
+/// suivi s'il y en a un, avec sa valeur de `ui`.
+///
+/// Rapport n° 50, B9 : le nom est lu sans tenir compte de la casse
+/// (`BUTTON`, `Modal`), comme le code d'une fiche d'erreur.
+pub fn resolve(name: &str) -> Result<(&'static Component, Option<Alias>), String> {
+    let name = name.trim().trim_start_matches("ui=").trim_matches('"').to_lowercase();
+    let name = name.as_str();
     if let Some(c) = components::component(name) {
         return Ok((c, None));
     }
     if let Some((alias, target)) = components::ALIASES.iter().find(|a| a.0 == name)
         && let Some(c) = components::component(target.split(' ').next().unwrap_or(target))
     {
-        return Ok((c, Some(alias)));
+        return Ok((c, Some((alias, target))));
     }
     let all: Vec<String> = COMPONENTS.iter().map(|c| format!("`{}`", c.name)).collect();
     Err(match components::closest(name, COMPONENTS.iter().map(|c| c.name)) {
@@ -268,48 +275,120 @@ pub fn sheet(c: &Component) -> String {
     out
 }
 
-/// Fiche lue par son URI.
+/// Fiche lue par son URI ; le nom, sans tenir compte de la casse.
 pub fn read(uri: &str) -> Option<String> {
     let name = uri.strip_prefix(SHEET_PREFIX)?;
-    components::component(name).map(sheet)
+    components::component(&name.to_ascii_lowercase()).map(sheet)
 }
 
+/// `ui_component` rend au plus ce nombre de fiches par appel.
+pub const MAX_NAMES: usize = 8;
+/// Entrée la plus longue de `ui_component` et `ui_class`, en octets.
+pub const MAX_INPUT: usize = 4096;
+
+/// Précision donnée avec un alias ambigu : (alias, autre composant).
+const ALIAS_NOTES: &[(&str, &str)] = &[(
+    "dropdown",
+    "pour un choix dans un formulaire : `<select ui=\"select\">`",
+)];
+
 /// Outil `ui_component` : une ou plusieurs fiches. `Err` : message.
+///
+/// Rapport n° 50, B2, B10, B11 : les noms sont séparés par tout blanc ou
+/// une virgule, dédoublonnés (après alias), au plus [`MAX_NAMES`] ; tous
+/// les noms inconnus sont cités.
 pub fn component_tool(names: &str) -> Result<String, String> {
+    if names.len() > MAX_INPUT {
+        return Err(format!(
+            "`name` is {} bytes long; name at most {MAX_NAMES} components, separated by spaces",
+            names.len()
+        ));
+    }
+    let mut words: Vec<String> = Vec::new();
+    for w in names.split(|c: char| c.is_whitespace() || c == ',') {
+        let w = w.to_lowercase();
+        if !w.is_empty() && !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    if words.len() > MAX_NAMES {
+        return Err(format!(
+            "{} different names; ask for at most {MAX_NAMES} components per call",
+            words.len()
+        ));
+    }
+    let mut found: Vec<(&'static Component, Option<Alias>)> = Vec::new();
+    let mut unknown: Vec<String> = Vec::new();
+    for name in &words {
+        match resolve(name) {
+            Ok((c, alias)) => {
+                if !found.iter().any(|f| f.0.name == c.name) {
+                    found.push((c, alias));
+                }
+            }
+            Err(e) => {
+                if !unknown.contains(&e) {
+                    unknown.push(e);
+                }
+            }
+        }
+    }
+    if !unknown.is_empty() {
+        if unknown.len() == 1 {
+            return Err(unknown.remove(0));
+        }
+        // Chaque message finit par la liste des composants : elle n'est
+        // dite qu'une fois.
+        let all: Vec<String> = COMPONENTS.iter().map(|c| format!("`{}`", c.name)).collect();
+        let tail = format!("; components: {}", all.join(", "));
+        let heads: Vec<&str> = unknown.iter().map(|e| e.strip_suffix(&tail).unwrap_or(e)).collect();
+        return Err(format!("{}{tail}", heads.join("; ")));
+    }
+    if found.is_empty() {
+        return Err("name a component, `dialog`, or several separated by spaces".into());
+    }
     let mut out = Vec::new();
-    for name in names.split([' ', ',']).filter(|n| !n.is_empty()) {
-        let (c, alias) = resolve(name)?;
+    for (c, alias) in found {
         let mut text = String::new();
-        if let Some(a) = alias {
-            text.push_str(&format!("`{a}` → `ui=\"{}\"`\n\n", c.name));
+        if let Some((a, target)) = alias {
+            text.push_str(&format!("`{a}` → `ui=\"{target}\"`"));
+            if let Some((_, note)) = ALIAS_NOTES.iter().find(|n| n.0 == a) {
+                text.push_str(&format!(" ; {note}"));
+            }
+            text.push_str("\n\n");
         }
         text.push_str(&sheet(c));
         out.push(text);
-    }
-    if out.is_empty() {
-        return Err("name a component, `dialog`, or several separated by spaces".into());
     }
     Ok(out.join("\n"))
 }
 
 /// Outil `ui_class` : le jugement de `lingot check` sur chaque classe.
-pub fn class_tool(classes: &str, dark: bool) -> String {
+/// `Err` : entrée démesurée (rapport n° 50, B3) ; la classe renvoyée en
+/// écho est tronquée comme dans les messages.
+pub fn class_tool(classes: &str, dark: bool) -> Result<String, String> {
+    if classes.len() > MAX_INPUT {
+        return Err(format!(
+            "`class` is {} bytes long; judge at most {MAX_INPUT} bytes of classes per call",
+            classes.len()
+        ));
+    }
     let refused: Vec<String> = classes
         .split_ascii_whitespace()
         .filter_map(|c| {
             lingot_check::ui::class_verdict(c, dark).err().map(|(msg, fix)| {
                 format!(
                     "{{\"class\":{},\"message\":{},\"fix\":{}}}",
-                    json_str(c),
+                    json_str(&lingot_ui::shown(c)),
                     json_str(&msg),
                     json_str(&fix)
                 )
             })
         })
         .collect();
-    if refused.is_empty() {
+    Ok(if refused.is_empty() {
         "{\"ok\":true}".into()
     } else {
         format!("{{\"ok\":false,\"refused\":[{}]}}", refused.join(","))
-    }
+    })
 }
