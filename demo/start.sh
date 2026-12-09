@@ -1,6 +1,6 @@
 #!/bin/sh
 # Chaque démarrage repart du jeu de démonstration : c'est la remise à zéro.
-# APP choisit l'application (reservations, fil, notes).
+# APP choisit l'application (reservations, fil, notes, ui).
 set -eu
 cd "/apps/${APP:?APP non définie}"
 rm -f data/*.redb

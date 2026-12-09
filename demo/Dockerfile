@@ -12,12 +12,14 @@ COPY --from=build /src/target/release/lingot /usr/local/bin/lingot
 COPY reference/reservations/app /apps/reservations/app
 COPY demo/fil/app /apps/fil/app
 COPY examples/notes/app /apps/notes/app
+COPY examples/ui/app /apps/ui/app
 COPY demo/seed/reservations /seed/reservations
 COPY demo/seed/fil /seed/fil
 COPY demo/seed/notes /seed/notes
+COPY examples/ui/seed /seed/ui
 COPY demo/start.sh /start.sh
 # Derrière Caddy : un mandataire, et le port 8080 pour toutes.
-RUN for a in reservations fil notes; do \
+RUN for a in reservations fil notes ui; do \
       sed -i -e 's/^port = .*/port = 8080\nproxies = 1/' /apps/$a/app/lingot.toml; \
       grep -q '^proxies = 1$' /apps/$a/app/lingot.toml; \
       mkdir -p /apps/$a/data && chown 65534:65534 /apps/$a/data; \

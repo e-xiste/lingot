@@ -90,3 +90,21 @@ notes.lingot.run {
 		format json
 	}
 }
+
+ui.lingot.run {
+	encode zstd gzip
+	header X-Robots-Tag "noindex, nofollow"
+	request_body {
+		max_size 1MB
+	}
+	reverse_proxy 127.0.0.1:8805 {
+		header_up X-Forwarded-Proto https
+	}
+	log {
+		output file /var/log/caddy/lingot-poc-access.log {
+			roll_size 20mb
+			roll_keep 7
+		}
+		format json
+	}
+}
