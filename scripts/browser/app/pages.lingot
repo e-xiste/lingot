@@ -40,7 +40,7 @@ page "/table" (sort text = null, cursor text = null, limit int = null)
 page "/dates-ar" ()
   render "dates-ar.html";
 
-page "/dates-edge" (a text = null, b text = null)
+page "/dates-edge" (a text = null, b text = null, c text = null)
   render "dates-edge.html" layout "base.html";
 
 -- Rapport n° 48 : bouton de compte (avatar et chevron) dans une barre

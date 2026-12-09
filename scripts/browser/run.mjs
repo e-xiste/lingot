@@ -609,7 +609,12 @@ await test("D7 French names and Monday first; Sunday first in en-US", async () =
     const ths = [...document.querySelectorAll("th")];
     return [ths[0].abbr, ths[6].abbr, document.querySelector("h2").textContent, document.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label"), document.querySelector(".ui-datepicker-next.ui-datepicker-year").getAttribute("aria-label"), document.querySelector(".ui-datepicker-today").textContent];
   })()`);
-  eq(fr, ["lundi", "dimanche", "mars 2026", "le mois dernier", "l’année prochaine", "aujourd’hui"], "French");
+  // Rapport n° 48 (9 décembre 2026), changement délibéré : les flèches sont
+  // nommées par le mois où elles mènent (« le mois dernier » se lisait par
+  // rapport à aujourd'hui), bornés par `min` et `max` (2026-03-03 et
+  // 2026-04-20) : le mois d'avant reste mars (flèche désactivée), l'année
+  // suivante mène à avril.
+  eq(fr, ["lundi", "dimanche", "mars 2026", "mars 2026", "avril 2026", "aujourd’hui"], "French");
   const b = await page.name(".ui-datepicker-button");
   eq(b.name, "Arrivée, dimanche 15 mars 2026", "button name");
   await dates("en");
@@ -758,6 +763,21 @@ await test("D16 a window lower than the calendar: fixed in it, and it scrolls", 
     eq([p.fixed, p.scrolls], [true, true], "fixed and scrollable");
     eq((await dp("#a")).on, "March 2026|15", "the focus is on the chosen day");
   });
+});
+await test("D17 years before 100 are read as written; arrows are named by their month", async () => {
+  await page.goto(base + "/dates-edge");
+  await page.eval(`document.querySelector("#c").scrollIntoView({ block: "center" })`);
+  await page.clickOn(".ui-datepicker-wrap:has(#c) .ui-datepicker-button");
+  const r = await page.eval(`(() => {
+    const w = document.querySelector(".ui-datepicker-wrap:has(#c)");
+    return [w.querySelector("h2").textContent, document.activeElement.textContent, w.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label")];
+  })()`);
+  ok(/^March 0*50$/.test(r[0]) && r[1] === "15" && /^February 0*50$/.test(r[2]), "year 50: " + JSON.stringify(r));
+});
+await test("D18 the focus back in the field closes the calendar", async () => {
+  await dates();
+  await page.eval(`document.querySelector("#a").focus()`);
+  eq((await dp()).open, false, "closed");
 });
 await test("D10 the calendar stays in the window near its bottom edge", async () => {
   await page.goto(base + "/dates-en");

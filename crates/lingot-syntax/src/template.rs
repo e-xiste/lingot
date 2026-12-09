@@ -306,6 +306,8 @@ struct Control {
     field: Option<(usize, String)>,
     /// `id` du message `ui="error"` qui le décrit.
     described: Option<String>,
+    /// Son composant (`input`, `progress`, `meter`...), pour le message.
+    component: &'static str,
 }
 
 /// Élément `ui="error"` ouvert : affiché seulement si l'envoi a échoué sur
@@ -485,6 +487,8 @@ struct P<'a> {
     /// `<td ui="empty">` ouverts : (`<td>` ouverts dedans, profondeur des
     /// blocs).
     empty_cells: Vec<(usize, usize)>,
+    /// Squelette ouvert : son élément (rapport n° 48, B6).
+    skeleton: Option<String>,
     /// En-tête triable ouvert : (liste, colonne, profondeur des blocs, rang
     /// de son contenu dans les nœuds, position).
     sort_th: Option<(usize, String, usize, usize, Span)>,
@@ -685,6 +689,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         currents: Vec::new(),
         each_depth: 0,
         empty_cells: Vec::new(),
+        skeleton: None,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -1293,6 +1298,9 @@ impl<'a> P<'a> {
         let mut labelledby: Option<Option<String>> = None;
         // `aria-current` et sa valeur littérale (rapport n° 48, M5).
         let mut aria_current: Option<Option<String>> = None;
+        // `min` et `max` (valeur littérale, `Some(None)` si interpolée) : les
+        // bornes d'un calendrier (rapport n° 48, B3).
+        let mut bounds: (Option<Option<String>>, Option<Option<String>>) = (None, None);
         // `class` écrits sur la balise, et `class` sans valeur (B2).
         let mut class_count = 0usize;
         // Classes de cette balise : à partir de ce rang dans `self.classes`.
@@ -1650,6 +1658,14 @@ impl<'a> P<'a> {
             if attr == "aria-current" {
                 aria_current = Some(literal_value.as_deref().and_then(decode_attr));
             }
+            if matches!(attr.as_str(), "min" | "max") {
+                let v = literal_value.as_deref().and_then(decode_attr);
+                if attr == "min" {
+                    bounds.0 = Some(v);
+                } else {
+                    bounds.1 = Some(v);
+                }
+            }
             if attr == "class" {
                 class_count += 1;
                 class_bare |= !has_value;
@@ -1994,6 +2010,50 @@ impl<'a> P<'a> {
                         *sp,
                         "a calendar inside a `lingot-live` zone",
                         "a live zone is rewritten when its data changes, and the calendar would be lost: put the form outside the zone, or remove `calendar`",
+                    );
+                }
+                // Rapport n° 48, B3 : le calendrier ne connaît pas `step` (il
+                // laisserait choisir un jour que le navigateur refuse), et des
+                // bornes littérales sont des dates, dans l'ordre.
+                if seen_attrs.iter().any(|a| a == "step") {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        "`step` on a calendar",
+                        "remove `step`: the calendar offers every day between `min` and `max`; to accept one day a week, check it in the action (`check ... else 'code'`)",
+                    );
+                }
+                let date = |v: &str| {
+                    let b = v.as_bytes();
+                    b.len() == 10
+                        && b[4] == b'-'
+                        && b[7] == b'-'
+                        && b.iter()
+                            .enumerate()
+                            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+                        && (1..=12).contains(&v[5..7].parse::<u8>().unwrap_or(0))
+                        && (1..=31).contains(&v[8..10].parse::<u8>().unwrap_or(0))
+                };
+                for (attr, v) in [("min", &bounds.0), ("max", &bounds.1)] {
+                    if let Some(Some(v)) = v
+                        && !date(v)
+                    {
+                        return self.fail(
+                            "E0517",
+                            *sp,
+                            format!("`{attr}=\"{}\"` on a calendar is not a date", lingot_ui::shown(v)),
+                            format!("write the date as `YYYY-MM-DD`: `{attr}=\"2026-12-10\"`, or interpolate it from the page"),
+                        );
+                    }
+                }
+                if let (Some(Some(lo)), Some(Some(hi))) = &bounds
+                    && lo > hi
+                {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        format!("`min=\"{lo}\"` is after `max=\"{hi}\"` on a calendar"),
+                        "swap them: no day could be chosen",
                     );
                 }
                 self.filters.push(*sp);
@@ -2588,6 +2648,7 @@ impl<'a> P<'a> {
             labelledby: t.labelledby,
             field: field.clone(),
             described: None,
+            component: e.component,
         });
         if self.open_form.is_some() {
             self.last_control = Some(k);
@@ -2614,6 +2675,40 @@ impl<'a> P<'a> {
         void: bool,
         at: Span,
     ) -> TResult<Option<ListTag>> {
+        // Rapport n° 48 : rien d'interactif dans un en-tête triable (son
+        // texte est déjà un lien) ni dans une pagination (des liens) ; aucun
+        // élément dans un squelette (`aria-hidden` : rien de focalisable).
+        let interactive = matches!(
+            name,
+            "a" | "button" | "input" | "select" | "textarea" | "details" | "label"
+        );
+        if interactive && self.sort_th.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` inside a sortable header"),
+                "write only the name of the column in `<th ui=\"sort ...\">`: Lingot makes it the link that sorts, and a link cannot hold another control",
+            );
+        }
+        if interactive && name != "a" && self.pager.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` in a paginator"),
+                "a paginator holds links only, `<a rel=\"first\">` and `<a rel=\"next\">`; a page size is chosen by a `<select name=\"limit\">` in the filter form of the page",
+            );
+        }
+        if self.skeleton.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` inside a skeleton"),
+                "leave the skeleton empty, `<div ui=\"skeleton text\"></div>`: it is hidden from screen readers, and what it holds could still take the focus",
+            );
+        }
+        if ui.is_some_and(|(e, _)| e.component == "skeleton") && !void {
+            self.skeleton = Some(name.to_string());
+        }
         // Un lien d'une pagination : `rel="first"` ou `rel="next"`.
         if name == "a"
             && let Some((li, nest, first, next, _, depth)) = self.pager
@@ -2658,6 +2753,16 @@ impl<'a> P<'a> {
                     at,
                     format!("`{a}` on a link of a paginator: Lingot sets it"),
                     "remove it: Lingot writes the address of the page, keeping the query of the page (filters, sort, page size), or disables the link when there is no such page",
+                );
+            }
+            // Rapport n° 48, B5 : le lien reste dans le parcours au clavier
+            // et dans l'onglet.
+            if let Some(a) = ["tabindex", "target"].iter().find(|a| seen.iter().any(|s| s == *a)) {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`{a}` on a link of a paginator"),
+                    "remove it: a link to the next page is reached by the keyboard and opens in the same tab",
                 );
             }
             if let Some(pg) = &mut self.pager {
@@ -2855,6 +2960,9 @@ impl<'a> P<'a> {
     /// à écrire après elle (`</div>` du tableau), ou écrit avant elle
     /// l'icône et la fin du lien d'un en-tête triable.
     fn list_close(&mut self, name: &str, at: Span, out: &mut Vec<TNode>) -> TResult<Option<String>> {
+        if self.skeleton.as_deref() == Some(name) {
+            self.skeleton = None;
+        }
         if name == "td"
             && let Some(c) = self.empty_cells.last_mut()
         {
@@ -3224,6 +3332,14 @@ impl<'a> P<'a> {
                 ),
             );
         }
+        if e.component == "skeleton" && has("aria-hidden") {
+            return self.fail(
+                "E0517",
+                sp,
+                "`aria-hidden` on a `ui=\"skeleton\"`: Lingot sets it",
+                "remove `aria-hidden`: a skeleton is a placeholder, always hidden from screen readers; announce the loading elsewhere, in a text",
+            );
+        }
         if e.component == "sort" && has("aria-sort") {
             return self.fail(
                 "E0517",
@@ -3472,13 +3588,24 @@ impl<'a> P<'a> {
                 })
             });
             if !(c.aria_label || wrapped || named || by) {
-                self.errs.push(Diagnostic::new(
-                    "E0518",
-                    self.file_name,
-                    c.span,
-                    "form field has no label",
-                    "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
-                ));
+                // Rapport n° 48, B8 : une barre de progression ou une jauge
+                // n'est pas un champ de formulaire.
+                let (msg, fix) = match c.component {
+                    "progress" => (
+                        "progress bar has no label",
+                        "name it with `aria-label` (`<progress ui=\"progress\" aria-label=\"Upload\" value=\"40\" max=\"100\"></progress>`), `aria-labelledby` toward a literal `id`, or a `<label for=\"...\">` beside it",
+                    ),
+                    "meter" => (
+                        "meter has no label",
+                        "name it with `aria-label` (`<meter ui=\"meter\" aria-label=\"Disk used\" value=\"0.7\"></meter>`), `aria-labelledby` toward a literal `id`, or a `<label for=\"...\">` beside it",
+                    ),
+                    _ => (
+                        "form field has no label",
+                        "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
+                    ),
+                };
+                self.errs
+                    .push(Diagnostic::new("E0518", self.file_name, c.span, msg, fix));
             }
         }
         // Rapport n° 47, B6 : un bouton, un lien ou un dialogue nommé par

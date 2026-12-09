@@ -270,10 +270,13 @@ td.ui-empty {
     scrollbar-width: none;
 }
 
+/* Rapport n° 48 : sur un téléphone, le fil passe à la ligne au lieu de
+   couper la page courante au milieu d'un mot. */
 .ui-breadcrumb > ol {
     display: flex;
     align-items: center;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
     gap: dt('breadcrumb.gap');
     margin: 0;
     padding: 0;
@@ -333,6 +336,11 @@ td.ui-empty {
     outline-offset: dt('breadcrumb.item.focus.ring.offset');
 }
 
+.ui-breadcrumb li:last-child {
+    min-width: 0;
+    white-space: normal;
+}
+
 .ui-breadcrumb [aria-current='page'] {
     color: dt('breadcrumb.item.hover.color');
     font-weight: 500;
@@ -356,6 +364,8 @@ td.ui-empty {
     align-items: center;
     gap: dt('steps.item.link.gap');
     min-width: 0;
+    /* Deux libellés voisins ne se lisent pas comme un seul (rapport n° 48). */
+    padding-inline: 0.375rem;
     counter-increment: ui-step;
     color: dt('steps.item.label.color');
     font-weight: dt('steps.item.label.font.weight');
@@ -438,6 +448,7 @@ td.ui-empty {
 }
 
 .ui-steps-vertical > li {
+    padding-inline: 0;
     flex-direction: row;
     text-align: start;
 }

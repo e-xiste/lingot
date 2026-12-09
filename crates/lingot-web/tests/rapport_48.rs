@@ -48,6 +48,9 @@ page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/\" (q text = null, sort text = null, cursor text = null, limit int = null)
   load items = items_or(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
   render \"home.html\" layout \"base.html\";
+page \"/items\" (q text = null, sort text = null, cursor text = null, limit int = null)
+  load items = items_or(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
+  render \"home.html\" layout \"base.html\";
 ";
 
 const HOME: &str = "<h1>Items</h1>
@@ -206,5 +209,32 @@ async fn m1_a_cursor_serves_only_the_read_it_was_given_for() {
     assert_eq!(
         get(s.port, &format!("/api/items?sort=-score&cursor={c}")).await.status,
         400
+    );
+}
+
+/// Le `href` du premier lien de tri.
+fn sort_href(body: &str) -> String {
+    let at = body.find("<thead>").unwrap();
+    let rest = &body[at..];
+    let h = rest.find("href=\"").unwrap() + 6;
+    rest[h..h + rest[h..].find('"').unwrap()].replace("&amp;", "&")
+}
+
+#[tokio::test]
+async fn b4_sort_links_keep_the_path_and_only_declared_parameters() {
+    let s = start("links").await;
+    // Une adresse de plus de 2 048 octets : le chemin de la page reste.
+    let long = "x".repeat(2100);
+    let r = get(s.port, &format!("/items?zz={long}")).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let h = sort_href(&r.body);
+    assert!(h.starts_with("/items?sort="), "{h}");
+    // Un paramètre que la page ne déclare pas n'est pas recopié.
+    let r = get(s.port, "/items?zz=1&q=pub").await;
+    assert_eq!(r.status, 200);
+    let h = sort_href(&r.body);
+    assert!(
+        h.starts_with("/items?") && h.contains("q=pub") && !h.contains("zz"),
+        "{h}"
     );
 }
