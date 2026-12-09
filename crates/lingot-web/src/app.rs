@@ -1610,10 +1610,10 @@ impl App {
                     let next = res
                         .next_cursor
                         .and_then(|c| self.cursor_key.seal(&prepared[i].0.name, "", &prepared[i].1, &c));
-                    LoadData::Rows(res.rows, next)
+                    LoadData::Rows(res.rows, next, None)
                 }
-                Ok(_) | Err(ExecError::NotFound) => LoadData::Rows(Vec::new(), None),
-                Err(ExecError::Failed(code)) if code == "too_costly" => LoadData::Rows(Vec::new(), None),
+                Ok(_) | Err(ExecError::NotFound) => LoadData::Rows(Vec::new(), None, None),
+                Err(ExecError::Failed(code)) if code == "too_costly" => LoadData::Rows(Vec::new(), None, None),
                 Err(_) => return resp,
             });
         }
@@ -2128,8 +2128,10 @@ impl App {
                             _ => None,
                         })
                         .map(|t| {
+                            // Tranche 4 : ou un curseur de page précédente,
+                            // signé pour une lecture à rebours.
                             self.cursor_key
-                                .open(&declared.name, sort_key, &args, t)
+                                .open_either(&declared.name, sort_key, &args, t)
                                 .unwrap_or_else(|| BAD_CURSOR.to_string())
                         });
                     // `limit => :limit` d'une vue `page n max m` ; `null` : la
@@ -2200,14 +2202,14 @@ impl App {
                 Ok(mut res) => loads.push(if view.returns_one {
                     LoadData::One(res.rows.swap_remove(0))
                 } else {
-                    LoadData::Rows(res.rows, res.next_cursor)
+                    LoadData::Rows(res.rows, res.next_cursor, res.prev_cursor)
                 }),
                 // Chargement d'un `layout` sans ligne : champs à `null`.
-                Err(ExecError::NotFound) if load.optional => loads.push(LoadData::Rows(Vec::new(), None)),
+                Err(ExecError::NotFound) if load.optional => loads.push(LoadData::Rows(Vec::new(), None, None)),
                 // Budget de lecture épuisé : le gabarit commun reste vide,
                 // la page n'est pas refusée à tous pour autant.
                 Err(ExecError::Failed(code)) if load.optional && code == "too_costly" => {
-                    loads.push(LoadData::Rows(Vec::new(), None))
+                    loads.push(LoadData::Rows(Vec::new(), None, None))
                 }
                 Err(ExecError::Unauthenticated) => return Err(self.login_redirect(live)),
                 Err(e) => return Err(view_page(&e, view)),
@@ -2223,7 +2225,8 @@ impl App {
         })
     }
 
-    /// Signe le curseur suivant d'une vue (rapport n° 48) : `view` est le
+    /// Signe le curseur suivant d'une vue (rapport n° 48), et celui de la
+    /// page précédente (tranche 4) : `view` est le
     /// nom de la vue déclarée, `sort` la clé de tri (`""` : l'ordre écrit).
     fn seal_next(
         &self,
@@ -2234,6 +2237,9 @@ impl App {
     ) -> Result<lingot_exec::ViewResult, ExecError> {
         res.map(|mut r| {
             r.next_cursor = r.next_cursor.and_then(|c| self.cursor_key.seal(view, sort, args, &c));
+            r.prev_cursor = r
+                .prev_cursor
+                .and_then(|c| self.cursor_key.seal_before(view, sort, args, &c));
             r
         })
     }

@@ -63,6 +63,10 @@ pub trait Reader {
     /// Parcourt un intervalle de clés dans l'ordre. `f` rend `false` pour
     /// arrêter.
     fn scan(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError>;
+
+    /// Parcourt le même intervalle à rebours, de la plus grande clé à la
+    /// plus petite (page précédente d'une vue paginée, tranche 4).
+    fn scan_rev(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError>;
 }
 
 /// Ce que le verrou de `Store` protège. Une lecture ne prend que ce verrou,
@@ -301,12 +305,25 @@ fn scan_table<T: ReadableTable<Bytes, Bytes>>(
     t: &T,
     lo: Bound<&[u8]>,
     hi: Bound<&[u8]>,
+    rev: bool,
     f: &mut ScanFn<'_>,
 ) -> Result<(), StoreError> {
-    for item in t.range((lo, hi))? {
+    let range = t.range((lo, hi))?;
+    let mut each = |item: Result<(redb::AccessGuard<'_, Bytes>, redb::AccessGuard<'_, Bytes>), redb::StorageError>| {
         let (k, v) = item?;
-        if !f(k.value(), v.value())? {
-            break;
+        f(k.value(), v.value())
+    };
+    if rev {
+        for item in range.rev() {
+            if !each(item)? {
+                break;
+            }
+        }
+    } else {
+        for item in range {
+            if !each(item)? {
+                break;
+            }
         }
     }
     Ok(())
@@ -329,7 +346,11 @@ impl Reader for ReadTx {
     }
 
     fn scan(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
-        scan_table(self.table(tree)?, lo, hi, f)
+        scan_table(self.table(tree)?, lo, hi, false, f)
+    }
+
+    fn scan_rev(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
+        scan_table(self.table(tree)?, lo, hi, true, f)
     }
 }
 
@@ -441,6 +462,22 @@ impl<'t> WriteTx<'t> {
     }
 
     /// Écrit dans l'arbre ses écritures différées.
+    /// Parcours d'un arbre, dans l'ordre ou à rebours.
+    fn scan_dir(
+        &self,
+        tree: usize,
+        lo: Bound<&[u8]>,
+        hi: Bound<&[u8]>,
+        rev: bool,
+        f: &mut ScanFn<'_>,
+    ) -> Result<(), StoreError> {
+        self.flush(tree)?;
+        self.ensure(tree)?;
+        let cell = self.tables[tree].borrow();
+        let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
+        scan_table(t, lo, hi, rev, f)
+    }
+
     fn flush(&self, tree: usize) -> Result<(), StoreError> {
         let pending = match self.deferred[tree].borrow_mut().as_mut() {
             Some(p) if !p.is_empty() => std::mem::take(p),
@@ -639,10 +676,10 @@ impl Reader for WriteTx<'_> {
     }
 
     fn scan(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
-        self.flush(tree)?;
-        self.ensure(tree)?;
-        let cell = self.tables[tree].borrow();
-        let t = cell.as_ref().ok_or_else(|| StoreError("table not open".into()))?;
-        scan_table(t, lo, hi, f)
+        self.scan_dir(tree, lo, hi, false, f)
+    }
+
+    fn scan_rev(&self, tree: usize, lo: Bound<&[u8]>, hi: Bound<&[u8]>, f: &mut ScanFn<'_>) -> Result<(), StoreError> {
+        self.scan_dir(tree, lo, hi, true, f)
     }
 }

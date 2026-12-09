@@ -77,6 +77,9 @@ struct LoadList {
     /// Clés de tri de la vue (`name`, `-name`...) et celle de son ordre écrit.
     keys: Vec<String>,
     default_sort: Option<String>,
+    /// Chaque vue du chargement (et de ses `or`), chaque tri compris, se
+    /// lit à rebours : la page précédente est possible (tranche 4).
+    backward: bool,
 }
 
 fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
@@ -85,6 +88,10 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
         .enumerate()
         .map(|(i, l)| {
             let v = views.get(l.view)?.as_ref()?;
+            let backward = std::iter::once(l.view)
+                .chain(l.alts.iter().map(|a| a.view))
+                .filter_map(|vi| views.get(vi)?.as_ref())
+                .all(|v| v.query.reads_backward() && v.sorts.iter().all(|s| s.1.query.reads_backward()));
             Some(LoadList {
                 load: i,
                 view: v.name.clone(),
@@ -93,6 +100,7 @@ fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
                 sort: l.sort,
                 keys: v.sorts.iter().map(|s| s.0.clone()).collect(),
                 default_sort: v.default_sort.clone(),
+                backward,
             })
         })
         .collect()
@@ -2436,6 +2444,12 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                 },
                 ColType::Text,
             )),
+            (LoadTy::Rows(_, true), [_, f]) if f == "prev_cursor" => Some(Resolved::Scalar(
+                Src::LoadPrev {
+                    load: env.loads.iter().position(|l| l.0 == head)?,
+                },
+                ColType::Text,
+            )),
             (LoadTy::Rows(fields, paged), _) => {
                 c.err(
                     "E0505",
@@ -2445,7 +2459,7 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                         "iterate with `{{{{#each {lname}.rows as item}}}}` and read `item.<field>` ({}){}",
                         names(fields),
                         if *paged {
-                            format!("; the next page cursor is `{lname}.next_cursor`")
+                            format!("; the page cursors are `{lname}.next_cursor` and `{lname}.prev_cursor`")
                         } else {
                             String::new()
                         }
@@ -3247,6 +3261,7 @@ fn compile_nodes(
                         None => Cond::Const(false),
                     },
                     ListTest::HasNext => Cond::Truthy(Src::LoadCursor { load: info.load }),
+                    ListTest::HasPrev => Cond::Truthy(Src::LoadPrev { load: info.load }),
                 };
                 match (t, f) {
                     (Some(then), Some(els)) => out.push(Op::If {
@@ -3279,6 +3294,24 @@ fn compile_nodes(
                     ListLink::Next => {
                         if let Some(n) = name(info.cursor) {
                             set.push((n, QueryValue::Cursor(info.load)));
+                        }
+                    }
+                    ListLink::Prev => {
+                        if !info.backward {
+                            c.err(
+                                "E0522",
+                                tpl.lists[*list].span,
+                                format!(
+                                    "the paginator has a link to the previous page, but view `{}` is read by search or by distance",
+                                    info.view
+                                ),
+                                "remove `<a rel=\"prev\">`: results ranked by relevance or distance only go forward; `<a rel=\"first\">` goes back to the start",
+                            );
+                            ok = false;
+                            continue;
+                        }
+                        if let Some(n) = name(info.cursor) {
+                            set.push((n, QueryValue::Before(info.load)));
                         }
                     }
                 }

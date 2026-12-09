@@ -9,7 +9,8 @@ use std::borrow::Cow;
 /// Résultat d'un `load`.
 pub enum LoadData {
     One(Vec<Value>),
-    Rows(Vec<Vec<Value>>, Option<String>),
+    /// Lignes, curseur suivant, curseur de la page précédente (signés).
+    Rows(Vec<Vec<Value>>, Option<String>, Option<String>),
 }
 
 pub struct Render<'a> {
@@ -77,7 +78,11 @@ impl<'a> Render<'a> {
             },
             Src::LoadRows { .. } => Cow::Borrowed(&NULL),
             Src::LoadCursor { load } => match &self.loads[*load] {
-                LoadData::Rows(_, Some(c)) => Cow::Owned(Value::text(c)),
+                LoadData::Rows(_, Some(c), _) => Cow::Owned(Value::text(c)),
+                _ => Cow::Borrowed(&NULL),
+            },
+            Src::LoadPrev { load } => match &self.loads[*load] {
+                LoadData::Rows(_, _, Some(c)) => Cow::Owned(Value::text(c)),
                 _ => Cow::Borrowed(&NULL),
             },
             Src::VarField { var, field } => Cow::Borrowed(vars[*var].get(*field).unwrap_or(&NULL)),
@@ -112,7 +117,7 @@ impl<'a> Render<'a> {
     fn rows(&self, src: &'a Src, vars: &[&'a [Value]]) -> &'a [Vec<Value>] {
         match src {
             Src::LoadRows { load } => match &self.loads[*load] {
-                LoadData::Rows(rows, _) => rows,
+                LoadData::Rows(rows, ..) => rows,
                 LoadData::One(_) => &[],
             },
             Src::VarField { var, field } => match vars[*var].get(*field) {
@@ -201,7 +206,12 @@ impl<'a> Render<'a> {
             match v {
                 QueryValue::Text(t) => pair(k, t, out),
                 QueryValue::Cursor(load) => {
-                    if let LoadData::Rows(_, Some(c)) = &self.loads[*load] {
+                    if let LoadData::Rows(_, Some(c), _) = &self.loads[*load] {
+                        pair(k, c, out);
+                    }
+                }
+                QueryValue::Before(load) => {
+                    if let LoadData::Rows(_, _, Some(c)) = &self.loads[*load] {
                         pair(k, c, out);
                     }
                 }

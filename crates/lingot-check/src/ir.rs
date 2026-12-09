@@ -975,6 +975,18 @@ impl Query {
         self.steps.iter().position(|s| !s.single()).unwrap_or(0)
     }
 
+    /// Sa table menante se lit-elle à rebours (page précédente, tranche 4) ?
+    /// Oui dans l'ordre d'un index ou de la clé primaire ; non pour une
+    /// recherche ou une carte, rangées par pertinence ou par distance.
+    pub fn reads_backward(&self) -> bool {
+        self.series.is_none()
+            && !self.grouped
+            && self
+                .steps
+                .get(self.lead())
+                .is_none_or(|s| !matches!(s.access, Access::Search { .. }))
+    }
+
     /// Expressions de la suite : bornes, pas, document d'un `json_each` et
     /// filtres. Vide sans suite.
     pub fn series_exprs(&self) -> impl Iterator<Item = &CExpr> {
@@ -1570,6 +1582,10 @@ pub enum Src {
     LoadCursor {
         load: usize,
     },
+    /// Curseur de la page précédente d'une vue paginée (tranche 4).
+    LoadPrev {
+        load: usize,
+    },
     /// Champ de la ligne courante d'une boucle.
     VarField {
         var: usize,
@@ -1664,6 +1680,8 @@ pub enum QueryValue {
     Text(String),
     /// Le curseur suivant du chargement.
     Cursor(usize),
+    /// Le curseur de la page précédente du chargement (tranche 4).
+    Before(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]

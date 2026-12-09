@@ -14,6 +14,12 @@
 //! clé de tri (`""` pour l'ordre écrit), les arguments de la vue (filtres,
 //! hors `cursor` et `limit`) et la clé d'index. La taille de page n'en fait
 //! pas partie : un curseur reste valable quand `limit` change.
+//!
+//! Page précédente (tranche 4, 9 décembre 2026) : un curseur « avant »
+//! désigne la première ligne montrée, et se lit à rebours. Son étiquette
+//! porte un champ de plus (`before`), si bien qu'un curseur « après » ne
+//! s'ouvre jamais comme « avant » ni l'inverse. Le format ne change pas :
+//! les curseurs suivants déjà donnés restent valables.
 
 use lingot_check::ir::Value;
 use lingot_exec::auth;
@@ -30,8 +36,8 @@ impl CursorKey {
         CursorKey(auth::hmac_sha256(secret, b"lingot\0cursor"))
     }
 
-    fn tag(&self, view: &str, sort: &str, args: &[Value], key: &[u8]) -> [u8; 32] {
-        let mut m = Vec::with_capacity(64 + view.len() + key.len());
+    fn tag(&self, view: &str, sort: &str, args: &[Value], key: &[u8], before: bool) -> [u8; 32] {
+        let mut m = Vec::with_capacity(80 + view.len() + key.len());
         put(&mut m, view.as_bytes());
         put(&mut m, sort.as_bytes());
         m.extend_from_slice(&(args.len() as u32).to_be_bytes());
@@ -39,27 +45,56 @@ impl CursorKey {
             value(&mut m, a);
         }
         put(&mut m, key);
+        // Un champ de plus, préfixé par sa longueur comme les autres :
+        // l'encodage reste injectif entre les deux sens.
+        if before {
+            put(&mut m, b"before");
+        }
         auth::hmac_sha256(&self.0, &m)
     }
 
-    /// Signe le curseur rendu par le moteur (`base64url(clé)`).
-    pub fn seal(&self, view: &str, sort: &str, args: &[Value], raw: &str) -> Option<String> {
+    fn seal_dir(&self, view: &str, sort: &str, args: &[Value], raw: &str, before: bool) -> Option<String> {
         let mut key = auth::b64_decode_max(raw, auth::CURSOR_MAX)?;
-        let tag = self.tag(view, sort, args, &key);
+        let tag = self.tag(view, sort, args, &key, before);
         key.extend_from_slice(&tag[..TAG]);
         Some(auth::b64_encode(&key))
     }
 
-    /// Le curseur du moteur (`base64url(clé)`) d'un curseur signé pour cette
-    /// lecture ; `None` s'il est mal formé ou signé pour une autre.
-    pub fn open(&self, view: &str, sort: &str, args: &[Value], token: &str) -> Option<String> {
+    /// Signe le curseur suivant rendu par le moteur (`base64url(clé)`).
+    pub fn seal(&self, view: &str, sort: &str, args: &[Value], raw: &str) -> Option<String> {
+        self.seal_dir(view, sort, args, raw, false)
+    }
+
+    /// Signe le curseur de la page précédente rendu par le moteur.
+    pub fn seal_before(&self, view: &str, sort: &str, args: &[Value], raw: &str) -> Option<String> {
+        self.seal_dir(view, sort, args, raw, true)
+    }
+
+    fn open_dir(&self, view: &str, sort: &str, args: &[Value], token: &str, before: bool) -> Option<String> {
         let bytes = auth::b64_decode_max(token, auth::CURSOR_MAX)?;
         if bytes.len() <= TAG {
             return None;
         }
         let (key, tag) = bytes.split_at(bytes.len() - TAG);
-        let want = self.tag(view, sort, args, key);
+        let want = self.tag(view, sort, args, key, before);
         auth::ct_eq(&want[..TAG], tag).then(|| auth::b64_encode(key))
+    }
+
+    /// Le curseur du moteur (`base64url(clé)`) d'un curseur suivant signé
+    /// pour cette lecture ; `None` s'il est mal formé ou signé pour une
+    /// autre, ou si c'est un curseur de page précédente.
+    pub fn open(&self, view: &str, sort: &str, args: &[Value], token: &str) -> Option<String> {
+        self.open_dir(view, sort, args, token, false)
+    }
+
+    /// Comme [`CursorKey::open`], en admettant aussi un curseur de page
+    /// précédente : celui-ci revient précédé de [`lingot_exec::BEFORE`],
+    /// que le moteur lit à rebours.
+    pub fn open_either(&self, view: &str, sort: &str, args: &[Value], token: &str) -> Option<String> {
+        self.open(view, sort, args, token).or_else(|| {
+            self.open_dir(view, sort, args, token, true)
+                .map(|raw| format!("{}{raw}", lingot_exec::BEFORE))
+        })
     }
 }
 
@@ -131,6 +166,23 @@ mod tests {
         assert_eq!(k.open("items", "-score", &args, &t[..t.len() - 1]), None);
         assert_eq!(k.open("items", "-score", &args, ""), None);
         assert_eq!(k.open("items", "-score", &args, "!!!"), None);
+        // Tranche 4 : un curseur « avant » ne s'ouvre que par `open_either`,
+        // marqué ; un curseur « après » ne devient jamais « avant ».
+        let b = k.seal_before("items", "-score", &args, &raw).unwrap();
+        assert_ne!(b, t);
+        assert_eq!(b.len(), t.len());
+        assert_eq!(k.open("items", "-score", &args, &b), None);
+        assert_eq!(
+            k.open_either("items", "-score", &args, &b),
+            Some(format!("{}{raw}", lingot_exec::BEFORE))
+        );
+        assert_eq!(
+            k.open_either("items", "-score", &args, &t).as_deref(),
+            Some(raw.as_str())
+        );
+        assert_eq!(k.open_either("items", "score", &args, &b), None);
+        assert_eq!(k.open_either("items2", "-score", &args, &b), None);
+        assert_eq!(CursorKey::new(&[8; 32]).open_either("items", "-score", &args, &b), None);
         // Une valeur ne se confond pas avec une autre de même texte.
         assert_ne!(
             k.seal("v", "", &[Value::Int(1)], &raw),

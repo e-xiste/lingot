@@ -109,6 +109,8 @@ pub enum ListTest {
     NotFirst,
     /// Une page suivante existe.
     HasNext,
+    /// Une page précédente existe (tranche 4).
+    HasPrev,
 }
 
 /// Où mène un lien de liste.
@@ -120,6 +122,9 @@ pub enum ListLink {
     First,
     /// La page suivante.
     Next,
+    /// La page précédente (tranche 4), lue à rebours depuis la première
+    /// ligne montrée.
+    Prev,
 }
 
 /// Un tableau triable (`ui="datatable"`) ou une pagination
@@ -493,8 +498,8 @@ struct P<'a> {
     /// de son contenu dans les nœuds, position).
     sort_th: Option<(usize, String, usize, usize, Span)>,
     /// Pagination ouverte : (liste, `<nav>` ouverts dedans, `first` vu,
-    /// `next` vu, position, profondeur des blocs).
-    pager: Option<(usize, usize, bool, bool, Span, usize)>,
+    /// `next` vu, position, profondeur des blocs, `prev` vu).
+    pager: Option<(usize, usize, bool, bool, Span, usize, bool)>,
     /// Composants qui marquent l'élément courant (`breadcrumb`, `steps`) :
     /// (composant, élément, ouverts dedans, `aria-current` vu, position).
     currents: Vec<Current>,
@@ -2701,9 +2706,10 @@ impl<'a> P<'a> {
         if ui.is_some_and(|(e, _)| e.component == "skeleton") && !void {
             self.skeleton = Some(name.to_string());
         }
-        // Un lien d'une pagination : `rel="first"` ou `rel="next"`.
+        // Un lien d'une pagination : `rel="first"`, `rel="prev"` ou
+        // `rel="next"`.
         if name == "a"
-            && let Some((li, nest, first, next, _, depth)) = self.pager
+            && let Some((li, nest, first, next, _, depth, prev)) = self.pager
             && nest == 0
         {
             // Rapport n° 48, M5 : les liens sont toujours écrits ; Lingot
@@ -2713,26 +2719,35 @@ impl<'a> P<'a> {
                     "E0517",
                     at,
                     "a link of a paginator inside `{{#if}}` or `{{#each}}`",
-                    "write `<a rel=\"first\">` and `<a rel=\"next\">` once each, directly in the paginator: Lingot disables a link when there is no such page",
+                    "write `<a rel=\"first\">`, `<a rel=\"prev\">` and `<a rel=\"next\">` once each, directly in the paginator: Lingot disables a link when there is no such page",
                 );
             }
             let link = match rel {
                 Some("first") if !first => ListLink::First,
+                Some("prev") if !prev => ListLink::Prev,
                 Some("next") if !next => ListLink::Next,
-                Some(r @ ("first" | "next")) => {
+                Some(r @ ("first" | "prev" | "next")) => {
                     return self.fail(
                         "E0517",
                         at,
                         format!("two `<a rel=\"{r}\">` in a paginator"),
-                        "keep one link of each kind: `rel=\"first\"` and `rel=\"next\"`",
+                        "keep one link of each kind: `rel=\"first\"`, `rel=\"prev\"` and `rel=\"next\"`",
+                    );
+                }
+                Some("previous") => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        "`rel=\"previous\"` on a link of a paginator",
+                        "write `rel=\"prev\"`, the name HTML gives to the link to the previous page",
                     );
                 }
                 _ => {
                     return self.fail(
                         "E0517",
                         at,
-                        "a link of a paginator without `rel=\"first\"` or `rel=\"next\"`",
-                        "a paginator holds `<a rel=\"first\">First</a>` and `<a rel=\"next\">Next</a>`: Lingot writes their address (pages go forward from a cursor; the first page is the way back)",
+                        "a link of a paginator without `rel=\"first\"`, `rel=\"prev\"` or `rel=\"next\"`",
+                        "a paginator holds `<a rel=\"first\">First</a>`, `<a rel=\"prev\">Previous</a>` and `<a rel=\"next\">Next</a>` (the first two are optional): Lingot writes their address",
                     );
                 }
             };
@@ -2760,6 +2775,7 @@ impl<'a> P<'a> {
             if let Some(pg) = &mut self.pager {
                 match link {
                     ListLink::First => pg.2 = true,
+                    ListLink::Prev => pg.6 = true,
                     _ => pg.3 = true,
                 }
             }
@@ -2849,7 +2865,7 @@ impl<'a> P<'a> {
                     keys: Vec::new(),
                     span: sp,
                 });
-                self.pager = Some((li, 0, false, false, sp, self.depth));
+                self.pager = Some((li, 0, false, false, sp, self.depth, false));
                 Ok(None)
             }
             "empty" if name == "td" && !void => {
@@ -2932,6 +2948,7 @@ impl<'a> P<'a> {
             ListTag::PageLink(li, link) => {
                 let test = match link {
                     ListLink::First => ListTest::NotFirst,
+                    ListLink::Prev => ListTest::HasPrev,
                     _ => ListTest::HasNext,
                 };
                 let mut then = tag.clone();
@@ -3050,7 +3067,7 @@ impl<'a> P<'a> {
                 pg.1 -= 1;
                 return Ok(None);
             }
-            let (_, _, _, next, sp, _) = *pg;
+            let (_, _, _, next, sp, _, _) = *pg;
             self.pager = None;
             if !next {
                 return self.fail(

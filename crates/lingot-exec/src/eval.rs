@@ -94,6 +94,9 @@ pub struct Rows {
     pub rows: Vec<Vec<Value>>,
     /// Clé d'index de la dernière ligne, s'il en reste après elle.
     pub next_cursor: Option<Vec<u8>>,
+    /// Clé d'index de la première ligne, s'il en reste avant elle (tranche
+    /// 4) : le curseur de la page précédente, lu à rebours.
+    pub prev_cursor: Option<Vec<u8>>,
 }
 
 type Leaf<'l, R> = dyn FnMut(&Exec<'_, R>, &mut Slots) -> Result<bool, ExecError> + 'l;
@@ -143,6 +146,9 @@ pub struct Exec<'a, R: Reader> {
     /// La clé est (lecture, document lu) : un `case` dont seules les
     /// conditions lisent une ligne garde une valeur par branche.
     json_memo: RefCell<Vec<((usize, usize), Value)>>,
+    /// Page précédente (tranche 4) : la table menante d'une vue paginée se
+    /// lit à rebours, avant le curseur.
+    backward: Cell<bool>,
 }
 
 /// Vrai si l'expression ne lit aucune ligne : sa valeur est la même pour
@@ -547,6 +553,7 @@ impl<'a, R: Reader> Exec<'a, R> {
             shared: None,
             pace: Cell::new(None),
             json_memo: RefCell::new(Vec::new()),
+            backward: Cell::new(false),
         }
     }
 
@@ -1052,13 +1059,17 @@ impl<'a, R: Reader> Exec<'a, R> {
             Access::Scan => {
                 // Toute la table, dans l'ordre de la clé primaire. Le curseur
                 // d'une vue paginée est la clé de la dernière ligne rendue.
-                let lower = match cursor {
-                    Some(c) if c.len() == 8 => Bound::Excluded(c),
+                // À rebours (page précédente) : les lignes avant le curseur,
+                // de la plus proche à la plus lointaine.
+                let back = track && self.backward.get();
+                let (lower, upper) = match cursor {
+                    Some(c) if c.len() == 8 && back => (Bound::Unbounded, Bound::Excluded(c)),
+                    Some(c) if c.len() == 8 => (Bound::Excluded(c), Bound::Unbounded),
                     Some(_) => return Err(ExecError::BadCursor),
-                    None => Bound::Unbounded,
+                    None => (Bound::Unbounded, Bound::Unbounded),
                 };
                 let mut failure = None;
-                self.r.scan(t.tree, lower, Bound::Unbounded, &mut |k, v| {
+                let mut each = |k: &[u8], v: &[u8]| {
                     let Ok(idb) = <[u8; 8]>::try_from(k) else {
                         return Ok(true);
                     };
@@ -1090,11 +1101,19 @@ impl<'a, R: Reader> Exec<'a, R> {
                             Ok(false)
                         }
                     }
-                })?;
+                };
+                if back {
+                    self.r.scan_rev(t.tree, lower, upper, &mut each)?;
+                } else {
+                    self.r.scan(t.tree, lower, upper, &mut each)?;
+                }
                 if let Some(e) = failure {
                     return Err(e);
                 }
             }
+            // Recherche et carte : ordre de pertinence ou de distance, sans
+            // lecture à rebours. La vérification refuse leur page précédente.
+            Access::Search { .. } if track && self.backward.get() => return Err(ExecError::BadCursor),
             Access::Search {
                 search,
                 eq,
@@ -1136,23 +1155,30 @@ impl<'a, R: Reader> Exec<'a, R> {
             } => {
                 let idx = &t.indexes[*index];
                 if let Some((prefix, start, end)) = self.bounds(idx, eq, lo, hi, starts, s)? {
-                    let lower = match cursor {
+                    let back = track && self.backward.get();
+                    let upper = match &end {
+                        Some(e) => Bound::Excluded(e.as_slice()),
+                        None => Bound::Unbounded,
+                    };
+                    let (lower, upper) = match cursor {
                         Some(c) => {
                             let in_range =
                                 c.starts_with(&prefix) && c >= start.as_slice() && end.as_deref().is_none_or(|e| c < e);
                             if !in_range {
                                 return Err(ExecError::BadCursor);
                             }
-                            Bound::Excluded(c)
+                            // À rebours : du début de l'intervalle jusqu'au
+                            // curseur exclu, lu de la fin.
+                            if back {
+                                (Bound::Included(start.as_slice()), Bound::Excluded(c))
+                            } else {
+                                (Bound::Excluded(c), upper)
+                            }
                         }
-                        None => Bound::Included(start.as_slice()),
-                    };
-                    let upper = match &end {
-                        Some(e) => Bound::Excluded(e.as_slice()),
-                        None => Bound::Unbounded,
+                        None => (Bound::Included(start.as_slice()), upper),
                     };
                     let mut failure = None;
-                    self.r.scan(idx.tree, lower, upper, &mut |k, v| {
+                    let mut each = |k: &[u8], v: &[u8]| {
                         let src = if idx.unique { v } else { &k[k.len().saturating_sub(8)..] };
                         let Ok(idb) = <[u8; 8]>::try_from(src) else {
                             return Ok(true);
@@ -1195,7 +1221,12 @@ impl<'a, R: Reader> Exec<'a, R> {
                                 Ok(false)
                             }
                         }
-                    })?;
+                    };
+                    if back {
+                        self.r.scan_rev(idx.tree, lower, upper, &mut each)?;
+                    } else {
+                        self.r.scan(idx.tree, lower, upper, &mut each)?;
+                    }
                     if let Some(e) = failure {
                         return Err(e);
                     }
@@ -1678,15 +1709,59 @@ impl<'a, R: Reader> Exec<'a, R> {
         cursor: Option<&[u8]>,
         page: Option<u64>,
     ) -> Result<Rows, ExecError> {
+        self.query_dir(q, s, cursor, page, false)
+    }
+
+    /// Page précédente d'une requête paginée (tranche 4) : les `page`
+    /// lignes qui précèdent `cursor` dans l'ordre de la vue, sous les mêmes
+    /// conditions et la même règle, rendues dans l'ordre de la vue. Quand
+    /// le début est atteint avant une page pleine, c'est la première page
+    /// qui est rendue (lue à l'endroit, sans curseur) : elle est pleine, et
+    /// elle n'a pas de page précédente.
+    pub fn query_before(&self, q: &Query, s: &mut Slots, cursor: &[u8], page: u64) -> Result<Rows, ExecError> {
+        if q.page.is_none() || q.grouped || q.series.is_some() {
+            return Err(ExecError::BadCursor);
+        }
+        let back = self.query_dir(q, s, Some(cursor), Some(page), true)?;
+        if back.prev_cursor.is_none() && (back.rows.len() as u64) < page {
+            return self.query_dir(q, s, None, Some(page), false);
+        }
+        Ok(back)
+    }
+
+    fn query_dir(
+        &self,
+        q: &Query,
+        s: &mut Slots,
+        cursor: Option<&[u8]>,
+        page: Option<u64>,
+        backward: bool,
+    ) -> Result<Rows, ExecError> {
+        self.backward.set(backward);
+        let out = self.query_run(q, s, cursor, page, backward);
+        self.backward.set(false);
+        out
+    }
+
+    fn query_run(
+        &self,
+        q: &Query,
+        s: &mut Slots,
+        cursor: Option<&[u8]>,
+        page: Option<u64>,
+        backward: bool,
+    ) -> Result<Rows, ExecError> {
         let pre = self.all(&q.pre, s)?;
         if q.grouped {
             return self.grouped(q, s, pre);
         }
         let mut out: Vec<(Vec<Value>, Vec<Value>)> = Vec::new();
         let mut next_cursor = None;
+        let mut prev_cursor = None;
         if pre {
             let sorted = !q.sort.is_empty();
             let mut last_key: Vec<u8> = Vec::new();
+            let mut first_key: Option<Vec<u8>> = None;
             let mut more = false;
             self.drive(
                 q,
@@ -1717,6 +1792,9 @@ impl<'a, R: Reader> Exec<'a, R> {
                         out.truncate(l as usize);
                     }
                     if q.page.is_some() {
+                        if first_key.is_none() {
+                            first_key = Some(s.lead_key.clone());
+                        }
                         last_key.clear();
                         last_key.extend_from_slice(&s.lead_key);
                         return Ok(true);
@@ -1725,8 +1803,21 @@ impl<'a, R: Reader> Exec<'a, R> {
                 },
                 cursor,
             )?;
-            if more {
-                next_cursor = Some(last_key);
+            if backward {
+                // Lues à rebours : la première lue est la dernière montrée.
+                out.reverse();
+                next_cursor = first_key;
+                if more {
+                    prev_cursor = Some(last_key);
+                }
+            } else {
+                if more {
+                    next_cursor = Some(last_key);
+                }
+                // Une page lue après un curseur a des lignes avant elle.
+                if cursor.is_some() {
+                    prev_cursor = first_key;
+                }
             }
             if sorted {
                 sort_rows(&mut out, &q.sort);
@@ -1741,6 +1832,7 @@ impl<'a, R: Reader> Exec<'a, R> {
         Ok(Rows {
             rows: out.into_iter().map(|r| r.1).collect(),
             next_cursor,
+            prev_cursor,
         })
     }
 
@@ -1854,15 +1946,23 @@ impl<'a, R: Reader> Exec<'a, R> {
         Ok(Rows {
             rows: out.into_iter().map(|r| r.1).collect(),
             next_cursor: None,
+            prev_cursor: None,
         })
     }
 }
+
+/// Marque d'un curseur de page précédente passé au moteur : le serveur
+/// l'écrit devant le curseur qu'il a ouvert (signé pour une lecture à
+/// rebours). Hors de l'alphabet base64url : jamais le début d'un curseur.
+pub const BEFORE: &str = "~";
 
 /// Résultat d'une vue.
 #[derive(Debug, PartialEq)]
 pub struct ViewResult {
     pub rows: Vec<Vec<Value>>,
     pub next_cursor: Option<String>,
+    /// Curseur de la page précédente (tranche 4), à lire à rebours.
+    pub prev_cursor: Option<String>,
     pub rows_read: u64,
 }
 
@@ -2099,6 +2199,13 @@ fn view_page<R: Reader>(
     cursor: Option<&str>,
     page: Option<u64>,
 ) -> Result<ViewResult, ExecError> {
+    // Un curseur de page précédente arrive précédé de `BEFORE` (le serveur
+    // l'a ouvert, signé pour une lecture à rebours).
+    let (cursor, backward) = match cursor.map(|c| (c.strip_prefix(BEFORE), c)) {
+        Some((Some(c), _)) => (Some(c), true),
+        Some((None, c)) => (Some(c), false),
+        None => (None, false),
+    };
     let cursor = match cursor {
         Some(c) if view.paged() => Some(
             crate::auth::b64_decode_max(c, crate::auth::CURSOR_MAX)
@@ -2108,13 +2215,18 @@ fn view_page<R: Reader>(
         Some(_) => return Err(ExecError::BadCursor),
         None => None,
     };
-    let rows = ex.query_sized(&view.query, s, cursor.as_deref(), page)?;
+    let rows = match (&cursor, backward, page) {
+        (Some(c), true, Some(p)) => ex.query_before(&view.query, s, c, p)?,
+        (_, true, _) => return Err(ExecError::BadCursor),
+        _ => ex.query_sized(&view.query, s, cursor.as_deref(), page)?,
+    };
     if view.returns_one && rows.rows.is_empty() {
         return Err(ExecError::NotFound);
     }
     Ok(ViewResult {
         rows: rows.rows,
         next_cursor: rows.next_cursor.map(|k| crate::auth::b64_encode(&k)),
+        prev_cursor: rows.prev_cursor.map(|k| crate::auth::b64_encode(&k)),
         rows_read: ex.rows_read.get(),
     })
 }
