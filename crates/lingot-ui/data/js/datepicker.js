@@ -174,14 +174,26 @@ function enhance(input) {
     chosen = parse(input.value);
     focus = clamp(chosen ?? today);
     render();
-    panel.classList.remove("ui-datepicker-up", "ui-datepicker-end");
     panel.hidden = false;
     attr(btn, "aria-expanded", "true");
-    const r = wrap.getBoundingClientRect();
-    const below = innerHeight - r.bottom;
-    if (below < panel.offsetHeight + 4 && r.top > below) panel.classList.add("ui-datepicker-up");
-    if (r.left + panel.offsetWidth > document.documentElement.clientWidth) panel.classList.add("ui-datepicker-end");
+    place();
     cell(focus).focus();
+  };
+  // Rapport n° 48 : le panneau s'ouvre du côté où il tient, en sens logique
+  // (au début du champ, sinon à sa fin ; dessous, sinon dessus). Si rien ne
+  // tient, il se fixe au milieu de la fenêtre, borné et défilable.
+  const place = () => {
+    const c = panel.classList;
+    c.remove("ui-datepicker-up", "ui-datepicker-end", "ui-datepicker-fixed");
+    const r = wrap.getBoundingClientRect();
+    const w = panel.offsetWidth;
+    const ht = panel.offsetHeight + 4;
+    const de = document.documentElement;
+    const rtl = getComputedStyle(wrap).direction === "rtl";
+    const fits = (x) => x >= 0 && x + w <= de.clientWidth;
+    const x = fits(rtl ? r.right - w : r.left) ? "" : fits(rtl ? r.left : r.right - w) ? "end" : 0;
+    const y = de.clientHeight - r.bottom >= ht ? "" : r.top >= ht ? "up" : 0;
+    for (const k of x === 0 || y === 0 ? ["fixed"] : [x, y]) k && c.add("ui-datepicker-" + k);
   };
   const choose = (t) => {
     if (out(t)) return;
@@ -242,6 +254,7 @@ function enhance(input) {
   panel.addEventListener("focusout", (e) => e.relatedTarget && !wrap.contains(e.relatedTarget) && close());
   addEventListener("pageshow", rename);
   addEventListener("pagehide", () => close());
+  addEventListener("resize", () => panel.hidden || place());
   input.addEventListener("change", rename);
   input.form?.addEventListener("reset", () => setTimeout(rename));
   rename();

@@ -34,3 +34,11 @@ policy rows_list: public;
 page "/table" (sort text = null, cursor text = null, limit int = null)
   load rows = rows_list(sort => :sort, cursor => :cursor, limit => :limit)
   render "table.html" layout "base.html";
+
+-- Rapport n° 48 : calendrier dans une page de droite à gauche, et près des
+-- bords de la fenêtre.
+page "/dates-ar" ()
+  render "dates-ar.html";
+
+page "/dates-edge" (a text = null, b text = null)
+  render "dates-edge.html" layout "base.html";
