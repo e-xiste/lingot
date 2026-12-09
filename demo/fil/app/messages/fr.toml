@@ -1,5 +1,6 @@
 # Fil, en français (langue par défaut). messages/en.toml a les mêmes clés.
 app.name = "Fil"
+app.description = "Fil : messages courts, abonnements, réponses."
 lang.fr = "Français"
 lang.en = "English"
 

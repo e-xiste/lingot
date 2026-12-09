@@ -742,6 +742,18 @@ struct Tabs {
     current: bool,
 }
 
+/// `<meta name>` et `<meta property>` dont le `content` est un texte de la
+/// page (rapport n° 51, puis n° 52, B5) : une interpolation y est admise
+/// (`{{t 'clé'}}`, une valeur, `{{request.url}}`), et un texte écrit en dur
+/// s'y traduit (E0516).
+const SHOWN_META_NAMES: &[&str] = &[
+    "description",
+    "twitter:title",
+    "twitter:description",
+    "twitter:image:alt",
+];
+const SHOWN_META_PROPERTIES: &[&str] = &["og:title", "og:description", "og:url", "og:site_name", "og:image:alt"];
+
 /// Éléments vides du HTML : sans balise fermante.
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
@@ -1712,6 +1724,10 @@ impl<'a> P<'a> {
         // Tranche 3 : `rel` littéral d'un lien de pagination.
         let mut rel_value: Option<String> = None;
         let mut self_closed = false;
+        // Rapport n° 52, B5 : `<meta property>` littéral, et le texte
+        // littéral d'un `content` (montré par un réseau ou un moteur).
+        let mut meta_property: Option<String> = None;
+        let mut meta_text: Option<(String, Span)> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1953,8 +1969,8 @@ impl<'a> P<'a> {
                 return self.fail(
                     "E0501",
                     attr_span,
-                    format!("attribute `{attr}` is written twice on `<{name}>`"),
-                    format!("keep one `{attr}`: the browser reads only the first and ignores the others"),
+                    format!("attribute `{attr}` is written twice"),
+                    format!("keep one `{attr}` on `<{name}>`: the browser reads only the first and ignores the others"),
                 );
             }
             seen_attrs.push(attr.clone());
@@ -1972,6 +1988,18 @@ impl<'a> P<'a> {
             }
             if attr == "commandfor" {
                 commandfor = Some((value.clone(), attr_span));
+            }
+            if name == "meta" && attr == "property" {
+                meta_property = literal_value
+                    .as_deref()
+                    .and_then(decode_attr)
+                    .map(|v| v.trim().to_ascii_lowercase());
+            }
+            if name == "meta"
+                && attr == "content"
+                && let Some(excerpt) = literal_value.as_deref().and_then(words)
+            {
+                meta_text = Some((excerpt, attr_span));
             }
             if attr == "rel" {
                 rel_value = literal_value
@@ -2382,21 +2410,40 @@ impl<'a> P<'a> {
         // Rapport n° 51 : une interpolation dans `<meta content>` n'est
         // permise que pour `<meta name="description">`, sans attribut qui
         // change le sens de la balise (`http-equiv="refresh"` redirige).
-        if let Some(sp) = self.meta_content.take() {
-            let description = field_name
+        // Rapport n° 52, B5 : de même pour les textes d'Open Graph et de
+        // Twitter (`og:title`, `og:description`, `og:url`...), qu'un réseau
+        // montre quand on partage la page.
+        if name == "meta" {
+            let meta_name = field_name
                 .as_ref()
                 .and_then(|(v, _)| decode_attr(v))
-                .is_some_and(|v| v.trim().eq_ignore_ascii_case("description"));
-            let other = ["http-equiv", "charset", "property", "itemprop"]
+                .map(|v| v.trim().to_ascii_lowercase());
+            let other = ["http-equiv", "charset", "itemprop"]
                 .iter()
                 .any(|a| seen_attrs.iter().any(|s| s == a));
-            if !description || other {
+            let shown = !other
+                && match (meta_name.as_deref(), meta_property.as_deref()) {
+                    (Some(n), None) => SHOWN_META_NAMES.contains(&n),
+                    (None, Some(p)) => SHOWN_META_PROPERTIES.contains(&p),
+                    _ => false,
+                };
+            if let Some(sp) = self.meta_content.take()
+                && !shown
+            {
                 return self.fail(
                     "E0501",
                     sp,
                     "interpolation in a `<meta>` tag",
-                    "`<meta>` can redirect or re-root the page: keep its attributes literal; only `<meta name=\"description\" content=\"{{t 'page.summary'}}\">` may hold an interpolation, in `content`",
+                    "`<meta>` can redirect or re-root the page: keep its attributes literal; only the text of a page may hold an interpolation, in `content`: `<meta name=\"description\" content=\"{{t 'page.summary'}}\">`, `property=\"og:title\"`, `og:description`, `og:url` (`{{request.url}}`), `og:site_name`, `og:image:alt`, `name=\"twitter:title\"`, `twitter:description`, `twitter:image:alt`",
                 );
+            }
+            // Le texte qu'elles montrent se traduit comme celui de la page
+            // (E0516) ; `og:url` est une adresse.
+            if shown
+                && meta_property.as_deref() != Some("og:url")
+                && let Some(t) = meta_text
+            {
+                self.texts.push(t);
             }
         }
         // Rapport n° 51, m3 : `<link rel="prev|next|alternate" href="/page">`
@@ -2428,8 +2475,8 @@ impl<'a> P<'a> {
             return self.fail(
                 "E0501",
                 tag_span,
-                format!("attribute `class` is written twice on `<{name}>`"),
-                "keep one `class` with all the classes: the browser reads only the first and ignores the others",
+                "attribute `class` is written twice",
+                format!("keep one `class` on `<{name}>` with all the classes: the browser reads only the first and ignores the others"),
             );
         }
         if ui_attr.is_some() && (class_count > 1 || class_bare) {

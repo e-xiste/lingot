@@ -2661,6 +2661,19 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
         ("session", [_, f]) if f == "user_id" => Some(Resolved::Scalar(Src::SessionUser, ColType::Id)),
         ("request", [_, f]) if f == "path" => Some(Resolved::Scalar(Src::RequestPath, ColType::Text)),
         ("request", [_, f]) if f == "target" => Some(Resolved::Scalar(Src::RequestTarget, ColType::Text)),
+        ("request", [_, f]) if f == "section" => Some(Resolved::Scalar(Src::RequestSection, ColType::Text)),
+        ("request", [_, f]) if f == "url" => {
+            if !c.origin {
+                c.err(
+                    "E0505",
+                    span,
+                    "`request.url` is the absolute address of the page on `[seo] origin`, and `lingot.toml` declares no `[seo]`",
+                    "declare the public address in `lingot.toml`: `[seo]` then `origin = \"https://example.com\"`; or write a local link with `{{request.path}}`",
+                );
+                return None;
+            }
+            Some(Resolved::Scalar(Src::RequestUrl, ColType::Text))
+        }
         ("request", [_, f]) if f == "lang" => {
             if matches!(c.messages, crate::i18n::Keys::Absent) {
                 c.err(
@@ -2712,6 +2725,8 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
                     "session.user_id",
                     "request.path",
                     "request.target",
+                    "request.url",
+                    "request.section",
                     "request.lang",
                     "request.theme",
                     "request.error",

@@ -1688,6 +1688,13 @@ pub enum Src {
     /// `request.target` : chemin et chaîne de requête de la page (après le
     /// rapport n° 43, pour revenir sur la même recherche).
     RequestTarget,
+    /// `request.url` (rapport n° 52) : l'adresse absolue de la page sur
+    /// `[seo] origin`, sans chaîne de requête, celle du `canonical`.
+    RequestUrl,
+    /// `request.section` (rapport n° 52, B7) : le premier segment de
+    /// l'adresse de la page, sans le préfixe de langue (`docs` pour
+    /// `/en/docs/access/`, vide pour `/` et pour une page d'erreur).
+    RequestSection,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -1982,6 +1989,9 @@ pub const PUBLIC_TYPES: &[(&str, &str)] = &[
 /// Taille d'un fichier de `public/` : 1 Mio au plus ; 50 fichiers au plus.
 pub const PUBLIC_MAX_BYTES: usize = 1 << 20;
 pub const PUBLIC_MAX_FILES: usize = 50;
+/// Niveaux de dossiers sous `public/` (rapport n° 52, B4) : trois au plus,
+/// `public/a/b/c/fichier.txt`.
+pub const PUBLIC_MAX_DEPTH: usize = 3;
 /// Durée de `cache` : d'une seconde à un jour.
 pub const CACHE_MAX_SECONDS: i64 = 86_400;
 

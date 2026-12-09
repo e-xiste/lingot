@@ -108,6 +108,30 @@ impl<'a> Render<'a> {
                     .map_or(Value::Null, Value::text),
             ),
             Src::RequestTarget => Cow::Owned(Value::text(self.back)),
+            // Rapport n° 52, B7 : la section, premier segment de la route.
+            Src::RequestSection => match self.segs.first() {
+                Some(Seg::Lit(l)) => Cow::Owned(Value::text(l)),
+                Some(Seg::Param(i)) => match (self.params.get(*i), self.page_params) {
+                    (Some(v), Some((defs, _))) => {
+                        let mut text = String::new();
+                        write_text(v, defs[*i].ty, self.enums, &mut text);
+                        Cow::Owned(Value::text(&text))
+                    }
+                    _ => Cow::Owned(Value::text("")),
+                },
+                None => Cow::Owned(Value::text("")),
+            },
+            // Rapport n° 52, B5 : l'adresse du `canonical`, faite de la
+            // route reconnue, jamais de l'en-tête `Host`.
+            Src::RequestUrl => match &self.program.config.seo {
+                Some(seo) => {
+                    let mut url = seo.origin.clone();
+                    self.lang_prefix(self.lang, &mut url);
+                    url.push_str(&self.bare_path());
+                    Cow::Owned(Value::text(&url))
+                }
+                None => Cow::Borrowed(&NULL),
+            },
             Src::RequestLang => Cow::Owned(
                 self.program
                     .i18n

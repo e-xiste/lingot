@@ -58,7 +58,7 @@ fn mo1_a_repeated_attribute_is_refused_on_every_element() {
         "<h1>P</h1><p class=\"a\" class=\"b\">x</p>",
     ] {
         let src = app(TOML, LAYOUT, page);
-        refused(&src, "E0501", "is written twice on");
+        refused(&src, "E0501", "is written twice");
     }
     // Un seul de chaque : admis.
     let src = app(
@@ -144,4 +144,111 @@ fn m2_canonical_and_hreflang_are_written_by_lingot_only() {
         "{{#head}}<link rel=\"canonical\" href=\"https://site.example/\">{{/head}}<h1>P</h1>",
     );
     assert!(errors(&src).is_empty(), "{:?}", errors(&src));
+}
+
+/// B4 : `public/` admet des sous-dossiers, trois niveaux au plus, bien
+/// nommés.
+#[test]
+fn b4_public_has_bounded_subfolders() {
+    let with = |names: &[&str]| {
+        let mut src = app(TOML, LAYOUT, "<h1>P</h1>");
+        src.publics = names.iter().map(|n| (n.to_string(), b"x".to_vec())).collect();
+        src
+    };
+    let src = with(&["fonts/a.woff2", "img/logos/2026/l.png", ".well-known/security.txt"]);
+    assert!(errors(&src).is_empty(), "{:?}", errors(&src));
+    refused(&with(&["a/b/c/d/x.png"]), "E0108", "is not allowed");
+    refused(&with(&["Fonts/a.woff2"]), "E0108", "is not allowed");
+    refused(&with(&["a/b/c/d/"]), "E0108", "more than 3 levels deep");
+    refused(&with(&["_x/"]), "E0108", "folder name");
+}
+
+const I18N_TOML: &str = "name = \"c\"\n[auth]\nlogin_page = \"/\"\n[data]\npath = \"data/c.redb\"\n[i18n]\nlanguages = \"fr en\"\npath = true\n[seo]\norigin = \"https://site.example\"\n";
+
+fn i18n_app(templates: &[(&str, &str)]) -> SourceSet {
+    SourceSet {
+        toml: Some(I18N_TOML.to_string()),
+        files: vec![("app.lingot".into(), SOURCE.into())],
+        templates: templates.iter().map(|(n, t)| (n.to_string(), t.to_string())).collect(),
+        messages: vec![
+            ("en.toml".into(), "a = \"A\"\n".into()),
+            ("fr.toml".into(), "a = \"A\"\n".into()),
+        ],
+        ..Default::default()
+    }
+}
+
+const I18N_LAYOUT: &str = "<!doctype html><html lang=\"{{request.lang}}\"><head><meta charset=\"utf-8\">{{#head}}<title>{{t 'a'}}</title>{{/head}}</head><body class=\"s-{{request.section}}\">{{> content}}</body></html>";
+
+/// B5 : `{{t}}` et `{{request.url}}` dans les balises d'Open Graph et de
+/// Twitter ; leur texte écrit en dur se traduit (E0516).
+#[test]
+fn b5_open_graph_is_translated() {
+    let page = "{{#head}}<meta property=\"og:title\" content=\"{{t 'a'}}\"><meta property=\"og:url\" content=\"{{request.url}}\"><meta name=\"twitter:description\" content=\"{{t 'a'}}\"><meta property=\"og:type\" content=\"website\">{{/head}}<h1>{{t 'a'}}</h1>";
+    let src = i18n_app(&[("base.html", I18N_LAYOUT), ("p.html", page)]);
+    assert!(errors(&src).is_empty(), "{:?}", errors(&src));
+    let page = "{{#head}}<meta property=\"og:description\" content=\"Un texte en dur\">{{/head}}<h1>{{t 'a'}}</h1>";
+    refused(
+        &i18n_app(&[("base.html", I18N_LAYOUT), ("p.html", page)]),
+        "E0516",
+        "Un texte en dur",
+    );
+    // Une autre balise reste littérale.
+    let page = "{{#head}}<meta property=\"og:image\" content=\"{{request.url}}\">{{/head}}<h1>{{t 'a'}}</h1>";
+    refused(
+        &i18n_app(&[("base.html", I18N_LAYOUT), ("p.html", page)]),
+        "E0501",
+        "interpolation in a `<meta>` tag",
+    );
+    // `request.url` demande `[seo] origin`.
+    refused(&app(TOML, LAYOUT, "<h1>{{request.url}}</h1>"), "E0505", "`request.url`");
+}
+
+/// B6 : un gabarit par langue, `p.fr.html` et `p.en.html`, du texte en dur,
+/// la même structure.
+#[test]
+fn b6_one_template_per_language() {
+    let fr = "{{#head}}<meta name=\"description\" content=\"Résumé\">{{/head}}<h1>Bonjour</h1><p>Voir <a href=\"/docs#acces\">l'accès</a> {{post.summary}}.</p>";
+    let en = "{{#head}}<meta name=\"description\" content=\"Summary\">{{/head}}<h1>Hello</h1><p>See <a href=\"/docs#access\">access</a> {{post.summary}}.</p>";
+    let src = i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr), ("p.en.html", en)]);
+    assert!(errors(&src).is_empty(), "{:?}", errors(&src));
+    // Une langue manque.
+    refused(
+        &i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr)]),
+        "E0506",
+        "`templates/p.en.html` is missing",
+    );
+    // Le gabarit commun et une version.
+    refused(
+        &i18n_app(&[
+            ("base.html", I18N_LAYOUT),
+            ("p.html", "<h1>{{t 'a'}}</h1>"),
+            ("p.fr.html", fr),
+            ("p.en.html", en),
+        ]),
+        "E0506",
+        "both exist",
+    );
+    // Structure différente : un lien, une valeur.
+    let en2 = en.replace("/docs#access", "/other");
+    refused(
+        &i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr), ("p.en.html", &en2)]),
+        "E0506",
+        "differ by more than their text",
+    );
+    let en3 = en.replace(" {{post.summary}}", "");
+    refused(
+        &i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr), ("p.en.html", &en3)]),
+        "E0506",
+        "value `{{post.summary}}`",
+    );
+    // Une version sans `<h1>` reste refusée (règles de `[ui]`, E0520).
+    let en4 = en.replace("<h1>Hello</h1>", "<p>Hello</p>");
+    let ui = |en: &str| {
+        let mut src = i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr), ("p.en.html", en)]);
+        src.toml = Some(format!("{I18N_TOML}[ui]\n"));
+        errors(&src)
+    };
+    assert!(!ui(en).iter().any(|e| e.0 == "E0520"), "{:?}", ui(en));
+    assert!(ui(&en4).iter().any(|e| e.0 == "E0520"), "{:?}", ui(&en4));
 }

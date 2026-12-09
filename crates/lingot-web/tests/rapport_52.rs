@@ -298,3 +298,57 @@ async fn rapport_52_b2_b3_a_cached_page_is_kept_until_a_write() {
     let fresh = get(s.port, "/", &[("if-none-match", &etag)]).await;
     assert_eq!(fresh.status, 200);
 }
+
+/// B4 à B7 : `public/fonts/`, Open Graph traduit avec `request.url`, un
+/// gabarit par langue, `request.section`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rapport_52_b4_to_b7_a_site_written_per_language() {
+    let mut files = site(
+        "page \"/\" (slug text = 'home') render \"p.html\" layout \"base.html\";\npage \"/docs/{slug}\" (slug text) render \"doc.html\" layout \"base.html\";\n",
+    );
+    files.retain(|f| f.0 != "templates/base.html");
+    files.push((
+        "templates/base.html",
+        "<!doctype html><html lang=\"{{request.lang}}\"><head>{{#head}}<title>{{t 'app.name'}}</title><meta property=\"og:title\" content=\"{{t 'app.name'}}\"><meta property=\"og:url\" content=\"{{request.url}}\">{{/head}}</head><body class=\"s-{{request.section}}\"><main>{{> content}}</main></body></html>",
+    ));
+    files.push((
+        "templates/doc.fr.html",
+        "{{#head}}<meta name=\"description\" content=\"Une page écrite en français.\">{{/head}}<h1>Bonjour {{params.slug}}</h1><p>Voir <a href=\"/docs/acces#regles\">les règles</a>.</p>",
+    ));
+    files.push((
+        "templates/doc.en.html",
+        "{{#head}}<meta name=\"description\" content=\"A page written in English.\">{{/head}}<h1>Hello {{params.slug}}</h1><p>See <a href=\"/docs/acces#rules\">the rules</a>.</p>",
+    ));
+    files.push(("public/fonts/f.woff2", "font"));
+    let s = start("b4b7", &files).await;
+    let fr = get(s.port, "/docs/x", &[]).await;
+    let body = fr.text();
+    assert_eq!(fr.status, 200, "{body}");
+    assert!(body.contains("<h1>Bonjour x</h1>"), "{body}");
+    assert!(body.contains("href=\"/docs/acces#regles\""), "{body}");
+    assert!(body.contains("content=\"Une page écrite en français.\""), "{body}");
+    assert!(!body.contains("Hello"), "{body}");
+    assert!(body.contains("class=\"s-docs\""), "{body}");
+    assert_eq!(body.matches("rel=\"canonical\"").count(), 1, "{body}");
+    let en = get(s.port, "/en/docs/x", &[]).await;
+    let body = en.text();
+    assert!(body.contains("<h1>Hello x</h1>"), "{body}");
+    assert!(body.contains("href=\"/en/docs/acces#rules\""), "{body}");
+    assert!(
+        body.contains("<link rel=\"canonical\" href=\"https://site.example/en/docs/x\">"),
+        "{body}"
+    );
+    assert_eq!(body.matches("rel=\"canonical\"").count(), 1, "{body}");
+    // Le `{{#head}}` de la mise en page, sans celui d'une page.
+    let home = get(s.port, "/en/", &[]).await.text();
+    assert!(home.contains("class=\"s-\""), "{home}");
+    assert!(
+        home.contains("<meta property=\"og:url\" content=\"https://site.example/en/\">"),
+        "{home}"
+    );
+    assert!(home.contains("<meta property=\"og:title\" content=\"Site\">"), "{home}");
+    let font = get(s.port, "/fonts/f.woff2", &[]).await;
+    assert_eq!(font.status, 200);
+    assert_eq!(font.header("content-type"), Some("font/woff2"));
+    assert_eq!(get(s.port, "/fonts/", &[]).await.status, 404);
+}
