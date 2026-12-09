@@ -329,6 +329,9 @@ enum ListTag {
     Sort(usize, String, Span),
     /// `<a rel="first|next">` d'une pagination.
     PageLink(usize, ListLink),
+    /// `<td ui="empty">` : son contenu dans une boîte collée au bord visible
+    /// du tableau, qui défile (rapport n° 48, M2).
+    EmptyCell,
 }
 
 /// Marque provisoire de l'`aria-describedby` d'un champ, remplacée à la fin
@@ -479,6 +482,9 @@ struct P<'a> {
     /// `{{#each}}` ouverts (rapport n° 48) : un en-tête triable répété par
     /// une liste est refusé.
     each_depth: usize,
+    /// `<td ui="empty">` ouverts : (`<td>` ouverts dedans, profondeur des
+    /// blocs).
+    empty_cells: Vec<(usize, usize)>,
     /// En-tête triable ouvert : (liste, colonne, profondeur des blocs, rang
     /// de son contenu dans les nœuds, position).
     sort_th: Option<(usize, String, usize, usize, Span)>,
@@ -678,6 +684,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         pager: None,
         currents: Vec::new(),
         each_depth: 0,
+        empty_cells: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -2167,6 +2174,12 @@ impl<'a> P<'a> {
         {
             t.1 += 1;
         }
+        if name == "td"
+            && !void
+            && let Some(c) = self.empty_cells.last_mut()
+        {
+            c.0 += 1;
+        }
         if name == "nav"
             && !void
             && let Some(pg) = &mut self.pager
@@ -2742,6 +2755,10 @@ impl<'a> P<'a> {
                 self.pager = Some((li, 0, false, false, sp, self.depth));
                 Ok(None)
             }
+            "empty" if name == "td" && !void => {
+                self.empty_cells.push((0, self.depth));
+                Ok(Some(ListTag::EmptyCell))
+            }
             "breadcrumb" | "steps" | "sidenav" if !void => {
                 self.currents.push(Current {
                     comp: e.component,
@@ -2767,6 +2784,13 @@ impl<'a> P<'a> {
             t
         };
         match kind {
+            ListTag::EmptyCell => {
+                if let Some(u) = self.ui.last_mut() {
+                    u.classes.push("ui-empty-box");
+                }
+                out.extend(merge_text(close("")));
+                out.push(TNode::Text("<div class=\"ui-empty-box\">".into()));
+            }
             ListTag::Table => {
                 if let Some(u) = self.ui.last_mut() {
                     u.classes.push("ui-datatable-wrap");
@@ -2831,6 +2855,24 @@ impl<'a> P<'a> {
     /// à écrire après elle (`</div>` du tableau), ou écrit avant elle
     /// l'icône et la fin du lien d'un en-tête triable.
     fn list_close(&mut self, name: &str, at: Span, out: &mut Vec<TNode>) -> TResult<Option<String>> {
+        if name == "td"
+            && let Some(c) = self.empty_cells.last_mut()
+        {
+            if c.0 > 0 {
+                c.0 -= 1;
+            } else {
+                let (_, depth) = self.empty_cells.pop().unwrap_or_default();
+                if depth != self.depth {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        "`</td>` closes a `ui=\"empty\"` cell in another block",
+                        "open and close the `<td ui=\"empty\">` in the same block",
+                    );
+                }
+                out.push(TNode::Text("</div>".into()));
+            }
+        }
         if name == "th"
             && let Some((li, key, depth, start, sp)) = self.sort_th.take()
         {

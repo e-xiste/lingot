@@ -216,29 +216,47 @@ th[aria-sort] .ui-datatable-sort-icon {
     transform: rotate(180deg);
 }
 
-/* État vide. Dans une cellule, il garde l'affichage d'une cellule. */
+/* État vide. Dans une cellule, il garde l'affichage d'une cellule ; son
+   contenu est dans une boîte que Lingot écrit (`ui-empty-box`), collée au
+   bord visible du tableau et large comme lui : sur un téléphone, le message
+   et l'action restent à l'écran quand le tableau défile (rapport n° 48). */
 .ui-empty {
     padding: 2rem 1rem;
     color: dt('text.muted.color');
     text-align: center;
 }
 
-.ui-empty:not(td) {
+.ui-empty:not(td),
+.ui-empty-box {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.75rem;
 }
 
-td.ui-empty > * {
-    margin: 0.75rem auto 0;
+td.ui-empty {
+    padding: 0;
 }
 
-td.ui-empty > :first-child {
-    margin-top: 0;
+.ui-empty-box {
+    position: sticky;
+    inset-inline-start: 0;
+    box-sizing: border-box;
+    width: 100cqi;
+    padding: 2rem 1rem;
 }
 
-.ui-empty > svg {
+.ui-datatable-wrap:has(.ui-empty-box) {
+    container-type: inline-size;
+    width: 100%;
+}
+
+.ui-empty-box > * {
+    margin: 0;
+}
+
+.ui-empty > svg,
+.ui-empty-box > svg {
     display: block;
     width: 2.5rem;
     height: 2.5rem;

@@ -867,6 +867,35 @@ await test("T6 sticky header, striped rows, a 2 px focus ring on a sort link", a
   ok(r[2] === "1px" || r[2] === "2px", "focus ring: " + r[2]);
 });
 
+// ---- U : rapport n° 48, bouton de compte et état vide sur téléphone ----
+await test("U1 a button with an avatar and a chevron keeps its width and clips nothing", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/account");
+    const r = await page.eval(`(() => {
+      const b = document.querySelector("#me");
+      const br = b.getBoundingClientRect();
+      const a = b.querySelector(".ui-avatar").getBoundingClientRect();
+      const all = [...document.querySelectorAll(".ui-button")].filter((x) => x.offsetParent).every((x) => x.scrollWidth <= x.clientWidth);
+      return [b.classList.contains("ui-button-icon-only"), a.left >= br.left && a.right <= br.right, all];
+    })()`);
+    eq(r, [false, true, true], "not square, avatar inside, no button clips its content");
+  });
+});
+await test("U2 on a phone the empty state of a wide table stays on screen", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/account");
+    const r = await page.eval(`(() => {
+      const w = document.querySelector(".ui-datatable-wrap").getBoundingClientRect();
+      const out = (sel) => { const e = document.querySelector("td.ui-empty " + sel).getBoundingClientRect(); return e.left >= w.left - 0.5 && e.right <= w.right + 0.5; };
+      return [document.querySelector(".ui-datatable-wrap").scrollWidth > w.width, out("p"), out("a")];
+    })()`);
+    eq(r, [true, true, true], "the table scrolls, its message and action are visible");
+    await page.eval(`document.querySelector(".ui-datatable-wrap").scrollLeft = 200`);
+    const after = await page.eval(`(() => { const w = document.querySelector(".ui-datatable-wrap").getBoundingClientRect(); const e = document.querySelector("td.ui-empty a").getBoundingClientRect(); return e.left >= w.left - 0.5 && e.right <= w.right + 0.5; })()`);
+    eq(after, true, "still visible when the table scrolls");
+  });
+});
+
 page.close();
 chrome.close();
 server.kill();

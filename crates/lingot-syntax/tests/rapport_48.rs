@@ -173,3 +173,23 @@ fn m3_a_button_with_an_avatar_or_two_icons_keeps_its_width() {
     let t = ok(r#"<button ui="button"><svg ui="icon plus"></svg><span class="sr-only">Add</span></button>"#);
     assert!(t.contains("ui-button-icon-only"), "{t}");
 }
+
+#[test]
+fn m2_the_empty_cell_holds_its_content_in_a_sticky_box() {
+    let t = ok(
+        r#"<table ui="datatable"><tbody>{{#each rows.rows as r}}<tr><td>x</td></tr>{{else}}<tr><td colspan="2" ui="empty"><p>None</p><a href="/">All</a></td></tr>{{/each}}</tbody></table>"#,
+    );
+    assert!(
+        t.contains(
+            r#"Text("<td colspan=\"2\" class=\"ui-empty\">"), Text("<div class=\"ui-empty-box\">"), Text("<p>")"#
+        ),
+        "{t}"
+    );
+    assert!(t.contains(r#"Text("</a>"), Text("</div>"), Text("</td>")"#), "{t}");
+    // Une cellule ouverte dans un bloc se ferme dans le même.
+    refused(
+        r#"<table ui="datatable"><tbody><tr>{{#if x}}<td ui="empty">None{{/if}}</td></tr></tbody></table>"#,
+        "E0517",
+        "`</td>` closes a `ui=\"empty\"` cell in another block",
+    );
+}

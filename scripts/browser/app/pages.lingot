@@ -42,3 +42,17 @@ page "/dates-ar" ()
 
 page "/dates-edge" (a text = null, b text = null)
   render "dates-edge.html" layout "base.html";
+
+-- Rapport n° 48 : bouton de compte (avatar et chevron) dans une barre
+-- serrée, et état vide d'un tableau large, sur téléphone.
+view rows_none() as
+  select r.id, r.name, r.size from rows r
+  where r.size < 0
+  order by r.name, r.id
+  limit 10
+  scan (rows);
+policy rows_none: public;
+
+page "/account" ()
+  load rows = rows_none()
+  render "account.html" layout "base.html";
