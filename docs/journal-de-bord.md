@@ -542,3 +542,20 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Questions ouvertes** :
   - la fiche d'erreur E0517 est presque pleine (958 octets) : la prochaine règle de structure demandera de la scinder ;
   - le texte de repli d'un `<progress>` ou d'un `<meter>` compte comme libellé (`<label><progress>40%</progress></label>` passe sans autre texte).
+
+## Rapport n° 50 : boucle du MCP, fausses E0228, outils de composants bornés (9 décembre 2026)
+
+- **Fait** :
+  - majeur : un octet UTF-8 invalide arrêtait `lingot mcp` sans message (code 0) ; la boucle lit des octets, répond `-32700` (`id` null) et continue ; lignes de plus de 1 Mio jetées avec `-32700`, CRLF et dernière ligne sans `\n` acceptés, requête non objet et `id` objet refusés (`-32600`) ;
+  - E0228 « used by no template » n'est plus émise quand un gabarit est refusé, et passe après toutes les autres erreurs (`lingot_check` en rend 20) ;
+  - `ui_component` : noms en minuscules, séparés par tout blanc, dédoublonnés, 8 au plus, 4 Ko d'entrée au plus, tous les inconnus cités ; `ui_class` et `resources/read` : écho tronqué, entrée bornée ; types JSON faux nommés (`dark` booléen exigé) ;
+  - `check` aligné sur les fiches : `ui="empty"` refusé dans le corps d'un `{{#each}}`, `<a ui="button">` sans `href` refusé (E0517) ; correction propre au menu dans une boucle ; `mailto:` interpolé refusé avec un message qui dit pourquoi ;
+  - `ui_class` : `P-4` propose `p-4`, `md:p-4/2` n'est plus une « opacité » ; alias `spinner`, `loader`, `offcanvas`, `sheet`, `popup`, `confirm`, `navbar`, `pill` ; `dropdown` mène à `menu` et cite `select` ;
+  - documentation : favicon et mode sombre dans `lingot://ui`, `static/ada.png` dans le contexte des exemples, date lisible (fiche `datatable`), ordre des `null` (fiche `sort`), `request.target`, `request.lang`, `request.theme` dans `spec.md` et la correction de E0505 ; spécification et pages `docs-agents`, `docs-interface` du site (fr, en).
+- **Mesures** :
+  - 35 Ko de `button ` : 3 590 111 octets avant, un refus de 309 octets après ; 500 `button` : une fiche ;
+  - CRM du testeur avec `{{t}}` dans `<meta>` : 13 E0228 et 1 E0501 avant, l'E0501 seule après ;
+  - `spec.md` : 19 495 → 19 487 octets ; `lingot://ui` : 4 095 → 4 310 octets de texte ; fiches touchées sous 1 000 (`sort` 814, `datatable` 765, `button` 687).
+- **Écarts** : aucun à la spécification ; deux règles de gabarit ajoutées (E0517), toutes les applications du dépôt passent.
+- **Laissé** : `<meta name="description">` traduisible et `<title>` par page (A2), et un `/favicon.ico` servi par défaut : au chantier du référencement en cours (langue dans le chemin, cache, fichiers à la racine) ; noms propres de thèmes et E0516 (A4), avatar texte lu deux fois (A11).
+- **Questions ouvertes** : un appel `ui_component` qui mêle noms connus et inconnus reste un refus entier ; le rendre partiel demanderait un `isError` à moitié vrai.
