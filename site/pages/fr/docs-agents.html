@@ -2,7 +2,7 @@ path: /docs/agents/
 section: docs
 title: Brancher un agent IA sur Lingot
 h1: Brancher un agent
-description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, vingt-cinq recettes, une fiche par erreur et les outils de vérification.
+description: Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, trente-neuf recettes, le catalogue des composants d'interface, une fiche par erreur et les outils de vérification.
 ---
 <p class="lede">Lingot n'est pas fait pour être écrit à la main. Le binaire embarque un serveur MCP qui donne à un agent tout ce qu'il lui faut : le langage, un exemple, des recettes et les outils pour se corriger.</p>
 
@@ -19,7 +19,7 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
   }
 }
 ```
-<p>Spécification, exemple, recettes et fiches d'erreur sont compilés dans le binaire : ils correspondent toujours à la version qui vérifie la source.</p>
+<p>Spécification, exemple, recettes, catalogue des composants et fiches d'erreur sont compilés dans le binaire : ils correspondent toujours à la version qui vérifie la source.</p>
 
 <h2 id="ressources">Ce que l'agent peut lire</h2>
 <div class="table-scroll">
@@ -28,7 +28,10 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <tbody>
 <tr><th><code>lingot://spec</code></th><td>La spécification du langage, en moins de 20 000 octets. À lire en premier.</td></tr>
 <tr><th><code>lingot://exemples/notes</code></th><td>Une application entière, tous fichiers avec leur chemin : carnets partagés, rôles, mots-clés, rappels, API. À lire en second.</td></tr>
-<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Vingt-cinq recettes, une par besoin (tableau ci-dessous).</td></tr>
+<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Trente-neuf recettes, une par besoin (tableau ci-dessous).</td></tr>
+<tr><th><code>lingot://ui</code></th><td>Le catalogue des composants d'interface : clés de <code>[ui]</code> et leurs défauts, thèmes, palettes, une ligne par composant (éléments, options), règles communes. Environ 4 000 octets.</td></tr>
+<tr><th><code>lingot://ui/composants/&lt;nom&gt;</code></th><td>La fiche d'un composant, moins de 1 000 octets : élément, options, attributs que Lingot pose, module JavaScript et son poids, ce qui est obligatoire, règles et leurs codes d'erreur, un exemple qui compile.</td></tr>
+<tr><th><code>lingot://ui/classes</code></th><td>Les 2 466 classes Tailwind admises, écrites en familles et en plages (<code>{p,px,py}-{S,px}</code>), moins de 4 000 octets.</td></tr>
 <tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>Une fiche par code d'erreur du compilateur, de E0101 à E0904 : cause, exemple fautif, exemple corrigé.</td></tr>
 </tbody>
 </table>
@@ -39,6 +42,11 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <table>
 <thead><tr><th>Sujet</th><th>Contenu</th></tr></thead>
 <tbody>
+<tr><th><code>ecran-crud</code></th><td>Un écran de gestion de bout en bout : formulaire et son message d'erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation.</td></tr>
+<tr><th><code>interface</code></th><td><code>[ui]</code>, thèmes, champs, libellés et messages d'erreur, budgets.</td></tr>
+<tr><th><code>interface-riche</code></th><td>Dialogue, tiroir, menu, panneau, onglets, accordéon, infobulle, notification, liste filtrée.</td></tr>
+<tr><th><code>tableau</code></th><td>Tableau de données trié par <code>sort (...)</code>, pagination, fil d'Ariane, étapes, calendrier.</td></tr>
+<tr><th><code>icones</code>, <code>icones-suite</code></th><td>Icônes <code>&lt;svg ui="icon nom"&gt;</code>, options, accessibilité, liste des noms.</td></tr>
 <tr><th><code>pagination</code></th><td>Vue paginée, lien « page suivante », filtres conservés.</td></tr>
 <tr><th><code>partage</code></th><td>Table de membres, prédicats de lecture et d'écriture, règles.</td></tr>
 <tr><th><code>agregats</code></th><td>Compteurs par groupe avec <code>count(...) filter</code> et <code>left join</code>.</td></tr>
@@ -67,6 +75,11 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <tr><th><code>traductions</code></th><td>Catalogues par langue, <code>{{t 'clé'}}</code>, pluriels, choix de la langue.</td></tr>
 <tr><th><code>migrations</code></th><td>Changer le schéma d'une base remplie : <code>lingot migrate</code>, déclarations <code>migrate</code>.</td></tr>
 <tr><th><code>exploitation</code></th><td>Servir, importer des CSV, sauvegarder, essayer par HTTP.</td></tr>
+<tr><th><code>supervision</code></th><td><code>lingot monitor</code>, <code>lingot logs</code>, tableau de bord, alertes.</td></tr>
+<tr><th><code>oidc</code></th><td>Connexion par un fournisseur d'identité.</td></tr>
+<tr><th><code>historique</code></th><td>Historique d'une ligne et de ses auteurs : <code>with history</code>.</td></tr>
+<tr><th><code>recherche</code></th><td>Recherche plein texte : <code>matches(...)</code>, rang.</td></tr>
+<tr><th><code>geo</code></th><td>Recherche par distance et par rectangle de carte.</td></tr>
 </tbody>
 </table>
 </div>
@@ -80,10 +93,16 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 <tr><th><code>lingot_explain</code></th><td><code>path</code>, <code>view</code></td><td>Montre le plan d'une vue : étapes, index utilisés, lignes lues au pire (<code>null</code> quand cela dépend des données).</td></tr>
 <tr><th><code>lingot_access</code></th><td><code>path</code></td><td>Le rapport de relecture : pour chaque vue et action, sa règle, les tables lues et écrites, ses dérogations, ce qui lie ses lignes à l'appelant, ses routes ; puis les prédicats, les routes et les réglages de sécurité.</td></tr>
 <tr><th><code>lingot_dev</code></th><td><code>path</code>, <code>command</code> (<code>start</code>, <code>stop</code>, <code>status</code>)</td><td>Sert l'application et la recharge à chaque changement, pour l'essayer par HTTP. Un serveur par session. Rend l'adresse, le chemin du fichier de données et la dernière erreur.</td></tr>
+<tr><th><code>ui_component</code></th><td><code>name</code> : un nom ou plusieurs (<code>datatable sort paginator</code>)</td><td>Rend la fiche de chaque composant, la même que <code>lingot://ui/composants/&lt;nom&gt;</code>. Un nom d'une autre bibliothèque mène au composant (<code>modal</code> donne <code>dialog</code>) ; un nom inconnu reçoit le plus proche.</td></tr>
+<tr><th><code>ui_class</code></th><td><code>class</code> : une classe ou tout un attribut ; <code>dark</code> (vrai par défaut)</td><td>Juge les classes comme <code>lingot_check</code> (E0519) : <code>{ok:true}</code>, ou les classes refusées avec la correction, dont la classe admise la plus proche.</td></tr>
 </tbody>
 </table>
 </div>
 <p><code>lingot_explain</code>, <code>lingot_access</code> et <code>lingot_dev</code> exigent une source sans erreur : l'agent passe d'abord <code>lingot_check</code>.</p>
+
+<h2 id="composants">Les composants d'interface</h2>
+<p>Une application qui déclare <code>[ui]</code> écrit ses composants sur des éléments HTML natifs, <code>ui="button outlined"</code>, et ses mises en page avec un sous-ensemble fermé de Tailwind 4. Le catalogue est tiré du code du compilateur, pas recopié : composants, éléments, options, attributs posés par Lingot, modules et poids sont calculés au démarrage du serveur. Les tests vérifient que chaque composant a sa fiche, que chaque exemple passe <code>lingot check</code>, et que retirer chaque élément dit obligatoire rend bien le code d'erreur annoncé.</p>
+<p>Le parcours le plus économe : lire <code>lingot://ui</code> une fois, demander à <code>ui_component</code> les fiches des seuls composants employés, en un appel, puis faire juger ses classes par <code>ui_class</code> avant <code>lingot_check</code>. La recette <code>ecran-crud</code> montre un écran entier qui compile.</p>
 
 <h2 id="consigne">Une consigne de départ</h2>
 <p>Donnez à l'agent votre cahier des charges et une consigne de ce genre :</p>
@@ -91,12 +110,35 @@ claude mcp add lingot -- /chemin/vers/lingot mcp
 Écris cette application en Lingot dans le dossier app/.
 Lis d'abord lingot://spec puis lingot://exemples/notes,
 et la recette qui correspond à chaque besoin (lingot://recettes/...).
+Pour l'interface, lis lingot://ui et demande à ui_component la fiche
+de chaque composant que tu emploies.
 Lance lingot_check après chaque modification et corrige d'après le champ fix ;
 lingot://erreurs/<code> détaille une erreur.
 Quand lingot_check ne rend plus d'erreur, sers l'application avec lingot_dev
 et essaie chaque exigence par HTTP.
 ```
 <p>Dans le <a href="/poc/">POC</a>, un agent Claude Opus 5.5 parti de cette seule documentation a livré une application de tâches partagées qui passait les 95 tests d'acceptation au premier tour, en 8 minutes 27.</p>
+
+<h2 id="agents-md">Un fichier <code>AGENTS.md</code> dans l'application</h2>
+<p>Lingot n'a pas de commande <code>lingot new</code> : une application commence par son dossier et son <code>lingot.toml</code>. Pour qu'un agent qui ouvre ce dossier sache comment travailler, posez-y un <code>AGENTS.md</code> court, et un <code>CLAUDE.md</code> qui le reprend pour Claude Code :</p>
+```text
+# Agents
+
+Application Lingot : source dans app/, compilée par le binaire lingot.
+
+- Brancher le MCP : claude mcp add lingot -- lingot mcp
+  (ailleurs : serveur local, commande lingot, argument mcp).
+- Lire lingot://spec, lingot://exemples/notes, puis lingot://ui pour l'interface.
+- Cycle : lingot check app après chaque modification (suivre chaque fix),
+  puis lingot dev app pour essayer par HTTP.
+
+Règles d'or :
+- Refus par défaut : chaque vue et chaque action a sa policy.
+- Aucun <script> : formulaires lingot-action, liens, lingot-live.
+- Composants par ui="..." (fiche : outil ui_component), classes Tailwind
+  du sous-ensemble (outil ui_class), jamais de classe ui-* écrite.
+```
+<p>Et <code>CLAUDE.md</code>, d'une ligne : <code>@AGENTS.md</code>.</p>
 
 <h2 id="relire">Ce qu'il vous reste à relire</h2>
 <p>La source reste courte et lisible. Deux lectures suffisent à l'auditer :</p>

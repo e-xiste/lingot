@@ -33,6 +33,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/interface-riche.md"),
     ),
     (
+        "ecran-crud",
+        "Écran CRUD soigné, de bout en bout : formulaire et son erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation",
+        include_str!("../resources/recettes/ecran-crud.md"),
+    ),
+    (
         "tableau",
         "Tableau de données : tri déclaré sort (...), pagination, fil d'Ariane, étapes, progression, sélecteur de date",
         include_str!("../resources/recettes/tableau.md"),
@@ -328,6 +333,18 @@ pub fn fixed() -> Vec<Resource> {
             text: example(),
         },
     ];
+    out.push(Resource {
+        uri: "lingot://ui".into(),
+        name: "Composants d'interface",
+        description: "Catalogue des composants ui=\"...\" : [ui], thèmes, palettes, une ligne par composant (éléments, options), règles communes. Fiche d'un composant : lingot://ui/composants/<nom> ou l'outil ui_component.",
+        text: crate::ui::index(),
+    });
+    out.push(Resource {
+        uri: "lingot://ui/classes".into(),
+        name: "Classes Tailwind",
+        description: "Le sous-ensemble des utilitaires Tailwind 4 en familles et plages ; une classe précise : outil ui_class.",
+        text: crate::ui::classes(),
+    });
     for (slug, description, text) in RECIPES {
         out.push(Resource {
             uri: format!("lingot://recettes/{slug}"),
@@ -341,6 +358,9 @@ pub fn fixed() -> Vec<Resource> {
 
 /// Contenu d'une ressource, fiches d'erreur comprises.
 pub fn read(uri: &str) -> Option<String> {
+    if uri.starts_with(crate::ui::SHEET_PREFIX) {
+        return crate::ui::read(uri);
+    }
     if let Some(code) = uri.strip_prefix("lingot://erreurs/") {
         let code = code.to_ascii_uppercase();
         return sheets().iter().find(|s| s.code == code).map(sheet_text);

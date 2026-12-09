@@ -91,7 +91,7 @@ pub const COMPONENTS: &[Component] = &[
             ("calendar", &[("calendar", "ui-datepicker")]),
         ],
         control: true,
-        about: "text field, also email, password, search, number, date and time; `calendar` on a `type=\"date\"` field adds a pop-up calendar (a JavaScript module served by Lingot, the native date field works without it)",
+        about: "text field; `calendar` on `type=\"date\"` adds a pop-up calendar, the native field working without it",
     },
     Component {
         name: "textarea",
@@ -432,7 +432,7 @@ pub const COMPONENTS: &[Component] = &[
             ("sticky", &[("sticky", "ui-toast-sticky")]),
         ],
         control: false,
-        about: "short-lived notification in a corner (bottom right by default), for the message after an action (`{{#if request.result.id}}`); fades out after 6 seconds unless `sticky`, stays while hovered; a `sticky` one is a `<dialog>` with an `id` and a button `command=\"close\"`",
+        about: "short-lived notification in a corner (bottom right by default) for the message after an action; fades out after 6 seconds unless `sticky`, stays while hovered",
     },
     // Tranche 3 (9 décembre 2026) : données et navigation, en HTML natif.
     Component {
@@ -466,7 +466,7 @@ pub const COMPONENTS: &[Component] = &[
         base: &["ui-paginator"],
         groups: &[],
         control: false,
-        about: "pages of a paged load, `<nav ui=\"paginator tasks\" aria-label=\"Pages\">` holding `<a rel=\"first\">` and `<a rel=\"next\">`: Lingot writes their address, or disables them",
+        about: "pages of a paged load, `<nav ui=\"paginator notes\" aria-label=\"Pages\">` holding `<a rel=\"first\">` and `<a rel=\"next\">`: Lingot writes their address, or disables them",
     },
     Component {
         name: "empty",
@@ -551,7 +551,7 @@ pub const COMPONENTS: &[Component] = &[
 
 /// Composants dont le premier mot après le nom est un argument : la colonne
 /// d'un en-tête triable, le chargement d'une pagination.
-const ARGUMENT: &[(&str, &str, &str)] = &[
+pub const ARGUMENT: &[(&str, &str, &str)] = &[
     (
         "sort",
         "a column name",
@@ -560,13 +560,13 @@ const ARGUMENT: &[(&str, &str, &str)] = &[
     (
         "paginator",
         "a load name",
-        "write the name of the paged load after `paginator`: `<nav ui=\"paginator tasks\" aria-label=\"Pages\">`",
+        "write the name of the paged load after `paginator`: `<nav ui=\"paginator notes\" aria-label=\"Pages\">`",
     ),
 ];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
 /// de Lingot.
-const ALIASES: &[(&str, &str)] = &[
+pub const ALIASES: &[(&str, &str)] = &[
     ("inputtext", "input"),
     ("radiobutton", "radio"),
     ("toggleswitch", "switch"),

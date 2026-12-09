@@ -525,3 +525,20 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - la démo `https://ui.lingot.run` est liée mais pas encore en ligne ;
   - le site n'a pas de mode sombre : le sombre ne se voit que dans les cadres des thèmes ;
   - la feuille du catalogue pèse 197 Ko bruts, dont 86 Ko pour les huit variantes de l'échantillon : Lingot écrit les valeurs des jetons dans les règles, un thème n'est donc pas qu'un jeu de variables.
+
+## Composants d'interface dans le MCP (9 décembre 2026)
+
+- **Fait** :
+  - catalogue des composants pour les agents, tiré du code : ressource `lingot://ui` (index), gabarit `lingot://ui/composants/{nom}` (34 fiches), ressource `lingot://ui/classes` (sous-ensemble Tailwind en familles), outils `ui_component` (une ou plusieurs fiches, alias d'autres bibliothèques) et `ui_class` (jugement exact de E0519) ;
+  - fiches de `lingot_ui::guide` : règles et codes, obligatoire, exemple ; chaque exemple passe `lingot check`, chaque obligatoire retiré rend son code (test) ;
+  - recette `ecran-crud` : formulaire et erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation ; compilée par un test ;
+  - défaut corrigé : une surcouche (`dialog`, `drawer`, `menu`, `popover`) dans `{{#each}}` est refusée (E0517) ; les corrections d'E0517 et E0501 qui la conseillaient sont réécrites ;
+  - page `docs-agents` du site (fr, en) : ressources, outils, parcours conseillé, `AGENTS.md` et `CLAUDE.md` à poser dans une application.
+- **Mesures** (réponses JSON-RPC réelles de `lingot mcp`, octets de la ligne, puis du texte) :
+  - `lingot://ui` : 4 348 (4 095) ; `lingot://ui/classes` : 4 262 (3 995) ; fiche `dialog` : 1 196 (948) ; une fiche : 234 à 995 octets de texte, 21 341 pour les 34 ;
+  - `ui_component` : 915 (765) pour `datatable`, 2 605 (2 379) pour trois fiches, 965 (413) pour un nom inconnu ; `ui_class` : 160 (11) quand tout passe, 2 082 (945) pour quatre classes refusées ; `tools/list` : 3 510 ;
+  - recette `ecran-crud` : 1 998 octets ; `spec.md` inchangé (19 495).
+- **Écarts** : `lingot new` et `lingot init` n'existent pas, non créés (le site donne l'`AGENTS.md` à poser à la main). Un test existant étendu (inventaire des ressources, 40 → 43, budget des deux nouvelles).
+- **Questions ouvertes** :
+  - la fiche d'erreur E0517 est presque pleine (958 octets) : la prochaine règle de structure demandera de la scinder ;
+  - le texte de repli d'un `<progress>` ou d'un `<meter>` compte comme libellé (`<label><progress>40%</progress></label>` passe sans autre texte).

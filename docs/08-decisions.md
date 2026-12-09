@@ -2681,3 +2681,37 @@ Question de l'utilisateur : lingot.run pourrait-il être fait en Lingot ? En par
 4. **La coloration des blocs de code**, faite aujourd'hui par `site/build.py`. C'est le moins prioritaire.
 
 Ordre retenu : 1, 2, 3, puis 4. La preuve visée est lingot.run réécrit en Lingot. Ces besoins valent aussi pour les pages publiques des applications cibles.
+
+## Composants d'interface dans le MCP : catalogue pour les agents (9 décembre 2026)
+
+**Besoin.** Un agent qui écrit une application Lingot doit savoir, sans lire le code de Lingot, quels composants existent, leurs options, ce qui est obligatoire et ce qui est vérifié, et écrire une interface soignée du premier coup. Jusqu'ici, il n'avait que quatre recettes (`interface`, `interface-riche`, `tableau`, `icones`) recopiées à la main et les messages du compilateur.
+
+**Tiré du code, pas recopié.** Le serveur calcule le catalogue au démarrage :
+- composants, éléments, `type` admis, options par groupe, argument (`sort`, `paginator`), attributs que Lingot pose (en appelant `expand`) : `lingot_ui::components` ;
+- module JavaScript, son poids brut et compressé : `lingot_ui::scripts` ;
+- clés de `[ui]` et leurs défauts : `lingot_check::ir::UiConfig::default()` ; thèmes et palettes : `lingot_ui::theme` ;
+- utilitaires Tailwind : `lingot_ui::utilities::families()`, qui range les 2 466 noms en familles `{a,b}-{x,y}`, avec `S` (échelle des espacements), `C` (palettes), `N` (nuances) et `a..b` (suite d'entiers). Un test (`families_unfold_to_the_subset`) redéplie le texte et retrouve exactement les 2 466 noms.
+
+Ce que le code ne dit pas sous une forme lisible (règles de structure et leurs codes, éléments obligatoires, exemple) est dans `lingot_ui::guide`, à côté des composants, une fiche par composant. Trois tests l'empêchent de diverger : chaque composant de `COMPONENTS` a une fiche et une seule ; chaque exemple passe `lingot check` dans le contexte que décrit l'index (table `notes`, vue paginée et triable, actions `add_note` et `delete_note`, gabarit commun) ; retirer de l'exemple chaque élément dit obligatoire (`id` d'un dialogue, `aria-label` d'une pagination, `data-calendar-label`, `<summary>`, `alt` et `width` d'un avatar...) rend exactement le code annoncé. Une règle sans code est un conseil, écrit comme tel. `about` de chaque composant, qui ne servait plus qu'à la documentation, est raccourci pour `input` et `toast` (redites des options).
+
+**Forme, la plus économe en jetons.**
+- `lingot://ui` (environ 4 000 octets, 1 300 jetons) : `[ui]`, une ligne par composant, règles communes, contexte des exemples. Lu une fois.
+- `lingot://ui/composants/{nom}` (gabarit d'URI) et l'outil `ui_component` : une fiche de moins de 1 000 octets par composant, à la demande. Tout le catalogue d'un bloc ferait 34 fiches, 21 341 octets ; un écran ordinaire en emploie huit à dix. L'outil accepte plusieurs noms en un appel (`datatable sort paginator`) et les noms d'autres bibliothèques (`modal` → `dialog`, la table `ALIASES` du compilateur) : un appel de moins par erreur de nom. Il double le gabarit d'URI parce que plusieurs clients MCP ne montrent pas les gabarits au modèle ; un outil, tous le montrent.
+- `lingot://ui/classes` (environ 4 000 octets) : les familles plutôt que 2 466 noms (environ 25 000 octets).
+- L'outil `ui_class` : une classe ou tout un attribut `class` en un appel, la réponse ne nomme que les classes refusées (`{"ok":true}` fait 11 octets). Il appelle `lingot_check::ui::class_verdict`, extraite de la vérification E0519 : la réponse est celle de `lingot check`, au mot près, correction voisine comprise.
+
+**Recette `ecran-crud`.** Aucune recette ne combinait formulaire, tableau trié et paginé, notification, état vide et dialogue de confirmation ; `tableau` (1 966 octets) n'avait pas la place. Nouvelle recette, 1 998 octets ; un test extrait ses blocs `sql` et `html` (chaque bloc sous le nom de gabarit écrit avant lui) et la vérifie.
+
+**Défaut trouvé en écrivant la recette : une surcouche dans `{{#each}}`.** Un `ui="dialog"`, `drawer`, `menu` ou `popover` dans une boucle passait la vérification ; au rendu, chaque ligne répétait le même `id`, et le bouton de chaque ligne ouvrait la surcouche de la première. Un dialogue « Supprimer » par ligne supprimait donc la première ligne, quelle que soit celle cliquée. La correction proposée par E0517 et E0501 (« one dialog serves every row, pass the row with a hidden field of its form ») était fausse : sans script, rien ne met la ligne dans le champ caché. Règle la plus stricte : une surcouche dans `{{#each}}` est refusée (**E0517**, « a `ui="dialog"` inside `{{#each}}` »), avec la forme juste (le dialogue sur la page de la ligne, ou une confirmation dans la ligne par `<details>`). Les deux corrections fausses sont réécrites. Aucune application du dépôt n'était touchée (les six passent). Spécification (section des surcouches) et fiche E0517 mises à jour ; la fiche gagne la règle et perd l'exemple `switch`, pour tenir sous 1 000 octets.
+
+**Vocabulaire.** Trois messages du compilateur montraient `ui="paginator tasks"` ; ils montrent `ui="paginator notes"`, pour que les fiches tirées du code ne contiennent pas le domaine de la référence.
+
+**`lingot new` et `lingot init` n'existent pas.** Ils ne sont pas créés. La page `docs-agents` du site donne à la place un `AGENTS.md` de moins de 1 Ko à poser dans le dossier d'une application (brancher le MCP, cycle `lingot check` puis `lingot dev`, règles d'or : refus par défaut, aucun `<script>`, composants par `ui="..."`) et un `CLAUDE.md` d'une ligne, `@AGENTS.md`.
+
+**Consigne du serveur.** `instructions` du MCP ajoute : « For the interface, read lingot://ui, then ui_component for each component you use and ui_class for your classes. » `spec.md` inchangé (19 495 octets).
+
+**Tests existants modifiés, changement délibéré.** `crates/lingot-mcp/tests/mcp.rs`, `every_resource_answers_and_fits_its_budget` : l'inventaire passe de 40 à 43 ressources (`lingot://ui`, `lingot://ui/classes`, recette `ecran-crud`), et ces deux ressources reçoivent un budget de 6 000 octets (sans lui, elles tombaient dans celui des fiches d'erreur, 1 000).
+
+**Tests ajoutés.** `crates/lingot-mcp/tests/ui.rs` (5 : une fiche par composant sous 1 000 octets, sans `todo`, `task`, `tâche` ni `reference/`, identique par ressource et par outil ; exemples vérifiés et obligatoires prouvés ; alias et noms multiples ; `ui_class` comme `lingot check` ; recette `ecran-crud` vérifiée). `crates/lingot-ui` : `every_component_has_one_guide`, `families_unfold_to_the_subset`. `crates/lingot-syntax/tests/ui_overlays_in_loops.rs` (1).
+
+**Dépendances.** Aucune externe. `lingot-mcp` dépend de `lingot-ui`, crate du dépôt déjà compilée par `lingot-check`.

@@ -40,7 +40,9 @@ fn every_resource_answers_and_fits_its_budget() {
         panic!()
     };
     // Tranche 3 (9 décembre 2026) : recette `tableau` ajoutée, 38 → 39.
-    assert_eq!(items.len(), 40, "spec, example, thirty-eight recipes");
+    // Catalogue des composants (9 décembre 2026) : `lingot://ui`,
+    // `lingot://ui/classes` et la recette `ecran-crud`, 40 → 43.
+    assert_eq!(items.len(), 43, "spec, example, catalog, classes, thirty-nine recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");
@@ -48,6 +50,7 @@ fn every_resource_answers_and_fits_its_budget() {
         let budget = match uri.as_str() {
             "lingot://spec" => 6500 * 3,
             "lingot://exemples/notes" => 15_000,
+            "lingot://ui" | "lingot://ui/classes" => 6000,
             u if u.starts_with("lingot://recettes/") => 2000,
             _ => 1000,
         };

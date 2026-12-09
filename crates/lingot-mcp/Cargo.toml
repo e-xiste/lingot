@@ -12,3 +12,6 @@ workspace = true
 lingot-syntax = { path = "../lingot-syntax" }
 lingot-check = { path = "../lingot-check" }
 lingot-store = { path = "../lingot-store" }
+# Catalogue des composants (`lingot://ui`, `ui_component`, `ui_class`) :
+# crate du dépôt, déjà compilée par `lingot-check`.
+lingot-ui = { path = "../lingot-ui" }

@@ -81,7 +81,7 @@ fn table() -> &'static Table {
 /// Variantes admises, dans l'ordre où Tailwind les enregistre : leur bit
 /// dans le masque qui trie les règles (constaté sur la sortie de Tailwind
 /// 4.3.5 : `hover`, `focus-visible`, `sm`, `md`, `lg`, `dark`, `print`).
-const VARIANTS: &[&str] = &["hover", "focus-visible", "sm", "md", "lg", "dark", "print"];
+pub const VARIANTS: &[&str] = &["hover", "focus-visible", "sm", "md", "lg", "dark", "print"];
 
 /// Palettes de Tailwind 4 absentes du thème Aura d'ExhaustiveUI.
 const MISSING_PALETTES: &[&str] = &["mauve", "olive", "mist", "taupe"];
@@ -369,6 +369,128 @@ pub fn theme_value(var: &str) -> Option<&'static str> {
     table().theme.get(var).copied()
 }
 
+/// Les classes du sous-ensemble, dans l'ordre de Tailwind.
+pub fn names() -> impl Iterator<Item = &'static str> {
+    table().names.iter().copied()
+}
+
+/// Échelle des espacements et des tailles (`p-*`, `gap-*`, `w-*`...).
+pub const SPACING: &[&str] = &[
+    "0", "0.5", "1", "1.5", "2", "2.5", "3", "3.5", "4", "5", "6", "7", "8", "9", "10", "11", "12", "14", "16", "20",
+    "24", "28", "32", "36", "40", "44", "48", "52", "56", "60", "64", "72", "80", "96",
+];
+
+/// Abréviations de [`families`] : (lettre, valeurs).
+pub fn family_tokens() -> [(&'static str, &'static [&'static str]); 3] {
+    [
+        ("S", SPACING),
+        ("C", crate::theme::PALETTES),
+        ("N", crate::theme::SHADES),
+    ]
+}
+
+/// Le sous-ensemble en familles (9 décembre 2026, catalogue des agents) :
+/// une ligne `{a,b}-{x,y}` par groupe de préfixes qui prennent les mêmes
+/// valeurs, `S`, `C` et `N` pour l'échelle des espacements, les palettes et
+/// les nuances, `a..b` pour une suite d'entiers ; puis les mots sans valeur.
+/// Calculé sur la table : il ne peut pas diverger (un test le redéplie et
+/// retrouve exactement les noms).
+pub fn families() -> String {
+    let palettes = crate::theme::PALETTES;
+    // Une classe de couleur dont la palette varie seule, pour les 22
+    // palettes : `bg-C-500`.
+    let pattern = |n: &str| -> Option<String> {
+        let segs: Vec<&str> = n.split('-').collect();
+        let i = segs.iter().position(|s| palettes.contains(s))?;
+        let mut p = segs.clone();
+        p[i] = "C";
+        Some(p.join("-"))
+    };
+    let mut count: HashMap<String, usize> = HashMap::new();
+    for n in names() {
+        if let Some(p) = pattern(n) {
+            *count.entry(p).or_default() += 1;
+        }
+    }
+    let mut items: Vec<String> = Vec::new();
+    for n in names() {
+        let item = match pattern(n) {
+            Some(p) if count[&p] == palettes.len() => p,
+            _ => n.to_string(),
+        };
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    // Préfixe et valeurs, dans l'ordre de la table.
+    let mut words: Vec<String> = Vec::new();
+    let mut stems: Vec<(String, Vec<String>)> = Vec::new();
+    for item in items {
+        match item.rsplit_once('-') {
+            Some((stem, value)) => match stems.iter_mut().find(|s| s.0 == stem) {
+                Some(s) => s.1.push(value.to_string()),
+                None => stems.push((stem.to_string(), vec![value.to_string()])),
+            },
+            None => words.push(item),
+        }
+    }
+    let mut groups: Vec<(Vec<String>, String)> = Vec::new();
+    for (stem, values) in stems {
+        let v = compress_values(&values);
+        match groups.iter_mut().find(|g| g.1 == v) {
+            Some(g) => g.0.push(stem),
+            None => groups.push((vec![stem], v)),
+        }
+    }
+    let mut out = String::new();
+    for (stems, values) in groups {
+        let head = if stems.len() == 1 {
+            stems[0].clone()
+        } else {
+            format!("{{{}}}", stems.join(","))
+        };
+        let tail = if values.contains(',') {
+            format!("{{{values}}}")
+        } else {
+            values
+        };
+        out.push_str(&format!("{head}-{tail}\n"));
+    }
+    out.push_str(&words.join(" "));
+    out.push('\n');
+    out
+}
+
+/// Valeurs d'un préfixe : abréviations `S`, `N`, suites `a..b`.
+fn compress_values(values: &[String]) -> String {
+    let mut rest: Vec<String> = values.to_vec();
+    let mut out: Vec<String> = Vec::new();
+    for (letter, list) in family_tokens() {
+        if letter != "C" && list.iter().all(|v| rest.iter().any(|r| r == v)) {
+            rest.retain(|r| !list.contains(&r.as_str()));
+            out.push(letter.to_string());
+        }
+    }
+    // Suites d'entiers consécutifs, trois au moins.
+    let mut i = 0;
+    while i < rest.len() {
+        let start = i;
+        while let (Ok(a), Some(Ok(b))) = (rest[i].parse::<u32>(), rest.get(i + 1).map(|s| s.parse::<u32>())) {
+            if b != a + 1 {
+                break;
+            }
+            i += 1;
+        }
+        if i - start >= 2 {
+            out.push(format!("{}..{}", rest[start], rest[i]));
+        } else {
+            out.extend(rest[start..=i].iter().cloned());
+        }
+        i += 1;
+    }
+    out.join(",")
+}
+
 /// La feuille preflight de Tailwind 4 (couche `base`), telle que le
 /// compilateur de Tailwind l'écrit, compactée, avec son en-tête de licence.
 pub fn preflight() -> &'static str {
@@ -389,6 +511,81 @@ pub fn preflight_vars() -> &'static [&'static str] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Redéplie `families()` : `{a,b}` donne chaque branche, `S`, `C`, `N`
+    /// leurs valeurs, `a..b` la suite.
+    fn unfold(text: &str) -> BTreeSet<String> {
+        let tokens = family_tokens();
+        let alts = |s: &str| -> Vec<String> {
+            let inner = s.strip_prefix('{').and_then(|s| s.strip_suffix('}')).unwrap_or(s);
+            let mut out = Vec::new();
+            for a in inner.split(',') {
+                if let Some((lo, hi)) = a.split_once("..") {
+                    let (lo, hi): (u32, u32) = (lo.parse().unwrap(), hi.parse().unwrap());
+                    out.extend((lo..=hi).map(|n| n.to_string()));
+                } else if let Some((_, list)) = tokens.iter().find(|t| t.0 == a) {
+                    out.extend(list.iter().map(|v| v.to_string()));
+                } else {
+                    out.push(a.to_string());
+                }
+            }
+            out
+        };
+        let mut out = BTreeSet::new();
+        for line in text.lines() {
+            if line.contains(' ') || !line.contains('-') {
+                out.extend(line.split(' ').map(str::to_string));
+                continue;
+            }
+            let (head, tail) = match line.rfind("-{") {
+                Some(i) if line.ends_with('}') => (&line[..i], &line[i + 1..]),
+                _ => line.rsplit_once('-').unwrap(),
+            };
+            for h in alts(head) {
+                for v in alts(tail) {
+                    let mut names = vec![String::new()];
+                    for seg in format!("{h}-{v}").split('-') {
+                        let choices: Vec<&str> = if seg == "C" {
+                            crate::theme::PALETTES.to_vec()
+                        } else {
+                            vec![seg]
+                        };
+                        names = names
+                            .iter()
+                            .flat_map(|n| {
+                                choices.iter().map(move |c| {
+                                    if n.is_empty() {
+                                        c.to_string()
+                                    } else {
+                                        format!("{n}-{c}")
+                                    }
+                                })
+                            })
+                            .collect();
+                    }
+                    out.extend(names);
+                }
+            }
+        }
+        out
+    }
+
+    /// Les familles redonnent exactement les noms de la table, en
+    /// quelques kilooctets.
+    #[test]
+    fn families_unfold_to_the_subset() {
+        let text = families();
+        let all: BTreeSet<String> = names().map(str::to_string).collect();
+        assert_eq!(all.len(), 2466);
+        let unfolded = unfold(&text);
+        let missing: Vec<&String> = all.difference(&unfolded).collect();
+        let extra: Vec<&String> = unfolded.difference(&all).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "missing {missing:?}, extra {extra:?}"
+        );
+        assert!(text.len() < 4_000, "{} bytes:\n{text}", text.len());
+    }
 
     fn build(list: &[&str]) -> Output {
         let set: BTreeSet<String> = list.iter().map(|s| s.to_string()).collect();

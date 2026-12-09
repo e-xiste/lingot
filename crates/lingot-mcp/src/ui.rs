@@ -1,0 +1,315 @@
+//! Catalogue des composants d'interface pour les agents (9 décembre 2026).
+//!
+//! Tout ce qui se calcule vient du code : composants, éléments, `type`,
+//! options, attributs posés, argument (`lingot_ui::components`), modules et
+//! poids (`lingot_ui::scripts`), clés et défauts de `[ui]`
+//! (`lingot_check::ir::UiConfig`), thèmes et palettes (`lingot_ui::theme`),
+//! utilitaires Tailwind (`lingot_ui::utilities::families`). Les règles, ce
+//! qui est obligatoire et l'exemple de chaque fiche viennent de
+//! `lingot_ui::guide`, vérifiés par les tests de ce crate.
+
+use lingot_syntax::diag::json_str;
+use lingot_ui::components::{self, COMPONENTS, Component};
+use lingot_ui::{guide, scripts, theme, utilities};
+
+/// Préfixe des fiches de composants.
+pub const SHEET_PREFIX: &str = "lingot://ui/composants/";
+
+/// Application où chaque exemple de fiche compile (décrite dans l'index) :
+/// `lingot.toml`, source, gabarit commun, page de connexion, fichier
+/// statique. L'exemple est le gabarit `home.html` de la page `/`.
+pub mod context {
+    pub const TOML: &str = "name = \"notes\"\n[server]\nport = 8101\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n";
+    pub const SOURCE: &str = "enum color ('gray', 'red', 'blue');
+table notes (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  title text not null,
+  body text not null default '',
+  color color not null default 'gray',
+  pinned bool not null default false,
+  due date,
+  scan file
+);
+view notes_list(q text = null) as
+  select n.id, n.title, n.color, n.due from notes n
+  where n.owner = session.user_id and (:q is null or contains(lower(n.title), lower(:q)))
+  order by n.title, n.id
+  page 20 sort (title, due);
+policy notes_list: authenticated;
+action add_note(title text, body text = '', color color = 'gray', pinned bool = false, due date = null, scan file = null) as
+begin
+  check length(:title) between 1 and 120 else 'title_length';
+  let note_id = insert into notes (owner, title, body, color, pinned, due, scan)
+    values (session.user_id, :title, :body, :color, :pinned, :due, :scan) returning id;
+  return :note_id as id;
+end;
+policy add_note: authenticated;
+action delete_note(id id) as
+begin
+  delete from notes where id = :id and owner = session.user_id;
+end;
+policy delete_note: authenticated;
+page \"/login\" () render \"login.html\" layout \"base.html\";
+page \"/\" (q text = null, sort text = null, cursor text = null)
+  load notes = notes_list(q => :q, sort => :sort, cursor => :cursor)
+  render \"home.html\" layout \"base.html\";
+";
+    pub const BASE: &str = "<!doctype html>\n<html lang=\"en\">\n<head><title>Notes</title></head>\n<body><h1>Notes</h1>{{> content}}</body>\n</html>\n";
+    pub const LOGIN: &str = "<form lingot-action=\"auth_login\"><label ui=\"label\">Email <input ui=\"input\" type=\"email\" name=\"email\"></label><label ui=\"label\">Password <input ui=\"input\" type=\"password\" name=\"password\"></label><button ui=\"button\">Sign in</button></form>\n";
+    /// `static/ada.png`, lu par l'exemple de `avatar`.
+    pub const STATIC: (&str, &[u8]) = ("ada.png", b"\x89PNG\r\n\x1a\n");
+}
+
+const CONTEXT: &str = "Contexte des exemples : `[ui]` ; `enum color ('gray','red','blue')` ; `table notes (id, owner, title, body, color, pinned bool, due date, scan file)` ; vue `notes_list(q)` en `page 20 sort (title, due)` ; actions `add_note(title, body, color, pinned, due, scan)` qui fait `return :note_id as id`, et `delete_note(id)` ; `page \"/\" (q, sort, cursor)` qui charge `notes = notes_list(q => :q, sort => :sort, cursor => :cursor)` dans un gabarit commun à `<html lang>`, `<title>` et `<h1>`.";
+
+/// Options d'un composant : `groupe a|b` ; une option seule de son groupe,
+/// nommée comme lui, s'écrit seule.
+fn options(c: &Component) -> String {
+    let groups: Vec<String> = c
+        .groups
+        .iter()
+        .map(|(g, opts)| {
+            let names: Vec<&str> = opts.iter().map(|o| o.0).collect();
+            if names.len() == 1 && names[0] == *g {
+                names[0].to_string()
+            } else {
+                format!("{g} {}", names.join("|"))
+            }
+        })
+        .collect();
+    if groups.is_empty() {
+        "aucune".into()
+    } else {
+        groups.join(" ; ")
+    }
+}
+
+fn elements(c: &Component) -> String {
+    let mut out: Vec<String> = c.elements.iter().map(|e| format!("`<{e}>`")).collect();
+    if !c.input_types.is_empty() {
+        let types: Vec<&str> = c.input_types.iter().copied().filter(|t| !t.is_empty()).collect();
+        let bare = if c.input_types.contains(&"") {
+            "sans `type` ou "
+        } else {
+            ""
+        };
+        out = vec![format!("`<input>` {bare}`type` {}", types.join(", "))];
+    }
+    out.join(" ou ")
+}
+
+/// Le module JavaScript d'un composant : (option qui l'appelle, module).
+fn module(c: &Component) -> Option<(Option<&'static str>, &'static scripts::Module)> {
+    for m in scripts::MODULES {
+        if c.base.contains(&m.class) {
+            return Some((None, m));
+        }
+        for (_, opts) in c.groups {
+            if let Some(o) = opts.iter().find(|o| o.1 == m.class) {
+                return Some((Some(o.0), m));
+            }
+        }
+    }
+    None
+}
+
+/// Attributs que Lingot pose sur le composant écrit sans option.
+fn set_by_lingot(c: &Component) -> Vec<&'static str> {
+    let mut value = c.name.to_string();
+    if components::ARGUMENT.iter().any(|a| a.0 == c.name) {
+        value.push_str(" x");
+    }
+    if c.name == "icon" {
+        value.push_str(" check");
+    }
+    let element = c.elements[0];
+    let input_type = c.input_types.first().copied().filter(|t| !t.is_empty());
+    let mut out: Vec<&'static str> = match components::expand(&value, element, input_type) {
+        Ok(e) => e.attrs.iter().map(|a| a.0).collect(),
+        Err(_) => Vec::new(),
+    };
+    if c.control {
+        out.extend(["aria-invalid", "aria-describedby"]);
+    }
+    if c.name == "icon" {
+        out.extend(["viewbox", "width", "height", "fill", "aria-hidden"]);
+    }
+    out
+}
+
+/// L'index : `[ui]`, une ligne par composant, règles communes, contexte.
+pub fn index() -> String {
+    let d = lingot_check::ir::UiConfig::default();
+    let others: Vec<&str> = theme::THEMES.iter().copied().filter(|t| *t != d.theme).collect();
+    let palettes: Vec<&str> = theme::PALETTES.iter().copied().filter(|p| *p != d.primary).collect();
+    let mut out = format!(
+        "# Composants d'interface\n\n`ui=\"<composant> <option>...\"` sur un élément HTML natif ; Lingot écrit la feuille (thème et utilitaires employés). Aucun `<script>`.\n\n## `[ui]` dans `lingot.toml`\n\n- `theme = \"{}\"` (défaut) ou {}.\n- `themes = \"lara nora\"` : autres thèmes au choix du visiteur, lien `/_lingot/theme/<nom>?then={{{{request.target}}}}`.\n- `primary = \"{}\"` (défaut) ou {}.\n- `dark = \"{}\"` (défaut : suit le visiteur, permet `dark:`), `light` ou `dark`.\n- Budgets (E0521) : `max_css_bytes = {}`, `max_css_gzip_bytes = {}`, `max_js_bytes = {}`, `max_js_gzip_bytes = {}`.\n\n## Composants\n\nNom, éléments, options (une par groupe). Fiche : `{SHEET_PREFIX}<nom>` ou outil `ui_component`.\n\n",
+        d.theme,
+        others.join(", "),
+        d.primary,
+        palettes.join(", "),
+        d.dark,
+        d.max_css_bytes,
+        d.max_css_gzip_bytes,
+        d.max_js_bytes,
+        d.max_js_gzip_bytes,
+    );
+    for c in COMPONENTS {
+        let els: Vec<String> = match c.input_types {
+            [t] if !t.is_empty() => vec![format!("<input type=\"{t}\">")],
+            _ => c.elements.iter().map(|e| format!("<{e}>")).collect(),
+        };
+        let opts = options(c);
+        out.push_str(&format!("- `{}` {}", c.name, els.join(" ")));
+        if opts != "aucune" {
+            out.push_str(&format!(" : {opts}"));
+        }
+        if let Some((_, m)) = module(c) {
+            out.push_str(&format!(" (JS `{}`)", m.name));
+        }
+        out.push('\n');
+    }
+    let variants: Vec<String> = utilities::VARIANTS.iter().map(|v| format!("`{v}:`")).collect();
+    out.push_str(&format!(
+        "\n## Règles communes\n\n- Page : `<html lang>`, `<title>`, un `<h1>` hors `{{{{#if}}}}` et `{{{{#each}}}}` ; `<img>` : `alt`, `width`, `height` (E0520).\n- `ui` littéral, composant et options connus, une option par groupe (E0517) ; ne pas écrire ce que Lingot pose.\n- Champ `ui` : un libellé (E0518) ; message d'erreur `<small ui=\"error\">` juste après.\n- `class` : utilitaires Tailwind 4 du sous-ensemble, variantes {} (E0519) ; familles : `lingot://ui/classes`, une classe : outil `ui_class`. Ni `ui-*`, ni interpolation.\n\n{CONTEXT}\n\nÉcran complet : `lingot://recettes/ecran-crud`.\n",
+        variants.join(" ")
+    ));
+    out
+}
+
+/// Les utilitaires Tailwind en familles.
+pub fn classes() -> String {
+    let tokens: Vec<String> = utilities::family_tokens()
+        .iter()
+        .map(|(l, v)| format!("- `{l}` : {}", v.join(" ")))
+        .collect();
+    let variants: Vec<String> = utilities::VARIANTS.iter().map(|v| format!("`{v}:`")).collect();
+    format!(
+        "# Classes Tailwind 4 de Lingot\n\nSous-ensemble fermé, noms et valeurs de Tailwind 4. `{{a,b}}-{{x,y}}` : chaque combinaison ; `a..b` : les entiers de a à b.\n\n{}\n\nVariantes, combinables : {} (`dark:` avec `[ui] dark = \"auto\"`). Ni `[valeur]`, ni `/opacité`, ni `!`, ni valeur négative (E0519). Une classe précise : outil `ui_class`.\n\n```\n{}```\n",
+        tokens.join("\n"),
+        variants.join(" "),
+        utilities::families()
+    )
+}
+
+/// Un nom de composant tel qu'un agent l'écrit : le composant, et l'alias
+/// suivi s'il y en a un.
+pub fn resolve(name: &str) -> Result<(&'static Component, Option<&'static str>), String> {
+    let name = name.trim().trim_start_matches("ui=").trim_matches('"');
+    if let Some(c) = components::component(name) {
+        return Ok((c, None));
+    }
+    if let Some((alias, target)) = components::ALIASES.iter().find(|a| a.0 == name)
+        && let Some(c) = components::component(target.split(' ').next().unwrap_or(target))
+    {
+        return Ok((c, Some(alias)));
+    }
+    let all: Vec<String> = COMPONENTS.iter().map(|c| format!("`{}`", c.name)).collect();
+    Err(match components::closest(name, COMPONENTS.iter().map(|c| c.name)) {
+        Some(n) => format!(
+            "unknown component `{}`; did you mean `{n}`? components: {}",
+            lingot_ui::shown(name),
+            all.join(", ")
+        ),
+        None => format!(
+            "unknown component `{}`; components: {}",
+            lingot_ui::shown(name),
+            all.join(", ")
+        ),
+    })
+}
+
+/// La fiche d'un composant.
+pub fn sheet(c: &Component) -> String {
+    let mut out = format!("# ui=\"{}\"\n\n{}\n\n- Élément : {}.\n", c.name, c.about, elements(c));
+    if let Some((_, what, _)) = components::ARGUMENT.iter().find(|a| a.0 == c.name) {
+        out.push_str(&format!("- Argument, juste après le nom : {what}.\n"));
+    }
+    if c.name == "icon" {
+        out.push_str("- Argument, juste après le nom : le nom de l'icône.\n");
+    }
+    out.push_str(&format!("- Options : {}.\n", options(c)));
+    let set = set_by_lingot(c);
+    if !set.is_empty() {
+        let list: Vec<String> = set.iter().map(|a| format!("`{a}`")).collect();
+        out.push_str(&format!("- Lingot pose {} : ne les écris pas.\n", list.join(", ")));
+    }
+    if let Some((option, m)) = module(c) {
+        let gz = lingot_ui::gzip::gzip(m.js.as_bytes()).len();
+        let when = option.map_or(String::new(), |o| format!(" avec `{o}`"));
+        out.push_str(&format!(
+            "- JavaScript{when} : module `{}`, {} o ({gz} o gzip), sur ses seules pages.\n",
+            m.name,
+            m.js.len()
+        ));
+    }
+    let g = guide::guide(c.name);
+    let mut required: Vec<String> = Vec::new();
+    if c.control {
+        required.push("un libellé non vide (E0518)".into());
+    }
+    if let Some(g) = g {
+        required.extend(g.required.iter().map(|r| format!("{} ({})", r.what, r.code)));
+    }
+    if !required.is_empty() {
+        out.push_str(&format!("- Obligatoire : {}.\n", required.join(" ; ")));
+    }
+    if let Some(g) = g {
+        for (code, rule) in g.rules {
+            if code.is_empty() {
+                out.push_str(&format!("- {rule}.\n"));
+            } else {
+                out.push_str(&format!("- {rule} ({code}).\n"));
+            }
+        }
+        out.push_str(&format!("\n```html\n{}\n```\n", g.example));
+    }
+    out
+}
+
+/// Fiche lue par son URI.
+pub fn read(uri: &str) -> Option<String> {
+    let name = uri.strip_prefix(SHEET_PREFIX)?;
+    components::component(name).map(sheet)
+}
+
+/// Outil `ui_component` : une ou plusieurs fiches. `Err` : message.
+pub fn component_tool(names: &str) -> Result<String, String> {
+    let mut out = Vec::new();
+    for name in names.split([' ', ',']).filter(|n| !n.is_empty()) {
+        let (c, alias) = resolve(name)?;
+        let mut text = String::new();
+        if let Some(a) = alias {
+            text.push_str(&format!("`{a}` → `ui=\"{}\"`\n\n", c.name));
+        }
+        text.push_str(&sheet(c));
+        out.push(text);
+    }
+    if out.is_empty() {
+        return Err("name a component, `dialog`, or several separated by spaces".into());
+    }
+    Ok(out.join("\n"))
+}
+
+/// Outil `ui_class` : le jugement de `lingot check` sur chaque classe.
+pub fn class_tool(classes: &str, dark: bool) -> String {
+    let refused: Vec<String> = classes
+        .split_ascii_whitespace()
+        .filter_map(|c| {
+            lingot_check::ui::class_verdict(c, dark).err().map(|(msg, fix)| {
+                format!(
+                    "{{\"class\":{},\"message\":{},\"fix\":{}}}",
+                    json_str(c),
+                    json_str(&msg),
+                    json_str(&fix)
+                )
+            })
+        })
+        .collect();
+    if refused.is_empty() {
+        "{\"ok\":true}".into()
+    } else {
+        format!("{{\"ok\":false,\"refused\":[{}]}}", refused.join(","))
+    }
+}
