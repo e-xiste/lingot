@@ -2,15 +2,34 @@
 //! Le flux DEFLATE vient de `miniz_oxide`, déjà compilé pour les images
 //! PNG ; l'en-tête et le CRC-32 tiennent en quelques lignes.
 
+/// Table du CRC-32 (polynôme 0xEDB88320), calculée à la compilation : un
+/// octet par pas au lieu d'un bit (rapport n° 52, B3 : huit fois moins de
+/// tours pour chaque page compressée).
+const CRC_TABLE: [u32; 256] = {
+    let mut table = [0u32; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut crc = i as u32;
+        let mut k = 0;
+        while k < 8 {
+            crc = if crc & 1 != 0 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+            k += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+};
+
 /// CRC-32 (polynôme 0xEDB88320) de `bytes`.
 pub fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in bytes {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
+        crc = (crc >> 8) ^ CRC_TABLE[((crc ^ u32::from(b)) & 0xff) as usize];
     }
     !crc
 }

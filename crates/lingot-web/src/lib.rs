@@ -17,6 +17,7 @@ pub mod live;
 pub mod monitor;
 pub mod multipart;
 pub mod oidc;
+mod pagecache;
 pub mod render;
 pub mod retention;
 pub mod router;

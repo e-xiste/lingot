@@ -25,15 +25,20 @@ impl Resp {
 }
 
 pub async fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)]) -> Resp {
+    post(port, method, path, headers, "").await
+}
+
+pub async fn post(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> Resp {
     let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let mut req = format!("{method} {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n");
     if method == "POST" {
-        req.push_str("content-length: 0\r\n");
+        req.push_str(&format!("content-length: {}\r\n", body.len()));
     }
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str("\r\n");
+    req.push_str(body);
     s.write_all(req.as_bytes()).await.unwrap();
     let mut raw = Vec::new();
     s.read_to_end(&mut raw).await.unwrap();
@@ -179,4 +184,117 @@ async fn rapport_52_m4_favicon() {
     let r = get(s.port, "/favicon.ico", &[]).await;
     assert_eq!(r.status, 200, "{}", r.head);
     assert!(r.text().contains("<h1>icon</h1>"), "{}", r.text());
+}
+
+const NOT_FOUND: &str = "{{#head}}<title>{{t 'nf.title'}}</title>{{/head}}<h1>{{t 'nf.title'}}</h1><p><a id=\"home\" href=\"/\">{{t 'nf.home'}}</a></p>";
+
+/// B1 : `templates/404.html`, dans la mise en page, dans la langue du
+/// chemin, jamais indexée ; son `{{#head}}` remplace celui de la mise en
+/// page. Les autres erreurs gardent la phrase de Lingot.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rapport_52_b1_the_application_has_its_own_not_found_page() {
+    let mut files = site(
+        "page \"/\" (slug text = 'home') render \"p.html\" layout \"base.html\";\npage \"/n/{n}\" (n int, slug text = 'x') render \"p.html\" layout \"base.html\";\n",
+    );
+    files.retain(|f| !f.0.starts_with("messages/"));
+    files.push(("templates/404.html", NOT_FOUND));
+    files.push((
+        "messages/fr.toml",
+        "app.name = \"Site\"\nnf.title = \"Page introuvable\"\nnf.home = \"Accueil\"\n",
+    ));
+    files.push((
+        "messages/en.toml",
+        "app.name = \"Site\"\nnf.title = \"Page not found\"\nnf.home = \"Home\"\n",
+    ));
+    let s = start("b1", &files).await;
+    for (path, title, home) in [
+        ("/nope", "Page introuvable", "/"),
+        ("/en/nope", "Page not found", "/en/"),
+        ("/en/p/..", "Page not found", "/en/"),
+    ] {
+        let r = get(s.port, path, &[]).await;
+        let body = r.text();
+        assert_eq!(r.status, 404, "{path}");
+        assert_eq!(r.header("x-robots-tag"), Some("noindex"), "{path}");
+        assert_eq!(r.header("x-lingot-error"), Some("no_route"), "{path}");
+        assert_eq!(r.header("cache-control"), Some("no-store"), "{path}");
+        assert!(body.contains(&format!("<title>{title}</title>")), "{path}: {body}");
+        assert_eq!(body.matches("<title>").count(), 1, "{body}");
+        assert!(body.contains(&format!("<h1>{title}</h1>")), "{body}");
+        assert!(body.contains(&format!("id=\"home\" href=\"{home}\"")), "{body}");
+        assert!(body.contains("<main>"), "dans la mise en page : {body}");
+        assert!(!body.contains("data-lingot-status"), "{body}");
+    }
+    // Un paramètre mal formé (400) garde la phrase de Lingot, non indexée.
+    let r = get(s.port, "/n/abc", &[]).await;
+    assert_eq!(r.status, 400);
+    assert_eq!(r.header("x-robots-tag"), Some("noindex"));
+    assert!(r.text().contains("data-lingot-status=\"400\""), "{}", r.text());
+}
+
+const CACHE_SOURCE: &str = "table notes (id id primary key, title text not null);
+view count_notes() returns one as select count(*) as n from notes s scan (notes);
+policy count_notes: public;
+action add_note(title text) as begin insert into notes (title) values (:title); end;
+policy add_note: public;
+expose action add_note as post \"/api/notes\";
+page \"/\" () load c = count_notes() cache interval '1 hour' render \"count.html\" layout \"base.html\";
+";
+
+/// B2 et B3 : une page `cache` se garde au CDN (`s-maxage`), se revalide
+/// au navigateur ; sa réponse est gardée rendue et compressée, et tombe à
+/// la première écriture.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rapport_52_b2_b3_a_cached_page_is_kept_until_a_write() {
+    let mut files = site(CACHE_SOURCE);
+    let long: &'static str = Box::leak(
+        format!(
+            "<h1 id=\"n\">[{{{{c.n}}}}]</h1>{}",
+            "<p>{{t 'app.name'}}</p>".repeat(80)
+        )
+        .into_boxed_str(),
+    );
+    files.push(("templates/count.html", long));
+    files.retain(|f| f.0 != "templates/p.html");
+    let s = start("b3", &files).await;
+    let first = get(s.port, "/", &[]).await;
+    assert_eq!(first.status, 200, "{}", first.text());
+    assert_eq!(
+        first.header("cache-control"),
+        Some("public, max-age=0, must-revalidate, s-maxage=3600")
+    );
+    assert!(first.text().contains("[0]"), "{}", first.text());
+    let etag = first.header("etag").unwrap().to_string();
+    // Même réponse, même `ETag` ; 304 avec lui.
+    let again = get(s.port, "/", &[]).await;
+    assert_eq!(again.body, first.body);
+    assert_eq!(again.header("etag"), Some(etag.as_str()));
+    let fresh = get(s.port, "/", &[("if-none-match", &etag)]).await;
+    assert_eq!(fresh.status, 304);
+    assert!(fresh.body.is_empty());
+    assert_eq!(fresh.header("content-language"), Some("fr"));
+    // Compressée une fois : même corps compressé, son propre `ETag`.
+    let gz1 = get(s.port, "/", &[("accept-encoding", "gzip")]).await;
+    let gz2 = get(s.port, "/", &[("accept-encoding", "gzip")]).await;
+    assert_eq!(gz1.header("content-encoding"), Some("gzip"));
+    assert_eq!(gz1.body, gz2.body);
+    let gz_tag = gz1.header("etag").unwrap().to_string();
+    assert_eq!(gz_tag, format!("{}-gz\"", etag.trim_end_matches('"')));
+    let fresh = get(s.port, "/", &[("accept-encoding", "gzip"), ("if-none-match", &gz_tag)]).await;
+    assert_eq!(fresh.status, 304);
+    // Une écriture : la page est rendue de nouveau.
+    let w = post(
+        s.port,
+        "POST",
+        "/api/notes",
+        &[("content-type", "application/json")],
+        "{\"title\":\"a\"}",
+    )
+    .await;
+    assert_eq!(w.status, 200, "{}", w.text());
+    let after = get(s.port, "/", &[]).await;
+    assert!(after.text().contains("[1]"), "{}", after.text());
+    assert_ne!(after.header("etag"), Some(etag.as_str()));
+    let fresh = get(s.port, "/", &[("if-none-match", &etag)]).await;
+    assert_eq!(fresh.status, 200);
 }

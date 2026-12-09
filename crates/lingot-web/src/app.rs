@@ -148,6 +148,8 @@ pub struct Live {
     secrets: HashMap<String, String>,
     /// Compteurs de la supervision, une entrée par route déclarée.
     pub routes: Arc<crate::monitor::Routes>,
+    /// Réponses gardées des pages `cache` (rapport n° 52, B3).
+    page_cache: crate::pagecache::PageCache,
 }
 
 /// Curseur donné au moteur quand celui de la requête n'est pas signé pour
@@ -267,6 +269,7 @@ impl Live {
             publics,
             gate,
             secrets: secrets.into_iter().collect(),
+            page_cache: Default::default(),
         }
     }
 
@@ -594,40 +597,63 @@ fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     r
 }
 
-/// Une page `cache` (9 décembre 2026) : `Cache-Control: public` avec sa
-/// durée, un `ETag` fort sur le corps envoyé (`-gz` pour la forme
-/// compressée, qui est un autre corps), 304 si le client l'a déjà. Le corps
-/// ne varie pas d'un visiteur à l'autre : ni jeton CSRF, ni session, ni
-/// message d'action (vérifié à la compilation, E0523).
-fn cached_page(headers: &HeaderMap, secs: u32, body: String, extra: impl FnOnce(&mut Resp)) -> Resp {
-    let digest = lingot_exec::auth::sha256(body.as_bytes());
-    let mut hex = String::with_capacity(34);
-    for b in &digest[..10] {
-        hex.push_str(&format!("{b:02x}"));
+/// Une page `cache` (9 décembre 2026), servie depuis sa réponse gardée
+/// (rapport n° 52, B3) : un `ETag` fort sur le corps envoyé (`-gz` pour la
+/// forme compressée, qui est un autre corps), 304 si le client l'a déjà.
+/// Le corps ne varie pas d'un visiteur à l'autre : ni jeton CSRF, ni
+/// session, ni message d'action (vérifié à la compilation, E0523).
+///
+/// Rapport n° 52, B2 : un cache partagé (CDN) la garde la durée déclarée
+/// (`s-maxage`) ; le navigateur la revalide à chaque usage (`max-age=0,
+/// must-revalidate`), 304 tant qu'elle n'a pas changé : un redéploiement
+/// se voit tout de suite, sauf à travers un CDN qui la garde encore.
+fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry, program: &Program) -> Resp {
+    let gzip = page.gzip.as_ref().filter(|_| accepts_gzip(headers));
+    let etag = if gzip.is_some() {
+        format!("\"{}-gz\"", page.hex)
+    } else {
+        format!("\"{}\"", page.hex)
+    };
+    let mut r = html(
+        if etag_matches(headers, &etag) {
+            StatusCode::NOT_MODIFIED
+        } else {
+            StatusCode::OK
+        },
+        String::new(),
+    );
+    if r.status() == StatusCode::OK {
+        match gzip {
+            Some(gz) => {
+                *r.body_mut() = Full::new(gz.clone());
+                r.headers_mut()
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            }
+            None => *r.body_mut() = Full::new(page.body.clone()),
+        }
     }
-    let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
-    let etag = if gzip {
-        format!("\"{hex}-gz\"")
-    } else {
-        format!("\"{hex}\"")
-    };
-    let mut r = if etag_matches(headers, &etag) {
-        let mut r = html(StatusCode::NOT_MODIFIED, String::new());
-        r.headers_mut()
-            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-        r
-    } else {
-        html_negotiated(headers, StatusCode::OK, body)
-    };
-    extra(&mut r);
+    content_language(program, page.lang, &mut r);
     let h = r.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age={secs}")) {
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age=0, must-revalidate, s-maxage={secs}")) {
         h.insert(header::CACHE_CONTROL, v);
     }
     if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
     }
     r
+}
+
+/// Rend gardable le corps d'une page `cache` : son empreinte (SHA-256,
+/// 10 octets) et sa forme compressée, une fois, au niveau le plus haut.
+fn keep_page(body: String, lang: usize) -> crate::pagecache::Entry {
+    let digest = lingot_exec::auth::sha256(body.as_bytes());
+    let mut hex = String::with_capacity(20);
+    for b in &digest[..10] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let gzip = (body.len() >= HTML_GZIP_MIN).then(|| Bytes::from(lingot_ui::gzip::gzip(body.as_bytes())));
+    crate::pagecache::Entry::new(hex, Bytes::from(body), gzip, lang)
 }
 
 /// Garde de dernière main (9 décembre 2026) : une réponse qui pose un
@@ -1056,6 +1082,9 @@ pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
     body.push_str("</body></html>");
     let fallback = status.as_str().to_string();
     let mut r = mark(html(status, body), if reason.is_empty() { &fallback } else { reason });
+    // Rapport n° 52, B1 : une page d'erreur n'est jamais indexée.
+    r.headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     r.extensions_mut().insert(ErrorMain(main));
     r
 }
@@ -1963,7 +1992,17 @@ impl App {
             lang,
             theme,
         }
-        .template(&el.template, el.nvars);
+        .template(
+            // Rapport n° 52, B1 : la page « introuvable » de l'application.
+            match &el.not_found {
+                Some((ops, _)) if resp.status() == StatusCode::NOT_FOUND => ops,
+                _ => &el.template,
+            },
+            match &el.not_found {
+                Some((_, nvars)) if resp.status() == StatusCode::NOT_FOUND => *nvars,
+                _ => el.nvars,
+            },
+        );
         let body = with_theme(program, theme, body);
         let (parts, _) = resp.into_parts();
         let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
@@ -2666,6 +2705,16 @@ impl App {
             }
             None => query,
         };
+        // Rapport n° 52, B3 : la réponse gardée, tant qu'aucune écriture
+        // n'est venue et que sa durée court. Lue avant le rendu, la
+        // génération rend l'entrée échue si une écriture arrive pendant.
+        let generation = self.generation.load(Ordering::Acquire);
+        let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
+        if let (Some(secs), Some(key)) = (page.cache, &cache_key)
+            && let Some(kept) = live.page_cache.get(key, generation)
+        {
+            return cached_page(headers, secs, &kept, program);
+        }
         let Loaded {
             client,
             params,
@@ -2766,9 +2815,12 @@ impl App {
             body
         };
         let body = with_ui_scripts(program, body);
-        if let Some(secs) = page.cache {
+        if let (Some(secs), Some(key)) = (page.cache, cache_key) {
             // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
-            return cached_page(headers, secs, body, |r| content_language(program, lang, r));
+            let kept = keep_page(body, lang);
+            let resp = cached_page(headers, secs, &kept, program);
+            live.page_cache.put(key, generation, secs, kept);
+            return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
         content_language(program, lang, &mut resp);

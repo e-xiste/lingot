@@ -1548,6 +1548,10 @@ pub struct ErrorLayout {
     pub loads: Vec<Load>,
     pub template: Vec<Op>,
     pub nvars: usize,
+    /// Rapport n° 52 : la mise en page avec `templates/404.html` à la place
+    /// de `{{> content}}` (et son `{{#head}}`), et son nombre de variables.
+    /// Rendue pour une réponse 404.
+    pub not_found: Option<(Vec<Op>, usize)>,
 }
 
 /// `download "<chemin>" (...) from <vue>(...)` : route `GET` qui rend en

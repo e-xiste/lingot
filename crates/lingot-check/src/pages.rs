@@ -657,6 +657,30 @@ pub fn compile_pages(
         );
     }
 
+    // Rapport n° 52, B1 : `404.html` se rend dans la mise en page de la page
+    // de connexion (celle d'une route inconnue) ; sans elle, il ne servirait
+    // jamais.
+    if let (Some(cfg), Some((t, file))) = (config, templates.get(NOT_FOUND))
+        && !t.broken
+        && c.errs.is_empty()
+    {
+        let host = out
+            .iter()
+            .find(|p| p.path == cfg.login_page)
+            .and_then(|p| p.error_layout)
+            .and_then(|i| error_layouts.get(i));
+        if host.is_none_or(|el| el.not_found.is_none()) {
+            c.err(
+                "E0506",
+                Span::new(*file, 1, 1),
+                format!(
+                    "`templates/{NOT_FOUND}` is never shown: the login page \"{}\" has no layout that error pages can use",
+                    cfg.login_page
+                ),
+                "give the login page a `layout` whose `load`s are declared by `layout` (no page parameter, no load of the page): Lingot renders `404.html` in it, in place of `{{> content}}`",
+            );
+        }
+    }
     // Téléchargements : des routes `GET`, dans l'espace des pages.
     let mut dls = Vec::new();
     for d in downloads {
@@ -2374,13 +2398,31 @@ fn error_layout(
     let clean = c.errs.len() == before;
     c.errs.truncate(before);
     let ops = ops.filter(|_| clean)?;
+    let nvars = env.nvars;
+    // Rapport n° 52, B1 : `templates/404.html`, la page « introuvable » de
+    // l'application, compilée à la place de `{{> content}}` avec les seuls
+    // chargements de la mise en page. Ses erreurs sont les siennes : elles
+    // sont signalées (une fois par mise en page, les doublons tombent).
+    let not_found = match templates.get(NOT_FOUND) {
+        Some((page, _)) if !page.broken => {
+            env.nvars = 0;
+            env.error_slot = false;
+            env.page_file = NOT_FOUND;
+            compile_nodes(c, &mut env, tpl, &tpl.nodes, Some(page)).map(|ops| (merge_text(ops), env.nvars))
+        }
+        _ => None,
+    };
     Some(ErrorLayout {
         file: lname.to_string(),
         loads,
         template: merge_text(ops),
-        nvars: env.nvars,
+        nvars,
+        not_found,
     })
 }
+
+/// Rapport n° 52, B1 : le gabarit de la page « introuvable » (404).
+pub const NOT_FOUND: &str = "404.html";
 
 fn find_template<'t>(
     c: &mut Compiler,
