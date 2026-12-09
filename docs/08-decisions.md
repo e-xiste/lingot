@@ -2899,3 +2899,20 @@ Point 4 de la feuille de route des sites publics, puis la preuve qu'elle visait 
 **Tests.** Ajoutés : `crates/lingot-check/tests/code_blocks.rs` (10, dont la barre finale à la vérification), `lingot_syntax::highlight::tests` (6), `crates/lingot-web/tests/trailing_slash.rs` (1). Aucun test existant modifié.
 
 **Ressources MCP.** `spec.md` 19 489 → 19 498 octets (une mention, payée par un exemple raccourci) ; recette `site` 1 952 → 1 994 ; fiche E0120 495 octets.
+
+## Feuille de route : déployer une application Lingot, à étudier (9 décembre 2026)
+
+Remarque de l'utilisateur : il faudra peut-être proposer un Dockerfile et une chaîne de déploiement pour une application Lingot. Inscrit à la feuille de route (section 3), en « À étudier ».
+
+Premières pistes, à revoir le moment venu :
+- **Des binaires publiés.** L'image d'une application ne devrait pas compiler Lingot : aujourd'hui `demo/Dockerfile` recompile le binaire, ce qui prend plusieurs minutes. Des binaires publiés, versionnés et vérifiés par empreinte, éviteraient cela.
+- **Une image minimale** : le binaire, la source de l'application et un utilisateur non privilégié, la base dans un volume.
+- **Une chaîne dans cet ordre** :
+  1. `lingot check` ;
+  2. la construction de l'image ;
+  3. `lingot migrate --dry-run`, qui montre le plan et refuse une suppression non voulue ;
+  4. une sauvegarde à chaud ;
+  5. la mise en ligne.
+
+  La mise à jour sans coupure reste l'élément de feuille de route « Configuration de production ».
+- **Le tout fourni à l'agent par une recette MCP**, ou produit par une commande, sans fichier que l'agent doive inventer.
