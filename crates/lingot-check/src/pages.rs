@@ -3887,6 +3887,30 @@ fn compile_nodes(
                         "an autosave would overwrite a change made elsewhere: give the row a `version int not null default 0` column, send it in a hidden field, and check it first, `check exists (select 1 from notes n where n.id = :id and n.version = :version) else 'stale' status 409;`, then `update notes set ..., version = :version + 1 where ...`",
                     );
                     ok = false;
+                } else if info.autosave && !guards_version(action) {
+                    // Rapport n° 54, m9 : un `status 409` qui ne compare
+                    // rien (`check 1 = 1 ...`) ne protège pas la ligne.
+                    let table = action
+                        .stmts
+                        .iter()
+                        .find_map(|s| match s {
+                            CStmt::Update { table, .. } => c.schema.tables.get(*table).map(|t| t.name.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| "notes".into());
+                    let a = table.chars().next().unwrap_or('t');
+                    c.err(
+                        "E0517",
+                        info.span,
+                        format!(
+                            "`ui=\"form autosave\"` calls action `{}`, whose conflict code (`status 409`) checks no version of the row it updates",
+                            action.name
+                        ),
+                        format!(
+                            "compare a column of the row to a parameter in the `check ... status 409`, before the `update` that writes that column: `check exists (select 1 from {table} {a} where {a}.id = :id and {a}.version = :version) else 'stale' status 409;` then `update {table} set ..., version = :version + 1 where id = :id;`"
+                        ),
+                    );
+                    ok = false;
                 }
                 match (a, t) {
                     (Some(attrs), Some(then)) => out.push(Op::Form {
@@ -3901,6 +3925,130 @@ fn compile_nodes(
         }
     }
     ok.then_some(out)
+}
+
+/// Rapport n° 54, m9 : l'action d'un `ui="form autosave"` protège-t-elle sa
+/// ligne par une version ? Il faut un `check ... status 409` qui compare
+/// (`=`), en conjonction, une colonne d'une table lue à un paramètre de
+/// l'action, et, plus loin dans l'action, un `update` de cette table qui
+/// écrit cette colonne. Formes reconnues :
+/// - `check exists (select 1 from t x where x.id = :id and x.version = :version)` ;
+/// - `check (select x.version from t x where x.id = :id) = :version` ;
+/// - `let v = select x.version from t x where ...; check :v = :version`.
+///
+/// Limite : c'est une heuristique sur la forme, pas une preuve. Elle ne
+/// vérifie pas que la ligne lue par le `check` est celle que l'`update`
+/// écrit (les deux `where` peuvent désigner des lignes différentes), ni que
+/// la nouvelle valeur de la colonne diffère de l'ancienne (`set version =
+/// :version` passe et laisse deux onglets s'écraser), ni que le `check`
+/// s'applique dans toutes les branches. Une comparaison sous `or` ou `not`,
+/// ou par une sous-requête imbriquée, n'est pas reconnue (refus).
+fn guards_version(action: &Action) -> bool {
+    let n = action.params.len();
+    // (rang de l'instruction, table, colonne) de chaque colonne écrite par
+    // un `update`.
+    let mut written: Vec<(usize, usize, usize)> = Vec::new();
+    // Variables `let` lues d'une colonne : (variable, table, colonne).
+    let mut lets: Vec<(usize, usize, usize)> = Vec::new();
+    for (i, s) in action.stmts.iter().enumerate() {
+        match s {
+            CStmt::Update { table, sets, .. } => written.extend(sets.iter().map(|(col, _)| (i, *table, *col))),
+            CStmt::LetSelect { param, query } => {
+                if let Some(tc) = projected_col(query) {
+                    lets.push((*param, tc.0, tc.1));
+                }
+            }
+            _ => {}
+        }
+    }
+    action.stmts.iter().enumerate().any(|(i, s)| match s {
+        CStmt::Check { cond, code } if action.status_of(code) == 409 => {
+            let mut found = Vec::new();
+            versioned(cond, n, &lets, &mut found);
+            // La colonne 0 est l'`id` : comparée, elle désigne la ligne
+            // sans dire sa version.
+            found
+                .iter()
+                .any(|&(t, col)| col != 0 && written.iter().any(|&(j, wt, wc)| j > i && wt == t && wc == col))
+        }
+        _ => false,
+    })
+}
+
+/// Table et colonne qu'une requête rend, si elle ne rend qu'une colonne
+/// d'une de ses tables.
+fn projected_col(q: &Query) -> Option<(usize, usize)> {
+    match q.project.as_slice() {
+        [CExpr::Col { slot, col }] => q.steps.iter().find(|s| s.slot == *slot).map(|s| (s.table, *col)),
+        _ => None,
+    }
+}
+
+/// Paires (table, colonne) qu'une condition compare à un paramètre de
+/// l'action (rang inférieur à `n`), en conjonction seulement.
+fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<(usize, usize)>) {
+    let param = |e: &CExpr| matches!(e, CExpr::Param(p) if *p < n);
+    match e {
+        CExpr::And(items) => {
+            for x in items {
+                versioned(x, n, lets, out);
+            }
+        }
+        CExpr::Exists { query, negated: false } => {
+            let table = |slot: usize| query.steps.iter().find(|s| s.slot == slot).map(|s| s.table);
+            for step in &query.steps {
+                if let Access::Range { eq, eq_cols, .. } = &step.access {
+                    for (v, col) in eq.iter().zip(eq_cols) {
+                        if param(v) {
+                            out.push((step.table, *col));
+                        }
+                    }
+                }
+                let mut conds: Vec<&CExpr> = Vec::new();
+                for c in step.on.iter().chain(&step.post) {
+                    flatten_and(c, &mut conds);
+                }
+                for c in conds {
+                    if let CExpr::Cmp(ast::CmpOp::Eq, a, b) = c {
+                        for (x, y) in [(a, b), (b, a)] {
+                            if let CExpr::Col { slot, col } = x.as_ref()
+                                && param(y)
+                                && let Some(t) = table(*slot)
+                            {
+                                out.push((t, *col));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        CExpr::Cmp(ast::CmpOp::Eq, a, b) => {
+            for (x, y) in [(a, b), (b, a)] {
+                if !param(y) {
+                    continue;
+                }
+                match x.as_ref() {
+                    CExpr::Scalar(q) => out.extend(projected_col(q)),
+                    CExpr::Param(l) if *l >= n => {
+                        out.extend(lets.iter().filter(|v| v.0 == *l).map(|v| (v.1, v.2)));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+fn flatten_and<'a>(e: &'a CExpr, out: &mut Vec<&'a CExpr>) {
+    match e {
+        CExpr::And(items) => {
+            for x in items {
+                flatten_and(x, out);
+            }
+        }
+        e => out.push(e),
+    }
 }
 
 /// E0513 : un `<img src>` qui désigne à coup sûr un `download` servi en

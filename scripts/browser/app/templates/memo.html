@@ -1,0 +1,12 @@
+<h1>Memo {{memo.id}}</h1>
+<form ui="form autosave" lingot-action="save_memo" class="flex flex-col gap-2" data-form-offline="Offline." data-form-failed="Not saved." data-form-expired="Session expired." data-form-gone="This memo no longer exists." data-form-too-large="Too long." data-form-saving="Saving…" data-form-saved="Saved." data-form-conflict="Changed in another window: the latest version is shown, your text below." data-form-kept="Your text, not saved:">
+  <input type="hidden" name="id" value="{{memo.id}}">
+  <input type="hidden" name="version" value="{{memo.version}}">
+  <label ui="label">Text <textarea ui="textarea fluid" name="body" rows="4">{{memo.body}}</textarea></label>
+  <small ui="error">300 characters at most.</small>
+  <div><button ui="button outlined">Save now</button></div>
+</form>
+<form lingot-action="drop_memo" lingot-then="/memos">
+  <input type="hidden" name="id" value="{{memo.id}}">
+  <button ui="button danger">Delete</button>
+</form>

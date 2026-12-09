@@ -209,6 +209,63 @@ pub fn cut(html: &str, action: &str, rank: u32) -> String {
     out
 }
 
+/// Champs que Lingot pose dans chaque formulaire : ils ne désignent pas une
+/// ligne.
+const OWN: &[&str] = &["_csrf", "_back", "_then", "_form"];
+
+/// Comme [`cut`], mais le formulaire est celui de l'action dont les champs
+/// cachés ressemblent le plus aux champs envoyés (`sent`) : le plus de
+/// paires égales, à égalité le plus proche du rang `rank` (rapport n° 54,
+/// M3). Un autre visiteur qui ajoute ou retire une ligne change les rangs,
+/// pas l'identifiant caché d'une ligne. Rend aussi le rang retenu (0 si la
+/// page n'a aucun formulaire de l'action).
+pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String)]) -> (String, u32) {
+    let target = format!("/_action/{action}");
+    let wanted: Vec<(&str, String)> = sent
+        .iter()
+        .filter(|(k, _)| !OWN.contains(&k.as_str()))
+        .map(|(k, v)| {
+            let mut e = String::with_capacity(v.len());
+            crate::text::esc_attr(v, &mut e);
+            (k.as_str(), e)
+        })
+        .collect();
+    let mut best: Option<(usize, u32, u32)> = None;
+    let mut count = 0u32;
+    let mut at = 0;
+    while let Some(t) = next_tag(html, at) {
+        at = t.end;
+        if t.closing || t.name != "form" || t.attr("action") != Some(target.as_str()) {
+            continue;
+        }
+        count += 1;
+        let end = element_end(html, &t);
+        let mut score = 0usize;
+        let mut i = t.end;
+        while let Some(x) = next_tag(html, i) {
+            if x.start >= end {
+                break;
+            }
+            i = x.end;
+            if x.closing || x.name != "input" || x.attr("type") != Some("hidden") {
+                continue;
+            }
+            let (Some(n), Some(v)) = (x.attr("name"), x.attr("value")) else {
+                continue;
+            };
+            if wanted.iter().any(|(k, w)| *k == n && w == v) {
+                score += 1;
+            }
+        }
+        let distance = count.abs_diff(rank);
+        if best.is_none_or(|(s, d, _)| score > s || (score == s && distance < d)) {
+            best = Some((score, distance, count));
+        }
+    }
+    let chosen = best.map_or(0, |b| b.2);
+    (cut(html, action, chosen.max(1)), chosen)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,6 +298,35 @@ mod tests {
             h.starts_with("<template data-part=\"form\" data-count=\"2\"></template><template data-part=\"live\">")
         );
         assert!(cut(PAGE, "nothing", 1).starts_with("<template data-part=\"form\" data-count=\"0\"></template>"));
+    }
+
+    #[test]
+    fn the_sent_form_is_found_by_its_hidden_fields_not_its_rank() {
+        let page = "<body>\
+<form method=\"post\" action=\"/_action/edit\"><input type=\"hidden\" name=\"_form\" value=\"1\"><input type=\"hidden\" name=\"id\" value=\"7\"><input type=\"hidden\" name=\"version\" value=\"3\"><input name=\"a\"></form>\
+<form method=\"post\" action=\"/_action/edit\"><input type=\"hidden\" name=\"_form\" value=\"2\"><input type=\"hidden\" name=\"id\" value=\"5\"><input type=\"hidden\" name=\"version\" value=\"9\"><input name=\"a\"></form>\
+<form method=\"post\" action=\"/_action/edit\"><input type=\"hidden\" name=\"_form\" value=\"3\"><input type=\"hidden\" name=\"id\" value=\"a&amp;b\"><input name=\"a\"></form>\
+</body>";
+        let sent = |id: &str, v: &str| {
+            vec![
+                ("_form".to_string(), "1".to_string()),
+                ("id".to_string(), id.to_string()),
+                ("version".to_string(), v.to_string()),
+                ("a".to_string(), "x".to_string()),
+            ]
+        };
+        // Rang 1 envoyé, mais la ligne 5 est maintenant la deuxième ; sa
+        // version a changé (l'action l'a écrite).
+        let (f, k) = cut_matching(page, "edit", 1, &sent("5", "10"));
+        assert_eq!(k, 2);
+        assert!(f.contains("value=\"5\""), "{f}");
+        assert!(f.starts_with("<template data-part=\"form\" data-count=\"3\">"));
+        // Valeur échappée dans la page.
+        assert_eq!(cut_matching(page, "edit", 1, &sent("a&b", "0")).1, 3);
+        // Rien de commun : le rang envoyé, borné par la page.
+        assert_eq!(cut_matching(page, "edit", 2, &sent("99", "0")).1, 2);
+        assert_eq!(cut_matching(page, "edit", 9, &sent("99", "0")).1, 3);
+        assert_eq!(cut_matching(page, "other", 1, &sent("5", "0")).1, 0);
     }
 
     #[test]

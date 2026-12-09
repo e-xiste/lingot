@@ -1,0 +1,20 @@
+<h1>Memos</h1>
+<ul lingot-live class="flex flex-col gap-2">{{#each memos.rows as m}}<li>{{m.body}}</li>{{/each}}</ul>
+{{#each memos.rows as m}}
+<form ui="form" lingot-action="edit_memo" class="flex flex-col gap-2" data-form-offline="Offline." data-form-failed="Not saved." data-form-expired="Session expired." data-form-gone="Gone.">
+  <input type="hidden" name="id" value="{{m.id}}">
+  <label ui="label">Memo {{m.id}} <textarea ui="textarea fluid" name="body" rows="2">{{m.body}}</textarea></label>
+  <small ui="error">Between 2 and 200 characters.</small>
+  <div><button ui="button">Rename</button></div>
+</form>
+{{/each}}
+<button ui="button" commandfor="new" command="show-modal">New memo</button>
+<dialog ui="dialog" id="new" aria-labelledby="new-title">
+  <h2 id="new-title">New memo</h2>
+  <form ui="form" lingot-action="add_memo" class="flex flex-col gap-2" data-form-offline="Offline." data-form-failed="Not added." data-form-expired="Session expired.">
+    <label ui="label">Text <textarea ui="textarea fluid" name="body" rows="2"></textarea></label>
+    <small ui="error">Between 2 and 200 characters.</small>
+    <div><button ui="button">Add</button></div>
+  </form>
+</dialog>
+{{#if request.result.id}}<div ui="toast success"><p>Memo added.</p></div>{{/if}}

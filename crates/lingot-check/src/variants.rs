@@ -158,7 +158,7 @@ pub fn merge(
                         )
                     },
                 ),
-                "the versions of a template in each language have the same links to the site, forms, values (`{{x}}`, `{{#each}}`), inclusions and `{{#head}}`: write the same ones in each, and translate only the text",
+                "the versions of a template in each language have the same links to the site, forms, components (`ui=\"...\"`), values (`{{x}}`, `{{#each}}`), inclusions and `{{#head}}`: write the same ones in each, and translate only the text",
             ));
         }
         if !same {

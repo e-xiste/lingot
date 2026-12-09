@@ -2,7 +2,7 @@
 <p class="text-surface-500 dark:text-surface-400">A form marked <code>ui="form"</code> is sent in the background: errors appear next to their field, the focus goes to the first one, and a field is checked as soon as you leave it, with the rules of the action. Without JavaScript, the same form posts and comes back as usual.</p>
 <section ui="card" class="flex flex-col gap-4" aria-labelledby="new-title">
   <h2 id="new-title" class="text-xl font-semibold">New draft</h2>
-  <form ui="form" lingot-action="create_draft" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your text is kept; try again.">
+  <form ui="form" lingot-action="create_draft" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your text is kept; try again." data-form-failed="Not created: the server refused it. Copy your title, then reload the page." data-form-expired="Your session has expired. Copy your title, then reload the page." data-form-too-large="Too long to be sent. Shorten the title.">
     <label ui="label">Title <input ui="input fluid" name="title" value="{{request.input.title}}"></label>
     <small ui="error">Between 1 and 80 characters.</small>
     <div><button ui="button"><svg ui="icon plus"></svg> Create the draft</button></div>

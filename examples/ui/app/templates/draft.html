@@ -3,7 +3,7 @@
 <div class="grid gap-6 md:grid-cols-3">
   <section ui="card" class="flex flex-col gap-4 md:col-span-2" aria-labelledby="edit-title">
     <h2 id="edit-title" class="text-xl font-semibold">Saved as you type</h2>
-    <form ui="form autosave" lingot-action="save_draft" class="flex flex-col gap-3" data-form-offline="Not saved: you seem to be offline. Your text is kept and will be saved when the connection returns." data-form-saving="Saving…" data-form-saved="All changes saved." data-form-conflict="This draft was changed in another window. Reload the page to see the latest version; your text stays here until then.">
+    <form ui="form autosave" lingot-action="save_draft" class="flex flex-col gap-3" data-form-offline="Not saved: you seem to be offline. Your text is kept and will be saved when the connection returns." data-form-saving="Saving…" data-form-saved="All changes saved." data-form-failed="Not saved: the server refused it. Copy your text, then reload the page." data-form-expired="Your session has expired. Copy your text, then reload the page." data-form-gone="This draft no longer exists. Copy your text if you need it." data-form-too-large="Too long to be saved. Shorten the text." data-form-conflict="This draft was changed in another window. The latest version is shown; your text is kept below it, not saved." data-form-kept="Your text, not saved:">
       <input type="hidden" name="token" value="{{draft.token}}">
       <input type="hidden" name="version" value="{{draft.version}}">
       <label ui="label">Title <input ui="input fluid" name="title" value="{{draft.title}}"></label>
@@ -19,7 +19,7 @@
   </section>
   <section ui="card" class="flex flex-col gap-4" aria-labelledby="remarks-title">
     <h2 id="remarks-title" class="text-xl font-semibold">Remarks</h2>
-    <form ui="form" lingot-action="add_remark" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your remark is kept; try again.">
+    <form ui="form" lingot-action="add_remark" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your remark is kept; try again." data-form-failed="Not added: the server refused it. Copy your remark, then reload the page." data-form-expired="Your session has expired. Copy your remark, then reload the page." data-form-gone="This draft no longer exists. Copy your remark if you need it." data-form-too-large="Too long to be added. Shorten the remark.">
       <input type="hidden" name="token" value="{{draft.token}}">
       <label ui="label">Remark <textarea ui="textarea fluid" name="body" rows="3">{{request.input.body}}</textarea></label>
       <small ui="error">Between 2 and 200 characters.</small>

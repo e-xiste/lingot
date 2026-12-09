@@ -69,3 +69,58 @@ page "/dates-box" (a text = null, b text = null, c text = null)
 
 page "/dates-fa" (a text = null, b text = null)
   render "dates-fa.html";
+
+-- Rapport n° 54 : formulaires sans rechargement. Un formulaire par ligne
+-- (`/memos`), un dans un dialogue, une sauvegarde automatique avec version
+-- (`/memos/{id}`), une ligne qu'on supprime.
+table memos (id id primary key, body text not null, version int not null default 0);
+
+view memo_list() as
+  select m.id, m.body from memos m
+  order by m.id
+  limit 50
+  scan (memos);
+policy memo_list: public;
+
+view memo(id id) returns one as
+  select m.id, m.body, m.version from memos m where m.id = :id;
+policy memo: public;
+
+action add_memo(body text) as
+begin
+  check length(:body) between 2 and 200 else 'body_length';
+  let id = insert into memos (body) values (:body) returning id;
+  return :id as id;
+end;
+policy add_memo: public;
+
+action edit_memo(id id, body text) as
+begin
+  check length(:body) between 2 and 200 else 'body_length';
+  update memos set body = :body where id = :id;
+end;
+policy edit_memo: public unscoped (memos);
+
+action save_memo(id id, version int, body text) as
+begin
+  check length(:body) <= 300 else 'body_length';
+  check exists (select 1 from memos m where m.id = :id) else 'gone' status 404;
+  check exists (select 1 from memos m where m.id = :id and m.version = :version)
+    else 'stale' status 409;
+  update memos set body = :body, version = :version + 1 where id = :id;
+end;
+policy save_memo: public unscoped (memos);
+
+action drop_memo(id id) as
+begin
+  delete from memos where id = :id;
+end;
+policy drop_memo: public unscoped (memos);
+
+page "/memos" ()
+  load memos = memo_list()
+  render "memos.html" layout "base.html";
+
+page "/memos/{id}" (id id)
+  load memo = memo(id => :id)
+  render "memo.html" layout "base.html";
