@@ -25,6 +25,6 @@ La page déclare `cursor text = null` et le passe au `load`. Le lien « page sui
 {{/if}}
 ```
 
-Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Le curseur est signé par le serveur : forgé, ou repris avec d'autres filtres ou un autre tri, il rend 400 `invalid_cursor`.
+Par l'API : `GET /api/...?cursor=<next_cursor>` ; `next_cursor` vaut `null` à la dernière page. Le curseur est signé par le serveur : forgé, ou repris avec d'autres filtres ou un autre tri, il rend 400 `invalid_cursor` ; d'une vue liée à la session, il ne sert qu'à son lecteur.
 
 Taille au choix de l'appelant : `page 20 max 100` (20 ≤ max ≤ 1000) ajoute le paramètre implicite `limit`. `?limit=50` : de 1 à 100, sinon 400 `invalid_param` ; absent ou vide : 20. Le curseur reste valable d'une taille à l'autre. Par une page : `(..., limit int = null)` et `load notes = notebook_notes(..., limit => :limit)` ; le lien reprend `&amp;limit={{params.limit}}`. Sans `max`, la vue refuse `limit`.

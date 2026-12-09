@@ -1,0 +1,22 @@
+<h1 class="text-2xl">Calendars in boxes</h1>
+<div ui="tabs">
+  <details name="t" open>
+    <summary>Dates</summary>
+    <label ui="label">Arrival <input ui="input calendar" type="date" name="c" id="c" data-calendar-label="Choose the arrival date" value="2027-03-28"></label>
+  </details>
+  <details name="t">
+    <summary>Other</summary>
+    <p>Nothing here.</p>
+  </details>
+</div>
+<button ui="button" commandfor="dlg" command="show-modal" id="open-dialog">Open the dialog</button>
+<dialog ui="dialog" id="dlg" aria-labelledby="dlg-t">
+  <h2 id="dlg-t">Pick a day</h2>
+  <label ui="label">Check-in <input ui="input calendar" type="date" name="a" id="a" data-calendar-label="Choose the check-in date" value="2027-03-28"></label>
+  <footer><button ui="button" commandfor="dlg" command="close" id="close-dialog">Close</button></footer>
+</dialog>
+<button ui="button" commandfor="drw" command="show-modal" id="open-drawer">Open the drawer</button>
+<dialog ui="drawer right" id="drw" aria-labelledby="drw-t">
+  <h2 id="drw-t">Pick a day</h2>
+  <label ui="label">Check-out <input ui="input calendar" type="date" name="b" id="b" data-calendar-label="Choose the check-out date" value="2027-03-28"></label>
+</dialog>

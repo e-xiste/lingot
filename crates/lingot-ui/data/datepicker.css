@@ -126,6 +126,71 @@
     overscroll-behavior: contain;
 }
 
+/* Rapport n° 49 : dans la couche supérieure (`popover`, posé par le module
+   quand le navigateur connaît l'ancrage CSS), le panneau échappe aux
+   `transform` et aux `overflow` d'un dialogue, d'un tiroir ou d'onglets.
+   Il est ancré à son enveloppe (`anchor-scope` : une ancre par champ).
+   Les trois classes du module gardent leur sens, en côtés physiques selon
+   le sens du texte. */
+.ui-datepicker-wrap {
+    anchor-name: --ui-datepicker;
+    anchor-scope: --ui-datepicker;
+}
+
+.ui-datepicker-panel[popover] {
+    position: fixed;
+    inset: auto;
+    margin: 2px 0 0 0;
+    min-width: anchor-size(width);
+    overflow: visible;
+    position-anchor: --ui-datepicker;
+    position-area: bottom span-right;
+}
+
+.ui-datepicker-panel[popover]:dir(rtl),
+.ui-datepicker-panel[popover].ui-datepicker-end:dir(ltr) {
+    position-area: bottom span-left;
+}
+
+.ui-datepicker-panel[popover].ui-datepicker-end:dir(rtl) {
+    position-area: bottom span-right;
+}
+
+.ui-datepicker-panel[popover].ui-datepicker-up {
+    margin: 0 0 2px 0;
+    position-area: top span-right;
+}
+
+.ui-datepicker-panel[popover].ui-datepicker-up:dir(rtl),
+.ui-datepicker-panel[popover].ui-datepicker-up.ui-datepicker-end:dir(ltr) {
+    position-area: top span-left;
+}
+
+.ui-datepicker-panel[popover].ui-datepicker-up.ui-datepicker-end:dir(rtl) {
+    position-area: top span-right;
+}
+
+.ui-datepicker-panel[popover].ui-datepicker-fixed {
+    inset: 0;
+    min-width: 0;
+    margin: auto;
+    overflow: auto;
+    position-area: none;
+}
+
+/* Mesure, le temps d'un calcul du module (rien n'est peint entre deux) :
+   la taille entière du panneau, sans zone ni borne. */
+.ui-datepicker-panel[popover].ui-datepicker-measure {
+    inset: 0 auto auto 0;
+    width: max-content;
+    height: max-content;
+    min-width: anchor-size(width);
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    position-area: none;
+}
+
 .ui-datepicker-header {
     display: flex;
     align-items: center;

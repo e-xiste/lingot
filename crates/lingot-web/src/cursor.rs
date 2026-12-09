@@ -36,6 +36,23 @@ impl CursorKey {
         CursorKey(auth::hmac_sha256(secret, b"lingot\0cursor"))
     }
 
+    /// La clé des curseurs d'un lecteur (rapport n° 49, M1) : `None` pour un
+    /// appelant anonyme (ou l'opérateur). Elle sert les vues dont le résultat
+    /// dépend de la session (`View::reads_session`) : un curseur donné à un
+    /// utilisateur ne s'ouvre pas pour un autre. Les vues qui n'en dépendent
+    /// pas gardent la clé commune, et leurs liens se partagent.
+    pub fn for_reader(&self, user: Option<u64>) -> CursorKey {
+        let mut m = b"lingot\0reader\0".to_vec();
+        match user {
+            None => m.push(0),
+            Some(u) => {
+                m.push(1);
+                m.extend_from_slice(&u.to_be_bytes());
+            }
+        }
+        CursorKey(auth::hmac_sha256(&self.0, &m))
+    }
+
     fn tag(&self, view: &str, sort: &str, args: &[Value], key: &[u8], before: bool) -> [u8; 32] {
         let mut m = Vec::with_capacity(80 + view.len() + key.len());
         put(&mut m, view.as_bytes());
@@ -190,6 +207,30 @@ mod tests {
         );
         // 16 octets de clé : 32 octets signés, 43 caractères.
         assert_eq!(t.len(), 43);
+    }
+
+    #[test]
+    fn rapport_49_a_reader_key_opens_only_its_reader_cursors() {
+        let k = CursorKey::new(&[7; 32]);
+        let raw = auth::b64_encode(b"\x80\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\x09");
+        let a = k.for_reader(Some(1));
+        let t = a.seal("feed", "score", &[], &raw).unwrap();
+        assert_eq!(a.open("feed", "score", &[], &t).as_deref(), Some(raw.as_str()));
+        assert_eq!(
+            k.for_reader(Some(1)).open("feed", "score", &[], &t).as_deref(),
+            Some(raw.as_str())
+        );
+        // Un autre utilisateur, un anonyme, la clé commune : refusé.
+        assert_eq!(k.for_reader(Some(2)).open("feed", "score", &[], &t), None);
+        assert_eq!(k.for_reader(None).open("feed", "score", &[], &t), None);
+        assert_eq!(k.open("feed", "score", &[], &t), None);
+        assert_eq!(a.open_either("feed", "score", &[], &t).as_deref(), Some(raw.as_str()));
+        assert_eq!(k.for_reader(Some(2)).open_either("feed", "score", &[], &t), None);
+        // Un curseur de la clé commune ne s'ouvre pas sous celle d'un lecteur.
+        let p = k.seal("feed", "score", &[], &raw).unwrap();
+        assert_eq!(a.open("feed", "score", &[], &p), None);
+        // Même format, même longueur.
+        assert_eq!(t.len(), p.len());
     }
 
     /// Mesure (rapport n° 48) : `cargo test --release -p lingot-web --lib

@@ -61,3 +61,11 @@ page "/account" ()
 -- fermée par Échap, choix du thème côté serveur.
 page "/notice" ()
   render "notice.html" layout "base.html";
+
+-- Rapport n° 49 : calendrier dans un dialogue modal, un tiroir et des
+-- onglets ; calendrier persan et calendrier `-u-ca-islamic`.
+page "/dates-box" (a text = null, b text = null, c text = null)
+  render "dates-box.html" layout "base.html";
+
+page "/dates-fa" (a text = null, b text = null)
+  render "dates-fa.html";

@@ -1052,6 +1052,21 @@ impl View {
         self.query.page.is_some()
     }
 
+    /// Ce que la vue rend dépend de la session : sa règle admet selon
+    /// l'appelant (tout sauf `public`), ou sa requête ou une condition
+    /// d'entrée lit `session.user_id`. Un curseur d'une telle vue est lié à
+    /// son lecteur (rapport n° 49, M1).
+    pub fn reads_session(&self) -> bool {
+        fn user(e: &CExpr) -> bool {
+            matches!(e, CExpr::SessionUser)
+                || crate::compile::any_child(e, &user, &|q| crate::compile::each_query_cond(q, &user))
+        }
+        !matches!(self.policy, Policy::Public)
+            || crate::compile::each_query_cond(&self.query, &user)
+            || self.query.project.iter().any(user)
+            || self.checks.iter().any(|c| user(&c.cond))
+    }
+
     /// Plus grande taille de page que l'appelant peut demander par `limit`
     /// (`page n max m`) ; `None` si la vue ne reçoit pas `limit`.
     pub fn page_max(&self) -> Option<u64> {

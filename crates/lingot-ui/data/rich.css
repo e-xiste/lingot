@@ -539,6 +539,13 @@ nav.ui-tabs-fluid > a {
     height: 1.125em;
 }
 
+/* Rapport n° 49 : un bouton à icône seule garde sa largeur dans une barre
+   serrée (cible d'au moins 24 px, WCAG 2.5.8) ; c'est le texte voisin qui
+   cède. */
+.ui-button-icon-only {
+    flex-shrink: 0;
+}
+
 .ui-button:has(> .ui-tooltip) {
     overflow: visible;
 }

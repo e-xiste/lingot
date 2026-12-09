@@ -22,6 +22,10 @@ pub struct Render<'a> {
     pub path: &'a str,
     /// Chemin et chaîne de requête de la page : où revenir après une action.
     pub back: &'a str,
+    /// Chaîne de requête de la page, entière (rapport n° 49, B7) : les liens
+    /// de tri et de pagination en recopient les paramètres déclarés, même
+    /// au-delà des 2 048 octets de `back`.
+    pub query: &'a str,
     /// Paramètres déclarés de la page, et rangs de ceux écartés par leur
     /// `else 'code'` : les liens de tri et de pagination ne recopient que
     /// les premiers, moins les seconds (rapport n° 48, B4). `None` : tous.
@@ -186,11 +190,15 @@ impl<'a> Render<'a> {
         // l'adresse entière est trop longue pour `back` (2 048 octets), le
         // chemin de la page reste, seule la requête est perdue ; et seuls
         // les paramètres que la page déclare sont recopiés.
+        // Rapport n° 49, B7 : la requête vient de la page elle-même, pas de
+        // `back` (borné à 2 048 octets) ; seuls ses paramètres déclarés
+        // reviennent, décodés puis réencodés.
         let (path, q) = match self.back.split_once('?') {
-            Some((p, q)) => (p, q),
-            None if crate::text::safe_local(self.path) => (self.path, ""),
-            None => (self.back, ""),
+            Some((p, _)) => (p, self.query),
+            None if crate::text::safe_local(self.path) => (self.path, self.query),
+            None => (self.back, self.query),
         };
+        let q = if self.page_params.is_some() { q } else { "" };
         esc_attr(path, out);
         let mut first = true;
         let mut pair = |k: &str, v: &str, out: &mut String| {

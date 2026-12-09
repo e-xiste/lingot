@@ -445,13 +445,19 @@ pub fn compile_pages(
                 };
                 let Some(av) = views[alt].as_ref() else { continue };
                 names.push(av.name.as_str());
-                let (args, (alt_cursor, limit, alt_sort), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
+                let (args, (alt_cursor, alt_limit, alt_sort), args_ok) =
+                    view_args(c, av, aargs, &params, an.span, "page");
                 ok &= args_ok;
                 // Rapport n° 48 : le tri et le curseur vont à toutes les vues
                 // de l'`or`, ou à aucune. Sinon la vue qui répond ignore le
                 // tri que l'en-tête annonce (`aria-sort`), ou relit sa
-                // première page à chaque « suivant ».
-                for (what, here, first) in [("sort", alt_sort, sort), ("cursor", alt_cursor, cursor)] {
+                // première page à chaque « suivant ». Rapport n° 49 : la
+                // taille de page aussi (`?limit=50` ignoré sans erreur).
+                for (what, here, first) in [
+                    ("sort", alt_sort, sort),
+                    ("cursor", alt_cursor, cursor),
+                    ("limit", alt_limit, limit),
+                ] {
                     if ok && here.is_some() != first.is_some() {
                         c.err(
                             "E0607",
@@ -468,13 +474,12 @@ pub fn compile_pages(
                         ok = false;
                     }
                 }
-                let (cursor, sort) = (alt_cursor, alt_sort);
                 alts.push(LoadAlt {
                     view: alt,
                     args,
-                    cursor,
-                    limit,
-                    sort,
+                    cursor: alt_cursor,
+                    limit: alt_limit,
+                    sort: alt_sort,
                 });
             }
             load_tys.push((
@@ -1959,7 +1964,35 @@ fn view_args(
         if an.name == "cursor" && view.paged() {
             match &ae.kind {
                 ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
-                    Some(pi) if params[pi].ty == ColType::Text => cursor = Some(pi),
+                    // Rapport n° 49 : comme `sort`, le paramètre s'appelle
+                    // `cursor` et vaut `null` par défaut. Un autre nom
+                    // (`:sort`, `:q`) écrivait le curseur dans un paramètre
+                    // qui sert à autre chose : « suivant » rendait toujours
+                    // 400.
+                    Some(pi)
+                        if params[pi].ty == ColType::Text
+                            && params[pi].name == "cursor"
+                            && params[pi].nullable
+                            && params[pi].default == Value::Null =>
+                    {
+                        cursor = Some(pi)
+                    }
+                    Some(pi) if params[pi].ty == ColType::Text => {
+                        c.err(
+                            "E0212",
+                            ae.span,
+                            if params[pi].name == "cursor" {
+                                format!("`cursor` must come from a {owner} parameter `cursor text = null`, without another default")
+                            } else {
+                                format!(
+                                    "`cursor` must come from the {owner} parameter named `cursor`, not `{}`",
+                                    params[pi].name
+                                )
+                            },
+                            format!("declare `cursor text = null` on the {owner} and pass `cursor => :cursor`: Lingot writes the next page into the parameter named `cursor`"),
+                        );
+                        ok = false;
+                    }
                     _ => {
                         c.err(
                             "E0212",
@@ -2146,6 +2179,35 @@ fn view_args(
                 format!("add `{} => :{}`", vp.name, vp.name),
             );
             ok = false;
+        }
+    }
+    // Rapport n° 49 : le paramètre du curseur ou du tri ne sert pas aussi de
+    // filtre dans le même appel. Le curseur est signé avec les filtres : un
+    // filtre qui reçoit le curseur change à chaque page, et « suivant »
+    // rendait toujours 400.
+    for (what, src) in [("cursor", cursor), ("sort", sort)] {
+        let Some(pi) = src else { continue };
+        for (an, ae) in call {
+            if an.name != what
+                && let ExprKind::Param(pn) = &ae.kind
+                && *pn == params[pi].name
+            {
+                c.err(
+                    "E0212",
+                    ae.span,
+                    format!("`:{what}` is passed to `{}` as well as to `{what}`", an.name),
+                    format!(
+                        "give `{}` its own {owner} parameter: `:{what}` carries only the {}",
+                        an.name,
+                        if what == "cursor" {
+                            "position Lingot writes in the next link"
+                        } else {
+                            "sort key"
+                        }
+                    ),
+                );
+                ok = false;
+            }
         }
     }
     (args, (cursor, limit, sort), ok)

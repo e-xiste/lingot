@@ -412,6 +412,21 @@ td.ui-empty {
     outline-color: transparent;
 }
 
+/* Rapport n° 49 : un libellé ne dicte pas la largeur minimale des étapes
+   (sur un téléphone de 320 px, quatre étapes élargissaient la page). Il
+   prend la largeur de son étape et se coupe d'une ellipse. */
+.ui-steps > li > a,
+.ui-steps > li > span {
+    align-self: stretch;
+    contain: inline-size;
+}
+
+.ui-steps-vertical > li > a,
+.ui-steps-vertical > li > span {
+    align-self: auto;
+    contain: none;
+}
+
 .ui-steps > li > a:hover {
     text-decoration: underline;
 }

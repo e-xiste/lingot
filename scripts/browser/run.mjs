@@ -813,6 +813,137 @@ await test("D11 nothing is added for a coarse pointer", async () => {
   }
 });
 
+// ---- Rapport n° 49 : calendrier dans un dialogue, un tiroir, des onglets ----
+// Le panneau est-il entier dans la fenêtre, et chacune de ses commandes
+// est-elle celle que trouve un clic en son centre ? Un panneau rogné par
+// un conteneur (`overflow`) ou décalé par un `transform` échoue ici.
+const reachable = (sel) =>
+  page.eval(`(() => {
+    const p = document.querySelector(".ui-datepicker-wrap:has(${sel}) [role=dialog]");
+    const hit = (e) => { const r = e.getBoundingClientRect(); const x = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!x && (x === e || e.contains(x)); };
+    const days = [...p.querySelectorAll("td[tabindex]")];
+    return {
+      navs: [...p.querySelectorAll(".ui-datepicker-nav")].map(hit),
+      title: hit(p.querySelector("h2")),
+      today: hit(p.querySelector(".ui-datepicker-today")),
+      days: days.filter(hit).length === days.length,
+    };
+  })()`);
+const allReachable = { navs: [true, true, true, true], title: true, today: true, days: true };
+async function boxed(sel, opener, { rtl = false } = {}) {
+  await page.goto(base + "/dates-box");
+  if (rtl) await page.eval(`document.documentElement.dir = "rtl"`);
+  if (opener) {
+    await page.clickOn(opener);
+    // Le tiroir glisse depuis le bord : on attend la fin de son animation.
+    await page.eval("Promise.allSettled(document.getAnimations().map((a) => a.finished)).then(() => 1)");
+    await page.settle();
+  }
+  await page.clickOn(`.ui-datepicker-wrap:has(${sel}) .ui-datepicker-button`);
+  await page.settle();
+  eq(await inWindow(sel), "in", "in the window");
+  eq(await reachable(sel), allReachable, "every control can be clicked");
+  // Un clic sur « mois précédent » change le mois et laisse le calendrier
+  // ouvert (avant : le clic touchait le dialogue et fermait le panneau).
+  await page.clickOn(`.ui-datepicker-wrap:has(${sel}) .ui-datepicker-prev:not(.ui-datepicker-year)`);
+  const s = await dp(sel);
+  eq([s.open, s.on], [true, "February 2027|28"], "the previous month, by the mouse");
+  eq(await inWindow(sel), "in", "still in the window");
+}
+for (const [w, h] of [
+  [1280, 800],
+  [360, 740],
+  [320, 568],
+]) {
+  await test(`D19 a calendar in a modal dialog is whole and usable at ${w} px`, () =>
+    edge(w, h, async () => {
+      await boxed("#a", "#open-dialog");
+      // Échap ferme le calendrier, pas le dialogue ; le focus revient au
+      // bouton du calendrier.
+      await page.key("Escape");
+      const r = await page.eval(`[document.getElementById("dlg").open, document.activeElement === document.querySelector(".ui-datepicker-wrap:has(#a) .ui-datepicker-button")]`);
+      eq(r, [true, true], "the dialog stays open, the focus is back on the button");
+    }),
+  );
+  await test(`D20 a calendar in a drawer is whole and usable at ${w} px`, () => edge(w, h, () => boxed("#b", "#open-drawer")));
+  await test(`D21 a calendar in a tab is whole and usable at ${w} px`, () => edge(w, h, () => boxed("#c", null)));
+}
+await test("D22 right to left, at 320 px: a calendar in a dialog, a drawer, a tab", async () => {
+  await edge(320, 568, async () => {
+    await boxed("#a", "#open-dialog", { rtl: true });
+    await boxed("#b", "#open-drawer", { rtl: true });
+    await boxed("#c", null, { rtl: true });
+  });
+});
+await test("D23 keyboard only: a calendar in a modal dialog chooses a day; the dialog stays open", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/dates-box");
+    await page.eval(`document.querySelector("h1").tabIndex = -1, document.querySelector("h1").focus()`);
+    // Après les onglets, le bouton du dialogue.
+    for (let k = 0; k < 8 && (await page.eval("document.activeElement.id")) !== "open-dialog"; k++) await page.key("Tab");
+    eq(await page.eval("document.activeElement.id"), "open-dialog", "the opener");
+    await page.key("Enter");
+    await page.settle();
+    eq(await page.eval(`document.getElementById("dlg").matches(":modal")`), true, "modal");
+    // Le champ prend le focus à l'ouverture du dialogue ; Tab mène au
+    // bouton du calendrier.
+    for (let k = 0; k < 4 && !(await page.eval(`document.activeElement.classList.contains("ui-datepicker-button")`)); k++) await page.key("Tab");
+    await page.key("Enter");
+    eq((await dp("#a")).on, "March 2027|28", "open on the chosen day");
+    await page.key("PageUp");
+    await page.key("ArrowLeft");
+    eq((await dp("#a")).on, "February 2027|27", "moved");
+    eq(await inWindow("#a"), "in", "in the window");
+    await page.key("Enter");
+    const s = await dp("#a");
+    eq([s.value, s.open, s.button], ["2027-02-27", false, true], "chosen, focus on the button");
+    eq(await page.eval(`document.getElementById("dlg").open`), true, "the dialog stays open");
+    eq(await page.eval(`document.querySelectorAll("[inert]").length`), 0, "nothing left inert");
+  });
+});
+await test("D24 a click on the calendar in a dialog leaves the page behind inert, then gives it back", async () => {
+  await page.goto(base + "/dates-box");
+  await page.clickOn("#open-dialog");
+  await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  const r = await page.eval(`[document.querySelector("#close-dialog").closest("[inert]") !== null, document.querySelector("#a").closest("[inert]") !== null, document.activeElement.tagName]`);
+  eq(r, [true, false, "TD"], "the dialog's other controls are inert, the field is not, a day has the focus");
+  await page.clickOn("#dlg-t");
+  const s = await dp("#a");
+  eq([s.open, await page.eval(`document.getElementById("dlg").open`), await page.eval(`document.querySelectorAll("[inert]").length`)], [false, true, 0], "closed by a click in the dialog, which stays open");
+});
+await test("D26 after a resize to a low window, the focused day is still in view", async () => {
+  await edge(1280, 800, async () => {
+    await dates();
+    await page.key("ArrowDown");
+    await page.key("ArrowDown"); // le 29, dernière ligne
+    await viewport(320, 300);
+    await page.settle();
+    const r = await page.eval(`(() => {
+      const p = document.querySelector(".ui-datepicker-wrap:has(#a) [role=dialog]");
+      const a = document.activeElement.getBoundingClientRect();
+      const b = p.getBoundingClientRect();
+      return [p.classList.contains("ui-datepicker-fixed"), a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5, document.activeElement.textContent];
+    })()`);
+    eq(r, [true, true, "29"], "fixed, and the 29th visible in it");
+  });
+});
+await test("D25 Persian and Hijri pages: title, arrows and button follow the Gregorian grid", async () => {
+  await page.goto(base + "/dates-fa");
+  await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  const fa = await page.eval(`(() => {
+    const w = document.querySelector(".ui-datepicker-wrap:has(#a)");
+    return [w.querySelector("h2").textContent, w.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label"), document.activeElement.textContent];
+  })()`);
+  const want = (o, t) => new Intl.DateTimeFormat("fa", { timeZone: "UTC", calendar: "gregory", ...o }).format(t);
+  eq(fa, [want({ month: "long", year: "numeric" }, Date.UTC(2027, 2, 1)), want({ month: "long", year: "numeric" }, Date.UTC(2027, 1, 1)), new Intl.NumberFormat("fa").format(28)], "Persian: Gregorian month, Persian digits");
+  ok(fa[0] !== new Intl.DateTimeFormat("fa", { month: "long", year: "numeric", timeZone: "UTC" }).format(Date.UTC(2027, 2, 1)), "not the Persian calendar month");
+  await page.key("Escape");
+  const name = await page.name(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  ok(name.name.includes(want({ dateStyle: "full" }, Date.UTC(2027, 2, 28))), "button: " + name.name);
+  await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-button");
+  eq(await page.eval(`document.querySelector(".ui-datepicker-wrap:has(#b) h2").textContent`), "March 2027", "en-u-ca-islamic: March 2027");
+});
+
 // ---- T : tableau de données, tri et pagination par l'adresse (tranche 3) ----
 const tableState = () =>
   page.eval(`(() => ({
@@ -1007,6 +1138,64 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
   await loaded;
   eq((await sheet()).slice(0, 2), [aura, "aura"], "back to aura");
 });
+
+// ---- W : rapport n° 49, la vitrine `examples/ui` à 320 px ----
+// Servie sur le port suivant, depuis une copie, avec ses pays.
+const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
+let shown = null;
+if (!only || "W1 W2".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+  cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
+  const stoml = join(showcase.dir, "lingot.toml");
+  writeFileSync(
+    stoml,
+    readFileSync(stoml, "utf8")
+      .replace(/port = \d+/, `port = ${showcase.port}`)
+      .replace(/path = "[^"]*"/, `path = ${JSON.stringify(join(showcase.dir, "ui.redb"))}`),
+  );
+  const imp = spawnSync(bin, ["import", showcase.dir, "--dir", join(here, "../../examples/ui/seed")], { encoding: "utf8" });
+  if (imp.status === 0) {
+    shown = spawn(bin, ["serve", showcase.dir], { stdio: ["ignore", "ignore", "ignore"] });
+    for (let i = 0; i < 100; i++) {
+      try {
+        await fetch(`http://127.0.0.1:${showcase.port}/settings`);
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
+}
+const pagesOfShowcase = ["/", "/countries", "/countries/1", "/navigation", "/booking", "/settings"];
+await test("W1 at 320 px no page of the showcase scrolls sideways", async () => {
+  ok(shown, "showcase served");
+  await edge(320, 640, async () => {
+    const wide = [];
+    for (const p of pagesOfShowcase) {
+      await page.goto(`http://127.0.0.1:${showcase.port}${p}`);
+      const r = await page.eval(`[document.documentElement.scrollWidth, document.documentElement.clientWidth]`);
+      if (r[0] > r[1]) wide.push(p + " " + r.join(">"));
+    }
+    eq(wide, [], "pages wider than the window");
+  });
+});
+await test("W2 at 320 px the header buttons are at least 24 px and clip nothing", async () => {
+  ok(shown, "showcase served");
+  await edge(320, 640, async () => {
+    await page.goto(`http://127.0.0.1:${showcase.port}/countries`);
+    const r = await page.eval(`(() => [...document.querySelectorAll("header .ui-button")].filter((b) => b.offsetParent).map((b) => {
+      const r = b.getBoundingClientRect();
+      return { name: b.textContent.trim().split(/\\s+/).pop(), small: r.width < 24 || r.height < 24, clipped: b.scrollWidth > b.clientWidth + 1, out: r.left < 0 || r.right > document.documentElement.clientWidth };
+    }).filter((x) => x.small || x.clipped || x.out))()`);
+    eq(r, [], "small, clipped or outside buttons");
+    const title = await page.eval(`(() => { const a = document.querySelector("header a[href='/']:not(.ui-button)"); return a.getBoundingClientRect().width > 24; })()`);
+    eq(title, true, "the title keeps its icon in view");
+  });
+});
+if (shown) {
+  shown.kill();
+  await new Promise((r) => (shown.exitCode !== null ? r() : shown.on("exit", r)));
+}
+rmSync(showcase.dir, { recursive: true, force: true });
 
 page.close();
 chrome.close();
