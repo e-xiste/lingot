@@ -2475,3 +2475,87 @@ Rapport : `essais/rapport-testeur-47.md`. Reproductions rejouées avant et aprè
 **Ressources MCP.** Recette `tableau` (1 911 octets) ; fiches E0410 et E0522 ; `spec.md` 19 498 → 19 495 (la ligne des vues dit `sort (a, b)` et renvoie à la recette ; le détail de `limit` par une page vit dans la recette `pagination`).
 
 **Limites.** Pas de page précédente ni de numéros ; pas d'empilement en cartes ; pas de sélection de lignes, de colonnes masquables ni de filtre par colonne ; tri sur une seule colonne à la fois ; une vue `page n` ne trie que par les colonnes de sa première table.
+
+## Rapport n° 48 (9 décembre 2026, testeur sous-agent, composants tranche 3)
+
+Rapport : `essais/rapport-testeur-48.md`, reproductions dans `essais/testeur-48/`, rejouées avant et après chaque correction (binaire d'avant et binaire d'après). Captures après correction : `essais/correctifs-48/`.
+
+**H1, H2. Calendrier hors de la fenêtre.** Le module mesure le champ et le panneau à chaque ouverture et à chaque changement de taille de la fenêtre, puis choisit une classe. Horizontalement, le panneau s'aligne sur le début logique du champ (sa gauche, ou sa droite en RTL, lu par `getComputedStyle(...).direction`), puis sur sa fin (`ui-datepicker-end`). Verticalement, il s'ouvre en dessous, puis au-dessus (`ui-datepicker-up`). Si aucune position ne tient, il est fixé au centre de la fenêtre (`ui-datepicker-fixed` : `position: fixed`, borné à `100dvh - 1rem`, défilable). Le module n'écrit aucun style en ligne : trois classes seulement. Avant : panneau à x = 1092–1471 dans une fenêtre de 1 280 px en RTL, et haut à −37 px près du bord supérieur. Après : dans la fenêtre dans tous les cas. Tests navigateur : D12 (deux cas), D13 à D16.
+
+**M1. Curseurs signés.** Choix le plus strict : un curseur invalide rend 400 `invalid_cursor`, il n'est pas traité comme absent. Le traiter comme absent cacherait un lien faux derrière une première page.
+- Format : `base64url(clé ‖ étiquette)`. La clé est celle de l'index pour la dernière ligne rendue (inchangée). L'étiquette est faite des 16 premiers octets de `HMAC-SHA256(K, contexte)`, avec `K = HMAC(secret du serveur, "lingot\0cursor")`. Le secret est celui des jetons, gardé dans `meta`, si bien que les curseurs survivent au redémarrage. Le contexte, préfixé par les longueurs, couvre le nom de la vue déclarée, la clé de tri (`""` pour l'ordre écrit), les arguments de la vue encodés avec leur type, et la clé.
+- `limit` n'est pas couvert : un curseur reste valable d'une taille à l'autre, comme avant.
+- Dans un `or`, chaque vue vérifie contre son propre nom.
+- Un curseur mal signé devient pour le moteur un curseur illisible. Il est donc refusé après la règle d'accès : un appelant refusé reçoit toujours 401 ou 403, et rien n'est lu.
+- L'utilisateur n'entre pas dans le contexte : une vue qui le reçoit en argument (`session.user_id`) le couvre déjà, et une position signée est toujours la dernière ligne montrée à qui l'a reçue.
+- Mesures en publication : clé de 16 octets, 22 → 43 caractères, scellement 1,53 µs, ouverture 1,51 µs ; clé de 64 octets, 86 → 107 caractères, environ 2,2 µs ; clé de 256 octets, 342 → 363 caractères, environ 4,6 µs. Le test `cursor_cost`, ignoré par défaut, refait la mesure.
+- Rejoué : les curseurs forgés de la reproduction rendaient 400 `too_costly` sous un seuil et 200 au-dessus (l'oracle) ; tous rendent maintenant 400 `invalid_cursor`.
+- Compatibilité : Todo 95/95, Réservations 312/312, Fil et la vitrine vérifiés, suite navigateur entière.
+- `too_costly` en navigation normale : c'est un autre défaut, préexistant et expliqué, pas corrigé. Il vient du budget de lecture quand un filtre n'est pas servi par l'index. Il se reproduit sans curseur ni tri : `/or`, page 3, sur l'ordre écrit. Remèdes de l'auteur : un index à préfixe d'égalité, ou un `max_rows_read` plus grand. Avec des curseurs légitimes, la navigation révèle encore grossièrement, par le budget, qu'au moins N lignes cachées séparent deux lignes visibles consécutives. C'est inhérent à un budget par requête ; seul un index qui sert le filtre l'évite.
+
+**M2. État vide d'un tableau sur téléphone.** `<td ui="empty">` reçoit une boîte `ui-empty-box` collée au bord visible du conteneur qui défile (`position: sticky`, `inset-inline-start: 0`), large comme la zone visible (`100cqi`, avec un conteneur `inline-size` sur l'enveloppe). La boîte est fermée dans le même bloc que la cellule (E0517 sinon). Test navigateur U2.
+
+**M3. Avatar rogné.** Deux causes. Un bouton qui contient un avatar, une image ou une seconde icône (un chevron) devenait carré « icône seule » : il ne l'est plus. Un `.ui-button` rétrécissait sous son contenu dans une barre flexible : il a maintenant `min-width: min-content`. Test navigateur U1 ; test de compilation M3.
+
+**M4. `sort`.**
+- `sort =>` ne reçoit que le paramètre de page nommé `sort`, de type `text`, `null` par défaut (E0212).
+- Dans un `load a(...) or b(...)`, `sort` et `cursor` sont passés à toutes les vues ou à aucune (E0607).
+- Plus stricte que « la page passe `sort` » : un autre paramètre aurait mené au tri un filtre de la page.
+
+**M5. Règles de structure robustes aux blocs.**
+- Règle stricte retenue : ce que Lingot compte est écrit hors bloc.
+- Refusés (E0517) : un en-tête triable dans un `{{#each}}`, et un lien de pagination dans un `{{#if}}` ou un `{{#each}}`.
+- `aria-current` (fil d'Ariane, étapes, menu latéral) s'écrit une fois, hors bloc, avec la bonne valeur. Le fil d'Ariane est un `<ol>` dont le dernier `<li>` porte la page courante.
+- Le texte d'un en-tête triable est fixe : un littéral, un message, ou les deux branches d'un `{{#if}}`.
+
+**M6. Noms vides.**
+- `aria-label=""` ou `aria-labelledby=""` ne nomment plus une pagination, un fil d'Ariane, un menu latéral ni des onglets (E0518). `aria-labelledby` nomme un `id` du gabarit.
+- Un lien de pagination sans texte : E0518.
+
+**Gravité basse, corrigés.**
+- B1 : le fil d'Ariane passe à la ligne, et le dernier élément se coupe aux mots.
+- B2 : chaque étape horizontale a 0,375 rem de marge de chaque côté.
+- B3.2 : les flèches sont nommées par le mois ou l'année cible (`Intl.DateTimeFormat`), plus par `RelativeTimeFormat`.
+- B3.3 : `step` est refusé sur un calendrier (E0517).
+- B3.4 : un `min` ou `max` littéral non daté, ou un `min` après `max`, est refusé (E0517).
+- B3.5 : les années 1 à 99 passent par `setUTCFullYear`.
+- B3.6 : le focus rendu au champ ferme le panneau.
+- B3.7 : deux champs dans un même `<label>` sont refusés (E0518).
+- B4 : les liens de tri et de pagination gardent le chemin de la page au-delà de 2 048 octets. Ils ne recopient que les paramètres déclarés par la page, sauf ceux qu'un `else 'code'` a écartés (avant : `limit=-1`, `region=xx` revenaient dans chaque lien, et le message avec eux).
+- B5 :
+  - rien d'interactif dans un en-tête triable, ni un champ ou un bouton dans une pagination (E0517) ;
+  - `tabindex` et `target` sont refusés sur un lien de pagination (E0517).
+- B6 :
+  - un squelette est vide (E0517) ;
+  - `aria-hidden` écrit sur un squelette est refusé (E0517).
+- B8 : « progress bar has no label » et « meter has no label », avec une correction propre à chacun.
+- B9 : la fiche E0410 et la spécification disent qu'une colonne de `sort` ajoutée ou retirée impose `lingot migrate`.
+
+**Gravité basse, laissés.**
+- B3.1, le nom du bouton du calendrier. `Intl` n'a pas de texte « choisir une date », et la règle est de n'écrire aucun texte en dur. Le bouton garde le libellé du champ suivi de la date choisie.
+- B3.8, `aria-modal` sans `inert`. C'est l'écart à l'APG déjà noté pour la tranche 3. Le dialogue garde le focus (Tab y reste, Échap le ferme), donc il se comporte en modal au clavier. Retirer `aria-modal` changerait la règle du test D1 sans meilleure annonce garantie.
+- B7, faux positif d'un `<th ui="sort">` dans une inclusion. Le juger dans le contexte de la page demande de porter les tableaux ouverts à travers les inclusions, comme les zones `lingot-live` : c'est plus qu'un correctif. L'en-tête s'écrit dans le gabarit du tableau.
+- L'ombre qui signale le défilement d'un tableau : le fond des cellules la couvrirait.
+
+**Tests existants modifiés, changements délibérés.** Les deux sont dans `scripts/browser/run.mjs`.
+- D10 affirmait « s'ouvre vers le haut ». À 330 px de haut, le panneau ne tient pas au-dessus. L'assertion est devenue « reste dans la fenêtre ».
+- D7 attendait les libellés « le mois dernier » et « l'année prochaine ». Il attend maintenant les mois cibles, « mars 2026 » et « avril 2026 ».
+
+**Tests ajoutés.**
+- `crates/lingot-web/tests/rapport_48.rs` (3) :
+  - M1 : curseur forgé refusé avant toute lecture ;
+  - M1 : un curseur ne sert que sa lecture (vue, tri, arguments, API, `or`) ;
+  - B4.
+- `crates/lingot-check/tests/rapport_48.rs` (2 : M4).
+- `crates/lingot-syntax/tests/rapport_48.rs` (6 : M5 ×3, M6, M3, M2).
+- `crates/lingot-syntax/tests/rapport_48_bas.rs` (5 : B3, B3.7, B5, B6, B8).
+- Test unitaire `cursor.rs`.
+- Navigateur : D12 ×2, D13 à D18, U1, U2, pour 62 cas au total.
+
+**Dépendances.** Aucune : le HMAC-SHA256 est celui de `lingot_exec::auth`.
+
+**Ressources MCP.**
+- Recette `pagination` : le curseur signé (invalide → 400).
+- Recette `tableau` : `sort => :sort` ; dates du calendrier.
+- Fiches E0212 (dont `or` : `sort` et `cursor` à toutes les vues ou à aucune), E0410 (migration) et E0518 (un champ par `<label>`).
+- `spec.md` inchangé.

@@ -437,8 +437,30 @@ pub fn compile_pages(
                 };
                 let Some(av) = views[alt].as_ref() else { continue };
                 names.push(av.name.as_str());
-                let (args, (cursor, limit, sort), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
+                let (args, (alt_cursor, limit, alt_sort), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
                 ok &= args_ok;
+                // Rapport n° 48 : le tri et le curseur vont à toutes les vues
+                // de l'`or`, ou à aucune. Sinon la vue qui répond ignore le
+                // tri que l'en-tête annonce (`aria-sort`), ou relit sa
+                // première page à chaque « suivant ».
+                for (what, here, first) in [("sort", alt_sort, sort), ("cursor", alt_cursor, cursor)] {
+                    if ok && here.is_some() != first.is_some() {
+                        c.err(
+                            "E0607",
+                            an.span,
+                            format!(
+                                "`{what}` is passed to `{}` but not to `{}` in this `or`",
+                                if first.is_some() { &view.name } else { &av.name },
+                                if first.is_some() { &av.name } else { &view.name },
+                            ),
+                            format!(
+                                "pass `{what} => :{what}` to every view of the `or`, or to none: the view that answers must read the same `{what}`"
+                            ),
+                        );
+                        ok = false;
+                    }
+                }
+                let (cursor, sort) = (alt_cursor, alt_sort);
                 alts.push(LoadAlt {
                     view: alt,
                     args,
@@ -1826,7 +1848,34 @@ fn view_args(
                     ok = false;
                 }
                 ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
-                    Some(pi) if params[pi].ty == ColType::Text => sort = Some(pi),
+                    // Rapport n° 48 : le paramètre s'appelle `sort` et vaut
+                    // `null` par défaut. Un autre nom (`:q`) ferait de la
+                    // recherche un tri ; un défaut non nul empêcherait le lien
+                    // d'en-tête de revenir à l'ordre écrit de la vue.
+                    Some(pi)
+                        if params[pi].ty == ColType::Text
+                            && params[pi].name == "sort"
+                            && params[pi].nullable
+                            && params[pi].default == Value::Null =>
+                    {
+                        sort = Some(pi)
+                    }
+                    Some(pi) if params[pi].ty == ColType::Text => {
+                        c.err(
+                            "E0212",
+                            ae.span,
+                            if params[pi].name == "sort" {
+                                format!("`sort` must come from a {owner} parameter `sort text = null`, without another default")
+                            } else {
+                                format!(
+                                    "`sort` must come from the {owner} parameter named `sort`, not `{}`",
+                                    params[pi].name
+                                )
+                            },
+                            fix,
+                        );
+                        ok = false;
+                    }
                     _ => {
                         c.err(
                             "E0212",

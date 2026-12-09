@@ -1,0 +1,14 @@
+<h1 class="text-2xl">Account</h1>
+<div class="flex items-center gap-2">
+  <a ui="button text" href="/plain"><svg ui="icon bars"></svg><span class="sr-only">Menu</span></a>
+  <a href="/plain" class="flex items-center gap-2 text-lg font-bold no-underline">A rather long product name</a>
+  <button ui="button text secondary" popovertarget="account" id="me"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small"></svg><span class="sr-only">Account</span></button>
+  <div ui="menu end" id="account"><a href="/plain">Settings</a></div>
+</div>
+<table ui="datatable" id="empty">
+  <thead><tr><th>Name</th><th>Size</th><th class="whitespace-nowrap">A rather long heading that makes the table wider than a phone</th></tr></thead>
+  <tbody>
+    {{#each rows.rows as r}}<tr><td>{{r.name}}</td><td>{{r.size}}</td><td class="whitespace-nowrap">A rather long note that makes the table wider than a phone screen</td></tr>
+    {{else}}<tr><td colspan="3" ui="empty"><svg ui="icon search xlarge"></svg><p>No row matches.</p><a ui="button outlined small" href="/account">Show every row</a></td></tr>{{/each}}
+  </tbody>
+</table>

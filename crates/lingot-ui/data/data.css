@@ -216,29 +216,47 @@ th[aria-sort] .ui-datatable-sort-icon {
     transform: rotate(180deg);
 }
 
-/* État vide. Dans une cellule, il garde l'affichage d'une cellule. */
+/* État vide. Dans une cellule, il garde l'affichage d'une cellule ; son
+   contenu est dans une boîte que Lingot écrit (`ui-empty-box`), collée au
+   bord visible du tableau et large comme lui : sur un téléphone, le message
+   et l'action restent à l'écran quand le tableau défile (rapport n° 48). */
 .ui-empty {
     padding: 2rem 1rem;
     color: dt('text.muted.color');
     text-align: center;
 }
 
-.ui-empty:not(td) {
+.ui-empty:not(td),
+.ui-empty-box {
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 0.75rem;
 }
 
-td.ui-empty > * {
-    margin: 0.75rem auto 0;
+td.ui-empty {
+    padding: 0;
 }
 
-td.ui-empty > :first-child {
-    margin-top: 0;
+.ui-empty-box {
+    position: sticky;
+    inset-inline-start: 0;
+    box-sizing: border-box;
+    width: 100cqi;
+    padding: 2rem 1rem;
 }
 
-.ui-empty > svg {
+.ui-datatable-wrap:has(.ui-empty-box) {
+    container-type: inline-size;
+    width: 100%;
+}
+
+.ui-empty-box > * {
+    margin: 0;
+}
+
+.ui-empty > svg,
+.ui-empty-box > svg {
     display: block;
     width: 2.5rem;
     height: 2.5rem;
@@ -252,10 +270,13 @@ td.ui-empty > :first-child {
     scrollbar-width: none;
 }
 
+/* Rapport n° 48 : sur un téléphone, le fil passe à la ligne au lieu de
+   couper la page courante au milieu d'un mot. */
 .ui-breadcrumb > ol {
     display: flex;
     align-items: center;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    row-gap: 0.25rem;
     gap: dt('breadcrumb.gap');
     margin: 0;
     padding: 0;
@@ -315,6 +336,11 @@ td.ui-empty > :first-child {
     outline-offset: dt('breadcrumb.item.focus.ring.offset');
 }
 
+.ui-breadcrumb li:last-child {
+    min-width: 0;
+    white-space: normal;
+}
+
 .ui-breadcrumb [aria-current='page'] {
     color: dt('breadcrumb.item.hover.color');
     font-weight: 500;
@@ -338,6 +364,8 @@ td.ui-empty > :first-child {
     align-items: center;
     gap: dt('steps.item.link.gap');
     min-width: 0;
+    /* Deux libellés voisins ne se lisent pas comme un seul (rapport n° 48). */
+    padding-inline: 0.375rem;
     counter-increment: ui-step;
     color: dt('steps.item.label.color');
     font-weight: dt('steps.item.label.font.weight');
@@ -420,6 +448,7 @@ td.ui-empty > :first-child {
 }
 
 .ui-steps-vertical > li {
+    padding-inline: 0;
     flex-direction: row;
     text-align: start;
 }

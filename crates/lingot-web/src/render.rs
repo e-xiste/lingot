@@ -21,6 +21,10 @@ pub struct Render<'a> {
     pub path: &'a str,
     /// Chemin et chaîne de requête de la page : où revenir après une action.
     pub back: &'a str,
+    /// Paramètres déclarés de la page, et rangs de ceux écartés par leur
+    /// `else 'code'` : les liens de tri et de pagination ne recopient que
+    /// les premiers, moins les seconds (rapport n° 48, B4). `None` : tous.
+    pub page_params: Option<(&'a [ParamDef], &'a [usize])>,
     pub error: Option<&'a str>,
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
@@ -163,8 +167,15 @@ impl<'a> Render<'a> {
     /// décodé puis encodé en pourcent : rien d'autre que `[A-Za-z0-9-._~%=&]`
     /// n'est écrit dans l'attribut.
     fn query(&self, drop: &[String], set: &[(String, QueryValue)], out: &mut String) {
-        // Le chemin de la page (déjà jugé local, `back`), puis la requête.
-        let (path, q) = self.back.split_once('?').unwrap_or((self.back, ""));
+        // Le chemin de la page, puis la requête. Rapport n° 48, B4 : quand
+        // l'adresse entière est trop longue pour `back` (2 048 octets), le
+        // chemin de la page reste, seule la requête est perdue ; et seuls
+        // les paramètres que la page déclare sont recopiés.
+        let (path, q) = match self.back.split_once('?') {
+            Some((p, q)) => (p, q),
+            None if crate::text::safe_local(self.path) => (self.path, ""),
+            None => (self.back, ""),
+        };
         esc_attr(path, out);
         let mut first = true;
         let mut pair = |k: &str, v: &str, out: &mut String| {
@@ -175,7 +186,13 @@ impl<'a> Render<'a> {
             pct_encode(v, out);
         };
         for (k, v) in parse_pairs(q).unwrap_or_default() {
-            if v.is_empty() || drop.contains(&k) || set.iter().any(|s| s.0 == k) {
+            if v.is_empty()
+                || drop.contains(&k)
+                || set.iter().any(|s| s.0 == k)
+                || self.page_params.is_some_and(|(ps, dropped)| {
+                    ps.iter().position(|p| p.name == k).is_none_or(|i| dropped.contains(&i))
+                })
+            {
                 continue;
             }
             pair(&k, &v, out);

@@ -56,6 +56,7 @@ pub const MODULES: &[Module] = &[
             "ui-datepicker-panel",
             "ui-datepicker-up",
             "ui-datepicker-end",
+            "ui-datepicker-fixed",
             "ui-datepicker-header",
             "ui-datepicker-title",
             "ui-datepicker-nav",

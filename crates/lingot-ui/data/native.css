@@ -11,6 +11,10 @@
     font-weight: dt('button.label.font.weight');
     text-decoration: none;
     line-height: inherit;
+    /* `overflow: hidden` ramène à zéro la largeur minimale d'un élément
+       flexible : dans une barre serrée, le bouton rognait son contenu
+       (avatar, chevron ; rapport n° 48). Il ne rétrécit plus sous lui. */
+    min-width: min-content;
 }
 
 .ui-button-link:not(:disabled):hover {

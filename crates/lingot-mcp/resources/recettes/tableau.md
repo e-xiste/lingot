@@ -24,8 +24,8 @@ page "/books" (q text = null, sort text = null, cursor text = null, limit int = 
 ```
 
 - `sort (...)` : colonnes projetées (vue `page n` : de la première table, pas `id`), 8 au plus (E0410). `?sort=year`, `?sort=-year` ; clé inconnue : 400. Absent : l'ordre écrit.
-- `<th ui="sort c">` : `aria-sort` et lien posés ; un clic inverse le sens, garde les filtres, revient à la première page. La vue doit déclarer `c` et la page passer `sort` (E0522).
+- `<th ui="sort c">` : `aria-sort` et lien posés ; un clic inverse le sens, garde les filtres, revient à la première page. La vue déclare `c`, la page passe `sort => :sort` (E0522, E0212).
 - `paginator x` : `rel="next"` vers `next_cursor`, `rel="first"` au début ; sans page, lien désactivé. Pas de page précédente.
 - Options : `striped`, `gridlines`, `hover`, `small`, `large`, `sticky`. Le tableau défile en largeur sur mobile.
 - Aussi : `<nav ui="breadcrumb">` (un `aria-current="page"`), `<ol ui="steps">` (un `aria-current="step"`), `<progress ui="progress">`, `<meter ui="meter">` (avec libellé), `ui="skeleton"`, `<nav ui="sidenav">`.
-- Date : `<input ui="input calendar" type="date" min max>`, calendrier au clavier (module servi par Lingot), langue de la page ; natif au doigt.
+- Date : `<input ui="input calendar" type="date" min max>` (dates littérales ordonnées, sans `step`), calendrier au clavier (module servi par Lingot), langue de la page ; natif au doigt.

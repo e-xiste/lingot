@@ -306,6 +306,8 @@ struct Control {
     field: Option<(usize, String)>,
     /// `id` du message `ui="error"` qui le décrit.
     described: Option<String>,
+    /// Son composant (`input`, `progress`, `meter`...), pour le message.
+    component: &'static str,
 }
 
 /// Élément `ui="error"` ouvert : affiché seulement si l'envoi a échoué sur
@@ -329,6 +331,9 @@ enum ListTag {
     Sort(usize, String, Span),
     /// `<a rel="first|next">` d'une pagination.
     PageLink(usize, ListLink),
+    /// `<td ui="empty">` : son contenu dans une boîte collée au bord visible
+    /// du tableau, qui défile (rapport n° 48, M2).
+    EmptyCell,
 }
 
 /// Marque provisoire de l'`aria-describedby` d'un champ, remplacée à la fin
@@ -475,16 +480,42 @@ struct P<'a> {
     lists: Vec<ListUse>,
     /// Tableaux `ui="datatable"` ouverts : (liste, `<table>` ouverts dedans,
     /// profondeur des blocs).
-    tables: Vec<(usize, usize, usize)>,
+    tables: Vec<(usize, usize, usize, usize)>,
+    /// `{{#each}}` ouverts (rapport n° 48) : un en-tête triable répété par
+    /// une liste est refusé.
+    each_depth: usize,
+    /// `<td ui="empty">` ouverts : (`<td>` ouverts dedans, profondeur des
+    /// blocs).
+    empty_cells: Vec<(usize, usize)>,
+    /// Squelette ouvert : son élément (rapport n° 48, B6).
+    skeleton: Option<String>,
     /// En-tête triable ouvert : (liste, colonne, profondeur des blocs, rang
     /// de son contenu dans les nœuds, position).
     sort_th: Option<(usize, String, usize, usize, Span)>,
     /// Pagination ouverte : (liste, `<nav>` ouverts dedans, `first` vu,
-    /// `next` vu, position).
-    pager: Option<(usize, usize, bool, bool, Span)>,
+    /// `next` vu, position, profondeur des blocs).
+    pager: Option<(usize, usize, bool, bool, Span, usize)>,
     /// Composants qui marquent l'élément courant (`breadcrumb`, `steps`) :
     /// (composant, élément, ouverts dedans, `aria-current` vu, position).
-    currents: Vec<(&'static str, String, usize, bool, Span)>,
+    currents: Vec<Current>,
+}
+
+/// Un composant qui marque l'élément courant (`breadcrumb`, `steps`,
+/// `sidenav`) : rapport n° 48, M5.
+#[derive(Clone, Debug)]
+struct Current {
+    comp: &'static str,
+    /// Son élément, et ceux de même nom ouverts dedans.
+    elem: String,
+    nest: usize,
+    /// `aria-current` vu.
+    seen: bool,
+    span: Span,
+    /// Profondeur des blocs à son ouverture : `aria-current` y est écrit,
+    /// hors de tout `{{#if}}` et `{{#each}}`.
+    depth: usize,
+    /// Un `<ol>` vu (fil d'Ariane).
+    ol: bool,
 }
 
 /// Un `<div ui="tabs">` (ou `<nav ui="tabs">`) ouvert : ses enfants directs
@@ -531,6 +562,13 @@ struct Interactive {
     text: bool,
     /// Une icône `ui="icon"`.
     icon: bool,
+    /// Icônes `ui="icon"` dedans, et un autre contenu visible (avatar,
+    /// image) : un bouton n'est carré que pour une icône seule (rapport
+    /// n° 48, M3).
+    icons: usize,
+    extra: bool,
+    /// Un lien de pagination : il porte un texte (rapport n° 48, M6).
+    page_link: bool,
     /// Un texte visible (hors infobulle et `sr-only`).
     shown: bool,
     /// Dans une infobulle ou un `sr-only` : nombre de `<span>` ouverts.
@@ -649,6 +687,9 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         sort_th: None,
         pager: None,
         currents: Vec::new(),
+        each_depth: 0,
+        empty_cells: Vec::new(),
+        skeleton: None,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -855,7 +896,7 @@ impl<'a> P<'a> {
                         flush!();
                         // Tranche 3 : le premier `{{#each <load>.rows}}` d'un
                         // tableau nomme le chargement qu'il montre.
-                        if let Some(&(li, _, _)) = self.tables.last()
+                        if let Some(&(li, _, _, _)) = self.tables.last()
                             && self.lists[li].load.is_none()
                             && list.len() == 2
                             && list[1] == "rows"
@@ -865,7 +906,10 @@ impl<'a> P<'a> {
                         // Une liste peut être vide : son texte ne nomme rien.
                         let k = self.interactive.len();
                         let before = self.take_text(k);
-                        let (body, stop) = self.nodes()?;
+                        self.each_depth += 1;
+                        let body = self.nodes();
+                        self.each_depth -= 1;
+                        let (body, stop) = body?;
                         if let Some(b) = before
                             && let Some(i) = self.interactive.get_mut(k - 1)
                         {
@@ -1112,6 +1156,8 @@ impl<'a> P<'a> {
             {
                 // Un bouton qui ne montre qu'une icône est carré.
                 if i.icon
+                    && i.icons == 1
+                    && !i.extra
                     && !i.shown
                     && let Some((at, depth, k)) = i.button
                     && depth == self.depth
@@ -1131,6 +1177,14 @@ impl<'a> P<'a> {
                         format!(
                             "name it for people who do not see the icon: a tooltip inside it (`<span ui=\"tooltip\">Delete</span>`), hidden text (`<span class=\"sr-only\">Delete</span>`), or `aria-label=\"Delete\"` on the `<{name}>`"
                         ),
+                    );
+                }
+                if i.page_link && !i.text && !i.labelled {
+                    return self.fail(
+                        "E0518",
+                        i.span,
+                        "a link of a paginator has no text",
+                        "write its text inside, in the language of the page: `<a rel=\"next\">Next</a>` (or hidden text, `<span class=\"sr-only\">Next page</span>`, beside an icon)",
                     );
                 }
                 if (i.text || i.labelled)
@@ -1242,6 +1296,11 @@ impl<'a> P<'a> {
         // `aria-label` non vide, `aria-labelledby` littéral (rapport n° 46, M2).
         let mut aria_label = false;
         let mut labelledby: Option<Option<String>> = None;
+        // `aria-current` et sa valeur littérale (rapport n° 48, M5).
+        let mut aria_current: Option<Option<String>> = None;
+        // `min` et `max` (valeur littérale, `Some(None)` si interpolée) : les
+        // bornes d'un calendrier (rapport n° 48, B3).
+        let mut bounds: (Option<Option<String>>, Option<Option<String>>) = (None, None);
         // `class` écrits sur la balise, et `class` sans valeur (B2).
         let mut class_count = 0usize;
         // Classes de cette balise : à partir de ce rang dans `self.classes`.
@@ -1596,6 +1655,17 @@ impl<'a> P<'a> {
             if attr == "aria-labelledby" {
                 labelledby = Some(literal_value.as_deref().and_then(decode_attr));
             }
+            if attr == "aria-current" {
+                aria_current = Some(literal_value.as_deref().and_then(decode_attr));
+            }
+            if matches!(attr.as_str(), "min" | "max") {
+                let v = literal_value.as_deref().and_then(decode_attr);
+                if attr == "min" {
+                    bounds.0 = Some(v);
+                } else {
+                    bounds.1 = Some(v);
+                }
+            }
             if attr == "class" {
                 class_count += 1;
                 class_bare |= !has_value;
@@ -1899,7 +1969,19 @@ impl<'a> P<'a> {
             self.summary_due = Some(tag_span);
         }
         if let Some((e, sp)) = &ui {
-            self.component_rules(e, *sp, &name, &seen_attrs, has_multiple.is_some(), id_value.as_deref())?;
+            // Rapport n° 48, M6 : `aria-label` non vide, ou `aria-labelledby`
+            // vers un `id` littéral du gabarit.
+            let named = aria_label
+                || labelledby
+                    .as_ref()
+                    .is_some_and(|v| v.as_deref().is_some_and(|v| !v.trim().is_empty()));
+            if !aria_label
+                && let Some(v) = &labelledby
+                && matches!(e.component, "paginator" | "breadcrumb" | "sidenav" | "tabs")
+            {
+                self.labelledby_refs.push((v.clone(), *sp));
+            }
+            self.component_rules(e, *sp, &name, &seen_attrs, id_value.as_deref(), named)?;
             // Tranche 3 (9 décembre 2026) : le calendrier améliore un champ
             // de date, et seulement hors d'une zone `lingot-live`.
             if e.classes.contains(&"ui-datepicker") {
@@ -1920,6 +2002,50 @@ impl<'a> P<'a> {
                         *sp,
                         "a calendar inside a `lingot-live` zone",
                         "a live zone is rewritten when its data changes, and the calendar would be lost: put the form outside the zone, or remove `calendar`",
+                    );
+                }
+                // Rapport n° 48, B3 : le calendrier ne connaît pas `step` (il
+                // laisserait choisir un jour que le navigateur refuse), et des
+                // bornes littérales sont des dates, dans l'ordre.
+                if seen_attrs.iter().any(|a| a == "step") {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        "`step` on a calendar",
+                        "remove `step`: the calendar offers every day between `min` and `max`; to accept one day a week, check it in the action (`check ... else 'code'`)",
+                    );
+                }
+                let date = |v: &str| {
+                    let b = v.as_bytes();
+                    b.len() == 10
+                        && b[4] == b'-'
+                        && b[7] == b'-'
+                        && b.iter()
+                            .enumerate()
+                            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+                        && (1..=12).contains(&v[5..7].parse::<u8>().unwrap_or(0))
+                        && (1..=31).contains(&v[8..10].parse::<u8>().unwrap_or(0))
+                };
+                for (attr, v) in [("min", &bounds.0), ("max", &bounds.1)] {
+                    if let Some(Some(v)) = v
+                        && !date(v)
+                    {
+                        return self.fail(
+                            "E0517",
+                            *sp,
+                            format!("`{attr}=\"{}\"` on a calendar is not a date", lingot_ui::shown(v)),
+                            format!("write the date as `YYYY-MM-DD`: `{attr}=\"2026-12-10\"`, or interpolate it from the page"),
+                        );
+                    }
+                }
+                if let (Some(Some(lo)), Some(Some(hi))) = &bounds
+                    && lo > hi
+                {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        format!("`min=\"{lo}\"` is after `max=\"{hi}\"` on a calendar"),
+                        "swap them: no day could be chosen",
                     );
                 }
                 self.filters.push(*sp);
@@ -2037,11 +2163,61 @@ impl<'a> P<'a> {
         // Tranche 3 : un `aria-current` marque l'élément courant d'un fil
         // d'Ariane ou d'étapes ; un élément de même nom s'ouvre dedans.
         if let Some(c) = self.currents.last_mut() {
-            if seen_attrs.iter().any(|a| a == "aria-current") {
-                c.3 = true;
+            // Rapport n° 48, M5 : un seul élément courant, toujours écrit
+            // (hors `{{#if}}` et `{{#each}}`), de la valeur du composant ;
+            // dans un fil d'Ariane, un `<ol>` dont il est le dernier `<li>`.
+            let want = if c.comp == "steps" { "step" } else { "page" };
+            let what = match c.comp {
+                "steps" => "steps",
+                "sidenav" => "a side navigation",
+                _ => "a breadcrumb",
+            };
+            let mut fault: Option<(String, String)> = None;
+            if let Some(v) = &aria_current {
+                if c.seen {
+                    fault = Some((
+                        format!("two `aria-current` in {what}"),
+                        format!(
+                            "mark one element only, `aria-current=\"{want}\"`: there is one current {}",
+                            if want == "step" { "step" } else { "page" }
+                        ),
+                    ));
+                } else if c.depth != self.depth {
+                    fault = Some((
+                        format!("`aria-current` inside `{{{{#if}}}}` or `{{{{#each}}}}` in {what}"),
+                        format!(
+                            "write `aria-current=\"{want}\"` on one element, outside `{{{{#if}}}}` and `{{{{#each}}}}`: the current element is always marked, once"
+                        ),
+                    ));
+                } else if v.as_deref() != Some(want) {
+                    fault = Some((
+                        format!("`aria-current` in {what} is not `\"{want}\"`"),
+                        format!("write `aria-current=\"{want}\"`, literal"),
+                    ));
+                }
+                c.seen = true;
             }
-            if c.1 == name && !void {
-                c.2 += 1;
+            if c.comp == "breadcrumb" && fault.is_none() {
+                if name == "ul" {
+                    fault = Some((
+                        "a breadcrumb with a `<ul>`".to_string(),
+                        "write its items in an `<ol>`: a breadcrumb is an ordered list, `<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\"><ol><li>...</li></ol></nav>`".to_string(),
+                    ));
+                } else if name == "ol" {
+                    c.ol = true;
+                } else if name == "li" && c.seen && aria_current.is_none() {
+                    fault = Some((
+                        "the current page of a breadcrumb is not its last item".to_string(),
+                        "put `aria-current=\"page\"` in the last `<li>`: the trail ends with the page where one is"
+                            .to_string(),
+                    ));
+                }
+            }
+            if c.elem == name && !void {
+                c.nest += 1;
+            }
+            if let Some((msg, fix)) = fault {
+                return self.fail("E0517", tag_span, msg, fix);
             }
         }
         if name == "table"
@@ -2049,6 +2225,12 @@ impl<'a> P<'a> {
             && let Some(t) = self.tables.last_mut()
         {
             t.1 += 1;
+        }
+        if name == "td"
+            && !void
+            && let Some(c) = self.empty_cells.last_mut()
+        {
+            c.0 += 1;
         }
         if name == "nav"
             && !void
@@ -2064,8 +2246,16 @@ impl<'a> P<'a> {
             void,
             tag_span,
         )?;
+        let is_page_link = matches!(list_tag, Some(ListTag::PageLink(..)));
         let labelledby_seen = labelledby.is_some();
         let labelledby_value = labelledby.clone();
+        // Rapport n° 48, M3 : un avatar ou une image dans un bouton est un
+        // contenu visible, même `aria-hidden`.
+        if (name == "img" || ui_component == Some("avatar"))
+            && let Some(i) = self.interactive.last_mut()
+        {
+            i.extra = true;
+        }
         let mut icon_inner: Option<String> = None;
         if let Some((e, sp)) = &ui {
             self.ui_rules(
@@ -2216,6 +2406,9 @@ impl<'a> P<'a> {
                 labelled: aria_label_seen || labelledby_seen,
                 text: false,
                 icon: false,
+                icons: 0,
+                extra: false,
+                page_link: is_page_link,
                 shown: false,
                 quiet: 0,
                 button: (ui_component == Some("button")).then(|| (out.len(), self.depth, self.ui.len() - 1)),
@@ -2447,6 +2640,7 @@ impl<'a> P<'a> {
             labelledby: t.labelledby,
             field: field.clone(),
             described: None,
+            component: e.component,
         });
         if self.open_form.is_some() {
             self.last_control = Some(k);
@@ -2473,11 +2667,55 @@ impl<'a> P<'a> {
         void: bool,
         at: Span,
     ) -> TResult<Option<ListTag>> {
+        // Rapport n° 48 : rien d'interactif dans un en-tête triable (son
+        // texte est déjà un lien) ni dans une pagination (des liens) ; aucun
+        // élément dans un squelette (`aria-hidden` : rien de focalisable).
+        let interactive = matches!(
+            name,
+            "a" | "button" | "input" | "select" | "textarea" | "details" | "label"
+        );
+        if interactive && self.sort_th.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` inside a sortable header"),
+                "write only the name of the column in `<th ui=\"sort ...\">`: Lingot makes it the link that sorts, and a link cannot hold another control",
+            );
+        }
+        if interactive && name != "a" && self.pager.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` in a paginator"),
+                "a paginator holds links only, `<a rel=\"first\">` and `<a rel=\"next\">`; a page size is chosen by a `<select name=\"limit\">` in the filter form of the page",
+            );
+        }
+        if self.skeleton.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                format!("a `<{name}>` inside a skeleton"),
+                "leave the skeleton empty, `<div ui=\"skeleton text\"></div>`: it is hidden from screen readers, and what it holds could still take the focus",
+            );
+        }
+        if ui.is_some_and(|(e, _)| e.component == "skeleton") && !void {
+            self.skeleton = Some(name.to_string());
+        }
         // Un lien d'une pagination : `rel="first"` ou `rel="next"`.
         if name == "a"
-            && let Some((li, nest, first, next, _)) = self.pager
+            && let Some((li, nest, first, next, _, depth)) = self.pager
             && nest == 0
         {
+            // Rapport n° 48, M5 : les liens sont toujours écrits ; Lingot
+            // les désactive lui-même.
+            if depth != self.depth {
+                return self.fail(
+                    "E0517",
+                    at,
+                    "a link of a paginator inside `{{#if}}` or `{{#each}}`",
+                    "write `<a rel=\"first\">` and `<a rel=\"next\">` once each, directly in the paginator: Lingot disables a link when there is no such page",
+                );
+            }
             let link = match rel {
                 Some("first") if !first => ListLink::First,
                 Some("next") if !next => ListLink::Next,
@@ -2509,6 +2747,16 @@ impl<'a> P<'a> {
                     "remove it: Lingot writes the address of the page, keeping the query of the page (filters, sort, page size), or disables the link when there is no such page",
                 );
             }
+            // Rapport n° 48, B5 : le lien reste dans le parcours au clavier
+            // et dans l'onglet.
+            if let Some(a) = ["tabindex", "target"].iter().find(|a| seen.iter().any(|s| s == *a)) {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`{a}` on a link of a paginator"),
+                    "remove it: a link to the next page is reached by the keyboard and opens in the same tab",
+                );
+            }
             if let Some(pg) = &mut self.pager {
                 match link {
                     ListLink::First => pg.2 = true,
@@ -2537,11 +2785,11 @@ impl<'a> P<'a> {
                     keys: Vec::new(),
                     span: sp,
                 });
-                self.tables.push((li, 0, self.depth));
+                self.tables.push((li, 0, self.depth, self.each_depth));
                 Ok(Some(ListTag::Table))
             }
             "sort" => {
-                let Some(&(li, _, _)) = self.tables.last() else {
+                let Some(&(li, _, _, each)) = self.tables.last() else {
                     return self.fail(
                         "E0517",
                         sp,
@@ -2549,6 +2797,14 @@ impl<'a> P<'a> {
                         "put `<th ui=\"sort <column>\">` in the `<thead>` of a `<table ui=\"datatable\">` whose rows come from `{{#each <load>.rows as row}}`",
                     );
                 };
+                if each != self.each_depth {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a sortable header inside `{{#each}}`",
+                        "write each sortable header once, in the `<thead>`, outside `{{#each}}`: `<th ui=\"sort name\">Name</th>`",
+                    );
+                }
                 if self.sort_th.is_some() {
                     return self.fail(
                         "E0517",
@@ -2593,11 +2849,23 @@ impl<'a> P<'a> {
                     keys: Vec::new(),
                     span: sp,
                 });
-                self.pager = Some((li, 0, false, false, sp));
+                self.pager = Some((li, 0, false, false, sp, self.depth));
                 Ok(None)
             }
-            "breadcrumb" | "steps" if !void => {
-                self.currents.push((e.component, name.to_string(), 0, false, sp));
+            "empty" if name == "td" && !void => {
+                self.empty_cells.push((0, self.depth));
+                Ok(Some(ListTag::EmptyCell))
+            }
+            "breadcrumb" | "steps" | "sidenav" if !void => {
+                self.currents.push(Current {
+                    comp: e.component,
+                    elem: name.to_string(),
+                    nest: 0,
+                    seen: false,
+                    span: sp,
+                    depth: self.depth,
+                    ol: false,
+                });
                 Ok(None)
             }
             _ => Ok(None),
@@ -2613,6 +2881,13 @@ impl<'a> P<'a> {
             t
         };
         match kind {
+            ListTag::EmptyCell => {
+                if let Some(u) = self.ui.last_mut() {
+                    u.classes.push("ui-empty-box");
+                }
+                out.extend(merge_text(close("")));
+                out.push(TNode::Text("<div class=\"ui-empty-box\">".into()));
+            }
             ListTag::Table => {
                 if let Some(u) = self.ui.last_mut() {
                     u.classes.push("ui-datatable-wrap");
@@ -2677,6 +2952,27 @@ impl<'a> P<'a> {
     /// à écrire après elle (`</div>` du tableau), ou écrit avant elle
     /// l'icône et la fin du lien d'un en-tête triable.
     fn list_close(&mut self, name: &str, at: Span, out: &mut Vec<TNode>) -> TResult<Option<String>> {
+        if self.skeleton.as_deref() == Some(name) {
+            self.skeleton = None;
+        }
+        if name == "td"
+            && let Some(c) = self.empty_cells.last_mut()
+        {
+            if c.0 > 0 {
+                c.0 -= 1;
+            } else {
+                let (_, depth) = self.empty_cells.pop().unwrap_or_default();
+                if depth != self.depth {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        "`</td>` closes a `ui=\"empty\"` cell in another block",
+                        "open and close the `<td ui=\"empty\">` in the same block",
+                    );
+                }
+                out.push(TNode::Text("</div>".into()));
+            }
+        }
         if name == "th"
             && let Some((li, key, depth, start, sp)) = self.sort_th.take()
         {
@@ -2688,7 +2984,7 @@ impl<'a> P<'a> {
                     "open and close the `<th ui=\"sort ...\">` in the same block",
                 );
             }
-            if !out.get(start..).is_some_and(has_content) {
+            if !out.get(start..).is_some_and(has_fixed_text) {
                 return self.fail(
                     "E0518",
                     sp,
@@ -2727,7 +3023,7 @@ impl<'a> P<'a> {
                 t.1 -= 1;
                 return Ok(None);
             }
-            let (li, _, depth) = self.tables.pop().unwrap_or_default();
+            let (li, _, depth, _) = self.tables.pop().unwrap_or_default();
             if depth != self.depth {
                 return self.fail(
                     "E0517",
@@ -2754,7 +3050,7 @@ impl<'a> P<'a> {
                 pg.1 -= 1;
                 return Ok(None);
             }
-            let (_, _, _, next, sp) = *pg;
+            let (_, _, _, next, sp, _) = *pg;
             self.pager = None;
             if !next {
                 return self.fail(
@@ -2767,14 +3063,31 @@ impl<'a> P<'a> {
             return Ok(None);
         }
         if let Some(c) = self.currents.last_mut()
-            && c.1 == name
+            && c.elem == name
         {
-            if c.2 > 0 {
-                c.2 -= 1;
+            if c.nest > 0 {
+                c.nest -= 1;
                 return Ok(None);
             }
-            let (comp, _, _, seen, sp) = self.currents.pop().unwrap_or(("", String::new(), 0, true, at));
-            if !seen {
+            let Some(Current {
+                comp,
+                seen,
+                span: sp,
+                ol,
+                ..
+            }) = self.currents.pop()
+            else {
+                return Ok(None);
+            };
+            if comp == "breadcrumb" && !ol {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a breadcrumb without an `<ol>`",
+                    "write its items in an `<ol>`: `<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\"><ol><li><a href=\"/\">Home</a></li><li><span aria-current=\"page\">Settings</span></li></ol></nav>`",
+                );
+            }
+            if !seen && comp != "sidenav" {
                 let (what, fix) = if comp == "steps" {
                     (
                         "steps without a current step",
@@ -2943,8 +3256,8 @@ impl<'a> P<'a> {
         sp: Span,
         element: &str,
         seen: &[String],
-        multiple: bool,
         id: Option<&str>,
+        named: bool,
     ) -> TResult<()> {
         let has = |a: &str| seen.iter().any(|s| s == a);
         let sets_role = e.attrs.iter().any(|a| a.0 == "role");
@@ -2969,7 +3282,7 @@ impl<'a> P<'a> {
             );
         }
         if e.classes.contains(&"ui-select-filter") {
-            if multiple || has("size") {
+            if has("multiple") || has("size") {
                 return self.fail(
                     "E0517",
                     sp,
@@ -2995,10 +3308,7 @@ impl<'a> P<'a> {
                 "write it as a `<dialog>` with an `id` and a close button inside: `<dialog ui=\"toast sticky\" id=\"saved\"><p>Saved.</p><button ui=\"button text\" commandfor=\"saved\" command=\"close\">Close</button></dialog>`",
             );
         }
-        if matches!(e.component, "paginator" | "breadcrumb" | "sidenav")
-            && !has("aria-label")
-            && !has("aria-labelledby")
-        {
+        if matches!(e.component, "paginator" | "breadcrumb" | "sidenav") && !named {
             let example = match e.component {
                 "paginator" => "`<nav ui=\"paginator tasks\" aria-label=\"Pages\">`",
                 "breadcrumb" => "`<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\">`",
@@ -3013,6 +3323,14 @@ impl<'a> P<'a> {
                 ),
             );
         }
+        if e.component == "skeleton" && has("aria-hidden") {
+            return self.fail(
+                "E0517",
+                sp,
+                "`aria-hidden` on a `ui=\"skeleton\"`: Lingot sets it",
+                "remove `aria-hidden`: a skeleton is a placeholder, always hidden from screen readers; announce the loading elsewhere, in a text",
+            );
+        }
         if e.component == "sort" && has("aria-sort") {
             return self.fail(
                 "E0517",
@@ -3021,7 +3339,7 @@ impl<'a> P<'a> {
                 "remove `aria-sort`: Lingot marks the column the list is sorted by, from the `sort` parameter of the page",
             );
         }
-        if e.component == "tabs" && element == "nav" && !has("aria-label") && !has("aria-labelledby") {
+        if e.component == "tabs" && element == "nav" && !named {
             return self.fail(
                 "E0518",
                 sp,
@@ -3053,6 +3371,9 @@ impl<'a> P<'a> {
                     format!("`{a}` on an icon: Lingot sets it"),
                     "remove it: Lingot writes the size, the drawing and `aria-hidden` of an icon; size it with an option (`small`, `large`, `xlarge`) or a class (`size-5`), color it with `text-*`, and name it with `aria-label` if it is not decorative",
                 );
+            }
+            if let Some(i) = self.interactive.last_mut() {
+                i.icons += 1;
             }
             if labelled {
                 self.mark_text();
@@ -3243,8 +3564,24 @@ impl<'a> P<'a> {
                 format!("close it with `</{el}>` in the same block"),
             ));
         }
+        // Rapport n° 48, B3.7 : un `<label>` nomme un seul champ ; le second
+        // recevrait le même nom, ou aucun.
+        for (i, c) in self.controls.iter().enumerate() {
+            if let Some(k) = c.in_label
+                && self.controls[..i].iter().any(|p| p.in_label == Some(k))
+            {
+                self.errs.push(Diagnostic::new(
+                    "E0518",
+                    self.file_name,
+                    c.span,
+                    "a second field inside the same `<label>`",
+                    "give each field its own label: `<label ui=\"label\">From <input ...></label> <label ui=\"label\">To <input ...></label>`, or group them in a `<fieldset>` with a `<legend>`",
+                ));
+                break;
+            }
+        }
         for c in &self.controls {
-            // Après le rapport n° 46 (M2) : un libellé vide ne nomme rien,
+            // Après le rapport n° 46 (M2): un libellé vide ne nomme rien,
             // `aria-label` est non vide, `aria-labelledby` nomme des `id`
             // littéraux du gabarit.
             let named =
@@ -3258,13 +3595,24 @@ impl<'a> P<'a> {
                 })
             });
             if !(c.aria_label || wrapped || named || by) {
-                self.errs.push(Diagnostic::new(
-                    "E0518",
-                    self.file_name,
-                    c.span,
-                    "form field has no label",
-                    "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
-                ));
+                // Rapport n° 48, B8 : une barre de progression ou une jauge
+                // n'est pas un champ de formulaire.
+                let (msg, fix) = match c.component {
+                    "progress" => (
+                        "progress bar has no label",
+                        "name it with `aria-label` (`<progress ui=\"progress\" aria-label=\"Upload\" value=\"40\" max=\"100\"></progress>`), `aria-labelledby` toward a literal `id`, or a `<label for=\"...\">` beside it",
+                    ),
+                    "meter" => (
+                        "meter has no label",
+                        "name it with `aria-label` (`<meter ui=\"meter\" aria-label=\"Disk used\" value=\"0.7\"></meter>`), `aria-labelledby` toward a literal `id`, or a `<label for=\"...\">` beside it",
+                    ),
+                    _ => (
+                        "form field has no label",
+                        "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
+                    ),
+                };
+                self.errs
+                    .push(Diagnostic::new("E0518", self.file_name, c.span, msg, fix));
             }
         }
         // Rapport n° 47, B6 : un bouton, un lien ou un dialogue nommé par
@@ -3623,6 +3971,20 @@ fn has_content(nodes: &[TNode]) -> bool {
         TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
         TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
         TNode::Form { .. } | TNode::ListHref { .. } => false,
+    })
+}
+
+/// Les nœuds montrent-ils toujours un texte : un texte littéral non blanc
+/// hors des balises, un message, ou les deux branches d'un `{{#if}}` qui en
+/// montrent un. Une sortie peut être vide, une liste aussi (rapport n° 48,
+/// M5).
+fn has_fixed_text(nodes: &[TNode]) -> bool {
+    nodes.iter().any(|n| match n {
+        TNode::Text(t) => text_outside_tags(t),
+        TNode::Msg { .. } => true,
+        TNode::If { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
+        TNode::ListIf { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
+        _ => false,
     })
 }
 

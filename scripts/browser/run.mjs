@@ -609,7 +609,12 @@ await test("D7 French names and Monday first; Sunday first in en-US", async () =
     const ths = [...document.querySelectorAll("th")];
     return [ths[0].abbr, ths[6].abbr, document.querySelector("h2").textContent, document.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label"), document.querySelector(".ui-datepicker-next.ui-datepicker-year").getAttribute("aria-label"), document.querySelector(".ui-datepicker-today").textContent];
   })()`);
-  eq(fr, ["lundi", "dimanche", "mars 2026", "le mois dernier", "l’année prochaine", "aujourd’hui"], "French");
+  // Rapport n° 48 (9 décembre 2026), changement délibéré : les flèches sont
+  // nommées par le mois où elles mènent (« le mois dernier » se lisait par
+  // rapport à aujourd'hui), bornés par `min` et `max` (2026-03-03 et
+  // 2026-04-20) : le mois d'avant reste mars (flèche désactivée), l'année
+  // suivante mène à avril.
+  eq(fr, ["lundi", "dimanche", "mars 2026", "mars 2026", "avril 2026", "aujourd’hui"], "French");
   const b = await page.name(".ui-datepicker-button");
   eq(b.name, "Arrivée, dimanche 15 mars 2026", "button name");
   await dates("en");
@@ -664,14 +669,127 @@ await test("D9 a day focused by the keyboard has a 2 px ring; the chosen day is 
   })()`);
   eq(r, ["2px", "solid", true, "50%"], "styles");
 });
+// Le panneau du champ `sel` est-il entier dans la fenêtre ? "in", ou ses
+// bords et ceux de la fenêtre.
+const inWindow = (sel) =>
+  page.eval(`(() => {
+    const p = document.querySelector(".ui-datepicker-wrap:has(${sel}) [role=dialog]");
+    const r = p.getBoundingClientRect();
+    const de = document.documentElement;
+    return !p.hidden && r.left >= 0 && r.top >= 0 && r.right <= de.clientWidth + 0.5 && r.bottom <= de.clientHeight + 0.5
+      ? "in"
+      : JSON.stringify([p.hidden, r.left, r.top, r.right, r.bottom, de.clientWidth, de.clientHeight]);
+  })()`);
+const panelOf = (sel) =>
+  page.eval(`(() => {
+    const p = document.querySelector(".ui-datepicker-wrap:has(${sel}) [role=dialog]");
+    const w = p.parentElement.getBoundingClientRect();
+    const r = p.getBoundingClientRect();
+    return { up: p.classList.contains("ui-datepicker-up"), end: p.classList.contains("ui-datepicker-end"), fixed: p.classList.contains("ui-datepicker-fixed"),
+      below: r.top >= w.bottom, above: r.bottom <= w.top, startRight: Math.abs(r.right - w.right) < 1, startLeft: Math.abs(r.left - w.left) < 1,
+      scrolls: p.scrollHeight > p.clientHeight };
+  })()`);
+const viewport = (width, height) => page.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
+async function edge(width, height, fn) {
+  await viewport(width, height);
+  try {
+    await fn();
+  } finally {
+    await viewport(1024, 900);
+  }
+}
+await test("D12 RTL: the calendar opens from the start of the field, inside the window", async () => {
+  await edge(1280, 800, async () => {
+    await page.goto(base + "/dates-ar");
+    await page.clickOn(".ui-datepicker-button");
+    eq(await inWindow("#a"), "in", "in the window");
+    const p = await panelOf("#a");
+    eq([p.end, p.fixed, p.below, p.startRight], [false, false, true, true], "below, aligned on the right (start) edge");
+    eq(await page.eval("document.documentElement.scrollWidth"), 1280, "no horizontal overflow");
+  });
+});
+await test("D12 RTL near the left edge: the calendar ends at the end of the field", async () => {
+  await edge(330, 800, async () => {
+    await page.goto(base + "/dates-ar");
+    await page.clickOn(".ui-datepicker-button");
+    eq(await inWindow("#a"), "in", "in the window");
+  });
+});
+await test("D13 small screen: a field in the middle opens a calendar wholly in the window, months reachable", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/dates-edge");
+    // Le champ à y = 374, comme « Departure » de la vitrine (rapport n° 48).
+    await page.eval(`(() => { const w = document.querySelector("#b").parentElement; scrollBy(0, w.getBoundingClientRect().top - 374); })()`);
+    await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-button");
+    eq(await inWindow("#b"), "in", "in the window");
+    const hit = await page.eval(`(() => {
+      const b = document.querySelector(".ui-datepicker-wrap:has(#b) .ui-datepicker-prev:not(.ui-datepicker-year)");
+      const r = b.getBoundingClientRect();
+      return document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b;
+    })()`);
+    eq(hit, true, "previous month button can be clicked");
+    await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-prev:not(.ui-datepicker-year)");
+    eq((await dp("#b")).on, "February 2026|15", "the month changed by the mouse");
+  });
+});
+await test("D14 near the top edge the calendar opens below", async () => {
+  await edge(1024, 700, async () => {
+    await page.goto(base + "/dates-edge");
+    await page.eval("scrollTo(0, 0)");
+    await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+    eq(await inWindow("#a"), "in", "in the window");
+    const p = await panelOf("#a");
+    eq([p.up, p.fixed, p.below, p.startLeft], [false, false, true, true], "below, from the start");
+  });
+});
+await test("D15 near the bottom edge the calendar opens above, when it fits there", async () => {
+  await edge(1024, 600, async () => {
+    await page.goto(base + "/dates-edge");
+    // Le champ à 8 px du bas de la fenêtre.
+    await page.eval(`(() => { const w = document.querySelector("#b").parentElement.getBoundingClientRect(); scrollBy(0, w.bottom - innerHeight + 8); })()`);
+    await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-button");
+    eq(await inWindow("#b"), "in", "in the window");
+    const p = await panelOf("#b");
+    eq([p.up, p.fixed, p.above], [true, false, true], "above");
+  });
+});
+await test("D16 a window lower than the calendar: fixed in it, and it scrolls", async () => {
+  await edge(360, 260, async () => {
+    await page.goto(base + "/dates-edge");
+    await page.eval("scrollTo(0, 0)");
+    await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+    eq(await inWindow("#a"), "in", "in the window");
+    const p = await panelOf("#a");
+    eq([p.fixed, p.scrolls], [true, true], "fixed and scrollable");
+    eq((await dp("#a")).on, "March 2026|15", "the focus is on the chosen day");
+  });
+});
+await test("D17 years before 100 are read as written; arrows are named by their month", async () => {
+  await page.goto(base + "/dates-edge");
+  await page.eval(`document.querySelector("#c").scrollIntoView({ block: "center" })`);
+  await page.clickOn(".ui-datepicker-wrap:has(#c) .ui-datepicker-button");
+  const r = await page.eval(`(() => {
+    const w = document.querySelector(".ui-datepicker-wrap:has(#c)");
+    return [w.querySelector("h2").textContent, document.activeElement.textContent, w.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label")];
+  })()`);
+  ok(/^March 0*50$/.test(r[0]) && r[1] === "15" && /^February 0*50$/.test(r[2]), "year 50: " + JSON.stringify(r));
+});
+await test("D18 the focus back in the field closes the calendar", async () => {
+  await dates();
+  await page.eval(`document.querySelector("#a").focus()`);
+  eq((await dp()).open, false, "closed");
+});
 await test("D10 the calendar stays in the window near its bottom edge", async () => {
   await page.goto(base + "/dates-en");
   await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 330, deviceScaleFactor: 1, mobile: false });
   try {
     await page.eval("scrollTo(0, 0)");
     await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-button");
-    const r = await page.eval(`(() => { const p = document.querySelector(".ui-datepicker-wrap:has(#b) [role=dialog]"); const w = p.parentElement.getBoundingClientRect(); const r = p.getBoundingClientRect(); return [p.classList.contains("ui-datepicker-up"), r.bottom <= w.top]; })()`);
-    eq(r, [true, true], "opens upward");
+    // Rapport n° 48 (9 décembre 2026), changement délibéré : à 330 px de
+    // haut, le panneau (388 px) ne tient ni dessous ni dessus ; « vers le
+    // haut » le faisait sortir par le haut de la fenêtre. Il est maintenant
+    // fixé dans la fenêtre : on vérifie qu'il y reste entier.
+    eq(await inWindow("#b"), "in", "stays in the window");
   } finally {
     await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
   }
@@ -767,6 +885,35 @@ await test("T6 sticky header, striped rows, a 2 px focus ring on a sort link", a
   })()`);
   ok(r[0] === "sticky" && r[1], "sticky and striped: " + JSON.stringify(r));
   ok(r[2] === "1px" || r[2] === "2px", "focus ring: " + r[2]);
+});
+
+// ---- U : rapport n° 48, bouton de compte et état vide sur téléphone ----
+await test("U1 a button with an avatar and a chevron keeps its width and clips nothing", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/account");
+    const r = await page.eval(`(() => {
+      const b = document.querySelector("#me");
+      const br = b.getBoundingClientRect();
+      const a = b.querySelector(".ui-avatar").getBoundingClientRect();
+      const all = [...document.querySelectorAll(".ui-button")].filter((x) => x.offsetParent).every((x) => x.scrollWidth <= x.clientWidth);
+      return [b.classList.contains("ui-button-icon-only"), a.left >= br.left && a.right <= br.right, all];
+    })()`);
+    eq(r, [false, true, true], "not square, avatar inside, no button clips its content");
+  });
+});
+await test("U2 on a phone the empty state of a wide table stays on screen", async () => {
+  await edge(360, 740, async () => {
+    await page.goto(base + "/account");
+    const r = await page.eval(`(() => {
+      const w = document.querySelector(".ui-datatable-wrap").getBoundingClientRect();
+      const out = (sel) => { const e = document.querySelector("td.ui-empty " + sel).getBoundingClientRect(); return e.left >= w.left - 0.5 && e.right <= w.right + 0.5; };
+      return [document.querySelector(".ui-datatable-wrap").scrollWidth > w.width, out("p"), out("a")];
+    })()`);
+    eq(r, [true, true, true], "the table scrolls, its message and action are visible");
+    await page.eval(`document.querySelector(".ui-datatable-wrap").scrollLeft = 200`);
+    const after = await page.eval(`(() => { const w = document.querySelector(".ui-datatable-wrap").getBoundingClientRect(); const e = document.querySelector("td.ui-empty a").getBoundingClientRect(); return e.left >= w.left - 0.5 && e.right <= w.right + 0.5; })()`);
+    eq(after, true, "still visible when the table scrolls");
+  });
 });
 
 page.close();

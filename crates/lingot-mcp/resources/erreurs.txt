@@ -158,7 +158,7 @@ page "/all" () load notes = all_notes() render "home.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0212 Argument de `load` invalide
-Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`. `cursor => :cursor` (paramètre `text`) pour une vue `page n` ; `limit => :limit` (paramètre `int`) seulement pour une vue `page n max m`.
+Les arguments sont nommés (`param => valeur`), correspondent aux paramètres de la vue, et chaque paramètre sans défaut est fourni. Valeur : `:param` de la page, littéral ou `session.user_id`. `cursor => :cursor` (paramètre `text`) pour une vue `page n` ; `sort => :sort`, du paramètre de page `sort text = null` ; dans un `or`, `sort` et `cursor` vont à toutes les vues ou à aucune (E0607) ; `limit => :limit` (paramètre `int`) seulement pour une vue `page n max m`.
 --- bad lingot
 page "/all" () load notes = my_notes(owner => 1) render "home.html";
 --- good lingot
@@ -408,7 +408,7 @@ policy a: authenticated;
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
 # E0410 `sort (...)` invalide
-`sort (c1, c2)` suit `page n` ou `limit n` : la page passe `sort => :sort`, `?sort=c1` ou `?sort=-c1` choisit un plan compilé (clé inconnue : 400 `invalid_param`). Chaque nom est une colonne projetée, une fois, 8 au plus, sans sous-requête ; vue `page n` : une colonne de la première table, pas `id`. Ni `returns one` ni recherche. `lingot://recettes/tableau`.
+`sort (c1, c2)` suit `page n` ou `limit n` : la page passe `sort => :sort`, `?sort=c1` ou `?sort=-c1` choisit un plan compilé (clé inconnue : 400 `invalid_param`). Chaque nom est une colonne projetée, une fois, 8 au plus, sans sous-requête ; vue `page n` : une colonne de la première table, pas `id`. Ni `returns one` ni recherche. Colonne de `sort` ajoutée ou retirée : `lingot migrate`. `lingot://recettes/tableau`.
 --- bad lingot
 view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (titl);
 policy v: authenticated;
@@ -519,7 +519,7 @@ Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu de
 --- bad none
 --- good none
 # E0518 Champ sans libellé ou message d'erreur mal placé
-Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé non vide : dans son `<label>`, nommé par `<label for="id">` du même gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">...</small>`, avec un texte, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ordinaire ni bouton entre eux) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que dans le formulaire qui a échoué, si `request.error_field` nomme ce champ. Un `<button>`, `<a>` ou `<summary>` qui n'a qu'une icône a un nom (`<span ui="tooltip">`, `<span class="sr-only">`, `aria-label`), pas un texte `hidden`, ni un `{{#if}}` sans `{{else}}` ; un `dialog` aussi. `aria-labelledby` vise un `id` du gabarit. `lingot://recettes/interface`.
+Chaque champ `ui` (`input`, `textarea`, `select`, `checkbox`, `radio`, `switch`, `file`) a un libellé non vide : dans son `<label>`, nommé par `<label for="id">` du même gabarit, `aria-label` ou `aria-labelledby`. `<small ui="error">...</small>`, avec un texte, ni `hidden` ni `aria-hidden`, suit son champ `ui` (au `name` littéral, sans champ ordinaire ni bouton entre eux) dans un formulaire `lingot-action`, un seul par champ, fermé dans le même bloc ; il ne s'affiche que dans le formulaire qui a échoué, si `request.error_field` nomme ce champ. Un `<button>`, `<a>` ou `<summary>` qui n'a qu'une icône a un nom (`<span ui="tooltip">`, `<span class="sr-only">`, `aria-label`), pas un texte `hidden`, ni un `{{#if}}` sans `{{else}}` ; un `dialog` aussi. `aria-labelledby` vise un `id` du gabarit. Un seul champ par `<label>`. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0519 Classe hors du sous-ensemble Tailwind

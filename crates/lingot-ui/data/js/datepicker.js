@@ -9,9 +9,11 @@ const el = (tag, cls) => {
   return e;
 };
 const attr = (e, a, v) => (v == null || v === false ? e.removeAttribute(a) : e.setAttribute(a, v));
+// `Date.UTC` lit les années 0 à 99 comme 1900 à 1999 (rapport n° 48).
+const utc = (y, m, d) => new Date(0).setUTCFullYear(y, m, d);
 const parse = (s) => {
   const m = /^(\d{4,})-(\d\d)-(\d\d)$/.exec(s);
-  return m ? Date.UTC(m[1], m[2] - 1, m[3]) : null;
+  return m ? utc(+m[1], m[2] - 1, +m[3]) : null;
 };
 const ymd = (t) => {
   const d = new Date(t);
@@ -19,7 +21,7 @@ const ymd = (t) => {
 };
 const addMonths = (t, k) => {
   const [y, m, d] = ymd(t);
-  return Date.UTC(y, m + k, Math.min(d, ymd(Date.UTC(y, m + k + 1, 0))[2]));
+  return utc(y, m + k, Math.min(d, ymd(utc(y, m + k + 1, 0))[2]));
 };
 // Premier jour (0 : dimanche) ; sans `getWeekInfo` ni `weekInfo`, dimanche
 // pour quelques régions, lundi ailleurs.
@@ -72,7 +74,6 @@ function enhance(input) {
   const navs = [-12, -1, 1, 12].map((k) => {
     const y = k % 12 ? "" : " ui-datepicker-year";
     const b = button("ui-datepicker-nav ui-datepicker-" + (k < 0 ? "prev" : "next") + y);
-    attr(b, "aria-label", rel.format(Math.sign(k), y ? "year" : "month"));
     b.onclick = () => {
       go(addMonths(focus, k));
       if (b.disabled) cell(focus).focus();
@@ -128,7 +129,7 @@ function enhance(input) {
   const cell = (t) => cells[Math.round((t - start) / DAY)];
   const render = () => {
     const [y, m] = ymd(focus);
-    const first = Date.UTC(y, m, 1);
+    const first = utc(y, m, 1);
     start = first - ((ymd(first)[3] - fd + 7) % 7) * DAY;
     h.textContent = title.format(first);
     cells.forEach((td, i) => {
@@ -141,9 +142,13 @@ function enhance(input) {
       attr(td, "aria-disabled", on && out(t) && "true");
       if (on && !out(t)) td.tabIndex = t === focus ? 0 : -1;
     });
+    // Chaque flèche est nommée par le mois où elle mène (« février 2030 »),
+    // pas par rapport à aujourd'hui (rapport n° 48).
     for (const b of navs) {
-      const [ty, tm] = ymd(clamp(addMonths(focus, b.k)));
+      const to = clamp(addMonths(focus, b.k));
+      const [ty, tm] = ymd(to);
       b.disabled = ty === y && tm === m;
+      attr(b, "aria-label", title.format(to));
     }
     todayBtn.disabled = out(today);
   };
@@ -168,20 +173,32 @@ function enhance(input) {
   };
   const open = () => {
     const d = new Date();
-    today = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    today = utc(d.getFullYear(), d.getMonth(), d.getDate());
     min = parse(input.min) ?? -Infinity;
     max = parse(input.max) ?? Infinity;
     chosen = parse(input.value);
     focus = clamp(chosen ?? today);
     render();
-    panel.classList.remove("ui-datepicker-up", "ui-datepicker-end");
     panel.hidden = false;
     attr(btn, "aria-expanded", "true");
-    const r = wrap.getBoundingClientRect();
-    const below = innerHeight - r.bottom;
-    if (below < panel.offsetHeight + 4 && r.top > below) panel.classList.add("ui-datepicker-up");
-    if (r.left + panel.offsetWidth > document.documentElement.clientWidth) panel.classList.add("ui-datepicker-end");
+    place();
     cell(focus).focus();
+  };
+  // Rapport n° 48 : le panneau s'ouvre du côté où il tient, en sens logique
+  // (au début du champ, sinon à sa fin ; dessous, sinon dessus). Si rien ne
+  // tient, il se fixe au milieu de la fenêtre, borné et défilable.
+  const place = () => {
+    const c = panel.classList;
+    c.remove("ui-datepicker-up", "ui-datepicker-end", "ui-datepicker-fixed");
+    const r = wrap.getBoundingClientRect();
+    const w = panel.offsetWidth;
+    const ht = panel.offsetHeight + 4;
+    const de = document.documentElement;
+    const rtl = getComputedStyle(wrap).direction === "rtl";
+    const fits = (x) => x >= 0 && x + w <= de.clientWidth;
+    const x = fits(rtl ? r.right - w : r.left) ? "" : fits(rtl ? r.left : r.right - w) ? "end" : 0;
+    const y = de.clientHeight - r.bottom >= ht ? "" : r.top >= ht ? "up" : 0;
+    for (const k of x === 0 || y === 0 ? ["fixed"] : [x, y]) k && c.add("ui-datepicker-" + k);
   };
   const choose = (t) => {
     if (out(t)) return;
@@ -240,8 +257,12 @@ function enhance(input) {
   panel.onmousedown = (e) => e.preventDefault();
   addEventListener("pointerdown", (e) => panel.contains(e.target) || btn.contains(e.target) || close(), true);
   panel.addEventListener("focusout", (e) => e.relatedTarget && !wrap.contains(e.relatedTarget) && close());
+  // Le champ reprend le focus (on y tape une date) : le panneau, qui
+  // montrerait l'ancien mois, se ferme (rapport n° 48).
+  input.addEventListener("focusin", () => close());
   addEventListener("pageshow", rename);
   addEventListener("pagehide", () => close());
+  addEventListener("resize", () => panel.hidden || place());
   input.addEventListener("change", rename);
   input.form?.addEventListener("reset", () => setTimeout(rename));
   rename();

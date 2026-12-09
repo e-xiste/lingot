@@ -110,6 +110,22 @@
     inset-inline-end: 0;
 }
 
+/* Ni dessous ni dessus, ni au début ni à la fin : au milieu de la fenêtre,
+   fixé, borné par elle et défilable (rapport n° 48). */
+.ui-datepicker-fixed {
+    position: fixed;
+    inset: 0;
+    width: fit-content;
+    min-width: 0;
+    max-width: calc(100vw - 1rem);
+    height: fit-content;
+    max-height: calc(100vh - 1rem);
+    max-height: calc(100dvh - 1rem);
+    margin: auto;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
 .ui-datepicker-header {
     display: flex;
     align-items: center;
