@@ -267,10 +267,9 @@ SECTION = re.compile(r'<section id="demo-([a-z-]+)">\n?(.*?)\n?</section>', re.S
 
 def rewrite(name: str, html: str, page: str) -> str:
     """Rend un fragment servable par le site statique : liens et formulaires."""
-    # Tri et pages : la même page du site, avec la requête.
-    html = re.sub(rf'href="{page}\?([^"]*)"', rf'href="/components/?\1#c-{name}"', html)
-    # Autres adresses de l'application : l'ancre de la démonstration.
-    html = re.sub(r'href="/(?!docs/|components/)[^"]*"', f'href="#c-{name}"', html)
+    # Tri, pages et autres adresses de l'application : l'ancre de la démonstration
+    # (un site statique ne trie pas ; la vitrine en ligne le fait).
+    html = re.sub(r'href="/(?!docs/)[^"]*"', f'href="#c-{name}"', html)
     # Formulaire d'action : ni jeton, ni envoi vers une route absente.
     html = re.sub(r'<input type="hidden" name="_(?:csrf|back|form)" value="[^"]*">', "", html)
     html = re.sub(r'<form method="post" action="/_action/[a-z_]+"', f'<form action="#c-{name}"', html)
