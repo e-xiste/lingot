@@ -498,6 +498,17 @@ struct P<'a> {
     empty_cells: Vec<(usize, usize)>,
     /// Squelette ouvert : son élément (rapport n° 48, B6).
     skeleton: Option<String>,
+    /// Rapport n° 49, B1 : éléments ouverts qui portent un `id` littéral
+    /// (cible possible d'`aria-labelledby`) : (`id`, élément, ouverts de
+    /// même nom dedans, contenu vu). Un contenu : texte, sortie, message ou
+    /// élément enfant.
+    id_open: Vec<(String, String, usize, bool)>,
+    /// Rapport n° 49, B4 : champs sans `ui` écrits dans un `<label>` : (rang
+    /// du libellé, position). Un `<label>` nomme un seul champ, avec ou
+    /// sans composant.
+    plain_labelled: Vec<(usize, Span)>,
+    /// `id` des éléments fermés sans contenu : ils ne nomment rien.
+    empty_ids: Vec<String>,
     /// En-tête triable ouvert : (liste, colonne, profondeur des blocs, rang
     /// de son contenu dans les nœuds, position).
     sort_th: Option<(usize, String, usize, usize, Span)>,
@@ -700,6 +711,9 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         each_depth: 0,
         empty_cells: Vec::new(),
         skeleton: None,
+        id_open: Vec::new(),
+        plain_labelled: Vec::new(),
+        empty_ids: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -861,6 +875,7 @@ impl<'a> P<'a> {
                     Tag::Out(path) => {
                         flush!();
                         self.loose_in_tabs(span)?;
+                        self.in_skeleton(span)?;
                         self.mark_text();
                         out.push(TNode::Out {
                             path,
@@ -948,6 +963,7 @@ impl<'a> P<'a> {
                     Tag::Msg(key, args) => {
                         flush!();
                         self.loose_in_tabs(span)?;
+                        self.in_skeleton(span)?;
                         self.mark_text();
                         self.messages.push((key.clone(), span));
                         let ctx = if self.field.is_some() {
@@ -959,6 +975,21 @@ impl<'a> P<'a> {
                     }
                     Tag::Include(name) => {
                         flush!();
+                        // Rapport n° 49, M5 : la structure d'un composant
+                        // (élément courant, liens d'une pagination, squelette
+                        // vide, texte d'un en-tête triable, panneaux d'onglets)
+                        // se juge là où il est écrit ; une inclusion y
+                        // apporterait ce que la règle ne voit pas.
+                        if let Some((comp, what)) = self.include_host() {
+                            return self.fail(
+                                "E0517",
+                                span,
+                                format!("inclusion `{{{{> {name}}}}}` inside `ui=\"{comp}\"`"),
+                                format!(
+                                    "write the content of `ui=\"{comp}\"` in this template, or move the whole component into `_{name}.html`: Lingot checks {what} where the component is written, not across an inclusion"
+                                ),
+                            );
+                        }
                         if self.live.is_some() {
                             self.live_includes.push(span);
                         }
@@ -1029,9 +1060,19 @@ impl<'a> P<'a> {
                     human_at = Some(self.span());
                 }
                 let at = self.span();
+                // Rapport n° 49, B1 : une référence d'un caractère invisible
+                // (`&nbsp;`, `&#x200B;`) n'est pas un texte.
+                if let Some(n) = invisible_ref(&self.src[self.i..]) {
+                    let r = &self.src[self.i..self.i + n];
+                    human.push_str(r);
+                    text.push_str(r);
+                    self.skip(n);
+                    continue;
+                }
                 let c = self.next();
-                if !c.is_whitespace() {
+                if !invisible(c) {
                     self.loose_in_tabs(at)?;
+                    self.in_skeleton(at)?;
                     self.mark_text();
                 }
                 human.push(c);
@@ -1118,6 +1159,17 @@ impl<'a> P<'a> {
                 );
             }
             text.push(self.next());
+            if let Some(e) = self.id_open.last_mut()
+                && e.1 == name
+            {
+                if e.2 > 0 {
+                    e.2 -= 1;
+                } else if let Some((id, _, _, content)) = self.id_open.pop()
+                    && !content
+                {
+                    self.empty_ids.push(id);
+                }
+            }
             if name == "form" {
                 self.open_form = None;
                 self.last_control = None;
@@ -1312,6 +1364,8 @@ impl<'a> P<'a> {
         // `min` et `max` (valeur littérale, `Some(None)` si interpolée) : les
         // bornes d'un calendrier (rapport n° 48, B3).
         let mut bounds: (Option<Option<String>>, Option<Option<String>>) = (None, None);
+        // `value`, de même : la date d'un calendrier (rapport n° 49, B4).
+        let mut date_value: Option<Option<String>> = None;
         // `data-calendar-label` (tranche 4) : présent, et son texte non vide.
         let mut calendar_label: Option<bool> = None;
         // `class` écrits sur la balise, et `class` sans valeur (B2).
@@ -1653,13 +1707,10 @@ impl<'a> P<'a> {
                 self.label_fors.push((v.trim().to_string(), self.labels.len()));
             }
             // Un texte : littéral non blanc, ou interpolé.
+            // Rapport n° 49, B1 : `&nbsp;` et l'espace sans largeur ne
+            // nomment rien.
             let filled = || match literal_value.as_deref() {
-                Some(v) => decode_attr(v)
-                    .unwrap_or_else(|| v.to_string())
-                    .trim()
-                    .chars()
-                    .next()
-                    .is_some(),
+                Some(v) => !blank_text(v),
                 None => true,
             };
             if attr == "aria-label" {
@@ -1674,12 +1725,12 @@ impl<'a> P<'a> {
             if attr == "aria-current" {
                 aria_current = Some(literal_value.as_deref().and_then(decode_attr));
             }
-            if matches!(attr.as_str(), "min" | "max") {
+            if matches!(attr.as_str(), "min" | "max" | "value") {
                 let v = literal_value.as_deref().and_then(decode_attr);
-                if attr == "min" {
-                    bounds.0 = Some(v);
-                } else {
-                    bounds.1 = Some(v);
+                match attr.as_str() {
+                    "min" => bounds.0 = Some(v),
+                    "max" => bounds.1 = Some(v),
+                    _ => date_value = Some(v),
                 }
             }
             if attr == "class" {
@@ -1963,6 +2014,23 @@ impl<'a> P<'a> {
             None => None,
         };
         let void = VOID.contains(&name.as_str()) || matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        // Un élément enfant est un contenu (une image, une icône nommée).
+        for e in &mut self.id_open {
+            e.3 = true;
+        }
+        match id_value.as_deref().map(str::trim) {
+            Some(id) if !void && !id.is_empty() => {
+                self.id_open.push((id.to_string(), name.clone(), 0, false));
+            }
+            _ => {
+                if !void
+                    && let Some(e) = self.id_open.last_mut()
+                    && e.1 == name
+                {
+                    e.2 += 1;
+                }
+            }
+        }
         // Rapport n° 47 : structure des onglets (M7) et `<summary>` d'un
         // `<details>` (B15).
         if self.summary_due.take().is_some() && name != "summary" {
@@ -2031,26 +2099,22 @@ impl<'a> P<'a> {
                         "remove `step`: the calendar offers every day between `min` and `max`; to accept one day a week, check it in the action (`check ... else 'code'`)",
                     );
                 }
-                let date = |v: &str| {
-                    let b = v.as_bytes();
-                    b.len() == 10
-                        && b[4] == b'-'
-                        && b[7] == b'-'
-                        && b.iter()
-                            .enumerate()
-                            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
-                        && (1..=12).contains(&v[5..7].parse::<u8>().unwrap_or(0))
-                        && (1..=31).contains(&v[8..10].parse::<u8>().unwrap_or(0))
-                };
-                for (attr, v) in [("min", &bounds.0), ("max", &bounds.1)] {
+                // Rapport n° 49, B4 : une date HTML valide, jour compris
+                // dans son mois (`2027-02-30` n'en est pas une, le navigateur
+                // l'ignore alors que le module la lisait le 2 mars), année 1
+                // au moins ; `value` suit la même règle.
+                for (attr, v) in [("min", &bounds.0), ("max", &bounds.1), ("value", &date_value)] {
                     if let Some(Some(v)) = v
-                        && !date(v)
+                        && !(attr == "value" && v.is_empty())
+                        && !html_date(v)
                     {
                         return self.fail(
                             "E0517",
                             *sp,
                             format!("`{attr}=\"{}\"` on a calendar is not a date", lingot_ui::shown(v)),
-                            format!("write the date as `YYYY-MM-DD`: `{attr}=\"2026-12-10\"`, or interpolate it from the page"),
+                            format!(
+                                "write a day that exists as `YYYY-MM-DD`, from year 0001: `{attr}=\"2026-12-10\"`, or interpolate it from the page"
+                            ),
                         );
                     }
                 }
@@ -2063,6 +2127,22 @@ impl<'a> P<'a> {
                         format!("`min=\"{lo}\"` is after `max=\"{hi}\"` on a calendar"),
                         "swap them: no day could be chosen",
                     );
+                }
+                for (attr, bound, outside) in [
+                    ("min", &bounds.0, std::cmp::Ordering::Less),
+                    ("max", &bounds.1, std::cmp::Ordering::Greater),
+                ] {
+                    if let (Some(Some(b)), Some(Some(v))) = (bound, &date_value)
+                        && !v.is_empty()
+                        && v.as_str().cmp(b.as_str()) == outside
+                    {
+                        return self.fail(
+                            "E0517",
+                            *sp,
+                            format!("`value=\"{v}\"` is outside `{attr}=\"{b}\"` on a calendar"),
+                            "write a value between `min` and `max`: the field would open on a day that cannot be chosen",
+                        );
+                    }
                 }
                 // Tranche 4 : le bouton qui ouvre le calendrier est nommé par
                 // l'application (dans la langue de la page), jamais par un
@@ -2188,6 +2268,13 @@ impl<'a> P<'a> {
         // `ui="error"` qui le suit ne décrit pas le champ `ui` d'avant
         // (rapport n° 46, M3). Un champ caché ne compte pas.
         let is_ui_control = ui.as_ref().is_some_and(|(e, _)| e.control);
+        if matches!(name.as_str(), "input" | "select" | "textarea")
+            && !is_ui_control
+            && input_type.as_deref() != Some("hidden")
+            && let Some(l) = self.label_stack.last()
+        {
+            self.plain_labelled.push((l.0, tag_span));
+        }
         if self.open_form.is_some()
             && matches!(name.as_str(), "input" | "select" | "textarea" | "button")
             && !is_ui_control
@@ -2708,23 +2795,52 @@ impl<'a> P<'a> {
         // Rapport n° 48 : rien d'interactif dans un en-tête triable (son
         // texte est déjà un lien) ni dans une pagination (des liens) ; aucun
         // élément dans un squelette (`aria-hidden` : rien de focalisable).
+        // Rapport n° 49, B2 : le contenu interactif de HTML, et tout élément
+        // qui prend le focus (`tabindex`), s'édite ou porte un rôle.
         let interactive = matches!(
             name,
-            "a" | "button" | "input" | "select" | "textarea" | "details" | "label"
+            "a" | "button"
+                | "input"
+                | "select"
+                | "textarea"
+                | "details"
+                | "summary"
+                | "label"
+                | "iframe"
+                | "object"
+                | "embed"
+                | "audio"
+                | "video"
         );
+        let by_attr = seen
+            .iter()
+            .find(|a| matches!(a.as_str(), "tabindex" | "contenteditable" | "role"));
+        let what = match by_attr {
+            Some(a) if !interactive => format!("a `<{name}>` with `{a}`"),
+            _ => format!("a `<{name}>`"),
+        };
+        let interactive = interactive || by_attr.is_some();
         if interactive && self.sort_th.is_some() {
             return self.fail(
                 "E0517",
                 at,
-                format!("a `<{name}>` inside a sortable header"),
+                format!("{what} inside a sortable header"),
                 "write only the name of the column in `<th ui=\"sort ...\">`: Lingot makes it the link that sorts, and a link cannot hold another control",
+            );
+        }
+        if self.pager.is_some() && name == "a" && seen.iter().any(|a| a == "hidden" || a == "aria-hidden") {
+            return self.fail(
+                "E0517",
+                at,
+                "a link of a paginator with `hidden` or `aria-hidden`",
+                "remove it: the link would take the focus without being seen or announced; Lingot already disables a link when there is no such page",
             );
         }
         if interactive && name != "a" && self.pager.is_some() {
             return self.fail(
                 "E0517",
                 at,
-                format!("a `<{name}>` in a paginator"),
+                format!("{what} in a paginator"),
                 "a paginator holds links only, `<a rel=\"first\">` and `<a rel=\"next\">`; a page size is chosen by a `<select name=\"limit\">` in the filter form of the page",
             );
         }
@@ -3160,6 +3276,9 @@ impl<'a> P<'a> {
     /// Un texte (ou ce qui en tient lieu) dans le `<button>` ou le `<a>`
     /// ouvert : il le nomme, sauf sous un élément caché (rapport n° 47, B6).
     fn mark_text(&mut self) {
+        for e in &mut self.id_open {
+            e.3 = true;
+        }
         if let Some(i) = self.interactive.last_mut() {
             if i.mute.is_some() {
                 return;
@@ -3176,6 +3295,41 @@ impl<'a> P<'a> {
     fn take_text(&mut self, k: usize) -> Option<bool> {
         let i = self.interactive.get_mut(k.checked_sub(1)?)?;
         Some(std::mem::replace(&mut i.text, false))
+    }
+
+    /// Le composant ouvert dont la structure est jugée dans ce gabarit, et
+    /// ce qui en est jugé (rapport n° 49, M5).
+    fn include_host(&self) -> Option<(&'static str, &'static str)> {
+        if self.skeleton.is_some() {
+            Some(("skeleton", "that a skeleton is empty"))
+        } else if self.sort_th.is_some() {
+            Some(("sort", "the fixed text of a sortable header"))
+        } else if self.pager.is_some() {
+            Some(("paginator", "its links (`first`, `prev`, `next`, each once)"))
+        } else if let Some(c) = self.currents.last() {
+            Some(match c.comp {
+                "steps" => ("steps", "its one current step"),
+                "sidenav" => ("sidenav", "its one current page"),
+                _ => ("breadcrumb", "its one current page, last of the list"),
+            })
+        } else if self.tabs.last().is_some_and(|t| t.open == 0) {
+            Some(("tabs", "its `<details>` panels"))
+        } else {
+            None
+        }
+    }
+
+    /// Rapport n° 49, B3 : un squelette est vide, sans texte ni sortie.
+    fn in_skeleton(&mut self, at: Span) -> TResult<()> {
+        if self.skeleton.is_some() {
+            return self.fail(
+                "E0517",
+                at,
+                "text inside a skeleton",
+                "leave the skeleton empty, `<div ui=\"skeleton text\"></div>`: it is hidden from screen readers; write the text where the content will be, or announce the loading elsewhere",
+            );
+        }
+        Ok(())
     }
 
     /// Un texte directement dans `ui="tabs"`, entre ses `<details>` : refusé.
@@ -3381,6 +3535,22 @@ impl<'a> P<'a> {
                 sp,
                 "`aria-hidden` on a `ui=\"skeleton\"`: Lingot sets it",
                 "remove `aria-hidden`: a skeleton is a placeholder, always hidden from screen readers; announce the loading elsewhere, in a text",
+            );
+        }
+        // Rapport n° 49, B3 : un squelette caché aux lecteurs d'écran ne
+        // prend pas le focus et n'a ni rôle ni nom.
+        if e.component == "skeleton"
+            && let Some(a) = seen
+                .iter()
+                .find(|a| matches!(a.as_str(), "tabindex" | "role" | "contenteditable") || a.starts_with("aria-"))
+        {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{a}` on a `ui=\"skeleton\"`"),
+                format!(
+                    "remove `{a}`: a skeleton is hidden from screen readers and never takes the focus; announce the loading elsewhere, in a text (`<p role=\"status\">Loading</p>`)"
+                ),
             );
         }
         if e.component == "sort" && has("aria-sort") {
@@ -3618,14 +3788,20 @@ impl<'a> P<'a> {
         }
         // Rapport n° 48, B3.7 : un `<label>` nomme un seul champ ; le second
         // recevrait le même nom, ou aucun.
-        for (i, c) in self.controls.iter().enumerate() {
-            if let Some(k) = c.in_label
-                && self.controls[..i].iter().any(|p| p.in_label == Some(k))
-            {
+        // Rapport n° 49, B4 : les champs sans `ui` comptent aussi.
+        let mut in_labels: Vec<(usize, Span)> = self
+            .controls
+            .iter()
+            .filter_map(|c| c.in_label.map(|k| (k, c.span)))
+            .chain(self.plain_labelled.iter().copied())
+            .collect();
+        in_labels.sort_by_key(|(_, sp)| (sp.line, sp.col));
+        for (i, (k, span)) in in_labels.iter().enumerate() {
+            if in_labels[..i].iter().any(|(p, _)| p == k) {
                 self.errs.push(Diagnostic::new(
                     "E0518",
                     self.file_name,
-                    c.span,
+                    *span,
                     "a second field inside the same `<label>`",
                     "give each field its own label: `<label ui=\"label\">From <input ...></label> <label ui=\"label\">To <input ...></label>`, or group them in a `<fieldset>` with a `<legend>`",
                 ));
@@ -3643,7 +3819,8 @@ impl<'a> P<'a> {
             let by = c.labelledby.as_ref().is_some_and(|v| {
                 v.as_ref().is_some_and(|v| {
                     let mut ids = v.split_ascii_whitespace().peekable();
-                    ids.peek().is_some() && ids.all(|id| self.ids.iter().any(|x| x == id))
+                    ids.peek().is_some()
+                        && ids.all(|id| self.ids.iter().any(|x| x == id) && !self.empty_ids.iter().any(|x| x == id))
                 })
             });
             if !(c.aria_label || wrapped || named || by) {
@@ -3673,9 +3850,24 @@ impl<'a> P<'a> {
             for (v, sp) in &self.labelledby_refs {
                 let ok = v.as_ref().is_some_and(|v| {
                     let mut ids = v.split_ascii_whitespace().peekable();
-                    ids.peek().is_some() && ids.all(|id| self.ids.iter().any(|x| x == id))
+                    ids.peek().is_some()
+                        && ids.all(|id| self.ids.iter().any(|x| x == id) && !self.empty_ids.iter().any(|x| x == id))
                 });
-                if !ok {
+                let empty = v.as_ref().and_then(|v| {
+                    v.split_ascii_whitespace()
+                        .find(|id| self.empty_ids.iter().any(|x| x == id))
+                });
+                if let Some(id) = empty {
+                    self.errs.push(Diagnostic::new(
+                        "E0518",
+                        self.file_name,
+                        *sp,
+                        format!("`aria-labelledby` names `{id}`, an element without text"),
+                        format!(
+                            "write the name inside the element `id=\"{id}\"` (`<h2 id=\"{id}\">Pages</h2>`), or name it with `aria-label`; a blank, `&nbsp;` or a zero-width space names nothing"
+                        ),
+                    ));
+                } else if !ok {
                     self.errs.push(Diagnostic::new(
                         "E0518",
                         self.file_name,
@@ -4028,18 +4220,38 @@ fn patch_described(nodes: &mut [TNode], ids: &[Option<String>]) {
     }
 }
 
+/// Les textes littéraux qui se suivent, lus ensemble : une balise et son
+/// texte sont souvent deux nœuds, et un élément caché (`hidden`,
+/// `aria-hidden="true"`) doit couvrir son contenu (rapport n° 49, B1).
+fn joined_text(nodes: &[TNode]) -> bool {
+    let mut run = String::new();
+    for n in nodes {
+        match n {
+            TNode::Text(t) => run.push_str(t),
+            _ => {
+                if text_outside_tags(&run) {
+                    return true;
+                }
+                run.clear();
+            }
+        }
+    }
+    text_outside_tags(&run)
+}
+
 /// Les nœuds montrent-ils quelque chose à lire : un texte non blanc hors
 /// des balises et des commentaires, une sortie, un message, une inclusion
 /// (rapport n° 46, M2).
 fn has_content(nodes: &[TNode]) -> bool {
-    nodes.iter().any(|n| match n {
-        TNode::Text(t) => text_outside_tags(t),
-        TNode::If { then, els, .. } => has_content(then) || has_content(els),
-        TNode::Each { body, els, .. } => has_content(body) || has_content(els),
-        TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
-        TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
-        TNode::Form { .. } | TNode::ListHref { .. } => false,
-    })
+    joined_text(nodes)
+        || nodes.iter().any(|n| match n {
+            TNode::Text(_) => false,
+            TNode::If { then, els, .. } => has_content(then) || has_content(els),
+            TNode::Each { body, els, .. } => has_content(body) || has_content(els),
+            TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
+            TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
+            TNode::Form { .. } | TNode::ListHref { .. } => false,
+        })
 }
 
 /// Les nœuds montrent-ils toujours un texte : un texte littéral non blanc
@@ -4047,22 +4259,26 @@ fn has_content(nodes: &[TNode]) -> bool {
 /// montrent un. Une sortie peut être vide, une liste aussi (rapport n° 48,
 /// M5).
 fn has_fixed_text(nodes: &[TNode]) -> bool {
-    nodes.iter().any(|n| match n {
-        TNode::Text(t) => text_outside_tags(t),
-        TNode::Msg { .. } => true,
-        TNode::If { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
-        TNode::ListIf { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
-        _ => false,
-    })
+    joined_text(nodes)
+        || nodes.iter().any(|n| match n {
+            TNode::Text(_) => false,
+            TNode::Msg { .. } => true,
+            TNode::If { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
+            TNode::ListIf { then, els, .. } => has_fixed_text(then) && has_fixed_text(els),
+            _ => false,
+        })
 }
 
 fn text_outside_tags(t: &str) -> bool {
     let mut rest = t;
+    // Rapport n° 49, B1 : le texte d'un élément `hidden` ou
+    // `aria-hidden="true"` ne se lit pas ; son élément et sa profondeur.
+    let mut hidden: Option<(String, usize)> = None;
     loop {
         let Some(at) = rest.find('<') else {
-            return !rest.trim().is_empty();
+            return hidden.is_none() && !blank_text(rest);
         };
-        if !rest[..at].trim().is_empty() {
+        if hidden.is_none() && !blank_text(&rest[..at]) {
             return true;
         }
         rest = &rest[at..];
@@ -4084,11 +4300,210 @@ fn text_outside_tags(t: &str) -> bool {
                 _ => None,
             })
         };
-        match end {
-            Some(e) => rest = &rest[e..],
-            None => return false,
+        let Some(e) = end else { return false };
+        let tag = &rest[..e];
+        rest = &rest[e..];
+        if tag.starts_with("<!--") {
+            continue;
+        }
+        let closing = tag.starts_with("</");
+        let name: String = tag[if closing { 2 } else { 1 }..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+            .collect::<String>()
+            .to_ascii_lowercase();
+        let void = VOID.contains(&name.as_str()) || tag.ends_with("/>");
+        match &mut hidden {
+            Some((n, depth)) if *n == name => {
+                if closing {
+                    if *depth == 0 {
+                        hidden = None;
+                    } else {
+                        *depth -= 1;
+                    }
+                } else if !void {
+                    *depth += 1;
+                }
+            }
+            Some(_) => {}
+            None if !closing && !void && tag_hides(tag) => hidden = Some((name, 0)),
+            None => {}
         }
     }
+}
+
+/// Une balise ouvrante porte `hidden` ou `aria-hidden="true"`.
+fn tag_hides(tag: &str) -> bool {
+    let body = tag.trim_start_matches('<').trim_end_matches('>').trim_end_matches('/');
+    let mut rest = body.split_once(|c: char| c.is_ascii_whitespace()).map_or("", |x| x.1);
+    loop {
+        rest = rest.trim_start();
+        if rest.is_empty() {
+            return false;
+        }
+        let n = rest
+            .find(|c: char| c.is_ascii_whitespace() || c == '=')
+            .unwrap_or(rest.len());
+        let attr = rest[..n].to_ascii_lowercase();
+        rest = &rest[n..];
+        let mut value = None;
+        if let Some(r) = rest.trim_start().strip_prefix('=') {
+            let r = r.trim_start();
+            let (v, after) = match r.chars().next() {
+                Some(q @ ('"' | '\'')) => match r[1..].find(q) {
+                    Some(i) => (&r[1..1 + i], &r[2 + i..]),
+                    None => (&r[1..], ""),
+                },
+                _ => {
+                    let e = r.find(|c: char| c.is_ascii_whitespace()).unwrap_or(r.len());
+                    (&r[..e], &r[e..])
+                }
+            };
+            value = Some(v);
+            rest = after;
+        } else if n == 0 {
+            // Un `=` sans nom : on le passe.
+            let mut c = rest.chars();
+            c.next();
+            rest = c.as_str();
+        }
+        if attr == "hidden" || attr == "aria-hidden" && value.is_some_and(|v| v.trim().eq_ignore_ascii_case("true")) {
+            return true;
+        }
+    }
+}
+
+/// Une date HTML valide, `YYYY-MM-DD` : année 0001 à 9999, mois 01 à 12,
+/// jour qui existe dans ce mois (rapport n° 49, B4).
+pub fn html_date(v: &str) -> bool {
+    let b = v.as_bytes();
+    if !(b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit()))
+    {
+        return false;
+    }
+    let (y, m, d): (u32, u32, u32) = (
+        v[..4].parse().unwrap_or(0),
+        v[5..7].parse().unwrap_or(0),
+        v[8..10].parse().unwrap_or(0),
+    );
+    let leap = y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
+    let days = match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    y >= 1 && (1..=days).contains(&d)
+}
+
+/// Caractère qui ne montre rien : blanc (`White_Space`, dont l'espace
+/// insécable), sans largeur, trait d'union conditionnel, marque de
+/// direction ou sélecteur de variante (rapport n° 49, B1).
+pub fn invisible(c: char) -> bool {
+    c.is_whitespace()
+        || matches!(
+            c,
+            '\u{00AD}'
+                | '\u{034F}'
+                | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
+                | '\u{17B4}'
+                | '\u{17B5}'
+                | '\u{180B}'..='\u{180F}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{206F}'
+                | '\u{3164}'
+                | '\u{FE00}'..='\u{FE0F}'
+                | '\u{FEFF}'
+                | '\u{FFA0}'
+        )
+}
+
+/// Références nommées d'un caractère invisible (HTML).
+const INVISIBLE_REFS: &[&str] = &[
+    "nbsp",
+    "NonBreakingSpace",
+    "ensp",
+    "emsp",
+    "emsp13",
+    "emsp14",
+    "numsp",
+    "puncsp",
+    "thinsp",
+    "ThinSpace",
+    "hairsp",
+    "VeryThinSpace",
+    "MediumSpace",
+    "ThickSpace",
+    "NegativeThinSpace",
+    "NegativeMediumSpace",
+    "NegativeThickSpace",
+    "NegativeVeryThinSpace",
+    "ZeroWidthSpace",
+    "zwnj",
+    "zwj",
+    "lrm",
+    "rlm",
+    "shy",
+    "NoBreak",
+    "af",
+    "ApplyFunction",
+    "it",
+    "InvisibleTimes",
+    "ic",
+    "InvisibleComma",
+    "Tab",
+    "NewLine",
+];
+
+/// Longueur, en octets, de la référence HTML au début de `s` (`&nbsp;`,
+/// `&#x200B;`, `&#32`) si elle désigne un caractère invisible.
+pub fn invisible_ref(s: &str) -> Option<usize> {
+    let r = s.strip_prefix('&')?;
+    if let Some(num) = r.strip_prefix('#') {
+        let (hex, digits) = match num.strip_prefix(['x', 'X']) {
+            Some(h) => (true, h),
+            None => (false, num),
+        };
+        let len = digits
+            .find(|d: char| !(if hex { d.is_ascii_hexdigit() } else { d.is_ascii_digit() }))
+            .unwrap_or(digits.len());
+        if len == 0 || len > 8 {
+            return None;
+        }
+        let c = char::from_u32(u32::from_str_radix(&digits[..len], if hex { 16 } else { 10 }).ok()?)?;
+        let semi = digits[len..].starts_with(';') as usize;
+        return invisible(c).then_some(s.len() - digits.len() + len + semi);
+    }
+    let end = r.find(';').filter(|&e| e <= 32)?;
+    INVISIBLE_REFS.contains(&&r[..end]).then_some(end + 2)
+}
+
+/// Le texte ne montre rien : il n'a que des caractères invisibles, écrits
+/// tels quels ou par une référence (rapport n° 49, B1).
+pub fn blank_text(s: &str) -> bool {
+    let mut rest = s;
+    while let Some(c) = rest.chars().next() {
+        if c == '&'
+            && let Some(n) = invisible_ref(rest)
+        {
+            rest = &rest[n..];
+            continue;
+        }
+        if !invisible(c) {
+            return false;
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    true
 }
 
 enum Tag {
