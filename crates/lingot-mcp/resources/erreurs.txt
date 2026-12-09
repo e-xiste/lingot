@@ -446,7 +446,7 @@ Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.ro
 --- good home
 {{#each notes.rows as n}}{{n.title}}{{/each}}
 # E0506 Gabarit introuvable
-Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Il s'écrit une fois, au premier niveau, avec `<title>`, `<meta>`, `<link>` seulement ; celui d'une page remplace celui de sa mise en page, qui doit en avoir un.
+Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Il s'écrit une fois, au premier niveau, avec `<title>`, `<meta>`, `<link>` seulement ; celui d'une page remplace celui de sa mise en page, qui doit en avoir un ; dans `<head>` (mise en page), sans texte. Aussi : gabarit par langue (`docs.fr.html`, `docs.en.html`) qui manque pour une langue, ou dont les liens, formulaires ou valeurs diffèrent de ceux d'une autre langue : seul le texte change.
 --- bad lingot
 page "/all" () load notes = my_notes() render "all.html";
 --- good lingot
@@ -511,7 +511,7 @@ redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 --- bad none
 --- good none
 # E0516 Texte en dur dans une application à plusieurs langues
-Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, `abbr`, les `aria-*` qui portent du texte, `value` d'un bouton ou d'un champ texte sans `name`, une chaîne CSS montrée (`content`, `quotes`, `list-style`, `@counter-style`... ; aussi un `data-*` lu par `attr()`, une `--variable` lue par `var()`). Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. `lingot://recettes/traductions`.
+Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, `abbr`, les `aria-*` qui portent du texte, `value` d'un bouton ou d'un champ texte sans `name`, une chaîne CSS montrée (`content`, `quotes`, `list-style`, `@counter-style`... ; aussi un `data-*` lu par `attr()`, une `--variable` lue par `var()`). Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. Aussi le `content` de `og:title`. Texte long : un gabarit par langue, `page.fr.html`, non lu. `lingot://recettes/traductions`.
 --- bad none
 --- good none
 # E0517 Attribut `ui` invalide

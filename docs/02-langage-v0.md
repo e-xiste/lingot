@@ -387,7 +387,7 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 
 Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page. Une colonne à alias pointé se lit par son chemin entier : `{{b.service.name}}` (section « Forme des réponses de l'API »).
 
-Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target` (le chemin suivi de la chaîne de requête, ajouté le 8 décembre 2026 après le rapport n° 43), `request.lang` (langue de la requête, section « Traductions »), `request.error` (code de la dernière action échouée), `request.error_field` et `request.input.<champ>` (champ en cause et valeurs saisies de cet échec, section « Erreurs de formulaire et pages d'erreur ») et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
+Chemins disponibles : les noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target` (le chemin suivi de la chaîne de requête, ajouté le 8 décembre 2026 après le rapport n° 43), `request.section` et `request.url` (9 décembre 2026, section « Sites publics »), `request.lang` (langue de la requête, section « Traductions »), `request.error` (code de la dernière action échouée), `request.error_field` et `request.input.<champ>` (champ en cause et valeurs saisies de cet échec, section « Erreurs de formulaire et pages d'erreur ») et `request.result.<nom>` (résultat de la dernière action réussie, lisible une fois).
 
 Expressions de `#if` : un chemin (faux si `null`, `false`, chaîne vide ou liste vide), `==`, `!=`, `and`, `or`, `not`, et les littéraux.
 
@@ -1896,7 +1896,7 @@ Une page d'erreur 4xx est rendue dans le gabarit `layout` de l'application, au m
 
 Le contenu est le titre et la phrase de la page nue (`<h1 data-lingot-status="403" data-lingot-reason="policy">403 Forbidden</h1><p>...</p>`) à la place de `{{> content}}`. Le gabarit est compilé une seconde fois, avec ses seuls `load` (déclaration `layout`, vues `public`, lues pour l'appelant) : rien de la page refusée n'y entre. Un `layout` qui lit un `load` ou un `params` de la page ne peut pas servir ainsi : ses pages d'erreur restent nues, sans erreur de compilation. `request.error`, `request.result` et `request.input` y sont vides, le message éventuel n'est pas consommé.
 
-Restent nues, parce qu'elles ne viennent pas d'une page de l'application ou qu'y rendre la mise en page coûterait une lecture de plus à un client fautif : les 500 (la base vient d'échouer), les refus du protocole (`csrf`, `origin`, 405, 413, 415, corps mal formé), les téléchargements (`download`), les fichiers `static/` absents, et tout ce qui est sous `/api/` (JSON). Pas de gabarit d'erreur propre à l'application : la mise en page suffit, et un gabarit de plus serait une construction de plus à apprendre.
+Restent nues, parce qu'elles ne viennent pas d'une page de l'application ou qu'y rendre la mise en page coûterait une lecture de plus à un client fautif : les 500 (la base vient d'échouer), les refus du protocole (`csrf`, `origin`, 405, 413, 415, corps mal formé), les téléchargements (`download`), les fichiers `static/` absents, et tout ce qui est sous `/api/` (JSON). ~~Pas de gabarit d'erreur propre à l'application.~~ Révisé le 9 décembre 2026 (réécriture de lingot.run) : un site public veut une page 404 à lui, dans sa langue. `templates/404.html`, facultatif, remplace la phrase de Lingot pour une route inconnue (section « Sites publics », « Page introuvable »).
 
 ### Aucune table d'appartenance ; suites d'effet ; budget d'un `or` (7 décembre 2026, après le rapport n° 33)
 
@@ -2753,7 +2753,7 @@ page "/docs" ()
 ```
 
 - `cache interval '<n> <unité>'`, juste avant `render`, d'une seconde à un jour (**E0523** au-delà ; une durée mal écrite est E0110 comme ailleurs).
-- La page sort en `Cache-Control: public, max-age=<secondes>`, avec un `ETag` fort, l'empreinte SHA-256 du corps envoyé (`"<hex>-gz"` pour le corps compressé, qui est un autre corps), et `Vary: Accept-Encoding`. `If-None-Match` qui nomme cet `ETag` donne 304.
+- ~~La page sort en `Cache-Control: public, max-age=<secondes>`~~ (révisé le 9 décembre 2026) : la page sort en `Cache-Control: public, max-age=0, must-revalidate, s-maxage=<secondes>` (le cache partagé la garde, le navigateur revalide à chaque visite et reçoit 304), avec un `ETag` fort, l'empreinte SHA-256 du corps envoyé (`"<hex>-gz"` pour le corps compressé, qui est un autre corps), et `Vary: Accept-Encoding`. `If-None-Match` qui nomme cet `ETag` donne 304.
 - Elle ne pose aucun cookie : ni `lingot_anon` (elle n'a pas de formulaire), ni l'effacement de `lingot_flash` (elle ne le lit pas). Toute réponse qui pose un cookie et se dit `public` est ramenée à `no-store` avant de partir, quelle que soit la route (garde testée).
 - **Rendue comme pour un visiteur anonyme** (rapport n° 51). Une page `cache` ne lit aucun cookie (ni session, ni liaison anonyme, ni langue, ni thème) : `session.user_id` vaut `null` dans ses vues, prédicats et fonctions. Ses paramètres de requête non déclarés sont ignorés (`?utm_source=...` donne le même corps et le même `ETag`) : son corps ne dépend que de l'adresse déclarée. C'est une défense en profondeur derrière la vérification qui suit : si elle laissait passer une lecture de la session, la page serait fausse pour la personne connectée, jamais la donnée d'un visiteur servie à un autre.
 - Refusé à la compilation (**E0523**), parce que la page serait différente d'un visiteur à l'autre : `authenticated` ; une vue chargée (par la page ou son `layout`) qui n'est pas `public` ou lit `session.user_id` où que ce soit (`where`, `select`, `join ... on`, `group by`, `order by`, `filter (where ...)` d'un agrégat, `array(...)`, sous-requête, `check`, variante de `sort`, prédicat ou fonction appelés), ou un argument `session.user_id` ; dans les gabarits (page, mise en page, inclusions), `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, un formulaire `lingot-action` (son jeton CSRF est propre au navigateur), un champ `ui` marqué après un échec, une zone `lingot-live` ; une application à deux langues sans `[i18n] path = true` (la langue viendrait d'un cookie) ; une application qui offre `[ui] themes` (le thème aussi).
@@ -2762,10 +2762,10 @@ page "/docs" ()
 
 ### Fichiers servis à la racine : `public/`
 
-- Le dossier `public/`, à côté de `static/`, est servi à la racine : `public/robots.txt` à `/robots.txt`, `public/llms.txt`, `public/favicon.ico`, et le seul sous-dossier `public/.well-known/` à `/.well-known/<nom>`. Pourquoi `public/` : c'est le nom que Vite, Next.js, Rails ou Laravel donnent à ce dossier ; un agent le reconnaît.
-- Noms comme dans `static/` (minuscules, chiffres, `.`, `_`, `-`). Extensions de `static/` et `xml` : `txt`, `xml`, `ico`, `png`, `svg`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `css`, `woff2`. Ni HTML ni JavaScript. 1 Mio au plus par fichier, 50 fichiers au plus. Un autre dossier, un lien, un fichier spécial : refusés. `public/` et `static/` eux-mêmes sont de vrais dossiers de l'application : un lien symbolique (même vers un dossier voisin) ou un fichier à leur place est refusé, à la vérification comme au démarrage, sans rien lire de ce qu'il désigne (rapport n° 51). Un fichier qui a l'adresse d'une page (`public/humans.txt` et `page "/humans.txt"`) ou d'un `download` est refusé. Tout écart : **E0108**.
+- Le dossier `public/`, à côté de `static/`, est servi à la racine : `public/robots.txt` à `/robots.txt`, `public/llms.txt`, `public/favicon.ico`, et ses sous-dossiers à leur chemin (`public/fonts/a.woff2` à `/fonts/a.woff2`, 9 décembre 2026 ; avant, seul `public/.well-known/` l'était). Pourquoi `public/` : c'est le nom que Vite, Next.js, Rails ou Laravel donnent à ce dossier ; un agent le reconnaît.
+- Noms comme dans `static/` (minuscules, chiffres, `.`, `_`, `-`). Extensions de `static/` et `xml` : `txt`, `xml`, `ico`, `png`, `svg`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `css`, `woff2`. Ni HTML ni JavaScript. 1 Mio au plus par fichier, 50 fichiers au plus, trois niveaux de dossiers au plus, noms de dossier comme ceux des fichiers (seul `.well-known` commence par un point). Un dossier plus profond ou mal nommé, un lien, un fichier spécial : refusés. `/fonts/` sans fichier répond 404 : pas de liste. `public/` et `static/` eux-mêmes sont de vrais dossiers de l'application : un lien symbolique (même vers un dossier voisin) ou un fichier à leur place est refusé, à la vérification comme au démarrage, sans rien lire de ce qu'il désigne (rapport n° 51). Un fichier qui a l'adresse d'une page (`public/humans.txt` et `page "/humans.txt"`) ou d'un `download` est refusé. Tout écart : **E0108**.
 - Réponse : type déduit de l'extension, `ETag`, `Cache-Control: public, no-cache` (un cache garde, revalide à chaque usage), `nosniff`, politique de contenu fermée.
-- **`/favicon.ico` par défaut** (rapport n° 51). Sans `public/favicon.ico`, `GET /favicon.ico` répond 204, sans corps, `Cache-Control: public, max-age=86400` : un navigateur le demande à tout site qui ne nomme pas d'icône, et une page 404 dans la mise en page coûterait ses lectures à chaque onglet. Une icône se donne par `public/favicon.ico`, ou par `<link rel="icon" href="/favicon.svg">` et `public/favicon.svg`.
+- **`/favicon.ico` par défaut** (rapport n° 51). Sans `public/favicon.ico`, `GET /favicon.ico` répond 204, sans corps, `Cache-Control: public, max-age=86400` : un navigateur le demande à tout site qui ne nomme pas d'icône, et une page 404 dans la mise en page coûterait ses lectures à chaque onglet. Une icône se donne par `public/favicon.ico`, ou par `<link rel="icon" href="/favicon.svg">` et `public/favicon.svg`. Rapport n° 52 : la réponse 204 n'a pas de `Content-Type` ; une autre méthode que `GET` ou `HEAD` répond 405 (`Allow: GET, HEAD`) ; une page à paramètre (`/{slug}`) ne reçoit jamais `/favicon.ico`, une page littérale `page "/favicon.ico"` ou un fichier de `public/` l'emportent.
 
 ### Titre et description d'une page : `{{#head}}` (rapport n° 51)
 
@@ -2778,8 +2778,8 @@ page "/docs" ()
 <h1>{{t 'docs.title'}}</h1>
 ```
 
-- Un bloc `{{#head}} ... {{/head}}`, au premier niveau du gabarit (hors `{{#if}}`, `{{#each}}` et de tout élément), une fois au plus, ne contient que `<title>`, `<meta>` et `<link>`, sans inclusion. Dans une mise en page, il porte les valeurs par défaut ; dans le gabarit d'une page, il les remplace : Lingot écrit celui de la page à la place de celui de la mise en page, et rien dans le corps. Une page sans bloc, et une page d'erreur, gardent celui de la mise en page ; une page sans mise en page l'écrit là où il est. Une page à `{{#head}}` sous une mise en page qui n'en a pas est refusée (**E0506**), comme un bloc mal placé.
-- `<meta name="description" content="...">` admet une interpolation dans `content` (`{{t 'clé'}}` ou une valeur, échappée comme tout attribut) ; toute autre interpolation dans `<meta>` reste refusée, comme `name` interpolé ou un `http-equiv`, `charset`, `property` ou `itemprop` sur la même balise (**E0501**).
+- Un bloc `{{#head}} ... {{/head}}`, au premier niveau du gabarit (hors `{{#if}}`, `{{#each}}` et de tout élément), une fois au plus, ne contient que `<title>`, `<meta>` et `<link>`, sans inclusion. Dans une mise en page, il porte les valeurs par défaut ; dans le gabarit d'une page, il les remplace : Lingot écrit celui de la page à la place de celui de la mise en page, et rien dans le corps. Une page sans bloc, et une page d'erreur, gardent celui de la mise en page ; une page sans mise en page l'écrit là où il est. Une page à `{{#head}}` sous une mise en page qui n'en a pas est refusée (**E0506**), comme un bloc mal placé. Rapport n° 52 : dans une mise en page, le bloc est dans `<head>` ; dans une page, hors de tout élément ; il ne contient que des balises, des blancs et des commentaires, et le texte d'un `<title>` : `++`, `&nbsp;` ou `{{valeur}}` hors d'un `<title>` sont refusés (**E0506**), parce que le navigateur fermerait `<head>` et y mettrait tout le reste.
+- `<meta name="description" content="...">` admet une interpolation dans `content` (`{{t 'clé'}}` ou une valeur, échappée comme tout attribut). Depuis le 9 décembre 2026, de même les balises de partage : `property="og:title"`, `og:description`, `og:url`, `og:site_name`, `og:image:alt`, `name="twitter:title"`, `twitter:description`, `twitter:image:alt`. Toute autre interpolation dans `<meta>` reste refusée, comme `name` ou `property` interpolés, `name` et `property` ensemble, ou un `http-equiv`, `charset` ou `itemprop` sur la même balise (**E0501**). Leur `content` écrit en dur se traduit comme le texte de la page (E0516), sauf `og:url`.
 - Pourquoi un bloc plutôt que des clés imposées : un agent connaît la forme (`{% block %}` de Jinja et Twig, `@section` de Blade, `<svelte:head>`), une page dit son titre là où elle dit son contenu, et le titre peut lire les chargements de la page (`{{post.title}}`). Le contexte d'échappement est celui de l'élément écrit (texte d'un `<title>`, attribut d'un `<meta>`), jamais deviné.
 
 ### Sitemap : `[seo] sitemap = true`
@@ -2807,7 +2807,55 @@ view recent_posts() as select p.id, p.title from posts p order by p.id desc limi
 - Rendu : `<pre class="code" data-lang="lingot"><code>...</code></pre>`, chaque caractère échappé ; les seules balises écrites sont des `<span class="t-k">` (mot-clé), `t-s` (chaîne), `t-c` (commentaire), `t-p` (paramètre `:nom`, balise `{{...}}`, clé JSON). Ni balise ni `{{...}}` ne sont lues dans le code : un bloc n'écrit jamais de HTML et ne contourne aucun contrôle du gabarit.
 - Le saut de ligne qui suit `{{#code x}}` et la dernière ligne blanche avant `{{/code}}` sont retirés. Les paires `{{#code ...}}` / `{{/code}}` du code sont comptées : un bloc peut en montrer un entier ; un `{{/code}}` seul ne se montre pas en bloc.
 - Une application `[ui]` reçoit le style des blocs dans sa feuille quand un gabarit en a ; une autre les habille dans sa feuille de `static/` (classes `code`, `t-k`, `t-s`, `t-c`, `t-p`).
-- Le code n'est pas un texte à traduire : E0516 ne le lit pas. Un code qui change avec la langue s'écrit dans `{{#if request.lang == 'fr'}}`.
+- Le code n'est pas un texte à traduire : E0516 ne le lit pas. Un code qui change avec la langue s'écrit dans `{{#if request.lang == 'fr'}}`, ou dans un gabarit par langue (« Contenu rédigé par langue »).
 - Refusés (**E0120**) : langage absent ou inconnu (voisin proposé), bloc jamais fermé, `{{/code}}` sans ouverture, bloc dans `<head>`, un `<title>`, `<textarea>` ou `<option>`, ou un élément de texte (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, un titre...) où un `<pre>` ne va pas. Plus de 64 Kio : **E0106**.
 
-**Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; pas de page d'erreur propre à l'application (la phrase de Lingot, en anglais, dans la mise en page).
+### Rapport n° 52 et réécriture de lingot.run (9 décembre 2026)
+
+**Attribut répété.** Un attribut écrit deux fois sur un élément est refusé sur tout élément (**E0501**, avec l'élément dans la correction) : le navigateur lit le premier, Lingot jugerait sinon sur un autre. Seuls `type` d'un `<input>` et `class` gardent leur propre message. **`canonical` et `hreflang`.** Avec la langue dans le chemin, Lingot les écrit : `<link rel="canonical">` ou `<link rel="alternate" hreflang>` écrits dans un gabarit sont refusés (**E0501**) ; `rel="alternate"` sans `hreflang` (un flux) reste admis. **Segments `.` et `..`.** Un segment `.`, `..`, `%2E` ou `%2e%2E` d'une adresse demandée répond 404, comme `//`.
+
+#### Page introuvable : `templates/404.html`
+
+```html
+{{#head}}<title>{{t 'nf.title'}}</title>{{/head}}
+<h1>{{t 'nf.title'}}</h1>
+<p><a href="/">{{t 'nf.home'}}</a></p>
+```
+
+- Facultatif. S'il existe, une route inconnue (404 `no_route`, et le 404 d'une route `operator` sans secret, qui lui est identique) le rend à la place de `{{> content}}`, dans la mise en page de `login_page`, dans la langue du chemin (`/en/nope` en anglais), au statut 404, avec `X-Lingot-Error: no_route`. Son `{{#head}}` remplace celui de la mise en page, comme une page.
+- Il se compile comme la mise en page d'erreur : ni `params`, ni `load` de page ; des messages, `request.lang`, `request.path`, ses inclusions. Une erreur s'y signale à la vérification. `templates/404.html` sans mise en page d'erreur utilisable (la page de connexion n'a pas de `layout`, ou un `layout` qui lit la page) est refusé (**E0506**) : il ne serait jamais montré.
+- Les autres erreurs (400, 403, un `returns one` vide) gardent la phrase de Lingot dans la mise en page : elles disent une cause que la page n'aurait pas.
+- Toute page d'erreur porte `X-Robots-Tag: noindex` : un moteur ne l'indexe pas, même rendue dans la mise en page.
+- Pourquoi un fichier nommé plutôt qu'une déclaration : `404.html` est le nom que les hébergeurs statiques (GitHub Pages, Cloudflare Pages, Netlify) et Next.js donnent à cette page ; un agent le connaît.
+
+#### Cache partagé et navigateur
+
+- `cache interval` règle le cache partagé (`s-maxage`), pas le navigateur : `Cache-Control: public, max-age=0, must-revalidate, s-maxage=<secondes>`. Un CDN garde la page, un navigateur la redemande et reçoit 304 tant que l'`ETag` n'a pas changé. L'`ETag` est l'empreinte du corps : il change avec le binaire ou la source dès que la page change, et pas autrement.
+- **Réponse gardée.** Le serveur garde le corps rendu d'une page `cache`, et sa version gzip (compressée une fois, au niveau le plus fort), par adresse (chemin et chaîne de requête), jusqu'à la première de deux bornes : sa durée, ou la prochaine écriture validée dans la base (une action, un import, une tâche). Une visite directe ne voit donc jamais une page plus vieille que la dernière écriture. 4 096 réponses et 64 Mio au plus ; au-delà, la réponse n'est pas gardée. Une page d'erreur ne l'est jamais.
+- Pas de brotli : la bibliothèque coûterait une dépendance lourde pour un gain de l'ordre de 15 à 20 % sur du HTML, que le CDN, qui recompresse, apporte déjà.
+
+#### Contenu rédigé par langue : un gabarit par langue
+
+```
+templates/docs.fr.html   <- texte français écrit en dur
+templates/docs.en.html   <- texte anglais écrit en dur
+pages.lingot:  page "/docs/" () render "docs.html" layout "base.html";
+```
+
+- Dans une application à deux langues ou plus, `templates/<nom>.<code>.html` est la version de `<nom>.html` dans la langue `<code>`. La page, la mise en page, `{{> nom}}` ou `404.html` nomment `<nom>.html` ; Lingot rend la version de `request.lang`.
+- Le texte s'y écrit en dur : E0516 ne lit pas une version, sa langue est connue. Le reste du gabarit est vérifié comme ailleurs (échappement, liens, `{{#head}}`, `<h1>` et `<title>` de chaque version pour E0520).
+- Vérifié (**E0506**) : une version par langue déclarée (les fichiers manquants sont nommés) ; pas de `<nom>.html` à côté de ses versions ; les versions ont la même structure : mêmes liens locaux (`href`, `src`, `action`, `formaction`, sans requête ni ancre), mêmes formulaires, mêmes valeurs lues (`{{x}}`, arguments de `{{t}}`), mêmes `{{#each}}`, inclusions et `{{#head}}`. Seuls le texte, les ancres (`#acces`, `#access` : une ancre se traduit avec son titre) et les liens de langue (`/_lingot/lang/<code>`) changent. L'erreur dit ce qui n'est que dans l'une.
+- Choisir : un texte court qu'un composant ou la mise en page répète (bouton, menu, message d'erreur) va au catalogue, `{{t 'clé'}}` ; un texte long rédigé (documentation, article, page d'accueil) s'écrit par langue. Les deux se mêlent : une version peut appeler `{{t}}`.
+- Pourquoi des fichiers par langue : c'est la forme de Rails (`show.fr.html.erb`), de Hugo (`index.fr.md`) et de Docusaurus ; une phrase reste entière, avec ses liens et son balisage, là où un catalogue la coupe en morceaux. lingot.run est passé de 6 325 clés à 23.
+
+#### Open Graph et adresse absolue : `request.url`
+
+- `{{request.url}}` : l'adresse absolue de la page sur `[seo] origin`, préfixe de langue compris, sans chaîne de requête, faite de la route reconnue : celle du `canonical`. Elle exige `[seo]` (**E0505** sinon). Usage : `<meta property="og:url" content="{{request.url}}">`.
+- Le `content` des balises de partage admet `{{t}}` et une valeur (section `{{#head}}`).
+
+#### Section courante : `request.section`
+
+- `{{request.section}}` : le premier segment de la route reconnue, sans le préfixe de langue : `docs` pour `/en/docs/access/`, vide pour `/` et pour une page d'erreur. Pour marquer le menu : `{{#if request.section == 'docs'}}<a href="/docs/" aria-current="page">{{else}}<a href="/docs/">{{/if}}`, ou `<body class="s-{{request.section}}">`.
+- Pourquoi pas une variable déclarée par page : la section est déjà dans l'adresse, qui est la structure du site ; une déclaration de plus serait à tenir à jour sur chaque page.
+
+**Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; ~~pas de page d'erreur propre à l'application~~ (révisé le 9 décembre 2026 : `templates/404.html`) ; les autres erreurs (400, 403) gardent la phrase de Lingot, en anglais, dans la mise en page.

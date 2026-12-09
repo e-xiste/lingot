@@ -603,3 +603,16 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : `compare.py` : 26 pages et 11 fichiers, mêmes adresses, même texte, même code, mêmes liens, un écart (défaut du site statique) ; poids +0,3 % ; Lighthouse 97 à 100 contre 99 à 100 en performance, 100 ailleurs des deux côtés ; captures identiques au pixel près hors 404. Détail dans `08-decisions.md`.
 - **Écarts** : deux extensions délibérées, notées : la barre finale et le bloc `{{#code}}`.
 - **Questions ouvertes** (les manques trouvés, liste complète dans `08-decisions.md`) : contenu rédigé par langue sans 6 000 messages, page 404 de l'application, Open Graph traduisible, `public/` qui lit `[seo] origin`, compression gardée pour les pages `cache`.
+
+## Rapport du testeur n° 52 et manques de lingot.run (9 décembre 2026)
+
+- **Fait** :
+  - lot A (rapport n° 52) : attribut répété refusé sur tout élément (E0501) ; `{{#head}}` dans `<head>` (mise en page) ou hors de tout élément (page), sans texte hors `<title>` (E0506) ; `canonical` et `hreflang` écrits à la main refusés quand la langue est dans le chemin (E0501) ; segment `.`, `..`, `%2E%2E` → 404 ; `/favicon.ico` : 204 sans `Content-Type`, 405 hors `GET`/`HEAD`, jamais servi par une page `/{slug}` ;
+  - lot B : `templates/404.html` dans la mise en page et la langue du chemin, `X-Robots-Tag: noindex` sur toute page d'erreur ; `s-maxage` pour le cache partagé, `max-age=0, must-revalidate` pour le navigateur ; réponse des pages `cache` gardée (et compressée une fois) jusqu'à sa fin ou la prochaine écriture ; `public/` à sous-dossiers (trois niveaux, 50 fichiers) ; Open Graph et Twitter traduisibles, `request.url` ; un gabarit par langue (`page.fr.html`, `page.en.html`, même structure vérifiée) ; `request.section` ;
+  - `examples/lingot-run` converti : un gabarit par langue pour chaque page et pour la 404, rail par section, polices sous `/fonts/` ;
+  - documentation : spécification (sous-section datée, passages révisés barrés), décisions, `spec.md`, recette `site` et fiches du MCP, pages `docs-*` du site (fr, en).
+- **Mesures** :
+  - lingot.run : 6 325 clés de catalogue → 23 ; `compare.py` : une différence avant et après, la même (défaut du site statique) ;
+  - `/docs/language/` (gzip, une requête à la fois) : 2,39 ms → 0,14 ms ; 2 137 → 14 264 req/s à 16 ; `/fr/progress/` : 3,85 ms → 0,15 ms.
+- **Écarts** : deux tests changés pour des règles changées (attribut répété, `Cache-Control`), notés dans `08-decisions.md`.
+- **Questions ouvertes** : pas de brotli (dépendance lourde, le CDN recompresse) ; pas de purge du CDN ; une section qui ne suit pas l'adresse demanderait une déclaration par page ; les erreurs 400 et 403 gardent la phrase de Lingot, en anglais.

@@ -140,7 +140,7 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 - `load nom = vue(param => valeur, ...)` : arguments nommés, optionnels omis (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`), page d'erreur dans le `layout`. Une page sans `load` est publique, sauf `authenticated`.
 - Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), recette `gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
-- `cache interval '1 hour'` avant `render`, `public/`, langue dans le chemin, `{{#head}}` (titre, description), `{{#code lingot}}` (code), chemin à `/` final : recette `site`.
+- `cache interval '1 hour'`, `public/`, langue dans le chemin, `{{#head}}`, `{{#code}}`, `404.html`, gabarit par langue : recette `site`.
 
 ```sql
 expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
@@ -161,7 +161,7 @@ Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[oper
 
 `{{chemin}}` (toujours échappé), `{{#if cond}}...{{else}}...{{/if}}`, `{{#each liste as x}}...{{else}}...{{/each}}`, `{{> nom}}` (inclut `templates/_nom.html`).
 
-- Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target`, `request.lang`, `request.theme`, `request.error`, `request.result.<nom>` (dernière action, lu une fois).
+- Chemins : noms des `load`, `params.<nom>`, `session.user_id`, `request.path`, `request.target`, `request.lang`, `request.theme`, `request.error`, `request.section`, `request.url`, `request.result.<nom>` (dernière action, lu une fois).
 - Vue `returns one` : `{{note.title}}`. Toute autre vue : `{{#each notes.rows as n}}`, et pour `page`, `{{notes.next_cursor}}` (vide à la fin). Un `array` : `{{#each n.keywords as k}}`.
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (recette `direct`).
