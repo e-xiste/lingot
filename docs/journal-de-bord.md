@@ -451,3 +451,24 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - source paginée côté serveur pour la liste filtrée ;
   - compression du HTML ;
   - contre-test du testeur : fait (rapport n° 47, 3 défauts hauts dans la liste filtrée, tous corrigés) ; pages HTML désormais compressées en gzip, jeton anti-falsification masqué contre BREACH ; 27 tests navigateur (`node scripts/browser/run.mjs`).
+
+## Composants d'interface, troisième tranche (9 décembre 2026)
+
+- **Fait** :
+  - tri déclaré par la vue (`sort (...)`, un plan et un index par ordre, E0410) ;
+  - tableau de données triable et paginé sans JavaScript, paginateur, fil d'Ariane, étapes, progression, squelette, état vide, menu latéral (E0522) ;
+  - calendrier des champs date (deuxième module JavaScript) ;
+  - vitrine : tableau des 249 pays et page de navigation ;
+  - Fil : paginateurs.
+- **Mesures** :
+  - `/countries` : 3,4 Ko de HTML compressé, sans JavaScript ;
+  - calendrier : 3,7 Ko compressés ;
+  - Lighthouse accessibilité et SEO 100 ;
+  - 52 tests navigateur.
+- **Écarts** : plafonds CSS par défaut relevés à 140 000 / 19 000 octets (la feuille de tous les composants : 91 Ko, 12,3 Ko compressés) ; calendrier actif sauf sur écran tactile.
+- **Questions ouvertes** :
+  - pas de page précédente ni de total (curseurs vers l'avant seulement) ;
+  - pas de lignes en cartes sur mobile ;
+  - pas de sélection de lignes ;
+  - avatar rogné dans l'en-tête de la vitrine ;
+  - contre-test du testeur.
