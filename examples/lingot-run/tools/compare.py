@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare le site statique (`site/dist`, fait par `python3 site/build.py`) et
 l'application Lingot servie en local.
+`LINGOT_DIST` désigne un autre dossier que `site/dist`.
 
     python3 examples/lingot-run/tools/compare.py http://127.0.0.1:8102
 
@@ -12,6 +13,7 @@ Bibliothèque standard seulement. Sortie : une ligne par écart, puis un bilan.
 """
 
 import html
+import os
 import re
 import sys
 import urllib.error
@@ -20,7 +22,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-DIST = REPO / "site" / "dist"
+DIST = Path(os.environ.get("LINGOT_DIST", REPO / "site" / "dist"))
 ISOLATES = dict.fromkeys(map(ord, "⁦⁧⁨⁩"))
 
 

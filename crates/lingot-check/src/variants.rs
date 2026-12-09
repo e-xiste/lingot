@@ -7,8 +7,9 @@
 //! en dur (E0516 ne les lit pas : la langue est connue). Lingot vérifie
 //! qu'il y a une version par langue déclarée, et que les versions ont la
 //! même structure : mêmes liens vers le site, mêmes formulaires, mêmes
-//! valeurs lues, mêmes inclusions, même `{{#head}}`. Seuls le texte et les
-//! ancres changent (une ancre se traduit avec son titre).
+//! valeurs lues, mêmes inclusions, même `{{#head}}`. Seuls le texte, les
+//! ancres (une ancre se traduit avec son titre) et les liens de langue
+//! (`/_lingot/lang/<code>`) changent.
 //!
 //! Les versions deviennent un seul gabarit : une suite de
 //! `{{#if request.lang == '<code>'}}`, avant, dans et après le `{{#head}}`,
@@ -166,7 +167,8 @@ fn shape(t: &Template) -> BTreeSet<String> {
         while let Some(i) = rest.find(attr) {
             rest = &rest[i + attr.len()..];
             let value = rest.split('"').next().unwrap_or("");
-            if value.starts_with('/') && !value.starts_with("//") {
+            // Un lien de langue (`/_lingot/lang/fr`) nomme l'autre langue.
+            if value.starts_with('/') && !value.starts_with("//") && !value.starts_with("/_lingot/lang/") {
                 let path = value.split(['?', '#']).next().unwrap_or("");
                 out.insert(format!("link `{}`", path.replace('\u{1}', "{{…}}")));
             }

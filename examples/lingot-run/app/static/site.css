@@ -2,11 +2,11 @@
    sommaire de page), habillage de rust-lang.org (bandes de couleur pleines,
    Alfa Slab One, Fira Sans). */
 
-@font-face { font-family: "Alfa Slab One"; src: url("/static/alfa-slab-one-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Fira Sans"; src: url("/static/fira-sans-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
-@font-face { font-family: "Fira Sans"; src: url("/static/fira-sans-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
-@font-face { font-family: "Fira Sans"; src: url("/static/fira-sans-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
-@font-face { font-family: "Fira Mono"; src: url("/static/fira-mono-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Alfa Slab One"; src: url("/fonts/alfa-slab-one-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Fira Sans"; src: url("/fonts/fira-sans-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+@font-face { font-family: "Fira Sans"; src: url("/fonts/fira-sans-400-italic.woff2") format("woff2"); font-weight: 400; font-style: italic; font-display: swap; }
+@font-face { font-family: "Fira Sans"; src: url("/fonts/fira-sans-600-normal.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Fira Mono"; src: url("/fonts/fira-mono-400-normal.woff2") format("woff2"); font-weight: 400; font-display: swap; }
 
 :root {
   --ink: #2a3439;

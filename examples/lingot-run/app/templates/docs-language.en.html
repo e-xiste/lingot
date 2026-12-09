@@ -1,0 +1,439 @@
+{{#head}}<title>The Lingot language</title><meta name="description" content="Types, tables, views, expressions, actions, access rules, pages and templates: what the source of a Lingot application may contain."><meta property="og:title" content="The Lingot language"><meta property="og:description" content="Types, tables, views, expressions, actions, access rules, pages and templates: what the source of a Lingot application may contain."><meta property="og:url" content="{{request.url}}">{{/head}}
+<div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Get started</a></li><li><a href="/docs/language/" aria-current="page">The language</a></li><li><a href="/docs/interface/">Interface components</a></li><li><a href="/docs/access/">Access and accounts</a></li><li><a href="/docs/data/">Data and API</a></li><li><a href="/docs/runtime/">Live, operator, jobs</a></li><li><a href="/docs/agents/">Connect an agent</a></li><li><a href="/docs/commands/">Commands and production</a></li></ul></nav><article class="prose"><h1>The language</h1><p class="lede">Lingot reuses SQL for data and HTML for pages, and accepts only one way to write each thing. Anything not described in this documentation is rejected by <code>lingot check</code>, with an error code and a proposed fix.</p>
+
+<p>This page covers the foundation. Next: <a href="/docs/access/">Access and accounts</a> (write control, sign-up, passwords), <a href="/docs/data/">Data and API</a> (advanced queries, JSON shape, decimals, JSON documents) and <a href="/docs/runtime/">Live, operator and jobs</a>. The complete reference is the <a href="https://github.com/e-xiste/lingot/blob/main/crates/lingot-mcp/resources/spec.md">specification served to agents</a> (in French).</p>
+
+<h2 id="types">Lexicon and types</h2>
+<ul>
+<li>Keywords and identifiers in lowercase; the <code>auth_</code> prefix is reserved. Every declaration ends with <code>;</code>. Comments start with <code>--</code>.</li>
+<li>Strings in single quotes, <code>''</code> for a quote. Parameters are written <code>:name</code>. Current user: <code>session.user_id</code>, <code>null</code> for an anonymous visitor.</li>
+<li>A reserved word may name a parameter: <code>(from date = null)</code>, read as <code>:from</code>. Not a table, a column or an alias.</li>
+</ul>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Type</th><th>Values</th><th>Text form (URL, form, JSON)</th></tr></thead>
+<tbody>
+<tr><th><code>id</code></th><td>unsigned integer, 64 bits</td><td><code>42</code></td></tr>
+<tr><th><code>int</code></th><td>signed integer, 64 bits</td><td><code>-7</code></td></tr>
+<tr><th><code>bool</code></th><td>true, false</td><td><code>true</code>, <code>false</code></td></tr>
+<tr><th><code>text</code></th><td>UTF-8</td><td>as is</td></tr>
+<tr><th><code>date</code></th><td>calendar day</td><td><code>2027-03-02</code></td></tr>
+<tr><th><code>timestamp</code></th><td>UTC instant</td><td><code>2027-03-02T09:00:00Z</code></td></tr>
+<tr><th><code>decimal(s)</code></th><td>exact number with <code>s</code> decimals (1 to 9)</td><td><code>12.50</code>, a string in JSON</td></tr>
+<tr><th><code>json</code></th><td>JSON document, 64 KiB at most</td><td>as is</td></tr>
+<tr><th><code>file</code></th><td>file uploaded through a form</td><td>none</td></tr>
+<tr><th>enumeration</th><td>one of the declared values</td><td>the value</td></tr>
+</tbody>
+</table>
+</div>
+<p>No floating-point numbers. Any value may be <code>null</code>, unless constrained <code>not null</code>. A duration (<code>interval</code>) only exists inside a computation: never a column or a parameter. <code>decimal(s)</code> and <code>json</code> are detailed in <a href="/docs/data/">Data and API</a>.</p>
+
+<h2 id="tables">Tables</h2>
+{{#code lingot}}
+enum role ('owner', 'editor', 'reader');
+
+table notes (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  author_id   id default session.user_id references auth_user(id) on delete set null,
+  title       text not null,
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now(),
+  unique (notebook_id, title)
+);
+{{/code}}
+<ul>
+<li>The first column is always <code>id id primary key</code>, assigned by Lingot.</li>
+<li><code>references t(id)</code> requires <code>on delete cascade</code>, <code>on delete restrict</code> (deletion refused, <code>foreign_key_violation</code>) or <code>on delete set null</code> (on a column that accepts <code>null</code>).</li>
+<li><code>default</code> accepts a literal, <code>now()</code>, <code>today()</code> or <code>session.user_id</code>. <code>unique (a, b)</code> is the only table constraint.</li>
+<li>No index is declared: they are deduced from the views, the actions and the constraints.</li>
+<li>The table <code>auth_user (id, email, created_at)</code> is provided, read-only; the password hash can never be read.</li>
+</ul>
+
+<h2 id="views">Views</h2>
+<p>A view is a named query, one per screen need.</p>
+{{#code lingot}}
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select n.id, n.title, lower(n.title) as sort_key
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.created_at desc, n.id
+  page 20;
+
+view note_detail(note_id id) returns one as
+  select n.id, n.title from notes n where n.id = :note_id;
+{{/code}}
+<ul>
+<li>Every view is bounded: <code>returns one</code> (an object, 404 without a row), <code>page n</code> (cursor pagination, the order ends with <code>id</code>) or <code>limit n</code> (1000 at most).</li>
+<li>Every column is written with its table alias (<code>n.title</code>); an expression carries <code>as name</code>.</li>
+<li><code>join</code> and <code>left join</code> on an equality between columns, or with a parameter (<code>on s.id = :service_id</code>). The <code>on</code> of a <code>left join</code> may add other conditions on the joined table.</li>
+<li><code>where</code>: comparisons, <code>between</code>, <code>in ('a', 'b')</code>, <code>is [not] null</code>, <code>[not] exists (...)</code> (nestable) and predicates. An optional filter has a single form: <code>(:p is null or ...)</code>.</li>
+<li>Aggregates <code>count</code>, <code>sum</code>, <code>min</code>, <code>max</code>, with <code>filter (where ...)</code> and <code>group by</code>. Without rows, <code>count</code> is 0 and the others are <code>null</code>: <code>coalesce(sum(x.n), 0) as total</code>.</li>
+<li>Nested rows with <code>array(select ...) as name</code>; a per-row total with <code>(select count(*) from ... where x.parent_id = p.id) as name</code>.</li>
+<li><code>order by</code>: columns, expressions or aliases, <code>asc</code>, <code>desc</code>, <code>nulls first</code>, <code>nulls last</code>. An order no index serves is sorted in memory and requires <code>limit</code>.</li>
+<li>Rejected: <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, window functions.</li>
+</ul>
+<div class="callout"><p><strong>Never a full scan.</strong> Every table must be reached through an equality on a parameter, on <code>session.user_id</code> or on a join column. A view that would read a whole table does not compile, unless it declares it with <a href="/docs/data/#queries"><code>scan (...)</code></a>. <code>lingot explain</code> shows the chosen plan, and a read of more than 200,000 rows stops at run time (<a href="/docs/data/#budgets">budgets</a>).</p></div>
+
+<h2 id="expressions">Expressions</h2>
+{{#code lingot}}
+function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';
+
+view order_lines(order_id id) as
+  select l.id, l.label, euros(l.qty * l.unit_cents) as amount,
+         case when l.qty >= 10 then 'bulk' else 'unit' end as kind
+  from lines l
+  where l.order_id = :order_id
+  order by l.id
+  limit 100;
+{{/code}}
+<ul>
+<li><strong>Arithmetic.</strong> <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> and <code>%</code> on <code>int</code>; <code>/</code> truncates toward zero, rounding is written <code>(p * :pct + 50) / 100</code>. <code>date ± int</code> shifts by days, <code>date - date</code> returns a number of days. An overflow never wraps: execution stops with <code>overflow</code>, a division by zero with <code>division_by_zero</code>.</li>
+<li><strong>Durations.</strong> <code>interval '90 minutes'</code> (<code>second</code>, <code>minute</code>, <code>hour</code>, <code>day</code>), <code>:n * interval '1 minute'</code>, <code>timestamp ± interval</code>, <code>now() - t.created_at &gt;= interval '2 hours'</code>. <code>:day + interval '9 hours'</code> is 9 a.m. that day, local time. No months or years.</li>
+<li><strong>Calendar.</strong> <code>extract(hour from x)</code> (<code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>dow</code>, <code>epoch</code>) and <code>date(x)</code> read the application's time zone; <code>now()</code> is to the second.</li>
+<li><strong>Text.</strong> <code>a || b</code> (one side <code>text</code>, the other may be a number, a date, an instant or an enumeration), <code>lower</code>, <code>upper</code>, <code>trim</code>, <code>length</code> (in characters), <code>lpad(x, n, 'c')</code>.</li>
+<li><strong>Search.</strong> <code>contains(t, pattern)</code> (exact substring: <code>contains(lower(n.title), lower(:q))</code> to ignore case), <code>starts_with(t, p)</code>, <code>only(:code, 'ABCDEF0123456789')</code> (every character is in the list). No <code>like</code>, no regular expressions.</li>
+<li><strong>Conditions.</strong> <code>case when ... then ... [else ...] end</code>, evaluated in order without computing the other branches; <code>coalesce(a, b)</code>.</li>
+<li><strong>Named functions.</strong> <code>function</code> names an expression of any type, as <code>predicate</code> names a condition. Its body reads only its parameters; an argument may be an aggregate (<code>euros(sum(l.unit_cents))</code>).</li>
+<li><strong>Indexes.</strong> A computation that reads no column of the filtered table bounds the index like a parameter: <code>t.due &gt;= today() - 7</code>. A computation on a column (<code>t.due + 7 &gt;= today()</code>) filters after reading.</li>
+</ul>
+
+<h2 id="actions">Actions</h2>
+<p>An action is a transaction: everything succeeds or nothing is written.</p>
+{{#code lingot}}
+action add_item(list_id id, title text) as
+begin
+  check length(trim(:title)) between 1 and 200 else 'title_length';
+  let n = select count(*) from items i where i.list_id = :list_id;
+  check :n < 500 else 'list_full' status 409;
+  let item_id = insert into items (list_id, title, pos)
+                values (:list_id, trim(:title), :n) returning id;
+  return :item_id as id, '/items/' || :item_id as redirect;
+end;
+policy add_item: owns_list(:list_id);
+
+action clear_done(list_id id) as
+begin
+  let n = delete from items where list_id = :list_id and done = true;
+  return :n as deleted;
+end;
+policy clear_done: owns_list(:list_id);
+{{/code}}
+<div class="table-scroll">
+<table>
+<thead><tr><th>Statement</th><th>Effect</th></tr></thead>
+<tbody>
+<tr><th><code>check &lt;cond&gt; else '&lt;code&gt;' [status n];</code></th><td>Stops the action and returns the code. <code>status</code> (400 by default, 403, 404, 409 or 422) applies to the API.</td></tr>
+<tr><th><code>insert into t (...) values (...)</code></th><td>Or <code>insert ... select ...</code>. Optionally followed by <code>on conflict do nothing</code> or <a href="/docs/data/#upsert"><code>on conflict (k) do update</code></a>.</td></tr>
+<tr><th><code>update t set ... where ...;</code></th><td>The <code>where</code> is mandatory and bounded like a view. <code>set qty = qty + 1</code> reads the updated row.</td></tr>
+<tr><th><code>delete from t where ...;</code></th><td>Likewise. A deletion drags along at most 100,000 dependent rows.</td></tr>
+<tr><th><code>let name = ...;</code></th><td><code>insert ... returning id</code>, a <code>select</code> of one value (an aggregate, or a column of a row named by its key), an expression, <code>random_token()</code>, the row count of an <code>update</code> or a <code>delete</code>, or an <a href="/docs/access/#accounts"><code>auth_*</code> call</a>. Then read as <code>:name</code>.</td></tr>
+<tr><th><code>return &lt;expr&gt; as name, ...;</code></th><td>Last statement, optional. A value named <code>redirect</code> picks the page that follows a form.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>A read through <code>let ... = select</code> sees the writes the action already made. An aggregate is read with <code>let</code>, then the <code>check</code> tests <code>:name</code>.</li>
+<li>After <code>check :x is not null else '...';</code>, <code>:x</code> is no longer considered possibly null.</li>
+<li><code>redirect</code> is a local path (it starts with <code>/</code>, otherwise <code>invalid_redirect</code>); it is the only place where <code>||</code> accepts an <code>id</code>. Through the API it is an ordinary key.</li>
+<li>Codes produced by Lingot: <code>invalid_param</code>, <code>unique_violation</code>, <code>foreign_key_violation</code>, <code>overflow</code>, <code>division_by_zero</code>, <code>too_costly</code>, and <code>file_too_large</code>, <code>file_empty</code> for a file.</li>
+<li>Provided actions: <code>auth_signup</code>, <code>auth_login</code>, <code>auth_logout</code>, <code>auth_create_token</code>, <code>auth_revoke_tokens</code> (see <a href="/docs/access/">Access and accounts</a>).</li>
+</ul>
+
+<h2 id="access">Access rules</h2>
+{{#code lingot}}
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy landing:        public;
+{{/code}}
+<p>Every view and every action has exactly one rule: <code>public</code>, <code>authenticated</code>, <code>operator</code> (reserved for whoever runs the application, see <a href="/docs/runtime/#operator">the operator</a>) or a condition that depends on <code>session.user_id</code>. Without a rule, nothing compiles. A predicate names a condition so it can be reused. Rules are short and grouped together: that is the part of the source a human reviews.</p>
+
+<h3>What an action may write</h3>
+<p>A rule says who may run an action; it does not say which rows the action touches. So Lingot also checks every <code>update</code> and every <code>delete</code>: its <code>where</code> must tie the written row to the user, or to a parameter the rule controls.</p>
+{{#code lingot}}
+-- Rejected (E0305): any signed-in user could delete someone else's note.
+action delete_note(id id) as begin delete from notes where id = :id; end;
+policy delete_note: authenticated;
+{{/code}}
+{{#code lingot}}
+-- Accepted: the row belongs to the user.
+action delete_note(id id) as
+begin delete from notes where id = :id and owner = session.user_id; end;
+policy delete_note: authenticated;
+{{/code}}
+<p>A write that does not depend on the user (a stock, a counter, an administrator's action) is declared in the rule: <code>policy restock: is_admin() unscoped (stock);</code>. The <code>lingot access</code> command lists these exemptions, so a human can review them. The full rule, with membership tables and authority tables, is in <a href="/docs/access/#writes">Access and accounts</a>.</p>
+
+<h2 id="pages">Pages and API</h2>
+{{#code lingot}}
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load notes    = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+                                 cursor => :cursor)
+  render "notebook.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+layout "base.html" load me = who();
+
+expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
+expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
+{{/code}}
+<ul>
+<li>The <code>&#123;name&#125;</code> segments of the path are parameters without a default; the others come from the query string. An empty value is <code>null</code>; a malformed value gives 400, or, with <code>day date = null else 'bad_day'</code>, the default and that code in <code>request.error</code>.</li>
+<li><code>load</code> takes named arguments: a page parameter, a literal or <code>session.user_id</code>. A <code>load</code> does not read another <code>load</code>. <code>load b = all_bookings(...) or my_bookings(...)</code> takes the first view whose rule admits the caller.</li>
+<li>A page's access follows from the views it loads: an anonymous visitor is sent to the login page, a refused rule gives 403, an empty <code>returns one</code> view gives 404. A page without <code>load</code> is public, unless <code>authenticated</code>.</li>
+<li><code>layout "base.html" load me = who();</code> loads, for every page of that shared layout, what it displays (the current user, a menu). The view is <code>public</code>; a <code>returns one</code> view without a row leaves its fields <code>null</code> there.</li>
+<li>A refused page (403, 404, 400) is shown inside the application's layout, with only the layout's own <code>load</code>.</li>
+<li>Reserved paths: <code>/_action/</code>, <code>/_lingot/</code>, <code>/api/</code>, <code>/static/</code>.</li>
+<li><code>cache interval '1 hour'</code>, before <code>render</code>, makes a public page cacheable by a CDN: <a href="#site">public site</a>.</li>
+<li>The JSON API authenticates with <code>Authorization: Bearer &lt;token&gt;</code>. A view returns <code>&#123;"rows": [...], "next_cursor": ...&#125;</code>; an error returns <code>&#123;"error": &#123;"code": "..."&#125;&#125;</code>. Methods, response shapes and codes: <a href="/docs/data/#api">Data and API</a>.</li>
+</ul>
+
+<h2 id="templates">Templates</h2>
+<p>HTML with four constructs: <code>&#123;&#123;path&#125;&#125;</code>, <code>&#123;&#123;#if&#125;&#125;</code>, <code>&#123;&#123;#each&#125;&#125;</code> and <code>&#123;&#123;&gt; name&#125;&#125;</code> to include <code>templates/_name.html</code>.</p>
+{{#code html}}
+<h1>{{notebook.name}}</h1>
+
+<ul lingot-live>
+  {{#each notes.rows as n}}
+  <li><a href="/notes/{{n.id}}">{{n.title}}</a></li>
+  {{else}}
+  <li>No notes.</li>
+  {{/each}}
+</ul>
+
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+<form lingot-action="create_note">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  {{#if request.error_field == 'title'}}
+  <input name="title" value="{{request.input.title}}" aria-invalid="true">
+  {{else}}
+  <input name="title">
+  {{/if}}
+  <button>Add</button>
+</form>
+{{/code}}
+<ul>
+<li>Paths: the <code>load</code> names, <code>params.&lt;name&gt;</code>, <code>session.user_id</code>, <code>request.path</code>, <code>request.target</code> (the path and its query string). A <code>returns one</code> view is an object (<code>&#123;&#123;note.title&#125;&#125;</code>); any other carries its rows in <code>rows</code>, and a paginated view its <code>next_cursor</code>.</li>
+<li><code>&#123;&#123;#if&#125;&#125;</code> conditions: a path (false if <code>null</code>, <code>false</code>, empty), <code>==</code>, <code>!=</code>, <code>and</code>, <code>or</code>, <code>not</code>. No <code>&lt;</code> or <code>&gt;</code>: project the flag in the view.</li>
+<li>Every value is escaped. There is no construct to output raw HTML. <code>&lt;script&gt;</code> and <code>on*</code> attributes are rejected at compile time, as is any interpolation in <code>&lt;style&gt;</code>, <code>&lt;meta&gt;</code> (except the <code>content</code> of <code>&lt;meta name="description"&gt;</code>), <code>&lt;base&gt;</code> or an SVG animation (<code>&lt;set&gt;</code>, <code>&lt;animate&gt;</code>...), which could rewrite a link, and in SVG attributes that accept <code>url(...)</code> (<code>fill</code>, <code>stroke</code>, <code>filter</code>, <code>mask</code>, <code>clip-path</code>, <code>cursor</code>, <code>marker-*</code>).</li>
+<li>A URL attribute (<code>href</code>, <code>src</code>..., SVG and MathML included: <code>&lt;use href&gt;</code>, <code>xlink:href</code>) starts with <code>/</code>, <code>?</code> or <code>#</code>; every interpolated value in it is encoded.</li>
+<li>A <code>lingot-action</code> form gets its method, target and CSRF token from Lingot. Every field matches a parameter of the action, checked at compile time. On success: to <code>lingot-then</code> (by default, the current page), or to the <code>redirect</code> the action returned.</li>
+<li>After a failure, the page reads once <code>request.error</code> (the code), <code>request.error_field</code> (the parameter at fault, when known) and <code>request.input.&lt;field&gt;</code> (what was typed, never a password or a file). After a success, <code>request.result.&lt;name&gt;</code> holds what the action returned.</li>
+<li>An element marked <code>lingot-live</code> updates itself when an action writes to a table the page reads: see <a href="/docs/runtime/#live">live updates</a>.</li>
+</ul>
+
+<h2 id="translations">Translations</h2>
+<p>An application can speak several languages: its text then comes from catalogs, one per language, all checked at compile time.</p>
+{{#code toml}}
+# lingot.toml: the first language is the default
+[i18n]
+languages = "en fr"
+{{/code}}
+{{#code toml}}
+# messages/en.toml; messages/fr.toml has the same keys
+nav.home = "Home"
+lang.fr = "Français"
+note.by = "Note by {name}, on {at}"
+note.likes.one = "{count} like"
+note.likes.other = "{count} likes"
+{{/code}}
+{{#code html}}
+<html lang="{{request.lang}}">
+<a href="/">{{t 'nav.home'}}</a>
+<p title="{{t 'note.by' name=n.author at=n.created_at}}">{{t 'note.likes' count=n.likes}}</p>
+<a href="/_lingot/lang/fr?then={{request.target}}">{{t 'lang.fr'}}</a>
+{{/code}}
+<ul>
+<li>Supported languages: <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>it</code>, <code>pt</code>, <code>nl</code>, <code>ja</code>, <code>zh</code>, <code>ko</code>. One catalog <code>messages/&lt;code&gt;.toml</code> per language: one <code>key = "text"</code> line per message, <code>&#123;name&#125;</code> parameters, no tags. Everything is escaped.</li>
+<li>Every key exists in every language, with the same parameters, and is used at least once (E0228); a missing key is reported in the catalog that lacks it, with the text to translate. A call gives every parameter of the message, each by a path (E0227).</li>
+<li>Plurals: <code>key.one</code> and <code>key.other</code> (<code>ja</code>, <code>zh</code>, <code>ko</code>: <code>.other</code> only), chosen by <code>count=</code>, an <code>int</code>. In French, 0 and 1 are singular. <code>one</code> and <code>other</code> are reserved for these forms.</li>
+<li>Inside a message, numbers and dates are written for the language: <code>12,345</code> or <code>12 345</code>, <code>December 8, 2026 at 2:05 PM</code> or <code>8 décembre 2026 à 14:05</code>, in the application's time zone. A boolean or an enum is translated by choosing the message with <code>&#123;&#123;#if&#125;&#125;</code>.</li>
+<li>Language of a request: the one chosen through the <code>/_lingot/lang/&lt;code&gt;</code> link (a cookie, one year), otherwise the browser's <code>Accept-Language</code> header, otherwise the first one. <code>&#123;&#123;request.lang&#125;&#125;</code> gives it and the response carries <code>Content-Language</code> (and <code>Vary: Cookie, Accept-Language</code>). With <code>[i18n] path = true</code>, the language comes from the path (<a href="#site">public site</a>). The link returns to <code>then</code>, a path of the same site, re-encoded if it holds a space or an accent; <code>&#123;&#123;request.target&#125;&#125;</code> keeps the query string, <code>&#123;&#123;request.path&#125;&#125;</code> does not.</li>
+<li>In element content, a text parameter is isolated (U+2068, U+2069): a title holding a writing-direction character does not reverse the rest of the message, even if it closes an isolate itself. Nothing is added inside <code>&lt;textarea&gt;</code>, <code>&lt;option&gt;</code> or <code>&lt;title&gt;</code>, whose content comes back through the form.</li>
+<li>With two languages or more, text written directly in a template (content, <code>alt</code>, <code>title</code>, <code>placeholder</code>, the <code>aria-*</code> attributes that carry text, <code>abbr</code>, <code>value</code> of a button <code>&lt;input&gt;</code> or of a text field without <code>name</code>, a CSS string shown to people: <code>content</code>, <code>quotes</code>, <code>list-style</code>, <code>@counter-style</code>..., including through <code>attr()</code> or <code>var()</code>; <code>&amp;Eacute;</code> and <code>&amp;#69</code> count as letters) does not compile (E0516), and <code>&lt;html&gt;</code> carries <code>lang="&#123;&#123;request.lang&#125;&#125;"</code> (E0515).</li>
+<li>Limits: Lingot's own error pages stay in English, no regional variants (<code>fr-CA</code>) and no languages with other plural forms.</li>
+</ul>
+
+<h2 id="static">Static files</h2>
+<p>The <code>static/</code> folder, next to <code>templates/</code>, is served under <code>/static/&lt;name&gt;</code>.</p>
+{{#code html}}
+<link rel="stylesheet" href="/static/app.css">
+<img src="/static/logo.svg" alt="Logo">
+{{/code}}
+<ul>
+<li>A flat folder. Served extensions: <code>css</code>, <code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Neither HTML nor JavaScript. 2 MiB at most per file.</li>
+<li>The name is written in full, without <code>&#123;&#123;...&#125;&#125;</code>, and the file must exist: otherwise nothing compiles.</li>
+<li>The <code>style</code> attribute and the <code>&lt;style&gt;</code> tag are neutralized by the content policy: styling goes through a stylesheet in <code>static/</code>, or the one Lingot makes (<a href="/docs/interface/">interface components</a>).</li>
+</ul>
+
+<h2 id="site">Public site: language in the path, cache, root files</h2>
+<p>For a site that a search engine reads and a CDN keeps: one stable address per language, pages that are the same for everyone, files such as <code>robots.txt</code> at the root. The <code>examples/site/</code> app puts them together.</p>
+{{#code toml}}
+[i18n]
+languages = "fr en"   # fr at the root, en under /en/
+path = true
+[seo]
+origin = "https://example.com"
+sitemap = true        # /sitemap.xml
+{{/code}}
+{{#code lingot}}
+page "/docs" () load posts = recent_posts() cache interval '1 hour' render "docs.html" layout "base.html";
+{{/code}}
+<ul>
+<li><strong>Language in the path.</strong> <code>/docs</code> serves the first language, <code>/en/docs</code> English; <code>/en</code> leads to <code>/en/</code> and <code>/fr/docs</code> to <code>/docs</code> (308). <code>request.lang</code> comes from the path alone: no cookie, no <code>Accept-Language</code>, and <code>/</code> is never redirected by browser. Requires two languages and <code>[seo] origin</code> (E0130).</li>
+<li><strong>Internal links.</strong> <code>href="/docs"</code> renders as <code>/en/docs</code> on an English page: Lingot prefixes links (<code>href</code>, <code>&lt;link rel="prev|next|alternate"&gt;</code>, <code>action</code> of a GET form, <code>formaction</code>, <code>lingot-then</code>) whose path is a page's. The path is first normalized (<code>/./docs</code>, <code>/p/../docs</code>, <code>/%64ocs</code> become <code>/docs</code>); a <code>..</code> after an interpolation is refused (E0502). <code>/static/</code>, <code>/api/</code>, <code>/_lingot/</code>, <code>/_action/</code>, a <code>download</code> and the files of <code>public/</code> never are.</li>
+<li><strong>Switching language.</strong> <code>&lt;a href="/_lingot/lang/en"&gt;</code> leads to the same page in the other language: the address is rebuilt from the recognized route and its declared parameters only, never from the raw path; on an error page, the language root. Written with <code>?then=</code> or an anchor, it is refused (E0515).</li>
+<li><strong>Redirects.</strong> Every <code>Location</code> address goes through one check: a local path, without <code>//</code>, <code>\</code> or control characters; otherwise the root. A request whose path contains <code>//</code> or <code>\</code> gets 404 before any processing.</li>
+<li><strong><code>canonical</code> and <code>hreflang</code>.</strong> Lingot writes before <code>&lt;/head&gt;</code> the <code>canonical</code> link and one <code>alternate hreflang</code> per language, <code>x-default</code> included, as absolute addresses on <code>origin</code> (never the <code>Host</code> header). A page whose path starts with a language code does not compile (E0508).</li>
+<li><strong><code>cache interval '…'</code></strong>, before <code>render</code>, from one second to one day: <code>Cache-Control: public, max-age</code>, strong <code>ETag</code>, 304 response, no cookie. Refused (E0523) when the page can differ between visitors: <code>authenticated</code>, a view that is not <code>public</code> or reads <code>session.user_id</code>, <code>session.*</code>, <code>request.error</code>, <code>request.input</code>, <code>request.result</code>, a <code>lingot-action</code> form, a <code>lingot-live</code> zone, a language or theme taken from a cookie. Any response that sets a cookie falls back to <code>no-store</code>. The analysis sees <code>session.user_id</code> everywhere, <code>order by</code>, <code>group by</code> and <code>filter (where …)</code> included; as defense in depth, a <code>cache</code> page is rendered as for an anonymous visitor (no session read) and ignores undeclared query parameters.</li>
+<li><strong><code>public/</code></strong> is served at the root: <code>robots.txt</code>, <code>llms.txt</code>, <code>favicon.ico</code>, and <code>.well-known/</code>; without <code>favicon.ico</code>, <code>/favicon.ico</code> gives 204. <code>public/</code> and <code>static/</code> are real folders: a symbolic link is refused (E0108). Extensions of <code>static/</code> plus <code>xml</code>, 1 MiB per file, 50 files; a file at the address of a page or a <code>download</code> does not compile (E0108). Response <code>public, no-cache</code> with <code>ETag</code>.</li>
+<li><strong>Sitemap.</strong> <code>[seo] sitemap = true</code> serves <code>/sitemap.xml</code>: the <code>cache</code> pages without a path parameter, in each language, with their <code>hreflang</code>.</li>
+<li><strong>Title and description.</strong> A <code>&#123;&#123;#head&#125;&#125;&lt;title&gt;&#123;&#123;t 'docs.title'&#125;&#125;&lt;/title&gt;&lt;meta name="description" content="&#123;&#123;t 'docs.summary'&#125;&#125;"&gt;&#123;&#123;/head&#125;&#125;</code> block in the layout holds the defaults; a page's own block replaces them. It holds only <code>&lt;title&gt;</code>, <code>&lt;meta&gt;</code> and <code>&lt;link&gt;</code>, once, at the top level (E0506).</li>
+<li><strong>Trailing slash.</strong> <code>page "/docs/"</code> is the address <code>/docs/</code>, with its slash, as on a static host; <code>/docs</code> leads to it (308).</li>
+<li>Limits: no static export, no purge of the shared cache.</li>
+</ul>
+<p><strong>Code blocks.</strong> <code>&#123;&#123;#code lingot&#125;&#125; … &#123;&#123;/code&#125;&#125;</code> shows code colored at compile time, with no JavaScript.</p>
+{{#code html}}
+<h2>{{t 'docs.views'}}</h2>
+{{#code lingot}}
+-- Colored at compile time: no JavaScript.
+view recent_posts() as select p.id, p.title from posts p order by p.id desc limit 20;
+{{/code}}
+{{/code}}
+<ul>
+<li>Languages: <code>lingot</code>, <code>html</code> (templates), <code>sh</code>, <code>toml</code>, <code>json</code>, <code>css</code>, and <code>text</code> for none. Lingot writes <code>&lt;pre class="code" data-lang="lingot"&gt;&lt;code&gt;</code> and <code>&lt;span class="t-k"&gt;</code> (keyword), <code>t-s</code> (string), <code>t-c</code> (comment), <code>t-p</code> (parameter, template tag); an application with <code>[ui]</code> receives their style, another styles them in its sheet.</li>
+<li>The content is literal text, escaped character by character: neither tags nor <code>&#123;&#123;...&#125;&#125;</code> are read in it, so a block never writes HTML. The newline after the opening tag and the blank line before the closing one are dropped; a whole <code>&#123;&#123;#code&#125;&#125;</code> block may be shown inside another.</li>
+<li>Code is not text to translate: in a multilingual application, E0516 does not read it. Refused (E0120): no or unknown language, block never closed, block inside <code>&lt;p&gt;</code>, a link, a heading or <code>&lt;head&gt;</code> (a <code>&lt;pre&gt;</code> does not go there).</li>
+</ul>
+
+<h2 id="interface">Interface components</h2>
+<p>An application that declares <code>[ui]</code> puts its components as an attribute on the native HTML element (<code>&lt;button ui="button outlined"&gt;</code>), with Tailwind 4 utilities in <code>class</code>; Lingot checks the options, labels and structures, and makes the stylesheet itself. The full reference (<code>[ui]</code>, components and options, error codes, JavaScript modules, themes, sorting and pagination, icons) is on the <a href="/docs/interface/">Interface components</a> page; every component is rendered in the <a href="/components/">catalog</a>.</p>
+
+<h2 id="files">Uploaded files</h2>
+{{#code lingot}}
+table attachments (
+  id id primary key,
+  note_id id not null references notes(id) on delete cascade,
+  doc file not null
+);
+
+action attach(note_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  insert into attachments (note_id, doc) values (:note_id, :doc);
+end;
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+{{/code}}
+<ul>
+<li>The access rules of the action and the view, which are mandatory, are left out of this excerpt.</li>
+<li>A file arrives through a form, in an <code>&lt;input type="file"&gt;</code> field. Its type is recognized from its content, never from its name. An action whose every <code>file</code> parameter is optional (<code>photo file = null</code>) is also exposed in the API: the same action serves the page, which sends the photo, and the API, which never does (a JSON field <code>photo</code> is refused, 400 <code>invalid_param</code>).</li>
+<li><code>file_name</code>, <code>file_size</code> and <code>file_type</code> are the only ways to read a file in a query.</li>
+<li><code>download</code> serves the file as an attachment, under the view's access rule. It is never displayed as a page.</li>
+<li>2 MiB per file by default; <code>[uploads] max_file_bytes</code> changes the limit. A larger file brings the user back to the form with <code>file_too_large</code>, in the layout, with the typed text written back. Beyond <code>[uploads] max_request_bytes</code> (32 MiB), or without a valid form token, the answer is 413.</li>
+</ul>
+
+<h3 id="images">Images shown in the page</h3>
+<p>An avatar or the photo of a post is shown with <code>&lt;img src&gt;</code> when the route ends with <code>as image</code>.</p>
+{{#code lingot}}
+table photos (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  pic file not null
+);
+
+action add_photo(pic file as image(1600)) as
+begin
+  insert into photos (pic) values (:pic);
+end;
+policy add_photo: authenticated;
+
+view photo_file(id id) returns one as select p.pic from photos p where p.id = :id;
+policy photo_file: exists (select 1 from photos p where p.id = :id and p.owner = session.user_id);
+
+download "/photos/{id}" (id id) from photo_file(id => :id) as image;
+{{/code}}
+{{#code html}}
+<img src="/photos/{{p.id}}" alt="{{p.name}}" width="160">
+{{/code}}
+<ul>
+<li>The route serves the image inline, only if its content starts like a png, jpeg, gif or webp. Any other file, SVG and PDF included, answers 404: a booby-trapped file is never read as a page or a script.</li>
+<li>The view's rule is judged on every request, as for a download: anonymous visitor sent to the login page, 403, 404.</li>
+<li>The browser keeps the image and revalidates it on every display (<code>ETag</code>, 304 when unchanged). A shared cache keeps it only if the view is <code>public</code> and does not read <code>session.user_id</code>: a private image stays private.</li>
+<li>An <code>&lt;img src&gt;</code> pointing to a <code>download</code> without <code>as image</code> does not compile (E0513).</li>
+<li>The displayed size is set in the template or the style sheet.</li>
+</ul>
+
+<h3 id=reduction>Images reduced on upload</h3>
+<p>A phone photo weighs 3 to 12 MB and carries in its metadata the GPS position where it was taken. A parameter declared <code>file as image(1600)</code> receives the image reduced, before the action runs:</p>
+<ul>
+<li>JPEG, PNG or WebP, recognized from the content, up to <code>[uploads] max_image_input_bytes</code> (16 MiB by default). An iPhone browser converts its HEIC photo to JPEG when the field carries <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
+<li>The image is brought within a 1600 × 1600 px square, proportions kept, never enlarged, and turned upright according to its EXIF orientation.</li>
+<li>No metadata is kept: no GPS position, no camera, no date. Only the colour profile stays, rebuilt with its colour tags alone: no description, no maker, no display model. An unreadable profile is dropped.</li>
+<li>It is stored as JPEG, or PNG when transparent, and must fit in <code>max_file_bytes</code>. The name <code>IMG_0042.HEIC</code> becomes <code>IMG_0042.jpg</code>.</li>
+<li>GIF, HEIC, SVG, PDF, animated image, truncated file, JPEG whose header announces more image than the file holds: <code>not_an_image</code>. File too heavy, more than 50 million pixels, reduction that would take more than 64 MiB, or reduced image too heavy: <code>file_too_large</code>. The person comes back to the form, their text written back.</li>
+<li>The action's rule is judged before any decoding. Each image is reduced by a separate process, bounded in memory, in time (10 s) and in number (one per core, four at most, and no more than the container's memory holds): a booby-trapped image can neither stop the server nor exhaust its memory. A 12 Mpx photo is reduced in 0.16 s.</li>
+<li>The whole form must fit in <code>[uploads] max_request_bytes</code>: otherwise <code>lingot check</code> refuses (E0130) and proposes the value.</li>
+<li>An avatar: <code>avatar file as image(256)</code>. From 16 to 4096 px.</li>
+</ul>
+
+<h3 id="exports">CSV exports and printable documents</h3>
+<p>A list downloads for Excel or LibreOffice when a <code>download</code> route ends with <code>as csv</code>.</p>
+{{#code lingot}}
+view my_entries(q text = null) as
+  select e.id, e.created_at, e.label, e.amount
+  from entries e
+  where e.owner = session.user_id and (:q is null or contains(lower(e.label), lower(:q)))
+  order by e.created_at desc, e.id desc
+  page 500;
+policy my_entries: authenticated;
+
+download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
+{{/code}}
+{{#code html}}
+<a href="/exports/entries.csv?q={{params.q}}" download>CSV</a>
+{{/code}}
+<ul>
+<li>The view is a list (<code>page n</code>: every page is read; or <code>limit n</code>), one value per column. The last path segment is the file name, written literally: lowercase letters, digits, <code>.</code>, <code>_</code>, <code>-</code>, ending in <code>.csv</code>. No file name comes from data.</li>
+<li>Access is the view's, judged before the first byte: anonymous visitor sent to the login page, 403, 400, the code of a <code>check</code>.</li>
+<li>UTF-8 with a BOM (accents open correctly in Excel), CRLF line ends, quoting per RFC 4180. In a translated application each column header is the message <code>csv.&lt;view&gt;.&lt;column&gt;</code>, and in French, German, Spanish, Italian, Portuguese or Dutch the separator is <code>;</code> with a decimal comma, as Excel expects.</li>
+<li>A cell starting with <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, a tab or a line end is written <code>"'=..."</code>: the spreadsheet shows it and never runs it.</li>
+<li>Read in chunks of 1,000 rows, the server's memory does not depend on the volume: a million rows (70 MB) leave in one second, under 40 MiB. Beyond <code>[server] max_export_rows</code> (one million), the download fails instead of delivering a truncated file. Eight exports at once, two per account.</li>
+</ul>
+<p>A document to print (invoice, record, statement) is an ordinary page with a print style sheet in <code>static/</code>. The browser breaks the pages and saves as PDF (Ctrl+P). Lingot does not produce PDF on the server: a PDF library would need its own layout engine and fonts, which the browser already has.</p>
+{{#code css}}
+@page { size: A4; margin: 15mm; }
+@media print {
+  header, nav, form { display: none; }
+  tr, .line { break-inside: avoid; }
+  .invoice + .invoice { break-before: page; }
+}
+{{/code}}
+
+<h2 id="errors">Compiler errors</h2>
+<p>Every error has a stable code, a position, a message in English and a <code>fix</code> field that says what to write. <code>lingot check app --json</code> returns them in a form an agent can read, and the MCP server serves one sheet per code (<code>lingot://erreurs/E0305</code>): cause, faulty example, corrected example.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Range</th><th>Family</th></tr></thead>
+<tbody>
+<tr><th>E01xx</th><td>Syntax, files, <code>lingot.toml</code></td></tr>
+<tr><th>E02xx</th><td>Names and types</td></tr>
+<tr><th>E03xx</th><td>Access: missing or duplicate rule, rule independent of the user, uncovered write, <code>operator</code></td></tr>
+<tr><th>E04xx</th><td>Performance: full scan, unbounded view, ordering, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
+<tr><th>E05xx</th><td>Pages, templates, forms, components, classes and cache (E0517 to E0523)</td></tr>
+<tr><th>E06xx</th><td>Routes: <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
+<tr><th>E07xx to E09xx</th><td>Migrations, external effects, batched writes</td></tr>
+</tbody>
+</table>
+</div>
+<p class="next"><a href="/docs/interface/">Next page: Interface components</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#types">Lexicon and types</a></li><li><a href="#tables">Tables</a></li><li><a href="#views">Views</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#access">Access rules</a></li><li><a href="#pages">Pages and API</a></li><li><a href="#templates">Templates</a></li><li><a href="#translations">Translations</a></li><li><a href="#static">Static files</a></li><li><a href="#site">Public site: language in the path, cache, root files</a></li><li><a href="#interface">Interface components</a></li><li><a href="#files">Uploaded files</a></li><li><a href="#errors">Compiler errors</a></li></ul></nav></div>

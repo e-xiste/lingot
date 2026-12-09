@@ -10,8 +10,16 @@ Lit `site/pages/{en,fr}/*.html`, `site/components/demos.json` et
 `[seo] origin`.
 
 Une page existe en deux langues sous le même `path` ; l'application Lingot
-la déclare une fois (`[i18n] path = true`) et n'a qu'un gabarit pour les deux.
-Le script aligne donc les deux versions balise par balise :
+la déclare une fois (`[i18n] path = true`). Depuis le rapport n° 52 (B6),
+chaque page a un gabarit par langue, `docs-language.en.html` et
+`docs-language.fr.html`, rédigés en dur : Lingot rend celui de la langue de
+la requête et vérifie que les deux ont les mêmes liens. Le texte n'y passe
+que par l'échappement de `{` (`&#123;`) ; un bloc ``` devient
+`{{#code <langue>}} ... {{/code}}`.
+
+Seule une page dont les deux versions n'ont pas les mêmes liens garde
+l'ancienne conversion : les deux versions alignées balise par balise en un
+seul gabarit,
 
 - un texte devient un message (`{{t 'cle'}}`), même texte dans les deux
   langues s'il ne se traduit pas : une application à deux langues n'a aucun
@@ -468,6 +476,47 @@ def main_html(lang: str, meta: dict, body: str) -> str:
     )
 
 
+def literal(lang: str, body: str, codes: dict[str, list[tuple[str, str]]]) -> str:
+    """Le gabarit d'une seule langue : le HTML tel quel, `{` échappé dans le
+    texte (`{{` ouvrirait une balise de gabarit), les blocs de code."""
+    page = Page("", codes)
+    out = []
+    for tk in tokens(body):
+        if tk.kind == "fence":
+            out.append(page.code(lang, tk.fence))
+        elif tk.kind == "text":
+            out.append(tk.raw.replace("{", "&#123;").replace("}", "&#125;"))
+        else:
+            assert "{{" not in tk.raw and "}}" not in tk.raw, tk.raw
+            out.append(tk.raw)
+    return "".join(out)
+
+
+LINK = re.compile(r'\s(?:href|src|action|formaction)="(/[^/"][^"]*|/)"')
+
+
+def links(body: str) -> set[str]:
+    """Les adresses locales des liens, sans requête ni ancre : ce que Lingot
+    compare entre les versions d'un gabarit (E0506)."""
+    return {re.split(r"[?#]", m.group(1))[0] for m in LINK.finditer(body)}
+
+
+def head_lang(m: dict, extra: str = "") -> str:
+    """Le `{{#head}}` d'une version : titre, description et Open Graph dans
+    sa langue, l'adresse par `{{request.url}}`."""
+    title, desc = html.escape(m["title"]), html.escape(m["description"])
+    return (
+        "{{#head}}"
+        f"<title>{title}</title>"
+        f'<meta name="description" content="{desc}">'
+        f'<meta property="og:title" content="{title}">'
+        f'<meta property="og:description" content="{desc}">'
+        '<meta property="og:url" content="{{request.url}}">'
+        f"{extra}"
+        "{{/head}}\n"
+    )
+
+
 def head_block(scope: str, meta: dict[str, dict], site_origin: str, extra: str = "") -> str:
     title = CAT.named(f"{scope}.meta.title", meta["en"]["title"], meta["fr"]["title"])
     desc = CAT.named(f"{scope}.meta.description", meta["en"]["description"], meta["fr"]["description"])
@@ -508,10 +557,14 @@ def layout(sections: dict[str, list[str]]) -> str:
 
     rail = []
     for key, href, _, ico in build.LANGS["en"]["rail"]:
-        paths = []
-        for p in sections.get(key, []):
-            paths += [p, "/fr" + p]
-        cond = " or ".join(f"request.path == '{p}'" for p in paths)
+        # `request.section` : le premier segment de l'adresse, sans la
+        # langue (rapport n° 52, B7). L'accueil n'en a pas, comme une page
+        # d'erreur : son chemin le désigne.
+        segs = sorted({p.strip("/").split("/")[0] for p in sections.get(key, [])})
+        if segs == [""]:
+            cond = "request.path == '/' or request.path == '/fr/'"
+        else:
+            cond = " or ".join(f"request.section == '{x}'" for x in segs)
         link = f"{build.icon(ico)}<span>{t(rail_label(key))}</span></a>"
         rail.append(
             "{{#if " + cond + "}}" + f'<a href="{href}" aria-current="page">' + "{{else}}" + f'<a href="{href}">' + "{{/if}}" + link
@@ -533,7 +586,7 @@ def layout(sections: dict[str, list[str]]) -> str:
     foot = [CAT.named(f"site.foot.{k}", e, f) for k, e, f in zip(foot_keys, build.LANGS["en"]["foot"], build.LANGS["fr"]["foot"])]
     a, k, m, b, e, c, d = (t(x) for x in foot)
     preload = "".join(
-        f'<link rel="preload" href="/static/{f}" as="font" type="font/woff2" crossorigin>\n'
+        f'<link rel="preload" href="/fonts/{f}" as="font" type="font/woff2" crossorigin>\n'
         for f in ("alfa-slab-one-400-normal.woff2", "fira-sans-400-normal.woff2")
     )
     # Titre et description par défaut : ceux de la page 404 du site, la
@@ -578,6 +631,19 @@ def layout(sections: dict[str, list[str]]) -> str:
 
 # ---------------------------------------------------------------- écriture
 
+NOT_FOUND_FR = {
+    "title": "Page introuvable, Lingot",
+    "description": "Cette page n'existe pas.",
+    "body": """<section class="band band-ink page-head">
+<div class="wrap">
+<h1>Cette page n'existe pas.</h1>
+<p class="lede">L'adresse est peut-être mal écrite, ou la page a changé de place. <span lang="en">This page does not exist.</span></p>
+<p class="actions"><a class="button" href="/">Retour à l'accueil</a><a class="button button-ghost" href="/_lingot/lang/en" lang="en">Home in English</a></p>
+</div>
+</section>
+""",
+}
+
 
 def origin() -> str:
     conf = tomllib.loads((APP / "lingot.toml").read_text(encoding="utf-8"))
@@ -591,22 +657,28 @@ def main() -> None:
             shutil.rmtree(APP / d)
         (APP / d).mkdir(parents=True)
 
-    # Les libellés communs à toutes les pages de documentation : des clés
-    # nommées, plutôt que celles de la première page qui les emploie.
-    en, fr = build.LANGS["en"], build.LANGS["fr"]
-    CAT.named("site.doc_nav", en["doc_nav"], fr["doc_nav"])
-    CAT.named("site.toc", en["toc"], fr["toc"])
-    for n, ((_, le), (_, lf)) in enumerate(zip(en["docs"], fr["docs"]), 1):
-        CAT.named(f"site.docs.p{n}", le, lf)
     metas: dict[tuple[str, str], dict] = {}
     pages = []
+    per_lang: list[str] = []
     sections: dict[str, list[str]] = {}
     for src in sorted((SITE / "pages" / "en").glob("*.html")):
         meta_en, body_en = read("en", src)
         fr_src = SITE / "pages" / "fr" / src.name
         metas[("en", meta_en["path"])] = meta_en
         if meta_en["path"] == "/404.html":
-            # La page 404 de Lingot est la sienne, dans la mise en page.
+            # `templates/404.html` (rapport n° 52, B1), une version par
+            # langue : le site n'a qu'une page, en anglais avec une phrase
+            # en français ; la version française en est la traduction.
+            # L'autre langue par son lien de langue (Lingot y mène à sa racine).
+            body_en = body_en.replace('href="/fr/"', 'href="/_lingot/lang/fr"')
+            for lang, m, b in (("en", meta_en, body_en), ("fr", NOT_FOUND_FR, NOT_FOUND_FR["body"])):
+                (APP / "templates" / f"404.{lang}.html").write_text(
+                    "{{#head}}"
+                    f"<title>{html.escape(m['title'])}</title>"
+                    f'<meta name="description" content="{html.escape(m["description"])}">'
+                    "{{/head}}\n" + literal(lang, b, {"en": [], "fr": []}).strip("\n") + "\n",
+                    encoding="utf-8",
+                )
             continue
         meta_fr, body_fr = read("fr", fr_src)
         metas[("fr", meta_fr["path"])] = meta_fr
@@ -619,11 +691,19 @@ def main() -> None:
         if meta_en["section"] == "components":
             css = build.json.loads(build.COMPONENTS.read_text(encoding="utf-8"))["css"].lstrip("/")
             extra = f'<link rel="stylesheet" href="/static/{css}">'
-        body = convert(scope, en, fr, {"en": codes_en, "fr": codes_fr})
+        codes = {"en": codes_en, "fr": codes_fr}
         name = f"{src.stem}.html"
-        (APP / "templates" / name).write_text(
-            head_block(scope, {"en": meta_en, "fr": meta_fr}, site_origin, extra) + body.strip("\n") + "\n", encoding="utf-8"
-        )
+        if links(en) == links(fr):
+            for lang, m, b in (("en", meta_en, en), ("fr", meta_fr, fr)):
+                (APP / "templates" / f"{src.stem}.{lang}.html").write_text(
+                    head_lang(m, extra) + literal(lang, b, codes).strip("\n") + "\n", encoding="utf-8"
+                )
+            per_lang.append(name)
+        else:
+            body = convert(scope, en, fr, codes)
+            (APP / "templates" / name).write_text(
+                head_block(scope, {"en": meta_en, "fr": meta_fr}, site_origin, extra) + body.strip("\n") + "\n", encoding="utf-8"
+            )
         pages.append((meta_en["path"], name))
 
     (APP / "templates" / "base.html").write_text(layout(sections), encoding="utf-8")
@@ -641,7 +721,7 @@ def main() -> None:
 
     # Feuilles et polices : `static/` (servi sous /static/), adresses des
     # polices réécrites ; le reste à la racine par `public/`.
-    css = (SITE / "static" / "site.css").read_text(encoding="utf-8").replace('url("/fonts/', 'url("/static/')
+    css = (SITE / "static" / "site.css").read_text(encoding="utf-8")
     # La page d'erreur est celle de Lingot (un `<h1>` dans `<main>`) : le
     # bandeau sombre des en-têtes de page du site, à défaut de son contenu.
     css += (
@@ -650,8 +730,11 @@ def main() -> None:
         " background: var(--ink); color: #fff; font-size: clamp(2.2rem, 4.4vw, 3.5rem); }\n"
     )
     (APP / "static" / "site.css").write_text(css, encoding="utf-8")
+    # Les polices gardent leur adresse, `/fonts/` : `public/fonts/`
+    # (rapport n° 52, B4).
+    (APP / "public" / "fonts").mkdir()
     for f in FONTS:
-        shutil.copy(SITE / "static" / "fonts" / f, APP / "static" / f)
+        shutil.copy(SITE / "static" / "fonts" / f, APP / "public" / "fonts" / f)
     for f in (SITE / "static").glob("components.*.css"):
         shutil.copy(f, APP / "static" / f.name)
     shutil.copy(SITE / "static" / "favicon.svg", APP / "public" / "favicon.svg")
@@ -660,7 +743,7 @@ def main() -> None:
     (APP / "public" / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\nSitemap: {site_origin}/sitemap.xml\n", encoding="utf-8"
     )
-    print(f"{len(pages)} pages, {len(CAT.msgs)} messages -> {APP}")
+    print(f"{len(pages)} pages ({len(per_lang)} with one template per language), {len(CAT.msgs)} messages -> {APP}")
 
 
 if __name__ == "__main__":
