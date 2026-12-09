@@ -43,8 +43,33 @@ use tokio::sync::watch;
 
 /// Le script, le même pour toutes les applications.
 pub const SCRIPT: &str = lingot_ui::scripts::LIVE;
-/// Ce que Lingot ajoute à une page qui porte une zone `lingot-live`.
-pub const SCRIPT_TAG: &str = "<script src=\"/_lingot/live.js\" defer></script>";
+
+/// Le script servi sous un nom à empreinte, gardé pour toujours et
+/// compressé une fois, comme les modules des composants (rapport n° 47,
+/// B14) : `/_lingot/live.<empreinte>.js`. `/_lingot/live.js` reste servi
+/// (revalidé par son `ETag`) pour une page déjà en cache.
+pub struct Script {
+    pub path: String,
+    pub tag: String,
+    pub etag: String,
+    pub raw: Bytes,
+    pub gzip: Bytes,
+}
+
+pub fn script() -> &'static Script {
+    static S: std::sync::OnceLock<Script> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        let hash = format!("{:016x}", lingot_ui::sheet::fnv1a(SCRIPT.as_bytes()));
+        let path = format!("/_lingot/live.{hash}.js");
+        Script {
+            tag: format!("<script src=\"{path}\" defer></script>"),
+            path,
+            etag: format!("\"{hash}\""),
+            raw: Bytes::from_static(SCRIPT.as_bytes()),
+            gzip: Bytes::from(lingot_ui::gzip::gzip(SCRIPT.as_bytes())),
+        }
+    })
+}
 /// Flux ouverts en même temps ; au-delà, 503.
 pub const MAX_STREAMS: usize = 10_000;
 /// Longueur maximale, en octets, de ce que donne `?page=` (le chemin de la
@@ -409,18 +434,23 @@ fn refused(status: StatusCode, reason: &str, hint: &str) -> Response<Body> {
 pub fn route(app: &Arc<App>, req: &Request<Incoming>, peer: IpAddr) -> Option<Response<Body>> {
     let path = req.uri().path();
     let live = app.live();
-    if !(path == "/_lingot/live" || path == "/_lingot/live.js") || !live.program.live {
+    let s = script();
+    let hashed = path == s.path;
+    if !(path == "/_lingot/live" || path == "/_lingot/live.js" || hashed) || !live.program.live {
         return None;
     }
-    let script = path == "/_lingot/live.js";
-    if !(req.method() == Method::GET || script && req.method() == Method::HEAD) {
+    let is_script = path != "/_lingot/live";
+    if !(req.method() == Method::GET || is_script && req.method() == Method::HEAD) {
         return None;
     }
-    if script {
-        let mut r = plain(StatusCode::OK, "text/javascript; charset=utf-8", SCRIPT);
-        r.headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=3600"));
-        return Some(r);
+    if is_script {
+        let ctype = "text/javascript; charset=utf-8";
+        let mut r = crate::app::immutable(req.headers(), &s.etag, ctype, &s.raw, &s.gzip);
+        if !hashed {
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+        }
+        return Some(full(r));
     }
     // Qui peut ouvrir ce flux : décidé avant de prendre une place.
     let Ok(asked) = page_param(req.uri().query()) else {
@@ -601,8 +631,8 @@ pub fn with_script(mut body: String) -> String {
         return body;
     }
     match body.rfind("</body>") {
-        Some(at) => body.insert_str(at, SCRIPT_TAG),
-        None => body.push_str(SCRIPT_TAG),
+        Some(at) => body.insert_str(at, &script().tag),
+        None => body.push_str(&script().tag),
     }
     body
 }

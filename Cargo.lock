@@ -423,6 +423,7 @@ dependencies = [
  "lingot-store",
  "lingot-syntax",
  "lingot-ui",
+ "miniz_oxide 0.9.1",
  "png",
  "ring",
  "rustix",

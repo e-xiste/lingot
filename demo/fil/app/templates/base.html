@@ -13,8 +13,8 @@
       {{#if session.user_id}}
       <nav class="flex flex-wrap items-center gap-1 text-sm">
         <a ui="button text secondary small" href="/"><svg ui="icon home"></svg><span class="hidden sm:inline">{{t 'nav.home'}}</span><span class="sr-only sm:hidden">{{t 'nav.home'}}</span></a>
-        <a ui="button text secondary small" href="/notifications"><svg ui="icon bell"></svg><span ui="tooltip bottom">{{t 'nav.notifications'}}</span></a>
-        <a ui="button text secondary small" href="/search"><svg ui="icon search"></svg><span ui="tooltip bottom">{{t 'nav.search'}}</span></a>
+        <a ui="button text secondary small" href="/notifications"><svg ui="icon bell"></svg><span class="hidden sm:inline">{{t 'nav.notifications'}}</span><span class="sr-only sm:hidden">{{t 'nav.notifications'}}</span></a>
+        <a ui="button text secondary small" href="/search"><svg ui="icon search"></svg><span class="hidden sm:inline">{{t 'nav.search'}}</span><span class="sr-only sm:hidden">{{t 'nav.search'}}</span></a>
         <button ui="button text secondary small" popovertarget="account-menu"><svg ui="icon user"></svg><span class="hidden sm:inline">@{{me.handle}}</span><span class="sr-only sm:hidden">@{{me.handle}}</span><svg ui="icon chevron-down small"></svg></button>
         <div ui="menu end" id="account-menu">
           <a href="/u/{{me.handle}}"><svg ui="icon user"></svg>{{t 'nav.profile'}}</a>

@@ -36,3 +36,6 @@ tokio = { version = "1.54", features = ["io-util"] }
 jpeg-encoder = { version = "0.7.1", default-features = false, features = ["std"] }
 jpeg-decoder = { version = "0.3.2", default-features = false, features = ["platform_independent"] }
 png = "0.18.1"
+# Décompresse les pages servies par gzip dans les essais (rapport n° 47 ;
+# même version que lingot-ui, déjà compilée).
+miniz_oxide = "0.9.1"

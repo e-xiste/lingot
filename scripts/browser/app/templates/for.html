@@ -1,0 +1,18 @@
+<h1 class="text-2xl">Label for</h1>
+<p id="c-filter">An element of the author that owns the id the module would take.</p>
+<form method="get" action="/for" class="flex flex-col gap-4">
+  <label ui="label" for="c">Country</label>
+  <select ui="select filter" id="c" name="c">
+    <option value="">Pick</option>
+    <optgroup label="North"><option value="n-paris">Paris</option><option value="n-lyon">Lyon</option></optgroup>
+    <optgroup label="South"><option value="s-paris">Paris</option><option value="s-nice">Nice</option></optgroup>
+  </select>
+  <label ui="label">Long
+    <select ui="select filter" name="d">
+      <option value="">Pick</option>
+      <option value="long">LONG_OPTION</option>
+      <option value="rtl">&#x202E;evil RTL gpj.exe</option>
+    </select>
+  </label>
+  <button ui="button">Send</button>
+</form>

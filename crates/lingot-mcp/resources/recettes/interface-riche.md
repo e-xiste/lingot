@@ -19,10 +19,11 @@ Sans JavaScript, sauf la liste filtrée (module servi par Lingot).
 </div>
 <select ui="select filter" name="country" aria-label="Country"><option value="">Choose</option><option>France</option></select>
 {{#if request.result.id}}<div ui="toast success"><p>Saved.</p></div>{{/if}}
+<dialog ui="toast warn sticky" id="w"><p>Offline.</p><button commandfor="w" command="close">OK</button></dialog>
 ```
 
-- `dialog`, `drawer` (`left` `right` `top` `bottom`) : `<dialog>` avec `id` et `aria-label`/`aria-labelledby` (E0517, E0518). Commandes : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover`, avec `commandfor` sur un `<button>` (E0501).
+- `dialog`, `drawer` (`left` `right` `top` `bottom`) : `<dialog>`, `id` littéral (un pour toutes les lignes), `aria-label`/`aria-labelledby` (E0517, E0518). Commandes : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover`, avec `commandfor` sur un `<button>` (E0501).
 - `menu`, `popover` (`top`, `end`) : `id`, ouverts par `popovertarget`.
-- `tabs` : `<div>` de `<details>` de même `name`, ou `<nav>` de liens avec `aria-current="page"`. `accordion` : `<details>`.
-- `tooltip` : `<span>` dans un `<button>`/`<a>`. `toast` : gravités de `message`, coins `top-left`... `bottom-right`, `sticky`.
-- `select filter` : le module part sur les seules pages qui l'emploient (E0521 au-delà de `max_js_bytes`).
+- `tabs` : `<div>` de `<details>` d'un `name`, un `open`, ou `<nav aria-label>` de liens avec `aria-current="page"`. `accordion` : `<details>`.
+- `tooltip` : `<span>` enfant direct d'un `<button>`/`<a>`. `toast` : gravités, coins (`bottom-right` par défaut).
+- `select filter` : hors zone `lingot-live`, sans `multiple` ; module sur ces seules pages.

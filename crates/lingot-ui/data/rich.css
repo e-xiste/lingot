@@ -188,29 +188,47 @@ nav.ui-tabs-fluid > a {
 }
 
 @supports selector(::details-content) {
+    /* Une grille : les titres sur la première ligne, le panneau ouvert sur
+       la seconde. Trop de titres pour la largeur : la barre défile, sans
+       passer à la ligne (rapport n° 47, M7) ; le panneau garde la largeur
+       de la boîte. Seize onglets au plus (E0517). */
     .ui-tabs {
-        display: flex;
-        flex-wrap: wrap;
+        display: grid;
+        grid-template-columns: repeat(16, max-content) 1fr;
+        overflow-x: auto;
+        container-type: inline-size;
     }
 
     .ui-tabs > details {
         display: contents;
     }
 
+    .ui-tabs > details > summary {
+        grid-row: 1;
+    }
+
     /* La ligne sous les titres, jusqu'au bord. */
     .ui-tabs::after {
         content: '';
-        flex: 1 1 0;
+        grid-row: 1;
+        grid-column: -2 / -1;
         border-bottom: 1px solid dt('tabs.tablist.border.color');
     }
 
+    /* L'onglet ouvert ne se ferme pas d'un clic : un seul panneau reste
+       ouvert, comme dans une barre d'onglets. */
     .ui-tabs > details[open] > summary {
         cursor: default;
+        pointer-events: none;
     }
 
     .ui-tabs > details::details-content {
-        order: 1;
-        flex-basis: 100%;
+        grid-row: 2;
+        grid-column: 1 / -1;
+        position: sticky;
+        left: 0;
+        box-sizing: border-box;
+        width: 100cqi;
         padding: dt('tabs.tabpanel.padding');
         background: dt('tabs.tabpanel.background');
         color: dt('tabs.tabpanel.color');
@@ -218,6 +236,19 @@ nav.ui-tabs-fluid > a {
 
     .ui-tabs > details:not([open])::details-content {
         display: none;
+    }
+
+    /* Fermé au clavier (Entrée sur l'onglet ouvert) : le premier panneau
+       se montre, et son onglet est marqué. */
+    .ui-tabs:not(:has(> details[open])) > details:first-of-type::details-content {
+        display: block;
+        content-visibility: visible;
+    }
+
+    .ui-tabs:not(:has(> details[open])) > details:first-of-type > summary {
+        color: dt('tabs.tab.active.color');
+        border-color: dt('tabs.tab.active.border.color');
+        box-shadow: inset 0 -1px 0 dt('tabs.active.bar.background');
     }
 }
 
@@ -244,8 +275,8 @@ nav.ui-tabs-fluid > a {
     gap: 1rem;
 }
 
-.ui-dialog::backdrop,
-.ui-drawer::backdrop {
+.ui-dialog:modal::backdrop,
+.ui-drawer:modal::backdrop {
     background: dt('mask.background');
 }
 
@@ -548,6 +579,42 @@ nav.ui-tabs-fluid > a {
     clip-path: none;
     white-space: normal;
     opacity: 1;
+    pointer-events: auto;
+}
+
+/* Survolable (WCAG 1.4.13, rapport n° 47, M6) : l'infobulle est dans son
+   bouton, donc le survoler la garde ; ce pont couvre l'écart entre eux. */
+.ui-tooltip::before {
+    content: '';
+    position: absolute;
+}
+
+.ui-tooltip-top::before {
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: calc(dt('tooltip.gutter') + 2px);
+}
+
+.ui-tooltip-bottom::before {
+    bottom: 100%;
+    left: 0;
+    right: 0;
+    height: calc(dt('tooltip.gutter') + 2px);
+}
+
+.ui-tooltip-left::before {
+    left: 100%;
+    top: 0;
+    bottom: 0;
+    width: calc(dt('tooltip.gutter') + 2px);
+}
+
+.ui-tooltip-right::before {
+    right: 100%;
+    top: 0;
+    bottom: 0;
+    width: calc(dt('tooltip.gutter') + 2px);
 }
 
 .ui-tooltip-top {
@@ -579,6 +646,9 @@ nav.ui-tabs-fluid > a {
 .ui-toast {
     position: fixed;
     z-index: 40;
+    inset: auto;
+    margin: 0;
+    max-width: none;
     display: flex;
     align-items: flex-start;
     gap: dt('toast.content.gap');
@@ -598,6 +668,20 @@ nav.ui-tabs-fluid > a {
 
 .ui-toast-sticky {
     animation: ui-toast-sticky 0.3s;
+}
+
+/* Une notification `<dialog>` fermée disparaît ; son bouton de fermeture
+   (`command="close"`) va à droite. */
+dialog.ui-toast:not([open]) {
+    display: none;
+}
+
+.ui-toast > :is(p, div):first-of-type {
+    flex: 1 1 auto;
+}
+
+.ui-toast > button:last-child {
+    margin: -0.25rem -0.25rem 0 auto;
 }
 
 .ui-toast > .ui-icon {
@@ -733,22 +817,29 @@ nav.ui-tabs-fluid > a {
 
 .ui-combobox-input {
     width: 100%;
-    padding-inline-end: dt('autocomplete.dropdown.width');
+    padding-inline-end: dt('select.dropdown.width');
+    unicode-bidi: plaintext;
 }
 
+/* La flèche du `<select>` natif voisin (`.ui-select`), au même endroit :
+   les deux champs se ressemblent (rapport n° 47, B11). */
 .ui-combobox::after {
     content: '';
     position: absolute;
-    top: 50%;
-    right: 1rem;
-    width: 0.4375rem;
-    height: 0.4375rem;
-    border-right: 1.5px solid dt('form.field.icon.color');
-    border-bottom: 1.5px solid dt('form.field.icon.color');
-    transform: translateY(-70%) rotate(45deg);
+    inset: 0;
+    background-image:
+        linear-gradient(45deg, transparent 50%, dt('select.dropdown.color') 50%),
+        linear-gradient(135deg, dt('select.dropdown.color') 50%, transparent 50%);
+    background-position:
+        calc(100% - 1.125rem) 55%,
+        calc(100% - 0.8125rem) 55%;
+    background-size: 0.3125rem 0.3125rem;
+    background-repeat: no-repeat;
     pointer-events: none;
 }
 
+/* Bornée en largeur : une option longue passe à la ligne, la page ne
+   s'élargit pas (rapport n° 47, M3). */
 .ui-combobox-list {
     position: absolute;
     z-index: 20;
@@ -758,16 +849,25 @@ nav.ui-tabs-fluid > a {
     flex-direction: column;
     gap: dt('autocomplete.list.gap');
     min-width: 100%;
+    max-width: max(100%, min(32rem, 100vw - 2rem));
     max-height: 15rem;
     margin: 0;
     padding: dt('autocomplete.list.padding');
     overflow: auto;
+    overscroll-behavior: contain;
     list-style: none;
     background: dt('autocomplete.overlay.background');
     color: dt('autocomplete.overlay.color');
     border: 1px solid dt('autocomplete.overlay.border.color');
     border-radius: dt('autocomplete.overlay.border.radius');
     box-shadow: dt('autocomplete.overlay.shadow');
+}
+
+/* Un groupe : son titre, puis ses options. */
+.ui-combobox-list ul {
+    display: flex;
+    flex-direction: column;
+    gap: dt('autocomplete.list.gap');
 }
 
 .ui-combobox-list[hidden] {
@@ -778,6 +878,8 @@ nav.ui-tabs-fluid > a {
     padding: dt('autocomplete.option.padding');
     border-radius: dt('autocomplete.option.border.radius');
     color: dt('autocomplete.option.color');
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
     cursor: pointer;
 }
 
@@ -798,8 +900,15 @@ nav.ui-tabs-fluid > a {
 }
 
 .ui-combobox-option[aria-disabled='true'] {
+    background: none;
     opacity: 0.6;
     cursor: default;
+}
+
+/* Les options au-delà des cent premières : « +4 900 … ». */
+.ui-combobox-more {
+    font-size: 0.875rem;
+    text-align: center;
 }
 
 .ui-combobox-group {

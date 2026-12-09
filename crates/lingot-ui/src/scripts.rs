@@ -33,6 +33,7 @@ pub const MODULES: &[Module] = &[Module {
         "ui-combobox-list",
         "ui-combobox-option",
         "ui-combobox-group",
+        "ui-combobox-more",
         "ui-combobox-chosen",
         "ui-inputtext",
         "ui-inputtext-sm",
@@ -67,9 +68,15 @@ mod tests {
             ] {
                 assert!(!m.js.contains(bad), "{}: {bad}", m.name);
             }
-            assert!(m.js.len() < 8_000, "{}: {} bytes", m.name, m.js.len());
+            // Rapport n° 47 (9 décembre 2026), changement délibéré : 8 000
+            // et 3 000 octets → 14 000 et 5 000. La liste filtrée valide
+            // maintenant Tab et la sortie du champ, tient `required`, suit le
+            // retour arrière, borne son rendu (5 000 options) et nomme ses
+            // groupes ; avec `lingot-live`, une page reste sous le budget par
+            // défaut (24 000 et 8 000).
+            assert!(m.js.len() < 14_000, "{}: {} bytes", m.name, m.js.len());
             let gz = crate::gzip::gzip(m.js.as_bytes());
-            assert!(gz.len() < 3_000, "{}: {} bytes gzip", m.name, gz.len());
+            assert!(gz.len() < 5_000, "{}: {} bytes gzip", m.name, gz.len());
             assert!(m.class.starts_with("ui-"));
         }
         assert_eq!(for_class("ui-select-filter").map(|m| m.name), Some("combobox"));

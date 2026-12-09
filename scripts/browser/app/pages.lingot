@@ -1,0 +1,13 @@
+-- Pages des tests navigateur. `/big` est écrite par le script (5 000
+-- options), les autres sont ici.
+page "/" (country text = null, plan text = null)
+  render "home.html" layout "base.html";
+
+page "/for" (c text = null, d text = null)
+  render "for.html" layout "base.html";
+
+page "/big" (v text = null)
+  render "big.html" layout "base.html";
+
+page "/plain" ()
+  render "plain.html" layout "base.html";

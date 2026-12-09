@@ -1,0 +1,17 @@
+name = "browser"
+
+# Application des tests navigateur des composants (scripts/browser/run.mjs).
+# Aucune donnée : les formulaires reviennent à la page en GET.
+[server]
+port = 8104
+
+[auth]
+login_page = "/plain"
+
+[data]
+path = "data/browser.redb"
+
+[ui]
+theme = "aura"
+primary = "indigo"
+dark = "auto"
