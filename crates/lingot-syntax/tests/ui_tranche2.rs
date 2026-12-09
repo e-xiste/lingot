@@ -152,13 +152,13 @@ fn a_dialog_is_named_targeted_and_also_a_popover() {
         h.contains(r#"command="close" popovertarget="confirm" popovertargetaction="hide">"#),
         "{h}"
     );
-    // Une cible interpolée suit la même valeur.
-    let h = text(&parse(
-        r#"<button commandfor="d-{{p.id}}" command="show-modal">X</button>"#,
-    ));
-    assert!(
-        h.contains(r#"popovertarget="d-{{p.id}}" popovertargetaction="show""#),
-        "{h}"
+    // Rapport n° 47 (9 décembre 2026), changement délibéré : une cible
+    // interpolée est refusée (la spécification dit « `id` littéral »,
+    // vérifié sur la page).
+    let (code, msg, _) = err(r#"<button commandfor="d-{{p.id}}" command="show-modal">X</button>"#);
+    assert_eq!(
+        (code.as_str(), msg.as_str()),
+        ("E0501", "`commandfor` holds an interpolation")
     );
     // Sans nom, sans id : refusés.
     let (code, msg, _) = err(r#"<dialog ui="dialog" id="d"></dialog>"#);
@@ -169,10 +169,10 @@ fn a_dialog_is_named_targeted_and_also_a_popover() {
     let (code, msg, _) = err(r#"<dialog ui="drawer right" aria-label="Menu"></dialog>"#);
     assert_eq!(
         (code.as_str(), msg.as_str()),
-        ("E0517", "a `ui=\"drawer\"` element has no `id`")
+        ("E0517", "a `ui=\"drawer\"` element has no literal `id`")
     );
     let (_, msg, _) = err(r#"<div ui="menu"></div>"#);
-    assert_eq!(msg, "a `ui=\"menu\"` element has no `id`");
+    assert_eq!(msg, "a `ui=\"menu\"` element has no literal `id`");
 }
 
 #[test]
@@ -183,15 +183,20 @@ fn a_drawer_menu_and_toast_get_their_defaults() {
     assert!(h.contains(r#"class="ui-drawer ui-drawer-left" popover="auto""#), "{h}");
     let h = text(&parse(r#"<div ui="menu end" id="account"><a href="/me">Me</a></div>"#));
     assert!(h.contains(r#"class="ui-menu ui-menu-end" popover="auto""#), "{h}");
+    // Rapport n° 47 (9 décembre 2026), changement délibéré : en bas à droite
+    // par défaut (la notification ne couvre plus l'en-tête), et une
+    // notification `sticky` est un `<dialog>` qu'un bouton ferme.
     let h = text(&parse(r#"<div ui="toast success">Published</div>"#));
     assert_eq!(
         h,
-        r#"<div class="ui-toast ui-toast-success ui-toast-top-right" role="status">Published</div>"#
+        r#"<div class="ui-toast ui-toast-success ui-toast-bottom-right" role="status">Published</div>"#
     );
-    let h = text(&parse(r#"<div ui="toast error bottom-center sticky">No</div>"#));
-    assert_eq!(
-        h,
-        r#"<div class="ui-toast ui-toast-error ui-toast-bottom-center ui-toast-sticky" role="alert">No</div>"#
+    let h = text(&parse(
+        r#"<dialog ui="toast error top-center sticky" id="t">No<button commandfor="t" command="close">Close</button></dialog>"#,
+    ));
+    assert!(
+        h.starts_with(r#"<dialog id="t" class="ui-toast ui-toast-error ui-toast-top-center ui-toast-sticky" open="" role="alert">No"#),
+        "{h}"
     );
     let h = text(&parse(
         r#"<details ui="accordion" name="faq"><summary>Q</summary><p>A</p></details>"#,
@@ -213,11 +218,14 @@ fn commands_are_the_browsers_own() {
     assert_eq!(msg, "a button with `command` or `commandfor` needs both");
     let (_, msg, _) = err(r#"<div commandfor="d" command="close">X</div>"#);
     assert_eq!(msg, "`command` and `commandfor` on `<div>`");
-    // Un `popovertarget` écrit par l'auteur reste le sien.
-    let h = text(&parse(
-        r#"<button commandfor="d" command="toggle-popover" popovertarget="d">X</button>"#,
-    ));
-    assert_eq!(h.matches("popovertarget=").count(), 1, "{h}");
+    // Rapport n° 47 (9 décembre 2026), changement délibéré : un
+    // `popovertarget` écrit par l'auteur sur un bouton à commande est refusé
+    // (Lingot le pose ; celui de l'auteur l'emportait et cassait le repli).
+    let (code, msg, _) = err(r#"<button commandfor="d" command="toggle-popover" popovertarget="d">X</button>"#);
+    assert_eq!(
+        (code.as_str(), msg.as_str()),
+        ("E0501", "`popovertarget` on a button with a command: Lingot sets it")
+    );
 }
 
 #[test]

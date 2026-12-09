@@ -9,7 +9,7 @@
     </p>
     <p class="text-lg break-words whitespace-pre-wrap">{{post.body}}</p>
     {{#if post.has_photo}}<a href="/p/{{post.id}}/photo"><img class="h-auto max-w-full rounded-lg border border-surface-200 dark:border-surface-700" src="/p/{{post.id}}/photo" alt="{{t 'post.photo_alt' handle=post.author.handle}}" width="1600" height="1200"></a>{{/if}}
-    <div class="flex flex-wrap items-center gap-3 text-sm text-surface-500 dark:text-surface-400">
+    <div class="flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-surface-500 dark:text-surface-400">
       <span>{{t 'post.likes' count=post.like_count}}</span>
       <span>{{t 'post.replies' count=post.reply_count}}</span>
       {{#if session.user_id}}
@@ -19,7 +19,7 @@
       <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{post.id}}"><button ui="button small outlined"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
       {{/if}}
       {{#if post.mine}}
-      <button ui="button small text danger" class="print:hidden" type="button" commandfor="delete-post" command="show-modal"><svg ui="icon trash"></svg>{{t 'post.delete'}}</button>
+      <button ui="button small text danger" class="px-2 print:hidden" type="button" commandfor="delete-post" command="show-modal"><svg ui="icon trash"></svg><span class="hidden sm:inline">{{t 'post.delete'}}</span><span class="sr-only sm:hidden">{{t 'post.delete'}}</span></button>
       {{/if}}
       {{/if}}
     </div>

@@ -1,0 +1,29 @@
+<h1 class="text-2xl">Home</h1>
+<p id="got">{{params.country}}|{{params.plan}}</p>
+<form method="get" action="/" id="f" class="flex flex-col gap-4">
+  <label ui="label">Country
+    <select ui="select filter fluid" name="country" required>
+      <option value="">Choose a country</option>
+      <optgroup label="Europe">
+        <option>Austria</option><option>Finland</option><option>France</option><option>Germany</option><option disabled>Disabled land</option><option>Spain</option>
+      </optgroup>
+      <optgroup label="Americas">
+        <option>Canada</option><option>Peru</option>
+      </optgroup>
+    </select>
+  </label>
+  <label ui="label">Plan
+    <select ui="select" name="plan"><option>Free</option><option>Team</option></select>
+  </label>
+  <div class="flex gap-2">
+    <button ui="button" id="save">Save</button>
+    <button ui="button text" type="reset" id="reset">Reset</button>
+  </div>
+</form>
+<div ui="tabs">
+  <details name="t" open><summary>One</summary><p id="p1">First panel</p></details>
+  <details name="t"><summary>Two</summary><p id="p2">Second panel</p></details>
+  <details name="t"><summary>Three</summary><p id="p3">Third panel</p></details>
+</div>
+<p class="pt-16"><button ui="button text" id="tipped"><svg ui="icon trash"></svg><span ui="tooltip">Delete this item</span></button></p>
+<dialog ui="dialog" id="dlg" aria-label="Sure?"><p>Sure?</p><button ui="button text" commandfor="dlg" command="close">Close</button></dialog>

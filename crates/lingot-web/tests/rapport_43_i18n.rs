@@ -282,7 +282,11 @@ async fn a_multilingual_page_varies_on_cookie_and_accept_language() {
     let s = start("vary").await;
     for path in ["/", "/login", "/nothing/here"] {
         let r = send(s.port, "GET", path, &[], "").await;
-        assert_eq!(r.header("vary"), Some("Cookie, Accept-Language"), "{path}: {}", r.head);
+        // Rapport n° 47 (9 décembre 2026), changement délibéré : une page
+        // varie aussi selon `Accept-Encoding` (gzip) ; deux lignes `Vary`
+        // forment une seule liste (RFC 9110, § 5.3). On les lit toutes.
+        let vary: Vec<&str> = r.head.lines().filter_map(|l| l.strip_prefix("vary: ")).collect();
+        assert!(vary.contains(&"Cookie, Accept-Language"), "{path}: {}", r.head);
         assert!(r.header("content-language").is_some(), "{path}");
     }
 }

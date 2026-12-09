@@ -171,6 +171,42 @@ pub struct Template {
     pub dynamic_classes: Vec<Span>,
     /// Ce que les règles de référencement lisent (E0520).
     pub seo: Seo,
+    /// Rapport n° 47 : `id` littéraux du gabarit et ce qui les porte, et
+    /// cibles des boutons (`commandfor`, `popovertarget`) ; jugés sur la
+    /// page entière (mise en page et inclusions comprises).
+    pub ids: Vec<IdUse>,
+    pub targets: Vec<TargetUse>,
+    /// Listes filtrées (`select filter`) : refusées sous une inclusion
+    /// écrite dans une zone `lingot-live`.
+    pub filters: Vec<Span>,
+    /// Attributs `style` et éléments `<style>` : refusés dans une
+    /// application `[ui]` (E0501), dont la politique les ignore.
+    pub styles: Vec<Span>,
+}
+
+/// Un `id` littéral d'un gabarit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IdUse {
+    pub id: String,
+    /// Nom de l'élément, en minuscules.
+    pub element: String,
+    /// Composant `ui` de l'élément.
+    pub component: Option<&'static str>,
+    /// L'élément est un `popover` : un composant qui en pose un, ou
+    /// l'attribut écrit sur un élément sans composant.
+    pub popover: bool,
+    /// Notification `sticky` : elle doit avoir son bouton de fermeture.
+    pub sticky: bool,
+    pub span: Span,
+}
+
+/// Une cible nommée par un bouton.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TargetUse {
+    pub id: String,
+    /// La commande (`show-modal`...), ou `None` pour `popovertarget`.
+    pub command: Option<&'static str>,
+    pub span: Span,
 }
 
 /// Un attribut `ui` lu et développé.
@@ -363,7 +399,50 @@ struct P<'a> {
     /// `<button>` et `<a>` ouverts : une icône seule dans l'un d'eux exige
     /// un libellé (E0518, tranche 2).
     interactive: Vec<Interactive>,
+    /// Rapport n° 47 : onglets ouverts (M7), `<summary>` attendu en premier
+    /// enfant d'un `<details>` (B15), `id` et cibles (M8), `aria-labelledby`
+    /// des boutons et des dialogues (B6), listes filtrées et styles.
+    tabs: Vec<Tabs>,
+    summary_due: Option<Span>,
+    id_uses: Vec<IdUse>,
+    targets: Vec<TargetUse>,
+    labelledby_refs: Vec<(Option<String>, Span)>,
+    filters: Vec<Span>,
+    styles: Vec<Span>,
 }
+
+/// Un `<div ui="tabs">` (ou `<nav ui="tabs">`) ouvert : ses enfants directs
+/// sont des `<details>` de même `name` (des liens pour un `<nav>`).
+#[derive(Clone, Debug)]
+struct Tabs {
+    span: Span,
+    nav: bool,
+    /// Éléments ouverts sous lui, sans lui.
+    open: usize,
+    name: Option<String>,
+    count: usize,
+    opened: usize,
+    current: bool,
+}
+
+/// Éléments vides du HTML : sans balise fermante.
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+];
+
+/// Attributs qu'un élément ne porte qu'une fois : le navigateur garde le
+/// premier, et Lingot lit ou pose ceux-ci (rapport n° 47, M8).
+const ONCE: &[&str] = &[
+    "id",
+    "command",
+    "commandfor",
+    "popover",
+    "popovertarget",
+    "popovertargetaction",
+    "role",
+    "aria-label",
+    "aria-labelledby",
+];
 
 /// Un `<button>` ou un `<a>` ouvert.
 #[derive(Clone, Debug)]
@@ -384,6 +463,11 @@ struct Interactive {
     /// profondeur du bloc, rang dans `ui`) ; il reçoit
     /// `ui-button-icon-only` s'il ne montre qu'une icône.
     button: Option<(usize, usize, usize)>,
+    /// Éléments ouverts sous lui (une infobulle est un enfant direct).
+    inner: usize,
+    /// Sous un élément `hidden` ou `aria-hidden` : `inner` à son ouverture.
+    /// Son texte ne nomme pas le bouton (rapport n° 47, B6).
+    mute: Option<usize>,
 }
 
 /// Commandes d'invocation qu'un bouton peut porter (`command`) : celles du
@@ -477,6 +561,13 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         error_zone: None,
         error_done: None,
         interactive: Vec::new(),
+        tabs: Vec::new(),
+        summary_due: None,
+        id_uses: Vec::new(),
+        targets: Vec::new(),
+        labelledby_refs: Vec::new(),
+        filters: Vec::new(),
+        styles: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -521,6 +612,10 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             classes: p.classes,
             dynamic_classes: p.dynamic_classes,
             seo: p.seo,
+            ids: p.id_uses,
+            targets: p.targets,
+            filters: p.filters,
+            styles: p.styles,
         },
         p.errs,
     )
@@ -631,6 +726,7 @@ impl<'a> P<'a> {
                 match tag {
                     Tag::Out(path) => {
                         flush!();
+                        self.loose_in_tabs(span)?;
                         self.mark_text();
                         out.push(TNode::Out {
                             path,
@@ -640,11 +736,19 @@ impl<'a> P<'a> {
                     }
                     Tag::If(cond) => {
                         flush!();
+                        // Un texte dans un `{{#if}}` sans `{{else}}` ne nomme
+                        // pas toujours le bouton qui l'entoure ; avec un
+                        // `{{else}}` qui en a un aussi, si (rapport n° 47, B6).
+                        let k = self.interactive.len();
+                        let before = self.take_text(k);
                         let (then, stop) = self.nodes()?;
+                        let in_then = self.take_text(k);
+                        let mut in_else = None;
                         let els = match stop {
                             Stop::Else => {
                                 let (els, stop2) = self.nodes()?;
                                 self.expect_close(stop2, "if", span)?;
+                                in_else = self.take_text(k);
                                 els
                             }
                             other => {
@@ -652,6 +756,11 @@ impl<'a> P<'a> {
                                 Vec::new()
                             }
                         };
+                        if let Some(b) = before
+                            && let Some(i) = self.interactive.get_mut(k - 1)
+                        {
+                            i.text = b || in_then == Some(true) && in_else == Some(true);
+                        }
                         out.push(TNode::If {
                             cond,
                             then,
@@ -662,7 +771,15 @@ impl<'a> P<'a> {
                     }
                     Tag::Each(list, var) => {
                         flush!();
+                        // Une liste peut être vide : son texte ne nomme rien.
+                        let k = self.interactive.len();
+                        let before = self.take_text(k);
                         let (body, stop) = self.nodes()?;
+                        if let Some(b) = before
+                            && let Some(i) = self.interactive.get_mut(k - 1)
+                        {
+                            i.text = b;
+                        }
                         let els = match stop {
                             Stop::Else => {
                                 let (els, stop2) = self.nodes()?;
@@ -684,6 +801,7 @@ impl<'a> P<'a> {
                     }
                     Tag::Msg(key, args) => {
                         flush!();
+                        self.loose_in_tabs(span)?;
                         self.mark_text();
                         self.messages.push((key.clone(), span));
                         let ctx = if self.field.is_some() {
@@ -764,8 +882,10 @@ impl<'a> P<'a> {
                 if human_at.is_none() {
                     human_at = Some(self.span());
                 }
+                let at = self.span();
                 let c = self.next();
                 if !c.is_whitespace() {
+                    self.loose_in_tabs(at)?;
                     self.mark_text();
                 }
                 human.push(c);
@@ -842,12 +962,36 @@ impl<'a> P<'a> {
                 }
                 text.push(self.next());
             }
-            if !self.eof() {
-                text.push(self.next());
+            if self.eof() {
+                // Rapport n° 47, B8 : `</svg` en fin de fichier.
+                return self.fail(
+                    "E0120",
+                    tag_span,
+                    format!("tag `</{name}` is never closed"),
+                    "close the tag with `>`",
+                );
             }
+            text.push(self.next());
             if name == "form" {
                 self.open_form = None;
                 self.last_control = None;
+            }
+            if self.summary_due.is_some() && name == "details" {
+                let sp = self.summary_due.take().unwrap_or(tag_span);
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a `<details>` without `<summary>`",
+                    "write its title first, `<details><summary>Shipping</summary>...</details>`: without it the browser shows \"Details\", in English, whatever the language of the page",
+                );
+            }
+            if let Some(t) = self.tabs.last_mut() {
+                if t.open > 0 {
+                    t.open -= 1;
+                } else if name == if t.nav { "nav" } else { "div" } {
+                    let t = self.tabs.pop().unwrap_or_else(|| unreachable!());
+                    self.tabs_done(&t)?;
+                }
             }
             if name == "span"
                 && let Some(i) = self.interactive.last_mut()
@@ -855,7 +999,16 @@ impl<'a> P<'a> {
             {
                 i.quiet -= 1;
             }
-            if matches!(name.as_str(), "button" | "a")
+            if let Some(i) = self.interactive.last_mut()
+                && i.name != name
+                && i.inner > 0
+            {
+                i.inner -= 1;
+                if i.mute == Some(i.inner) {
+                    i.mute = None;
+                }
+            }
+            if matches!(name.as_str(), "button" | "a" | "summary")
                 && self.interactive.last().is_some_and(|i| i.name == name)
                 && let Some(i) = self.interactive.pop()
             {
@@ -1004,6 +1157,11 @@ impl<'a> P<'a> {
         let mut command: Option<(Option<String>, Span)> = None;
         let mut commandfor: Option<(Vec<TNode>, Span)> = None;
         let mut alt_filled = false;
+        // Rapport n° 47 : `popovertarget` littéral, `aria-label` fait d'une
+        // seule sortie (une icône nommée par une donnée vide redevient
+        // décorative).
+        let mut popovertarget: Option<(String, Span)> = None;
+        let mut aria_label_path: Option<Vec<String>> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1230,7 +1388,18 @@ impl<'a> P<'a> {
                 [TNode::Text(t)] => Some(t.clone()),
                 _ => None,
             };
+            if ONCE.contains(&attr.as_str()) && seen_attrs.contains(&attr) {
+                return self.fail(
+                    "E0501",
+                    attr_span,
+                    format!("attribute `{attr}` is written twice"),
+                    format!("keep one `{attr}`: the browser reads only the first"),
+                );
+            }
             seen_attrs.push(attr.clone());
+            if attr == "style" {
+                self.styles.push(attr_span);
+            }
             if attr == "command" {
                 command = Some((
                     literal_value
@@ -1242,6 +1411,22 @@ impl<'a> P<'a> {
             }
             if attr == "commandfor" {
                 commandfor = Some((value.clone(), attr_span));
+            }
+            if attr == "popovertarget" {
+                let Some(v) = literal_value.as_deref().and_then(decode_attr) else {
+                    return self.fail(
+                        "E0501",
+                        attr_span,
+                        "`popovertarget` holds an interpolation",
+                        "name the `id` of the menu or popover literally, `popovertarget=\"account\"`: Lingot checks that the page has it",
+                    );
+                };
+                popovertarget = Some((v.trim().to_string(), attr_span));
+            }
+            if attr == "aria-label"
+                && let [TNode::Out { path, .. }] = value.as_slice()
+            {
+                aria_label_path = Some(path.clone());
             }
             if attr == "alt" && has_value {
                 alt_filled = match literal_value.as_deref() {
@@ -1564,6 +1749,15 @@ impl<'a> P<'a> {
                 tag_span,
             )?;
         }
+        if let Some((id, sp)) = popovertarget.take()
+            && command.is_none()
+        {
+            self.targets.push(TargetUse {
+                id,
+                command: None,
+                span: sp,
+            });
+        }
         if name == "img" && alt_filled {
             self.mark_text();
         }
@@ -1576,6 +1770,31 @@ impl<'a> P<'a> {
             },
             None => None,
         };
+        let void = VOID.contains(&name.as_str()) || matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        // Rapport n° 47 : structure des onglets (M7) et `<summary>` d'un
+        // `<details>` (B15).
+        if self.summary_due.take().is_some() && name != "summary" {
+            return self.fail(
+                "E0517",
+                tag_span,
+                format!("a `<details>` whose first element is `<{name}>`, not `<summary>`"),
+                "write its title first, `<details><summary>Shipping</summary>...</details>`: without it the browser shows \"Details\", in English, whatever the language of the page",
+            );
+        }
+        let details_name = field_name
+            .as_ref()
+            .and_then(|f| decode_attr(&f.0))
+            .map(|n| n.trim().to_string());
+        let tab_child = self.tabs.last().is_some_and(|t| t.open == 0);
+        if tab_child {
+            self.tab_child(&name, details_name, &seen_attrs, tag_span)?;
+        }
+        if name == "details" && (tab_child || ui.as_ref().is_some_and(|(e, _)| e.component == "accordion")) && !void {
+            self.summary_due = Some(tag_span);
+        }
+        if let Some((e, sp)) = &ui {
+            self.component_rules(e, *sp, &name, &seen_attrs, has_multiple.is_some(), id_value.as_deref())?;
+        }
         // Un bouton montre sa valeur. Un champ texte sans `name` aussi
         // (rapport n° 44, B9) : jamais envoyé, il n'est que montré. Avec un
         // `name`, sa valeur est une donnée par défaut, renvoyée par le
@@ -1686,6 +1905,7 @@ impl<'a> P<'a> {
         let aria_label_seen = aria_label;
         let ui_component = ui.as_ref().map(|(e, _)| e.component);
         let labelledby_seen = labelledby.is_some();
+        let labelledby_value = labelledby.clone();
         let mut icon_inner: Option<String> = None;
         if let Some((e, sp)) = &ui {
             self.ui_rules(
@@ -1693,13 +1913,35 @@ impl<'a> P<'a> {
                 *sp,
                 &seen_attrs,
                 aria_label || labelledby.is_some(),
-                id_value.is_some() || seen_attrs.iter().any(|a| a == "id"),
+                id_value.is_some(),
             )?;
             if let Some((_, inner)) = &e.svg {
                 icon_inner = Some(inner.clone());
             }
+            // Rapport n° 47, B6 : un dialogue nommé par `aria-labelledby`
+            // nomme des `id` du gabarit.
+            if matches!(e.component, "dialog" | "drawer")
+                && !aria_label
+                && let Some(v) = &labelledby
+            {
+                self.labelledby_refs.push((v.clone(), *sp));
+            }
         }
-        let mut invalid: Option<(Vec<TNode>, TExpr)> = None;
+        // Rapport n° 47, M8 : les `id` littéraux et ce qui les porte, pour
+        // juger les cibles des boutons sur la page entière.
+        if let Some(id) = &id_value {
+            let comp = ui.as_ref().map(|(e, _)| e.component);
+            self.id_uses.push(IdUse {
+                id: id.trim().to_string(),
+                element: name.clone(),
+                component: comp,
+                popover: matches!(comp, Some("dialog" | "drawer" | "menu" | "popover"))
+                    || comp.is_none() && seen_attrs.iter().any(|a| a == "popover"),
+                sticky: ui.as_ref().is_some_and(|(e, _)| e.classes.contains(&"ui-toast-sticky")),
+                span: tag_span,
+            });
+        }
+        let mut invalid: Option<(Vec<TNode>, TExpr, bool)> = None;
         if let Some((e, sp)) = ui {
             invalid = self.ui_tag(
                 &e,
@@ -1715,6 +1957,7 @@ impl<'a> P<'a> {
                     entry_len,
                     aria_label,
                     labelledby,
+                    aria_label_path,
                 },
             )?;
         }
@@ -1724,12 +1967,19 @@ impl<'a> P<'a> {
             let self_closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
             if self_closing {
                 parts.pop();
+                if let Some((inv, _, _)) = &mut invalid
+                    && matches!(inv.last(), Some(TNode::Text(t)) if t == " /")
+                {
+                    inv.pop();
+                }
                 svg_close.push_str(&svg);
                 svg_close.push_str("</svg>");
             } else {
                 let rest = &self.src[self.i..];
                 let trimmed = rest.trim_start();
-                if !trimmed.get(..6).is_some_and(|t| t.eq_ignore_ascii_case("</svg>")) {
+                // `</svg` sans `>` en fin de fichier : la balise fermante le
+                // dira (rapport n° 47, B8).
+                if !trimmed.get(..5).is_some_and(|t| t.eq_ignore_ascii_case("</svg")) {
                     let sp = self.span();
                     return self.fail(
                         "E0517",
@@ -1741,7 +1991,7 @@ impl<'a> P<'a> {
                 svg_close.push_str(&svg);
             }
         }
-        let closed_here = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        let closed_here = void || matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
         if name == "span"
             && !closed_here
             && let Some(i) = self.interactive.last_mut()
@@ -1752,7 +2002,54 @@ impl<'a> P<'a> {
                 i.quiet += 1;
             }
         }
-        if matches!(name.as_str(), "button" | "a") && !closed_here {
+        // Éléments ouverts sous un bouton et sous des onglets ; un élément
+        // caché (`hidden`, `aria-hidden`) tait son texte (rapport n° 47).
+        if !closed_here {
+            // `hidden sm:inline` : caché sur un téléphone, montré au-delà ; le
+            // texte compte, et le bouton n'est pas carré.
+            let own = &self.classes[classes_from..];
+            let shown_later = own.iter().any(|c| {
+                c.0.split_once(':').is_some_and(|(_, u)| {
+                    matches!(
+                        u,
+                        "block"
+                            | "inline"
+                            | "inline-block"
+                            | "flex"
+                            | "inline-flex"
+                            | "grid"
+                            | "inline-grid"
+                            | "contents"
+                    )
+                })
+            });
+            let hidden = seen_attrs.iter().any(|a| a == "hidden" || a == "aria-hidden")
+                || own.iter().any(|c| c.0 == "hidden") && !shown_later;
+            if let Some(i) = self.interactive.last_mut() {
+                if hidden && i.mute.is_none() {
+                    i.mute = Some(i.inner);
+                }
+                i.inner += 1;
+            }
+            if let Some(t) = self.tabs.last_mut() {
+                t.open += 1;
+            }
+        }
+        if ui_component == Some("tabs") && !closed_here {
+            self.tabs.push(Tabs {
+                span: tag_span,
+                nav: name == "nav",
+                open: 0,
+                name: None,
+                count: 0,
+                opened: 0,
+                current: false,
+            });
+        }
+        if matches!(name.as_str(), "button" | "a" | "summary") && !closed_here {
+            if !aria_label_seen && let Some(v) = &labelledby_value {
+                self.labelledby_refs.push((v.clone(), tag_span));
+            }
             self.interactive.push(Interactive {
                 name: name.clone(),
                 span: tag_span,
@@ -1762,29 +2059,33 @@ impl<'a> P<'a> {
                 shown: false,
                 quiet: 0,
                 button: (ui_component == Some("button")).then(|| (out.len(), self.depth, self.ui.len() - 1)),
+                inner: 0,
+                mute: None,
             });
         }
         let mut all = vec![TNode::Text(text.clone())];
         all.extend(parts);
-        all.push(TNode::Text(svg_close));
+        all.push(TNode::Text(svg_close.clone()));
         match invalid {
             // Un champ du formulaire : `aria-invalid` et la classe
-            // `ui-invalid` quand l'envoi a échoué sur lui.
-            Some((inv, cond)) => {
+            // `ui-invalid` quand l'envoi a échoué sur lui. Une icône nommée
+            // par une donnée vide : décorative.
+            Some((inv, cond, failed_form)) => {
                 let mut then = vec![TNode::Text(text)];
                 then.extend(inv);
-                then.push(TNode::Text(">".into()));
+                then.push(TNode::Text(svg_close));
                 out.push(TNode::If {
                     cond,
                     then: merge_text(then),
                     els: merge_text(all),
                     span: tag_span,
-                    failed_form: true,
+                    failed_form,
                 });
             }
             None => out.extend(merge_text(all)),
         }
         if name == "style" {
+            self.styles.push(tag_span);
             // Contenu brut jusqu'à </style>, sans interpolation.
             let span = self.span();
             let start = self.i;
@@ -1820,7 +2121,7 @@ impl<'a> P<'a> {
         name: &str,
         parts: &mut Vec<TNode>,
         t: UiTag,
-    ) -> TResult<Option<(Vec<TNode>, TExpr)>> {
+    ) -> TResult<Option<(Vec<TNode>, TExpr, bool)>> {
         let own: &[&str] = if e.control {
             &["aria-invalid", "aria-describedby"]
         } else if e.component == "error" {
@@ -1941,9 +2242,9 @@ impl<'a> P<'a> {
             });
         }
         let base = parts.clone();
-        let with = |extra: &str, more: &str| -> Vec<TNode> {
+        let with_tail = |tail: &str, extra: &str, more: &str| -> Vec<TNode> {
             let mut p = base.clone();
-            let mut tail = tail.clone();
+            let mut tail = tail.to_string();
             tail.push_str(more);
             p.insert(end, TNode::Text(tail));
             match t.class_at {
@@ -1952,7 +2253,18 @@ impl<'a> P<'a> {
             }
             p
         };
+        let with = |extra: &str, more: &str| with_tail(&tail, extra, more);
         *parts = with("", "");
+        // Une icône nommée par une seule donnée : vide, elle redevient
+        // décorative au lieu d'une image sans nom (rapport n° 47, B6).
+        if e.svg.is_some()
+            && t.labelledby.is_none()
+            && let Some(path) = &t.aria_label_path
+        {
+            let quiet = tail.replace(" role=\"img\"", " aria-hidden=\"true\"");
+            let cond = TExpr::Not(Box::new(TExpr::Path(path.clone(), sp)));
+            return Ok(Some((with_tail(&quiet, "", ""), cond, false)));
+        }
         if !e.control {
             return Ok(None);
         }
@@ -1979,18 +2291,221 @@ impl<'a> P<'a> {
         };
         self.forms[f].keyed = true;
         let mark = format!(" aria-invalid=\"true\"{DESCRIBED_MARK}{k}{DESCRIBED_MARK}");
-        Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp))))
+        Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp), true)))
     }
 
     /// Un texte (ou ce qui en tient lieu) dans le `<button>` ou le `<a>`
-    /// ouvert : il le nomme.
+    /// ouvert : il le nomme, sauf sous un élément caché (rapport n° 47, B6).
     fn mark_text(&mut self) {
         if let Some(i) = self.interactive.last_mut() {
+            if i.mute.is_some() {
+                return;
+            }
             i.text = true;
             if i.quiet == 0 {
                 i.shown = true;
             }
         }
+    }
+
+    /// Le drapeau « nommé par un texte » du bouton de rang `k - 1`, remis à
+    /// faux : un bloc le juge à sa fermeture.
+    fn take_text(&mut self, k: usize) -> Option<bool> {
+        let i = self.interactive.get_mut(k.checked_sub(1)?)?;
+        Some(std::mem::replace(&mut i.text, false))
+    }
+
+    /// Un texte directement dans `ui="tabs"`, entre ses `<details>` : refusé.
+    fn loose_in_tabs(&mut self, at: Span) -> TResult<()> {
+        if self.tabs.last().is_some_and(|t| t.open == 0) {
+            let nav = self.tabs.last().is_some_and(|t| t.nav);
+            return self.fail(
+                "E0517",
+                at,
+                "text directly inside `ui=\"tabs\"`",
+                if nav {
+                    "a `<nav ui=\"tabs\">` holds only links: put the text inside an `<a>`"
+                } else {
+                    "a `<div ui=\"tabs\">` holds only `<details name=\"...\">`: put the text in the `<summary>` (the tab) or after it (the panel)"
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Un enfant direct de `ui="tabs"` (rapport n° 47, M7) : un `<details>`
+    /// au `name` de ses voisins, ou un lien dans un `<nav>`.
+    fn tab_child(&mut self, name: &str, details_name: Option<String>, seen: &[String], at: Span) -> TResult<()> {
+        let Some(t) = self.tabs.last_mut() else {
+            return Ok(());
+        };
+        if t.nav {
+            if name != "a" {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`<{name}>` in a `<nav ui=\"tabs\">`"),
+                    "a `<nav ui=\"tabs\">` holds only links, one per page: `<a href=\"/settings\" aria-current=\"page\">Profile</a>`",
+                );
+            }
+            t.count += 1;
+            t.current |= seen.iter().any(|a| a == "aria-current");
+            return Ok(());
+        }
+        if name != "details" {
+            return self.fail(
+                "E0517",
+                at,
+                format!("`<{name}>` in a `<div ui=\"tabs\">`"),
+                "a `<div ui=\"tabs\">` holds only `<details name=\"...\">`, one per tab: `<details name=\"plan\" open><summary>Personal</summary><p>...</p></details>`",
+            );
+        }
+        let Some(n) = details_name.filter(|n| !n.is_empty()) else {
+            return self.fail(
+                "E0517",
+                at,
+                "a tab `<details>` without `name`",
+                "give every `<details>` of the tabs the same `name` (`<details name=\"plan\">`): the browser then keeps one panel open",
+            );
+        };
+        match &t.name {
+            Some(first) if *first != n => {
+                let first = first.clone();
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("tabs with two names, `{first}` and `{n}`"),
+                    format!("give every `<details>` of these tabs the same `name=\"{first}\"`: with two names, two panels open"),
+                );
+            }
+            Some(_) => {}
+            None => t.name = Some(n),
+        }
+        t.count += 1;
+        if seen.iter().any(|a| a == "open") {
+            t.opened += 1;
+        }
+        Ok(())
+    }
+
+    /// Fin de `ui="tabs"` : au moins un onglet, seize au plus, un seul
+    /// ouvert ; un `<nav>` marque la page courante.
+    fn tabs_done(&mut self, t: &Tabs) -> TResult<()> {
+        let fault = if t.nav {
+            if t.count == 0 {
+                Some((
+                    "a `<nav ui=\"tabs\">` without links",
+                    "write one `<a href>` per page, and `aria-current=\"page\"` on the current one",
+                ))
+            } else if !t.current {
+                Some((
+                    "no link of the `<nav ui=\"tabs\">` has `aria-current`",
+                    "mark the link of the current page, `<a href=\"/settings\" aria-current=\"page\">`: it shows as the open tab, and a screen reader says so",
+                ))
+            } else {
+                None
+            }
+        } else if t.count == 0 {
+            Some((
+                "a `<div ui=\"tabs\">` without `<details>`",
+                "write one `<details name=\"...\">` per tab: its `<summary>` is the tab, the rest its panel",
+            ))
+        } else if t.count > 16 {
+            Some((
+                "more than 16 tabs",
+                "group the panels, or use links (`<nav ui=\"tabs\">`) or an accordion: a tab bar holds 16 tabs at most",
+            ))
+        } else if t.opened == 0 {
+            Some((
+                "no tab is open",
+                "write `open` on the `<details>` shown first: `<details name=\"plan\" open>`",
+            ))
+        } else if t.opened > 1 {
+            Some((
+                "two tabs are open",
+                "keep `open` on one `<details>`: a tab bar shows one panel",
+            ))
+        } else {
+            None
+        };
+        if let Some((msg, fix)) = fault {
+            return self.fail("E0517", t.span, msg, fix);
+        }
+        Ok(())
+    }
+
+    /// Règles d'un composant posé sur un élément (rapport n° 47) : les
+    /// attributs que Lingot pose (`role`, `aria-live`, `popover`, `open`),
+    /// la liste filtrée (pas dans une zone `lingot-live`, ni `multiple`),
+    /// la notification `sticky` (un `<dialog>` qui se ferme), le nom d'un
+    /// `<nav ui="tabs">`.
+    fn component_rules(
+        &mut self,
+        e: &lingot_ui::components::Expanded,
+        sp: Span,
+        element: &str,
+        seen: &[String],
+        multiple: bool,
+        id: Option<&str>,
+    ) -> TResult<()> {
+        let has = |a: &str| seen.iter().any(|s| s == a);
+        let sets_role = e.attrs.iter().any(|a| a.0 == "role");
+        let own = [
+            ("role", sets_role),
+            ("aria-live", matches!(e.component, "toast" | "message")),
+            ("popover", e.attrs.iter().any(|a| a.0 == "popover")),
+            ("open", matches!(e.component, "dialog" | "drawer")),
+        ];
+        if let Some((a, _)) = own.iter().find(|(a, on)| *on && has(a)) {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{a}` on a `ui=\"{}\"` element: Lingot sets it", e.component),
+                match *a {
+                    "open" => "remove `open`: a dialog opens modal, from a button `commandfor=\"...\" command=\"show-modal\"`; for a message shown with the page, use `ui=\"message\"` or `ui=\"toast\"`".to_string(),
+                    "popover" => "remove `popover`: Lingot makes the element a light-dismiss popover (`popover=\"auto\"`), closed by Escape or a click elsewhere".to_string(),
+                    _ => format!(
+                        "remove `{a}`: the component sets the role and the announcement that fit it (`ui=\"toast error\"` and `ui=\"message warn\"` are alerts, the others are status)"
+                    ),
+                },
+            );
+        }
+        if e.classes.contains(&"ui-select-filter") {
+            if multiple || has("size") {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "`select filter` on a `<select>` with `multiple` or `size`",
+                    "the filtered list chooses one value: remove `multiple` and `size`, or remove `filter` to keep the native list",
+                );
+            }
+            if self.live.is_some() {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a filtered list inside a `lingot-live` zone",
+                    "a live zone is rewritten when its data changes, and the choice in progress would be lost: put the form outside the zone, or remove `filter`",
+                );
+            }
+            self.filters.push(sp);
+        }
+        if e.classes.contains(&"ui-toast-sticky") && (element != "dialog" || id.is_none()) {
+            return self.fail(
+                "E0517",
+                sp,
+                "a `sticky` toast that cannot be closed",
+                "write it as a `<dialog>` with an `id` and a close button inside: `<dialog ui=\"toast sticky\" id=\"saved\"><p>Saved.</p><button ui=\"button text\" commandfor=\"saved\" command=\"close\">Close</button></dialog>`",
+            );
+        }
+        if e.component == "tabs" && element == "nav" && !has("aria-label") && !has("aria-labelledby") {
+            return self.fail(
+                "E0518",
+                sp,
+                "a `<nav ui=\"tabs\">` has no name",
+                "name it with `aria-label` (`<nav ui=\"tabs\" aria-label=\"Settings sections\">`): a page often has several navigations",
+            );
+        }
+        Ok(())
     }
 
     /// Règles des composants de la tranche 2, avant le rendu : attributs
@@ -2021,24 +2536,34 @@ impl<'a> P<'a> {
                 i.icon = true;
             }
         }
+        // Rapport n° 47, M6 : l'infobulle est un enfant direct d'un bouton
+        // ou d'un lien (la feuille la montre au survol de son parent).
+        let tip_parent = self
+            .interactive
+            .last()
+            .map(|i| (i.name == "button" || i.name == "a") && i.inner == 0);
         match e.component {
-            "tooltip" if self.interactive.is_empty() => {
+            "tooltip" if tip_parent != Some(true) => {
                 return self.fail(
                     "E0517",
                     sp,
-                    "a tooltip outside a `<button>` or `<a>`",
-                    "put the `<span ui=\"tooltip\">` inside the button or link it describes, after its content: `<button ui=\"button text\"><svg ui=\"icon trash\"></svg><span ui=\"tooltip\">Delete</span></button>`; it shows on hover and keyboard focus",
+                    if tip_parent.is_none() {
+                        "a tooltip outside a `<button>` or `<a>`"
+                    } else {
+                        "a tooltip that is not a direct child of its `<button>` or `<a>`"
+                    },
+                    "put the `<span ui=\"tooltip\">` right inside the button or link it describes, after its content, not in another element: `<button ui=\"button text\"><svg ui=\"icon trash\"></svg><span ui=\"tooltip\">Delete</span></button>`; it shows on hover and keyboard focus",
                 );
             }
             "dialog" | "drawer" | "menu" | "popover" if !has_id => {
                 return self.fail(
                     "E0517",
                     sp,
-                    format!("a `ui=\"{}\"` element has no `id`", e.component),
+                    format!("a `ui=\"{}\"` element has no literal `id`", e.component),
                     if matches!(e.component, "dialog" | "drawer") {
-                        "give it an `id` and open it with a button that names it: `<dialog ui=\"dialog\" id=\"confirm\">` and `<button commandfor=\"confirm\" command=\"show-modal\">`"
+                        "give it a literal `id` and open it with a button that names it: `<dialog ui=\"dialog\" id=\"confirm\">` and `<button commandfor=\"confirm\" command=\"show-modal\">`; one dialog serves every row (pass the row with a hidden field of its form)"
                     } else {
-                        "give it an `id` and open it with a button that names it: `<div ui=\"menu\" id=\"account\">` and `<button popovertarget=\"account\">`"
+                        "give it a literal `id` and open it with a button that names it: `<div ui=\"menu\" id=\"account\">` and `<button popovertarget=\"account\">`"
                     },
                 );
             }
@@ -2059,6 +2584,7 @@ impl<'a> P<'a> {
     /// (aucun JavaScript), et le repli des navigateurs qui ne les
     /// connaissent pas : `popovertarget` vers la même cible, qu'un
     /// `ui="dialog"` ou `ui="drawer"` accepte (il est aussi un `popover`).
+    /// La cible est un `id` littéral, jugé sur la page (rapport n° 47, M8).
     fn commands(
         &mut self,
         name: &str,
@@ -2077,7 +2603,7 @@ impl<'a> P<'a> {
                 "put them on a `<button type=\"button\">`: only a button invokes a command",
             );
         }
-        let (Some((cmd, csp)), Some((target, _))) = (command, commandfor) else {
+        let (Some((cmd, csp)), Some((target, tsp))) = (command, commandfor) else {
             return self.fail(
                 "E0501",
                 at,
@@ -2086,8 +2612,16 @@ impl<'a> P<'a> {
             );
         };
         let list = COMMANDS.iter().map(|c| format!("`{c}`")).collect::<Vec<_>>().join(", ");
-        let Some(cmd) = cmd.as_deref().filter(|c| COMMANDS.contains(c)) else {
-            let shown = cmd.as_deref().map(lingot_ui::shown).unwrap_or_default();
+        let Some(cmd) = cmd.as_deref() else {
+            return self.fail(
+                "E0501",
+                *csp,
+                "a command cannot be interpolated",
+                format!("write the command literally, one of {list}; to vary it with the data, write two buttons in `{{{{#if}}}}` and `{{{{else}}}}`"),
+            );
+        };
+        let Some(cmd) = COMMANDS.iter().copied().find(|c| *c == cmd) else {
+            let shown = lingot_ui::shown(cmd);
             return self.fail(
                 "E0501",
                 *csp,
@@ -2099,19 +2633,54 @@ impl<'a> P<'a> {
                 format!("use a command of the browser, literally: {list}"),
             );
         };
+        let id = match target.as_slice() {
+            [] => Some(String::new()),
+            [TNode::Text(t)] => decode_attr(t).map(|v| v.trim().to_string()),
+            _ => None,
+        };
+        let Some(id) = id else {
+            return self.fail(
+                "E0501",
+                *tsp,
+                "`commandfor` holds an interpolation",
+                "name the `id` of the dialog literally, `commandfor=\"confirm\"`: Lingot checks that the page has it; one dialog serves every row (pass the row with a hidden field of its form)",
+            );
+        };
+        if id.is_empty() {
+            return self.fail(
+                "E0501",
+                *tsp,
+                "`commandfor` is empty",
+                "name the `id` of the dialog the button opens or closes: `commandfor=\"confirm\"`",
+            );
+        }
+        if let Some(a) = ["popovertarget", "popovertargetaction"]
+            .iter()
+            .find(|a| seen.iter().any(|s| s == *a))
+        {
+            return self.fail(
+                "E0501",
+                at,
+                format!("`{a}` on a button with a command: Lingot sets it"),
+                "remove it: Lingot adds `popovertarget` and `popovertargetaction` to the same target, for browsers without commands",
+            );
+        }
+        self.targets.push(TargetUse {
+            id: id.clone(),
+            command: Some(cmd),
+            span: *csp,
+        });
         let action = match cmd {
             "show-modal" | "show-popover" => "show",
             "close" | "request-close" | "hide-popover" => "hide",
             _ => "toggle",
         };
-        if !seen.iter().any(|a| a == "popovertarget") {
-            let closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
-            let end = if closing { parts.pop() } else { None };
-            parts.push(TNode::Text(" popovertarget=\"".into()));
-            parts.extend(target.iter().cloned());
-            parts.push(TNode::Text(format!("\" popovertargetaction=\"{action}\"")));
-            parts.extend(end);
-        }
+        let closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        let end = if closing { parts.pop() } else { None };
+        parts.push(TNode::Text(" popovertarget=\"".into()));
+        parts.extend(target.iter().cloned());
+        parts.push(TNode::Text(format!("\" popovertargetaction=\"{action}\"")));
+        parts.extend(end);
         Ok(())
     }
 
@@ -2172,6 +2741,25 @@ impl<'a> P<'a> {
                     "form field has no label",
                     "wrap the field in its label, `<label ui=\"label\">Email <input ui=\"input\" name=\"email\"></label>`, or give it an `id` named by `<label for=\"...\">` in the same template, or an `aria-label`",
                 ));
+            }
+        }
+        // Rapport n° 47, B6 : un bouton, un lien ou un dialogue nommé par
+        // `aria-labelledby` nomme des `id` littéraux du gabarit.
+        if self.errs.is_empty() {
+            for (v, sp) in &self.labelledby_refs {
+                let ok = v.as_ref().is_some_and(|v| {
+                    let mut ids = v.split_ascii_whitespace().peekable();
+                    ids.peek().is_some() && ids.all(|id| self.ids.iter().any(|x| x == id))
+                });
+                if !ok {
+                    self.errs.push(Diagnostic::new(
+                        "E0518",
+                        self.file_name,
+                        *sp,
+                        "`aria-labelledby` names no element of the template",
+                        "write the `id` of the element that holds the name, literally and in the same template (`aria-labelledby=\"confirm-title\"` and `<h2 id=\"confirm-title\">`), or name it with `aria-label`",
+                    ));
+                }
             }
         }
         let ids: Vec<Option<String>> = self.controls.iter().map(|c| c.described.clone()).collect();
@@ -2456,6 +3044,9 @@ struct UiTag<'a> {
     entry_len: usize,
     aria_label: bool,
     labelledby: Option<Option<String>>,
+    /// `aria-label="{{chemin}}"` : une icône dont la donnée est vide redevient
+    /// décorative (rapport n° 47, B6).
+    aria_label_path: Option<Vec<String>>,
 }
 
 /// `request.error_field == 'champ'`.

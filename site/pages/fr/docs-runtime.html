@@ -20,7 +20,7 @@ description: Pages mises à jour en direct sans JavaScript à écrire, routes r�
 ```
 <ul>
 <li>Quand une action écrit une ligne dans une table que la page lit (par ses vues, leurs sous-requêtes et leurs règles), la zone affiche les nouvelles lignes sans recharger la page. Peu importe d'où vient l'écriture : formulaire, API, action planifiée, autre visiteur.</li>
-<li>Lingot ajoute à la page son propre script, le seul qu'il sert (<code>/_lingot/live.js</code>). L'application n'envoie toujours aucun JavaScript, et <code>&lt;script&gt;</code> reste refusé dans un gabarit.</li>
+<li>Lingot ajoute à la page son propre script, le seul qu'il sert sur une page sans liste filtrée (<code>/_lingot/live.&lt;empreinte&gt;.js</code>, gardé par le navigateur). L'application n'envoie toujours aucun JavaScript, et <code>&lt;script&gt;</code> reste refusé dans un gabarit.</li>
 <li>Le signal ne porte aucune donnée. Le navigateur relit la page courante, sous ses règles d'accès, et remplace le contenu de chaque zone. Le flux ne s'ouvre qu'à qui peut lire la page ; si elle n'est plus accessible (session fermée, accès retiré), elle se recharge.</li>
 <li><code>lingot-live</code> est un attribut nu, sur l'élément qui entoure ce qui change. Plusieurs zones par page, jamais dans un <code>{{#if}}</code>, un <code>{{#each}}</code> ou une autre zone, même par inclusion (E0512).</li>
 <li>Une zone où l'on tape attend la sortie du champ ; un onglet caché attend d'être affiché ; une relecture par seconde au plus.</li>

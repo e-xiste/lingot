@@ -878,10 +878,12 @@ async fn a_live_zone_is_told_when_something_is_written() {
     // La page qui porte une zone reçoit le script ; les autres non.
     let (status, body) = get(port, "/board").await;
     assert_eq!(status, 200, "{body}");
-    assert_eq!(
-        body,
-        "<ul lingot-live></ul><script src=\"/_lingot/live.js\" defer></script>"
-    );
+    // Rapport n° 47 (9 décembre 2026), changement délibéré : le script est
+    // servi sous un nom à empreinte (`/_lingot/live.<empreinte>.js`,
+    // immuable, gzip) ; `/_lingot/live.js` reste servi, revalidé.
+    let tag = &lingot_web::live::script().tag;
+    assert!(tag.starts_with("<script src=\"/_lingot/live.") && tag.ends_with(".js\" defer></script>"));
+    assert_eq!(body, format!("<ul lingot-live></ul>{tag}"));
     assert!(!get(port, "/labels").await.1.contains("<script"));
     let js = send(port, "GET", "/_lingot/live.js", &[], "").await;
     assert_eq!(js.status, 200);

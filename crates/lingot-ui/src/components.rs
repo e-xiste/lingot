@@ -401,7 +401,7 @@ pub const COMPONENTS: &[Component] = &[
     },
     Component {
         name: "toast",
-        elements: &["div", "p", "section"],
+        elements: &["div", "p", "section", "dialog"],
         input_types: &[],
         base: &["ui-toast"],
         groups: &[
@@ -429,7 +429,7 @@ pub const COMPONENTS: &[Component] = &[
             ("sticky", &[("sticky", "ui-toast-sticky")]),
         ],
         control: false,
-        about: "short-lived notification in a corner, for the message after an action (`{{#if request.result.id}}`); fades out after 6 seconds unless `sticky`, stays while hovered",
+        about: "short-lived notification in a corner (bottom right by default), for the message after an action (`{{#if request.result.id}}`); fades out after 6 seconds unless `sticky`, stays while hovered; a `sticky` one is a `<dialog>` with an `id` and a button `command=\"close\"`",
     },
 ];
 
@@ -448,8 +448,8 @@ const ALIASES: &[(&str, &str)] = &[
     ("panel", "card"),
     ("fileupload", "file"),
     ("upload", "file"),
-    ("autocomplete", "select"),
-    ("combobox", "select"),
+    ("autocomplete", "select filter"),
+    ("combobox", "select filter"),
     ("tabview", "tabs"),
     ("tab", "tabs"),
     ("modal", "dialog"),
@@ -702,8 +702,15 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             if sev.is_none() {
                 classes.insert(1, "ui-toast-info");
             }
+            // Rapport n° 47, M9 : en bas à droite, la notification ne couvre
+            // pas l'en-tête (navigation, menu du compte).
             if !has("position") {
-                classes.push("ui-toast-top-right");
+                classes.push("ui-toast-bottom-right");
+            }
+            // Un `<dialog>` se montre avec la page ; son bouton
+            // `command="close"` le ferme.
+            if element == "dialog" {
+                attrs.push(("open", ""));
             }
             attrs.push((
                 "role",
@@ -747,6 +754,32 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         attrs,
         svg,
     })
+}
+
+/// La valeur de `ui` qui pose une classe `ui-*` écrite à la main (rapport
+/// n° 47, B8) : `ui-button-outlined` → `button outlined`, une classe du
+/// module de la liste filtrée → `select filter`, un nom d'ExhaustiveUI
+/// (`ui-inputtext`) → son composant. `None` : aucun composant connu.
+pub fn ui_for_class(class: &str) -> Option<String> {
+    for c in COMPONENTS {
+        if c.base.contains(&class) {
+            return Some(c.name.to_string());
+        }
+        for (_, opts) in c.groups {
+            if let Some((o, _)) = opts.iter().find(|o| !o.1.is_empty() && o.1 == class) {
+                return Some(format!("{} {o}", c.name));
+            }
+        }
+    }
+    let rest = class.strip_prefix(crate::CLASS_PREFIX)?;
+    if rest.starts_with("combobox") {
+        return Some("select filter".into());
+    }
+    let first = rest.split('-').next().unwrap_or(rest);
+    if component(first).is_some() {
+        return Some(first.to_string());
+    }
+    ALIASES.iter().find(|a| a.0 == first).map(|a| a.1.to_string())
 }
 
 fn fits_type(c: &Component, element: &str, input_type: Option<&str>) -> bool {

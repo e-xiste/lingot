@@ -563,8 +563,13 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
     pages::image_sources(&mut c, &downloads, &templates);
+    // Rapport n° 47 : cibles des boutons (toute application) ; styles en
+    // ligne et listes filtrées sous une zone `lingot-live` (`[ui]`).
+    ui::targets(&d.pages, &templates, &files, &mut c.errs);
     if config.as_ref().is_some_and(|cfg| cfg.ui.is_some()) {
         ui::seo(&d.pages, &templates, &files, &mut c.errs);
+        ui::inline_styles(&templates, &files, &mut c.errs);
+        ui::filters_in_live_zones(&d.pages, &templates, &files, &mut c.errs);
     }
     if let (Some(ui_cfg), Some(sheet)) = (config.as_ref().and_then(|cfg| cfg.ui.as_ref()), stylesheet.as_mut()) {
         ui::page_scripts(&d.pages, &templates, &files, ui_cfg, sheet, &mut c.errs);

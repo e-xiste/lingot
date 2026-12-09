@@ -480,6 +480,30 @@ fn html(status: StatusCode, body: String) -> Resp {
     r
 }
 
+/// Une page rendue, compressée par gzip pour le client qui l'accepte
+/// (rapport n° 47, M10) : les icônes et les classes qui se répètent ne
+/// coûtent presque plus rien sur le réseau. Au niveau 6, une fois par
+/// réponse ; une page de moins de 1 Kio part telle quelle. Le jeton CSRF y
+/// est masqué à chaque réponse (`App::csrf_masked`), contre BREACH.
+pub(crate) const HTML_GZIP_MIN: usize = 1024;
+
+fn html_negotiated(headers: &HeaderMap, status: StatusCode, body: String) -> Resp {
+    let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
+    let mut r = if gzip {
+        let gz = lingot_ui::gzip::gzip_level(body.as_bytes(), 6);
+        let mut r = html(status, String::new());
+        *r.body_mut() = Full::new(Bytes::from(gz));
+        r.headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r
+    } else {
+        html(status, body)
+    };
+    r.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    r
+}
+
 /// Fichier de `static/` : revalidé par `ETag`, jamais exécutable (pas de
 /// script, et une politique de contenu fermée pour un SVG ouvert seul).
 fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
@@ -563,7 +587,7 @@ fn ui_script(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 
 /// Réponse d'un fichier de Lingot à nom d'empreinte : `immutable`, gzip
 /// pour le client qui l'accepte.
-fn immutable(headers: &HeaderMap, etag: &str, ctype: &'static str, raw: &Bytes, gz: &Bytes) -> Resp {
+pub(crate) fn immutable(headers: &HeaderMap, etag: &str, ctype: &'static str, raw: &Bytes, gz: &Bytes) -> Resp {
     // Deux suites d'octets, deux validateurs : l'ETag de la version
     // compressée finit par `-gz` (rapport n° 46, B1).
     let gzip = accepts_gzip(headers);
@@ -1405,8 +1429,46 @@ impl App {
         &self.secret
     }
 
-    fn csrf(&self, binding: &str) -> String {
-        auth::b64_encode(&auth::hmac_sha256(&self.secret, format!("csrf\0{binding}").as_bytes()))
+    fn csrf_raw(&self, binding: &str) -> [u8; 32] {
+        auth::hmac_sha256(&self.secret, format!("csrf\0{binding}").as_bytes())
+    }
+
+    /// Le jeton écrit dans une page : masqué par un aléa neuf à chaque
+    /// réponse (`aléa ‖ jeton ⊕ aléa`), pour qu'une page compressée par gzip
+    /// ne le livre pas octet par octet à qui mesure sa taille (BREACH ;
+    /// rapport n° 47, M10).
+    fn csrf_masked(&self, binding: &str) -> String {
+        let raw = self.csrf_raw(binding);
+        let mask = auth::random_bytes::<32>();
+        let mut out = [0u8; 64];
+        out[..32].copy_from_slice(&mask);
+        for i in 0..32 {
+            out[32 + i] = raw[i] ^ mask[i];
+        }
+        auth::b64_encode(&out)
+    }
+
+    /// Le jeton reçu, masqué ou non, est-il celui de ce navigateur ? En
+    /// temps constant.
+    fn csrf_ok(&self, binding: &str, given: &[u8]) -> bool {
+        let raw = self.csrf_raw(binding);
+        if auth::ct_eq(auth::b64_encode(&raw).as_bytes(), given) {
+            return true;
+        }
+        let Some(m) = std::str::from_utf8(given)
+            .ok()
+            .and_then(|g| auth::b64_decode_max(g, 128))
+        else {
+            return false;
+        };
+        if m.len() != 64 {
+            return false;
+        }
+        let mut x = [0u8; 32];
+        for i in 0..32 {
+            x[i] = m[32 + i] ^ m[i];
+        }
+        auth::ct_eq(&x, &raw)
     }
 
     fn flash_mac(&self, binding: &str, payload: &str) -> String {
@@ -1537,10 +1599,10 @@ impl App {
         let mut new_anon = None;
         let csrf = if has_form(&el.template) {
             match client.binding {
-                Some(b) => self.csrf(b),
+                Some(b) => self.csrf_masked(b),
                 None => {
                     let a = auth::b64_encode(&auth::random_bytes::<32>());
-                    let token = self.csrf(&a);
+                    let token = self.csrf_masked(&a);
                     new_anon = Some(a);
                     token
                 }
@@ -2170,7 +2232,7 @@ impl App {
                     a
                 }
             };
-            self.csrf(&binding)
+            self.csrf_masked(&binding)
         } else {
             String::new()
         };
@@ -2204,7 +2266,7 @@ impl App {
             body
         };
         let body = with_ui_scripts(program, body);
-        let mut resp = html(StatusCode::OK, body);
+        let mut resp = html_negotiated(headers, StatusCode::OK, body);
         content_language(program, lang, &mut resp);
         if let Some(a) = new_anon {
             set_cookie(
@@ -3135,14 +3197,13 @@ impl App {
             // et jeté pour rendre le formulaire avec `file_too_large` : à
             // condition que le début porte le bon jeton CSRF et que la partie
             // coupée soit un fichier de l'action. Sinon, 413 à la borne.
-            let token = self.csrf(binding);
             let admit = |start: &[u8]| {
                 let Ok((parts, Some(c))) = multipart::parse_prefix(start, b, max_parts) else {
                     return false;
                 };
                 let file_cut = c.file && action.params.iter().any(|p| p.ty == ColType::File && p.name == c.name);
                 let csrf = parts.iter().find(|p| p.name == "_csrf" && p.filename.is_none());
-                file_cut && csrf.is_some_and(|p| auth::ct_eq(token.as_bytes(), p.data))
+                file_cut && csrf.is_some_and(|p| self.csrf_ok(binding, p.data))
             };
             let keep = files_bytes + MULTIPART_SLACK_BYTES;
             match Self::body_kept(req, keep, program.config.max_request_bytes, admit, upload).await {
@@ -3255,7 +3316,7 @@ impl App {
         };
         // Jeton CSRF, comparé en temps constant.
         let given = last(&pairs, "_csrf").unwrap_or("");
-        if !auth::ct_eq(self.csrf(binding).as_bytes(), given.as_bytes()) {
+        if !self.csrf_ok(binding, given.as_bytes()) {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         }
         // Sans session, une action qui en exige une renvoie à la connexion

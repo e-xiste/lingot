@@ -22,3 +22,10 @@ c form.field.focus.ring.width 2px
 c form.field.focus.ring.style solid
 c form.field.focus.ring.color {primary.color}
 c form.field.focus.ring.offset 0
+# Focus des onglets et de l'accordéon (rapport n° 47, B10) : 2 px comme les
+# champs, à l'intérieur (la barre d'onglets défile et couperait un contour
+# extérieur).
+c tabs.tab.focus.ring.width 2px
+c tabs.tab.focus.ring.offset -2px
+c accordion.header.focus.ring.width 2px
+c accordion.header.focus.ring.offset -2px

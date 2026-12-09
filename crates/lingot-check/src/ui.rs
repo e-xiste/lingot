@@ -69,16 +69,29 @@ pub fn stylesheet(
             ));
         }
         for (class, sp) in &t.classes {
-            if let Some(rest) = class.strip_prefix(lingot_ui::CLASS_PREFIX) {
+            if class.starts_with(lingot_ui::CLASS_PREFIX) {
+                // Rapport n° 47, B8 : le composant qui pose cette classe, pas
+                // un nom qui n'existe pas (`ui-combobox` → `select filter`).
+                let fix = match lingot_ui::components::ui_for_class(class) {
+                    Some(ui) => format!(
+                        "write the component with its options, `ui=\"{}\"`, and keep `class` for Tailwind utilities",
+                        lingot_ui::shown(&ui)
+                    ),
+                    None => format!(
+                        "write a component with `ui=\"...\"` ({}), and keep `class` for Tailwind utilities",
+                        lingot_ui::components::COMPONENTS
+                            .iter()
+                            .map(|c| format!("`{}`", c.name))
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    ),
+                };
                 errs.push(Diagnostic::new(
                     "E0519",
                     &file,
                     *sp,
                     format!("class `{}` is reserved for components", lingot_ui::shown(class)),
-                    format!(
-                        "write the component with its options, `ui=\"{}\"`, and keep `class` for Tailwind utilities",
-                        lingot_ui::shown(rest.split('-').next().unwrap_or(rest))
-                    ),
+                    fix,
                 ));
                 continue;
             }
@@ -420,6 +433,184 @@ pub fn seo(
                 format!("`<img>` has no {}", list.join(", ")),
                 "give every image `alt` (its text for people who do not see it, `alt=\"\"` if it is decorative), `width` and `height` (whole numbers above 0: its size in pixels, or its aspect ratio, so the page does not jump when it loads); an `<input type=\"image\">` needs `alt` too",
             ));
+        }
+    }
+}
+
+/// Cibles des boutons, jugées sur la page entière (rapport n° 47, M8) :
+/// `commandfor` et `popovertarget` nomment un `id` littéral de la page
+/// (gabarit, mise en page, inclusions), d'un élément qui accepte la
+/// commande : `show-modal`, `close` et `request-close` un `<dialog>`, les
+/// commandes `*-popover` et `popovertarget` un `popover` (menu, panneau,
+/// élément qui porte `popover`), jamais un dialogue modal. Une
+/// notification `sticky` a son bouton `command="close"` (M9). E0501, E0517.
+pub fn targets(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    errs: &mut Vec<Diagnostic>,
+) {
+    let file_of = |f: u32| files.get(f as usize).cloned().unwrap_or_default();
+    let mut said: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
+    for page in pages {
+        let ts = page_templates(page, templates);
+        if ts.is_empty() || ts.iter().any(|(t, _)| t.broken) {
+            continue;
+        }
+        let ids: Vec<&lingot_syntax::template::IdUse> = ts.iter().flat_map(|(t, _)| t.ids.iter()).collect();
+        for (t, f) in &ts {
+            for target in &t.targets {
+                let what = match target.command {
+                    Some(c) => format!("`command=\"{c}\" commandfor=\"{}\"`", lingot_ui::shown(&target.id)),
+                    None => format!("`popovertarget=\"{}\"`", lingot_ui::shown(&target.id)),
+                };
+                let found = ids.iter().find(|i| i.id == target.id);
+                let fault = match (found, target.command) {
+                    (None, _) => Some((
+                        format!("{what} names no element of page \"{}\"", page.path),
+                        format!(
+                            "give the element it opens this literal `id`, in the page, its layout or a partial they include: `<dialog ui=\"dialog\" id=\"{0}\">` or `<div ui=\"menu\" id=\"{0}\">`",
+                            lingot_ui::shown(&target.id)
+                        ),
+                    )),
+                    (Some(i), Some("show-modal")) if i.element != "dialog" || i.component == Some("toast") => Some((
+                        format!("{what} targets a `<{}>`, not a modal `<dialog>`", i.element),
+                        "`show-modal` opens a `<dialog ui=\"dialog\">` or `ui=\"drawer\"`; a menu or a panel opens with `popovertarget=\"...\"`".to_string(),
+                    )),
+                    (Some(i), Some("close" | "request-close")) if i.element != "dialog" => Some((
+                        format!("{what} targets a `<{}>`, not a `<dialog>`", i.element),
+                        "`close` closes a `<dialog>`; a menu or a panel closes with Escape, a click elsewhere, or `command=\"hide-popover\"`".to_string(),
+                    )),
+                    (Some(i), Some(_) | None)
+                        if !matches!(target.command, Some("show-modal" | "close" | "request-close"))
+                            && (!i.popover || matches!(i.component, Some("dialog" | "drawer"))) =>
+                    {
+                        Some((
+                            format!("{what} targets a `<{}>` that is not a menu or a popover", i.element),
+                            if matches!(i.component, Some("dialog" | "drawer")) {
+                                "a dialog opens modal: `<button commandfor=\"...\" command=\"show-modal\">`, and closes with `command=\"close\"`".to_string()
+                            } else {
+                                "open a `ui=\"menu\"` or `ui=\"popover\"` this way (Lingot makes it a popover); a `<dialog>` opens with `command=\"show-modal\"`".to_string()
+                            },
+                        ))
+                    }
+                    _ => None,
+                };
+                if let Some((msg, fix)) = fault
+                    && said.insert((*f, target.span.line, target.span.col))
+                {
+                    errs.push(Diagnostic::new("E0501", &file_of(*f), target.span, msg, fix));
+                }
+            }
+            for i in t.ids.iter().filter(|i| i.sticky) {
+                let closed = ts.iter().any(|(u, _)| {
+                    u.targets
+                        .iter()
+                        .any(|x| x.id == i.id && matches!(x.command, Some("close" | "request-close")))
+                });
+                if !closed && said.insert((*f, i.span.line, i.span.col)) {
+                    errs.push(Diagnostic::new(
+                        "E0517",
+                        &file_of(*f),
+                        i.span,
+                        format!("the `sticky` toast `{}` has no close button", lingot_ui::shown(&i.id)),
+                        format!(
+                            "put a button inside it that closes it: `<button ui=\"button text\" commandfor=\"{}\" command=\"close\">Close</button>`; a toast that stays must let people dismiss it",
+                            lingot_ui::shown(&i.id)
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+}
+
+/// Styles en ligne dans une application `[ui]` (rapport n° 47, B9) : la
+/// politique des pages (`default-src 'self'`) les ignore ; l'agent croirait
+/// son style appliqué. E0501.
+pub fn inline_styles(templates: &HashMap<String, (Template, u32)>, files: &[String], errs: &mut Vec<Diagnostic>) {
+    let mut names: Vec<&String> = templates.keys().collect();
+    names.sort();
+    for name in names {
+        let (t, f) = &templates[name];
+        if let Some(sp) = t.styles.first() {
+            errs.push(Diagnostic::new(
+                "E0501",
+                files.get(*f as usize).map_or("", |s| s.as_str()),
+                *sp,
+                "inline style in a `[ui]` application: the page policy (`default-src 'self'`) ignores it",
+                "style with Tailwind classes (`class=\"mt-4 text-red-600\"`) or a component (`ui=\"...\"`); remove `style=\"...\"` and `<style>`",
+            ));
+        }
+    }
+}
+
+/// Une liste filtrée qu'une inclusion écrite dans une zone `lingot-live`
+/// apporte (rapport n° 47, M4) : refusée comme dans la zone elle-même.
+pub fn filters_in_live_zones(
+    pages: &[&PageDecl],
+    templates: &HashMap<String, (Template, u32)>,
+    files: &[String],
+    errs: &mut Vec<Diagnostic>,
+) {
+    let mut said: BTreeSet<(u32, u32, u32)> = BTreeSet::new();
+    for page in pages {
+        let mut todo: Vec<String> = vec![page.render.0.clone()];
+        if let Some((l, _)) = &page.layout {
+            todo.push(l.clone());
+        }
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        while let Some(name) = todo.pop() {
+            if !seen.insert(name.clone()) {
+                continue;
+            }
+            let Some((t, f)) = templates.get(&name) else { continue };
+            includes(&t.nodes, &mut todo);
+            let mut zoned = Vec::new();
+            zone_includes(&t.nodes, &t.live_includes, &mut zoned);
+            for (inc, at) in zoned {
+                let file = if inc == "content" {
+                    page.render.0.clone()
+                } else {
+                    format!("_{inc}.html")
+                };
+                let mut inner = vec![file];
+                let mut met: BTreeSet<String> = BTreeSet::new();
+                while let Some(n) = inner.pop() {
+                    if !met.insert(n.clone()) {
+                        continue;
+                    }
+                    let Some((u, _)) = templates.get(&n) else { continue };
+                    if !u.filters.is_empty() && said.insert((*f, at.line, at.col)) {
+                        errs.push(Diagnostic::new(
+                            "E0517",
+                            files.get(*f as usize).map_or("", |s| s.as_str()),
+                            at,
+                            format!("`{n}` holds a filtered list and is included inside a `lingot-live` zone"),
+                            "a live zone is rewritten when its data changes, and the choice in progress would be lost: include the form outside the zone, or remove `filter`",
+                        ));
+                    }
+                    includes(&u.nodes, &mut inner);
+                }
+            }
+        }
+    }
+}
+
+/// Inclusions écrites dans une zone (`live_includes`), avec leur position.
+fn zone_includes(nodes: &[TNode], zone: &[Span], out: &mut Vec<(String, Span)>) {
+    for n in nodes {
+        match n {
+            TNode::Include { name, span } if zone.contains(span) => out.push((name.clone(), *span)),
+            TNode::If { then, els, .. } => {
+                zone_includes(then, zone, out);
+                zone_includes(els, zone, out);
+            }
+            TNode::Each { body, els, .. } => {
+                zone_includes(body, zone, out);
+                zone_includes(els, zone, out);
+            }
+            _ => {}
         }
     }
 }

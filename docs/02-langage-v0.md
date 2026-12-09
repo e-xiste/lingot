@@ -419,7 +419,8 @@ Règles de sécurité, vérifiées à la compilation :
 Ce que le serveur fait, utile pour tester une application sans navigateur :
 
 - Un formulaire `lingot-action="nom"` devient `POST /_action/nom` (`application/x-www-form-urlencoded`) avec trois champs cachés : `_csrf`, `_back` (la page d'origine) et `_then` (la valeur de `lingot-then`).
-- Le jeton `_csrf` est lié au cookie de session, ou, pour un visiteur anonyme, au cookie `lingot_anon` posé par la page. Pour poster à la main : charger la page, garder ses cookies, reprendre ses champs cachés.
+- Le jeton `_csrf` est lié au cookie de session, ou, pour un visiteur anonyme, au cookie `lingot_anon` posé par la page. Il est masqué par un aléa neuf à chaque réponse (une page compressée ne le livre pas, BREACH) : deux pages donnent deux jetons, tous deux admis. Pour poster à la main : charger la page, garder ses cookies, reprendre ses champs cachés.
+- Une page de plus de 1 Kio part en gzip au client qui l'accepte (`Accept-Encoding`, RFC 9110), avec `Vary: Accept-Encoding`.
 - Une case à cocher sans `value` envoie `on`, lu comme `true`.
 - Succès : 303 vers `_then`. Échec d'un `check` ou paramètre invalide : 303 vers `_back`, le code dans `request.error`. Code, champ et valeurs saisies voyagent dans le cookie signé `lingot_flash` (lié au navigateur, échéance signée de 60 secondes, lu une seule fois), jamais dans l'URL.
 - Toute réponse d'erreur porte l'en-tête `X-Lingot-Error` (le code du `check`, ou `csrf`, `origin`, `policy`, `invalid_param`, `not_found`...). Une page d'erreur porte la raison dans `data-lingot-reason` et une phrase qui dit quoi corriger.
@@ -1448,8 +1449,8 @@ Ce que le gabarit commun charge pour chaque page qui le nomme. Règles (E0511) :
 
 Un élément qui porte l'attribut nu `lingot-live` est une zone tenue à jour sans rechargement.
 
-- **Serveur.** `GET /_lingot/live` est un flux d'événements (`text/event-stream`) qui émet `data: 1` après chaque validation d'écriture, une fois par seconde au plus, et une ligne de maintien toutes les 25 secondes. Il ne porte aucune donnée et n'exige pas de session. 10 000 flux ouverts au plus, 503 au-delà. `GET /_lingot/live.js` sert le script, identique pour toutes les applications. Ces deux routes n'existent que si un gabarit de l'application porte `lingot-live`.
-- **Page.** Une page rendue qui contient une zone reçoit `<script src="/_lingot/live.js" defer></script>`, avant `</body>` s'il existe, sinon à la fin. Les autres pages ne reçoivent rien.
+- **Serveur.** `GET /_lingot/live` est un flux d'événements (`text/event-stream`) qui émet `data: 1` après chaque validation d'écriture, une fois par seconde au plus, et une ligne de maintien toutes les 25 secondes. Il ne porte aucune donnée et n'exige pas de session. 10 000 flux ouverts au plus, 503 au-delà. `GET /_lingot/live.<empreinte>.js` (et `/_lingot/live.js`) sert le script, identique pour toutes les applications. Ces routes n'existent que si un gabarit de l'application porte `lingot-live`.
+- **Page.** Une page rendue qui contient une zone reçoit `<script src="/_lingot/live.<empreinte>.js" defer></script>`, avant `</body>` s'il existe, sinon à la fin. Les autres pages ne reçoivent rien. Le script est immuable, gzip, avec `ETag` ; `/_lingot/live.js` reste servi, revalidé (`no-cache`).
 - **Navigateur.** À chaque événement, et à chaque reconnexion du flux, le script relit l'adresse courante (en-tête `X-Lingot-Live: 1`, qui empêche de consommer le message d'une action), puis remplace le contenu de chaque zone, appariée par son rang, si ce contenu a changé. Une zone où un champ a le focus attend. Une relecture par seconde au plus.
 - **Accès.** La relecture est une requête ordinaire de la page : mêmes règles, mêmes `load`. Si la page ne répond plus 200 (session expirée, règle refusée), les zones restent en l'état.
 
@@ -2506,15 +2507,15 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 | `avatar` | `<img>`, `<span>` (la première lettre de son texte) | `large`, `xlarge` ; `circle` |
 | `icon` | `<svg>` vide | un nom d'icône d'abord ; `sharp` ; `solid` ; `light`, `bold` ; `small`, `large`, `xlarge` ; `spin` |
 | `accordion` | `<details>` (`name` : un seul ouvert) | `outlined` |
-| `tabs` | `<div>` de `<details name>`, ou `<nav>` de liens (`aria-current="page"`) | `fluid` |
-| `dialog` | `<dialog>` avec `id` et un nom | `small`, `large`, `xlarge` ; `top`, `bottom` |
-| `drawer` | `<dialog>` avec `id` et un nom | `left` (défaut), `right`, `top`, `bottom` ; `large`, `full` |
-| `menu` | `<div>`, `<nav>` avec `id` | `top` ; `end` |
-| `popover` | `<div>`, `<section>`, `<aside>` avec `id` | `top` ; `end` |
-| `tooltip` | `<span>` dans un `<button>` ou un `<a>` | `top` (défaut), `bottom`, `left`, `right` |
-| `toast` | `<div>`, `<p>`, `<section>` | gravités de `message` ; `top-left`, `top-center`, `top-right` (défaut), `bottom-left`, `bottom-center`, `bottom-right` ; `sticky` |
+| `tabs` | `<div>` de `<details name>` (un seul `name`, un ouvert, 16 au plus), ou `<nav>` nommé de liens (`aria-current="page"`) | `fluid` |
+| `dialog` | `<dialog>` avec `id` littéral et un nom | `small`, `large`, `xlarge` ; `top`, `bottom` |
+| `drawer` | `<dialog>` avec `id` littéral et un nom | `left` (défaut), `right`, `top`, `bottom` ; `large`, `full` |
+| `menu` | `<div>`, `<nav>` avec `id` littéral | `top` ; `end` |
+| `popover` | `<div>`, `<section>`, `<aside>` avec `id` littéral | `top` ; `end` |
+| `tooltip` | `<span>` enfant direct d'un `<button>` ou d'un `<a>` | `top` (défaut), `bottom`, `left`, `right` |
+| `toast` | `<div>`, `<p>`, `<section>` ; `sticky` : `<dialog>` avec `id` | gravités de `message` ; `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` (défaut) ; `sticky` |
 
-`select` admet aussi `filter` : la liste filtrée (section suivante).
+`select` admet aussi `filter` : la liste filtrée (section suivante), sans `multiple` ni `size`.
 
 Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast`).
 
@@ -2522,7 +2523,7 @@ Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `clas
 
 Un gabarit (avec ou sans `[ui]`) ne contient aucun caractère de contrôle, sauf tabulation, saut de ligne, retour chariot et saut de page : **E0501**, avec la position. Les diagnostics montrent un caractère de contrôle venu de la source sous la forme `\u{1b}`, jamais brut.
 
-**Refusés (E0517)** : `ui` sans `[ui]` ; valeur interpolée ; composant ou option inconnus (nom voisin proposé) ; deux options d'un même groupe ; deux `class` sur l'élément, ou `class` sans valeur ; composant sur un élément qu'il n'admet pas ; `aria-invalid` ou `aria-describedby` écrits sur un champ `ui`, `id` écrit sur un `ui="error"` (Lingot les pose).
+**Refusés (E0517)** : `ui` sans `[ui]` ; valeur interpolée ; composant ou option inconnus (nom voisin proposé) ; deux options d'un même groupe ; deux `class` sur l'élément, ou `class` sans valeur ; composant sur un élément qu'il n'admet pas ; `aria-invalid` ou `aria-describedby` écrits sur un champ `ui`, `id` écrit sur un `ui="error"`, `role`, `aria-live`, `popover` ou `open` écrits sur un composant qui les pose (Lingot les pose). Un attribut écrit deux fois sur un élément : **E0501**. Dans une application `[ui]`, `style=` et `<style>` : **E0501** (la politique des pages les ignore).
 
 **Accessibilité (E0518).**
 
@@ -2543,7 +2544,7 @@ Un gabarit (avec ou sans `[ui]`) ne contient aucun caractère de contrôle, sauf
 - Les 278 icônes d'ExhaustiveUI (`packages/icons`, MIT), chacune en deux styles : arrondi (défaut) et `sharp` ; trait (défaut) ou `solid` ; épaisseur `light`, normale ou `bold` (exclue avec `solid`). Taille `1em` : l'icône suit la taille du texte ; `small`, `large`, `xlarge` la changent, `spin` la fait tourner (arrêtée sous `prefers-reduced-motion`). Couleur : `currentColor`, donc `text-*`.
 - Le dessin est écrit dans la page à la vérification (`<path d="...">` dans le `<svg>`, avec `viewBox`, `width`, `height`, `fill`, `stroke`) : seules les icônes employées partent, sans requête ni police. L'élément s'écrit vide (`<svg ui="icon x"></svg>` ou `<svg ui="icon x" />`).
 - Nom inconnu : **E0517**, avec le voisin (`hom` → `home`), le nom d'ExhaustiveUI renommé (`star-fill` → `star` avec `solid`), l'alias courant (`close` → `times`, `settings` → `cog`, `delete` → `trash`), le préfixe `pi-` retiré ; les logos de marque ne sont pas fournis. Les noms sont listés dans la recette `interface`.
-- Accessibilité : une icône est décorative (`aria-hidden="true"`), sauf si elle porte `aria-label` ou `aria-labelledby` (`role="img"`). Un `<button>` ou un `<a>` qui ne contient qu'une icône doit avoir un nom : un texte `sr-only`, une infobulle, ou `aria-label` (**E0518**, `a <button> that holds only an icon has no name`). Un bouton `ui="button"` qui ne montre qu'une icône (hors infobulle et `sr-only`) devient carré (`ui-button-icon-only`).
+- Accessibilité : une icône est décorative (`aria-hidden="true"`), sauf si elle porte `aria-label` ou `aria-labelledby` (`role="img"`) ; `aria-label="{{x}}"` vide au rendu la rend décorative. Un `<button>`, un `<a>` ou un `<summary>` qui ne contient qu'une icône doit avoir un nom : un texte `sr-only`, une infobulle, ou `aria-label` (**E0518**, `a <button> that holds only an icon has no name`). Ne comptent pas : un texte dans un élément `hidden` (sans variante qui le montre) ou `aria-hidden`, dans un `{{#if}}` sans `{{else}}` ou dans un `{{#each}}`. `aria-labelledby` nomme un `id` littéral du gabarit. Un bouton `ui="button"` qui ne montre qu'une icône (hors infobulle et `sr-only`) devient carré (`ui-button-icon-only`).
 - Refusés (E0517) : `viewBox`, `fill`, `stroke`, `width`, `height`... écrits sur une icône (Lingot les pose) ; un contenu dans le `<svg>`.
 
 ### Composants riches sans JavaScript
@@ -2578,11 +2579,12 @@ Ils reposent sur des éléments et attributs du navigateur : `<details name>`, `
 
 - **Dialogue et tiroir.** `<dialog ui="dialog">` ou `ui="drawer"`, avec un `id` littéral et un nom (`aria-label` ou `aria-labelledby`, sinon **E0518**). Un bouton l'ouvre par `commandfor="<id>" command="show-modal"` et le ferme par `command="close"` (ou `request-close`) ; Échap ferme. Un premier titre est le titre, un `<footer>` porte les boutons, à droite.
 - **Menu et popover.** `ui="menu"` ou `ui="popover"`, avec un `id`, reçoivent `popover="auto"` ; un bouton `popovertarget="<id>"` les ouvre sous lui (`top` : au-dessus ; `end` : alignés à droite). Échap ou un clic ailleurs ferme. Dans un menu, `<a>`, `<button>` et `<form>` sont des entrées, `<hr>` un séparateur, un `<p>` un en-tête.
-- **Commandes.** `command` et `commandfor` vont ensemble, sur un `<button>`. Commandes admises : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover` ; une commande `--x` (qui demanderait un script) ou inconnue : **E0501**. Lingot ajoute `popovertarget` et `popovertargetaction` au bouton, et `popover="auto"` au dialogue : un navigateur sans commandes ouvre le dialogue en popover.
-- **Onglets.** `ui="tabs"` sur un `<div>` de `<details>` de même `name` : les `<summary>` forment la barre, un seul panneau est ouvert. Ou sur un `<nav>` de liens : l'onglet courant porte `aria-current="page"` (onglets entre pages).
+- **Commandes.** `command` et `commandfor` vont ensemble, sur un `<button>`. Commandes admises : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover` ; une commande `--x` (qui demanderait un script), inconnue ou interpolée : **E0501**. Lingot ajoute `popovertarget` et `popovertargetaction` au bouton, et `popover="auto"` au dialogue : un navigateur sans commandes ouvre le dialogue en popover ; les écrire sur un bouton à commande : **E0501**.
+- **Cibles (E0501).** `commandfor` et `popovertarget` nomment un `id` littéral, jamais interpolé : un dialogue sert toutes les lignes (la ligne passe par un champ caché de son formulaire). L'élément existe dans la page (gabarit, mise en page, inclusions) ; `show-modal`, `close`, `request-close` visent un `<dialog>` ; `*-popover` et `popovertarget` un élément `popover` (`ui="menu"`, `ui="popover"`, `popover` écrit), jamais un dialogue `ui`.
+- **Onglets.** `ui="tabs"` sur un `<div>` de `<details>` de même `name`, chacun commençant par son `<summary>`, un seul `open`, 16 au plus, sans autre enfant ni texte (**E0517**) : les `<summary>` forment la barre, qui défile si elle déborde ; l'onglet ouvert ne se ferme pas d'un clic. Ou sur un `<nav>` nommé (`aria-label`, **E0518**) de liens, dont un porte `aria-current="page"` (onglets entre pages).
 - **Accordéon.** `<details ui="accordion">` ; même `name` sur plusieurs : un seul ouvert.
-- **Infobulle.** `<span ui="tooltip">` dans un `<button>` ou un `<a>` (ailleurs : **E0517**) : visible au survol et au focus clavier, lue comme le nom du bouton.
-- **Notification.** `ui="toast"` : fixée dans un coin, elle s'efface après 6 s (pas au survol ni au focus) ; `sticky` la garde. Elle se rend dans un `{{#if}}`, d'ordinaire sur `request.result` après une action. `role="alert"` pour `error` et `warn`, sinon `status`.
+- **Infobulle.** `<span ui="tooltip">` enfant direct d'un `<button>` ou d'un `<a>` (ailleurs, dans un `<b>` ou une autre infobulle : **E0517**) : visible au survol et au focus clavier, lue comme le nom du bouton ; le pointeur peut passer du bouton à l'infobulle sans qu'elle disparaisse (WCAG 1.4.13).
+- **Notification.** `ui="toast"` : fixée dans un coin (en bas à droite par défaut, l'en-tête reste visible), elle s'efface après 6 s (pas au survol ni au focus). `sticky` la garde : elle s'écrit `<dialog ui="toast sticky" id="t">` et contient un bouton `commandfor="t" command="close"` (sinon **E0517**). Elle se rend dans un `{{#if}}`, d'ordinaire sur `request.result` après une action. `role="alert"` pour `error` et `warn`, sinon `status`.
 
 **Prise en charge et repli** (relevés sur MDN et caniuse, décembre 2026). `popover`, `<dialog>`, `<details name>` : tous les navigateurs actuels. Commandes `commandfor` : Chrome 135, Firefox 144, Safari 26.2 (Baseline décembre 2025) ; avant, le dialogue s'ouvre en popover non modal, sans fond. Onglets : `::details-content` (Chrome 131, Firefox 143, Safari 18.4) ; avant, panneaux empilés. Position du menu (`position-area`, Chrome 129, Firefox 147, Safari 26) ; avant, centré dans la fenêtre. Sans `@starting-style`, pas d'animation d'entrée.
 
@@ -2596,7 +2598,8 @@ Ils reposent sur des éléments et attributs du navigateur : `<details name>`, `
 </select>
 ```
 
-- Sans script, c'est un `<select>` natif. Avec, un module remplace sa vue par un champ `role="combobox"` et une `role="listbox"` (modèle du W3C APG, liste à complétion) : la frappe filtre les options (sans accents ni casse), ↓ ↑ Page↑ Page↓ déplacent, Entrée choisit, Échap ferme puis efface, Tab sort. Le `<select>` caché garde la valeur et part avec le formulaire ; libellé, `required`, `aria-invalid`, `aria-describedby` passent au champ. Une option vide donne le texte d'attente, `<optgroup>` les en-têtes.
+- Sans script, c'est un `<select>` natif. Avec, un module remplace sa vue par un champ `role="combobox"` et une `role="listbox"` (modèle du W3C APG, liste à complétion avec sélection automatique) : la frappe filtre les options (sans accents ni casse), la première est mise en avant, ↓ ↑ Page↑ Page↓ déplacent, Entrée choisit, Échap ferme puis efface. Tab et la perte du focus valident le texte s'il nomme une option, sinon l'option mise en avant, sinon rendent au champ le choix précédent. Le `<select>` caché garde la valeur et part avec le formulaire ; libellé (nom accessible stable), `required` (message du navigateur si le texte ne nomme aucune option), `aria-invalid`, `aria-describedby` passent au champ ; retour arrière (`pageshow`) et `reset` le resynchronisent. Une option vide donne le texte d'attente, `<optgroup>` les groupes (`role="group"`), `disabled` une option qu'on ne choisit pas. Saisie par méthode d'entrée (IME) respectée. Cent options affichées au plus, puis « +N » : 5 000 options restent sous 25 ms par frappe.
+- Refusée (**E0517**) dans une zone `lingot-live`, directement ou par une inclusion : la zone réécrite perdrait le choix en cours.
 - Le module est servi par Lingot, jamais écrit par l'application : `/_lingot/ui/combobox.<empreinte>.js`, `text/javascript`, immuable, gzip, `ETag` ; chargé par `<script type="module">` avant `</body>`, sur les seules pages qui emploient `select filter`. La politique des pages reste `default-src 'self'` : ni script en ligne ni `eval`.
 - Options : celles de la page. Pas de source paginée côté serveur.
 
@@ -2629,4 +2632,4 @@ La feuille pèse au plus `max_css_bytes` (120000) et `max_css_gzip_bytes` compre
 
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
-**Limites.** Un seul préréglage (Aura) ; pas de logos de marque ; un seul module JavaScript (liste filtrée, options de la page) : pas de calendrier (`<input type="date">` natif) ; la notification n'est pas annoncée par un lecteur d'écran quand elle est présente au chargement, et l'infobulle ne se ferme pas par Échap (WCAG 1.4.13) ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
+**Limites.** Un seul préréglage (Aura) ; pas de logos de marque ; un seul module JavaScript (liste filtrée, options de la page) : pas de calendrier (`<input type="date">` natif) ; la notification n'est pas annoncée par un lecteur d'écran quand elle est présente au chargement, et l'infobulle ne se ferme pas par Échap (WCAG 1.4.13 demande qu'elle puisse être congédiée : il faudrait un script par page ; elle disparaît quand le pointeur ou le focus quitte le bouton) ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.

@@ -20,7 +20,7 @@ description: Pages updated live with no JavaScript to write, routes reserved for
 ```
 <ul>
 <li>When an action writes a row to a table the page reads (through its views, their subqueries and their rules), the area shows the new rows without reloading the page. Wherever the write comes from: form, API, scheduled action, another visitor.</li>
-<li>Lingot adds its own script to the page, the only one it serves (<code>/_lingot/live.js</code>). The application still sends no JavaScript, and <code>&lt;script&gt;</code> stays rejected in a template.</li>
+<li>Lingot adds its own script to the page, the only one it serves on a page without a filtered list (<code>/_lingot/live.&lt;hash&gt;.js</code>, kept by the browser). The application still sends no JavaScript, and <code>&lt;script&gt;</code> stays rejected in a template.</li>
 <li>The signal carries no data. The browser re-reads the current page, under its access rules, and replaces the content of each area. The stream only opens for whoever can read the page; if it is no longer accessible (session closed, access removed), the page reloads.</li>
 <li><code>lingot-live</code> is a bare attribute, on the element that wraps what changes. Several areas per page, never inside an <code>{{#if}}</code>, an <code>{{#each}}</code> or another area, even through an include (E0512).</li>
 <li>An area being typed into waits for the field to lose focus; a hidden tab waits to be shown; at most one re-read per second.</li>
