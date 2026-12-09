@@ -1,1 +1,298 @@
-/* Calendrier du sélecteur de date (tranche 3). */
+/* Calendrier du sélecteur de date (tranche 3, module `datepicker`).
+   D'après le DatePicker d'ExhaustiveUI (styles/src/datepicker, préréglage
+   Aura ; MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026
+   PrimeTek). Lingot n'importe pas les jetons `datepicker.*` : chacun est
+   écrit ici par le jeton commun qu'Aura lui donne (`content.*`,
+   `overlay.popover.*`, `primary.*`), ou par un jeton de même valeur dans les
+   deux modes (`button.secondary.*` pour le bouton d'ouverture et le jour
+   courant). Le focus a l'anneau de 2 px des champs de Lingot. */
+
+.ui-datepicker-wrap {
+    position: relative;
+    display: inline-flex;
+    max-width: 100%;
+}
+
+.ui-datepicker-fluid {
+    display: flex;
+    width: 100%;
+}
+
+.ui-datepicker-fluid > .ui-datepicker {
+    flex: 1 1 auto;
+    width: 1%;
+}
+
+/* Le module a pris la main : l'icône native du champ s'efface, le bouton
+   la remplace. */
+.ui-datepicker-wrap > .ui-datepicker {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+
+.ui-datepicker-wrap > .ui-datepicker::-webkit-calendar-picker-indicator {
+    display: none;
+}
+
+.ui-datepicker-button {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2.5rem;
+    border: 1px solid dt('form.field.border.color');
+    border-inline-start: 0 none;
+    border-start-end-radius: dt('form.field.border.radius');
+    border-end-end-radius: dt('form.field.border.radius');
+    background: dt('button.secondary.background');
+    color: dt('button.secondary.color');
+    cursor: pointer;
+    transition:
+        background dt('transition.duration'),
+        color dt('transition.duration');
+}
+
+.ui-datepicker-button:enabled:hover {
+    background: dt('button.secondary.hover.background');
+    color: dt('button.secondary.hover.color');
+}
+
+.ui-datepicker-button:enabled:active {
+    background: dt('button.secondary.active.background');
+    color: dt('button.secondary.active.color');
+}
+
+.ui-datepicker-button:focus-visible {
+    outline: dt('form.field.focus.ring.width') solid dt('focus.ring.color');
+    outline-offset: -2px;
+}
+
+.ui-datepicker-button:disabled {
+    cursor: default;
+    opacity: dt('disabled.opacity');
+}
+
+/* L'icône de calendrier, dessinée : une page carrée, le haut épaissi. */
+.ui-datepicker-button::before {
+    content: '';
+    width: 1rem;
+    height: 0.9375rem;
+    border: 2px solid currentColor;
+    border-top-width: 4px;
+    border-radius: 3px;
+}
+
+.ui-datepicker-panel {
+    position: absolute;
+    z-index: 30;
+    top: calc(100% + 2px);
+    inset-inline-start: 0;
+    min-width: 100%;
+    padding: dt('overlay.popover.padding');
+    background: dt('content.background');
+    color: dt('content.color');
+    border: 1px solid dt('content.border.color');
+    border-radius: dt('content.border.radius');
+    box-shadow: dt('overlay.popover.shadow');
+}
+
+.ui-datepicker-panel[hidden] {
+    display: none;
+}
+
+.ui-datepicker-up {
+    top: auto;
+    bottom: calc(100% + 2px);
+}
+
+.ui-datepicker-end {
+    inset-inline-start: auto;
+    inset-inline-end: 0;
+}
+
+.ui-datepicker-header {
+    display: flex;
+    align-items: center;
+    gap: 0.125rem;
+    padding: 0 0 0.5rem 0;
+    border-block-end: 1px solid dt('content.border.color');
+}
+
+.ui-datepicker-title {
+    flex: 1 1 auto;
+    margin: 0;
+    padding: 0 0.5rem;
+    font-size: 1rem;
+    font-weight: 500;
+    line-height: 1.5;
+    text-align: center;
+    white-space: nowrap;
+}
+
+.ui-datepicker-title::first-letter,
+.ui-datepicker-today::first-letter {
+    text-transform: uppercase;
+}
+
+/* Flèches mois et année : boutons texte ronds, chevrons dessinés. */
+.ui-datepicker-nav {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    border: 0 none;
+    border-radius: 50%;
+    background: transparent;
+    color: dt('button.text.secondary.color');
+    cursor: pointer;
+    transition: background dt('transition.duration');
+}
+
+.ui-datepicker-nav:enabled:hover {
+    background: dt('button.text.secondary.hover.background');
+}
+
+.ui-datepicker-nav:enabled:active {
+    background: dt('button.text.secondary.active.background');
+}
+
+.ui-datepicker-nav:disabled {
+    cursor: default;
+    opacity: dt('disabled.opacity');
+}
+
+.ui-datepicker-nav:dir(rtl) {
+    transform: scaleX(-1);
+}
+
+.ui-datepicker-nav::before,
+.ui-datepicker-year::after {
+    content: '';
+    width: 0.4375rem;
+    height: 0.4375rem;
+    border: solid currentColor;
+    border-width: 0 0 2px 2px;
+}
+
+.ui-datepicker-prev::before,
+.ui-datepicker-prev::after {
+    margin-inline-start: 0.1875rem;
+    transform: rotate(45deg);
+}
+
+.ui-datepicker-next::before,
+.ui-datepicker-next::after {
+    margin-inline-end: 0.1875rem;
+    transform: rotate(-135deg);
+}
+
+.ui-datepicker-year::before,
+.ui-datepicker-year::after {
+    margin-inline: -0.0625rem;
+}
+
+.ui-datepicker-grid {
+    width: 100%;
+    margin: 0.5rem 0 0 0;
+    border-collapse: collapse;
+    font-size: 1rem;
+}
+
+.ui-datepicker-grid th {
+    padding: 0.25rem;
+    font-weight: 500;
+    color: dt('content.color');
+    text-align: center;
+}
+
+.ui-datepicker-grid td {
+    padding: 0.25rem;
+    outline: none;
+}
+
+.ui-datepicker-grid td > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
+    margin: 0 auto;
+    border: 1px solid transparent;
+    border-radius: 50%;
+    color: dt('content.color');
+    transition:
+        background dt('transition.duration'),
+        color dt('transition.duration');
+}
+
+/* Les cases hors du mois restent vides, comme dans l'exemple de l'APG. */
+.ui-datepicker-grid td > span:empty {
+    visibility: hidden;
+}
+
+.ui-datepicker-grid td[tabindex] {
+    cursor: pointer;
+}
+
+.ui-datepicker-grid td[tabindex]:not([aria-selected]) > span:hover {
+    background: dt('list.option.focus.background');
+    color: dt('list.option.focus.color');
+}
+
+.ui-datepicker-grid td:focus-visible > span {
+    outline: dt('form.field.focus.ring.width') solid dt('focus.ring.color');
+    outline-offset: 1px;
+}
+
+/* Aujourd'hui : fond gris d'Aura (surface.200 en clair, surface.700 en
+   sombre, les valeurs de `button.secondary.hover.background`). */
+.ui-datepicker-grid td[aria-current='date'] > span {
+    background: dt('button.secondary.hover.background');
+    color: dt('text.hover.color');
+}
+
+.ui-datepicker-grid td[aria-selected='true'] > span {
+    background: dt('primary.color');
+    color: dt('primary.contrast.color');
+}
+
+.ui-datepicker-grid td[aria-disabled='true'] > span {
+    opacity: dt('disabled.opacity');
+    cursor: default;
+}
+
+.ui-datepicker-footer {
+    display: flex;
+    justify-content: center;
+    padding: 0.5rem 0 0 0;
+    border-block-start: 1px solid dt('content.border.color');
+}
+
+.ui-datepicker-today {
+    display: inline-block;
+    padding: 0.25rem 0.75rem;
+    border: 0 none;
+    border-radius: dt('content.border.radius');
+    background: transparent;
+    color: dt('primary.color');
+    font-weight: 500;
+    cursor: pointer;
+}
+
+.ui-datepicker-today:enabled:hover {
+    background: dt('button.text.secondary.hover.background');
+}
+
+.ui-datepicker-today:disabled {
+    cursor: default;
+    opacity: dt('disabled.opacity');
+}
+
+@media (forced-colors: active) {
+    .ui-datepicker-grid td[aria-selected='true'] > span {
+        border-color: Highlight;
+        outline: 2px solid Highlight;
+    }
+}
