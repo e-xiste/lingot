@@ -1,0 +1,11 @@
+<h1 class="text-3xl font-bold">Forms without reloading</h1>
+<p class="text-surface-500 dark:text-surface-400">A form marked <code>ui="form"</code> is sent in the background: errors appear next to their field, the focus goes to the first one, and a field is checked as soon as you leave it, with the rules of the action. Without JavaScript, the same form posts and comes back as usual.</p>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="new-title">
+  <h2 id="new-title" class="text-xl font-semibold">New draft</h2>
+  <form ui="form" lingot-action="create_draft" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your text is kept; try again.">
+    <label ui="label">Title <input ui="input fluid" name="title" value="{{request.input.title}}"></label>
+    <small ui="error">Between 1 and 80 characters.</small>
+    <div><button ui="button"><svg ui="icon plus"></svg> Create the draft</button></div>
+  </form>
+</section>
+<p class="text-sm text-surface-500 dark:text-surface-400">Each draft has its own secret address: keep it to come back. Nobody else sees the list of drafts.</p>

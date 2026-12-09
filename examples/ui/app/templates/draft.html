@@ -1,0 +1,31 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/drafts">Drafts</a></li><li><span aria-current="page">{{draft.title}}</span></li></ol></nav>
+<h1 class="text-3xl font-bold">Edit the draft</h1>
+<div class="grid gap-6 md:grid-cols-3">
+  <section ui="card" class="flex flex-col gap-4 md:col-span-2" aria-labelledby="edit-title">
+    <h2 id="edit-title" class="text-xl font-semibold">Saved as you type</h2>
+    <form ui="form autosave" lingot-action="save_draft" class="flex flex-col gap-3" data-form-offline="Not saved: you seem to be offline. Your text is kept and will be saved when the connection returns." data-form-saving="Saving…" data-form-saved="All changes saved." data-form-conflict="This draft was changed in another window. Reload the page to see the latest version; your text stays here until then.">
+      <input type="hidden" name="token" value="{{draft.token}}">
+      <input type="hidden" name="version" value="{{draft.version}}">
+      <label ui="label">Title <input ui="input fluid" name="title" value="{{draft.title}}"></label>
+      <small ui="error">Between 1 and 80 characters.</small>
+      <label ui="label">Summary <textarea ui="textarea fluid" name="summary" rows="2">{{draft.summary}}</textarea></label>
+      <small ui="error">160 characters at most.</small>
+      <label ui="label">Text <textarea ui="textarea fluid" name="body" rows="8">{{draft.body}}</textarea></label>
+      <small ui="error">4,000 characters at most.</small>
+      <label ui="label">Word goal <input ui="input" inputmode="numeric" name="words" value="{{draft.words}}"></label>
+      <small ui="error">A whole number between 50 and 5,000.</small>
+      <div><button ui="button outlined"><svg ui="icon save"></svg> Save now</button></div>
+    </form>
+  </section>
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="remarks-title">
+    <h2 id="remarks-title" class="text-xl font-semibold">Remarks</h2>
+    <form ui="form" lingot-action="add_remark" class="flex flex-col gap-3" data-form-offline="Not sent: you seem to be offline. Your remark is kept; try again.">
+      <input type="hidden" name="token" value="{{draft.token}}">
+      <label ui="label">Remark <textarea ui="textarea fluid" name="body" rows="3">{{request.input.body}}</textarea></label>
+      <small ui="error">Between 2 and 200 characters.</small>
+      <div><button ui="button"><svg ui="icon send"></svg> Add</button></div>
+    </form>
+    <ul lingot-live class="flex flex-col gap-2">{{#each remarks.rows as r}}<li class="rounded-md border border-surface-200 p-3 dark:border-surface-700">{{r.body}}</li>{{else}}<li ui="empty">No remark yet.</li>{{/each}}</ul>
+  </section>
+</div>
+{{#if request.result.id}}<div ui="toast success"><p>Remark added.</p></div>{{/if}}

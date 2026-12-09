@@ -1,0 +1,87 @@
+-- Interface riche, tranche 1 (9 décembre 2026) : formulaires sans
+-- rechargement (`ui="form"`), validation à la sortie des champs, sauvegarde
+-- automatique (`ui="form autosave"`) avec contrôle de version.
+--
+-- La vitrine n'a pas de comptes : chaque visiteur crée son brouillon, que
+-- seule son adresse secrète (`random_token()`) désigne. Aucune page ne liste
+-- les brouillons des autres.
+
+table drafts (
+  id      id primary key,
+  token   text not null,
+  title   text not null,
+  summary text not null default '',
+  body    text not null default '',
+  words   int not null default 500,
+  -- Version de la ligne : chaque enregistrement l'avance d'un cran ; un
+  -- formulaire resté sur une version dépassée est refusé (409), jamais
+  -- écrasé en silence.
+  version int not null default 0,
+  unique (token)
+);
+
+table remarks (
+  id       id primary key,
+  draft_id id not null references drafts(id) on delete cascade,
+  body     text not null
+);
+
+view draft(token text) returns one as
+  select d.id, d.token, d.title, d.summary, d.body, d.words, d.version
+  from drafts d where d.token = :token;
+policy draft: public;
+
+view draft_remarks(token text) as
+  select r.id, r.body
+  from drafts d join remarks r on r.draft_id = d.id
+  where d.token = :token
+  order by r.id desc
+  limit 20;
+policy draft_remarks: public;
+
+-- Créer un brouillon : la page du brouillon s'ouvre (le module suit la
+-- redirection décidée par l'action).
+action create_draft(title text) as
+begin
+  check length(:title) between 1 and 80 else 'title_length';
+  let token = random_token();
+  insert into drafts (token, title) values (:token, :title);
+  return '/drafts/' || :token as redirect;
+end;
+policy create_draft: public;
+
+-- Enregistrer, à la main ou tout seul : la version lue par le formulaire
+-- doit être celle de la ligne.
+action save_draft(token text, version int, title text, summary text = '', body text = '', words int = 500) as
+begin
+  check length(:title) between 1 and 80 else 'title_length';
+  check length(:summary) <= 160 else 'summary_length';
+  check length(:body) <= 4000 else 'body_length';
+  check :words between 50 and 5000 else 'words_range';
+  check exists (select 1 from drafts d where d.token = :token and d.version = :version)
+    else 'stale' status 409;
+  update drafts set title = :title, summary = :summary, body = :body, words = :words,
+    version = :version + 1
+    where token = :token;
+end;
+policy save_draft: public unscoped (drafts);
+
+-- Une remarque sur le brouillon : envoyée sans rechargement, elle apparaît
+-- dans la liste en direct.
+action add_remark(token text, body text) as
+begin
+  check length(:body) between 2 and 200 else 'remark_length';
+  let draft_id = select d.id from drafts d where d.token = :token;
+  check :draft_id is not null else 'not_found' status 404;
+  let remark_id = insert into remarks (draft_id, body) values (:draft_id, :body) returning id;
+  return :remark_id as id;
+end;
+policy add_remark: public;
+
+page "/drafts" ()
+  render "drafts.html" layout "base.html";
+
+page "/drafts/{token}" (token text)
+  load draft = draft(token => :token)
+  load remarks = draft_remarks(token => :token)
+  render "draft.html" layout "base.html";

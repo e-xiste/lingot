@@ -37,7 +37,7 @@
 {{/if}}
 {{#if session.user_id}}
 <div ui="card" class="print:hidden">
-<form lingot-action="publish" class="flex flex-col gap-3">
+<form ui="form" lingot-action="publish" class="flex flex-col gap-3" data-form-offline="{{t 'compose.offline'}}">
   <input type="hidden" name="reply_to" value="{{post.id}}">
   <label ui="label">
     <span class="sr-only">{{t 'compose.reply'}}</span>
