@@ -83,6 +83,56 @@ pub enum TNode {
         attrs: Vec<TNode>,
         then: Option<Vec<TNode>>,
     },
+    /// Tranche 3 (9 décembre 2026) : condition sur la liste `list` du
+    /// gabarit (tableau triable, pagination), résolue par le vérificateur
+    /// sur les paramètres de la page et le résultat du chargement.
+    ListIf {
+        list: usize,
+        test: ListTest,
+        then: Vec<TNode>,
+        els: Vec<TNode>,
+    },
+    /// Adresse d'un lien de la liste `list` : la chaîne de requête de la
+    /// page, sans curseur, et le tri ou la page demandés.
+    ListHref {
+        list: usize,
+        link: ListLink,
+    },
+}
+
+/// Ce qu'une condition de liste teste.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListTest {
+    /// Le tri en cours est cette clé (`name`, `-name`).
+    Sorted(String),
+    /// La page montrée n'est pas la première : un curseur est donné.
+    NotFirst,
+    /// Une page suivante existe.
+    HasNext,
+}
+
+/// Où mène un lien de liste.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListLink {
+    /// Trier par cette clé, depuis la première page.
+    Sort(String),
+    /// La première page, tri et filtres gardés.
+    First,
+    /// La page suivante.
+    Next,
+}
+
+/// Un tableau triable (`ui="datatable"`) ou une pagination
+/// (`ui="paginator <load>"`), lié à un chargement de la page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ListUse {
+    /// Le chargement : nommé par la pagination, ou lu dans le premier
+    /// `{{#each <load>.rows}}` du tableau.
+    pub load: Option<String>,
+    pub pager: bool,
+    /// Colonnes des en-têtes `ui="sort <colonne>"` du tableau.
+    pub keys: Vec<(String, Span)>,
+    pub span: Span,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +232,9 @@ pub struct Template {
     /// Attributs `style` et éléments `<style>` : refusés dans une
     /// application `[ui]` (E0501), dont la politique les ignore.
     pub styles: Vec<Span>,
+    /// Tranche 3 : tableaux triables et paginations, jugés contre les
+    /// chargements de la page (E0522).
+    pub lists: Vec<ListUse>,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -266,6 +319,16 @@ struct ErrorZone {
     depth: usize,
     cond: TExpr,
     span: Span,
+}
+
+/// Balise réécrite par une liste de la tranche 3.
+enum ListTag {
+    /// `<table ui="datatable">` : enveloppée d'un `<div>` qui défile.
+    Table,
+    /// `<th ui="sort <clé>">` : `aria-sort` et le lien de tri.
+    Sort(usize, String, Span),
+    /// `<a rel="first|next">` d'une pagination.
+    PageLink(usize, ListLink),
 }
 
 /// Marque provisoire de l'`aria-describedby` d'un champ, remplacée à la fin
@@ -409,6 +472,19 @@ struct P<'a> {
     labelledby_refs: Vec<(Option<String>, Span)>,
     filters: Vec<Span>,
     styles: Vec<Span>,
+    lists: Vec<ListUse>,
+    /// Tableaux `ui="datatable"` ouverts : (liste, `<table>` ouverts dedans,
+    /// profondeur des blocs).
+    tables: Vec<(usize, usize, usize)>,
+    /// En-tête triable ouvert : (liste, colonne, profondeur des blocs, rang
+    /// de son contenu dans les nœuds, position).
+    sort_th: Option<(usize, String, usize, usize, Span)>,
+    /// Pagination ouverte : (liste, `<nav>` ouverts dedans, `first` vu,
+    /// `next` vu, position).
+    pager: Option<(usize, usize, bool, bool, Span)>,
+    /// Composants qui marquent l'élément courant (`breadcrumb`, `steps`) :
+    /// (composant, élément, ouverts dedans, `aria-current` vu, position).
+    currents: Vec<(&'static str, String, usize, bool, Span)>,
 }
 
 /// Un `<div ui="tabs">` (ou `<nav ui="tabs">`) ouvert : ses enfants directs
@@ -568,6 +644,11 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         labelledby_refs: Vec::new(),
         filters: Vec::new(),
         styles: Vec::new(),
+        lists: Vec::new(),
+        tables: Vec::new(),
+        sort_th: None,
+        pager: None,
+        currents: Vec::new(),
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -616,6 +697,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             targets: p.targets,
             filters: p.filters,
             styles: p.styles,
+            lists: p.lists,
         },
         p.errs,
     )
@@ -771,6 +853,15 @@ impl<'a> P<'a> {
                     }
                     Tag::Each(list, var) => {
                         flush!();
+                        // Tranche 3 : le premier `{{#each <load>.rows}}` d'un
+                        // tableau nomme le chargement qu'il montre.
+                        if let Some(&(li, _, _)) = self.tables.last()
+                            && self.lists[li].load.is_none()
+                            && list.len() == 2
+                            && list[1] == "rows"
+                        {
+                            self.lists[li].load = Some(list[0].clone());
+                        }
                         // Une liste peut être vide : son texte ne nomme rien.
                         let k = self.interactive.len();
                         let before = self.take_text(k);
@@ -976,6 +1067,13 @@ impl<'a> P<'a> {
                 self.open_form = None;
                 self.last_control = None;
             }
+            // Tranche 3 : fins d'un en-tête triable, d'un tableau, d'une
+            // pagination, d'un fil d'Ariane ou d'étapes.
+            if let Some(extra) = self.list_close(&name, tag_span, out)? {
+                out.push(TNode::Text(text));
+                out.push(TNode::Text(extra));
+                return Ok(());
+            }
             if self.summary_due.is_some() && name == "details" {
                 let sp = self.summary_due.take().unwrap_or(tag_span);
                 return self.fail(
@@ -1162,6 +1260,8 @@ impl<'a> P<'a> {
         // décorative).
         let mut popovertarget: Option<(String, Span)> = None;
         let mut aria_label_path: Option<Vec<String>> = None;
+        // Tranche 3 : `rel` littéral d'un lien de pagination.
+        let mut rel_value: Option<String> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1411,6 +1511,12 @@ impl<'a> P<'a> {
             }
             if attr == "commandfor" {
                 commandfor = Some((value.clone(), attr_span));
+            }
+            if attr == "rel" {
+                rel_value = literal_value
+                    .as_deref()
+                    .and_then(decode_attr)
+                    .map(|v| v.trim().to_ascii_lowercase());
             }
             if attr == "popovertarget" {
                 let Some(v) = literal_value.as_deref().and_then(decode_attr) else {
@@ -1928,6 +2034,36 @@ impl<'a> P<'a> {
         }
         let aria_label_seen = aria_label;
         let ui_component = ui.as_ref().map(|(e, _)| e.component);
+        // Tranche 3 : un `aria-current` marque l'élément courant d'un fil
+        // d'Ariane ou d'étapes ; un élément de même nom s'ouvre dedans.
+        if let Some(c) = self.currents.last_mut() {
+            if seen_attrs.iter().any(|a| a == "aria-current") {
+                c.3 = true;
+            }
+            if c.1 == name && !void {
+                c.2 += 1;
+            }
+        }
+        if name == "table"
+            && !void
+            && let Some(t) = self.tables.last_mut()
+        {
+            t.1 += 1;
+        }
+        if name == "nav"
+            && !void
+            && let Some(pg) = &mut self.pager
+        {
+            pg.1 += 1;
+        }
+        let list_tag = self.list_open(
+            ui.as_ref().map(|(e, sp)| (e, *sp)),
+            &name,
+            &seen_attrs,
+            rel_value.as_deref(),
+            void,
+            tag_span,
+        )?;
         let labelledby_seen = labelledby.is_some();
         let labelledby_value = labelledby.clone();
         let mut icon_inner: Option<String> = None;
@@ -2086,6 +2222,12 @@ impl<'a> P<'a> {
                 inner: 0,
                 mute: None,
             });
+        }
+        if let Some(kind) = list_tag {
+            let mut tag = vec![TNode::Text(text)];
+            tag.extend(parts);
+            self.list_emit(kind, tag, out);
+            return Ok(());
         }
         let mut all = vec![TNode::Text(text.clone())];
         all.extend(parts);
@@ -2318,6 +2460,335 @@ impl<'a> P<'a> {
         Ok(Some((with(" ui-invalid", &mark), error_field_is(&field, sp), true)))
     }
 
+    /// Ouverture d'un élément des listes de la tranche 3 : un tableau, un
+    /// en-tête triable, une pagination, un de ses liens, un fil d'Ariane ou
+    /// des étapes. Rend la forme à émettre quand Lingot réécrit la balise.
+    #[allow(clippy::too_many_arguments)]
+    fn list_open(
+        &mut self,
+        ui: Option<(&lingot_ui::components::Expanded, Span)>,
+        name: &str,
+        seen: &[String],
+        rel: Option<&str>,
+        void: bool,
+        at: Span,
+    ) -> TResult<Option<ListTag>> {
+        // Un lien d'une pagination : `rel="first"` ou `rel="next"`.
+        if name == "a"
+            && let Some((li, nest, first, next, _)) = self.pager
+            && nest == 0
+        {
+            let link = match rel {
+                Some("first") if !first => ListLink::First,
+                Some("next") if !next => ListLink::Next,
+                Some(r @ ("first" | "next")) => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("two `<a rel=\"{r}\">` in a paginator"),
+                        "keep one link of each kind: `rel=\"first\"` and `rel=\"next\"`",
+                    );
+                }
+                _ => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        "a link of a paginator without `rel=\"first\"` or `rel=\"next\"`",
+                        "a paginator holds `<a rel=\"first\">First</a>` and `<a rel=\"next\">Next</a>`: Lingot writes their address (pages go forward from a cursor; the first page is the way back)",
+                    );
+                }
+            };
+            if let Some(a) = ["href", "aria-disabled"].iter().find(|a| seen.iter().any(|s| s == *a)) {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`{a}` on a link of a paginator: Lingot sets it"),
+                    "remove it: Lingot writes the address of the page, keeping the query of the page (filters, sort, page size), or disables the link when there is no such page",
+                );
+            }
+            if let Some(pg) = &mut self.pager {
+                match link {
+                    ListLink::First => pg.2 = true,
+                    _ => pg.3 = true,
+                }
+            }
+            return Ok(Some(ListTag::PageLink(li, link)));
+        }
+        let Some((e, sp)) = ui else {
+            return Ok(None);
+        };
+        match e.component {
+            "datatable" => {
+                if void {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "an empty `ui=\"datatable\"`",
+                        "write the table with its `<thead>` and `<tbody>`",
+                    );
+                }
+                let li = self.lists.len();
+                self.lists.push(ListUse {
+                    load: None,
+                    pager: false,
+                    keys: Vec::new(),
+                    span: sp,
+                });
+                self.tables.push((li, 0, self.depth));
+                Ok(Some(ListTag::Table))
+            }
+            "sort" => {
+                let Some(&(li, _, _)) = self.tables.last() else {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a sortable header outside a `ui=\"datatable\"` table",
+                        "put `<th ui=\"sort <column>\">` in the `<thead>` of a `<table ui=\"datatable\">` whose rows come from `{{#each <load>.rows as row}}`",
+                    );
+                };
+                if self.sort_th.is_some() {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a sortable header inside another",
+                        "close the first `<th>` before the next",
+                    );
+                }
+                let key = e.arg.clone().unwrap_or_default();
+                if self.lists[li].keys.iter().any(|k| k.0 == key) {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        format!("two headers sort by `{key}`"),
+                        "keep one sortable header per column",
+                    );
+                }
+                self.lists[li].keys.push((key.clone(), sp));
+                Ok(Some(ListTag::Sort(li, key, sp)))
+            }
+            "paginator" => {
+                if self.pager.is_some() {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "a paginator inside another",
+                        "close the first `<nav>` before the next",
+                    );
+                }
+                if void {
+                    return self.fail(
+                        "E0517",
+                        sp,
+                        "an empty paginator",
+                        "write its links inside: `<nav ui=\"paginator tasks\" aria-label=\"Pages\"><a rel=\"first\">First</a><a rel=\"next\">Next</a></nav>`",
+                    );
+                }
+                let li = self.lists.len();
+                self.lists.push(ListUse {
+                    load: e.arg.clone(),
+                    pager: true,
+                    keys: Vec::new(),
+                    span: sp,
+                });
+                self.pager = Some((li, 0, false, false, sp));
+                Ok(None)
+            }
+            "breadcrumb" | "steps" if !void => {
+                self.currents.push((e.component, name.to_string(), 0, false, sp));
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Émet une balise réécrite par une liste : l'enveloppe d'un tableau,
+    /// l'en-tête triable et son lien, un lien de pagination.
+    fn list_emit(&mut self, kind: ListTag, tag: Vec<TNode>, out: &mut Vec<TNode>) {
+        let close = |extra: &str| {
+            let mut t = tag.clone();
+            t.push(TNode::Text(format!("{extra}>")));
+            t
+        };
+        match kind {
+            ListTag::Table => {
+                if let Some(u) = self.ui.last_mut() {
+                    u.classes.push("ui-datatable-wrap");
+                }
+                out.push(TNode::Text("<div class=\"ui-datatable-wrap\">".into()));
+                out.extend(merge_text(close("")));
+            }
+            ListTag::Sort(li, key, sp) => {
+                if let Some(u) = self.ui.last_mut() {
+                    u.classes
+                        .extend(["ui-datatable-sort", "ui-icon", "ui-datatable-sort-icon"]);
+                }
+                let link = |to: String| {
+                    vec![
+                        TNode::Text("<a class=\"ui-datatable-sort\" href=\"".into()),
+                        TNode::ListHref {
+                            list: li,
+                            link: ListLink::Sort(to),
+                        },
+                        TNode::Text("\">".into()),
+                    ]
+                };
+                let variant = |aria: &str, to: String| {
+                    let mut v = close(aria);
+                    v.extend(link(to));
+                    merge_text(v)
+                };
+                let desc = format!("-{key}");
+                out.push(TNode::ListIf {
+                    list: li,
+                    test: ListTest::Sorted(key.clone()),
+                    then: variant(" aria-sort=\"ascending\"", desc.clone()),
+                    els: vec![TNode::ListIf {
+                        list: li,
+                        test: ListTest::Sorted(desc.clone()),
+                        then: variant(" aria-sort=\"descending\"", key.clone()),
+                        els: variant("", key.clone()),
+                    }],
+                });
+                self.sort_th = Some((li, key, self.depth, out.len(), sp));
+            }
+            ListTag::PageLink(li, link) => {
+                let test = match link {
+                    ListLink::First => ListTest::NotFirst,
+                    _ => ListTest::HasNext,
+                };
+                let mut then = tag.clone();
+                then.push(TNode::Text(" href=\"".into()));
+                then.push(TNode::ListHref { list: li, link });
+                then.push(TNode::Text("\">".into()));
+                out.push(TNode::ListIf {
+                    list: li,
+                    test,
+                    then: merge_text(then),
+                    els: merge_text(close(" aria-disabled=\"true\"")),
+                });
+            }
+        }
+    }
+
+    /// Une balise fermante pour les listes de la tranche 3 : rend le texte
+    /// à écrire après elle (`</div>` du tableau), ou écrit avant elle
+    /// l'icône et la fin du lien d'un en-tête triable.
+    fn list_close(&mut self, name: &str, at: Span, out: &mut Vec<TNode>) -> TResult<Option<String>> {
+        if name == "th"
+            && let Some((li, key, depth, start, sp)) = self.sort_th.take()
+        {
+            if depth != self.depth {
+                return self.fail(
+                    "E0517",
+                    at,
+                    "`</th>` closes a sortable header in another block",
+                    "open and close the `<th ui=\"sort ...\">` in the same block",
+                );
+            }
+            if !out.get(start..).is_some_and(has_content) {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    format!("the sortable header `{key}` has no text"),
+                    "write the name of the column inside the `<th>`: it names the link that sorts",
+                );
+            }
+            let icon = |n: &str| -> String {
+                match lingot_ui::icons::get(n) {
+                    Some(i) => {
+                        let (attrs, inner) = lingot_ui::icons::render(i, lingot_ui::icons::Look::default());
+                        let a: String = attrs.iter().map(|(k, v)| format!(" {k}=\"{v}\"")).collect();
+                        format!("<svg class=\"ui-icon ui-datatable-sort-icon\"{a} aria-hidden=\"true\">{inner}</svg>")
+                    }
+                    None => String::new(),
+                }
+            };
+            out.push(TNode::ListIf {
+                list: li,
+                test: ListTest::Sorted(key.clone()),
+                then: vec![TNode::Text(icon("sort-amount-up-alt"))],
+                els: vec![TNode::ListIf {
+                    list: li,
+                    test: ListTest::Sorted(format!("-{key}")),
+                    then: vec![TNode::Text(icon("sort-amount-down"))],
+                    els: vec![TNode::Text(icon("sort-alt"))],
+                }],
+            });
+            out.push(TNode::Text("</a>".into()));
+            return Ok(None);
+        }
+        if name == "table"
+            && let Some(t) = self.tables.last_mut()
+        {
+            if t.1 > 0 {
+                t.1 -= 1;
+                return Ok(None);
+            }
+            let (li, _, depth) = self.tables.pop().unwrap_or_default();
+            if depth != self.depth {
+                return self.fail(
+                    "E0517",
+                    at,
+                    "`</table>` closes a `ui=\"datatable\"` in another block",
+                    "open and close the table in the same block; put `{{#each}}` around its rows, inside `<tbody>`",
+                );
+            }
+            if !self.lists[li].keys.is_empty() && self.lists[li].load.is_none() {
+                let sp = self.lists[li].span;
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a sortable `ui=\"datatable\"` shows no load",
+                    "write its rows with `{{#each <load>.rows as row}}` inside the table: the sortable headers sort that load",
+                );
+            }
+            return Ok(Some("</div>".into()));
+        }
+        if name == "nav"
+            && let Some(pg) = &mut self.pager
+        {
+            if pg.1 > 0 {
+                pg.1 -= 1;
+                return Ok(None);
+            }
+            let (_, _, _, next, sp) = *pg;
+            self.pager = None;
+            if !next {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    "a paginator without `<a rel=\"next\">`",
+                    "write the link to the next page inside it, `<a rel=\"next\">Next</a>` (and `<a rel=\"first\">First</a>` to go back): Lingot writes their address",
+                );
+            }
+            return Ok(None);
+        }
+        if let Some(c) = self.currents.last_mut()
+            && c.1 == name
+        {
+            if c.2 > 0 {
+                c.2 -= 1;
+                return Ok(None);
+            }
+            let (comp, _, _, seen, sp) = self.currents.pop().unwrap_or(("", String::new(), 0, true, at));
+            if !seen {
+                let (what, fix) = if comp == "steps" {
+                    (
+                        "steps without a current step",
+                        "mark the current step, `<li aria-current=\"step\">`: the steps before it show as done, and a screen reader says which one is current",
+                    )
+                } else {
+                    (
+                        "a breadcrumb without the current page",
+                        "end it with the current page marked, `<li><span aria-current=\"page\">Settings</span></li>` (or `<a ... aria-current=\"page\">`)",
+                    )
+                };
+                return self.fail("E0517", sp, what, fix);
+            }
+        }
+        Ok(None)
+    }
+
     /// Un texte (ou ce qui en tient lieu) dans le `<button>` ou le `<a>`
     /// ouvert : il le nomme, sauf sous un élément caché (rapport n° 47, B6).
     fn mark_text(&mut self) {
@@ -2519,6 +2990,32 @@ impl<'a> P<'a> {
                 sp,
                 "a `sticky` toast that cannot be closed",
                 "write it as a `<dialog>` with an `id` and a close button inside: `<dialog ui=\"toast sticky\" id=\"saved\"><p>Saved.</p><button ui=\"button text\" commandfor=\"saved\" command=\"close\">Close</button></dialog>`",
+            );
+        }
+        if matches!(e.component, "paginator" | "breadcrumb" | "sidenav")
+            && !has("aria-label")
+            && !has("aria-labelledby")
+        {
+            let example = match e.component {
+                "paginator" => "`<nav ui=\"paginator tasks\" aria-label=\"Pages\">`",
+                "breadcrumb" => "`<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\">`",
+                _ => "`<nav ui=\"sidenav\" aria-label=\"Sections\">`",
+            };
+            return self.fail(
+                "E0518",
+                sp,
+                format!("a `<nav ui=\"{}\">` has no name", e.component),
+                format!(
+                    "name it with `aria-label` ({example}) or `aria-labelledby`: a page often has several navigations"
+                ),
+            );
+        }
+        if e.component == "sort" && has("aria-sort") {
+            return self.fail(
+                "E0517",
+                sp,
+                "`aria-sort` on a `ui=\"sort\"` header: Lingot sets it",
+                "remove `aria-sort`: Lingot marks the column the list is sorted by, from the `sort` parameter of the page",
             );
         }
         if e.component == "tabs" && element == "nav" && !has("aria-label") && !has("aria-labelledby") {
@@ -3121,7 +3618,8 @@ fn has_content(nodes: &[TNode]) -> bool {
         TNode::If { then, els, .. } => has_content(then) || has_content(els),
         TNode::Each { body, els, .. } => has_content(body) || has_content(els),
         TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
-        TNode::Form { .. } => false,
+        TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
+        TNode::Form { .. } | TNode::ListHref { .. } => false,
     })
 }
 

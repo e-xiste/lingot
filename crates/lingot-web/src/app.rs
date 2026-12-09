@@ -1565,7 +1565,7 @@ impl App {
         let mut loads = Vec::with_capacity(el.loads.len());
         for load in &el.loads {
             let mut prepared = Vec::with_capacity(1 + load.alts.len());
-            for (vi, srcs, _, _) in load.calls() {
+            for (vi, srcs, _, _, _) in load.calls() {
                 let view = &program.views[vi];
                 let args = srcs
                     .iter()
@@ -2069,44 +2069,58 @@ impl App {
         let mut loads = Vec::with_capacity(page.loads.len());
         for load in &page.loads {
             // Arguments, curseur et taille de page d'une vue du chargement.
-            let mut prepare = |vi: usize, srcs: &[ArgSrc], cursor: Option<usize>, limit: Option<usize>| {
-                let view = &program.views[vi];
-                let args = match srcs
-                    .iter()
-                    .zip(&view.params)
-                    .map(|(a, def)| arg_value(a, def, &params, client.user))
-                    .collect::<Result<Vec<Value>, ExecError>>()
-                {
-                    Ok(args) => args,
-                    Err(e) => return Err(view_page(&e, view)),
-                };
-                let cursor = cursor.and_then(|pi| match &params[pi] {
-                    Value::Text(t) => Some(&**t),
-                    _ => None,
-                });
-                // `limit => :limit` d'une vue `page n max m` ; `null` : la
-                // taille déclarée.
-                let limit = match (limit, view.page_max()) {
-                    (Some(pi), Some(max)) => match &params[pi] {
-                        Value::Int(n) if (1..=max as i64).contains(n) => Some(*n as u64),
-                        Value::Null => None,
-                        // Hors bornes : la taille déclarée et le code du
-                        // paramètre s'il porte `else`, sinon 400.
-                        _ => match page.else_codes[pi].as_deref() {
-                            Some(code) => {
-                                soft = soft.or(Some(code));
-                                None
-                            }
-                            None => return Err(bad_param_page(&bad_limit(max))),
+            let mut prepare =
+                |vi: usize, srcs: &[ArgSrc], cursor: Option<usize>, limit: Option<usize>, sort: Option<usize>| {
+                    let declared = &program.views[vi];
+                    // `sort => :sort` (tranche 3) : la variante de la vue qui sert
+                    // ce tri, choisie parmi celles qu'elle déclare ; jamais un tri
+                    // construit à partir de la valeur.
+                    let key = sort.and_then(|pi| match &params[pi] {
+                        Value::Text(t) => Some(&**t),
+                        _ => None,
+                    });
+                    let Ok(view) = declared.sorted(key) else {
+                        return Err(bad_param_page(&BadParam {
+                            param: page.params[sort.unwrap_or_default()].name.clone(),
+                            expected: declared.sort_expected(),
+                        }));
+                    };
+                    let args = match srcs
+                        .iter()
+                        .zip(&view.params)
+                        .map(|(a, def)| arg_value(a, def, &params, client.user))
+                        .collect::<Result<Vec<Value>, ExecError>>()
+                    {
+                        Ok(args) => args,
+                        Err(e) => return Err(view_page(&e, view)),
+                    };
+                    let cursor = cursor.and_then(|pi| match &params[pi] {
+                        Value::Text(t) => Some(&**t),
+                        _ => None,
+                    });
+                    // `limit => :limit` d'une vue `page n max m` ; `null` : la
+                    // taille déclarée.
+                    let limit = match (limit, view.page_max()) {
+                        (Some(pi), Some(max)) => match &params[pi] {
+                            Value::Int(n) if (1..=max as i64).contains(n) => Some(*n as u64),
+                            Value::Null => None,
+                            // Hors bornes : la taille déclarée et le code du
+                            // paramètre s'il porte `else`, sinon 400.
+                            _ => match page.else_codes[pi].as_deref() {
+                                Some(code) => {
+                                    soft = soft.or(Some(code));
+                                    None
+                                }
+                                None => return Err(bad_param_page(&bad_limit(max))),
+                            },
                         },
-                    },
-                    _ => None,
+                        _ => None,
+                    };
+                    Ok((view, args, cursor, limit))
                 };
-                Ok((view, args, cursor, limit))
-            };
             let caller = Caller::User(client.user);
             let (view, res) = if load.alts.is_empty() {
-                match prepare(load.view, &load.args, load.cursor, load.limit) {
+                match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
                     Ok((view, args, cursor, limit)) => (
                         view,
                         run_view_sharing(&program.schema, &r, view, &args, caller, cursor, limit, now, &spent),
@@ -2117,8 +2131,8 @@ impl App {
             } else {
                 // `or` : la première vue dont la règle admet l'appelant.
                 let mut prepared = Vec::with_capacity(1 + load.alts.len());
-                for (vi, srcs, cursor, limit) in load.calls() {
-                    match prepare(vi, srcs, cursor, limit) {
+                for (vi, srcs, cursor, limit, sort) in load.calls() {
+                    match prepare(vi, srcs, cursor, limit, sort) {
                         Ok(p) => prepared.push(p),
                         Err(_) if anon => return Err(self.login_redirect(live)),
                         Err(resp) => return Err(resp),
@@ -3696,6 +3710,9 @@ impl App {
         let pairs;
         let mut cursor = None;
         let mut limit = None;
+        // `sort` d'une vue `sort (...)` (tranche 3) : une clé qu'elle déclare.
+        let sortable = api.is_view && !program.views[api.target].sorts.is_empty();
+        let mut sort: Option<&str> = None;
         if in_query {
             // Un `delete` ne lit que la chaîne de requête : un corps annoncé
             // serait ignoré, et un paramètre optionnel qu'on croit avoir
@@ -3715,7 +3732,22 @@ impl App {
             };
             let mut cursor_seen = false;
             let mut limit_seen = false;
+            let mut sort_seen = false;
             for (k, v) in &pairs {
+                if k == "sort" && sortable && !sort_seen {
+                    sort_seen = true;
+                    let view = &program.views[api.target];
+                    match view.sorted(Some(v.as_str())) {
+                        Ok(_) => sort = Some(v.as_str()).filter(|c| !c.is_empty()),
+                        Err(()) => {
+                            fault = fault.or(Some(BadParam {
+                                param: "sort".into(),
+                                expected: view.sort_expected(),
+                            }))
+                        }
+                    }
+                    continue;
+                }
                 if k == "cursor" && paged && !cursor_seen {
                     cursor_seen = true;
                     cursor = Some(v.as_str()).filter(|c| !c.is_empty());
@@ -3859,7 +3891,10 @@ impl App {
         }
         let args: Vec<Value> = params.into_iter().flatten().collect();
         if api.is_view {
-            let mut view = &program.views[api.target];
+            // La variante du tri demandé (la clé a été vérifiée plus haut ;
+            // les vues d'un `or` déclarent les mêmes).
+            let pick = |v: usize| program.views[v].sorted(sort).unwrap_or(&program.views[v]);
+            let mut view = pick(api.target);
             let caller = if api.operator {
                 Caller::Operator
             } else {
@@ -3876,7 +3911,7 @@ impl App {
                     let calls: Vec<ViewCall> = std::iter::once(api.target)
                         .chain(api.alts.iter().copied())
                         .map(|v| ViewCall {
-                            view: &program.views[v],
+                            view: pick(v),
                             params: &args,
                             cursor,
                             limit,

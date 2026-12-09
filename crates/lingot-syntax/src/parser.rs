@@ -825,6 +825,26 @@ impl<'a> Parser<'a> {
                 "`max` follows a page size only: end the view with `page 50 max 100` to let the caller choose a page size up to 100 by `limit`; `limit n` is a fixed bound",
             );
         }
+        // `sort (a, b)` : colonnes triables par l'appelant (tranche 3).
+        let mut sort = Vec::new();
+        if self.is_kw("sort") && matches!(self.peek_at(1), Tok::LParen) {
+            self.bump();
+            self.bump();
+            let form = "write `sort (<column>, ...)` with names of projected columns, after `page n` or `limit n`: `... order by p.name, p.id page 20 sort (name, city);`";
+            loop {
+                sort.push(self.ident("a projected column name")?);
+                if !self.eat(&Tok::Comma) {
+                    break;
+                }
+            }
+            self.expect(Tok::RParen, form)?;
+            if self.is_kw("page") || self.is_kw("limit") || self.is_kw("sort") {
+                return self.unexpected(
+                    "`;` or `scan (...)`",
+                    "`sort (...)` follows `page n` or `limit n`, once: `... page 20 sort (name, city) scan (people);`",
+                );
+            }
+        }
         let mut scan = Vec::new();
         if self.is_kw("scan") && matches!(self.peek_at(1), Tok::LParen) {
             self.bump();
@@ -837,10 +857,10 @@ impl<'a> Parser<'a> {
                 }
             }
             self.expect(Tok::RParen, form)?;
-            if self.is_kw("page") || self.is_kw("limit") {
+            if self.is_kw("page") || self.is_kw("limit") || self.is_kw("sort") {
                 return self.unexpected(
                     "`;`",
-                    "`scan (...)` comes last: `... order by s.name, s.id limit 200 scan (services);`",
+                    "`scan (...)` comes last: `... order by s.name, s.id limit 200 sort (name) scan (services);`",
                 );
             }
         }
@@ -854,6 +874,7 @@ impl<'a> Parser<'a> {
             page,
             page_max,
             scan,
+            sort,
         })
     }
 

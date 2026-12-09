@@ -434,6 +434,134 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "short-lived notification in a corner (bottom right by default), for the message after an action (`{{#if request.result.id}}`); fades out after 6 seconds unless `sticky`, stays while hovered; a `sticky` one is a `<dialog>` with an `id` and a button `command=\"close\"`",
     },
+    // Tranche 3 (9 décembre 2026) : données et navigation, en HTML natif.
+    Component {
+        name: "datatable",
+        elements: &["table"],
+        input_types: &[],
+        base: &["ui-datatable"],
+        groups: &[
+            ("striped", &[("striped", "ui-datatable-striped")]),
+            ("gridlines", &[("gridlines", "ui-datatable-gridlines")]),
+            ("hover", &[("hover", "ui-datatable-hover")]),
+            ("size", &[("small", "ui-datatable-sm"), ("large", "ui-datatable-lg")]),
+            ("sticky", &[("sticky", "ui-datatable-sticky")]),
+        ],
+        control: false,
+        about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; it scrolls sideways on a narrow screen; `<th ui=\"sort <column>\">` makes a column sortable",
+    },
+    Component {
+        name: "sort",
+        elements: &["th"],
+        input_types: &[],
+        base: &["ui-datatable-sortable"],
+        groups: &[],
+        control: false,
+        about: "sortable column header of a `ui=\"datatable\"`, `<th ui=\"sort name\">Name</th>`: the column must be in the `sort (...)` of the view; Lingot writes the link and `aria-sort`",
+    },
+    Component {
+        name: "paginator",
+        elements: &["nav"],
+        input_types: &[],
+        base: &["ui-paginator"],
+        groups: &[],
+        control: false,
+        about: "pages of a paged load, `<nav ui=\"paginator tasks\" aria-label=\"Pages\">` holding `<a rel=\"first\">` and `<a rel=\"next\">`: Lingot writes their address, or disables them",
+    },
+    Component {
+        name: "empty",
+        elements: &["div", "section", "p", "td", "li"],
+        input_types: &[],
+        base: &["ui-empty"],
+        groups: &[],
+        control: false,
+        about: "empty state: what a list shows when it has no rows (`{{else}}` of `{{#each}}`), centered, with an icon and a link if wanted",
+    },
+    Component {
+        name: "breadcrumb",
+        elements: &["nav"],
+        input_types: &[],
+        base: &["ui-breadcrumb"],
+        groups: &[],
+        control: false,
+        about: "breadcrumb, `<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\">` holding an `<ol>` of links, the current page marked `aria-current=\"page\"`",
+    },
+    Component {
+        name: "steps",
+        elements: &["ol"],
+        input_types: &[],
+        base: &["ui-steps"],
+        groups: &[("vertical", &[("vertical", "ui-steps-vertical")])],
+        control: false,
+        about: "steps of a process, an `<ol>` of `<li>` (a link or a text each), the current one marked `aria-current=\"step\"`; the steps before it show as done",
+    },
+    Component {
+        name: "progress",
+        elements: &["progress"],
+        input_types: &[],
+        base: &["ui-progressbar"],
+        groups: &[
+            (
+                "severity",
+                &[
+                    ("success", "ui-progressbar-success"),
+                    ("warn", "ui-progressbar-warn"),
+                    ("danger", "ui-progressbar-danger"),
+                ],
+            ),
+            (
+                "size",
+                &[("small", "ui-progressbar-sm"), ("large", "ui-progressbar-lg")],
+            ),
+        ],
+        control: true,
+        about: "progress bar, a native `<progress value=\"..\" max=\"..\">` (without `value`: under way, animated); it needs a label",
+    },
+    Component {
+        name: "meter",
+        elements: &["meter"],
+        input_types: &[],
+        base: &["ui-meter"],
+        groups: &[("size", &[("small", "ui-meter-sm"), ("large", "ui-meter-lg")])],
+        control: true,
+        about: "gauge, a native `<meter value min max low high optimum>`: green in the optimum range, amber, then red; it needs a label",
+    },
+    Component {
+        name: "skeleton",
+        elements: &["div", "span"],
+        input_types: &[],
+        base: &["ui-skeleton"],
+        groups: &[(
+            "shape",
+            &[("circle", "ui-skeleton-circle"), ("text", "ui-skeleton-text")],
+        )],
+        control: false,
+        about: "placeholder shape of content to come (hidden from screen readers), sized with utilities (`h-4 w-48`); `circle`, `text`",
+    },
+    Component {
+        name: "sidenav",
+        elements: &["nav"],
+        input_types: &[],
+        base: &["ui-sidenav"],
+        groups: &[],
+        control: false,
+        about: "side navigation, a named `<nav>` of links (current one `aria-current=\"page\"`), with `<p>` headings and `<hr>` separators",
+    },
+];
+
+/// Composants dont le premier mot après le nom est un argument : la colonne
+/// d'un en-tête triable, le chargement d'une pagination.
+const ARGUMENT: &[(&str, &str, &str)] = &[
+    (
+        "sort",
+        "a column name",
+        "write the column after `sort`, as named in the `sort (...)` of the view: `<th ui=\"sort name\">Name</th>`",
+    ),
+    (
+        "paginator",
+        "a load name",
+        "write the name of the paged load after `paginator`: `<nav ui=\"paginator tasks\" aria-label=\"Pages\">`",
+    ),
 ];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
@@ -466,6 +594,18 @@ const ALIASES: &[(&str, &str)] = &[
     ("pi", "icon"),
     ("notification", "toast"),
     ("snackbar", "toast"),
+    ("table", "datatable"),
+    ("treetable", "datatable"),
+    ("pagination", "paginator"),
+    ("pager", "paginator"),
+    ("stepper", "steps"),
+    ("progressbar", "progress"),
+    ("knob", "meter"),
+    ("gauge", "meter"),
+    ("placeholder", "skeleton"),
+    ("emptystate", "empty"),
+    ("panelmenu", "sidenav"),
+    ("sidemenu", "sidenav"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -481,6 +621,9 @@ pub struct Expanded {
     /// Une icône : les attributs de son `<svg>` (posés par Lingot, que
     /// l'auteur n'écrit pas) et son contenu, `<path d="..."/>`.
     pub svg: Option<(Vec<(&'static str, String)>, String)>,
+    /// L'argument d'un composant qui en prend un (tranche 3) : la colonne de
+    /// `sort`, le chargement de `paginator`.
+    pub arg: Option<String>,
 }
 
 /// Attributs d'un `<svg ui="icon">` que Lingot pose.
@@ -613,6 +756,20 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
     }
     let mut classes: Vec<&'static str> = comp.base.to_vec();
     let mut taken: Vec<(&str, &str)> = Vec::new();
+    let mut arg = None;
+    if let Some((_, what, fix)) = ARGUMENT.iter().find(|a| a.0 == comp.name) {
+        let Some(a) = words.next() else {
+            return Err((format!("`ui=\"{}\"` needs {what}", comp.name), fix.to_string()));
+        };
+        let ok = a.starts_with(|c: char| c.is_ascii_lowercase())
+            && a.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            && a.len() <= 64;
+        if !ok {
+            return Err((format!("`{}` is not {what}", crate::shown(a)), fix.to_string()));
+        }
+        arg = Some(a.to_string());
+    }
     // Une icône : son nom d'abord.
     let mut icon: Option<&'static crate::icons::Icon> = None;
     if comp.name == "icon" {
@@ -701,6 +858,8 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             attrs.push(("popover", "auto"));
         }
         "tooltip" if !has("position") => classes.insert(1, "ui-tooltip-top"),
+        "sort" => attrs.push(("scope", "col")),
+        "skeleton" => attrs.push(("aria-hidden", "true")),
         "toast" => {
             let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);
             if sev.is_none() {
@@ -757,6 +916,7 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         control: comp.control,
         attrs,
         svg,
+        arg,
     })
 }
 
@@ -867,6 +1027,42 @@ mod tests {
         assert!(fix.contains("`ui=\"input\"`"), "{fix}");
         let (_, fix) = expand("input", "textarea", None).unwrap_err();
         assert!(fix.contains("use `textarea`"), "{fix}");
+    }
+
+    #[test]
+    fn data_and_navigation_components() {
+        let t = expand("datatable striped hover small sticky", "table", None).unwrap();
+        assert_eq!(
+            t.classes,
+            vec![
+                "ui-datatable",
+                "ui-datatable-striped",
+                "ui-datatable-hover",
+                "ui-datatable-sm",
+                "ui-datatable-sticky"
+            ]
+        );
+        let s = expand("sort name", "th", None).unwrap();
+        assert_eq!(s.arg.as_deref(), Some("name"));
+        assert_eq!(s.attrs, vec![("scope", "col")]);
+        let (msg, fix) = expand("sort", "th", None).unwrap_err();
+        assert_eq!(msg, "`ui=\"sort\"` needs a column name");
+        assert!(fix.contains("sort (...)"), "{fix}");
+        let (msg, _) = expand("sort Name;", "th", None).unwrap_err();
+        assert!(msg.contains("is not a column name"), "{msg}");
+        assert_eq!(
+            expand("paginator tasks", "nav", None).unwrap().arg.as_deref(),
+            Some("tasks")
+        );
+        assert_eq!(
+            expand("skeleton circle", "div", None).unwrap().attrs,
+            vec![("aria-hidden", "true")]
+        );
+        assert!(expand("progress", "progress", None).unwrap().control);
+        let (_, fix) = expand("stepper", "ol", None).unwrap_err();
+        assert!(fix.starts_with("did you mean `steps`?"), "{fix}");
+        let (_, fix) = expand("datatable", "div", None).unwrap_err();
+        assert!(fix.contains("`<table>`"), "{fix}");
     }
 
     #[test]

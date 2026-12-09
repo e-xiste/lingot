@@ -1,0 +1,74 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/"><svg ui="icon home"></svg><span class="sr-only">Overview</span></a></li>
+    <li><a href="/">Components</a></li>
+    <li><span aria-current="page">Navigation and progress</span></li>
+  </ol>
+</nav>
+<h1 class="text-3xl font-bold">Navigation and progress</h1>
+
+<div class="grid gap-6 md:grid-cols-4">
+  <nav ui="sidenav" aria-label="Sections" class="md:col-span-1">
+    <p>Project</p>
+    <a href="/navigation" aria-current="page"><svg ui="icon objects-column"></svg> Dashboard</a>
+    <a href="/countries"><svg ui="icon table"></svg> Countries</a>
+    <a href="/booking"><svg ui="icon calendar"></svg> Booking</a>
+    <hr>
+    <p>Account</p>
+    <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+  </nav>
+
+  <div class="flex flex-col gap-6 md:col-span-3">
+    <section ui="card" class="flex flex-col gap-4" aria-labelledby="steps-title">
+      <h2 id="steps-title" class="text-xl font-semibold">Steps</h2>
+      <ol ui="steps">
+        <li><a href="/navigation">Cart</a></li>
+        <li><a href="/navigation">Shipping</a></li>
+        <li aria-current="step"><span>Payment</span></li>
+        <li><span>Review</span></li>
+      </ol>
+      <ol ui="steps vertical">
+        <li><span>Account created</span></li>
+        <li aria-current="step"><span>Email confirmed</span></li>
+        <li><span>First project</span></li>
+      </ol>
+    </section>
+
+    <section ui="card" class="flex flex-col gap-4" aria-labelledby="progress-title">
+      <h2 id="progress-title" class="text-xl font-semibold">Progress and gauges</h2>
+      <label ui="label" for="upload">Upload, 62 %</label>
+      <progress ui="progress" id="upload" max="100" value="62">62 %</progress>
+      <label ui="label" for="done">Tasks done, 9 of 10</label>
+      <progress ui="progress success small" id="done" max="10" value="9">9 of 10</progress>
+      <label ui="label" for="pending">Waiting for the server</label>
+      <progress ui="progress" id="pending">Waiting</progress>
+      <div class="grid gap-4 sm:grid-cols-3">
+        <label ui="label">Disk, 30 % used <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="30">30 %</meter></label>
+        <label ui="label">Disk, 80 % used <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="80">80 %</meter></label>
+        <label ui="label">Disk, 96 % used <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="96">96 %</meter></label>
+      </div>
+    </section>
+
+    <section ui="card" class="flex flex-col gap-4" aria-labelledby="skeleton-title">
+      <h2 id="skeleton-title" class="text-xl font-semibold">Skeleton</h2>
+      <div class="flex items-center gap-3">
+        <div ui="skeleton circle" class="size-12"></div>
+        <div class="flex flex-1 flex-col gap-2">
+          <div ui="skeleton text" class="w-1/2"></div>
+          <div ui="skeleton text" class="w-3/4"></div>
+        </div>
+      </div>
+      <div ui="skeleton" class="h-32 w-full"></div>
+    </section>
+
+    <section ui="card" aria-labelledby="empty-title">
+      <h2 id="empty-title" class="text-xl font-semibold">Empty state</h2>
+      <div ui="empty">
+        <svg ui="icon inbox xlarge"></svg>
+        <p class="font-semibold">No message yet</p>
+        <p>Messages from your team will show here.</p>
+        <a ui="button small" href="/settings"><svg ui="icon plus"></svg> Invite someone</a>
+      </div>
+    </section>
+  </div>
+</div>

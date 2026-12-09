@@ -1,0 +1,32 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/"><svg ui="icon home"></svg><span class="sr-only">Overview</span></a></li>
+    <li><a href="/countries">Countries</a></li>
+    <li><span aria-current="page">{{country.name}}</span></li>
+  </ol>
+</nav>
+<div class="flex items-center gap-4">
+  <span class="text-5xl" aria-hidden="true">{{country.flag}}</span>
+  <div class="flex flex-col gap-1">
+    <h1 class="text-3xl font-bold">{{country.name}}</h1>
+    {{#if country.official_name}}<p class="text-surface-500 dark:text-surface-400">{{country.official_name}}</p>{{/if}}
+  </div>
+</div>
+<section ui="card" class="grid gap-4 sm:grid-cols-2" aria-labelledby="codes-title">
+  <h2 id="codes-title" class="text-xl font-semibold sm:col-span-2">Codes</h2>
+  <dl class="grid grid-cols-2 gap-2">
+    <dt class="text-surface-500 dark:text-surface-400">Alpha-2</dt><dd><span ui="tag">{{country.alpha2}}</span></dd>
+    <dt class="text-surface-500 dark:text-surface-400">Alpha-3</dt><dd>{{country.alpha3}}</dd>
+    <dt class="text-surface-500 dark:text-surface-400">Numeric</dt><dd>{{country.code}}</dd>
+  </dl>
+  <dl class="grid grid-cols-2 gap-2">
+    <dt class="text-surface-500 dark:text-surface-400">Region</dt><dd>{{country.region}}</dd>
+    <dt class="text-surface-500 dark:text-surface-400">Main time zone</dt><dd>{{country.zone}}</dd>
+    <dt class="text-surface-500 dark:text-surface-400">Time zones</dt><dd>{{country.zones}}</dd>
+  </dl>
+  <div class="flex flex-col gap-2 sm:col-span-2">
+    <label ui="label" for="zones-meter">Time zones, out of the 29 of the United States</label>
+    <meter ui="meter" id="zones-meter" min="0" max="29" low="4" high="12" optimum="1" value="{{country.zones}}">{{country.zones}}</meter>
+  </div>
+</section>
+<div><a ui="button outlined secondary" href="/countries"><svg ui="icon arrow-left"></svg> Back to the list</a></div>

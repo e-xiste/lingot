@@ -128,6 +128,10 @@ pub struct ViewDecl {
     /// `scan (t1, t2)` en fin de vue : tables que la vue déclare parcourir
     /// sans égalité qui les borne. Vide sans la déclaration.
     pub scan: Vec<Ident>,
+    /// `sort (nom, ...)` (tranche 3, 9 décembre 2026) : colonnes projetées
+    /// par lesquelles l'appelant peut trier, dans les deux sens, par le
+    /// paramètre implicite `sort`. Vide sans la déclaration.
+    pub sort: Vec<Ident>,
 }
 
 /// Condition d'entrée d'une vue : même forme que le `check` d'une action,

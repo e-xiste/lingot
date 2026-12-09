@@ -23,36 +23,35 @@ pub struct Module {
 }
 
 /// Les modules, dans l'ordre où une page les charge.
-pub const MODULES: &[Module] = &[Module {
-    name: "combobox",
-    class: "ui-select-filter",
-    classes: &[
-        "ui-combobox",
-        "ui-combobox-fluid",
-        "ui-combobox-input",
-        "ui-combobox-list",
-        "ui-combobox-option",
-        "ui-combobox-group",
-        "ui-combobox-more",
-        "ui-combobox-chosen",
-        "ui-inputtext",
-        "ui-inputtext-sm",
-        "ui-inputtext-lg",
-        "ui-inputtext-fluid",
-    ],
-    js: include_str!("../data/js/combobox.js"),
-}, Module {
-    // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
-    // `<input type="date">` (`ui="input calendar"`), actif en pointeur fin.
-    name: "datepicker",
-    class: "ui-datepicker",
-    classes: &[
-        "ui-datepicker-wrap",
-        "ui-datepicker-button",
-        "ui-datepicker-panel",
-    ],
-    js: include_str!("../data/js/datepicker.js"),
-}];
+pub const MODULES: &[Module] = &[
+    Module {
+        name: "combobox",
+        class: "ui-select-filter",
+        classes: &[
+            "ui-combobox",
+            "ui-combobox-fluid",
+            "ui-combobox-input",
+            "ui-combobox-list",
+            "ui-combobox-option",
+            "ui-combobox-group",
+            "ui-combobox-more",
+            "ui-combobox-chosen",
+            "ui-inputtext",
+            "ui-inputtext-sm",
+            "ui-inputtext-lg",
+            "ui-inputtext-fluid",
+        ],
+        js: include_str!("../data/js/combobox.js"),
+    },
+    Module {
+        // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
+        // `<input type="date">` (`ui="input calendar"`), actif en pointeur fin.
+        name: "datepicker",
+        class: "ui-datepicker",
+        classes: &["ui-datepicker-wrap", "ui-datepicker-button", "ui-datepicker-panel"],
+        js: include_str!("../data/js/datepicker.js"),
+    },
+];
 
 /// Le module qu'appelle une classe de composant.
 pub fn for_class(class: &str) -> Option<&'static Module> {

@@ -2693,10 +2693,23 @@ pub fn explain(p: &Program, view: &str) -> Option<Explain> {
         ex.sub(&k.cond, &v.params, 1);
     }
     ex.query(&v.query, &v.params, 0);
+    // `sort (...)` (tranche 3) : le plan de chaque tri que l'appelant peut
+    // choisir, chacun avec son index.
+    for (key, sv) in &v.sorts {
+        ex.line(0, format!("Sort `{key}` (parameter `sort={key}`)"));
+        ex.query(&sv.query, &sv.params, 1);
+    }
+    let rows_read_bound = v
+        .sorts
+        .iter()
+        .fold(bound(&v.query), |b, (_, sv)| match (b, bound(&sv.query)) {
+            (Some(a), Some(c)) => Some(a.max(c)),
+            _ => None,
+        });
     Some(Explain {
         plan: ex.lines,
         indexes: ex.indexes.into_iter().collect(),
-        rows_read_bound: bound(&v.query),
+        rows_read_bound,
         full_scan: v.policy == Policy::Operator && {
             let mut scans = BTreeSet::new();
             query_scans(p, &v.query, &mut scans);

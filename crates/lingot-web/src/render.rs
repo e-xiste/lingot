@@ -1,7 +1,7 @@
 //! Rendu d'une page : exécution des instructions du gabarit compilé. Le
 //! contexte d'échappement de chaque sortie a été fixé à la compilation.
 
-use crate::text::{esc_attr, esc_text, pct_encode};
+use crate::text::{esc_attr, esc_text, parse_pairs, pct_encode};
 use lingot_check::ir::*;
 use lingot_store::value::write_text;
 use std::borrow::Cow;
@@ -157,6 +157,42 @@ impl<'a> Render<'a> {
         }
     }
 
+    /// Tranche 3 : `?` et la chaîne de requête de la page, sans les
+    /// paramètres `drop` ni ceux que `set` récrit, ni les valeurs vides
+    /// (`null` pour la page), puis `set`. Chaque nom et chaque valeur est
+    /// décodé puis encodé en pourcent : rien d'autre que `[A-Za-z0-9-._~%=&]`
+    /// n'est écrit dans l'attribut.
+    fn query(&self, drop: &[String], set: &[(String, QueryValue)], out: &mut String) {
+        out.push('?');
+        let mut first = true;
+        let mut pair = |k: &str, v: &str, out: &mut String| {
+            if !first {
+                out.push_str("&amp;");
+            }
+            first = false;
+            pct_encode(k, out);
+            out.push('=');
+            pct_encode(v, out);
+        };
+        let q = self.back.split_once('?').map_or("", |(_, q)| q);
+        for (k, v) in parse_pairs(q).unwrap_or_default() {
+            if v.is_empty() || drop.contains(&k) || set.iter().any(|s| s.0 == k) {
+                continue;
+            }
+            pair(&k, &v, out);
+        }
+        for (k, v) in set {
+            match v {
+                QueryValue::Text(t) => pair(k, t, out),
+                QueryValue::Cursor(load) => {
+                    if let LoadData::Rows(_, Some(c)) = &self.loads[*load] {
+                        pair(k, c, out);
+                    }
+                }
+            }
+        }
+    }
+
     fn ops(&self, ops: &'a [Op], vars: &mut Vec<&'a [Value]>, forms: &mut Forms, out: &mut String) {
         for op in ops {
             match op {
@@ -229,6 +265,7 @@ impl<'a> Render<'a> {
                         }
                     }
                 }
+                Op::Query { drop, set } => self.query(drop, set, out),
                 Op::Form {
                     action,
                     attrs,

@@ -932,6 +932,13 @@ pub struct View {
     pub query: Query,
     pub out: Vec<Field>,
     pub nslots: usize,
+    /// `sort (...)` (tranche 3, 9 décembre 2026) : (clé, vue), une par
+    /// colonne et par sens (`name`, `-name`). Chaque vue est celle-ci, son
+    /// tri remplacé, sans `sorts`. Vide sans la déclaration.
+    pub sorts: Vec<(String, View)>,
+    /// La clé que l'ordre écrit sert déjà, si sa première colonne est
+    /// triable : la colonne montrée triée quand `sort` est absent.
+    pub default_sort: Option<String>,
 }
 
 /// Condition d'entrée d'une vue. Elle échoue si `cond` ne vaut pas `true`
@@ -982,6 +989,21 @@ impl Query {
 }
 
 impl View {
+    /// La vue qui sert le tri `key` (`name`, `-name`) ; `None` (tri absent ou
+    /// vide) : elle-même. `Err` : une clé qu'elle ne déclare pas.
+    pub fn sorted(&self, key: Option<&str>) -> Result<&View, ()> {
+        match key.filter(|k| !k.is_empty()) {
+            None => Ok(self),
+            Some(k) => self.sorts.iter().find(|s| s.0 == k).map(|s| &s.1).ok_or(()),
+        }
+    }
+
+    /// Ce qu'attend le paramètre `sort` de cette vue, pour un message.
+    pub fn sort_expected(&self) -> String {
+        let keys: Vec<&str> = self.sorts.iter().map(|s| s.0.as_str()).collect();
+        format!("one of {}", keys.join(", "))
+    }
+
     pub fn paged(&self) -> bool {
         self.query.page.is_some()
     }
@@ -1371,6 +1393,9 @@ pub struct Load {
     /// :limit`), pour une vue `page n max m` ; `null` vaut la taille par
     /// défaut.
     pub limit: Option<usize>,
+    /// Paramètre `text` de la page qui choisit le tri (`sort => :sort`) d'une
+    /// vue `sort (...)` ; `null` vaut l'ordre de la vue.
+    pub sort: Option<usize>,
     /// `load x = a(...) or b(...)` : les vues suivantes, essayées dans
     /// l'ordre quand la règle de la précédente refuse l'appelant. Vide pour
     /// un chargement ordinaire.
@@ -1388,13 +1413,19 @@ pub struct LoadAlt {
     pub args: Vec<ArgSrc>,
     pub cursor: Option<usize>,
     pub limit: Option<usize>,
+    pub sort: Option<usize>,
 }
 
 impl Load {
-    /// Les vues du chargement, dans l'ordre où elles sont essayées.
-    pub fn calls(&self) -> impl Iterator<Item = (usize, &[ArgSrc], Option<usize>, Option<usize>)> {
-        std::iter::once((self.view, self.args.as_slice(), self.cursor, self.limit))
-            .chain(self.alts.iter().map(|a| (a.view, a.args.as_slice(), a.cursor, a.limit)))
+    /// Les vues du chargement, dans l'ordre où elles sont essayées : (vue,
+    /// arguments, curseur, taille, tri).
+    #[allow(clippy::type_complexity)]
+    pub fn calls(&self) -> impl Iterator<Item = (usize, &[ArgSrc], Option<usize>, Option<usize>, Option<usize>)> {
+        std::iter::once((self.view, self.args.as_slice(), self.cursor, self.limit, self.sort)).chain(
+            self.alts
+                .iter()
+                .map(|a| (a.view, a.args.as_slice(), a.cursor, a.limit, a.sort)),
+        )
     }
 }
 
@@ -1613,6 +1644,22 @@ pub enum Op {
         args: Vec<(Src, ColType)>,
         ctx: EscCtx,
     },
+    /// Tranche 3 : une adresse `?...` faite de la chaîne de requête de la
+    /// page, sans les paramètres `drop`, suivie de `set`. Écrite dans un
+    /// attribut d'URL, encodée.
+    Query {
+        drop: Vec<String>,
+        set: Vec<(String, QueryValue)>,
+    },
+}
+
+/// Valeur d'un paramètre écrit par [`Op::Query`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum QueryValue {
+    /// Une clé fixée à la compilation (un tri déclaré).
+    Text(String),
+    /// Le curseur suivant du chargement.
+    Cursor(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]

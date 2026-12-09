@@ -1409,6 +1409,8 @@ pub(crate) fn params(c: &mut Compiler, list: &[ast::Param], reserved: &[&str]) -
                 format!("parameter name `{}` is reserved here", p.name.name),
                 if p.name.name == "limit" {
                     "a `page n max m` view receives `limit` implicitly; do not declare it"
+                } else if p.name.name == "sort" {
+                    "a view with `sort (...)` receives `sort` implicitly; do not declare it"
                 } else {
                     "a paged view receives `cursor` implicitly; do not declare it"
                 },
@@ -1814,10 +1816,14 @@ fn compile_policy(
 pub(crate) const OPERATOR_SECTION_FIX: &str = "add to lingot.toml: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`; a request then reaches `operator` views and actions only with that header set to the value of that environment variable";
 
 fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>) -> Option<View> {
-    let reserved: &[&str] = match (v.page, v.page_max) {
-        (Some(_), Some(_)) => &["cursor", "limit"],
-        (Some(_), None) => &["cursor"],
-        _ => &[],
+    let policy_decl = policy;
+    let reserved: &[&str] = match (v.page, v.page_max, v.sort.is_empty()) {
+        (Some(_), Some(_), true) => &["cursor", "limit"],
+        (Some(_), None, true) => &["cursor"],
+        (_, _, true) => &[],
+        (Some(_), Some(_), false) => &["cursor", "limit", "sort"],
+        (Some(_), None, false) => &["cursor", "sort"],
+        (_, _, false) => &["sort"],
     };
     let prm = params(c, &v.params, reserved);
     let no_files = no_file_params(c, &v.params, "view") & no_else_params(c, &v.params, "view");
@@ -1992,7 +1998,10 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
             ok = false;
         }
     }
-    ok.then(|| View {
+    if !ok {
+        return None;
+    }
+    let mut view = View {
         name: name.clone(),
         params: prm,
         returns_one: v.returns_one,
@@ -2003,7 +2012,246 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
         query: p.query,
         out: p.fields,
         nslots: unit.nslots,
-    })
+        sorts: Vec::new(),
+        default_sort: None,
+    };
+    if !v.sort.is_empty() {
+        let (sorts, default) = view_sorts(c, v, policy_decl, &view)?;
+        view.nslots = sorts.iter().map(|s| s.1.nslots).fold(view.nslots, usize::max);
+        view.sorts = sorts;
+        view.default_sort = default;
+    }
+    Some(view)
+}
+
+/// Plus de colonnes triables par une vue : chacune donne deux plans, et deux
+/// index pour une vue paginée.
+const SORT_MAX: usize = 8;
+
+/// `sort (a, b, ...)` d'une vue (tranche 3, 9 décembre 2026) : une variante
+/// compilée par colonne et par sens, `a` (croissant) et `-a`
+/// (décroissant). Chaque variante est la vue même, son `order by` remplacé :
+/// pour une vue `page`, `x.a [desc], x.id [desc]`, servi par un index déduit
+/// comme tout tri paginé ; pour une vue `limit`, `a [desc]` puis l'ordre
+/// écrit, trié en mémoire. Le tri n'est jamais construit à partir d'une
+/// donnée : l'appelant choisit une variante parmi celles-ci. Rend aussi la
+/// clé que l'ordre écrit sert déjà (`a` ou `-a`), s'il commence par une
+/// colonne triable.
+fn view_sorts(
+    c: &mut Compiler,
+    v: &ast::ViewDecl,
+    policy: Option<&ast::PolicyDecl>,
+    view: &View,
+) -> Option<(Vec<(String, View)>, Option<String>)> {
+    let vname = &v.name.name;
+    let first = v.sort.first().map_or(v.name.span, |i| i.span);
+    let fault = |c: &mut Compiler, sp: Span, msg: String, fix: String| {
+        c.err("E0410", sp, msg, fix);
+        None
+    };
+    if v.returns_one {
+        return fault(
+            c,
+            first,
+            format!("view `{vname}` returns one row: there is nothing to sort"),
+            "remove `sort (...)`; only a view with `page n` or `limit n` lets the caller choose its order".into(),
+        );
+    }
+    if let Some(st) = view.query.steps.first()
+        && matches!(st.access, Access::Search { .. })
+    {
+        return fault(
+            c,
+            first,
+            format!("view `{vname}` searches: its order is the one of the search"),
+            "remove `sort (...)`: a view with `matches(...)`, `within(...)` or `inside(...)` keeps the order the search allows (`rank desc, x.id desc` or `x.id desc`); write a second view without the search to sort a plain list".into(),
+        );
+    }
+    if v.sort.len() > SORT_MAX {
+        return fault(
+            c,
+            v.sort[SORT_MAX].span,
+            format!("view `{vname}` sorts by more than {SORT_MAX} columns"),
+            format!(
+                "keep at most {SORT_MAX} columns in `sort (...)`: each one adds two plans, and two indexes to a paged view"
+            ),
+        );
+    }
+    let paged = v.page.is_some();
+    let alias = &v.select.from.alias.name;
+    // Nom de sortie de chaque colonne projetée : l'alias, sinon le nom de la
+    // colonne nue.
+    let out_name = |it: &ast::SelectItem| -> Option<String> {
+        if it.object.is_some() {
+            return None;
+        }
+        match (&it.alias, &it.expr.kind) {
+            (Some(a), _) => Some(a.name.clone()),
+            (None, ExprKind::Column { name, .. }) => Some(name.clone()),
+            _ => None,
+        }
+    };
+    let names: Vec<String> = v.select.items.iter().filter_map(&out_name).collect();
+    let mut seen: Vec<&str> = Vec::new();
+    let mut keys: Vec<(&ast::Ident, ast::Expr)> = Vec::new();
+    for id in &v.sort {
+        let key = id.name.as_str();
+        if seen.contains(&key) {
+            return fault(
+                c,
+                id.span,
+                format!("column `{key}` is written twice in `sort (...)`"),
+                "name each column once: it sorts both ways (`?sort=name` and `?sort=-name`)".into(),
+            );
+        }
+        seen.push(key);
+        let Some(item) = v.select.items.iter().find(|it| out_name(it).as_deref() == Some(key)) else {
+            let near = lingot_ui::components::closest(key, names.iter().map(|n| n.as_str()));
+            let list = names.iter().map(|n| format!("`{n}`")).collect::<Vec<_>>().join(", ");
+            return fault(
+                c,
+                id.span,
+                format!("view `{vname}` projects no column `{key}` to sort by"),
+                match near {
+                    Some(n) => format!("did you mean `{n}`? `sort (...)` names projected columns: {list}"),
+                    None => format!("`sort (...)` names projected columns: {list}"),
+                },
+            );
+        };
+        let sub = matches!(item.expr.kind, ExprKind::Scalar(_) | ExprKind::Array(_));
+        if sub {
+            return fault(
+                c,
+                id.span,
+                format!("column `{key}` of view `{vname}` is computed by a subquery: it cannot be sorted"),
+                "sort by a column of the rows themselves; a total per row (`(select count(*) ...)`) or an `array(...)` is not a sort key".into(),
+            );
+        }
+        let expr = if paged {
+            match &item.expr.kind {
+                ExprKind::Column { table, name } if table.as_deref().is_none_or(|t| t == alias) && name != "id" => {
+                    ast::Expr {
+                        kind: ExprKind::Column {
+                            table: Some(alias.clone()),
+                            name: name.clone(),
+                        },
+                        span: id.span,
+                    }
+                }
+                ExprKind::Column { name, .. } if name == "id" => {
+                    return fault(
+                        c,
+                        id.span,
+                        format!("column `{key}` of view `{vname}` is an `id`"),
+                        "remove it from `sort (...)`: the order by `id` is the order of creation, already the tie-break of every sort".into(),
+                    );
+                }
+                _ => {
+                    return fault(
+                        c,
+                        id.span,
+                        format!(
+                            "column `{key}` of paged view `{vname}` is not a column of its first table `{}`",
+                            v.select.from.table.name
+                        ),
+                        format!(
+                            "a paged view sorts by an index of its first table: sort by a column `{alias}.<col>`, or end the view with `limit n` to sort in memory"
+                        ),
+                    );
+                }
+            }
+        } else {
+            // Vue à `limit` : tri en mémoire, par l'alias s'il y en a un
+            // (un agrégat se trie par son alias), sinon par la colonne.
+            match &item.alias {
+                Some(a) => ast::Expr {
+                    kind: ExprKind::Column {
+                        table: None,
+                        name: a.name.clone(),
+                    },
+                    span: id.span,
+                },
+                None => ast::Expr {
+                    span: id.span,
+                    ..item.expr.clone()
+                },
+            }
+        };
+        keys.push((id, expr));
+    }
+    // Clé que l'ordre écrit sert déjà : sa première colonne, si elle est
+    // triable dans le même sens que la variante.
+    let same = |a: &ast::Expr, b: &ast::Expr| match (&a.kind, &b.kind) {
+        (ExprKind::Column { table: ta, name: na }, ExprKind::Column { table: tb, name: nb }) => {
+            na == nb && ta.as_deref().unwrap_or(alias) == tb.as_deref().unwrap_or(alias)
+        }
+        _ => false,
+    };
+    let default = v.select.order_by.first().and_then(|o| {
+        keys.iter().find(|(_, e)| same(e, &o.expr)).map(|(id, _)| {
+            if o.desc {
+                format!("-{}", id.name)
+            } else {
+                id.name.clone()
+            }
+        })
+    });
+    let mut out = Vec::new();
+    let mut ok = true;
+    for (id, expr) in keys {
+        for desc in [false, true] {
+            let mut order = vec![ast::OrderItem {
+                expr: expr.clone(),
+                desc,
+                nulls_first: None,
+            }];
+            if paged {
+                order.push(ast::OrderItem {
+                    expr: ast::Expr {
+                        kind: ExprKind::Column {
+                            table: Some(alias.clone()),
+                            name: "id".into(),
+                        },
+                        span: id.span,
+                    },
+                    desc,
+                    nulls_first: None,
+                });
+            } else {
+                order.extend(v.select.order_by.iter().filter(|o| !same(&o.expr, &expr)).cloned());
+            }
+            let mut d = v.clone();
+            d.sort = Vec::new();
+            d.select.order_by = order;
+            let before = c.errs.len();
+            match compile_view(c, &d, policy) {
+                Some(var) if c.errs.len() == before => {
+                    let key = if desc { format!("-{}", id.name) } else { id.name.clone() };
+                    out.push((key, var));
+                }
+                _ => {
+                    // L'erreur du tri est dite par la variante (E0403...) :
+                    // une phrase de plus nomme la colonne de `sort (...)`.
+                    if c.errs.len() == before {
+                        c.err(
+                            "E0410",
+                            id.span,
+                            format!("view `{vname}` cannot be sorted by `{}`", id.name),
+                            "remove the column from `sort (...)`",
+                        );
+                    }
+                    ok = false;
+                }
+            }
+            if !ok {
+                break;
+            }
+        }
+        if !ok {
+            return None;
+        }
+    }
+    Some((out, default))
 }
 
 /// Une recherche sans égalité qui la borne (paramètre ou session) lit toute

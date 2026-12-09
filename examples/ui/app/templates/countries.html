@@ -1,0 +1,86 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/"><svg ui="icon home"></svg><span class="sr-only">Overview</span></a></li>
+    <li><span aria-current="page">Countries</span></li>
+  </ol>
+</nav>
+<div class="flex flex-col gap-2">
+  <h1 class="text-3xl font-bold">Countries</h1>
+  <p class="text-surface-500 dark:text-surface-400">The 249 entries of ISO 3166-1. Sorting, filtering and pages go through the address: no script, and every state has a link.</p>
+</div>
+{{#if request.error}}<div ui="message warn">That filter is not valid: the list shows every region.</div>{{/if}}
+
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="countries-title">
+  <h2 id="countries-title" class="sr-only">List</h2>
+  <form method="get" action="/countries" class="grid gap-3 sm:grid-cols-4 sm:items-end">
+    <label ui="label" class="sm:col-span-2">Name <input ui="input fluid" type="search" name="q" value="{{params.q}}" placeholder="France, Japan…"></label>
+    <label ui="label">Region
+      <select ui="select fluid" name="region">
+        <option value="">Every region</option>
+        {{#if params.region == 'africa'}}<option value="africa" selected>Africa</option>{{else}}<option value="africa">Africa</option>{{/if}}
+        {{#if params.region == 'america'}}<option value="america" selected>America</option>{{else}}<option value="america">America</option>{{/if}}
+        {{#if params.region == 'antarctica'}}<option value="antarctica" selected>Antarctica</option>{{else}}<option value="antarctica">Antarctica</option>{{/if}}
+        {{#if params.region == 'arctic'}}<option value="arctic" selected>Arctic</option>{{else}}<option value="arctic">Arctic</option>{{/if}}
+        {{#if params.region == 'asia'}}<option value="asia" selected>Asia</option>{{else}}<option value="asia">Asia</option>{{/if}}
+        {{#if params.region == 'atlantic'}}<option value="atlantic" selected>Atlantic</option>{{else}}<option value="atlantic">Atlantic</option>{{/if}}
+        {{#if params.region == 'australia'}}<option value="australia" selected>Australia</option>{{else}}<option value="australia">Australia</option>{{/if}}
+        {{#if params.region == 'europe'}}<option value="europe" selected>Europe</option>{{else}}<option value="europe">Europe</option>{{/if}}
+        {{#if params.region == 'indian'}}<option value="indian" selected>Indian Ocean</option>{{else}}<option value="indian">Indian Ocean</option>{{/if}}
+        {{#if params.region == 'pacific'}}<option value="pacific" selected>Pacific</option>{{else}}<option value="pacific">Pacific</option>{{/if}}
+      </select>
+    </label>
+    <label ui="label">Rows
+      <select ui="select fluid" name="limit">
+        {{#if params.limit == 25}}<option value="10">10</option><option selected>25</option><option>50</option>{{else}}{{#if params.limit == 50}}<option value="10">10</option><option>25</option><option selected>50</option>{{else}}<option value="10" selected>10</option><option>25</option><option>50</option>{{/if}}{{/if}}
+      </select>
+    </label>
+    <input type="hidden" name="sort" value="{{params.sort}}">
+    <div class="flex gap-2 sm:col-span-4">
+      <button ui="button"><svg ui="icon search"></svg> Filter</button>
+      <a ui="button text secondary" href="/countries">Reset</a>
+    </div>
+  </form>
+
+  <table ui="datatable striped hover">
+    <caption class="sr-only">Countries, sorted by the column marked in its header</caption>
+    <thead>
+      <tr>
+        <th><span class="sr-only">Flag</span></th>
+        <th ui="sort name">Name</th>
+        <th ui="sort alpha2">Alpha-2</th>
+        <th>Alpha-3</th>
+        <th ui="sort code" class="text-right">Code</th>
+        <th ui="sort region">Region</th>
+        <th ui="sort zones" class="text-right">Time zones</th>
+        <th><span class="sr-only">Actions</span></th>
+      </tr>
+    </thead>
+    <tbody>
+      {{#each countries.rows as c}}
+      <tr>
+        <td class="text-xl" aria-hidden="true">{{c.flag}}</td>
+        <td class="font-medium">{{c.name}}</td>
+        <td><span ui="tag secondary">{{c.alpha2}}</span></td>
+        <td>{{c.alpha3}}</td>
+        <td class="text-right">{{c.code}}</td>
+        <td>{{c.region}}</td>
+        <td class="text-right">{{c.zones}}</td>
+        <td class="text-right"><a ui="button text secondary small" href="/countries/{{c.id}}"><svg ui="icon arrow-right"></svg><span ui="tooltip left">Details of {{c.name}}</span></a></td>
+      </tr>
+      {{else}}
+      <tr>
+        <td colspan="8" ui="empty">
+          <svg ui="icon search xlarge"></svg>
+          <p>No country matches these filters.</p>
+          <a ui="button outlined small" href="/countries">Show every country</a>
+        </td>
+      </tr>
+      {{/each}}
+    </tbody>
+  </table>
+
+  <nav ui="paginator countries" aria-label="Pages of countries">
+    <a rel="first"><svg ui="icon angle-double-left"></svg> First</a>
+    <a rel="next">Next <svg ui="icon angle-right"></svg></a>
+  </nav>
+</section>
