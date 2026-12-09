@@ -635,3 +635,17 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : 4 300 adresses de 64 Ko : 347 → 17 Mio de RSS ; rendu manqué d'une page `cache` en identité : 2,62 → 0,44 ms ; une action en échec ne fait plus rendre les pages gardées.
 - **Écarts** : deux tests changés, notés dans `08-decisions.md` (défaut du test `rapport_49_b7`, règle E0520 dans `rapport_52.rs`).
 - **Questions ouvertes** : `templates/` reste lu sans sous-dossiers ; un formulaire de la mise en page reste sans jeton sur la page 404 (non signalé par le testeur, non refusé) ; la page 404 lit encore `session.user_id` et `request.error` (sans fuite, vérifié par le testeur).
+
+## Interface riche, tranche 1 : formulaires sans rechargement (9 décembre 2026)
+
+- **Fait** :
+  - `<form ui="form" lingot-action>` : envoi par le module `form` (`X-Lingot-Form`), réponse 200 ou statut du code d'échec avec `X-Lingot-Location`, relecture de la page coupée au formulaire, aux zones `lingot-live` et aux notifications ; `aria-busy`, boutons désactivés, pas de double envoi, message hors ligne, saisie gardée, focus au premier champ fautif ;
+  - validation à la sortie d'un champ (`data-rules` tirées des types et des `check` de l'action, messages `ui="error"` de l'application rendus cachés) ;
+  - `ui="form autosave"` : envoi après une pause et à la sortie d'un champ, états annoncés (`role="status"`), conflit 409 signalé sans écraser (E0517 si l'action n'a pas de code 409) ;
+  - textes `data-form-offline`, `-saving`, `-saved`, `-conflict` vérifiés (E0518) ; liste filtrée et calendrier repris après remplacement (`lingot:swap`) ;
+  - vitrine `examples/ui` : `/drafts` et `/drafts/{token}` ; `demo/fil` : publication sans rechargement ;
+  - documentation : spécification, décisions, fiche `form` du catalogue MCP, `spec.md`, page `docs-interface` du site (fr, en).
+- **Mesures** : `form.js` 10 809 octets, 3 932 compressés ; page la plus lourde de la vitrine 16 161 / 6 613 (budget 24 000 / 8 000).
+- **Écarts** : un test changé, le nombre de ressources MCP (44 → 45, recette `formulaire-direct`).
+- **Questions ouvertes** : une notification est perdue quand la page doit être rechargée (nombre de formulaires changé) ; la validation ne connaît que les règles d'un seul paramètre ; pas de mécanisme de version dans Lingot (motif écrit par l'application) ; un formulaire `autosave` ne mène pas ailleurs.
+- **Test instable trouvé** (hors de ce lot, non corrigé) : `m1_a_cursor_serves_only_the_read_it_was_given_for` (`crates/lingot-web/tests/rapport_48.rs`) remplace le dernier caractère du curseur par `A` et attend un refus ; un curseur de 32 octets s'écrit en 43 caractères base64url dont le dernier ne peut être que `A`, `Q`, `g` ou `w` : le test échoue environ une fois sur quatre. Deux échecs dans la suite complète, trois passes seul.

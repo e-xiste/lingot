@@ -51,6 +51,7 @@ dark = "auto"
 <tr><th><code>file</code></th><td><code>input type="file"</code></td><td><code>fluid</code></td></tr>
 <tr><th><code>label</code></th><td><code>label</code></td><td>none</td></tr>
 <tr><th><code>error</code></th><td><code>small</code>, <code>p</code>, <code>span</code>, <code>div</code></td><td>none</td></tr>
+<tr><th><code>form</code></th><td><code>form</code> with <code>lingot-action</code></td><td><code>autosave</code></td></tr>
 <tr><th><code>message</code></th><td><code>div</code>, <code>p</code>, <code>section</code>, <code>aside</code></td><td><code>success</code> <code>warn</code> <code>error</code> <code>secondary</code> <code>contrast</code>; <code>outlined</code> <code>simple</code>; <code>small</code> <code>large</code></td></tr>
 <tr><th><code>card</code></th><td><code>div</code>, <code>article</code>, <code>section</code>, <code>aside</code>, <code>li</code></td><td>none</td></tr>
 <tr><th><code>tag</code></th><td><code>span</code>, <code>a</code></td><td><code>secondary</code> <code>success</code> <code>info</code> <code>warn</code> <code>danger</code> <code>contrast</code>; <code>rounded</code></td></tr>
@@ -104,6 +105,30 @@ dark = "auto"
 <li>An empty message, a hidden one (<code>hidden</code>, <code>aria-hidden</code>), or one separated from its field by another field or a button: E0518.</li>
 <li>Field borders and focus are raised above Aura to reach 3:1 (WCAG 1.4.11).</li>
 </ul>
+
+<h2 id="live-forms">Forms without reloading</h2>
+<p>Since December 9, 2026, <code>ui="form"</code> on a <code>&lt;form lingot-action&gt;</code> sends it without reloading the page; <code>ui="form autosave"</code> saves by itself. Without script, the form is sent as before (POST, redirect, message): same template, same action.</p>
+```html
+<form ui="form autosave" lingot-action="save_draft" class="flex flex-col gap-4"
+      data-form-offline="Not saved: you seem to be offline. Your text is kept; try again."
+      data-form-saving="Saving…" data-form-saved="All changes saved."
+      data-form-conflict="This draft was changed in another window. Reload the page to see the latest version.">
+  <input type="hidden" name="token" value="{{draft.token}}">
+  <input type="hidden" name="version" value="{{draft.version}}">
+  <label ui="label">Title <input ui="input fluid" name="title" value="{{draft.title}}"></label>
+  <small ui="error">Between 1 and 80 characters.</small>
+  <button ui="button" class="self-start">Save now</button>
+</form>
+```
+<ul>
+<li><strong>Sending.</strong> The <code>form</code> module sends the form with <code>fetch</code>, CSRF token included. The server answers where to go instead of redirecting; if that is the current page, it renders it as always and returns only this form, the <code>lingot-live</code> zones and the <code>ui="toast"</code> notifications, which the module replaces. Another target page (<code>lingot-then</code>, <code>redirect</code>) is opened.</li>
+<li><strong>Errors.</strong> The faulty field is marked as after an ordinary sending, what was typed is kept and focus goes to the first faulty field. While sending, <code>aria-busy</code> and disabled buttons: no double sending. Offline, <code>data-form-offline</code> is shown (<code>role="alert"</code>) and nothing typed is lost.</li>
+<li><strong>Checked when a field is left.</strong> Lingot writes on the form what it knows of the action: required field, lengths and bounds of its <code>check</code>s, <code>only</code>, the shape of a number or a date. The browser checks a field when it is left, never on each key, and shows its <code>ui="error"</code>: the same text, translated, as the server. It never blocks sending; the server stays the judge.</li>
+<li><strong>Autosave.</strong> One second after the last key, and when a changed field is left. "Saving…" then "Saved" are announced politely (<code>role="status"</code>). The action keeps a version column: <code>check exists (... version = :version) else 'stale' status 409</code>, then <code>version = :version + 1</code>. A change made elsewhere gives 409: the module stops and shows <code>data-form-conflict</code>; nothing is overwritten. Without a 409 code, <code>autosave</code> does not compile (E0517).</li>
+<li><strong>Texts.</strong> The application's own, translatable with <code>{{t '...'}}</code>: <code>data-form-offline</code> always, <code>data-form-saving</code>, <code>data-form-saved</code>, <code>data-form-conflict</code> with <code>autosave</code> (E0518 when missing).</li>
+<li>Refused (E0517): <code>ui="form"</code> without <code>lingot-action</code> or inside a <code>lingot-live</code> zone, a <code>data-form-*</code> elsewhere. The filtered list and the calendar of a replaced form are enhanced again.</li>
+</ul>
+<p>The showcase shows it on <code>/drafts</code>; <code>demo/fil</code> publishes its posts this way.</p>
 
 <h2 id="classes">Classes: Tailwind 4</h2>
 <p>The <code>class</code> attribute takes Tailwind 4 utilities, exact names and values: layout, spacing, text, colors of the 22 palettes and of the theme (<code>primary</code>, <code>surface</code>), borders, radius, shadows, with the prefixes <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> and <code>dark:</code>. Utilities win over components (<code>@layer</code>): <code>&lt;section ui="card" class="flex flex-col gap-4"&gt;</code>.</p>
@@ -275,11 +300,12 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <table>
 <thead><tr><th>Module</th><th>Component</th><th class="n">Bytes</th><th class="n">Compressed</th><th>Without it</th></tr></thead>
 <tbody>
-<tr><th><code>combobox</code></th><td><code>select filter</code></td><td class="n">12,822</td><td class="n">4,319</td><td>native <code>&lt;select&gt;</code></td></tr>
-<tr><th><code>datepicker</code></th><td><code>input calendar</code></td><td class="n">12,506</td><td class="n">4,864</td><td>the browser's date field</td></tr>
+<tr><th><code>combobox</code></th><td><code>select filter</code></td><td class="n">12,966</td><td class="n">4,394</td><td>native <code>&lt;select&gt;</code></td></tr>
+<tr><th><code>datepicker</code></th><td><code>input calendar</code></td><td class="n">12,651</td><td class="n">4,941</td><td>the browser's date field</td></tr>
 <tr><th><code>tooltip</code></th><td><code>tooltip</code></td><td class="n">966</td><td class="n">569</td><td>Escape does not hide the tooltip</td></tr>
 <tr><th><code>toast</code></th><td><code>toast</code></td><td class="n">1,346</td><td class="n">743</td><td>a toast present at load is not announced</td></tr>
 <tr><th><code>live</code></th><td><code>lingot-live</code> zones</td><td class="n">3,040</td><td class="n">1,365</td><td>the page does not update by itself</td></tr>
+<tr><th><code>form</code></th><td><code>form</code></td><td class="n">10,809</td><td class="n">3,932</td><td>ordinary sending, page reloaded</td></tr>
 </tbody>
 </table>
 </div>
@@ -324,8 +350,8 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <tr><th>E0212</th><td><code>sort =&gt;</code> or <code>cursor =&gt;</code> that does not receive the page parameter of the same name, or that also serves as a filter.</td></tr>
 <tr><th>E0410</th><td>An unknown or repeated column in <code>sort (...)</code>, a subquery, a view that cannot be sorted.</td></tr>
 <tr><th>E0501</th><td>A command or <code>popovertarget</code> target that is missing, interpolated or of the wrong kind; a <code>--x</code> command; <code>style=</code> or <code>&lt;style&gt;</code> in a <code>[ui]</code> application.</td></tr>
-<tr><th>E0517</th><td>An unknown component or option (nearest suggested), two options of one group, an element that does not fit, an interpolated value; an <code>id</code>, <code>aria-*</code>, <code>role</code>, <code>popover</code>, <code>open</code> that Lingot already writes; a wrong structure (tabs, breadcrumb, steps, skeleton, sortable header, paginator, <code>sticky</code> toast, calendar, an include inside these components); a theme link to a theme not offered; a <code>ui</code> attribute without <code>[ui]</code>.</td></tr>
-<tr><th>E0518</th><td>A field without a label, two fields in one <code>&lt;label&gt;</code>, an error message that is empty, hidden or separated from its field; an icon-only button or link without a name; a dialog, link tabs, a breadcrumb, a side navigation or a paginator without a name; a calendar without <code>data-calendar-label</code>; a progress bar or meter without a label.</td></tr>
+<tr><th>E0517</th><td>An unknown component or option (nearest suggested), two options of one group, an element that does not fit, an interpolated value; an <code>id</code>, <code>aria-*</code>, <code>role</code>, <code>popover</code>, <code>open</code> that Lingot already writes; a wrong structure (tabs, breadcrumb, steps, skeleton, sortable header, paginator, <code>sticky</code> toast, calendar, an include inside these components); <code>ui="form"</code> without <code>lingot-action</code> or inside a <code>lingot-live</code> zone, <code>autosave</code> to an action without a 409 code; a theme link to a theme not offered; a <code>ui</code> attribute without <code>[ui]</code>.</td></tr>
+<tr><th>E0518</th><td>A field without a label, two fields in one <code>&lt;label&gt;</code>, an error message that is empty, hidden or separated from its field; an icon-only button or link without a name; a dialog, link tabs, a breadcrumb, a side navigation or a paginator without a name; a calendar without <code>data-calendar-label</code>; a <code>ui="form"</code> without its <code>data-form-*</code> texts; a progress bar or meter without a label.</td></tr>
 <tr><th>E0519</th><td>A class outside the Tailwind 4 subset, an arbitrary value, an interpolation in <code>class</code>, a <code>ui-*</code> class written by hand, <code>dark:</code> without <code>dark = "auto"</code>.</td></tr>
 <tr><th>E0520</th><td>A page without <code>&lt;html lang&gt;</code>, a <code>&lt;title&gt;</code> in <code>&lt;head&gt;</code> or an <code>&lt;h1&gt;</code> outside any block; an image without integer <code>alt</code>, <code>width</code> or <code>height</code>.</td></tr>
 <tr><th>E0521</th><td>A stylesheet (per theme) or the JavaScript of a page over its budget.</td></tr>
@@ -348,6 +374,7 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <li>A table does not stack into cards on a phone; no row selection, no hideable columns, no per-column filter; sorting on one column at a time; a <code>page n</code> view sorts only by the columns of its first table.</li>
 <li>A sortable header cannot live in an include.</li>
 <li>The filtered list reads only the options of the page.</li>
+<li>Forms without reloading: the browser checks only rules of a single parameter; an <code>autosave</code> form does not lead to another page; Lingot keeps no version itself (a column written by the application).</li>
 <li>The theme a visitor chooses goes through a cookie, not the address: a shared page opens in the recipient's theme.</li>
 <li>No brand logos among the icons; no computed class; gzip only, no Brotli.</li>
 </ul>

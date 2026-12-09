@@ -33,6 +33,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/interface-riche.md"),
     ),
     (
+        "formulaire-direct",
+        "Formulaire sans rechargement ui=\"form\", validation à la sortie d'un champ, sauvegarde automatique avec version et conflit 409",
+        include_str!("../resources/recettes/formulaire-direct.md"),
+    ),
+    (
         "ecran-crud",
         "Écran CRUD soigné, de bout en bout : formulaire et son erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation",
         include_str!("../resources/recettes/ecran-crud.md"),
