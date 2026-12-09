@@ -27,7 +27,15 @@ Serveur local sur l'entrée et la sortie standard, lancé par `lingot mcp`. Vér
 | `lingot://recettes/formulaires` | Action, formulaire, erreur affichée, résultat lu une fois | |
 | `lingot://recettes/api` | `expose`, jeton, formes de réponses et d'erreurs | |
 | `lingot://recettes/auth` | Pages d'inscription et de connexion avec les actions intégrées | |
+| `lingot://recettes/ecran-crud` | Écran de gestion de bout en bout : formulaire et erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation | moins de 2 000 octets, compile (test) |
 | `lingot://erreurs/{code}` | Cause, exemple fautif, exemple corrigé | moins de 200 tokens chacune |
+| `lingot://ui` | Catalogue des composants d'interface : clés de `[ui]` et défauts, thèmes, palettes, une ligne par composant (éléments, options, module), règles communes, contexte des exemples | moins de 6 000 octets (environ 4 000) |
+| `lingot://ui/classes` | Les 2 466 utilitaires Tailwind admis en familles et plages (`{p,px}-{S,px}`), variantes | moins de 6 000 octets (environ 4 000) |
+| `lingot://ui/composants/{nom}` | Fiche d'un composant : élément, options, attributs posés par Lingot, module JavaScript et poids, obligatoire, règles et codes, exemple | moins de 1 000 octets chacune |
+
+### Catalogue des composants (9 décembre 2026)
+
+Tiré du code, il ne peut pas diverger : composants, éléments, `type`, options, attributs posés, argument (`lingot_ui::components`), modules et poids (`lingot_ui::scripts`), clés et défauts de `[ui]` (`lingot_check::ir::UiConfig`), thèmes et palettes (`lingot_ui::theme`), familles Tailwind (`lingot_ui::utilities::families`, qu'un test redéplie en exactement les 2 466 noms). Les règles, l'obligatoire et l'exemple de chaque fiche sont dans `lingot_ui::guide`, à côté des composants ; les tests de `crates/lingot-mcp/tests/ui.rs` vérifient que chaque composant a sa fiche, que chaque exemple passe `lingot check` dans le contexte décrit par l'index, et que retirer chaque élément obligatoire rend le code annoncé. Les fiches sont aussi un gabarit d'URI : un agent qui ne lit pas les gabarits passe par l'outil `ui_component`.
 
 `lingot://spec` est dérivée de `docs/02-langage-v0.md`, réécrite pour un agent : sans justification ni historique, avec un exemple par construction. Ses exemples sont pris dans le domaine du carnet de notes, pas dans celui des tâches comme ceux de `docs/02-langage-v0.md`.
 
@@ -53,6 +61,8 @@ Elle passe `lingot check` et tourne avec `lingot dev`. Elle reste volontairement
 | `lingot_explain` | `path`, `view` | `{"plan": [...], "indexes": [...], "rows_read_bound": n ou null}` |
 | `lingot_access` | `path` | `{"entries": [...]}` : pour chaque vue et action, `{"name", "kind", "policy", "reads": [...], "writes": [...]}`, plus `scope` (vues), `routes`, `form` (actions) et `api` ; puis les éléments de `kind` `predicate`, `route` et `setting` (même tableau que `lingot access --json`) |
 | `lingot_dev` | `path`, `command` : `start`, `stop` ou `status` | `{"running": bool, "url": "...", "last_error": ...}` |
+| `ui_component` | `name` : un composant ou plusieurs séparés par des espaces | La fiche de chacun, en texte (celle de `lingot://ui/composants/{nom}`) ; un alias d'une autre bibliothèque (`modal`) mène au composant ; un nom inconnu : erreur avec le nom voisin |
+| `ui_class` | `class` : une classe ou tout un attribut ; `dark` (vrai par défaut, `[ui] dark = "auto"`) | `{"ok": true}` ou `{"ok": false, "refused": [{"class", "message", "fix"}]}`, le jugement exact de `lingot check` (E0519) |
 
 Les outils appellent les mêmes fonctions que la ligne de commande. `lingot_check` répond en moins de 100 ms sur une application de la taille de la Todo : mesure-le.
 

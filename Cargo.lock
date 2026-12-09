@@ -384,6 +384,7 @@ dependencies = [
  "lingot-check",
  "lingot-store",
  "lingot-syntax",
+ "lingot-ui",
 ]
 
 [[package]]

@@ -19,6 +19,35 @@ use std::collections::{BTreeSet, HashMap};
 /// Préfixe des feuilles servies.
 pub const SHEET_PREFIX: &str = "/_lingot/ui/";
 
+/// Le jugement d'une classe de `class` (E0519) : `Err((message, fix))` si
+/// elle est refusée. `dark` : `[ui] dark = "auto"`. Partagé avec l'outil
+/// MCP `ui_class`, qui répond donc exactement comme `lingot check`.
+pub fn class_verdict(class: &str, dark: bool) -> Result<(), (String, String)> {
+    if class.starts_with(lingot_ui::CLASS_PREFIX) {
+        // Rapport n° 47, B8 : le composant qui pose cette classe, pas un nom
+        // qui n'existe pas (`ui-combobox` → `select filter`).
+        let fix = match lingot_ui::components::ui_for_class(class) {
+            Some(ui) => format!(
+                "write the component with its options, `ui=\"{}\"`, and keep `class` for Tailwind utilities",
+                lingot_ui::shown(&ui)
+            ),
+            None => format!(
+                "write a component with `ui=\"...\"` ({}), and keep `class` for Tailwind utilities",
+                lingot_ui::components::COMPONENTS
+                    .iter()
+                    .map(|c| format!("`{}`", c.name))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        };
+        return Err((
+            format!("class `{}` is reserved for components", lingot_ui::shown(class)),
+            fix,
+        ));
+    }
+    lingot_ui::utilities::check(class, dark)
+}
+
 /// Classes, feuille, budgets. `templates` reçoit le lien de la feuille.
 pub fn stylesheet(
     cfg: Option<&UiConfig>,
@@ -69,33 +98,7 @@ pub fn stylesheet(
             ));
         }
         for (class, sp) in &t.classes {
-            if class.starts_with(lingot_ui::CLASS_PREFIX) {
-                // Rapport n° 47, B8 : le composant qui pose cette classe, pas
-                // un nom qui n'existe pas (`ui-combobox` → `select filter`).
-                let fix = match lingot_ui::components::ui_for_class(class) {
-                    Some(ui) => format!(
-                        "write the component with its options, `ui=\"{}\"`, and keep `class` for Tailwind utilities",
-                        lingot_ui::shown(&ui)
-                    ),
-                    None => format!(
-                        "write a component with `ui=\"...\"` ({}), and keep `class` for Tailwind utilities",
-                        lingot_ui::components::COMPONENTS
-                            .iter()
-                            .map(|c| format!("`{}`", c.name))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                };
-                errs.push(Diagnostic::new(
-                    "E0519",
-                    &file,
-                    *sp,
-                    format!("class `{}` is reserved for components", lingot_ui::shown(class)),
-                    fix,
-                ));
-                continue;
-            }
-            match lingot_ui::utilities::check(class, mode == Mode::Auto) {
+            match class_verdict(class, mode == Mode::Auto) {
                 Ok(()) => {
                     usage.utilities.insert(class.clone());
                 }
