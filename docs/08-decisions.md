@@ -2854,3 +2854,5 @@ Questions à trancher le moment venu :
 - les migrations du schéma d'un module ;
 - les versions et la distribution ;
 - la place des modules dans le MCP, pour qu'un agent sache les trouver et les utiliser.
+
+Complément du même jour, à la suite d'une remarque de l'utilisateur : une application qui n'est qu'une API n'a pas besoin des composants. À l'exécution, ce qui n'est pas déclaré ne coûte déjà presque rien : sans `[ui]`, ni feuille de style ni module JS. Le vrai coût est la documentation MCP, qu'un agent lit en entier même pour une API, `spec.md` compris (19,5 Ko). La piste retenue pour le moment venu : découper la doc MCP par profil, avec un tronc commun (données, vues, actions, accès), puis des chapitres API, application web, composants et site public, et une consigne du serveur qui oriente l'agent selon son projet. En complément, un test garantira que ce qui n'est pas déclaré n'expose ni route, ni en-tête, ni cookie. Pas de binaires multiples ni d'options de compilation tant qu'une mesure ne le justifie pas.
