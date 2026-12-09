@@ -92,7 +92,16 @@ pub const MODULES: &[Module] = &[
         // automatique (`autosave`). Sans le module, le formulaire se poste.
         name: "form",
         class: "ui-form",
-        classes: &["ui-form-status", "ui-form-alert", "ui-toast-announce", "ui-invalid"],
+        // Rapport n° 54, m10 : la saisie gardée après un conflit.
+        classes: &[
+            "ui-form-status",
+            "ui-form-alert",
+            "ui-toast-announce",
+            "ui-invalid",
+            "ui-form-kept",
+            "ui-textarea",
+            "ui-textarea-fluid",
+        ],
         js: include_str!("../data/js/form.js"),
     },
 ];

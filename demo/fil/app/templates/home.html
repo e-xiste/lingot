@@ -1,7 +1,7 @@
 {{#if request.result.id}}<div ui="toast success"><svg ui="icon check-circle"></svg><p>{{t 'compose.published'}} <a href="/p/{{request.result.id}}">{{t 'compose.see'}}</a></p></div>{{/if}}
 <h1 class="text-2xl font-bold">{{t 'home.title'}}</h1>
 <div ui="card" class="print:hidden">
-<form ui="form" lingot-action="publish" lingot-then="/" class="flex flex-col gap-3" data-form-offline="{{t 'compose.offline'}}">
+<form ui="form" lingot-action="publish" lingot-then="/" class="flex flex-col gap-3" data-form-offline="{{t 'compose.offline'}}" data-form-failed="{{t 'compose.failed'}}" data-form-expired="{{t 'compose.expired'}}" data-form-too-large="{{t 'compose.too_large'}}">
   <label ui="label">
     <span class="sr-only">{{t 'home.placeholder'}}</span>
     <textarea ui="textarea fluid" name="body" maxlength="280" rows="3" required placeholder="{{t 'home.placeholder'}}">{{request.input.body}}</textarea>

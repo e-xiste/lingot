@@ -189,6 +189,20 @@ pub struct Written {
     pub cancelled: Option<u64>,
     /// Ce qu'a fait une tranche de `Write::HistoryPurge`.
     pub purged: Option<lingot_store::rows::Purge>,
+    /// Demandée par [`Writer::send_pinned`] : une lecture ouverte par le fil
+    /// d'écriture juste après la validation, avant toute autre écriture.
+    /// Elle voit la base telle que cette validation l'a laissée (rapport
+    /// n° 54, M1).
+    pub snapshot: Option<Snapshot>,
+}
+
+/// Lecture ouverte juste après une validation (`Written::snapshot`).
+pub struct Snapshot(pub lingot_store::db::ReadTx);
+
+impl std::fmt::Debug for Snapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Snapshot")
+    }
 }
 
 /// Ce qu'une validation a fait, toutes ses écritures réunies.
@@ -213,6 +227,8 @@ struct Job {
     program: Arc<Program>,
     write: Write,
     reply: Reply,
+    /// La réponse emporte la lecture qui suit la validation.
+    pin: bool,
 }
 
 /// Ce que reçoit le fil d'écriture.
@@ -544,7 +560,7 @@ impl Writer {
                     }
                     jobs.push(j);
                 }
-                let mut replies: Vec<(Reply, Result<Written, ExecError>)> = Vec::with_capacity(jobs.len());
+                let mut replies: Vec<(Reply, Result<Written, ExecError>, bool)> = Vec::with_capacity(jobs.len());
                 // Tenu pour tout le lot : un rechargement qui migre attend sa
                 // fin, et le lot suivant voit le nouveau schéma.
                 let current = match base.read() {
@@ -563,7 +579,7 @@ impl Writer {
                 let committed: Result<(), StoreError> = store.write(durable, |w| {
                     for job in jobs {
                         if !same_schema(&current, &job.program) {
-                            replies.push((job.reply, Err(ExecError::Store(StoreError(RELOADED.into())))));
+                            replies.push((job.reply, Err(ExecError::Store(StoreError(RELOADED.into()))), false));
                             continue;
                         }
                         let mark = w.mark();
@@ -583,25 +599,26 @@ impl Writer {
                                 out.tables = tables;
                                 out
                             }),
+                            job.pin,
                         ));
                     }
                     Ok(())
                 });
-                let failed = replies.iter().filter(|(_, r)| r.is_err()).count() as u64;
+                let failed = replies.iter().filter(|(_, r, _)| r.is_err()).count() as u64;
                 counted.record(began.elapsed().as_micros() as u64, count, failed, committed.is_ok());
                 match committed {
                     Ok(()) => {
-                        let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r)| r.as_ref().is_ok_and(f));
+                        let any = |f: fn(&Written) -> bool| replies.iter().any(|(_, r, _)| r.as_ref().is_ok_and(f));
                         let mut tables: Vec<usize> = replies
                             .iter()
-                            .filter_map(|(_, r)| r.as_ref().ok())
+                            .filter_map(|(_, r, _)| r.as_ref().ok())
                             .flat_map(|w| w.tables.iter().copied())
                             .collect();
                         tables.sort_unstable();
                         tables.dedup();
                         let mut signed_out: Vec<u64> = replies
                             .iter()
-                            .filter_map(|(_, r)| r.as_ref().ok())
+                            .filter_map(|(_, r, _)| r.as_ref().ok())
                             .flat_map(|w| w.signed_out.iter().copied())
                             .collect();
                         signed_out.sort_unstable();
@@ -616,14 +633,21 @@ impl Writer {
                             wake: any(|w| w.wake),
                             batches: any(|w| w.batches),
                         });
+                        for (_, res, pin) in replies.iter_mut() {
+                            // Avant la transaction suivante : cette lecture
+                            // ne voit que ce groupe validé.
+                            if let (true, Ok(w)) = (*pin, res) {
+                                w.snapshot = store.read().ok().map(Snapshot);
+                            }
+                        }
                         drop(current);
-                        for (reply, res) in replies {
+                        for (reply, res, _) in replies {
                             let _ = reply.send(res);
                         }
                     }
                     Err(e) => {
                         drop(current);
-                        for (reply, _) in replies {
+                        for (reply, _, _) in replies {
                             let _ = reply.send(Err(ExecError::Store(e.clone())));
                         }
                     }
@@ -636,10 +660,25 @@ impl Writer {
     }
 
     pub async fn send(&self, program: Arc<Program>, write: Write) -> Result<Written, ExecError> {
+        self.send_with(program, write, false).await
+    }
+
+    /// Comme `send`, et la réponse emporte une lecture ouverte juste après
+    /// la validation (`Written::snapshot`).
+    pub async fn send_pinned(&self, program: Arc<Program>, write: Write) -> Result<Written, ExecError> {
+        self.send_with(program, write, true).await
+    }
+
+    async fn send_with(&self, program: Arc<Program>, write: Write, pin: bool) -> Result<Written, ExecError> {
         let (reply, rx) = oneshot::channel();
         let closed = || ExecError::Store(StoreError("writer stopped".into()));
         self.tx
-            .send(Msg::Job(Job { program, write, reply }))
+            .send(Msg::Job(Job {
+                program,
+                write,
+                reply,
+                pin,
+            }))
             .map_err(|_| closed())?;
         rx.await.map_err(|_| closed())?
     }

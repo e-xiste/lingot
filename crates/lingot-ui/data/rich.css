@@ -985,3 +985,12 @@ dialog.ui-toast:not([open]) {
 .ui-form-alert:empty {
     display: none;
 }
+
+/* Rapport n° 54, m10 : après un conflit, la saisie gardée sous le champ. */
+.ui-form-kept {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: dt('message.text.sm.font.size');
+    color: dt('text.muted.color');
+}

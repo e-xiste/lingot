@@ -50,10 +50,32 @@ fn in_bounds(v: Value) -> Option<Value> {
     }
 }
 
+/// Le texte d'un paramètre `text`, fins de ligne normalisées ; tout autre
+/// type tel quel.
+fn text_of<'a>(def: &ParamDef, s: &'a str) -> std::borrow::Cow<'a, str> {
+    if def.ty == ColType::Text {
+        newlines(s)
+    } else {
+        std::borrow::Cow::Borrowed(s)
+    }
+}
+
 fn bad(def: &ParamDef, enums: &[Vec<String>]) -> BadParam {
     BadParam {
         param: def.name.clone(),
         expected: expected(def, enums),
+    }
+}
+
+/// Fins de ligne d'un texte reçu : `\r\n` et `\r` seul deviennent `\n`
+/// (rapport n° 54, m11). Un formulaire envoyé par le navigateur porte
+/// `\r\n`, le même envoyé par script `\n` : les règles de longueur et la
+/// base voient le même texte quel que soit le chemin.
+pub fn newlines(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\r') {
+        std::borrow::Cow::Owned(s.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        std::borrow::Cow::Borrowed(s)
     }
 }
 
@@ -87,7 +109,7 @@ pub fn param_from_text(
             }
         }
         Some("on") if form && def.ty == ColType::Bool => Ok(Value::Bool(true)),
-        Some(s) => match parse_text(def.ty, s, enums).and_then(in_bounds) {
+        Some(s) => match parse_text(def.ty, &text_of(def, s), enums).and_then(in_bounds) {
             // Le document `null` d'un `json` est la valeur nulle, comme
             // `{"j": null}` par l'API : défaut s'il est facultatif, refus
             // s'il est requis (rapport n° 29, M3).
@@ -136,7 +158,7 @@ pub fn param_from_json(def: &ParamDef, j: Option<&Json>, enums: &[Vec<String>]) 
             parse_text(def.ty, n, enums).and_then(in_bounds).ok_or_else(json_bad)
         }
         Some(Json::Str(s)) if !matches!(def.ty, ColType::Id | ColType::Int | ColType::Bool) => {
-            parse_text(def.ty, s, enums).ok_or_else(json_bad)
+            parse_text(def.ty, &text_of(def, s), enums).ok_or_else(json_bad)
         }
         _ => Err(json_bad()),
     }
@@ -258,6 +280,29 @@ mod tests {
             assert!(
                 param_from_json(&def, Some(&Json::Num(bad.clone())), &[]).is_err(),
                 "{bad}"
+            );
+        }
+    }
+
+    /// Rapport n° 54, m11 : un texte a les mêmes fins de ligne par un
+    /// formulaire (`\r\n`), par script (`\n`) ou par l'API.
+    #[test]
+    fn a_text_parameter_has_one_kind_of_newline() {
+        let def = ParamDef {
+            name: "body".into(),
+            ty: ColType::Text,
+            required: true,
+            nullable: false,
+            default: Value::Null,
+        };
+        for raw in ["a\r\nb\rc\nd", "a\nb\nc\nd"] {
+            assert_eq!(
+                param_from_text(&def, Some(raw), &[], true),
+                Ok(Value::text("a\nb\nc\nd"))
+            );
+            assert_eq!(
+                param_from_json(&def, Some(&Json::Str(raw.into())), &[]),
+                Ok(Value::text("a\nb\nc\nd"))
             );
         }
     }

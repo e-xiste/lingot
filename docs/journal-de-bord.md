@@ -660,3 +660,15 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Mesures** : fenêtre d'attente des nouvelles connexions 32 à 39 ms (base vide), 37 à 56 ms (un million de lignes, 71 Mo), binaire optimisé ; 0 requête en échec sur 64 695, 0 écriture acquittée perdue, sur dix mises à jour sous charge ; binaire 10 136 096 → 10 545 192 octets (+4,0 %) ; aucune crate nouvelle.
 - **Écarts** : un test changé, le nombre de ressources MCP (45 → 46, recette `production`).
 - **Questions ouvertes** : pas d'ACME intégré (Caddy recommandé ; étude dans `08-decisions.md`) ; pas de HTTP/2 natif ; une requête envoyée sur une connexion gardée à l'instant même de sa fermeture peut échouer côté mandataire (limite de HTTP/1.1) ; la fenêtre tient surtout aux `fsync` de la fermeture et de l'ouverture (non décomposée) ; mise à jour sans coupure sous Linux seulement.
+
+## Rapport n° 54 : formulaires sans rechargement (9 décembre 2026)
+
+- **Fait** :
+  - M1 : la réponse au POST du module porte elle-même le fragment, rendu dans la lecture que le fil d'écriture ouvre juste après la validation ; plus de relecture ni de cookie flash sur ce chemin ; le module n'adopte les champs cachés qu'après un succès ;
+  - M2 : réessai seulement sur réseau coupé ou 502 à 504, de 2 à 64 s, six fois ; 401/403, 404, 413 et les autres refus arrêtent la sauvegarde avec leur texte (`data-form-expired`, `-gone`, `-too-large`, `-failed`), la saisie reste ;
+  - M3 : le formulaire est reconnu à ses champs cachés (`cut_matching`), plus de rechargement ;
+  - mineurs : pas de renvoi ordinaire (m1) ; `ui="form"` refusé dans une zone en direct par inclusion, `ui` comparé entre langues ; E0517 resserré ; saisie pendant l'envoi gardée ; « enregistré » exact ; pas de « requis » après un succès ; dialogue fermé et notification au-dessus ; 401 sans session ; message d'option double ; après un 409, version actuelle montrée et saisie à côté ; `\r\n` normalisé au serveur ; ports vérifiés par `run.mjs` ;
+  - documentation : spécification, décisions, recette `formulaire-direct`, `spec.md`, fiches E0506, E0517, E0518 et `form`, pages `docs-interface` du site (fr, en).
+- **Mesures** : `form.js` 10 809 → 13 491 octets, 3 924 → 4 808 compressés ; page la plus lourde de la vitrine 18 843 / 7 483 (budget 24 000 / 8 000) ; suite navigateur 102 / 102.
+- **Écarts** : changement cassant (deux textes requis de plus, un avec `autosave`) ; trois tests changés délibérément (protocole, textes requis, F8).
+- **Questions ouvertes** : l'heuristique de version ne prouve ni la même ligne ni le changement de la colonne ; deux formulaires de même action aux champs cachés identiques restent désignés par leur rang ; la notification est annoncée par deux régions `status`.

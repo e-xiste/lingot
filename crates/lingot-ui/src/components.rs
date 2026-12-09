@@ -850,12 +850,22 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             ));
         };
         if let Some((_, first)) = taken.iter().find(|t| t.0 == group) {
+            // Rapport n° 54, m10 : une option écrite deux fois n'a qu'une
+            // correction, la valeur sans la répétition.
+            if *first == word {
+                let mut once: Vec<&str> = Vec::new();
+                for w in value.split_ascii_whitespace() {
+                    if !once.contains(&w) {
+                        once.push(w);
+                    }
+                }
+                return Err((
+                    format!("option `{word}` is written twice"),
+                    format!("write `{word}` once: `ui=\"{}\"`", once.join(" ")),
+                ));
+            }
             return Err((
-                if *first == word {
-                    format!("option `{word}` is written twice")
-                } else {
-                    format!("options `{first}` and `{word}` of component `{name}` exclude each other")
-                },
+                format!("options `{first}` and `{word}` of component `{name}` exclude each other"),
                 format!("keep one {group}: remove `{word}` or `{first}`"),
             ));
         }
@@ -1050,6 +1060,18 @@ mod tests {
         );
         let (msg, _) = expand("tag info info", "span", None).unwrap_err();
         assert_eq!(msg, "option `info` is written twice");
+    }
+
+    #[test]
+    fn an_option_written_twice_is_written_once() {
+        let (msg, fix) = expand("form autosave autosave", "form", None).unwrap_err();
+        assert_eq!(msg, "option `autosave` is written twice");
+        assert_eq!(fix, "write `autosave` once: `ui=\"form autosave\"`");
+        let (_, fix) = expand("tag  info rounded info", "span", None).unwrap_err();
+        assert_eq!(fix, "write `info` once: `ui=\"tag info rounded\"`");
+        // Deux options d'un même groupe gardent leur correction.
+        let (_, fix) = expand("button small large", "button", None).unwrap_err();
+        assert!(fix.starts_with("keep one "), "{fix}");
     }
 
     #[test]

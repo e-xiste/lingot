@@ -142,18 +142,26 @@ pub const GUIDES: &[Guide] = &[
         name: "form",
         required: &[
             req("`lingot-action`", "E0517", " lingot-action=\"add_note\""),
+            req("`data-form-offline`", "E0518", " data-form-offline=\"Offline.\""),
+            req("`data-form-failed`", "E0518", " data-form-failed=\"Not sent.\""),
             req(
-                "`data-form-offline` : texte d'un envoi parti hors ligne",
+                "`data-form-expired`",
                 "E0518",
-                " data-form-offline=\"Not sent: you seem offline.\"",
+                " data-form-expired=\"Session expired.\"",
             ),
         ],
         rules: &[
-            ("E0517", "hors d'une zone `lingot-live`"),
-            ("E0518", "`autosave` : `data-form-saving`, `-saved`, `-conflict`"),
-            ("E0517", "`autosave` : action à `check ... status 409`"),
+            ("E0517", "hors `lingot-live`, même inclus"),
+            (
+                "E0518",
+                "`autosave` : `-saving`, `-saved`, `-conflict`, `-kept` ; facultatifs : `-gone`, `-too-large`",
+            ),
+            (
+                "E0517",
+                "`autosave` : `check ... status 409` sur une colonne que l'`update` écrit",
+            ),
         ],
-        example: "<form ui=\"form\" lingot-action=\"add_note\" data-form-offline=\"Not sent: you seem offline.\">\n  <label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label>\n  <small ui=\"error\">1 to 120 characters.</small>\n  <button ui=\"button\">Add</button>\n</form>",
+        example: "<form ui=\"form\" lingot-action=\"add_note\" data-form-offline=\"Offline.\" data-form-failed=\"Not sent.\" data-form-expired=\"Session expired.\">\n  <label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label>\n  <button ui=\"button\">Add</button>\n</form>",
     },
     Guide {
         name: "message",

@@ -454,18 +454,48 @@ fn for_module(action: &Action, mut r: Resp) -> Resp {
     let Some(to) = r.headers_mut().remove(header::LOCATION) else {
         return r;
     };
-    let status = match r.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok()) {
-        Some(e) => {
-            let code = e.split(';').next().unwrap_or(e).trim();
-            StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST)
+    // Rapport n° 54, m8 : sans session, la même adresse (la connexion) que
+    // le 303 de l'envoi ordinaire, mais un refus, que le module distingue.
+    let status = if r.extensions().get::<LoginNeeded>().is_some() {
+        r.headers_mut()
+            .insert(ERROR_HEADER, HeaderValue::from_static("unauthenticated"));
+        StatusCode::UNAUTHORIZED
+    } else {
+        match r.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok()) {
+            Some(e) => {
+                let code = e.split(';').next().unwrap_or(e).trim();
+                StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST)
+            }
+            None => StatusCode::OK,
         }
-        None => StatusCode::OK,
     };
     *r.status_mut() = status;
     let h = r.headers_mut();
     h.insert(header::HeaderName::from_static("x-lingot-location"), to);
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
+}
+
+/// Marque d'un renvoi à la connexion par un envoi de formulaire (rapport
+/// n° 54, m8) : pour le module, `for_module` en fait un 401.
+#[derive(Clone, Copy)]
+struct LoginNeeded;
+
+fn login_needed(mut r: Resp) -> Resp {
+    r.extensions_mut().insert(LoginNeeded);
+    r
+}
+
+/// Une page rendue pour la réponse même d'un envoi du module `form`
+/// (rapport n° 54, M1, M3) : la lecture qui suit la validation de l'action
+/// (`None` pour un refus : rien n'a été écrit), le message de l'action, sans
+/// cookie, et les champs envoyés, qui désignent le formulaire.
+pub(crate) struct Pin<'a> {
+    read: Option<&'a lingot_store::db::ReadTx>,
+    flash: Vec<(String, String)>,
+    sent: &'a [(String, String)],
+    /// Rendue une seconde fois, marquée au rang retrouvé.
+    again: bool,
 }
 
 fn mark(mut r: Resp, why: &str) -> Resp {
@@ -2344,9 +2374,11 @@ impl App {
                 let query = req.uri().query().unwrap_or("");
                 if self.block_reads {
                     // Mesure : la lecture signale au runtime qu'elle bloque.
-                    tokio::task::block_in_place(|| self.page(&live, i, &path, &segs, query, req.headers(), &mut trace))
+                    tokio::task::block_in_place(|| {
+                        self.page(&live, i, &path, &segs, query, req.headers(), &mut trace, None)
+                    })
                 } else {
-                    self.page(&live, i, &path, &segs, query, req.headers(), &mut trace)
+                    self.page(&live, i, &path, &segs, query, req.headers(), &mut trace, None)
                 }
             }
             Found::Hit(Target::Download(i), segs) => {
@@ -2520,7 +2552,7 @@ impl App {
         headers: &HeaderMap,
     ) -> Option<Resp> {
         let judge = || {
-            self.page_loads(live, idx, segs, query, headers, &mut Trace::default())
+            self.page_loads(live, idx, segs, query, headers, &mut Trace::default(), None)
                 .err()
         };
         if self.block_reads {
@@ -2533,6 +2565,7 @@ impl App {
     /// La première moitié du rendu d'une page : la session, les paramètres,
     /// puis les vues des `load` sous leurs règles. `Err` : la réponse qui
     /// remplace le rendu.
+    #[allow(clippy::too_many_arguments)]
     fn page_loads<'h, 'p>(
         &self,
         live: &'p Live,
@@ -2541,6 +2574,7 @@ impl App {
         query: &str,
         headers: &'h HeaderMap,
         trace: &mut Trace,
+        pinned: Option<&lingot_store::db::ReadTx>,
     ) -> Result<Loaded<'h, 'p>, Resp> {
         let program = &live.program;
         let page = &program.pages[idx];
@@ -2548,9 +2582,18 @@ impl App {
         // la source.
         let real = now_micros();
         let now = self.clock.at(real);
-        let r = match self.read(program) {
-            Ok(r) => r,
-            Err(e) => return Err(internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e)),
+        // Rapport n° 54, M1 : la lecture qui suit une validation, si elle
+        // est donnée ; sinon une lecture neuve.
+        let opened;
+        let r = match pinned {
+            Some(r) => r,
+            None => match self.read(program) {
+                Ok(r) => {
+                    opened = r;
+                    &opened
+                }
+                Err(e) => return Err(internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e)),
+            },
         };
         // Rapport n° 51, C1 : une page `cache` est rendue pour un visiteur
         // anonyme, quoi que porte la requête. Aucun cookie lu (ni session,
@@ -2558,7 +2601,7 @@ impl App {
         // et ses prédicats. Défense en profondeur derrière E0523 : même si
         // l'analyse laissait passer une lecture de la session, aucune
         // donnée propre à un visiteur ne sortirait en cache public.
-        let client = match self.client(&r, visitor_headers(page, headers), real) {
+        let client = match self.client(r, visitor_headers(page, headers), real) {
             Ok(c) => c,
             Err(e) => {
                 return Err(internal(
@@ -2674,7 +2717,7 @@ impl App {
                     Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
                         let res = run_view_sharing(
                             &program.schema,
-                            &r,
+                            r,
                             view,
                             &args,
                             caller,
@@ -2707,7 +2750,7 @@ impl App {
                         limit: *limit,
                     })
                     .collect();
-                let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
+                let (i, res) = run_view_first(&program.schema, r, &calls, caller, now, &spent);
                 let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
                 (*view, seal_next(res, key, name, sort_key, args))
             };
@@ -2750,6 +2793,7 @@ impl App {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn page(
         &self,
         live: &Live,
@@ -2759,6 +2803,7 @@ impl App {
         query: &str,
         headers: &HeaderMap,
         trace: &mut Trace,
+        pin: Option<&Pin<'_>>,
     ) -> Resp {
         let program = &live.program;
         let page = &program.pages[idx];
@@ -2778,7 +2823,7 @@ impl App {
         // génération rend l'entrée échue si une écriture arrive pendant.
         let generation = self.generation.load(Ordering::Acquire);
         let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
-        if let (Some(secs), Some(key)) = (page.cache, &cache_key)
+        if let (Some(secs), Some(key), None) = (page.cache, &cache_key, pin)
             && let Some(mut kept) = live.page_cache.get(key, generation)
         {
             // Rapport n° 53, m7 : la forme compressée, faite à la première
@@ -2798,7 +2843,7 @@ impl App {
             soft,
             dropped,
             loads,
-        } = match self.page_loads(live, idx, segs, query, headers, trace) {
+        } = match self.page_loads(live, idx, segs, query, headers, trace, pin.and_then(|p| p.read)) {
             Ok(loaded) => loaded,
             Err(resp) => return self.in_layout(live, page.error_layout, headers, path, resp),
         };
@@ -2806,12 +2851,15 @@ impl App {
         // Message de la dernière action, lu une fois.
         // Une relecture en direct ne consomme pas le message d'une action ;
         // une page `cache` ne le lit jamais (elle ne pose aucun cookie).
-        let flash_cookie = if headers.contains_key("x-lingot-live") || page.cache.is_some() {
+        // Rapport n° 54 : rendue pour la réponse d'un envoi du module, la
+        // page reçoit le message de l'action tel quel, sans cookie.
+        let flash_cookie = if headers.contains_key("x-lingot-live") || page.cache.is_some() || pin.is_some() {
             None
         } else {
             cookie(cookie_header(headers), FLASH_COOKIE)
         };
         let flash = match (flash_cookie, client.binding) {
+            _ if pin.is_some() => pin.map(|p| p.flash.clone()),
             (Some(f), Some(b)) => self.read_flash(f, b, client.session.is_some()),
             _ => None,
         };
@@ -2893,7 +2941,31 @@ impl App {
             .and_then(crate::fragment::parse_header)
             .filter(|_| page.cache.is_none() && program.stylesheet.is_some());
         if let Some((action, rank)) = fragment {
-            let mut resp = html_negotiated(headers, StatusCode::OK, crate::fragment::cut(&body, action, rank));
+            let cut = match pin {
+                // Rapport n° 54, M3 : le formulaire envoyé, reconnu à ses
+                // champs cachés, même si la page n'en a plus autant.
+                Some(p) => {
+                    let (cut, chosen) = crate::fragment::cut_matching(&body, action, rank, p.sent);
+                    // Refusé : les marques vont au formulaire de rang `k`
+                    // (`_form`). Si la page a changé, ce n'est plus lui :
+                    // rendue une seconde fois, marquée au bon rang.
+                    if !p.again && error.is_some() && error_action.as_deref() == Some(action) && chosen != error_form {
+                        let mut flash = p.flash.clone();
+                        flash.retain(|(k, _)| k != "k");
+                        flash.push(("k".to_string(), chosen.to_string()));
+                        let again = Pin {
+                            read: p.read,
+                            flash,
+                            sent: p.sent,
+                            again: true,
+                        };
+                        return self.page(live, idx, path, segs, query, headers, trace, Some(&again));
+                    }
+                    cut
+                }
+                None => crate::fragment::cut(&body, action, rank),
+            };
+            let mut resp = html_negotiated(headers, StatusCode::OK, cut);
             let h = resp.headers_mut();
             h.insert(
                 header::HeaderName::from_static("x-lingot-fragment"),
@@ -3421,6 +3493,7 @@ impl App {
     /// passe sont vérifiés et hachés ici, avant le fil d'écriture ; un échec
     /// (`rate_limited`, `invalid_credentials`, `email_taken`...) arrête tout
     /// avant la transaction.
+    #[allow(clippy::too_many_arguments)]
     async fn run_declared(
         &self,
         live: &Live,
@@ -3429,6 +3502,7 @@ impl App {
         user: Option<u64>,
         operator: bool,
         peer: IpAddr,
+        pin: bool,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -3453,21 +3527,23 @@ impl App {
                 input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
         }
-        self.writer
-            .send(
-                program.clone(),
-                Write::Action {
-                    action: idx,
-                    params,
-                    user,
-                    operator,
-                    auth: input,
-                },
-            )
-            .await
+        let write = Write::Action {
+            action: idx,
+            params,
+            user,
+            operator,
+            auth: input,
+        };
+        if pin {
+            self.writer.send_pinned(program.clone(), write).await
+        } else {
+            self.writer.send(program.clone(), write).await
+        }
     }
 
-    /// Exécute une action intégrée ou déclarée.
+    /// Exécute une action intégrée ou déclarée. `pin` : la réponse emporte
+    /// la lecture qui suit la validation (`Written::snapshot`).
+    #[allow(clippy::too_many_arguments)]
     async fn run(
         &self,
         live: &Live,
@@ -3476,6 +3552,7 @@ impl App {
         user: Option<u64>,
         session: Option<String>,
         peer: IpAddr,
+        pin: bool,
     ) -> Result<Written, ExecError> {
         let program = &live.program;
         let action = &program.actions[idx];
@@ -3484,7 +3561,7 @@ impl App {
             _ => String::new(),
         };
         match action.builtin {
-            None => self.run_declared(live, idx, params, user, false, peer).await,
+            None => self.run_declared(live, idx, params, user, false, peer, pin).await,
             // L'horloge n'a ni formulaire ni route `/_action/` : seule une
             // route `expose` y mène, après le contrôle du secret.
             Some(Builtin::ClockSet | Builtin::ClockRead) => Err(ExecError::NotFound),
@@ -3763,11 +3840,66 @@ impl App {
         }
     }
 
+    /// Réponse d'un envoi du module `form` qui porte elle-même le fragment
+    /// de la page `back` (rapport n° 54, M1) : rendu dans la lecture qui
+    /// suit la validation (`read`), avec le message de l'action (`payload`),
+    /// sans relecture ni cookie flash. Le module n'a plus à relire la page :
+    /// aucune écriture d'un autre ne se glisse entre l'action et ce qu'il
+    /// adopte. `None` si `back` n'est pas une page qui se découpe (le 303
+    /// ordinaire sert alors, et le flash avec lui).
+    #[allow(clippy::too_many_arguments)]
+    fn module_reply(
+        &self,
+        live: &Live,
+        back: &str,
+        headers: &HeaderMap,
+        read: Option<&lingot_store::db::ReadTx>,
+        payload: &str,
+        sent: &[(String, String)],
+        status: StatusCode,
+        error: Option<&str>,
+    ) -> Option<Resp> {
+        if !crate::text::location_ok(back) {
+            return None;
+        }
+        let (path, query) = back.split_once('?').unwrap_or((back, ""));
+        let Found::Hit(Target::Page(i), segs) = live.router.find(path, Some(Verb::Get)) else {
+            return None;
+        };
+        let pin = Pin {
+            read,
+            flash: crate::flash::pairs(payload)?,
+            sent,
+            again: false,
+        };
+        let mut resp = self.page(live, i, path, &segs, query, headers, &mut Trace::default(), Some(&pin));
+        if resp.status() != StatusCode::OK || !resp.headers().contains_key("x-lingot-fragment") {
+            return None;
+        }
+        *resp.status_mut() = status;
+        let h = resp.headers_mut();
+        h.insert(
+            header::HeaderName::from_static("x-lingot-location"),
+            HeaderValue::from_str(back).ok()?,
+        );
+        Some(match error {
+            Some(e) => mark(resp, e),
+            None => resp,
+        })
+    }
+
     /// `POST /_action/<nom>` : formulaire d'une page.
     async fn form(&self, live: &Live, idx: usize, req: Request<Incoming>, peer: IpAddr, trace: &mut Trace) -> Resp {
         let program = &live.program;
         let action = &program.actions[idx];
         let headers = req.headers().clone();
+        // Envoi du module `form` : la réponse porte le fragment (rapport
+        // n° 54, M1).
+        let module = headers
+            .get(FORM_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(crate::fragment::parse_header)
+            .is_some();
         let nfiles = live.action_files[idx];
         // Une action qui reçoit un fichier se poste en `multipart/form-data`,
         // et elle seule.
@@ -3824,7 +3956,7 @@ impl App {
             return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
         };
         if nfiles > 0 && client.user.is_none() && !matches!(action.policy, Policy::Public) {
-            return self.login_redirect(live);
+            return login_needed(self.login_redirect(live));
         }
         let max_file = program.config.max_file_bytes;
         // Taille admise du fichier reçu par le paramètre de rang `i` : une
@@ -3993,7 +4125,7 @@ impl App {
         // Sans session, une action qui en exige une renvoie à la connexion
         // avant de dire quoi que ce soit des champs.
         if client.user.is_none() && action.builtin.is_none() && action.policy != Policy::Public {
-            return self.login_redirect(live);
+            return login_needed(self.login_redirect(live));
         }
         let back = last(&pairs, "_back").filter(|p| safe_local(p)).unwrap_or("/");
         let then = last(&pairs, "_then").filter(|p| safe_local(p)).unwrap_or(back);
@@ -4003,7 +4135,6 @@ impl App {
         // aussi les valeurs saisies, ni mot de passe ni fichier, pour que la
         // page les réécrive : dans le cookie signé, jamais dans l'URL.
         let fail = |code: &str, field: Option<&str>, detail: &str| {
-            let mut resp = redirect(back);
             let mut payload = String::new();
             crate::flash::push(&mut payload, "e", code);
             if let Some(f) = field {
@@ -4027,12 +4158,21 @@ impl App {
                     crate::flash::push(&mut payload, &key, v);
                 }
             }
-            self.flash(&mut resp, binding, &payload, client.secure);
-            if detail.is_empty() {
-                mark(resp, code)
+            let why = if detail.is_empty() {
+                code.to_string()
             } else {
-                mark(resp, &format!("{code}; {detail}"))
+                format!("{code}; {detail}")
+            };
+            // Rien n'a été écrit : une lecture neuve.
+            if module {
+                let status = StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST);
+                if let Some(r) = self.module_reply(live, back, &headers, None, &payload, &pairs, status, Some(&why)) {
+                    return r;
+                }
             }
+            let mut resp = redirect(back);
+            self.flash(&mut resp, binding, &payload, client.secure);
+            mark(resp, &why)
         };
         // Un refus (règle, ligne absente) : dans la mise en page de la page
         // d'où vient le formulaire.
@@ -4224,7 +4364,15 @@ impl App {
         }
         let started = Instant::now();
         let outcome = self
-            .run(live, idx, params, client.user, client.session.map(String::from), peer)
+            .run(
+                live,
+                idx,
+                params,
+                client.user,
+                client.session.map(String::from),
+                peer,
+                module,
+            )
             .await;
         trace.exec_us = started.elapsed().as_micros() as u64;
         match outcome {
@@ -4248,6 +4396,27 @@ impl App {
                 if let Some(t) = &written.token {
                     add("token", t);
                 }
+                // Rapport n° 54, M1 : le module reçoit la page où il reste,
+                // lue juste après cette validation. Pas pour une session
+                // ouverte ou fermée : la page suivante porte d'autres cookies.
+                if module
+                    && target == back
+                    && written.session.is_none()
+                    && action.builtin.is_none()
+                    && let Some(snap) = &written.snapshot
+                    && let Some(r) = self.module_reply(
+                        live,
+                        back,
+                        &headers,
+                        Some(&snap.0),
+                        &payload,
+                        &pairs,
+                        StatusCode::OK,
+                        None,
+                    )
+                {
+                    return r;
+                }
                 // Le message est lié au cookie que le navigateur portera à la page suivante.
                 let next_binding = written.session.as_deref().unwrap_or(binding);
                 if let Some(s) = &written.session {
@@ -4267,7 +4436,7 @@ impl App {
                 resp
             }
             Err(ExecError::Failed(code)) => fail(&code, action.field_of(&code), ""),
-            Err(ExecError::Unauthenticated) => self.login_redirect(live),
+            Err(ExecError::Unauthenticated) => login_needed(self.login_redirect(live)),
             Err(e) => refused(exec_page(&e, &action.name)),
         }
     }
@@ -4663,9 +4832,9 @@ impl App {
                 // La seule action `auth_*` intégrée qu'une route porte : le
                 // compte est celui du jeton. La requête qui révoque son
                 // propre jeton aboutit, la suivante est refusée.
-                Some(Builtin::RevokeTokens) => self.run(live, api.target, args, user, None, peer).await,
+                Some(Builtin::RevokeTokens) => self.run(live, api.target, args, user, None, peer, false).await,
                 _ => {
-                    self.run_declared(live, api.target, args, user, api.operator, peer)
+                    self.run_declared(live, api.target, args, user, api.operator, peer, false)
                         .await
                 }
             };

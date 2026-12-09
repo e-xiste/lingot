@@ -633,6 +633,20 @@ fn shape_of(element: &str, attr: &str, value: &[TNode]) -> Option<String> {
         }
         return Some(format!("<{element} {attr}=\"{v}\">"));
     }
+    // Rapport n° 54, m3 : un composant et ses options ne se traduisent pas
+    // (`ui="form autosave"` envoie sans rechargement et enregistre seul) ;
+    // la valeur, littérale, compte, aux blancs près.
+    if attr == "ui" && !interpolated {
+        let v: String = value
+            .iter()
+            .filter_map(|n| match n {
+                TNode::Text(t) => Some(decode_attr(t).unwrap_or_else(|| t.clone())),
+                _ => None,
+            })
+            .collect();
+        let v = v.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+        return Some(format!("<{element} ui=\"{v}\">"));
+    }
     if !interpolated {
         return None;
     }
@@ -4174,8 +4188,12 @@ impl<'a> P<'a> {
     /// Interface riche, tranche 1 (9 décembre 2026) : un `<form ui="form">`
     /// appelle une action, vit hors d'une zone `lingot-live` (réécrite, elle
     /// perdrait la saisie), et porte ses textes : celui d'un envoi qui n'a
-    /// pas pu partir, et, avec `autosave`, ceux de l'indicateur. Jamais un
-    /// texte écrit dans Lingot : ils sont dans la langue de la page.
+    /// pas pu partir, d'un refus définitif, d'une session expirée, et, avec
+    /// `autosave`, ceux de l'indicateur et de la copie gardée après un
+    /// conflit ; ceux d'une ligne disparue et d'un corps trop gros sont
+    /// facultatifs. Jamais un texte écrit dans Lingot : ils sont dans la
+    /// langue de la page. Une inclusion dans une zone se juge dans le
+    /// vérificateur (`ui::filters_in_live_zones`).
     fn form_rules(
         &mut self,
         e: &lingot_ui::components::Expanded,
@@ -4188,7 +4206,7 @@ impl<'a> P<'a> {
                 "E0517",
                 sp,
                 "a `ui=\"form\"` without `lingot-action`",
-                "write it on a form that calls an action, `<form ui=\"form\" lingot-action=\"save_note\" data-form-offline=\"...\">`: Lingot sends it without reloading the page; a search form (`method=\"get\"`) has no component",
+                "write it on a form that calls an action, `<form ui=\"form\" lingot-action=\"save_note\" data-form-offline=\"...\" data-form-failed=\"...\" data-form-expired=\"...\">`: Lingot sends it without reloading the page; a search form (`method=\"get\"`) has no component",
             );
         }
         if self.live.is_some() {
@@ -4200,18 +4218,39 @@ impl<'a> P<'a> {
             );
         }
         let autosave = e.classes.contains(&"ui-form-autosave");
+        // Rapport n° 54, M2 : un refus définitif (5xx, refus inattendu) et
+        // une session expirée ont leur texte, distinct de « hors ligne ».
         let wanted: &[(&str, &str)] = if autosave {
             &[
                 ("data-form-offline", "Not saved: you seem to be offline."),
+                (
+                    "data-form-failed",
+                    "Not saved: the server refused it. Copy your text, then reload the page.",
+                ),
+                (
+                    "data-form-expired",
+                    "Your session has expired. Copy your text, then reload the page or sign in again.",
+                ),
                 ("data-form-saving", "Saving…"),
                 ("data-form-saved", "Saved"),
                 (
                     "data-form-conflict",
                     "Changed elsewhere: reload the page to see the latest version.",
                 ),
+                ("data-form-kept", "Your text, not saved:"),
             ]
         } else {
-            &[("data-form-offline", "Not sent: you seem to be offline. Try again.")]
+            &[
+                ("data-form-offline", "Not sent: you seem to be offline. Try again."),
+                (
+                    "data-form-failed",
+                    "Not sent: the server refused it. Copy your text, then reload the page.",
+                ),
+                (
+                    "data-form-expired",
+                    "Your session has expired. Copy your text, then reload the page or sign in again.",
+                ),
+            ]
         };
         for (attr, example) in wanted {
             match texts.iter().find(|t| t.0 == *attr) {
@@ -4234,7 +4273,34 @@ impl<'a> P<'a> {
                 }
             }
         }
-        if !autosave && let Some((attr, _)) = texts.iter().find(|t| t.0 != "data-form-offline") {
+        // Facultatifs : le module retombe sur `data-form-failed` ; écrits,
+        // ils ne sont pas vides. `data-form-kept` est admis sans `autosave`.
+        let optional: &[(&str, &str)] = &[
+            (
+                "data-form-gone",
+                "This row no longer exists. Copy your text if you need it.",
+            ),
+            ("data-form-too-large", "Too long to be saved. Shorten the text."),
+            ("data-form-kept", "Your text, not saved:"),
+        ];
+        for (attr, example) in optional {
+            if texts.iter().any(|t| t.0 == *attr && !t.1) {
+                return self.fail(
+                    "E0518",
+                    sp,
+                    format!("`{attr}` is empty"),
+                    format!("write the text, in the language of the page: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`), or remove the attribute"),
+                );
+            }
+        }
+        if !autosave
+            && let Some((attr, _)) = texts.iter().find(|t| {
+                matches!(
+                    t.0.as_str(),
+                    "data-form-saving" | "data-form-saved" | "data-form-conflict"
+                )
+            })
+        {
             return self.fail(
                 "E0517",
                 sp,
@@ -5170,9 +5236,14 @@ fn hidden_copy(nodes: &[TNode], id: &str) -> Vec<TNode> {
 /// (interface riche, tranche 1).
 const FORM_TEXTS: &[&str] = &[
     "data-form-offline",
+    "data-form-failed",
+    "data-form-expired",
+    "data-form-gone",
+    "data-form-too-large",
     "data-form-saving",
     "data-form-saved",
     "data-form-conflict",
+    "data-form-kept",
 ];
 
 /// Remplace les marques `aria-describedby` des champs.
@@ -5535,9 +5606,14 @@ const TEXT_ATTRS: &[&str] = &[
     "aria-label",
     "data-calendar-label",
     "data-form-offline",
+    "data-form-failed",
+    "data-form-expired",
+    "data-form-gone",
+    "data-form-too-large",
     "data-form-saving",
     "data-form-saved",
     "data-form-conflict",
+    "data-form-kept",
     "aria-description",
     "aria-placeholder",
     "aria-roledescription",

@@ -18,10 +18,142 @@ fn refused(src: &str, code: &str, msg: &str) {
 const OFFLINE: &str = r#" data-form-offline="Not sent: offline.""#;
 const SAVING: &str = r#" data-form-saving="Saving…" data-form-saved="Saved" data-form-conflict="Changed elsewhere.""#;
 
+/// Rapport n° 54 : textes requis depuis sur tout `ui="form"` (refus
+/// définitif, session expirée), et la copie gardée avec `autosave`. Le
+/// gabarit de ces tests les porte, avant les attributs de chaque cas.
+const REQUIRED: &str = r#" data-form-failed="Not sent." data-form-expired="Session expired.""#;
+const KEPT: &str = r#" data-form-kept="Your text, not saved:""#;
+
 fn form(ui: &str, attrs: &str) -> String {
+    let required = if ui.split_ascii_whitespace().any(|w| w == "autosave") {
+        format!("{REQUIRED}{KEPT}")
+    } else {
+        REQUIRED.to_string()
+    };
+    bare_form(ui, &format!("{required}{attrs}"))
+}
+
+fn bare_form(ui: &str, attrs: &str) -> String {
     format!(
         r#"<form ui="{ui}" lingot-action="save"{attrs}><label ui="label">Title <input ui="input" name="title"></label><small ui="error">Too long.</small><button ui="button">Save</button></form>"#
     )
+}
+
+#[test]
+fn a_form_has_the_texts_of_a_refusal_and_of_an_expired_session() {
+    let all = format!("{REQUIRED}{OFFLINE}");
+    assert!(errs(&bare_form("form", &all)).is_empty());
+    refused(
+        &bare_form("form", OFFLINE),
+        "E0518",
+        "a `<form ui=\"form\">` without `data-form-failed`",
+    );
+    refused(
+        &bare_form("form", &format!(r#"{OFFLINE} data-form-failed="Not sent.""#)),
+        "E0518",
+        "a `<form ui=\"form\">` without `data-form-expired`",
+    );
+    refused(
+        &bare_form("form", &all.replace("Not sent.", "&nbsp;")),
+        "E0518",
+        "`data-form-failed` is empty",
+    );
+    refused(
+        &bare_form("form", &all.replace("Session expired.", " ")),
+        "E0518",
+        "`data-form-expired` is empty",
+    );
+    // Un message traduit vaut un texte.
+    assert!(
+        errs(&bare_form(
+            "form",
+            r#" data-form-offline="{{t 'f.offline'}}" data-form-failed="{{t 'f.failed'}}" data-form-expired="{{t 'f.expired'}}""#
+        ))
+        .is_empty()
+    );
+    // Hors d'un formulaire `ui="form"` : refusés.
+    for attr in [
+        "data-form-failed",
+        "data-form-expired",
+        "data-form-gone",
+        "data-form-too-large",
+        "data-form-kept",
+    ] {
+        refused(
+            &format!(r#"<p {attr}="x">x</p>"#),
+            "E0517",
+            &format!("`{attr}` outside a `<form ui=\"form\">`"),
+        );
+    }
+}
+
+#[test]
+fn the_texts_of_a_missing_row_and_of_a_large_body_are_optional_but_not_empty() {
+    assert!(errs(&form("form", OFFLINE)).is_empty());
+    let both = format!(r#"{OFFLINE} data-form-gone="This draft no longer exists." data-form-too-large="Too long.""#);
+    assert!(errs(&form("form", &both)).is_empty());
+    refused(
+        &form("form", &format!(r#"{OFFLINE} data-form-gone="""#)),
+        "E0518",
+        "`data-form-gone` is empty",
+    );
+    refused(
+        &form("form", &format!("{OFFLINE} data-form-too-large")),
+        "E0518",
+        "`data-form-too-large` is empty",
+    );
+}
+
+#[test]
+fn an_autosave_keeps_a_label_for_the_text_it_could_not_save() {
+    let texts = format!("{REQUIRED}{OFFLINE}{SAVING}");
+    assert!(errs(&bare_form("form autosave", &format!("{texts}{KEPT}"))).is_empty());
+    refused(
+        &bare_form("form autosave", &texts),
+        "E0518",
+        "a `<form ui=\"form autosave\">` without `data-form-kept`",
+    );
+    refused(
+        &bare_form("form autosave", &format!(r#"{texts} data-form-kept="  ""#)),
+        "E0518",
+        "`data-form-kept` is empty",
+    );
+    // Sans `autosave`, admis (non vide).
+    assert!(errs(&form("form", &format!("{OFFLINE}{KEPT}"))).is_empty());
+    refused(
+        &form("form", &format!(r#"{OFFLINE} data-form-kept="""#)),
+        "E0518",
+        "`data-form-kept` is empty",
+    );
+}
+
+#[test]
+fn an_option_written_twice_has_one_correction() {
+    let e = errs(&form("form autosave autosave", &format!("{OFFLINE}{SAVING}")));
+    let e = e.first().expect("refused");
+    assert_eq!(e.code, "E0517");
+    assert_eq!(e.message, "option `autosave` is written twice");
+    assert_eq!(e.fix, "write `autosave` once: `ui=\"form autosave\"`");
+}
+
+#[test]
+fn the_component_and_its_options_are_part_of_the_shape_of_a_template() {
+    let shape = |ui: &str| {
+        parse_template(0, "t.html", &form(ui, &format!("{OFFLINE}{SAVING}")))
+            .0
+            .shape
+    };
+    assert!(
+        shape("form autosave")
+            .iter()
+            .any(|s| s == "<form ui=\"form autosave\">")
+    );
+    // Aux blancs près.
+    assert_eq!(shape("form autosave"), shape(" form \t autosave "));
+    assert_ne!(shape("form autosave"), {
+        let (t, _) = parse_template(0, "t.html", &form("form", OFFLINE));
+        t.shape
+    });
 }
 
 #[test]
@@ -119,7 +251,7 @@ fn an_error_message_of_a_form_component_is_also_rendered_hidden() {
         "{out}"
     );
     assert!(
-        out.contains(r#"<form data-form-offline="Not sent: offline." class="ui-form">"#),
+        out.contains(r#"<form data-form-failed="Not sent." data-form-expired="Session expired." data-form-offline="Not sent: offline." class="ui-form">"#),
         "{out}"
     );
     // Sans le composant, rien ne change : le message n'existe qu'après un

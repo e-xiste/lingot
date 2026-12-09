@@ -673,8 +673,10 @@ pub fn inline_styles(templates: &HashMap<String, (Template, u32)>, files: &[Stri
     }
 }
 
-/// Une liste filtrée qu'une inclusion écrite dans une zone `lingot-live`
-/// apporte (rapport n° 47, M4) : refusée comme dans la zone elle-même.
+/// Une liste filtrée, un calendrier ou un `<form ui="form">` qu'une
+/// inclusion écrite dans une zone `lingot-live` apporte, à toute profondeur
+/// (rapport n° 47, M4 ; rapport n° 54, m2) : refusés comme dans la zone
+/// elle-même.
 pub fn filters_in_live_zones(
     pages: &[&PageDecl],
     templates: &HashMap<String, (Template, u32)>,
@@ -709,13 +711,30 @@ pub fn filters_in_live_zones(
                         continue;
                     }
                     let Some((u, _)) = templates.get(&n) else { continue };
-                    if !u.filters.is_empty() && said.insert((*f, at.line, at.col)) {
+                    let fault = if u.forms.iter().any(|x| x.enhanced) {
+                        Some((
+                            format!("`{n}` holds a `ui=\"form\"` and is included inside a `lingot-live` zone"),
+                            "a live zone is rewritten when its data changes, and the text being typed would be lost: include the form outside the zone; the zones of the page are refreshed after each sending anyway",
+                        ))
+                    } else if !u.filters.is_empty() {
+                        Some((
+                            format!(
+                                "`{n}` holds a filtered list or a calendar and is included inside a `lingot-live` zone"
+                            ),
+                            "a live zone is rewritten when its data changes, and the choice in progress would be lost: include the form outside the zone, or remove `filter` (`calendar`)",
+                        ))
+                    } else {
+                        None
+                    };
+                    if let Some((msg, fix)) = fault
+                        && said.insert((*f, at.line, at.col))
+                    {
                         errs.push(Diagnostic::new(
                             "E0517",
                             files.get(*f as usize).map_or("", |s| s.as_str()),
                             at,
-                            format!("`{n}` holds a filtered list or a calendar and is included inside a `lingot-live` zone"),
-                            "a live zone is rewritten when its data changes, and the choice in progress would be lost: include the form outside the zone, or remove `filter` (`calendar`)",
+                            msg,
+                            fix,
                         ));
                     }
                     includes(&u.nodes, &mut inner);

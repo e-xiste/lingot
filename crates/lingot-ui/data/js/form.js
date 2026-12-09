@@ -1,11 +1,8 @@
-// Lingot, formulaire sans rechargement (`ui="form"`) et sauvegarde
-// automatique (`ui="form autosave"`), 9 décembre 2026.
-// Amélioration progressive : sans ce module, le formulaire se poste et la
-// page revient (303). Avec lui, l'envoi passe par `fetch` (en-tête
-// `X-Lingot-Form`) ; Lingot répond où aller, puis rend la même page, coupée à
-// ce formulaire, aux zones `lingot-live` et aux notifications. Les textes
-// viennent de l'application (`data-form-*`), les messages des champs de son
-// gabarit (`ui="error"`), les règles de l'action (`data-rules`).
+// Lingot, `ui="form"` et `ui="form autosave"` (9 décembre 2026). Sans ce
+// module, le formulaire se poste (303). Avec lui, `fetch` et l'en-tête
+// `X-Lingot-Form` : la réponse dit où aller (`X-Lingot-Location`) et porte
+// le formulaire, les zones `lingot-live` et les notifications, lus juste
+// après l'action (rapport n° 54). Textes : `data-form-*` de l'application.
 const H = "X-Lingot-Form";
 const here = () => location.pathname + location.search;
 const kin = (f) => [...document.querySelectorAll("form")].filter((g) => g.getAttribute("action") === f.getAttribute("action"));
@@ -15,8 +12,10 @@ const ours = (f) => f && f.classList && f.classList.contains("ui-form");
 const states = new WeakMap();
 const st = (f) => states.get(f) || (states.set(f, {}), states.get(f));
 const seen = new WeakMap();
+// Valeurs d'un formulaire vidé par un succès : pas jugées en le quittant (m6).
+const base = new WeakMap();
+const typed = (x) => x.name && !/^(hidden|file|password|checkbox|radio|submit|button|select.*)$/.test(x.type) && "value" in x;
 let n = 0;
-let said;
 const el = (t, cls, role) => {
   const e = document.createElement(t);
   e.className = cls;
@@ -29,6 +28,25 @@ const alarm = (f) => f.querySelector(":scope > .ui-form-alert");
 function init(f) {
   if (!status(f)) f.append(el("p", "ui-form-status", "status"), el("p", "ui-form-alert", "alert"));
   for (const x of f.querySelectorAll("[aria-invalid=true]")) seen.set(x, x.value);
+}
+
+// Après un conflit : la saisie à côté du champ, en lecture seule, jamais
+// dans le champ (la sauvegarde suivante écraserait l'autre version).
+function kept(f, values) {
+  for (const x of f.elements) {
+    const v = values[x.name];
+    if (!typed(x) || v == null || v === x.value) continue;
+    const d = el("div", "ui-form-kept");
+    const p = el("p", "");
+    const t = el("textarea", "ui-textarea ui-textarea-fluid");
+    p.textContent = f.dataset.formKept;
+    p.id = "ui-form-kept-" + ++n;
+    t.readOnly = true;
+    t.value = v;
+    t.setAttribute("aria-labelledby", p.id);
+    d.append(p, t);
+    (x.closest("label") || x).after(d);
+  }
 }
 
 // Le message `ui="error"` d'un champ : nommé par `aria-describedby`, sinon
@@ -61,9 +79,8 @@ function mark(x, on, src) {
   } else x.removeAttribute("aria-describedby");
 }
 
-// Les contraintes de l'action, comme le serveur les juge : `e` vide refusé,
-// `p` forme, `min`/`max` en caractères, `lo`/`hi` bornes d'un entier, `o`
-// caractères admis. Le serveur reste juge : rien n'empêche l'envoi.
+// Règles de l'action : `e` requis, `p` forme, `min`/`max` caractères,
+// `lo`/`hi` bornes, `o` caractères admis. N'empêche jamais l'envoi.
 function bad(x) {
   const f = x.form;
   const s = st(f);
@@ -84,8 +101,10 @@ function bad(x) {
 
 function check(x) {
   if (!msg(x, x.form)) return;
+  const on = x.getAttribute("aria-invalid") === "true";
+  if (!on && x.value === base.get(x)) return;
   if (bad(x)) mark(x, true);
-  else if (x.getAttribute("aria-invalid") === "true" && x.value !== seen.get(x)) mark(x, false);
+  else if (on && x.value !== seen.get(x)) mark(x, false);
 }
 
 function parts(doc) {
@@ -93,10 +112,8 @@ function parts(doc) {
   for (const t of doc.querySelectorAll("template[data-part]")) {
     const k = t.dataset.part;
     const e = t.content.firstElementChild;
-    if (k === "form") {
-      p.form = e;
-      p.count = +t.dataset.count;
-    } else if (e) p[k].push(e);
+    if (k === "form") p.form = e;
+    else if (e) p[k].push(e);
   }
   return p;
 }
@@ -109,11 +126,14 @@ function zones(list) {
   });
 }
 
+// Notifications : dans le dialogue modal ouvert (le reste est inerte).
 function toasts(list) {
   for (const t of document.querySelectorAll(".ui-toast")) if (!t.closest("form,[lingot-live]")) t.remove();
   if (!list.length) return;
-  document.body.append(...list);
-  if (!said) document.body.append((said = el("div", "ui-toast-announce", "status")));
+  const host = document.querySelector("dialog:modal") || document.body;
+  host.append(...list);
+  let said = host.querySelector(":scope > .ui-toast-announce");
+  if (!said) host.append((said = el("div", "ui-toast-announce", "status")));
   const text = list
     .map((t) => {
       const c = t.cloneNode(true);
@@ -127,30 +147,37 @@ function toasts(list) {
   }, 300);
 }
 
-// Envoi ordinaire : la page rend ce formulaire de nouveau (vidé, ou marqué
-// là où l'action a échoué) ; le focus va au premier champ fautif. Refusé,
-// il garde ce qui a été tapé (un mot de passe aussi, que la page ne réécrit
-// jamais).
-function swap(f, doc, code) {
+// Envoi ordinaire. Réussi : le formulaire vidé, plus ce qui a été tapé
+// pendant l'envoi (m4) ; son dialogue se ferme (m7). Refusé : le formulaire
+// marqué, avec la saisie et les champs cachés d'origine (M1).
+function swap(f, doc, code, sent) {
   const p = parts(doc);
+  const g = p.form;
   zones(p.live);
-  if (!p.form || p.count !== kin(f).length) return location.reload();
+  if (!g) return location.reload();
   const a = document.activeElement;
   const name = f.contains(a) && a.name;
-  const g = p.form;
-  if (code >= 400)
-    for (const x of f.elements) {
-      const y = x.name && x.type !== "hidden" && x.type !== "file" && g.querySelector(`[name="${x.name}"]`);
-      if (!y) continue;
-      if (x.type === "checkbox" || x.type === "radio") {
-        const z = g.querySelector(`[name="${x.name}"][value="${CSS.escape(x.value)}"]`);
-        if (z) z.checked = x.checked;
-      } else y.value = x.value;
+  for (const x of f.elements) {
+    if (!x.name || x.type === "file") continue;
+    const y = g.querySelector(`[name="${x.name}"]`);
+    if (!y) continue;
+    if (x.type === "checkbox" || x.type === "radio") {
+      const z = g.querySelector(`[name="${x.name}"][value="${CSS.escape(x.value)}"]`);
+      if (z && code >= 400) z.checked = x.checked;
+    } else if (code >= 400) y.value = x.value;
+    else if (typed(x) && x.value !== sent.get(x.name)) {
+      const s = sent.get(x.name) || "";
+      y.value = s && x.value.startsWith(s) ? x.value.slice(s.length).trimStart() : x.value;
     }
+  }
   f.replaceWith(g);
   init(g);
+  if (code < 400) for (const x of g.elements) base.set(x, x.value);
   g.dispatchEvent(new CustomEvent("lingot:swap", { bubbles: true }));
+  const d = code < 400 && g.closest("dialog");
+  if (d && d.open) d.close();
   toasts(p.toast);
+  if (d) return;
   const to =
     g.querySelector("[aria-invalid=true]") ||
     (name && g.querySelector(`[name="${name}"]:not([type=hidden])`)) ||
@@ -158,20 +185,16 @@ function swap(f, doc, code) {
   to?.focus();
 }
 
-// Sauvegarde automatique : la saisie reste ; seuls les champs cachés (la
-// version de la ligne) et les marques d'erreur viennent de la réponse.
+// Sauvegarde automatique : la saisie reste ; les champs cachés (la version
+// écrite) après un succès seulement, les marques d'erreur toujours.
 function merge(f, doc, code) {
+  const s = st(f);
   const p = parts(doc);
   const g = p.form;
   zones(p.live);
   status(f).textContent = "";
-  if (code === 409) {
-    st(f).stop = true;
-    alarm(f).textContent = f.dataset.formConflict;
-    return;
-  }
   if (!g) return;
-  for (const h of g.querySelectorAll("input[type=hidden][name]")) {
+  for (const h of code < 400 ? g.querySelectorAll("input[type=hidden][name]") : []) {
     const o = f.querySelector(`input[type=hidden][name="${h.name}"]`);
     if (o) o.value = h.value;
   }
@@ -182,14 +205,50 @@ function merge(f, doc, code) {
     if (on) mark(x, true, msg(y, g));
     else if (x.getAttribute("aria-invalid") === "true" && code < 400) mark(x, false);
   }
-  if (code < 400) status(f).textContent = f.dataset.formSaved;
+  if (code < 400 && !s.dirty) status(f).textContent = f.dataset.formSaved;
 }
 
-function failed(f) {
+// Conflit (409) : la version actuelle dans le formulaire, la saisie à côté
+// (m10) ; rien n'est écrit avant une nouvelle frappe.
+async function conflict(f, t) {
   const s = st(f);
-  if (auto(f)) s.dirty = true;
+  const mine = {};
+  for (const x of f.elements) if (typed(x)) mine[x.name] = x.value;
+  alarm(f).textContent = f.dataset.formConflict;
+  try {
+    const r = await fetch(here(), { headers: { [H]: t }, credentials: "same-origin" });
+    const g = r.headers.get("X-Lingot-Fragment") && parts(new DOMParser().parseFromString(await r.text(), "text/html")).form;
+    if (!g) return;
+    for (const x of f.elements) {
+      const y = x.name && x.type !== "file" && g.querySelector(`[name="${x.name}"]`);
+      if (y && x.type !== "checkbox" && x.type !== "radio") x.value = y.value;
+    }
+    kept(f, mine);
+    s.stop = false;
+  } catch {}
+}
+
+// Refus définitif sans champ en cause : la saisie reste, la sauvegarde
+// automatique s'arrête (M2).
+function stop(f, r) {
+  const d = f.dataset;
+  const e = r ? r.headers.get("X-Lingot-Error") || "" : "";
+  const c = r ? r.status : 0;
+  st(f).stop = auto(f);
+  status(f).textContent = "";
+  alarm(f).textContent =
+    (c === 401 || /^(csrf|origin)\b/.test(e) ? d.formExpired : c === 404 ? d.formGone : c === 413 ? d.formTooLarge : "") || d.formFailed;
+}
+
+// Réseau coupé, ou 502 à 504 : seul cas où l'on réessaie (2 à 64 s, six fois).
+function offline(f, retry) {
+  const s = st(f);
+  s.off = true;
   status(f).textContent = "";
   alarm(f).textContent = f.dataset.formOffline;
+  if (!auto(f)) return;
+  s.dirty = true;
+  if (retry && s.tries < 6) later(f, 1000 * 2 ** ++s.tries);
 }
 
 async function send(f, sub, keep) {
@@ -203,8 +262,9 @@ async function send(f, sub, keep) {
   clearTimeout(s.timer);
   if (a && [...f.elements].some(bad)) return;
   s.dirty = false;
+  s.tries ||= 0;
   alarm(f).textContent = "";
-  if (!navigator.onLine) return failed(f);
+  if (!navigator.onLine) return offline(f);
   s.busy = true;
   f.setAttribute("aria-busy", "true");
   const buttons = a ? [] : [...f.querySelectorAll("button:not([type=button]):not([type=reset]),input[type=submit]")].filter((b) => !b.disabled);
@@ -212,8 +272,9 @@ async function send(f, sub, keep) {
   if (a) status(f).textContent = f.dataset.formSaving;
   const t = tag(f);
   const data = new FormData(f, sub);
+  let r;
   try {
-    const r = await fetch(f.action, {
+    r = await fetch(f.action, {
       method: "POST",
       body: f.enctype === "multipart/form-data" ? data : new URLSearchParams(data),
       headers: { [H]: t },
@@ -221,22 +282,28 @@ async function send(f, sub, keep) {
       keepalive: !!keep,
     });
     const to = r.headers.get("X-Lingot-Location");
-    // Refus du protocole (jeton périmé, corps trop grand) : la page de
-    // Lingot, par l'envoi ordinaire.
-    if (!to) return a ? failed(f) : HTMLFormElement.prototype.submit.call(f);
-    if (to !== here() && !a) return location.assign(to);
-    const g = await fetch(here(), { headers: { [H]: t }, credentials: "same-origin" });
-    if (!g.headers.get("X-Lingot-Fragment")) return a ? failed(f) : location.assign(g.url);
-    const doc = new DOMParser().parseFromString(await g.text(), "text/html");
-    if (a) merge(f, doc, r.status);
-    else swap(f, doc, r.status);
+    const c = r.status;
+    // Sans adresse : refus (jeton, taille) ou panne ; jamais renvoyé (m1).
+    if (!to) return a && c > 501 && c < 505 ? offline(f, true) : stop(f, r);
+    s.off = false;
+    s.tries = 0;
+    if (!r.headers.get("X-Lingot-Fragment")) {
+      return a && c !== 200 ? stop(f, r) : location.assign(to);
+    }
+    const doc = new DOMParser().parseFromString(await r.text(), "text/html");
+    if (!a) swap(f, doc, c, data);
+    else if (c === 409) {
+      s.stop = true;
+      merge(f, doc, c);
+      await conflict(f, t);
+    } else merge(f, doc, c);
   } catch {
-    failed(f);
+    if (!r) offline(f, a);
   } finally {
     s.busy = false;
     f.removeAttribute("aria-busy");
     for (const b of buttons) b.disabled = false;
-    if (s.again || s.dirty) {
+    if (s.again && !s.stop) {
       s.again = false;
       later(f);
     }
@@ -256,9 +323,8 @@ document.addEventListener("submit", (e) => {
   e.preventDefault();
   if (!st(f).busy) send(f, e.submitter);
 });
-// Un clic quitte le champ au moment où le bouton est pressé : le message
-// montré là pousserait le bouton hors du pointeur, et le clic serait perdu.
-// Le champ est jugé quand le bouton est relâché, après le clic.
+// Un champ quitté par un clic est jugé au relâchement : le message poussait
+// le bouton hors du pointeur.
 let down = false;
 const held = new Set();
 document.addEventListener("pointerdown", () => (down = true), true);
@@ -290,9 +356,17 @@ document.addEventListener("input", (e) => {
   }
 });
 // Revenu en ligne, ou la page s'en va : ce qui n'est pas enregistré part.
+const unsaved = () => [...document.querySelectorAll("form.ui-form-autosave")].filter((f) => st(f).dirty || st(f).stop || st(f).off);
 addEventListener("online", () => {
-  for (const f of document.querySelectorAll("form.ui-form-autosave")) if (st(f).dirty) send(f);
+  for (const f of unsaved()) {
+    st(f).tries = 0;
+    send(f);
+  }
 });
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) for (const f of document.querySelectorAll("form.ui-form-autosave")) if (st(f).dirty) send(f, null, true);
+  if (document.hidden) for (const f of unsaved()) if (!st(f).stop) send(f, null, true);
+});
+// Saisie non enregistrée (arrêt, hors ligne) : le navigateur demande.
+addEventListener("beforeunload", (e) => {
+  if (unsaved().some((f) => st(f).stop || st(f).off)) e.preventDefault();
 });

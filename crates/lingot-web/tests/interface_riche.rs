@@ -1,9 +1,10 @@
 //! Interface riche, tranche 1 (9 décembre 2026), de bout en bout par HTTP :
 //! un formulaire `ui="form"` envoyé par le module (`X-Lingot-Form`) reçoit
 //! où aller au lieu d'une redirection, avec le statut du code d'échec (409
-//! pour un conflit de version) ; la relecture rend la même page coupée au
-//! formulaire, aux zones `lingot-live` et aux notifications. Sans l'en-tête,
-//! rien ne change.
+//! pour un conflit de version). Rapport n° 54 (changement délibéré du
+//! protocole) : la réponse porte elle-même la page coupée au formulaire,
+//! aux zones `lingot-live` et aux notifications, lue juste après l'action ;
+//! plus de message flash ni de relecture. Sans l'en-tête, rien ne change.
 
 use lingot_store::Store;
 use lingot_web::app::App;
@@ -82,6 +83,17 @@ begin
   return :id as id;
 end;
 policy add_note: public;
+action rename_note(id id, title text) as
+begin
+  check length(:title) between 2 and 40 else 'title_length';
+  update notes set title = :title where id = :id;
+end;
+policy rename_note: public unscoped (notes);
+action private_note(title text) as
+begin
+  insert into notes (title) values (:title);
+end;
+policy private_note: authenticated;
 action save_note(id id, version int, title text) as
 begin
   check length(:title) between 2 and 40 else 'title_length';
@@ -91,11 +103,12 @@ end;
 policy save_note: public unscoped (notes);
 page \"/\" () load notes = all_notes() render \"home.html\" layout \"base.html\";
 page \"/notes/{id}\" (id id) load note = note(id => :id) render \"note.html\" layout \"base.html\";
+page \"/each\" () load notes = all_notes() render \"each.html\" layout \"base.html\";
 ";
 
 const BASE: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Notes</title></head><body>{{> content}}</body></html>";
 const HOME: &str = "<h1>Notes</h1>\
-<form ui=\"form\" lingot-action=\"add_note\" data-form-offline=\"Offline.\">\
+<form ui=\"form\" lingot-action=\"add_note\" data-form-offline=\"Offline.\" data-form-failed=\"Failed.\" data-form-expired=\"Expired.\">\
 <label ui=\"label\">Title <input ui=\"input\" name=\"title\" value=\"{{request.input.title}}\"></label><small ui=\"error\">2 to 40.</small>\
 <label ui=\"label\">Words <input ui=\"input\" name=\"words\"></label>\
 <label ui=\"label\">Price <input ui=\"input\" name=\"price\"></label>\
@@ -104,10 +117,17 @@ const HOME: &str = "<h1>Notes</h1>\
 <ul lingot-live>{{#each notes.rows as n}}<li>{{n.title}}</li>{{/each}}</ul>\
 {{#if request.result.id}}<div ui=\"toast success\"><p>Added.</p></div>{{/if}}";
 const NOTE: &str = "<h1>Note</h1>\
-<form ui=\"form autosave\" lingot-action=\"save_note\" data-form-offline=\"Offline.\" data-form-saving=\"Saving\" data-form-saved=\"Saved\" data-form-conflict=\"Changed elsewhere.\">\
+<form ui=\"form autosave\" lingot-action=\"save_note\" data-form-offline=\"Offline.\" data-form-failed=\"Failed.\" data-form-expired=\"Expired.\" data-form-kept=\"Yours:\" data-form-saving=\"Saving\" data-form-saved=\"Saved\" data-form-conflict=\"Changed elsewhere.\">\
 <input type=\"hidden\" name=\"id\" value=\"{{note.id}}\"><input type=\"hidden\" name=\"version\" value=\"{{note.version}}\">\
 <label ui=\"label\">Title <input ui=\"input\" name=\"title\" value=\"{{note.title}}\"></label><small ui=\"error\">2 to 40.</small>\
 <button ui=\"button\">Save</button></form>";
+const EACH: &str = "<h1>Each</h1>{{#each notes.rows as n}}\
+<form ui=\"form\" lingot-action=\"rename_note\" data-form-offline=\"Offline.\" data-form-failed=\"Failed.\" data-form-expired=\"Expired.\">\
+<input type=\"hidden\" name=\"id\" value=\"{{n.id}}\">\
+<label ui=\"label\">Title <input ui=\"input\" name=\"title\" value=\"{{n.title}}\"></label><small ui=\"error\">2 to 40.</small>\
+<button ui=\"button\">Rename</button></form>{{/each}}\
+<form ui=\"form\" lingot-action=\"private_note\" data-form-offline=\"Offline.\" data-form-failed=\"Failed.\" data-form-expired=\"Expired.\">\
+<label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label><button ui=\"button\">Add</button></form>";
 
 struct Served {
     port: u16,
@@ -128,7 +148,12 @@ fn write_app(dir: &std::path::Path, source: &str, note: &str) {
     std::fs::create_dir_all(dir.join("templates")).unwrap();
     std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
     std::fs::write(dir.join("app.lingot"), source).unwrap();
-    for (file, html) in [("base.html", BASE), ("home.html", HOME), ("note.html", note)] {
+    for (file, html) in [
+        ("base.html", BASE),
+        ("home.html", HOME),
+        ("note.html", note),
+        ("each.html", EACH),
+    ] {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
     }
 }
@@ -202,20 +227,19 @@ async fn the_module_is_told_where_to_go_and_reads_a_fragment() {
     let post = |title: &str| format!("_csrf={token}&_back=%2F&_form=1&title={title}&words=20");
     let module = [("x-lingot-form", "add_note 1"), ("origin", "http://localhost")];
 
-    // Échec : 400, où revenir, le code ; ni redirection ni corps.
+    // Échec : 400, où revenir, le code, sans redirection ; la réponse porte
+    // le formulaire marqué et les zones, rien d'autre (rapport n° 54 : plus
+    // de message flash ni de relecture).
     let host = format!("http://localhost:{}", s.port);
     let module_here = [("x-lingot-form", "add_note 1"), ("origin", host.as_str())];
-    let r = b.go("POST", "/_action/add_note", &module_here, &post("x")).await;
-    assert_eq!(r.status, 400, "{}", r.head);
-    assert_eq!(r.header("x-lingot-location"), Some("/"));
-    assert_eq!(r.header("x-lingot-error"), Some("title_length"));
-    assert_eq!(r.header("location"), None);
-    assert_eq!(r.header("cache-control"), Some("no-store"));
-    // La relecture : le formulaire marqué, les zones, rien d'autre.
-    let f = b.go("GET", "/", &[("x-lingot-form", "add_note 1")], "").await;
-    assert_eq!(f.status, 200);
-    assert_eq!(f.header("x-lingot-fragment"), Some("1"));
+    let f = b.go("POST", "/_action/add_note", &module_here, &post("x")).await;
+    assert_eq!(f.status, 400, "{}", f.head);
+    assert_eq!(f.header("x-lingot-location"), Some("/"));
+    assert_eq!(f.header("x-lingot-error"), Some("title_length"));
+    assert_eq!(f.header("location"), None);
     assert_eq!(f.header("cache-control"), Some("no-store"));
+    assert_eq!(f.header("x-lingot-fragment"), Some("1"));
+    assert!(f.cookies().iter().all(|c| !c.starts_with("lingot_flash")), "{}", f.head);
     assert!(
         f.body.starts_with(
             "<template data-part=\"form\" data-count=\"1\"><form method=\"post\" action=\"/_action/add_note\""
@@ -239,20 +263,25 @@ async fn the_module_is_told_where_to_go_and_reads_a_fragment() {
         f.body
     );
     assert!(!f.body.contains("<h1>") && !f.body.contains("<script"));
-    // Le message est lu une fois.
+    // Aucun message laissé pour la page suivante.
     let again = b.go("GET", "/", &[], "").await;
     assert!(!again.body.contains("aria-invalid"));
+    // La relecture par l'en-tête reste possible : la page coupée, sans
+    // message.
+    let g = b.go("GET", "/", &[("x-lingot-form", "add_note 1")], "").await;
+    assert_eq!(g.header("x-lingot-fragment"), Some("1"));
+    assert!(!g.body.contains("aria-invalid") && g.body.starts_with("<template data-part=\"form\""));
 
-    // Succès : 200 et l'adresse ; la relecture porte la notification et la
-    // zone à jour, le formulaire vidé.
+    // Succès : 200, l'adresse, la notification et la zone à jour, le
+    // formulaire vidé, dans la réponse même.
     let token = csrf(&again.body);
     let post = |title: &str| format!("_csrf={token}&_back=%2F&_form=1&title={title}&words=20");
-    let r = b.go("POST", "/_action/add_note", &module_here, &post("Hello")).await;
+    let f = b.go("POST", "/_action/add_note", &module_here, &post("Hello")).await;
     assert_eq!(
-        (r.status, r.header("x-lingot-location"), r.header("x-lingot-error")),
+        (f.status, f.header("x-lingot-location"), f.header("x-lingot-error")),
         (200, Some("/"), None)
     );
-    let f = b.go("GET", "/", &[("x-lingot-form", "add_note 1")], "").await;
+    assert_eq!(f.header("x-lingot-fragment"), Some("1"));
     assert!(
         f.body
             .contains("<template data-part=\"live\"><ul lingot-live><li>Hello</li></ul></template>"),
@@ -328,16 +357,183 @@ async fn a_stale_version_is_a_conflict() {
     let token = csrf(&note.body);
     let save = [("x-lingot-form", "save_note 1"), ("origin", host.as_str())];
     let body = |v: u32, t: &str| format!("_csrf={token}&_back=%2Fnotes%2F1&_form=1&id=1&version={v}&title={t}");
-    let r = b.go("POST", "/_action/save_note", &save, &body(0, "Second")).await;
-    assert_eq!((r.status, r.header("x-lingot-location")), (200, Some("/notes/1")));
-    let f = b.go("GET", "/notes/1", &[("x-lingot-form", "save_note 1")], "").await;
+    let f = b.go("POST", "/_action/save_note", &save, &body(0, "Second")).await;
+    assert_eq!((f.status, f.header("x-lingot-location")), (200, Some("/notes/1")));
+    // La version que cette sauvegarde a écrite, dans sa réponse.
     assert!(f.body.contains("name=\"version\" value=\"1\""), "{}", f.body);
     // La même version une seconde fois : 409, rien n'est écrit.
     let r = b.go("POST", "/_action/save_note", &save, &body(0, "Third")).await;
     assert_eq!((r.status, r.header("x-lingot-error")), (409, Some("stale")));
-    let _ = b.go("GET", "/notes/1", &[("x-lingot-form", "save_note 1")], "").await;
     let page = b.go("GET", "/notes/1", &[], "").await;
     assert!(page.body.contains("value=\"Second\""));
+}
+
+/// Rapport n° 54, M1 : la version qu'adopte un onglet est celle que sa
+/// sauvegarde a écrite, jamais celle d'un autre onglet venu entre son envoi
+/// et la lecture. L'onglet A enregistre, B enregistre ensuite ; A, qui
+/// n'a que la version de sa propre réponse, reçoit 409 : rien n'est écrasé.
+#[tokio::test]
+async fn a_tab_adopts_only_the_version_its_own_save_wrote() {
+    let s = start("race").await;
+    let host = format!("http://localhost:{}", s.port);
+    let mut a = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let mut b = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let page = a.go("GET", "/", &[], "").await;
+    let token = csrf(&page.body);
+    let add = [("x-lingot-form", "add_note 1"), ("origin", host.as_str())];
+    a.go(
+        "POST",
+        "/_action/add_note",
+        &add,
+        &format!("_csrf={token}&_back=%2F&_form=1&title=First"),
+    )
+    .await;
+    let save = [("x-lingot-form", "save_note 1"), ("origin", host.as_str())];
+    let body =
+        |t: &str, v: &str, title: &str| format!("_csrf={t}&_back=%2Fnotes%2F1&_form=1&id=1&version={v}&title={title}");
+    let ta = csrf(&a.go("GET", "/notes/1", &[], "").await.body);
+    let r = a.go("POST", "/_action/save_note", &save, &body(&ta, "0", "A1")).await;
+    assert_eq!(r.status, 200);
+    let version = |html: &str| {
+        let at = html.find("name=\"version\" value=\"").unwrap() + 22;
+        html[at..at + html[at..].find('"').unwrap()].to_string()
+    };
+    let mine = version(&r.body);
+    assert_eq!(mine, "1");
+    // B ouvre la page (version 1) et enregistre (2), pendant que la
+    // réponse de A est en route.
+    let pb = b.go("GET", "/notes/1", &[], "").await;
+    let r = b
+        .go(
+            "POST",
+            "/_action/save_note",
+            &save,
+            &body(&csrf(&pb.body), &version(&pb.body), "B's text"),
+        )
+        .await;
+    assert_eq!(r.status, 200);
+    // A continue avec la version de sa réponse : conflit.
+    let r = a
+        .go("POST", "/_action/save_note", &save, &body(&ta, &mine, "A1 then A2"))
+        .await;
+    assert_eq!((r.status, r.header("x-lingot-error")), (409, Some("stale")));
+    // Un refus qui n'est pas un conflit (400) ne fait rien adopter non plus :
+    // le module garde la version d'origine. Ici, la réponse a les marques.
+    let r = a.go("POST", "/_action/save_note", &save, &body(&ta, &mine, "x")).await;
+    assert_eq!((r.status, r.header("x-lingot-error")), (400, Some("title_length")));
+    assert!(r.body.contains("aria-invalid=\"true\""), "{}", r.body);
+    let page = b.go("GET", "/notes/1", &[], "").await;
+    assert!(page.body.contains("value=\"B&#39;s text\""), "{}", page.body);
+}
+
+/// Rapport n° 54, M3 : un formulaire par ligne. Une ligne ajoutée par un
+/// autre décale les rangs ; la réponse porte le formulaire de la ligne
+/// envoyée (reconnu à son champ caché), marqué, pas celui du rang.
+#[tokio::test]
+async fn the_answered_form_is_the_row_that_was_sent() {
+    let s = start("rows").await;
+    let host = format!("http://localhost:{}", s.port);
+    let mut b = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let token = csrf(&b.go("GET", "/", &[], "").await.body);
+    let add = [("x-lingot-form", "add_note 1"), ("origin", host.as_str())];
+    for t in ["Alpha", "Beta"] {
+        b.go(
+            "POST",
+            "/_action/add_note",
+            &add,
+            &format!("_csrf={token}&_back=%2F&_form=1&title={t}"),
+        )
+        .await;
+    }
+    // La note 2 est au rang 2 de `/each`. Le module l'envoie au rang 1,
+    // comme si la note 1 était arrivée après qu'il a lu la page.
+    let send = [("x-lingot-form", "rename_note 1"), ("origin", host.as_str())];
+    let r = b
+        .go(
+            "POST",
+            "/_action/rename_note",
+            &send,
+            &format!("_csrf={token}&_back=%2Feach&_form=1&id=2&title=x"),
+        )
+        .await;
+    assert_eq!(r.status, 400, "{}", r.head);
+    assert!(r.body.contains("name=\"id\" value=\"2\""), "{}", r.body);
+    assert!(r.body.contains("aria-invalid=\"true\""), "{}", r.body);
+    assert!(!r.body.contains("name=\"id\" value=\"1\""), "{}", r.body);
+    // Réussi : le formulaire de la note 2, à jour.
+    let r = b
+        .go(
+            "POST",
+            "/_action/rename_note",
+            &send,
+            &format!("_csrf={token}&_back=%2Feach&_form=1&id=2&title=Gamma"),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.head);
+    assert!(
+        r.body.contains("name=\"id\" value=\"2\"") && r.body.contains("value=\"Gamma\""),
+        "{}",
+        r.body
+    );
+}
+
+/// Rapport n° 54, m8 et m11 : sans session, une action `authenticated`
+/// répond 401 au module (la même adresse que le 303 ordinaire) ; un texte
+/// envoyé avec `\r\n` est enregistré avec `\n`.
+#[tokio::test]
+async fn no_session_is_a_refusal_and_newlines_are_one_kind() {
+    let s = start("anon").await;
+    let host = format!("http://localhost:{}", s.port);
+    let mut b = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let token = csrf(&b.go("GET", "/each", &[], "").await.body);
+    let send = [("x-lingot-form", "private_note 1"), ("origin", host.as_str())];
+    let r = b
+        .go(
+            "POST",
+            "/_action/private_note",
+            &send,
+            &format!("_csrf={token}&_back=%2Feach&title=Hi"),
+        )
+        .await;
+    assert_eq!(
+        (r.status, r.header("x-lingot-location"), r.header("x-lingot-error")),
+        (401, Some("/"), Some("unauthenticated"))
+    );
+    // L'envoi ordinaire : la connexion, comme avant.
+    let r = b
+        .go(
+            "POST",
+            "/_action/private_note",
+            &[("origin", host.as_str())],
+            &format!("_csrf={token}&_back=%2Feach&title=Hi"),
+        )
+        .await;
+    assert_eq!((r.status, r.header("location")), (303, Some("/")));
+    // Fins de ligne : 2 à 40 caractères, `\r\n` compté comme un.
+    let add = [("x-lingot-form", "add_note 1"), ("origin", host.as_str())];
+    let title = "a%0D%0A".repeat(20);
+    let r = b
+        .go(
+            "POST",
+            "/_action/add_note",
+            &add,
+            &format!("_csrf={token}&_back=%2F&_form=1&title={title}"),
+        )
+        .await;
+    assert_eq!(r.status, 200, "{}", r.head);
+    assert!(r.body.contains(&"a\n".repeat(20)), "{}", r.body);
 }
 
 #[test]

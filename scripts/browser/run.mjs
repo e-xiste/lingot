@@ -12,6 +12,7 @@
 // copie. Code de sortie : 0 si tout passe.
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,22 @@ const port = Number(opt("--port", "8104"));
 const only = opt("--only", "");
 const bin = resolve(args[0] || join(here, "../../target/release/lingot"));
 const base = `http://127.0.0.1:${port}`;
+
+// Rapport n° 54, m12 : le script sert sur `port` et la vitrine sur
+// `port + 1`. Un port déjà pris ferait lire une autre application aux
+// tests : refusé avant tout.
+const taken = (p) =>
+  new Promise((ok) => {
+    const s = connect(p, "127.0.0.1");
+    s.once("connect", () => (s.destroy(), ok(true)));
+    s.once("error", () => ok(false));
+  });
+for (const p of [port, port + 1]) {
+  if (await taken(p)) {
+    console.error(`port ${p} is in use: this script serves on ${port} and ${port + 1}; stop what listens there or pass --port`);
+    process.exit(2);
+  }
+}
 
 // ---- L'application, copiée et complétée ----
 const dir = mkdtempSync(join(tmpdir(), "lingot-browser-"));
@@ -59,6 +76,9 @@ if (imported.status !== 0) {
 }
 
 const server = spawn(bin, ["serve", dir], { stdio: ["ignore", "pipe", "pipe"] });
+// Un test qui plante le script n'y laisse aucun serveur (rapport n° 54).
+const children = [server];
+process.on("exit", () => children.forEach((c) => c.exitCode === null && c.kill()));
 let serverLog = "";
 server.stdout.on("data", (d) => (serverLog += d));
 server.stderr.on("data", (d) => (serverLog += d));
@@ -1155,6 +1175,7 @@ if (!only || "W1 W2 F".split(" ").some((n) => n.includes(only) || only.includes(
   const imp = spawnSync(bin, ["import", showcase.dir, "--dir", join(here, "../../examples/ui/seed")], { encoding: "utf8" });
   if (imp.status === 0) {
     shown = spawn(bin, ["serve", showcase.dir], { stdio: ["ignore", "ignore", "ignore"] });
+    children.push(shown);
     for (let i = 0; i < 100; i++) {
       try {
         await fetch(`http://127.0.0.1:${showcase.port}/settings`);
@@ -1351,12 +1372,18 @@ await test("F8 autosave: a change made elsewhere is reported, never overwritten"
   ok(other, "the other window saved");
   await page.eval(`(() => { const t = document.querySelector("form.ui-form-autosave input[name=title]"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`);
   await page.type(" here");
-  await until(`document.querySelector("form.ui-form-autosave .ui-form-alert").textContent !== ""`, "the conflict");
-  const r = await page.eval(`(() => { const f = document.querySelector("form.ui-form-autosave");
-    return { alert: f.querySelector(".ui-form-alert").textContent, kept: f.querySelector("input[name=title]").value }; })()`);
-  eq(r, { alert: "This draft was changed in another window. Reload the page to see the latest version; your text stays here until then.", kept: "Winter notes! here" }, "conflict");
+  await until(`document.querySelector("form.ui-form-autosave .ui-form-kept")`, "the conflict");
+  // Rapport n° 54, m10 (changement délibéré) : la version actuelle dans le
+  // champ, la saisie gardée à côté, en lecture seule ; rien d'écrasé.
+  const r = await page.eval(`(() => { const f = document.querySelector("form.ui-form-autosave"); const k = f.querySelector(".ui-form-kept textarea");
+    return { alert: f.querySelector(".ui-form-alert").textContent === f.dataset.formConflict, role: f.querySelector(".ui-form-alert").getAttribute("role"),
+      field: f.querySelector("input[name=title]").value, kept: k.value, readOnly: k.readOnly, label: document.getElementById(k.getAttribute("aria-labelledby")).textContent === f.dataset.formKept }; })()`);
+  eq(r, { alert: true, role: "alert", field: "From elsewhere", kept: "Winter notes! here", readOnly: true, label: true }, "conflict");
+  // Une nouvelle frappe enregistre, sur la version relue.
+  await page.type("!");
+  await until(`document.querySelector("form.ui-form-autosave .ui-form-status").textContent === "All changes saved."`, "saved on the latest version");
   await page.goto(sc(draftUrl));
-  eq(await page.eval(`document.querySelector("input[name=title]").value`), "From elsewhere", "the other change kept");
+  eq(await page.eval(`document.querySelector("input[name=title]").value`), "From elsewhere!", "the other change kept, then edited");
 });
 await test("F9 without JavaScript the same forms post and come back", async () => {
   ok(draftUrl, "a draft");
@@ -1383,6 +1410,249 @@ await test("F9 without JavaScript the same forms post and come back", async () =
   } finally {
     await page.send("Emulation.setScriptExecutionDisabled", { value: false });
   }
+});
+
+// ---- F10 à F20 : rapport n° 54 (9 décembre 2026) ----
+// Les reproductions du testeur n° 54, dans le navigateur. Vitrine
+// (`/drafts/{token}`) et `/memos` de l'application des tests.
+const tap = `(() => { window.__posts = 0; window.__reads = 0; window.__mark = 1; const f = window.fetch;
+  window.__real = f;
+  window.fetch = async (u, o) => {
+    const post = o && o.method === "POST";
+    if (post) window.__posts++;
+    else if (o && o.headers && o.headers["X-Lingot-Form"]) window.__reads++;
+    if (post && window.__before) await window.__before(u, o);
+    const r = await f(u, o);
+    return post && window.__after ? window.__after(r, u, o) : r;
+  }; })()`;
+// Une autre fenêtre enregistre le brouillon (envoi ordinaire, 303) avec
+// cette version et ce titre.
+const otherSave = (version, title) => `(async () => {
+  const f = document.querySelector("form.ui-form-autosave");
+  const d = new URLSearchParams(new FormData(f));
+  d.set("version", ${version}); d.set("title", ${JSON.stringify(title)});
+  const r = await window.__real(f.action, { method: "POST", body: d, credentials: "same-origin" });
+  return r.redirected && r.ok;
+})()`;
+const autoForm = `document.querySelector("form.ui-form-autosave")`;
+// Une saisie non enregistrée fait demander le navigateur avant de quitter
+// (`beforeunload`) : compté, puis accepté.
+let asked = 0;
+page.listeners.push((m) => {
+  if (m.method === "Page.javascriptDialogOpening" && m.params.type === "beforeunload") {
+    asked++;
+    page.send("Page.handleJavaScriptDialog", { accept: true });
+  }
+});
+const titleEnd = `(() => { const t = document.querySelector("form.ui-form-autosave input[name=title]"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`;
+
+await test("F10 M1: a tab adopts the version its own save wrote, never one written meanwhile", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  const v0 = Number(await page.eval(`${autoForm}.version.value`));
+  // Entre la validation de A et l'arrivée de sa réponse, B lit la page
+  // (version v0 + 1) et enregistre.
+  await page.eval(`window.__after = async (r) => { window.__after = null; await ${otherSave("String(" + (v0 + 1) + ")", "Text of B")}; return r; }`);
+  await page.eval(titleEnd);
+  await page.type("A");
+  await until(`${autoForm}.querySelector(".ui-form-status").textContent === "All changes saved."`, "A saved");
+  eq(await page.eval(`[${autoForm}.version.value, window.__reads]`), [String(v0 + 1), 0], "the version A wrote, no second reading");
+  await page.type("B");
+  await until(`${autoForm}.querySelector(".ui-form-kept")`, "the conflict");
+  await page.goto(sc(draftUrl));
+  eq(await page.eval(`document.querySelector("input[name=title]").value`), "Text of B", "B kept");
+});
+
+await test("F11 M1: a refusal other than 409 keeps the version of origin", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  const v0 = Number(await page.eval(`${autoForm}.version.value`));
+  ok(await page.eval(otherSave(`String(${v0})`, "Saved by B")), "B saved");
+  // Le navigateur ne juge rien : le serveur refuse (400, titre vide).
+  await page.eval(`${autoForm}.dataset.rules = "{}"`);
+  await page.eval(`(() => { const t = ${autoForm}.title; t.focus(); t.select(); })()`);
+  await page.key("Backspace");
+  await until(`${autoForm}.title.getAttribute("aria-invalid") === "true"`, "the field marked");
+  eq(await page.eval(`${autoForm}.version.value`), String(v0), "version of origin");
+  await page.type("A again");
+  await until(`${autoForm}.querySelector(".ui-form-kept")`, "a conflict, not an overwrite");
+  await page.goto(sc(draftUrl));
+  eq(await page.eval(`document.querySelector("input[name=title]").value`), "Saved by B", "B kept");
+});
+
+await test("F12 M2: an expired session stops the autosave with its own message, the text stays", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  await page.eval(`${autoForm}._csrf.value = "expired"`);
+  await page.eval(titleEnd);
+  await page.type(" x");
+  await until(`${autoForm}.querySelector(".ui-form-alert").textContent !== ""`, "the message");
+  await new Promise((r) => setTimeout(r, 3500));
+  const r = await page.eval(`(() => { const f = ${autoForm}; return { alert: f.querySelector(".ui-form-alert").textContent === f.dataset.formExpired, posts: window.__posts, kept: f.title.value.endsWith(" x") }; })()`);
+  eq(r, { alert: true, posts: 1, kept: true }, "one sending, then stopped");
+  // La saisie n'est pas enregistrée : quitter la page demande d'abord.
+  const before = asked;
+  await page.goto(sc(draftUrl));
+  eq(asked, before + 1, "leaving asked first");
+});
+
+await test("F13 M2: too long a text stops with its own message", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  await page.eval(`${autoForm}.dataset.rules = "{}"`);
+  await page.eval(`(() => { const t = ${autoForm}.body; t.value = "w".repeat(70000); t.dispatchEvent(new Event("input", { bubbles: true })); })()`);
+  await until(`${autoForm}.querySelector(".ui-form-alert").textContent !== ""`, "the message");
+  await new Promise((r) => setTimeout(r, 3000));
+  const r = await page.eval(`(() => { const f = ${autoForm}; return { alert: f.querySelector(".ui-form-alert").textContent === f.dataset.formTooLarge, posts: window.__posts, kept: f.body.value.length }; })()`);
+  eq(r, { alert: true, posts: 1, kept: 70000 }, "413");
+});
+
+let memo = null;
+await test("F14 M2: a row deleted meanwhile stops with its own message, nothing resent", async () => {
+  await page.goto(base + "/memos");
+  const made = await page.eval(`(async () => {
+    const f = document.querySelector("form[action='/_action/add_memo']");
+    const d = new URLSearchParams(new FormData(f)); d.set("body", "To delete");
+    const r = await fetch(f.action, { method: "POST", body: d, credentials: "same-origin", headers: { "X-Lingot-Form": "add_memo 1" } });
+    return r.status;
+  })()`);
+  eq(made, 200, "memo made");
+  await page.goto(base + "/memos");
+  memo = await page.eval(`[...document.querySelectorAll("form[action='/_action/edit_memo'] input[name=id]")].pop().value`);
+  await page.goto(base + "/memos/" + memo);
+  await page.eval(tap);
+  const dropped = await page.eval(`(async () => {
+    const d = new URLSearchParams(); d.set("_csrf", ${autoForm}._csrf.value); d.set("_back", "/memos"); d.set("id", ${autoForm}.id.value);
+    const r = await window.__real("/_action/drop_memo", { method: "POST", body: d, credentials: "same-origin" });
+    return r.ok || r.status + " " + r.headers.get("x-lingot-error");
+  })()`);
+  eq(dropped, true, "deleted elsewhere");
+  await page.eval(`(() => { const t = ${autoForm}.body; t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`);
+  await page.type(" more");
+  await until(`${autoForm}.querySelector(".ui-form-alert").textContent !== ""`, "the message");
+  await new Promise((r) => setTimeout(r, 3000));
+  const r = await page.eval(`(() => { const f = ${autoForm}; return { alert: f.querySelector(".ui-form-alert").textContent, posts: window.__posts, kept: f.body.value }; })()`);
+  eq(r, { alert: "This memo no longer exists.", posts: 1, kept: "To delete more" }, "404");
+});
+
+await test("F15 m1, M2: a server failure is never resent; a gateway failure retries, later and bounded", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  // L'action passe, la réponse est perdue (504 d'un mandataire).
+  await page.eval(`window.__after = () => new Response("", { status: 504 })`);
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("Lost answer");
+  await page.clickOn("form[action='/_action/add_remark'] button");
+  await until(`document.querySelector("form[action='/_action/add_remark'] .ui-form-alert").textContent !== ""`, "the message");
+  await new Promise((r) => setTimeout(r, 1500));
+  const r = await page.eval(`(() => { const f = document.querySelector("form[action='/_action/add_remark']"); return { alert: f.querySelector(".ui-form-alert").textContent === f.dataset.formFailed, posts: window.__posts, kept: f.body.value }; })()`);
+  eq(r, { alert: true, posts: 1, kept: "Lost answer" }, "not resent");
+  await page.goto(sc(draftUrl));
+  eq(await page.eval(`[...document.querySelectorAll("[lingot-live] li")].filter((l) => l.textContent === "Lost answer").length`), 1, "the action ran once");
+  // Sauvegarde automatique derrière une passerelle en panne : réessayée
+  // après 2 s, puis 4 s, jamais toutes les secondes.
+  await page.eval(tap);
+  await page.eval(`window.__before = () => { throw new TypeError("no network"); }`);
+  await page.eval(titleEnd);
+  await page.type("?");
+  await until(`window.__posts === 1 && ${autoForm}.querySelector(".ui-form-alert").textContent !== ""`, "offline");
+  await new Promise((r) => setTimeout(r, 1500));
+  eq(await page.eval(`window.__posts`), 1, "no retry before 2 s");
+  await until(`window.__posts === 2`, "a retry after 2 s", 2500);
+  eq(await page.eval(`${autoForm}.querySelector(".ui-form-alert").textContent === ${autoForm}.dataset.formOffline`), true, "offline message");
+  await page.eval(`window.__before = null`);
+  await until(`${autoForm}.querySelector(".ui-form-status").textContent === "All changes saved."`, "saved once the network is back", 6000);
+});
+
+await test("F16 M3: when the number of forms changes, nothing reloads and nothing is lost", async () => {
+  await page.goto(base + "/memos");
+  for (const body of ["First memo", "Second memo"]) {
+    await page.eval(`(async () => { const f = document.querySelector("form[action='/_action/add_memo']"); const d = new URLSearchParams(new FormData(f)); d.set("body", ${JSON.stringify(body)});
+      await fetch(f.action, { method: "POST", body: d, credentials: "same-origin" }); })()`);
+  }
+  await page.goto(base + "/memos");
+  await page.eval(tap);
+  const forms = `[...document.querySelectorAll("form[action='/_action/edit_memo']")]`;
+  const n = await page.eval(`${forms}.length`);
+  ok(n >= 2, "two forms or more");
+  // Un autre visiteur supprime la première ligne : la page du serveur a un
+  // formulaire de moins.
+  ok(await page.eval(`(async () => { const f = ${forms}[0]; const d = new URLSearchParams(); d.set("_csrf", f._csrf.value); d.set("_back", "/memos"); d.set("id", f.id.value);
+    return (await window.__real("/_action/drop_memo", { method: "POST", body: d, credentials: "same-origin" })).ok; })()`), "deleted elsewhere");
+  const last = `${forms}[${n - 1}]`;
+  await page.eval(`(() => { const t = ${last}.body; t.focus(); t.select(); })()`);
+  await page.type("y");
+  await page.eval(`${last}.requestSubmit()`);
+  await until(`${last}.body.getAttribute("aria-invalid") === "true"`, "the error at its field");
+  const r = await page.eval(`(() => ({ mark: window.__mark, kept: ${last}.body.value, focus: document.activeElement === ${last}.body }))()`);
+  eq(r, { mark: 1, kept: "y", focus: true }, "no reload, text and message kept");
+  await page.eval(`${last}.body.value = "Second, renamed"`);
+  await page.eval(`${last}.requestSubmit()`);
+  await until(`document.querySelector("[lingot-live]").textContent.includes("Second, renamed")`, "renamed");
+  eq(await page.eval(`[window.__mark, ${last}.body.value]`), [1, "Second, renamed"], "the same row, no reload");
+});
+
+await test("F17 m4, m5: what is typed during a sending is kept, and only a full save says so", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  await page.eval(`window.__before = () => new Promise((r) => setTimeout(r, 800))`);
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("Slow one");
+  await page.clickOn("form[action='/_action/add_remark'] button");
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type(" + typed meanwhile");
+  await until(`document.querySelector("[lingot-live]").textContent.includes("Slow one")`, "sent");
+  eq(await page.eval(`document.querySelector("form[action='/_action/add_remark'] textarea").value`), "+ typed meanwhile", "the addition kept");
+  // Sauvegarde automatique : une frappe pendant l'envoi, « enregistré »
+  // seulement après la sauvegarde qui la contient.
+  await page.eval(`window.__seen = []; new MutationObserver(() => window.__seen.push([window.__posts, ${autoForm}.querySelector(".ui-form-status").textContent])).observe(${autoForm}.querySelector(".ui-form-status"), { childList: true, characterData: true, subtree: true })`);
+  await page.focus("form.ui-form-autosave textarea[name=summary]");
+  await page.eval(`(() => { const t = ${autoForm}.summary; t.setSelectionRange(t.value.length, t.value.length); })()`);
+  await page.type(" v1");
+  await until(`window.__posts === 2`, "first save sent");
+  await page.type(" v2");
+  await until(`${autoForm}.querySelector(".ui-form-status").textContent === "All changes saved." && window.__posts === 3`, "second save", 8000);
+  const seen = await page.eval(`window.__seen.filter((s) => s[1] === "All changes saved.").map((s) => s[0])`);
+  eq(seen, [3], "saved shown only after the last save");
+  await page.eval(`window.__before = null`);
+});
+
+await test("F18 m6: the emptied field of a sent form is not judged when left", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(tap);
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("Fine remark");
+  await page.clickOn("form[action='/_action/add_remark'] button");
+  await until(`document.querySelector("[lingot-live]").textContent.includes("Fine remark") && document.activeElement.name === "body"`, "sent, focus back");
+  await page.key("Tab");
+  eq(await page.eval(`document.querySelector("form[action='/_action/add_remark'] textarea").getAttribute("aria-invalid")`), null, "not marked");
+});
+
+await test("F19 m7: a form in a modal dialog closes it on success; the toast is visible and announced", async () => {
+  await page.goto(base + "/memos");
+  await page.eval(tap);
+  await page.eval(`document.getElementById("new").showModal()`);
+  await page.focus("#new textarea");
+  await page.type("From the dialog");
+  await page.clickOn("#new form button");
+  await until(`!document.getElementById("new").open`, "the dialog closed");
+  await until(`document.querySelector(".ui-toast-announce")?.textContent === "Memo added."`, "announced");
+  const r = await page.eval(`(() => { const t = [...document.querySelectorAll(".ui-toast")].pop(); return { inert: !!t.closest("[inert]"), inDialog: !!t.closest("dialog"), listed: document.querySelector("[lingot-live]").textContent.includes("From the dialog") }; })()`);
+  eq(r, { inert: false, inDialog: false, listed: true }, "toast in the page");
+  // Un dialogue resté ouvert (refus) : la saisie et le message dedans.
+  await page.eval(`document.getElementById("new").showModal()`);
+  await page.focus("#new textarea");
+  await page.type("z");
+  await page.clickOn("#new form button");
+  await until(`document.querySelector("#new textarea").getAttribute("aria-invalid") === "true"`, "the error in the dialog");
+  eq(await page.eval(`document.getElementById("new").open`), true, "still open on a refusal");
 });
 
 if (shown) {
