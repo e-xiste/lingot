@@ -94,6 +94,8 @@ expose view notebook_notes
 <dd>The HTML and JSON routes, wired to views and actions.</dd>
 <dt>templates/*.html</dt>
 <dd>HTML templates that always escape, with forms protected against CSRF.</dd>
+<dt>[ui], ui="..."</dt>
+<dd>Interface components checked at compile time, and their stylesheet made by Lingot. See the <a href="/components/">catalog</a>.</dd>
 <dt>static/*</dt>
 <dd>Stylesheets, images and fonts. A file named by a template must exist.</dd>
 </dl>
@@ -158,7 +160,7 @@ claude mcp add lingot -- \
 <h2 class="bar-red">What Lingot does not do yet</h2>
 <p class="lede">Lingot is a first draft meant to prove a thesis. Do not run it in production. The <a href="/progress/">Progress</a> page says what is done and what comes next.</p>
 <ul class="limits">
-<li>No JavaScript written by the application: the only script is the one Lingot serves to pages updated live.</li>
+<li>No JavaScript written by the application: the only scripts are the ones Lingot serves, to pages updated live and to four interface components.</li>
 <li>No object storage, and no reading of the JSON a called service returns.</li>
 <li>No hot backup and no replication.</li>
 <li>No floating-point numbers in the language: decimals are exact, fixed point.</li>

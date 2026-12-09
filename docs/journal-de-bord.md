@@ -507,3 +507,21 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Questions ouvertes** :
   - déplier les inclusions statiques avant les règles de structure (analyseur à deux passes) ;
   - l'oracle du budget de lecture ne disparaît qu'avec un filtre d'accès servi par l'index ; `lingot access` pourrait le signaler.
+
+## Site : page Composants, documentation des composants, `llms.txt` (9 décembre 2026)
+
+- **Fait** :
+  - entrée « Composants » dans le rail (icône, entre Docs et Démos), le pied de page et l'accueil ; page `/components/` (et `/fr/components/`) : 36 démonstrations rendues par le binaire, rangées en sept familles, avec leur gabarit, leurs options et leurs codes d'erreur, plus l'échantillon des quatre thèmes en clair et en sombre (huit cadres) ;
+  - la feuille est celle de Lingot, relevée par `site/components-app/generate.py` (deux petites applications `[ui]` servies sur le port 8115), bornée par `@scope` aux cadres ; `site.css` passe dans `@layer site` pour que rien ne déborde dans un sens ni dans l'autre ;
+  - page de documentation `/docs/interface/` : `[ui]`, tableau des composants et options, champs et messages, classes, superpositions, navigation, tableau et pagination, modules JavaScript et leur poids, icônes (les 278 noms), thèmes, codes d'erreur, limites ; la section de `docs-language` réduite à un paragraphe ; liens de `progress` mis à jour ;
+  - `/llms.txt` produit par `build.py` à partir des pages ; rail du téléphone sur deux lignes (il débordait déjà à 375 px avec six entrées).
+- **Mesures** :
+  - `/fr/components/` : HTML 127 078 octets (20 676 en gzip -9, 16 830 en Brotli) ; feuille du catalogue 197 318 (19 909, 14 546) ; avec `site.css`, environ 44 Ko compressés en gzip, polices du site en plus (109 Ko, partagées) ; aucun JavaScript ;
+  - `/docs/interface/` : 48 394 octets (13 314 en gzip) ;
+  - Lighthouse (Chrome sans tête) : accessibilité, bonnes pratiques et SEO à 100 sur `/fr/components/` (bureau et mobile), `/components/` (mobile) et `/fr/docs/interface/` ;
+  - 1 130 liens internes vérifiés dans `site/dist`, aucun mort.
+- **Écarts** : aucun fichier de `crates/` touché ; les composants à module sont montrés dans leur état natif, la notification dans son cadre.
+- **Questions ouvertes** :
+  - la démo `https://ui.lingot.run` est liée mais pas encore en ligne ;
+  - le site n'a pas de mode sombre : le sombre ne se voit que dans les cadres des thèmes ;
+  - la feuille du catalogue pèse 197 Ko bruts, dont 86 Ko pour les huit variantes de l'échantillon : Lingot écrit les valeurs des jetons dans les règles, un thème n'est donc pas qu'un jeu de variables.

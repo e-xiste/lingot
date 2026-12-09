@@ -1,0 +1,25 @@
+<section id="demo-theme">
+<div class="flex flex-col gap-4">
+  <div class="flex flex-wrap items-center gap-2">
+    <button ui="button">Save</button>
+    <button ui="button outlined">Cancel</button>
+    <button ui="button text secondary"><svg ui="icon cog"></svg><span class="sr-only">Settings</span></button>
+  </div>
+  <div class="grid grid-cols-2 gap-3">
+    <label ui="label">Name <input ui="input fluid" name="name" value="Ada"></label>
+    <label ui="label">Plan <select ui="select fluid" name="plan"><option>Team</option><option>Enterprise</option></select></label>
+  </div>
+  <div class="flex flex-wrap items-center gap-4">
+    <label ui="label" class="flex-row items-center"><input type="checkbox" ui="checkbox" name="news" checked> News</label>
+    <label ui="label" class="flex-row items-center"><input type="radio" ui="radio" name="freq" checked> Daily</label>
+    <label ui="label" class="flex-row items-center"><input type="checkbox" ui="switch" name="sound" checked> Sounds</label>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <span ui="tag success">Published</span>
+    <span ui="tag warn">Pending</span>
+    <span ui="tag secondary">Draft</span>
+    <span ui="badge danger">3</span>
+  </div>
+  <div ui="message success small">Project saved.</div>
+</div>
+</section>

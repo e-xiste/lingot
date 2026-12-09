@@ -1,0 +1,16 @@
+-- Les langages, quatre par page, triés par l'appelant.
+view languages_list() as
+  select l.id, l.name, l.year, l.creator, l.typing
+  from languages l
+  order by l.name, l.id
+  page 4 max 20 sort (name, year)
+  scan (languages);
+policy languages_list: public;
+
+-- Refusée sans `@` : la page revient avec le champ marqué et son message.
+action sign_up(email text) as
+begin
+  check contains(:email, '@') else 'email_invalid';
+  insert into signups (email) values (:email);
+end;
+policy sign_up: public;

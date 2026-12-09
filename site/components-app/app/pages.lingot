@@ -1,0 +1,14 @@
+-- Une page de démonstrations par langue, et une page pour le champ refusé.
+page "/fr" (sort text = null, cursor text = null, limit int = null)
+  load languages = languages_list(sort => :sort, cursor => :cursor, limit => :limit)
+  render "fr.html" layout "base-fr.html";
+
+page "/en" (sort text = null, cursor text = null, limit int = null)
+  load languages = languages_list(sort => :sort, cursor => :cursor, limit => :limit)
+  render "en.html" layout "base-en.html";
+
+page "/fr/erreur" ()
+  render "erreur.html" layout "base-fr.html";
+
+page "/en/error" ()
+  render "error.html" layout "base-en.html";

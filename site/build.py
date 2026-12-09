@@ -8,6 +8,7 @@ et colorés ici. Bibliothèque standard seulement, aucun JavaScript produit.
 """
 
 import html
+import json
 import re
 import sys
 from html.parser import HTMLParser
@@ -66,6 +67,7 @@ def icon(name: str) -> str:
         "docs": '<path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/>',
         "poc": '<path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/>',
         "progress": '<path d="M5 21V4h12l-2.5 4 2.5 4H5"/>',
+        "components": '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 13v7M13 16.5h7"/>',
         "demos": '<path d="M3 5h18v12H3z"/><path d="M8 21h8M12 17v4"/><path d="m10 8 4 3-4 3z"/>',
         "github": '<path d="M9 19c-4 1.2-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.4 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.700 5.500 6-.6.6-.6 1.2-.5 2V21"/>',
     }
@@ -83,10 +85,11 @@ LOGO = (
 LANGS = {
     "en": {
         "prefix": "",
-        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("demos", "/demos/", "Demos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
+        "rail": [("home", "/", "Home", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Components", "components"), ("demos", "/demos/", "Demos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Progress", "progress")],
         "docs": [
             ("/docs/", "Get started"),
             ("/docs/language/", "The language"),
+            ("/docs/interface/", "Interface components"),
             ("/docs/access/", "Access and accounts"),
             ("/docs/data/", "Data and API"),
             ("/docs/runtime/", "Live, operator, jobs"),
@@ -100,15 +103,16 @@ LANGS = {
         "next": "Next page: ",
         "skip": "Skip to content",
         "switch": ("fr", "Français", "FR"),
-        "foot": ["Documentation", "Live demos", "POC and measurements", "Progress", "Source code", "MIT license"],
+        "foot": ["Documentation", "Components", "Live demos", "POC and measurements", "Progress", "Source code", "MIT license"],
         "foot_note": "Lingot is a first draft, version 0.0.1. This site is HTML and CSS, with no JavaScript.",
     },
     "fr": {
         "prefix": "/fr",
-        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("demos", "/demos/", "Démos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
+        "rail": [("home", "/", "Accueil", "home"), ("docs", "/docs/", "Docs", "docs"), ("components", "/components/", "Composants", "components"), ("demos", "/demos/", "Démos", "demos"), ("poc", "/poc/", "POC", "poc"), ("progress", "/progress/", "Avancement", "progress")],
         "docs": [
             ("/docs/", "Démarrer"),
             ("/docs/language/", "Le langage"),
+            ("/docs/interface/", "Composants d'interface"),
             ("/docs/access/", "Accès et comptes"),
             ("/docs/data/", "Données et API"),
             ("/docs/runtime/", "Direct, opérateur, tâches"),
@@ -122,7 +126,7 @@ LANGS = {
         "next": "Page suivante : ",
         "skip": "Aller au contenu",
         "switch": ("en", "English", "EN"),
-        "foot": ["Documentation", "Démos en ligne", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
+        "foot": ["Documentation", "Composants", "Démos en ligne", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
         "foot_note": "Lingot est un premier jet, version 0.0.1. Ce site est du HTML et du CSS, sans JavaScript.",
     },
 }
@@ -177,11 +181,12 @@ def next_doc(lang: str, path: str) -> str:
 
 def footer(lang: str) -> str:
     L = LANGS[lang]
-    a, m, b, e, c, d = L["foot"]
+    a, k, m, b, e, c, d = L["foot"]
     return f"""<footer class="foot"><div class="wrap">
 <p class="foot-name">Lingot</p>
 <ul>
 <li><a href="{L["prefix"]}/docs/">{a}</a></li>
+<li><a href="{L["prefix"]}/components/">{k}</a></li>
 <li><a href="{L["prefix"]}/demos/">{m}</a></li>
 <li><a href="{L["prefix"]}/poc/">{b}</a></li>
 <li><a href="{L["prefix"]}/progress/">{e}</a></li>
@@ -192,10 +197,54 @@ def footer(lang: str) -> str:
 </div></footer>"""
 
 
+COMPONENTS = ROOT / "components" / "demos.json"
+THEME_NAMES = {"aura": "Aura", "lara": "Lara", "material": "Material", "nora": "Nora"}
+MODES = {"en": {"light": "light", "dark": "dark"}, "fr": {"light": "clair", "dark": "sombre"}}
+
+
+FOLD = {"en": "Show the template", "fr": "Voir le gabarit"}
+
+
+def demo(lang: str, name: str, fold: bool) -> str:
+    """Un composant rendu par Lingot (`components-app/generate.py`), puis son gabarit."""
+    d = json.loads(COMPONENTS.read_text(encoding="utf-8"))["demos"][lang][name]
+    code = f'```html\n{d["src"]}\n```'
+    if fold:
+        code = f"<details><summary>{FOLD[lang]}</summary>\n{code}\n</details>"
+    return f'<div class="lui demo" id="c-{name}">{d["html"]}</div>\n{code}'
+
+
+def themes(lang: str) -> str:
+    """L'échantillon rendu sous chacun des quatre thèmes, en clair et en sombre."""
+    sample = json.loads(COMPONENTS.read_text(encoding="utf-8"))["demos"][lang]["theme"]["html"]
+    cells = []
+    for theme, title in THEME_NAMES.items():
+        for mode, label in MODES[lang].items():
+            # Un nom de champ par cadre : les boutons radio des huit cadres ne forment pas un groupe.
+            html_ = re.sub(r'name="([a-z]+)"', rf'name="\1-{theme}-{mode}"', sample)
+            cells.append(
+                f'<figure class="theme-cell"><figcaption>{title} <span>{label}</span></figcaption>'
+                f'<div class="lui-t lui-{theme}-{mode} theme-frame">{html_}</div></figure>'
+            )
+    return f'<div class="themes">{"".join(cells)}</div>'
+
+
+def components(lang: str, body: str) -> str:
+    data = json.loads(COMPONENTS.read_text(encoding="utf-8"))
+    body = re.sub(r"\{\{demo ([a-z-]+)( fold)?\}\}", lambda m: demo(lang, m.group(1), bool(m.group(2))), body)
+    body = re.sub(r"\{\{demo-src ([a-z-]+)\}\}", lambda m: f'```html\n{data["demos"][lang][m.group(1)]["src"]}\n```', body)
+    body = body.replace("{{themes}}", themes(lang))
+    body = body.replace("{{lingot-datatable}}", f"```lingot\n{data['lingot']}\n```")
+    # Les blocs de code sont échappés par render_code.
+    return body.replace("{{check}}", data["check"])
+
+
 def page(lang: str, meta: dict, body: str) -> str:
     L = LANGS[lang]
     path = meta["path"]
     section = meta["section"]
+    if section == "components":
+        body = components(lang, body)
     body = render_code(body).replace("{{github}}", GITHUB)
     # Les liens internes d'une page suivent sa langue (le code est déjà échappé).
     body = body.replace('href="/', f'href="{L["prefix"]}/')
@@ -215,6 +264,9 @@ def page(lang: str, meta: dict, body: str) -> str:
             f'\n<link rel="alternate" hreflang="{code}" href="{ORIGIN}{other["prefix"]}{path}">'
             for code, other in LANGS.items()
         ) + f'\n<link rel="alternate" hreflang="x-default" href="{ORIGIN}{path}">'
+    extra_css = ""
+    if section == "components":
+        extra_css = f'\n<link rel="stylesheet" href="{json.loads(COMPONENTS.read_text(encoding="utf-8"))["css"]}">'
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -230,7 +282,7 @@ def page(lang: str, meta: dict, body: str) -> str:
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/fonts/alfa-slab-one-400-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/fonts/fira-sans-400-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css">{extra_css}
 </head>
 <body class="s-{section}">
 <a class="skip" href="#content">{L["skip"]}</a>
@@ -289,15 +341,56 @@ def checked(rendered: str, src: Path) -> str:
     return rendered
 
 
+def llms(metas: dict) -> str:
+    """`/llms.txt` (llmstxt.org) : ce qu'est Lingot et où lire, pour un agent."""
+    en = {path: meta for (lang, path), meta in metas.items() if lang == "en"}
+
+    def item(path: str, label: str) -> str:
+        return f"- [{label}]({ORIGIN}{path}): {en[path]['description']}"
+
+    docs = "\n".join(item(href, label) for href, label in LANGS["en"]["docs"])
+    return f"""# Lingot
+
+> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: not for production.
+
+The binary serves the application (HTTP, redb storage, no JavaScript written by the application) and also ships an MCP server that teaches the language to an agent. The site is in English at the root and in French under /fr/.
+
+## Docs
+
+{docs}
+
+## Components
+
+- [Components catalog]({ORIGIN}/components/): {en['/components/']['description']}
+- [Interface components reference]({ORIGIN}/docs/interface/): the `[ui]` section, every component and its options, checked rules and error codes, JavaScript modules, themes, sorting and pagination, icons.
+- [Live showcase](https://ui.lingot.run/): the `examples/ui` application, with its JavaScript modules.
+
+## MCP server
+
+The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the specification (`lingot://spec`, read first), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
+
+- [Connect an agent]({ORIGIN}/docs/agents/): {en['/docs/agents/']['description']}
+
+## Optional
+
+- [Live demos]({ORIGIN}/demos/): {en['/demos/']['description']}
+- [POC]({ORIGIN}/poc/): {en['/poc/']['description']}
+- [Progress]({ORIGIN}/progress/): {en['/progress/']['description']}
+- [Source code]({GITHUB}): MIT license.
+- [Documentation in French]({ORIGIN}/fr/docs/)
+"""
+
+
 def main() -> None:
     if DIST.exists():
         shutil.rmtree(DIST)
     shutil.copytree(ROOT / "static", DIST)
-    urls = []
+    urls, metas = [], {}
     for lang, L in LANGS.items():
         for src in sorted((ROOT / "pages" / lang).glob("*.html")):
             head, body = src.read_text(encoding="utf-8").split("\n---\n", 1)
             meta = dict(line.split(": ", 1) for line in head.splitlines() if line.strip())
+            metas[(lang, meta["path"])] = meta
             if meta["path"] == "/404.html":
                 (DIST / "404.html").write_text(checked(page(lang, meta, body), src), encoding="utf-8")
                 continue
@@ -310,6 +403,7 @@ def main() -> None:
         f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{sitemap}</urlset>',
         encoding="utf-8",
     )
+    (DIST / "llms.txt").write_text(llms(metas), encoding="utf-8")
     (DIST / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {ORIGIN}/sitemap.xml\n", encoding="utf-8")
     print(f"{len(urls)} pages -> {DIST}")
 
