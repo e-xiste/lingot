@@ -11,9 +11,10 @@ end;
 ```
 
 ```html
-<form ui="form autosave" lingot-action="save_draft" data-form-offline="Not saved: you seem offline."
+<form ui="form autosave" lingot-action="save_draft" data-form-offline="Offline: not saved yet."
+      data-form-failed="Not saved. Copy your text, reload." data-form-expired="Session expired. Copy your text, reload."
       data-form-saving="Saving…" data-form-saved="All changes saved."
-      data-form-conflict="Changed in another window. Reload to see it.">
+      data-form-conflict="Changed elsewhere: latest version shown." data-form-kept="Your text, not saved:">
   <input type="hidden" name="id" value="{{draft.id}}">
   <input type="hidden" name="version" value="{{draft.version}}">
   <label ui="label">Title <input ui="input" name="title" value="{{draft.title}}"></label>
@@ -22,8 +23,8 @@ end;
 </form>
 ```
 
-- `ui="form"` sur un `<form lingot-action>` : envoi sans rechargement, le formulaire et les zones `lingot-live` de la page remplacés, la notification `ui="toast"` montrée ; une autre page visée (`lingot-then`, `redirect`) est ouverte. Sans script : POST et 303.
-- Erreur : champ marqué, saisie gardée, focus sur lui. Hors ligne : `data-form-offline` (E0518 sans lui). Pas de double envoi.
-- À la sortie d'un champ, le navigateur juge les types et `check` d'un paramètre (`length`, bornes, `only`) et montre le `ui="error"` du champ : écris un texte qui vaut pour toute erreur du champ. Le serveur reste juge.
-- `autosave` : une seconde après la frappe et à la sortie d'un champ ; textes `data-form-saving`, `-saved`, `-conflict` (E0518). L'action a un `check ... status 409` sur une version (E0517) : un conflit est montré, rien n'est écrasé.
-- Pas dans une zone `lingot-live` (E0517). `{{t '...'}}` pour les textes traduits.
+- `ui="form"` : envoi sans rechargement ; formulaire, zones `lingot-live` et `ui="toast"` remplacés ; une autre page visée est ouverte. Sans script : POST et 303.
+- Erreur : champ marqué, saisie gardée. Textes requis (E0518) : `offline`, `failed`, `expired` ; facultatifs : `gone` (404), `too-large` (413).
+- À la sortie d'un champ, le navigateur juge types et `check` d'un paramètre : un `ui="error"` qui vaut pour toute erreur du champ.
+- `autosave` : après une seconde et à la sortie d'un champ ; `saving`, `saved`, `conflict`, `kept` requis. Le `check ... status 409` compare la version à `:version` et l'`update` l'écrit (E0517). Conflit : version actuelle montrée, saisie à côté.
+- Pas dans une zone `lingot-live`, même par inclusion (E0517).

@@ -177,7 +177,7 @@ Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[oper
 </form>
 ```
 
-Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a le sien. Lingot ajoute méthode, cible, jeton CSRF. Succès : redirection vers `lingot-then` (défaut : cette page). Échec : retour à la page, `request.error` (code), `request.error_field` (champ), `request.input.<champ>` (saisie) : recette `formulaires`.
+Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Lingot ajoute méthode, cible, jeton CSRF. `\r\n` lu `\n`. Succès : redirection vers `lingot-then` (défaut : cette page). Échec : retour à la page, `request.error` (code), `request.error_field` (champ), `request.input.<champ>` (saisie) : recette `formulaires`.
 
 ## Outils
 
@@ -189,7 +189,7 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
 - Écriture refusée par sa règle : 403 même sans ligne (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit.
 - `x is [not] null` filtre après lecture d'index.
-- Tri d'une énumération : ordre de déclaration. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
+- Tri d'une énumération : ordre déclaré. Tri d'une vue groupée : expressions du `group by` ou alias d'un agrégat projeté.
 - Un paramètre (vue, action, page, chemin) peut être une énumération ; hors liste : 400.
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
