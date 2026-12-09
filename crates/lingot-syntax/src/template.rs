@@ -1794,6 +1794,30 @@ impl<'a> P<'a> {
         }
         if let Some((e, sp)) = &ui {
             self.component_rules(e, *sp, &name, &seen_attrs, has_multiple.is_some(), id_value.as_deref())?;
+            // Tranche 3 (9 décembre 2026) : le calendrier améliore un champ
+            // de date, et seulement hors d'une zone `lingot-live`.
+            if e.classes.contains(&"ui-datepicker") {
+                if input_type.as_deref() != Some("date") {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        format!(
+                            "option `calendar` on `<input type=\"{}\">`",
+                            lingot_ui::shown(input_type.as_deref().unwrap_or("text"))
+                        ),
+                        "the calendar picks a day: write it on a date field, `<input ui=\"input calendar\" type=\"date\" name=\"day\">`; `min` and `max` bound it",
+                    );
+                }
+                if self.live.is_some() {
+                    return self.fail(
+                        "E0517",
+                        *sp,
+                        "a calendar inside a `lingot-live` zone",
+                        "a live zone is rewritten when its data changes, and the calendar would be lost: put the form outside the zone, or remove `calendar`",
+                    );
+                }
+                self.filters.push(*sp);
+            }
         }
         // Un bouton montre sa valeur. Un champ texte sans `name` aussi
         // (rapport n° 44, B9) : jamais envoyé, il n'est que montré. Avec un

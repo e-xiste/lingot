@@ -41,6 +41,17 @@ pub const MODULES: &[Module] = &[Module {
         "ui-inputtext-fluid",
     ],
     js: include_str!("../data/js/combobox.js"),
+}, Module {
+    // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
+    // `<input type="date">` (`ui="input calendar"`), actif en pointeur fin.
+    name: "datepicker",
+    class: "ui-datepicker",
+    classes: &[
+        "ui-datepicker-wrap",
+        "ui-datepicker-button",
+        "ui-datepicker-panel",
+    ],
+    js: include_str!("../data/js/datepicker.js"),
 }];
 
 /// Le module qu'appelle une classe de composant.
@@ -80,5 +91,6 @@ mod tests {
             assert!(m.class.starts_with("ui-"));
         }
         assert_eq!(for_class("ui-select-filter").map(|m| m.name), Some("combobox"));
+        assert_eq!(for_class("ui-datepicker").map(|m| m.name), Some("datepicker"));
     }
 }

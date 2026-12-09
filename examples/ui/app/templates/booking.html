@@ -1,0 +1,9 @@
+<h1 class="text-3xl font-bold">Book a stay</h1>
+<section ui="card" class="flex flex-col gap-4" aria-labelledby="dates-title">
+  <h2 id="dates-title" class="text-xl font-semibold">Dates</h2>
+  <form method="get" action="/booking" class="grid gap-4 sm:grid-cols-2">
+    <label ui="label">Arrival <input ui="input calendar fluid" type="date" name="arrival" min="2026-12-10" max="2027-06-30" value="{{params.arrival}}"></label>
+    <label ui="label">Departure <input ui="input calendar fluid" type="date" name="departure" min="2026-12-11" max="2027-07-31" value="{{params.departure}}"></label>
+    <div class="sm:col-span-2"><button ui="button"><svg ui="icon check"></svg> Check availability</button></div>
+  </form>
+</section>

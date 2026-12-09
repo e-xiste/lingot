@@ -86,9 +86,12 @@ pub const COMPONENTS: &[Component] = &[
             ("size", &[("small", "ui-inputtext-sm"), ("large", "ui-inputtext-lg")]),
             ("filled", &[("filled", "ui-variant-filled")]),
             ("fluid", &[("fluid", "ui-inputtext-fluid")]),
+            // Tranche 3 (9 décembre 2026) : calendrier surgissant sur un
+            // `<input type="date">`, module servi par Lingot.
+            ("calendar", &[("calendar", "ui-datepicker")]),
         ],
         control: true,
-        about: "text field, also email, password, search, number, date and time",
+        about: "text field, also email, password, search, number, date and time; `calendar` on a `type=\"date\"` field adds a pop-up calendar (a JavaScript module served by Lingot, the native date field works without it)",
     },
     Component {
         name: "textarea",
@@ -443,8 +446,9 @@ const ALIASES: &[(&str, &str)] = &[
     ("dropdown", "select"),
     ("chip", "tag"),
     ("alert", "message"),
-    ("datepicker", "input"),
-    ("date", "input"),
+    ("datepicker", "input calendar"),
+    ("date", "input calendar"),
+    ("calendar", "input calendar"),
     ("panel", "card"),
     ("fileupload", "file"),
     ("upload", "file"),

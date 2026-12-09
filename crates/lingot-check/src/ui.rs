@@ -586,8 +586,8 @@ pub fn filters_in_live_zones(
                             "E0517",
                             files.get(*f as usize).map_or("", |s| s.as_str()),
                             at,
-                            format!("`{n}` holds a filtered list and is included inside a `lingot-live` zone"),
-                            "a live zone is rewritten when its data changes, and the choice in progress would be lost: include the form outside the zone, or remove `filter`",
+                            format!("`{n}` holds a filtered list or a calendar and is included inside a `lingot-live` zone"),
+                            "a live zone is rewritten when its data changes, and the choice in progress would be lost: include the form outside the zone, or remove `filter` (`calendar`)",
                         ));
                     }
                     includes(&u.nodes, &mut inner);

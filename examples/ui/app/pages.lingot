@@ -5,3 +5,7 @@ page "/" (country text = null, plan text = null)
 
 page "/settings" ()
   render "settings.html" layout "base.html";
+
+-- Tranche 3 : le sélecteur de date (`ui="input calendar"`), en GET.
+page "/booking" (arrival text = null, departure text = null)
+  render "booking.html" layout "base.html";
