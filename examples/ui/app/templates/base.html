@@ -8,9 +8,9 @@
 </head>
 <body class="bg-surface-50 dark:bg-surface-950">
   <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
-    <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
+    <div class="mx-auto flex max-w-5xl items-center gap-1 px-3 py-3 sm:gap-3 sm:px-4">
       <button ui="button text secondary" class="md:hidden" commandfor="nav" command="show-modal"><svg ui="icon bars"></svg><span ui="tooltip bottom">Menu</span></button>
-      <a class="flex items-center gap-2 text-lg font-bold text-primary-600 no-underline dark:text-primary-400" href="/"><svg ui="icon objects-column large"></svg> Components</a>
+      <a class="flex min-w-0 items-center gap-2 text-lg font-bold text-primary-600 no-underline dark:text-primary-400" href="/"><svg ui="icon objects-column large" class="shrink-0"></svg> <span class="truncate">Components</span></a>
       <nav class="ml-auto hidden items-center gap-1 md:flex">
         <a ui="button text secondary" href="/"><svg ui="icon home"></svg> Overview</a>
         <a ui="button text secondary" href="/countries"><svg ui="icon table"></svg> Data</a>

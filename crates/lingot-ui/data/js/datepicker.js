@@ -34,6 +34,12 @@ const firstDay = (lang) => {
     return 1;
   }
 };
+// Couche supérieure et ancrage CSS (rapport n° 49).
+const layer =
+  !!HTMLElement.prototype.showPopover &&
+  CSS.supports("position-area", "bottom span-right") &&
+  CSS.supports("anchor-scope", "all") &&
+  CSS.supports("width", "anchor-size(width)");
 function enhance(input) {
   if (input.dataset.lingotCalendar) return;
   input.dataset.lingotCalendar = 1;
@@ -42,7 +48,8 @@ function enhance(input) {
     lang = Intl.getCanonicalLocales(lang)[0];
   } catch {}
   lang = lang || navigator.language;
-  const fmt = (o) => new Intl.DateTimeFormat(lang, { timeZone: "UTC", ...o });
+  // Grégorien comme la valeur du champ, même en `fa` (rapport n° 49).
+  const fmt = (o) => new Intl.DateTimeFormat(lang, { timeZone: "UTC", calendar: "gregory", ...o });
   const full = fmt({ dateStyle: "full" });
   const title = fmt({ month: "long", year: "numeric" });
   const num = new Intl.NumberFormat(lang, { useGrouping: false });
@@ -64,6 +71,8 @@ function enhance(input) {
   const panel = el("div", "ui-datepicker-panel");
   panel.id = id;
   panel.hidden = true;
+  // Hors d'atteinte des `transform` et `overflow` d'un dialogue (n° 49).
+  if (layer) panel.popover = "manual";
   attr(panel, "role", "dialog");
   attr(panel, "aria-modal", "true");
   attr(panel, "aria-labelledby", id + "-t");
@@ -188,6 +197,7 @@ function enhance(input) {
   const close = (back) => {
     if (panel.hidden) return;
     fence(false);
+    if (layer && panel.matches(":popover-open")) panel.hidePopover();
     panel.hidden = true;
     attr(btn, "aria-expanded", "false");
     if (back) btn.focus();
@@ -201,6 +211,7 @@ function enhance(input) {
     focus = clamp(chosen ?? today);
     render();
     panel.hidden = false;
+    if (layer) panel.showPopover();
     attr(btn, "aria-expanded", "true");
     place();
     cell(focus).focus();
@@ -209,18 +220,23 @@ function enhance(input) {
   // Rapport n° 48 : le panneau s'ouvre du côté où il tient, en sens logique
   // (au début du champ, sinon à sa fin ; dessous, sinon dessus). Si rien ne
   // tient, il se fixe au milieu de la fenêtre, borné et défilable.
+  // Mesuré entier, puis placé (n° 49).
   const place = () => {
     const c = panel.classList;
     c.remove("ui-datepicker-up", "ui-datepicker-end", "ui-datepicker-fixed");
+    c.toggle("ui-datepicker-measure", layer);
     const r = wrap.getBoundingClientRect();
     const w = panel.offsetWidth;
     const ht = panel.offsetHeight + 4;
+    c.remove("ui-datepicker-measure");
     const de = document.documentElement;
     const rtl = getComputedStyle(wrap).direction === "rtl";
     const fits = (x) => x >= 0 && x + w <= de.clientWidth;
     const x = fits(rtl ? r.right - w : r.left) ? "" : fits(rtl ? r.left : r.right - w) ? "end" : 0;
     const y = de.clientHeight - r.bottom >= ht ? "" : r.top >= ht ? "up" : 0;
     for (const k of x === 0 || y === 0 ? ["fixed"] : [x, y]) k && c.add("ui-datepicker-" + k);
+    // Le jour actif reste en vue (n° 49, B5).
+    if (!panel.hidden) cell(focus)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   const choose = (t) => {
     if (out(t)) return;
@@ -285,6 +301,8 @@ function enhance(input) {
   addEventListener("pageshow", rename);
   addEventListener("pagehide", () => close());
   addEventListener("resize", () => panel.hidden || place());
+  // Son dialogue se ferme : lui aussi.
+  input.closest("dialog")?.addEventListener("close", () => close());
   input.addEventListener("change", rename);
   input.form?.addEventListener("reset", () => setTimeout(rename));
   rename();
