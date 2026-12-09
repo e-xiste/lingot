@@ -2681,3 +2681,38 @@ Question de l'utilisateur : lingot.run pourrait-il être fait en Lingot ? En par
 4. **La coloration des blocs de code**, faite aujourd'hui par `site/build.py`. C'est le moins prioritaire.
 
 Ordre retenu : 1, 2, 3, puis 4. La preuve visée est lingot.run réécrit en Lingot. Ces besoins valent aussi pour les pages publiques des applications cibles.
+
+## Sites publics : langue dans le chemin, pages en cache, `public/`, sitemap (9 décembre 2026)
+
+Livraison des points 1 à 3 de la feuille de route ci-dessus ; le point 4 (coloration du code) est reporté. Spécification : section « Sites publics » de `docs/02-langage-v0.md`. Exemple : `examples/site/`.
+
+**1. La langue dans le chemin : `[i18n] path = true`.**
+- *Forme.* Une clé booléenne dans la section qui déclare déjà les langues, plutôt qu'une syntaxe par page : une page se déclare une fois et existe dans toutes les langues ; un agent n'a rien à répéter. La première langue est à la racine, les autres sous `/<code>/`. La variante « chaque langue a son préfixe » n'est pas retenue : elle obligerait à rediriger `/`, ce qui demande un choix selon le navigateur.
+- *Qui choisit la langue.* Le chemin seul. Le cookie `lingot_lang` et `Accept-Language` ne servent plus à rien quand `path = true`, et `/` n'est jamais redirigé : un robot reçoit à chaque adresse la même langue, et toutes les adresses sont stables. Les seules redirections sont fixes (308) : `/en` vers `/en/`, `/fr/x` (la première langue sous son préfixe) vers `/x`.
+- *Liens internes.* Préfixe ajouté par Lingot au rendu, pas une aide à écrire : un lien écrit `href="/docs"` reste juste dans les deux langues, et l'agent ne peut pas oublier l'aide. Pour que ce soit sûr, le préfixe n'est posé qu'aux adresses dont le chemin correspond à une page déclarée et à aucun `download` (un segment interpolé vaut n'importe quel segment), sur `href` d'`<a>` et `<area>`, `action` d'un formulaire GET, `formaction`, `lingot-then`. Un fichier (`/static/`, `public/`, `download`) n'est jamais préfixé. Ce jugement est fait à la compilation : l'analyseur pose un marqueur (`TNode::LangPrefix`) seulement quand `path = true`, le vérificateur le garde ou l'efface ; sans `path`, les gabarits compilés sont identiques à l'octet.
+- *Lien de langue (E0515).* `/_lingot/lang/<code>` est rendu avec l'adresse équivalente dans cette langue, chaîne de requête comprise. Écrit avec `?then=`, il est refusé : la requête serait ignorée, mieux vaut le dire (option stricte).
+- *`hreflang` et `canonical`.* Émis par Lingot avant `</head>`, comme la feuille `[ui]` : rien à écrire, rien à oublier. Les adresses sont absolues, ce que demandent les moteurs pour `hreflang`, d'où `[seo] origin` obligatoire avec `path = true` : jamais l'en-tête `Host`, qu'un client choisit (empoisonnement de cache). Le `canonical` ignore la chaîne de requête.
+- *`request.path`.* Reste l'adresse demandée, préfixe compris : `_back` ramène à la page dans sa langue.
+- *Collisions.* Une page sous un code de langue : E0508. Un paramètre `/{slug}` qui vaudrait `en` : le préfixe l'emporte, non refusé (le refuser interdirait toute page à paramètre en tête).
+
+**2. Pages en cache : `cache interval '<n> <unité>'`.**
+- *Forme.* Le littéral `interval` que le langage a déjà (`schedule ... every interval '10 minutes'`), placé juste avant `render`. Bornes : une seconde à un jour.
+- *Vérifié à la compilation (E0523, nouveau code).* `authenticated` ; une vue chargée, par la page ou son `layout`, non `public` ou qui lit `session.user_id` ; un argument `session.user_id` ; `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, un formulaire `lingot-action`, un champ marqué après échec, une zone `lingot-live` dans les gabarits compilés de la page (mise en page et inclusions comprises). Choix stricts en plus : refusé si la langue vient d'un cookie (deux langues sans `path`) ou si `[ui] themes` laisse le visiteur choisir son thème, car un cache partagé ne lit pas `Vary: Cookie` de façon fiable (Cloudflare l'ignore).
+- *À l'exécution.* `Cache-Control: public, max-age=…`, `ETag` fort sur le corps envoyé (SHA-256 tronqué à 80 bits ; `-gz` pour le corps compressé, qui est une autre représentation), 304. Une page `cache` ne lit pas `lingot_flash` (donc ne l'efface pas) et n'a pas de jeton CSRF (pas de formulaire) : son corps ne varie pas, le masquage contre BREACH ne la concerne pas.
+- *Garde.* À la sortie de toute requête, une réponse `public` qui pose un cookie repasse en `no-store` et perd son `ETag` (`never_public_with_cookie`, test unitaire `a_response_that_sets_a_cookie_is_never_public`). Aucune page ne pose de cookie de session aujourd'hui ; la garde tient si cela change.
+- *Les pages d'erreur* restent `no-store`.
+
+**3. Fichiers à la racine : `public/`.**
+- *Nom.* `public/` : le nom de ce dossier dans Vite, Next.js, Rails, Laravel ; un agent le reconnaît sans lire la documentation.
+- *Règles.* Dossier à plat, plus le seul sous-dossier `.well-known/`. Extensions de `static/` et `xml` (liste fermée), 1 Mio et 50 fichiers au plus, noms de `static/`. Refusés (E0108, la fiche des fichiers servis) : autre dossier, lien, fichier spécial, HTML, JavaScript, fichier qui a l'adresse d'une page. Les préfixes réservés ne peuvent pas entrer en conflit : un fichier a une extension. Réponse : `public, no-cache` et `ETag`.
+- *Sitemap.* `[seo] sitemap = true` écrit `/sitemap.xml` à la vérification : les pages `cache` sans paramètre de chemin, dans chaque langue avec leurs `hreflang`. Les pages `cache` sont, par construction, publiques et identiques pour tous ; une page sans `cache` (connexion, formulaires) n'y est pas. Refusé avec `public/sitemap.xml` ou une page `/sitemap.xml` (E0108), ou sans page à lister (E0130).
+
+**4. Coloration des blocs de code.** Reportée : rien n'est fait. Piste : coloration à la compilation des `<pre><code class="language-…">` littéraux, en classes de la feuille `[ui]`.
+
+**Dépendances.** Aucune.
+
+**Tests existants modifiés, délibérément.**
+- `crates/lingot-check/tests/errors.rs` : un cas E0523 ajouté à la liste des déclencheurs (chaque code du catalogue doit en avoir un) ; aucun cas existant changé.
+- `crates/lingot-mcp/tests/mcp.rs` : 40 → 41 ressources, pour la recette `site`.
+
+**Ressources MCP.** Recette `site` (1 834 octets) ; fiches E0108, E0508, E0515 complétées, E0523 ajoutée ; `spec.md` : une ligne qui renvoie à la recette, payée par des phrases raccourcies sans perte de sens (19 495 octets, inchangé).

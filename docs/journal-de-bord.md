@@ -525,3 +525,23 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - la démo `https://ui.lingot.run` est liée mais pas encore en ligne ;
   - le site n'a pas de mode sombre : le sombre ne se voit que dans les cadres des thèmes ;
   - la feuille du catalogue pèse 197 Ko bruts, dont 86 Ko pour les huit variantes de l'échantillon : Lingot écrit les valeurs des jetons dans les règles, un thème n'est donc pas qu'un jeu de variables.
+
+## Sites publics : langue dans le chemin, pages en cache, `public/`, sitemap (9 décembre 2026)
+
+- **Fait** :
+  - `[i18n] path = true` : la première langue à la racine, les autres sous `/<code>/`, `request.lang` tiré du chemin seul (ni cookie ni `Accept-Language`, aucune redirection selon le navigateur) ; 308 de `/en` vers `/en/` et de `/fr/x` vers `/x` ; liens internes vers une page préfixés au rendu, jamais `/static/`, `/api/`, `/_lingot/`, `/_action/`, un `download` ou `public/` ; lien de langue vers l'adresse équivalente ; `canonical` et `hreflang` (avec `x-default`) écrits avant `</head>` sur `[seo] origin` ; page sous un code de langue refusée (E0508) ;
+  - `cache interval '<n> <unité>'` sur une page : `public, max-age`, `ETag` fort (corps brut et gzip distincts), 304, aucun cookie ; refusé à la compilation (nouveau code E0523) pour toute page qui peut dépendre du visiteur ; garde à la sortie de chaque requête : une réponse `public` qui pose un cookie repasse en `no-store` ;
+  - dossier `public/` servi à la racine (à plat, plus `.well-known/`), liste d'extensions fermée, 1 Mio, 50 fichiers, conflit avec une page refusé (E0108) ;
+  - `[seo] sitemap = true` : `/sitemap.xml` écrit à la vérification, pages `cache` sans paramètre de chemin, dans chaque langue avec `hreflang` ;
+  - exemple `examples/site/` (fr et en, cinq pages en cache dont `/blog/{id}`, `robots.txt`, `llms.txt`, `favicon.svg`, sitemap) ;
+  - recette MCP `site`, fiches E0108, E0508, E0515, E0523 ; section « Sites publics » de la spécification ; page `docs/language` du site (fr, en).
+- **Non fait** : point 4, coloration des blocs de code (reporté, noté dans les décisions).
+- **Mesures** :
+  - `examples/site` : feuille 19 479 octets (4 093 en gzip), aucun JavaScript ;
+  - `spec.md` MCP : 19 495 octets, inchangé ; recette `site` 1 834 octets ; fiche E0523 606 octets ;
+  - tests ajoutés : `crates/lingot-check/tests/site.rs` (4), `crates/lingot-web/tests/site.rs` (3), test unitaire de la garde des cookies.
+- **Écarts** : deux tests existants changés délibérément : un déclencheur E0523 ajouté à `errors.rs`, le compte des ressources MCP passé de 40 à 41 (`mcp.rs`). Sans `path = true`, les gabarits compilés et les réponses sont inchangés.
+- **Questions ouvertes** :
+  - la page de connexion reste sans préfixe de langue ;
+  - un export statique des pages `cache` (pour un hébergement sans serveur) serait la suite naturelle ;
+  - le test navigateur M5 (frappe dans une liste de 5 000 options, processeur ralenti quatre fois) a échoué une fois sur cette machine chargée (111 ms pour 50), puis passé seul (83 sur 83) ; ce code n'a pas été touché.

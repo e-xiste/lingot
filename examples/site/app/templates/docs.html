@@ -1,0 +1,20 @@
+<nav ui="breadcrumb" aria-label="{{t 'nav.breadcrumb'}}">
+  <ol>
+    <li><a href="/">{{t 'nav.home'}}</a></li>
+    <li><span aria-current="page">{{t 'nav.docs'}}</span></li>
+  </ol>
+</nav>
+<h1 class="text-3xl font-bold">{{t 'docs.title'}}</h1>
+<p>{{t 'docs.lead'}}</p>
+<details ui="accordion" name="docs" open>
+  <summary>{{t 'docs.lang.title'}}</summary>
+  <p>{{t 'docs.lang.text'}}</p>
+</details>
+<details ui="accordion" name="docs">
+  <summary>{{t 'docs.cache.title'}}</summary>
+  <p>{{t 'docs.cache.text'}}</p>
+</details>
+<details ui="accordion" name="docs">
+  <summary>{{t 'docs.public.title'}}</summary>
+  <p>{{t 'docs.public.text'}}</p>
+</details>

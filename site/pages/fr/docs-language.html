@@ -196,6 +196,7 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 <li><code>layout "base.html" load me = who();</code> charge pour chaque page de ce gabarit commun ce qu'il affiche (l'utilisateur courant, un menu). La vue est <code>public</code> ; une vue <code>returns one</code> sans ligne y laisse ses champs à <code>null</code>.</li>
 <li>Une page refusée (403, 404, 400) s'affiche dans la mise en page de l'application, avec ses seuls <code>load</code> du <code>layout</code>.</li>
 <li>Chemins réservés : <code>/_action/</code>, <code>/_lingot/</code>, <code>/api/</code>, <code>/static/</code>.</li>
+<li><code>cache interval '1 hour'</code>, avant <code>render</code>, rend une page publique cachable par un CDN : <a href="#site">site public</a>.</li>
 <li>L'API JSON s'authentifie par <code>Authorization: Bearer &lt;jeton&gt;</code>. Une vue rend <code>{"rows": [...], "next_cursor": ...}</code> ; une erreur rend <code>{"error": {"code": "..."}}</code>. Méthodes, forme des réponses et codes : <a href="/docs/data/#api">Données et API</a>.</li>
 </ul>
 
@@ -259,7 +260,7 @@ note.likes.other = "{count} j'aime"
 <li>Chaque clé existe dans chaque langue, avec les mêmes paramètres, et sert au moins une fois (E0228) ; une clé absente est signalée dans le catalogue à qui elle manque, avec le texte à traduire. Un appel donne tous les paramètres du message, chacun par un chemin (E0227).</li>
 <li>Pluriel : <code>clé.one</code> et <code>clé.other</code> (<code>ja</code>, <code>zh</code>, <code>ko</code> : <code>.other</code> seul), choisis par <code>count=</code>, un <code>int</code>. En français, 0 et 1 sont au singulier. <code>one</code> et <code>other</code> sont réservés à ces formes.</li>
 <li>Dans un message, les nombres et les dates s'écrivent selon la langue : <code>12 345</code> ou <code>12,345</code>, <code>8 décembre 2026 à 14:05</code> ou <code>December 8, 2026 at 2:05 PM</code>, au fuseau de l'application. Un booléen ou une énumération se traduisent en choisissant le message par <code>{{#if}}</code>.</li>
-<li>Langue d'une requête : celle choisie par le lien <code>/_lingot/lang/&lt;code&gt;</code> (un cookie, un an), sinon l'en-tête <code>Accept-Language</code> du navigateur, sinon la première. <code>{{request.lang}}</code> la donne et la réponse porte <code>Content-Language</code> (et <code>Vary: Cookie, Accept-Language</code>). Le lien revient à <code>then</code>, un chemin du même site, réencodé s'il porte une espace ou un accent ; <code>{{request.target}}</code> garde la chaîne de requête, <code>{{request.path}}</code> non.</li>
+<li>Langue d'une requête : celle choisie par le lien <code>/_lingot/lang/&lt;code&gt;</code> (un cookie, un an), sinon l'en-tête <code>Accept-Language</code> du navigateur, sinon la première. <code>{{request.lang}}</code> la donne et la réponse porte <code>Content-Language</code> (et <code>Vary: Cookie, Accept-Language</code>). Avec <code>[i18n] path = true</code>, la langue vient du chemin (<a href="#site">site public</a>). Le lien revient à <code>then</code>, un chemin du même site, réencodé s'il porte une espace ou un accent ; <code>{{request.target}}</code> garde la chaîne de requête, <code>{{request.path}}</code> non.</li>
 <li>Dans le contenu d'un élément, un paramètre texte est isolé (U+2068, U+2069) : un titre qui porte un caractère de sens d'écriture ne retourne pas le reste du message, même s'il ferme lui-même un isolement. Rien n'est ajouté dans <code>&lt;textarea&gt;</code>, <code>&lt;option&gt;</code> ni <code>&lt;title&gt;</code>, dont le contenu revient par le formulaire.</li>
 <li>À deux langues ou plus, un texte écrit en dur dans un gabarit (contenu, <code>alt</code>, <code>title</code>, <code>placeholder</code>, les <code>aria-*</code> qui portent du texte, <code>abbr</code>, <code>value</code> d'un bouton <code>&lt;input&gt;</code> ou d'un champ texte sans <code>name</code>, chaîne CSS montrée : <code>content</code>, <code>quotes</code>, <code>list-style</code>, <code>@counter-style</code>..., y compris par <code>attr()</code> ou <code>var()</code> ; <code>&amp;Eacute;</code> et <code>&amp;#69</code> comptent comme des lettres) ne compile pas (E0516), et <code>&lt;html&gt;</code> porte <code>lang="{{request.lang}}"</code> (E0515).</li>
 <li>Limites : les pages d'erreur de Lingot restent en anglais, <code>&lt;meta&gt;</code> ne se traduit pas, pas de variante régionale (<code>fr-CA</code>) ni de langue à d'autres pluriels.</li>
@@ -275,6 +276,30 @@ note.likes.other = "{count} j'aime"
 <li>Un dossier à plat. Extensions servies : <code>css</code>, <code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Ni HTML ni JavaScript. 2 Mio au plus par fichier.</li>
 <li>Le nom s'écrit en entier, sans <code>{{...}}</code>, et le fichier doit exister : sinon rien ne compile.</li>
 <li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>, ou par celle que Lingot produit (<a href="/docs/interface/">composants d'interface</a>).</li>
+</ul>
+
+<h2 id="site">Site public : langue dans le chemin, cache, fichiers à la racine</h2>
+<p>Pour un site qu'un moteur de recherche lit et qu'un CDN garde : une adresse stable par langue, des pages identiques pour tous, des fichiers comme <code>robots.txt</code> à la racine. L'exemple <code>examples/site/</code> les réunit.</p>
+```toml
+[i18n]
+languages = "fr en"   # fr à la racine, en sous /en/
+path = true
+[seo]
+origin = "https://example.com"
+sitemap = true        # /sitemap.xml
+```
+```lingot
+page "/docs" () load posts = recent_posts() cache interval '1 hour' render "docs.html" layout "base.html";
+```
+<ul>
+<li><strong>Langue dans le chemin.</strong> <code>/docs</code> sert la première langue, <code>/en/docs</code> l'anglais ; <code>/en</code> mène à <code>/en/</code> et <code>/fr/docs</code> à <code>/docs</code> (308). <code>request.lang</code> vient du chemin seul : ni cookie ni <code>Accept-Language</code>, et <code>/</code> n'est jamais redirigé selon le navigateur. Exige deux langues et <code>[seo] origin</code> (E0130).</li>
+<li><strong>Liens internes.</strong> <code>href="/docs"</code> est rendu <code>/en/docs</code> sur une page anglaise : Lingot préfixe les liens (<code>href</code>, <code>action</code> d'un formulaire GET, <code>formaction</code>, <code>lingot-then</code>) dont le chemin est celui d'une page. <code>/static/</code>, <code>/api/</code>, <code>/_lingot/</code>, <code>/_action/</code>, un <code>download</code> et les fichiers de <code>public/</code> ne le sont jamais.</li>
+<li><strong>Changer de langue.</strong> <code>&lt;a href="/_lingot/lang/en"&gt;</code> mène à la même page dans l'autre langue, chaîne de requête comprise ; écrit avec <code>?then=</code>, il est refusé (E0515).</li>
+<li><strong><code>canonical</code> et <code>hreflang</code>.</strong> Lingot écrit avant <code>&lt;/head&gt;</code> le lien <code>canonical</code> et un <code>alternate hreflang</code> par langue, <code>x-default</code> compris, en adresses absolues sur <code>origin</code> (jamais l'en-tête <code>Host</code>). Une page dont le chemin commence par un code de langue ne compile pas (E0508).</li>
+<li><strong><code>cache interval '…'</code></strong>, avant <code>render</code>, d'une seconde à un jour : <code>Cache-Control: public, max-age</code>, <code>ETag</code> fort, réponse 304, aucun cookie. Refusé (E0523) si la page peut changer d'un visiteur à l'autre : <code>authenticated</code>, vue non <code>public</code> ou qui lit <code>session.user_id</code>, <code>session.*</code>, <code>request.error</code>, <code>request.input</code>, <code>request.result</code>, formulaire <code>lingot-action</code>, zone <code>lingot-live</code>, langue ou thème tirés d'un cookie. Toute réponse qui pose un cookie repasse en <code>no-store</code>.</li>
+<li><strong><code>public/</code></strong> est servi à la racine : <code>robots.txt</code>, <code>llms.txt</code>, <code>favicon.ico</code>, et <code>.well-known/</code>. Extensions de <code>static/</code> et <code>xml</code>, 1 Mio par fichier, 50 fichiers ; un fichier à l'adresse d'une page ne compile pas (E0108). Réponse <code>public, no-cache</code> avec <code>ETag</code>.</li>
+<li><strong>Sitemap.</strong> <code>[seo] sitemap = true</code> sert <code>/sitemap.xml</code> : les pages <code>cache</code> sans paramètre de chemin, dans chaque langue, avec leurs <code>hreflang</code>.</li>
+<li>Limites : pas d'export statique, pas de purge du cache partagé, <code>&lt;meta name="description"&gt;</code> ne se traduit pas, pas de coloration du code.</li>
 </ul>
 
 <h2 id="interface">Composants d'interface</h2>
@@ -394,7 +419,7 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E02xx</th><td>Noms et types</td></tr>
 <tr><th>E03xx</th><td>Accès : règle absente, en double, qui ne dépend pas de l'utilisateur, écriture non couverte, <code>operator</code></td></tr>
 <tr><th>E04xx</th><td>Performance : parcours complet, vue non bornée, tri, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
-<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants et classes (E0517 à E0521)</td></tr>
+<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants, classes et cache (E0517 à E0523)</td></tr>
 <tr><th>E06xx</th><td>Routes : <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx à E09xx</th><td>Migrations, effets externes, écritures par lots</td></tr>
 </tbody>
