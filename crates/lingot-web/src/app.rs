@@ -1710,9 +1710,14 @@ impl App {
                     LoadData::One(res.rows.swap_remove(0))
                 }
                 Ok(res) if !prepared[i].0.returns_one => {
-                    let next = res
-                        .next_cursor
-                        .and_then(|c| self.cursor_key.seal(&prepared[i].0.name, "", &prepared[i].1, &c));
+                    let next = res.next_cursor.and_then(|c| {
+                        self.cursor_key_for(prepared[i].0, client.user).seal(
+                            &prepared[i].0.name,
+                            "",
+                            &prepared[i].1,
+                            &c,
+                        )
+                    });
                     LoadData::Rows(res.rows, next, None)
                 }
                 Ok(_) | Err(ExecError::NotFound) => LoadData::Rows(Vec::new(), None, None),
@@ -2234,6 +2239,9 @@ impl App {
                     // moteur reçoit un curseur illisible : il le refuse
                     // (`invalid_cursor`) après la règle d'accès, comme avant.
                     let sort_key = key.filter(|k| !k.is_empty()).unwrap_or("");
+                    // Rapport n° 49 : la clé du lecteur, si la vue dépend de
+                    // la session.
+                    let key = self.cursor_key_for(declared, client.user);
                     let cursor = cursor
                         .and_then(|pi| match &params[pi] {
                             Value::Text(t) => Some(&**t),
@@ -2242,8 +2250,7 @@ impl App {
                         .map(|t| {
                             // Tranche 4 : ou un curseur de page précédente,
                             // signé pour une lecture à rebours.
-                            self.cursor_key
-                                .open_either(&declared.name, sort_key, &args, t)
+                            key.open_either(&declared.name, sort_key, &args, t)
                                 .unwrap_or_else(|| BAD_CURSOR.to_string())
                         });
                     // `limit => :limit` d'une vue `page n max m` ; `null` : la
@@ -2265,12 +2272,12 @@ impl App {
                         },
                         _ => None,
                     };
-                    Ok(((view, args, cursor, limit), (declared.name.as_str(), sort_key)))
+                    Ok(((view, args, cursor, limit), (declared.name.as_str(), sort_key, key)))
                 };
             let caller = Caller::User(client.user);
             let (view, res) = if load.alts.is_empty() {
                 match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
-                    Ok(((view, args, cursor, limit), (name, sort_key))) => {
+                    Ok(((view, args, cursor, limit), (name, sort_key, key))) => {
                         let res = run_view_sharing(
                             &program.schema,
                             &r,
@@ -2282,7 +2289,7 @@ impl App {
                             now,
                             &spent,
                         );
-                        (view, self.seal_next(res, name, sort_key, &args))
+                        (view, seal_next(res, &key, name, sort_key, &args))
                     }
                     Err(_) if anon => return Err(self.login_redirect(live)),
                     Err(resp) => return Err(resp),
@@ -2307,8 +2314,8 @@ impl App {
                     })
                     .collect();
                 let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
-                let ((view, args, _, _), (name, sort_key)) = &prepared[i];
-                (*view, self.seal_next(res, name, sort_key, args))
+                let ((view, args, _, _), (name, sort_key, key)) = &prepared[i];
+                (*view, seal_next(res, key, name, sort_key, args))
             };
             match res {
                 Ok(mut res) => loads.push(if view.returns_one {
@@ -2337,23 +2344,15 @@ impl App {
         })
     }
 
-    /// Signe le curseur suivant d'une vue (rapport n° 48), et celui de la
-    /// page précédente (tranche 4) : `view` est le
-    /// nom de la vue déclarée, `sort` la clé de tri (`""` : l'ordre écrit).
-    fn seal_next(
-        &self,
-        res: Result<lingot_exec::ViewResult, ExecError>,
-        view: &str,
-        sort: &str,
-        args: &[Value],
-    ) -> Result<lingot_exec::ViewResult, ExecError> {
-        res.map(|mut r| {
-            r.next_cursor = r.next_cursor.and_then(|c| self.cursor_key.seal(view, sort, args, &c));
-            r.prev_cursor = r
-                .prev_cursor
-                .and_then(|c| self.cursor_key.seal_before(view, sort, args, &c));
-            r
-        })
+    /// La clé des curseurs d'une vue pour cet appelant : celle du lecteur
+    /// si la vue dépend de la session (rapport n° 49, M1), sinon la clé
+    /// commune.
+    fn cursor_key_for(&self, view: &View, user: Option<u64>) -> crate::cursor::CursorKey {
+        if view.reads_session() {
+            self.cursor_key.for_reader(user)
+        } else {
+            self.cursor_key.clone()
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -4089,9 +4088,11 @@ impl App {
             // Rapport n° 48 : un curseur signé pour cette vue (chaque vue
             // d'un `or` a la sienne), ce tri et ces arguments, ou illisible.
             let sort_key = sort.unwrap_or("");
+            let reader = if api.operator { None } else { user };
+            let key_of = |v: usize| self.cursor_key_for(&program.views[v], reader);
             let opened = |v: usize| {
                 cursor.map(|t| {
-                    self.cursor_key
+                    key_of(v)
                         .open(&program.views[v].name, sort_key, &args, t)
                         .unwrap_or_else(|| BAD_CURSOR.to_string())
                 })
@@ -4101,7 +4102,13 @@ impl App {
                 Ok(r) if api.alts.is_empty() => {
                     let c = opened(api.target);
                     let res = run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now);
-                    self.seal_next(res, &program.views[api.target].name, sort_key, &args)
+                    seal_next(
+                        res,
+                        &key_of(api.target),
+                        &program.views[api.target].name,
+                        sort_key,
+                        &args,
+                    )
                 }
                 // `or` : la première vue dont la règle admet l'appelant
                 // répond ; toutes reçoivent les mêmes paramètres.
@@ -4121,7 +4128,13 @@ impl App {
                     let spent = std::cell::Cell::new(0u64);
                     let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
                     view = pick(targets[i]);
-                    self.seal_next(res, &program.views[targets[i]].name, sort_key, &args)
+                    seal_next(
+                        res,
+                        &key_of(targets[i]),
+                        &program.views[targets[i]].name,
+                        sort_key,
+                        &args,
+                    )
                 }
             };
             trace.exec_us = started.elapsed().as_micros() as u64;
@@ -4330,4 +4343,22 @@ mod tests {
             assert_eq!(client_addr(1, &with(bad), peer), peer, "{bad}");
         }
     }
+}
+
+/// Signe le curseur suivant d'une vue (rapport n° 48), et celui de la page
+/// précédente (tranche 4), sous `key` (commune, ou du lecteur : rapport
+/// n° 49) : `view` est le nom de la vue déclarée, `sort` la clé de tri
+/// (`""` : l'ordre écrit).
+fn seal_next(
+    res: Result<lingot_exec::ViewResult, ExecError>,
+    key: &crate::cursor::CursorKey,
+    view: &str,
+    sort: &str,
+    args: &[Value],
+) -> Result<lingot_exec::ViewResult, ExecError> {
+    res.map(|mut r| {
+        r.next_cursor = r.next_cursor.and_then(|c| key.seal(view, sort, args, &c));
+        r.prev_cursor = r.prev_cursor.and_then(|c| key.seal_before(view, sort, args, &c));
+        r
+    })
 }
