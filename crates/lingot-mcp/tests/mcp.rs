@@ -43,8 +43,9 @@ fn every_resource_answers_and_fits_its_budget() {
     // Catalogue des composants (9 décembre 2026) : `lingot://ui`,
     // `lingot://ui/classes` et la recette `ecran-crud`, 40 → 43 ; recette
     // `site` (sites publics, même jour), 43 → 44 ; recette
-    // `formulaire-direct` (interface riche, tranche 1, même jour), 44 → 45.
-    assert_eq!(items.len(), 45, "spec, example, catalog, classes, forty-one recipes");
+    // `formulaire-direct` (interface riche, tranche 1, même jour), 44 → 45 ;
+    // recette `production` (TLS, mise à jour sans coupure, même jour), 45 → 46.
+    assert_eq!(items.len(), 46, "spec, example, catalog, classes, forty-two recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");

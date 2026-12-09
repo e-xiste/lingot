@@ -1178,7 +1178,7 @@ unauthenticated = "unauthorized"
 | `lingot explain <app> <vue> [--json]` | Plan, index utilisés, lignes lues au pire |
 | `lingot access <app> [--json]` | Rapport de relecture : pour chaque vue et action, sa règle, les tables qu'elle lit ou écrit, ses parcours (`operator` ou déclarés par `scan`), ses dérogations, ce qui lie ses lignes à l'appelant et ses routes ; puis les prédicats, toutes les routes et les réglages de sécurité changés (voir ci-dessous) |
 | `lingot dev <app>` | Sert l'application et recharge à chaque changement |
-| `lingot serve <app>` | Sert l'application en mode production |
+| `lingot serve <app> [--takeover]` | Sert l'application en mode production ; `--takeover` : prend la main sans coupure (section « Production : TLS natif, mise à jour sans coupure ») |
 | `lingot import <app> --dir <dossier>` | Charge un fichier CSV par table, et les fichiers téléversés que nomment ses colonnes `file` (sous `files/`) |
 | `lingot export <app> <dossier>` | Écrit les lignes de la base dans le format de `import`, sans aucun secret (voir « Export des données ») |
 | `lingot backup <app> <fichier>`, `lingot restore <app> <fichier>`, `lingot verify-backup <fichier>` | Sauvegarde à chaud, restauration, contrôle (voir « Sauvegarde et restauration ») |
@@ -1594,6 +1594,30 @@ insert into feed (owner_id, post_id)
 - Un `update ... in batches` suit un index qui ne porte, après les colonnes que son `where` fixe ou borne, aucune colonne qu'il modifie ; Lingot en déduit un au besoin. E0903 seulement si le `where` borne une colonne modifiée. Un index né sur une table touchée clôt les travaux en attente.
 - Opérateur : `DELETE /_lingot/jobs/batches/{id}` clôt le travail et les suivants de son exécution (`failed: cancelled by the operator`, lots faits gardés), `DELETE /_lingot/jobs/batches?user={id}` (ou `none`) ceux d'un compte ; réponse `{"cancelled": N}`. `GET /_lingot/jobs?state=pending|done|failed&user={id}|none` ; chaque travail porte `user`, la section `batches` porte `accounts`.
 - `lingot migrate` (et `--dry-run`) annonce les travaux en attente qu'il clora ; `serve` et `dev` l'écrivent au démarrage et au rechargement.
+
+## Production : TLS natif, mise à jour sans coupure (9 décembre 2026)
+
+Le cas recommandé reste un mandataire TLS devant Lingot (Caddy, un CDN), déclaré par `[server] proxies` : il obtient et renouvelle les certificats. Lingot sait aussi servir HTTPS lui-même, et passer la main à un nouveau binaire ou à une nouvelle source sans perdre de requête.
+
+**TLS natif.** Clés de `[server]` :
+
+| Clé | Défaut | Rôle |
+|---|---|---|
+| `tls_cert`, `tls_key` | absentes | Chaîne de certificats PEM (celui du site d'abord) et clé privée PEM (PKCS#8, PKCS#1 ou SEC1), chemins entre guillemets relatifs au dossier du processus. Les deux ou aucune. `port` est alors servi en HTTPS (TLS 1.2 et 1.3, HTTP/1.1, rustls). |
+| `http_redirect_port` | absent | Port HTTP en clair : toute requête reçoit 308 vers `https://<hôte de Host><:port si ≠ 443><cible>`. Un `Host` mal formé : 400. Différent de `port`. |
+| `hsts_max_age` | 31 536 000 | `Strict-Transport-Security: max-age=<n>` sur chaque réponse HTTPS ; 0 à 63 072 000 ; 0 : pas d'en-tête. Ni `includeSubDomains` ni `preload`. |
+| `acme_webroot` | absent | Demande `http_redirect_port`. Le port de redirection sert `<dossier>/.well-known/acme-challenge/<jeton>` (jeton base64url, 256 caractères au plus, fichier ordinaire de 4 Kio au plus, jamais un lien) ; tout autre chemin de ce préfixe : 404. Le `--webroot` de certbot. |
+
+Hors des clés TLS, `http_redirect_port`, `hsts_max_age` et `acme_webroot` sont refusées (E0130), comme une clé seule de la paire, `http_redirect_port = port` et `acme_webroot` sans `http_redirect_port`. Les fichiers ne sont lus qu'au démarrage du serveur (`lingot check` ne les ouvre pas) : illisibles, ou clé qui ne va pas avec le certificat, `error[tls]` et le démarrage échoue. Le certificat se recharge sans redémarrer : au signal SIGHUP, et quand la date ou la taille d'un des fichiers change (relevées toutes les 10 s) ; une paire refusée laisse l'ancienne servie, et la console le dit. Les connexions suivantes reçoivent le nouveau certificat. Poignée de main bornée à 10 s. Une requête reçue en TLS porte `X-Forwarded-Proto: https`, posé par Lingot (la valeur du client est remplacée) : cookies `Secure`, et l'échange du ticket de la supervision est admis comme derrière un mandataire déclaré. `lingot access` montre un `hsts_max_age` autre que le défaut. Pas d'ACME intégré, pas de HTTP/2.
+
+**Mise à jour sans coupure** (Linux). `lingot serve <app> --takeover` prend la main sur le `lingot serve` en marche de la même base ; le serveur la lance lui-même au signal SIGUSR2, avec le binaire au chemin par lequel il a été lancé (un binaire remplacé à ce chemin est le nouveau) et les mêmes arguments. Déroulé :
+
+1. Le nouveau processus vérifie la source, le certificat et les secrets, sans rien ouvrir. Un échec : il sort (code 1), le serveur continue sans interruption et l'écrit (`the new process ended ...; this server goes on`).
+2. Il se connecte à la socket Unix de la base (celle de `lingot backup`, `0600`), envoie `lingot-takeover 1` ; le serveur vérifie que le demandeur est du même compte (`SO_PEERCRED`) et lui passe ses ports d'écoute (`SCM_RIGHTS`) : `ok <pid> <n>`. Le nouveau vérifie `port` et `http_redirect_port` (changés : refus, il faut redémarrer ; une redirection ajoutée est ouverte par le nouveau) et répond `go`.
+3. Le serveur cesse d'accepter sans fermer ses ports : les connexions qui arrivent attendent dans la file du noyau (4 096). Il finit ses requêtes comme à l'arrêt (`LINGOT_STOP_SECONDS`) ; une connexion acceptée dont la requête n'a pas encore commencé est attendue jusqu'à 1 s et servie. Les flux `lingot-live` se ferment (le script se reconnecte et relit la page). Il ferme la base, écrit la supervision, et envoie `closed <instant>`.
+4. Le nouveau ouvre la base. Échec (schéma différent : `lingot migrate` d'abord ; base illisible) : il ferme ce qu'il a ouvert, puis la connexion ; le serveur rouvre la base avec son programme et reprend sur les mêmes ports (`could not take over; serving again`). Sinon il prévient systemd (`MAINPID=<pid>`, `READY=1`), envoie `ready`, accepte, et écrit `took over from process N; new connections waited <ms> ms` ; l'ancien sort avec le code 0 (`handed over to process M`).
+
+Une seule passation à la fois (`err busy`) ; `lingot dev` répond `err unsupported` et ignore SIGUSR2. Le journal de la supervision note `handed_over`, `took_over`, `takeover_failed`. Une connexion gardée ouverte et au repos est fermée : le client renvoie sa requête sur une nouvelle connexion (HTTP/1.1). Sous systemd : `Type=notify` (le serveur envoie `READY=1` quand il écoute, `STOPPING=1` au signal d'arrêt) et `NotifyAccess=all`. Le schéma ne change jamais par cette voie : arrêter, `lingot migrate`, démarrer.
 
 ## Direct ciblé par table (7 décembre 2026)
 

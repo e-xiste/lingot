@@ -18,6 +18,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/exploitation.md"),
     ),
     (
+        "production",
+        "Mettre en production : derrière Caddy, TLS natif, mise à jour sans coupure (SIGUSR2), unité systemd",
+        include_str!("../resources/recettes/production.md"),
+    ),
+    (
         "supervision",
         "Superviser la production : lingot monitor, lingot logs, /_lingot/monitor, alertes",
         include_str!("../resources/recettes/supervision.md"),

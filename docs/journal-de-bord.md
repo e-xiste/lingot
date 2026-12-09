@@ -649,3 +649,14 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Écarts** : un test changé, le nombre de ressources MCP (44 → 45, recette `formulaire-direct`).
 - **Questions ouvertes** : une notification est perdue quand la page doit être rechargée (nombre de formulaires changé) ; la validation ne connaît que les règles d'un seul paramètre ; pas de mécanisme de version dans Lingot (motif écrit par l'application) ; un formulaire `autosave` ne mène pas ailleurs.
 - **Test instable trouvé** (hors de ce lot, non corrigé) : `m1_a_cursor_serves_only_the_read_it_was_given_for` (`crates/lingot-web/tests/rapport_48.rs`) remplace le dernier caractère du curseur par `A` et attend un refus ; un curseur de 32 octets s'écrit en 43 caractères base64url dont le dernier ne peut être que `A`, `Q`, `g` ou `w` : le test échoue environ une fois sur quatre. Deux échecs dans la suite complète, trois passes seul.
+
+## Configuration de production : TLS natif, mise à jour sans coupure (9 décembre 2026)
+
+- **Fait** :
+  - TLS natif facultatif : `[server] tls_cert`, `tls_key`, `http_redirect_port` (308 vers HTTPS), `hsts_max_age` (un an par défaut), `acme_webroot` (défi HTTP-01 de certbot) ; certificat rechargé au signal SIGHUP et quand ses fichiers changent, paire refusée sans coupure ; E0130 pour les clés qui ne vont pas ensemble ;
+  - mise à jour sans coupure : SIGUSR2 lance `lingot serve <app> --takeover`, qui reçoit les ports par `SCM_RIGHTS` sur la socket Unix du serveur ; l'ancien finit ses requêtes et ferme la base, le nouveau l'ouvre ; source fautive : rien ne s'arrête ; schéma changé : l'ancien rouvre la base et reprend ; `sd_notify` (`READY=1`, `MAINPID`, `STOPPING=1`) pour `Type=notify` ;
+  - défaut corrigé au passage : une connexion acceptée juste avant l'arrêt, requête pas encore lue, était fermée sans réponse ; elle est maintenant servie (même échéance d'une seconde) ;
+  - `scripts/upgrade-under-load.py` (flot continu, mises à jour successives, contrôle des écritures) ; recette MCP `production` ; spécification, décisions, page `docs-commands` du site (fr, en) avec un `Caddyfile` et une unité systemd.
+- **Mesures** : fenêtre d'attente des nouvelles connexions 32 à 39 ms (base vide), 37 à 56 ms (un million de lignes, 71 Mo), binaire optimisé ; 0 requête en échec sur 64 695, 0 écriture acquittée perdue, sur dix mises à jour sous charge ; binaire 10 136 096 → 10 545 192 octets (+4,0 %) ; aucune crate nouvelle.
+- **Écarts** : un test changé, le nombre de ressources MCP (45 → 46, recette `production`).
+- **Questions ouvertes** : pas d'ACME intégré (Caddy recommandé ; étude dans `08-decisions.md`) ; pas de HTTP/2 natif ; une requête envoyée sur une connexion gardée à l'instant même de sa fermeture peut échouer côté mandataire (limite de HTTP/1.1) ; la fenêtre tient surtout aux `fsync` de la fermeture et de l'ouverture (non décomposée) ; mise à jour sans coupure sous Linux seulement.
