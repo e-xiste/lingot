@@ -220,6 +220,19 @@ pub struct Template {
     /// `aria-label`, `label`) : (extrait, position). Refusé dans une
     /// application à plusieurs langues (E0516).
     pub texts: Vec<(String, Span)>,
+    /// Rapport n° 53 : texte écrit en dur dans le `content` d'une balise
+    /// de partage ou d'une description (`<meta name="description">`,
+    /// `og:title`...) : (nom de la balise, extrait, position). Refusé comme
+    /// `texts` (E0516), avec une correction qui nomme la clé à créer.
+    pub meta_texts: Vec<(String, String, Span)>,
+    /// Rapport n° 53, m1 : la forme des attributs que deux versions par
+    /// langue d'un gabarit doivent partager, normalisée depuis l'analyse
+    /// (casse, guillemets, blancs et entités ne comptent plus) : chaque
+    /// adresse (`href`, `src`, `srcset`, `poster`, `data`, `action`,
+    /// `formaction`), chaque `lingot-*`, et chaque `{{valeur}}` d'un
+    /// attribut, avec son élément et son attribut. L'ancre d'une adresse
+    /// et les liens de langue n'y sont pas : ils se traduisent.
+    pub shape: Vec<String>,
     /// Texte montré par une feuille de style d'un autre endroit (rapport
     /// n° 44, B9) : (clé, extrait, position). La clé `attr:data-x` pour la
     /// valeur littérale d'un attribut `data-*`, `var:--x` pour la chaîne
@@ -549,6 +562,83 @@ fn page_link(value: &[TNode]) -> Option<Vec<Option<String>>> {
     Some(segs)
 }
 
+/// Rapport n° 53, m6 : `<meta>` dont le `content` est une adresse, qu'un
+/// réseau ou un moteur suit ou montre.
+const ADDRESS_META: &[&str] = &[
+    "og:url",
+    "og:image",
+    "og:image:url",
+    "og:image:secure_url",
+    "og:video",
+    "og:video:url",
+    "og:video:secure_url",
+    "og:audio",
+    "og:audio:url",
+    "og:audio:secure_url",
+    "twitter:url",
+    "twitter:image",
+    "twitter:image:src",
+    "twitter:player",
+    "twitter:player:stream",
+];
+
+/// Le `content` d'une meta d'adresse : `{{request.url}}` seul, ou une
+/// adresse absolue `https://<hôte>` écrite en dur, sans blanc.
+fn address_content_ok(value: &[TNode]) -> bool {
+    match value {
+        [TNode::Out { path, .. }] => path.len() == 2 && path[0] == "request" && path[1] == "url",
+        [TNode::Text(t)] => decode_attr(t).is_some_and(|v| {
+            let low = v.to_ascii_lowercase();
+            low.strip_prefix("https://")
+                .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'))
+                && !v.chars().any(|c| c.is_whitespace() || c.is_control())
+        }),
+        _ => false,
+    }
+}
+
+/// Rapport n° 53, m1 : la forme d'un attribut que les versions par langue
+/// d'un gabarit partagent. `None` pour un attribut qui n'en a pas (texte
+/// qui se traduit, lien de langue, ancre seule).
+fn shape_of(element: &str, attr: &str, value: &[TNode]) -> Option<String> {
+    let interpolated = value.iter().any(|n| !matches!(n, TNode::Text(_)));
+    if URL_ATTRS.contains(&attr) || attr.starts_with("lingot-") {
+        let mut v = String::new();
+        for n in value {
+            match n {
+                TNode::Text(t) => v.push_str(&decode_attr(t).unwrap_or_else(|| t.clone())),
+                TNode::Out { path, .. } => v.push_str(&format!("{{{{{}}}}}", path.join("."))),
+                TNode::Msg { key, .. } => v.push_str(&format!("{{{{t '{key}'}}}}")),
+                _ => v.push_str("{{…}}"),
+            }
+        }
+        // Le navigateur retire les blancs autour d'une adresse ; une ancre
+        // se traduit avec son titre ; un lien de langue nomme l'autre.
+        let v = v.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+        let v = match v.split_once('#') {
+            Some((before, _)) if URL_ATTRS.contains(&attr) => before.to_string(),
+            _ => v,
+        };
+        if v.is_empty() && URL_ATTRS.contains(&attr) || v.starts_with("/_lingot/lang/") {
+            return None;
+        }
+        return Some(format!("<{element} {attr}=\"{v}\">"));
+    }
+    if !interpolated {
+        return None;
+    }
+    // Ailleurs, seules les valeurs lues comptent : le texte autour se
+    // traduit, un `{{t}}` aussi.
+    let outs: Vec<String> = value
+        .iter()
+        .filter_map(|n| match n {
+            TNode::Out { path, .. } => Some(format!("{{{{{}}}}}", path.join("."))),
+            _ => None,
+        })
+        .collect();
+    (!outs.is_empty()).then(|| format!("<{element} {attr}=\"{}\">", outs.join(" ")))
+}
+
 const URL_ATTRS: &[&str] = &[
     "href",
     "src",
@@ -602,6 +692,8 @@ struct P<'a> {
     themes: Vec<(String, Span)>,
     html: Vec<(bool, Span)>,
     texts: Vec<(String, Span)>,
+    meta_texts: Vec<(String, String, Span)>,
+    shape: Vec<String>,
     deferred_texts: Vec<(String, String, Span)>,
     css_reads: Vec<String>,
     css_links: Vec<(String, String)>,
@@ -867,6 +959,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         themes: Vec::new(),
         html: Vec::new(),
         texts: Vec::new(),
+        meta_texts: Vec::new(),
+        shape: Vec::new(),
         deferred_texts: Vec::new(),
         css_reads: Vec::new(),
         css_links: Vec::new(),
@@ -954,6 +1048,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             themes: p.themes,
             html: p.html,
             texts: p.texts,
+            meta_texts: p.meta_texts,
+            shape: p.shape,
             deferred_texts: p.deferred_texts,
             css_reads: p.css_reads,
             css_links: p.css_links,
@@ -1728,6 +1824,9 @@ impl<'a> P<'a> {
         // littéral d'un `content` (montré par un réseau ou un moteur).
         let mut meta_property: Option<String> = None;
         let mut meta_text: Option<(String, Span)> = None;
+        // Rapport n° 53, m6 : la valeur du `content`, jugée pour une meta
+        // d'adresse (`og:url`, `og:image`...).
+        let mut meta_value: Option<Vec<TNode>> = None;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1774,6 +1873,16 @@ impl<'a> P<'a> {
                 self.next();
             }
             if self.i == a_start {
+                // Rapport n° 53, m1 : `href = "/x"` ; le navigateur lit
+                // `href="/x"`, Lingot lirait un attribut sans valeur.
+                if self.b[self.i] == b'=' {
+                    return self.fail(
+                        "E0501",
+                        attr_span,
+                        "space before `=` in an attribute",
+                        "write the attribute without spaces around `=`: `href=\"/docs\"`",
+                    );
+                }
                 // `/` isolé
                 self.next();
                 continue;
@@ -1792,6 +1901,14 @@ impl<'a> P<'a> {
                         attr_span,
                         "attribute value is missing",
                         "write `attr=\"value\"`",
+                    );
+                }
+                if self.b[self.i].is_ascii_whitespace() {
+                    return self.fail(
+                        "E0501",
+                        attr_span,
+                        format!("space after `=` in attribute `{attr}`"),
+                        format!("write the attribute without spaces around `=`: `{attr}=\"value\"`"),
                     );
                 }
                 let q = self.b[self.i];
@@ -1974,6 +2091,12 @@ impl<'a> P<'a> {
                 );
             }
             seen_attrs.push(attr.clone());
+            if let Some(form) = shape_of(&name, &attr, &value) {
+                self.shape.push(form);
+            }
+            if name == "meta" && attr == "content" {
+                meta_value = Some(value.clone());
+            }
             if attr == "style" {
                 self.styles.push(attr_span);
             }
@@ -2437,13 +2560,39 @@ impl<'a> P<'a> {
                     "`<meta>` can redirect or re-root the page: keep its attributes literal; only the text of a page may hold an interpolation, in `content`: `<meta name=\"description\" content=\"{{t 'page.summary'}}\">`, `property=\"og:title\"`, `og:description`, `og:url` (`{{request.url}}`), `og:site_name`, `og:image:alt`, `name=\"twitter:title\"`, `twitter:description`, `twitter:image:alt`",
                 );
             }
+            // Rapport n° 53, m6 : une meta d'adresse (`og:url`, `og:image`,
+            // `twitter:image`...) ne prend que `{{request.url}}` ou une
+            // adresse absolue `https://` écrite en dur : un réseau la montre
+            // comme la source de l'aperçu, le visiteur ne la choisit pas.
+            let address = [meta_name.as_deref(), meta_property.as_deref()]
+                .into_iter()
+                .flatten()
+                .find(|k| ADDRESS_META.contains(k));
+            if !other
+                && let Some(key) = address
+                && let Some(value) = &meta_value
+                && !address_content_ok(value)
+            {
+                let attr = if meta_property.as_deref() == Some(key) {
+                    "property"
+                } else {
+                    "name"
+                };
+                return self.fail(
+                    "E0501",
+                    tag_span,
+                    format!("`<meta {attr}=\"{key}\">` holds an address that is neither `{{{{request.url}}}}` nor an absolute `https://` address"),
+                    format!("write `<meta {attr}=\"{key}\" content=\"{{{{request.url}}}}\">` (the address of the page on `[seo] origin`), or a literal absolute address: `content=\"https://example.com/static/cover.png\"`; a social network shows this address as the source of the shared page, so it never comes from the visitor"),
+                );
+            }
             // Le texte qu'elles montrent se traduit comme celui de la page
             // (E0516) ; `og:url` est une adresse.
             if shown
-                && meta_property.as_deref() != Some("og:url")
-                && let Some(t) = meta_text
+                && address.is_none()
+                && let Some((excerpt, sp)) = meta_text
             {
-                self.texts.push(t);
+                let key = meta_property.clone().or(meta_name.clone()).unwrap_or_default();
+                self.meta_texts.push((key, excerpt, sp));
             }
         }
         // Rapport n° 51, m3 : `<link rel="prev|next|alternate" href="/page">`

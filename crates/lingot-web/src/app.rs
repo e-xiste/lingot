@@ -611,7 +611,7 @@ fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry) -> Resp {
     let gzip = page.gzip.as_ref().filter(|_| accepts_gzip(headers));
     let etag = if gzip.is_some() {
-        format!("\"{}-gz\"", page.hex)
+        format!("\"{}{}\"", page.hex, page.gz_tag)
     } else {
         format!("\"{}\"", page.hex)
     };
@@ -645,15 +645,29 @@ fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry) -
 }
 
 /// Rend gardable le corps d'une page `cache` : son empreinte (SHA-256,
-/// 10 octets) et sa forme compressée, une fois, au niveau le plus haut.
-fn keep_page(body: String, lang: usize) -> crate::pagecache::Entry {
+/// 10 octets) et, si `gzip`, sa forme compressée. Rapport n° 53, m7 : au
+/// niveau le plus haut pour une réponse gardée (`kept`) ; au niveau 6,
+/// comme une page ordinaire, pour une réponse servie une seule fois (clé
+/// trop longue, réserve pleine), avec son propre `ETag` (`-gz6`) : un
+/// `ETag` fort nomme un seul corps.
+fn keep_page(body: String, lang: usize, gzip: bool, kept: bool) -> crate::pagecache::Entry {
     let digest = lingot_exec::auth::sha256(body.as_bytes());
     let mut hex = String::with_capacity(20);
     for b in &digest[..10] {
         hex.push_str(&format!("{b:02x}"));
     }
-    let gzip = (body.len() >= HTML_GZIP_MIN).then(|| Bytes::from(lingot_ui::gzip::gzip(body.as_bytes())));
-    crate::pagecache::Entry::new(hex, Bytes::from(body), gzip, lang)
+    let gz = gzip.then(|| {
+        Bytes::from(if kept {
+            lingot_ui::gzip::gzip(body.as_bytes())
+        } else {
+            lingot_ui::gzip::gzip_level(body.as_bytes(), 6)
+        })
+    });
+    let mut entry = crate::pagecache::Entry::new(hex, Bytes::from(body), gz, lang);
+    if !kept {
+        entry.gz_tag = "-gz6";
+    }
+    entry
 }
 
 /// Garde de dernière main (9 décembre 2026) : une réponse qui pose un
@@ -1640,7 +1654,14 @@ impl App {
         let batches_wake = Arc::new(tokio::sync::Notify::new());
         let wake_batches = batches_wake.clone();
         let writer = Writer::start(store.clone(), clock.clone(), base.clone(), move |commit| {
-            g.fetch_add(1, Ordering::Release);
+            // Rapport n° 53, m7 : les réponses gardées tombent quand une
+            // table a changé, ou l'heure de la source ; pas pour une
+            // action en échec (défaite), qui n'écrit rien, ou qui n'ouvre
+            // qu'une session (rendue pour un anonyme, une page `cache` ne
+            // la lit pas).
+            if commit.everything || !commit.tables.is_empty() {
+                g.fetch_add(1, Ordering::Release);
+            }
             notify.committed(commit);
             if commit.wake {
                 wake.notify_one();
@@ -2711,8 +2732,15 @@ impl App {
         let generation = self.generation.load(Ordering::Acquire);
         let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
         if let (Some(secs), Some(key)) = (page.cache, &cache_key)
-            && let Some(kept) = live.page_cache.get(key, generation)
+            && let Some(mut kept) = live.page_cache.get(key, generation)
         {
+            // Rapport n° 53, m7 : la forme compressée, faite à la première
+            // demande d'un client qui l'accepte, puis gardée.
+            if kept.gzip.is_none() && kept.body.len() >= HTML_GZIP_MIN && accepts_gzip(headers) {
+                let gz = Bytes::from(lingot_ui::gzip::gzip(&kept.body));
+                live.page_cache.add_gzip(key, generation, gz.clone());
+                kept.gzip = Some(gz);
+            }
             let mut resp = cached_page(headers, secs, &kept);
             content_language(program, kept.lang, &mut resp);
             return resp;
@@ -2819,10 +2847,16 @@ impl App {
         let body = with_ui_scripts(program, body);
         if let (Some(secs), Some(key)) = (page.cache, cache_key) {
             // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
-            let kept = keep_page(body, lang);
+            // Rapport n° 53, m7 : compressée pour un client qui accepte
+            // gzip seulement.
+            let keep = live.page_cache.would_keep(&key, generation, body.len());
+            let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
+            let kept = keep_page(body, lang, gzip, keep);
             let mut resp = cached_page(headers, secs, &kept);
             content_language(program, kept.lang, &mut resp);
-            live.page_cache.put(key, generation, secs, kept);
+            if keep {
+                live.page_cache.put(key, generation, secs, kept);
+            }
             return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
@@ -4649,7 +4683,7 @@ mod tests {
         let headers = HeaderMap::new();
         // Rapport n° 52, B2 : `s-maxage` pour le cache partagé, le
         // navigateur revalide (règle changée, notée dans les décisions).
-        let mut r = cached_page(&headers, 300, &keep_page("<p>page</p>".into(), 0));
+        let mut r = cached_page(&headers, 300, &keep_page("<p>page</p>".into(), 0, false, true));
         let public = "public, max-age=0, must-revalidate, s-maxage=300";
         assert_eq!(r.headers()[header::CACHE_CONTROL], public);
         assert!(r.headers().contains_key(header::ETAG));

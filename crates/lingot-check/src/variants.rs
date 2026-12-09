@@ -55,6 +55,22 @@ pub fn merge(
         let first_file = templates.get(&found[0].1).map_or(0, |t| t.1);
         let file_name = |f: u32| files.get(f as usize).cloned().unwrap_or_default();
         let at = Span::new(first_file, 1, 1);
+        // Rapport n° 53, m8 : une fois l'erreur dite, les versions sortent
+        // de la liste (leur texte en dur n'est pas jugé par E0516, qui
+        // proposerait le catalogue), et la base reste là, marquée cassée :
+        // une page qui la nomme ne dit pas « does not exist » en plus.
+        let set_aside = |templates: &mut HashMap<String, (Template, u32)>, keep_base: bool| {
+            let mut first = None;
+            for (_, n) in &found {
+                if let Some(v) = templates.remove(n) {
+                    first.get_or_insert(v);
+                }
+            }
+            if !keep_base && let Some((mut t, f)) = first {
+                set_broken(&mut t);
+                templates.insert(base.clone(), (t, f));
+            }
+        };
         if templates.contains_key(&base) {
             errs.push(Diagnostic::new(
                 "E0506",
@@ -69,6 +85,7 @@ pub fn merge(
                     langs.iter().map(|l| format!("`{}`", variant_name(&base, l))).collect::<Vec<_>>().join(", ")
                 ),
             ));
+            set_aside(templates, true);
             continue;
         }
         let missing: Vec<String> = langs
@@ -92,6 +109,7 @@ pub fn merge(
                     langs.join(", ")
                 ),
             ));
+            set_aside(templates, false);
             continue;
         }
         let variants: Vec<(String, Template, u32)> = found
@@ -102,7 +120,7 @@ pub fn merge(
             // Leurs erreurs suffisent ; le gabarit reste absent et ses
             // pages ne se compilent pas une seconde fois.
             let mut t = variants[0].1.clone();
-            t.broken = true;
+            set_broken(&mut t);
             templates.insert(base, (t, variants[0].2));
             continue;
         }
@@ -144,6 +162,9 @@ pub fn merge(
             ));
         }
         if !same {
+            let mut t = variants[0].1.clone();
+            set_broken(&mut t);
+            templates.insert(base, (t, variants[0].2));
             continue;
         }
         let file = variants[0].2;
@@ -155,51 +176,52 @@ fn variant_name(base: &str, lang: &str) -> String {
     format!("{}.{lang}.html", base.strip_suffix(".html").unwrap_or(base))
 }
 
-/// Ce qui ne change pas d'une langue à l'autre.
+/// Une version mise à la place de sa base après une erreur : marquée
+/// cassée, sans son texte en dur (rapport n° 53, m8 : E0516 ne propose pas
+/// le catalogue pour le texte d'une version).
+fn set_broken(t: &mut Template) {
+    t.broken = true;
+    t.texts.clear();
+    t.meta_texts.clear();
+    t.deferred_texts.clear();
+}
+
+/// Ce qui ne change pas d'une langue à l'autre. Rapport n° 53, m1 : lu
+/// dans l'arbre analysé, jamais dans le texte aplati. Les attributs
+/// d'adresse et `lingot-*` et chaque `{{valeur}}` d'un attribut viennent
+/// de l'analyse (`Template::shape` : casse, guillemets, blancs et entités
+/// normalisés) ; les valeurs lues, listes, inclusions, formulaires,
+/// conditions et `{{#head}}`, de l'arbre.
 fn shape(t: &Template) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    let mut flat = String::new();
-    walk(t, &t.nodes, &mut out, &mut flat);
-    // Les adresses locales des liens et des formulaires, sans requête ni
-    // ancre (une ancre se traduit).
-    for attr in [" href=\"", " action=\"", " formaction=\"", " src=\""] {
-        let mut rest = flat.as_str();
-        while let Some(i) = rest.find(attr) {
-            rest = &rest[i + attr.len()..];
-            let value = rest.split('"').next().unwrap_or("");
-            // Un lien de langue (`/_lingot/lang/fr`) nomme l'autre langue.
-            if value.starts_with('/') && !value.starts_with("//") && !value.starts_with("/_lingot/lang/") {
-                let path = value.split(['?', '#']).next().unwrap_or("");
-                out.insert(format!("link `{}`", path.replace('\u{1}', "{{…}}")));
-            }
-        }
-    }
+    let mut out: BTreeSet<String> = t.shape.iter().map(|s| format!("attribute `{s}`")).collect();
+    walk(t, &t.nodes, &mut out);
     out
 }
 
-fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>, flat: &mut String) {
+fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>) {
     for n in nodes {
         match n {
-            TNode::Text(s) => flat.push_str(s),
-            TNode::LangPrefix { .. } => {}
             TNode::Out { path, .. } => {
-                flat.push('\u{1}');
                 out.insert(format!("value `{{{{{}}}}}`", path.join(".")));
             }
             TNode::Msg { args, .. } => {
-                flat.push('\u{1}');
                 for (_, p) in args {
                     out.insert(format!("value `{{{{{}}}}}`", p.join(".")));
                 }
             }
-            TNode::If { then, els, .. } | TNode::ListIf { then, els, .. } => {
-                walk(t, then, out, flat);
-                walk(t, els, out, flat);
+            TNode::If { cond, then, els, .. } => {
+                out.insert(format!("condition `{{{{#if {}}}}}`", expr(cond)));
+                walk(t, then, out);
+                walk(t, els, out);
+            }
+            TNode::ListIf { then, els, .. } => {
+                walk(t, then, out);
+                walk(t, els, out);
             }
             TNode::Each { list, body, els, .. } => {
                 out.insert(format!("list `{{{{#each {}}}}}`", list.join(".")));
-                walk(t, body, out, flat);
-                walk(t, els, out, flat);
+                walk(t, body, out);
+                walk(t, els, out);
             }
             TNode::Include { name, .. } => {
                 out.insert(format!("inclusion `{{{{> {name}}}}}`"));
@@ -208,14 +230,31 @@ fn walk(t: &Template, nodes: &[TNode], out: &mut BTreeSet<String>, flat: &mut St
                 if let Some(f) = t.forms.get(*form) {
                     out.insert(format!("form `lingot-action=\"{}\"`", f.action));
                 }
-                walk(t, attrs, out, flat);
+                walk(t, attrs, out);
             }
             TNode::Head { body, .. } => {
                 out.insert("block `{{#head}}`".into());
-                walk(t, body, out, flat);
+                walk(t, body, out);
             }
-            _ => flat.push('\u{1}'),
+            _ => {}
         }
+    }
+}
+
+/// Une condition écrite sans ses positions.
+fn expr(e: &TExpr) -> String {
+    let two = |op: &str, a: &TExpr, b: &TExpr| format!("{} {op} {}", expr(a), expr(b));
+    match e {
+        TExpr::Path(p, _) => p.join("."),
+        TExpr::Str(s) => format!("'{s}'"),
+        TExpr::Int(i) => i.to_string(),
+        TExpr::Bool(b) => b.to_string(),
+        TExpr::Null => "null".into(),
+        TExpr::Eq(a, b) => two("==", a, b),
+        TExpr::Ne(a, b) => two("!=", a, b),
+        TExpr::And(a, b) => format!("({})", two("and", a, b)),
+        TExpr::Or(a, b) => format!("({})", two("or", a, b)),
+        TExpr::Not(a) => format!("not {}", expr(a)),
     }
 }
 

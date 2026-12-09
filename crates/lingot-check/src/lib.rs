@@ -559,6 +559,39 @@ fn public_files(
             );
             continue;
         }
+        // Rapport n° 53, m5 : un dossier de premier niveau ne recouvre ni
+        // un espace de Lingot (`/static/`, `/api/`), ni le préfixe d'une
+        // langue (`/en/`), où il ne serait jamais servi.
+        if let Some(top) = folders.first() {
+            let lang = config.is_some_and(|c| c.languages.iter().any(|l| l == top));
+            if lang || matches!(*top, "static" | "api" | "_lingot" | "_action") {
+                refuse(
+                    name,
+                    format!(
+                        "folder `public/{top}` covers {}",
+                        if lang {
+                            format!(
+                                "the prefix of the language `{top}` (`/{top}/...` serves the pages in that language)"
+                            )
+                        } else {
+                            format!("`/{top}/`, which Lingot serves itself")
+                        }
+                    ),
+                    if *top == "static" {
+                        format!(
+                            "move the file to `static/{}`, served at `/static/`",
+                            &name["static/".len()..]
+                        )
+                    } else {
+                        format!(
+                            "rename the folder (`public/files/{}`): `/static/`, `/api/`, `/_lingot/`, `/_action/` and the language prefixes belong to Lingot",
+                            &name[top.len() + 1..]
+                        )
+                    },
+                );
+                continue;
+            }
+        }
         let ext = file.rsplit_once('.').map_or("", |p| p.1);
         let Some((_, content_type)) = ir::PUBLIC_TYPES.iter().find(|t| t.0 == ext) else {
             refuse(

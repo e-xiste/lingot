@@ -660,6 +660,38 @@ pub fn compile_pages(
     // Rapport n° 52, B1 : `404.html` se rend dans la mise en page de la page
     // de connexion (celle d'une route inconnue) ; sans elle, il ne servirait
     // jamais.
+    // Rapport n° 53, m3 : la réponse 404 ne pose aucun cookie ; un
+    // formulaire d'action y sortirait sans jeton CSRF, et son envoi serait
+    // refusé à coup sûr. Il est refusé ici, plutôt que mort à l'usage.
+    if let Some((t, _)) = templates.get(NOT_FOUND) {
+        let mut seen: Vec<&str> = Vec::new();
+        let mut todo: Vec<&Template> = vec![t];
+        while let Some(t) = todo.pop() {
+            if let Some(f) = t.forms.first() {
+                c.err(
+                    "E0506",
+                    f.span,
+                    format!(
+                        "form `lingot-action=\"{}\"` in `templates/{NOT_FOUND}`, which is never able to send it",
+                        f.action
+                    ),
+                    "the 404 response sets no cookie, so a form there has no CSRF token and is always refused: link to a page that holds the form (`<a href=\"/contact\">`), or use a `<form method=\"get\" action=\"/search\">`, which needs no token",
+                );
+                break;
+            }
+            let mut names = Vec::new();
+            includes_of(&t.nodes, &mut names);
+            for n in names {
+                let file = format!("_{n}.html");
+                if let Some((k, (inc, _))) = templates.get_key_value(&file)
+                    && !seen.contains(&k.as_str())
+                {
+                    seen.push(k.as_str());
+                    todo.push(inc);
+                }
+            }
+        }
+    }
     if let (Some(cfg), Some((t, file))) = (config, templates.get(NOT_FOUND))
         && !t.broken
         && c.errs.is_empty()
@@ -2435,10 +2467,14 @@ fn find_template<'t>(
         None => {
             let mut names: Vec<&str> = templates.keys().map(|k| k.as_str()).collect();
             names.sort();
-            c.err(
-                "E0506",
-                span,
-                format!("template \"{name}\" does not exist"),
+            // Rapport n° 53, m8 : `templates/` se lit sans ses sous-dossiers,
+            // versions par langue comprises.
+            let file = name.rsplit('/').next().unwrap_or(name);
+            let fix = if name.contains('/') {
+                format!(
+                    "Lingot reads the files of `templates/` only, not its subfolders (versions per language included): move the file to `templates/{file}` and write `render \"{file}\"`"
+                )
+            } else {
                 format!(
                     "create `templates/{name}`; existing templates: {}",
                     if names.is_empty() {
@@ -2446,9 +2482,34 @@ fn find_template<'t>(
                     } else {
                         names.join(", ")
                     }
-                ),
-            );
+                )
+            };
+            c.err("E0506", span, format!("template \"{name}\" does not exist"), fix);
             None
+        }
+    }
+}
+
+/// Noms des inclusions (`{{> nom}}`) d'un gabarit, hors `content`.
+fn includes_of(nodes: &[TNode], out: &mut Vec<String>) {
+    for n in nodes {
+        match n {
+            TNode::Include { name, .. } if name != "content" => out.push(name.clone()),
+            TNode::If { then, els, .. } | TNode::ListIf { then, els, .. } => {
+                includes_of(then, out);
+                includes_of(els, out);
+            }
+            TNode::Each { body, els, .. } => {
+                includes_of(body, out);
+                includes_of(els, out);
+            }
+            TNode::Form { attrs, then, .. } => {
+                includes_of(attrs, out);
+                if let Some(then) = then {
+                    includes_of(then, out);
+                }
+            }
+            _ => {}
         }
     }
 }

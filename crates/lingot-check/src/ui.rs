@@ -524,7 +524,18 @@ pub fn seo(
                 "write `<head><meta charset=\"utf-8\"><title>...</title></head>` in the layout: Lingot links the stylesheet before `</head>`",
             );
         }
-        if !ts.iter().any(|(t, _)| t.seo.title) {
+        // Rapport n° 53, m2 : le `{{#head}}` d'une page remplace celui de
+        // la mise en page, titre compris ; le titre est alors le sien, dans
+        // chaque version par langue (`seo.title` d'un gabarit joint est
+        // vrai si chaque version en a un).
+        let own = templates.get(&page.render.0);
+        let replaces_head = own.is_some_and(|(t, _)| t.nodes.iter().any(|n| matches!(n, TNode::Head { .. })));
+        if replaces_head && !own.is_some_and(|(t, _)| t.seo.title) {
+            fault(
+                "has a `{{#head}}` without `<title>`",
+                "the `{{#head}}` of a page replaces the one of the layout, its `<title>` included: write `<title>...</title>` in the `{{#head}}` of the page, and in each of its versions per language (`docs.fr.html`, `docs.en.html`): it is the name of the page in search results and tabs",
+            );
+        } else if !replaces_head && !ts.iter().any(|(t, _)| t.seo.title) {
             fault(
                 "has no `<title>`",
                 "write `<title>...</title>` in the `<head>` of the layout, outside `{{#if}}` (or `<title>{{t 'app.name'}}</title>`): it is the name of the page in search results and tabs",

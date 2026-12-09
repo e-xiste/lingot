@@ -243,12 +243,20 @@ fn b6_one_template_per_language() {
         "value `{{post.summary}}`",
     );
     // Une version sans `<h1>` reste refusée (règles de `[ui]`, E0520).
+    // Rapport n° 53, m2 (changement de règle délibéré, noté dans les
+    // décisions) : le `{{#head}}` d'une page remplace celui de la mise en
+    // page, titre compris ; chaque version porte donc son `<title>`. Les
+    // versions de ce test n'en avaient pas : elles sortaient sans titre.
+    let titled = |s: &str| s.replace("{{#head}}", "{{#head}}<title>T</title>");
+    let (fr, en) = (titled(fr), titled(en));
     let en4 = en.replace("<h1>Hello</h1>", "<p>Hello</p>");
     let ui = |en: &str| {
-        let mut src = i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", fr), ("p.en.html", en)]);
+        let mut src = i18n_app(&[("base.html", I18N_LAYOUT), ("p.fr.html", &fr), ("p.en.html", en)]);
         src.toml = Some(format!("{I18N_TOML}[ui]\n"));
         errors(&src)
     };
-    assert!(!ui(en).iter().any(|e| e.0 == "E0520"), "{:?}", ui(en));
+    assert!(!ui(&en).iter().any(|e| e.0 == "E0520"), "{:?}", ui(&en));
     assert!(ui(&en4).iter().any(|e| e.0 == "E0520"), "{:?}", ui(&en4));
+    let en5 = en.replace("<title>T</title>", "");
+    assert!(ui(&en5).iter().any(|e| e.0 == "E0520"), "{:?}", ui(&en5));
 }

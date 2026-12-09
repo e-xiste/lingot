@@ -890,6 +890,37 @@ pub fn load(
                     ),
                 ));
             }
+            // Rapport n° 53, point 4 : une description ou une balise de
+            // partage écrite en dur. Refusée depuis le rapport n° 52 (B5),
+            // ce qui casse une application qui l'écrivait : la correction
+            // nomme la clé à créer et la balise réécrite.
+            for (meta, excerpt, span) in &t.meta_texts {
+                let attr = if meta.starts_with("og:") { "property" } else { "name" };
+                let key = format!("meta.{}", meta.replace(':', "_"));
+                let name = fname(*file);
+                let stem = name
+                    .strip_prefix("templates/")
+                    .unwrap_or(&name)
+                    .trim_end_matches(".html")
+                    .to_string();
+                let whole = if excerpt.ends_with('…') {
+                    " (the whole text)"
+                } else {
+                    ""
+                };
+                errs.push(Diagnostic::new(
+                    "E0516",
+                    &name,
+                    *span,
+                    format!(
+                        "text `{excerpt}` is written in `<meta {attr}=\"{meta}\">` of a multilingual application"
+                    ),
+                    format!(
+                        "search engines and social networks show it in the language of the page: add the key `{key} = \"{}\"`{whole} to `messages/{default}.toml` and its translation to every other catalog, then write `<meta {attr}=\"{meta}\" content=\"{{{{t '{key}'}}}}\">`; or write one template per language (`{stem}.{default}.html`...). A literal text here is refused since 9 December 2026",
+                        excerpt.trim_end_matches('…').replace('"', "\\\"")
+                    ),
+                ));
+            }
         }
     }
     // Ligne de `languages` dans `lingot.toml`, pour un catalogue absent.

@@ -40,7 +40,7 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0108 Fichier statique refusé
-`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. `public/` (servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`) admet aussi `xml` et le seul sous-dossier `.well-known/`, 1 Mio et 50 fichiers au plus ; un fichier n'y a pas l'adresse d'une page ou d'un `download`, ni `sitemap.xml` avec `[seo] sitemap = true`. `public/` et `static/` sont de vrais dossiers de l'application : jamais un lien symbolique ni un fichier.
+`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. `public/` (servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`) admet aussi `xml` et trois niveaux de dossiers (`fonts/`, `.well-known/` ; ni `static`, `api`, ni un code de langue en tête), 1 Mio et 50 fichiers au plus ; un fichier n'y a pas l'adresse d'une page ou d'un `download`, ni `sitemap.xml` avec `[seo] sitemap = true`. `public/` et `static/` sont de vrais dossiers de l'application : jamais un lien symbolique ni un fichier.
 --- bad none
 --- good none
 # E0109 Catalogue de messages invalide
@@ -416,7 +416,7 @@ policy v: authenticated;
 view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (title);
 policy v: authenticated;
 # E0501 Interpolation ou balise interdite
-`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` (sauf `content` d'une `name="description"`), `<base>` ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : littéral, ou `{{#if}}` entre deux littéraux. `command` (`show-modal`...) et `commandfor` vont ensemble, sur un `<button>`, cible par un `id` littéral de la page. `[ui]` : ni `style=` ni `<style>`. Rien d'interpolé dans un nom de balise ou d'attribut.
+`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire, `<base>`, `<meta>` (sauf `content` d'une description ou d'un texte `og:`) ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*` (`url(...)`) : littéral ou `{{#if}}`. `command` et `commandfor` : sur un `<button>`, vers un `id` littéral. `[ui]` : ni `style=` ni `<style>`. Rien d'interpolé dans un nom de balise ou d'attribut, ni blanc autour de `=`. `og:url`, `og:image` : `{{request.url}}` ou `https://` en dur.
 --- bad home
 <p onclick="go()">Notes</p>
 --- good home
@@ -446,7 +446,7 @@ Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.ro
 --- good home
 {{#each notes.rows as n}}{{n.title}}{{/each}}
 # E0506 Gabarit introuvable
-Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Il s'écrit une fois, au premier niveau, avec `<title>`, `<meta>`, `<link>` seulement ; celui d'une page remplace celui de sa mise en page, qui doit en avoir un ; dans `<head>` (mise en page), sans texte. Aussi : gabarit par langue (`docs.fr.html`, `docs.en.html`) qui manque pour une langue, ou dont les liens, formulaires ou valeurs diffèrent de ceux d'une autre langue : seul le texte change.
+Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Une fois, au premier niveau, `<title>`, `<meta>`, `<link>` seuls ; celui d'une page remplace celui de la mise en page (qui en a un, dans `<head>`), sans texte. Aussi : version par langue (`docs.fr.html`) manquante, ou dont les adresses (requête comprise), formulaires, valeurs ou conditions `{{#if}}` diffèrent de ceux d'une autre langue : seuls le texte et les ancres changent. Pas de sous-dossier dans `templates/`, ni de formulaire d'action dans `404.html`.
 --- bad lingot
 page "/all" () load notes = my_notes() render "all.html";
 --- good lingot
@@ -511,7 +511,7 @@ redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 --- bad none
 --- good none
 # E0516 Texte en dur dans une application à plusieurs langues
-Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, `abbr`, les `aria-*` qui portent du texte, `value` d'un bouton ou d'un champ texte sans `name`, une chaîne CSS montrée (`content`, `quotes`, `list-style`, `@counter-style`... ; aussi un `data-*` lu par `attr()`, une `--variable` lue par `var()`). Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. Aussi le `content` de `og:title`. Texte long : un gabarit par langue, `page.fr.html`, non lu. `lingot://recettes/traductions`.
+Avec deux langues ou plus, un gabarit n'écrit aucun mot : ni dans le contenu des éléments, ni dans `alt`, `title`, `placeholder`, `label`, `abbr`, les `aria-*` qui portent du texte, `value` d'un bouton ou d'un champ texte sans `name`, une chaîne CSS montrée (`content`, `quotes`, `list-style`, `@counter-style`... ; aussi un `data-*` lu par `attr()`, une `--variable` lue par `var()`). Mets le texte dans chaque catalogue (`nav.home = "Accueil"`, `nav.home = "Home"`) et écris `{{t 'nav.home'}}`. Chiffres, ponctuation, symboles et références de symboles (`&nbsp;`, `&rarr;`) ne sont pas des mots (`&Eacute;`, `&#69;` en sont) ; les données (`{{n.title}}`) ne se traduisent pas. Aussi `content` d'une description ou d'un `og:title` : clé `meta.description`, `content="{{t 'meta.description'}}"`. Texte long : un gabarit par langue, `page.fr.html`, non lu. `lingot://recettes/traductions`.
 --- bad none
 --- good none
 # E0517 Attribut `ui` invalide
@@ -527,7 +527,7 @@ Dans une application `[ui]`, `class` ne contient que des utilitaires Tailwind 4 
 --- bad none
 --- good none
 # E0520 Page sans titre, `<h1>`, langue ou image sans dimensions
-Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>`, et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
+Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs inclusions) a `<html lang="...">` non vide, un `<head>` avec `<title>` (dans le `{{#head}}` de la page s'il en a un, et de chaque version par langue), et un `<h1>` visible hors `{{#if}}` et `{{#each}}`. Chaque `<img>` a `alt` (`alt=""` si décorative), `width` et `height` entiers positifs (la page ne saute pas au chargement) ; `<input type="image">` a `alt`. Un titre de page à cacher : `<h1 class="sr-only">`. `lingot://recettes/interface`.
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget

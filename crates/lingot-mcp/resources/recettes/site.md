@@ -28,8 +28,8 @@ page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
 - Les liens vers une page gardent la langue. Avant `</head>`, Lingot écrit `canonical` et `hreflang` (à la main : E0501).
 - `{{#head}}` d'une page remplace celui de `base.html` : `<title>`, `<meta>`, `<link>`, sans texte. `{{t}}` admis dans `content` de `description`, `og:title`, `og:description`, `twitter:*`.
 - Texte long : `docs.<code>.html` par langue (E0506 si une manque ou si les liens diffèrent) ; texte court : `{{t}}`.
-- `request.section` : `docs` sur `/en/docs/x/`. `request.url` : adresse absolue.
-- `templates/404.html` : page introuvable, dans `base.html`.
+- `request.section` : `docs` sur `/en/docs/x/`. `request.url` : adresse absolue (`og:url`).
+- `templates/404.html` : route inconnue ou `returns one` vide, dans `base.html` ; sans formulaire.
 - `cache` : `s-maxage`, le navigateur revalide (304) ; corps gardé jusqu'à la prochaine écriture. E0523 avec `authenticated`, une vue non `public` ou qui lit `session.user_id`, un formulaire, `lingot-live`.
 - `public/` servi à la racine, 3 niveaux : `robots.txt`, `fonts/a.woff2`, `favicon.ico` (sinon 204) ; pas l'adresse d'une page (E0108).
 - `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `text`) : code coloré, échappé (E0120).

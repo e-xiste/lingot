@@ -112,7 +112,14 @@ async fn rapport_49_b7_a_long_q_survives_the_sort_and_page_links() {
     assert!(links.len() >= 3, "{links:?}");
     for h in &links {
         assert!(h.contains(&format!("q={long}")), "{}", &h[..80.min(h.len())]);
-        assert!(!h.contains("zz"), "a parameter the page does not declare");
+        // Rapport n° 53 : les noms des paramètres, pas une sous-chaîne ; le
+        // curseur signé (base64url) contient « zz » une fois sur 200.
+        let query = h.split_once('?').map_or("", |p| p.1);
+        assert!(
+            query.split('&').all(|p| p.split('=').next() != Some("zz")),
+            "a parameter the page does not declare: {}",
+            &h[..80.min(h.len())]
+        );
     }
     // Le lien suivant sert la seconde page du même filtre.
     let next = links.iter().find(|h| h.contains("cursor=")).expect("a next link");

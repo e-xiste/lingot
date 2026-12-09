@@ -109,17 +109,12 @@ impl<'a> Render<'a> {
             ),
             Src::RequestTarget => Cow::Owned(Value::text(self.back)),
             // Rapport n° 52, B7 : la section, premier segment de la route.
+            // Rapport n° 53, m9 : un segment littéral, écrit dans la source ;
+            // une route qui commence par un paramètre (`/{slug}`) n'a pas de
+            // section, jamais la valeur choisie par le visiteur.
             Src::RequestSection => match self.segs.first() {
                 Some(Seg::Lit(l)) => Cow::Owned(Value::text(l)),
-                Some(Seg::Param(i)) => match (self.params.get(*i), self.page_params) {
-                    (Some(v), Some((defs, _))) => {
-                        let mut text = String::new();
-                        write_text(v, defs[*i].ty, self.enums, &mut text);
-                        Cow::Owned(Value::text(&text))
-                    }
-                    _ => Cow::Owned(Value::text("")),
-                },
-                None => Cow::Owned(Value::text("")),
+                _ => Cow::Owned(Value::text("")),
             },
             // Rapport n° 52, B5 : l'adresse du `canonical`, faite de la
             // route reconnue, jamais de l'en-tête `Host`.
