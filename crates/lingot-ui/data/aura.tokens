@@ -256,8 +256,6 @@ c focus.ring.color {primary.color}
 c focus.ring.offset 2px
 c focus.ring.shadow none
 c disabled.opacity 0.6
-c icon.size 1rem
-c anchor.gutter 2px
 c primary.50 {emerald.50}
 c primary.100 {emerald.100}
 c primary.200 {emerald.200}
@@ -286,21 +284,16 @@ c form.field.focus.ring.shadow none
 c form.field.transition.duration {transition.duration}
 c list.padding 0.25rem 0.25rem
 c list.gap 2px
-c list.header.padding 0.5rem 1rem 0.25rem 1rem
 c list.option.padding 0.5rem 0.75rem
 c list.option.border.radius {border.radius.sm}
 c list.option.group.padding 0.5rem 0.75rem
 c list.option.group.font.weight 600
 c content.border.radius {border.radius.md}
-c mask.transition.duration 0.3s
 c navigation.list.padding 0.25rem 0.25rem
 c navigation.list.gap 2px
 c navigation.item.padding 0.5rem 0.75rem
 c navigation.item.border.radius {border.radius.sm}
 c navigation.item.gap 0.5rem
-c navigation.submenu.label.padding 0.5rem 0.75rem
-c navigation.submenu.label.font.weight 600
-c navigation.submenu.icon.size 0.875rem
 c overlay.select.border.radius {border.radius.md}
 c overlay.select.shadow 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1)
 c overlay.popover.border.radius {border.radius.md}
@@ -331,7 +324,6 @@ l highlight.focus.background {primary.100}
 l highlight.color {primary.700}
 l highlight.focus.color {primary.800}
 l mask.background rgba(0,0,0,0.4)
-l mask.color {surface.200}
 l form.field.background {surface.0}
 l form.field.disabled.background {surface.200}
 l form.field.filled.background {surface.50}
@@ -345,10 +337,6 @@ l form.field.color {surface.700}
 l form.field.disabled.color {surface.500}
 l form.field.placeholder.color {surface.500}
 l form.field.invalid.placeholder.color {red.600}
-l form.field.float.label.color {surface.500}
-l form.field.float.label.focus.color {primary.600}
-l form.field.float.label.active.color {surface.500}
-l form.field.float.label.invalid.color {form.field.invalid.placeholder.color}
 l form.field.icon.color {surface.400}
 l form.field.shadow 0 0 #0000, 0 0 #0000, 0 1px 2px 0 rgba(18, 18, 23, 0.05)
 l text.color {surface.700}
@@ -376,23 +364,13 @@ l list.option.color {text.color}
 l list.option.focus.color {text.hover.color}
 l list.option.selected.color {highlight.color}
 l list.option.selected.focus.color {highlight.focus.color}
-l list.option.icon.color {surface.400}
-l list.option.icon.focus.color {surface.500}
 l list.option.group.background transparent
 l list.option.group.color {text.muted.color}
 l navigation.item.focus.background {surface.100}
-l navigation.item.active.background {surface.100}
 l navigation.item.color {text.color}
 l navigation.item.focus.color {text.hover.color}
-l navigation.item.active.color {text.hover.color}
 l navigation.item.icon.color {surface.400}
 l navigation.item.icon.focus.color {surface.500}
-l navigation.item.icon.active.color {surface.500}
-l navigation.submenu.label.background transparent
-l navigation.submenu.label.color {text.muted.color}
-l navigation.submenu.icon.color {surface.400}
-l navigation.submenu.icon.focus.color {surface.500}
-l navigation.submenu.icon.active.color {surface.500}
 d surface.0 #ffffff
 d surface.50 {zinc.50}
 d surface.100 {zinc.100}
@@ -414,7 +392,6 @@ d highlight.focus.background color-mix(in srgb, {primary.400}, transparent 76%)
 d highlight.color rgba(255,255,255,.87)
 d highlight.focus.color rgba(255,255,255,.87)
 d mask.background rgba(0,0,0,0.6)
-d mask.color {surface.200}
 d form.field.background {surface.950}
 d form.field.disabled.background {surface.700}
 d form.field.filled.background {surface.800}
@@ -428,10 +405,6 @@ d form.field.color {surface.0}
 d form.field.disabled.color {surface.400}
 d form.field.placeholder.color {surface.400}
 d form.field.invalid.placeholder.color {red.400}
-d form.field.float.label.color {surface.400}
-d form.field.float.label.focus.color {primary.color}
-d form.field.float.label.active.color {surface.400}
-d form.field.float.label.invalid.color {form.field.invalid.placeholder.color}
 d form.field.icon.color {surface.400}
 d form.field.shadow 0 0 #0000, 0 0 #0000, 0 1px 2px 0 rgba(18, 18, 23, 0.05)
 d text.color {surface.0}
@@ -459,23 +432,13 @@ d list.option.color {text.color}
 d list.option.focus.color {text.hover.color}
 d list.option.selected.color {highlight.color}
 d list.option.selected.focus.color {highlight.focus.color}
-d list.option.icon.color {surface.500}
-d list.option.icon.focus.color {surface.400}
 d list.option.group.background transparent
 d list.option.group.color {text.muted.color}
 d navigation.item.focus.background {surface.800}
-d navigation.item.active.background {surface.800}
 d navigation.item.color {text.color}
 d navigation.item.focus.color {text.hover.color}
-d navigation.item.active.color {text.hover.color}
 d navigation.item.icon.color {surface.500}
 d navigation.item.icon.focus.color {surface.400}
-d navigation.item.icon.active.color {surface.400}
-d navigation.submenu.label.background transparent
-d navigation.submenu.label.color {text.muted.color}
-d navigation.submenu.icon.color {surface.500}
-d navigation.submenu.icon.focus.color {surface.400}
-d navigation.submenu.icon.active.color {surface.400}
 c button.border.radius {form.field.border.radius}
 c button.rounded.border.radius 2rem
 c button.gap 0.5rem
@@ -874,8 +837,6 @@ c select.focus.border.color {form.field.focus.border.color}
 c select.invalid.border.color {form.field.invalid.border.color}
 c select.color {form.field.color}
 c select.disabled.color {form.field.disabled.color}
-c select.placeholder.color {form.field.placeholder.color}
-c select.invalid.placeholder.color {form.field.invalid.placeholder.color}
 c select.shadow {form.field.shadow}
 c select.padding.x {form.field.padding.x}
 c select.padding.y {form.field.padding.y}
@@ -895,31 +856,7 @@ c select.lg.padding.y {form.field.lg.padding.y}
 c select.dropdown.width 2.5rem
 c select.dropdown.color {form.field.icon.color}
 c select.overlay.background {overlay.select.background}
-c select.overlay.border.color {overlay.select.border.color}
-c select.overlay.border.radius {overlay.select.border.radius}
 c select.overlay.color {overlay.select.color}
-c select.overlay.shadow {overlay.select.shadow}
-c select.list.padding {list.padding}
-c select.list.gap {list.gap}
-c select.list.header.padding {list.header.padding}
-c select.option.focus.background {list.option.focus.background}
-c select.option.selected.background {list.option.selected.background}
-c select.option.selected.focus.background {list.option.selected.focus.background}
-c select.option.color {list.option.color}
-c select.option.focus.color {list.option.focus.color}
-c select.option.selected.color {list.option.selected.color}
-c select.option.selected.focus.color {list.option.selected.focus.color}
-c select.option.padding {list.option.padding}
-c select.option.border.radius {list.option.border.radius}
-c select.option.group.background {list.option.group.background}
-c select.option.group.color {list.option.group.color}
-c select.option.group.font.weight {list.option.group.font.weight}
-c select.option.group.padding {list.option.group.padding}
-c select.clear.icon.color {form.field.icon.color}
-c select.checkmark.color {list.option.color}
-c select.checkmark.gutter.start -0.375rem
-c select.checkmark.gutter.end 0.375rem
-c select.empty.message.padding {list.option.padding}
 c checkbox.border.radius {border.radius.sm}
 c checkbox.width 1.25rem
 c checkbox.height 1.25rem
@@ -948,7 +885,6 @@ c checkbox.sm.height 1rem
 c checkbox.lg.width 1.5rem
 c checkbox.lg.height 1.5rem
 c checkbox.icon.size 0.875rem
-c checkbox.icon.color {form.field.color}
 c checkbox.icon.checked.color {primary.contrast.color}
 c checkbox.icon.checked.hover.color {primary.contrast.color}
 c checkbox.icon.disabled.color {form.field.disabled.color}
@@ -1016,10 +952,6 @@ l toggleswitch.handle.disabled.background {form.field.disabled.color}
 l toggleswitch.handle.hover.background {surface.0}
 l toggleswitch.handle.checked.background {surface.0}
 l toggleswitch.handle.checked.hover.background {surface.0}
-l toggleswitch.handle.color {text.muted.color}
-l toggleswitch.handle.hover.color {text.color}
-l toggleswitch.handle.checked.color {primary.color}
-l toggleswitch.handle.checked.hover.color {primary.hover.color}
 d toggleswitch.background {surface.700}
 d toggleswitch.disabled.background {surface.600}
 d toggleswitch.hover.background {surface.600}
@@ -1030,13 +962,8 @@ d toggleswitch.handle.disabled.background {surface.900}
 d toggleswitch.handle.hover.background {surface.300}
 d toggleswitch.handle.checked.background {surface.900}
 d toggleswitch.handle.checked.hover.background {surface.900}
-d toggleswitch.handle.color {surface.900}
-d toggleswitch.handle.hover.color {surface.800}
-d toggleswitch.handle.checked.color {primary.color}
-d toggleswitch.handle.checked.hover.color {primary.hover.color}
 c message.border.radius {content.border.radius}
 c message.border.width 1px
-c message.transition.duration {transition.duration}
 c message.content.padding 0.5rem 0.75rem
 c message.content.gap 0.5rem
 c message.content.sm.padding 0.375rem 0.625rem
@@ -1045,27 +972,12 @@ c message.text.font.size 1rem
 c message.text.font.weight 500
 c message.text.sm.font.size 0.875rem
 c message.text.lg.font.size 1.125rem
-c message.icon.size 1.125rem
-c message.icon.sm.size 1rem
-c message.icon.lg.size 1.25rem
-c message.close.button.width 1.75rem
-c message.close.button.height 1.75rem
-c message.close.button.border.radius 50%
-c message.close.button.focus.ring.width {focus.ring.width}
-c message.close.button.focus.ring.style {focus.ring.style}
-c message.close.button.focus.ring.offset {focus.ring.offset}
-c message.close.icon.size 1rem
-c message.close.icon.sm.size 0.875rem
-c message.close.icon.lg.size 1.125rem
 c message.outlined.border.width 1px
 c message.simple.content.padding 0
 l message.info.background color-mix(in srgb, {blue.50}, transparent 5%)
 l message.info.border.color {blue.200}
 l message.info.color {blue.600}
 l message.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
-l message.info.close.button.hover.background {blue.100}
-l message.info.close.button.focus.ring.color {blue.600}
-l message.info.close.button.focus.ring.shadow none
 l message.info.outlined.color {blue.600}
 l message.info.outlined.border.color {blue.600}
 l message.info.simple.color {blue.600}
@@ -1073,9 +985,6 @@ l message.success.background color-mix(in srgb, {green.50}, transparent 5%)
 l message.success.border.color {green.200}
 l message.success.color {green.700}
 l message.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
-l message.success.close.button.hover.background {green.100}
-l message.success.close.button.focus.ring.color {green.700}
-l message.success.close.button.focus.ring.shadow none
 l message.success.outlined.color {green.700}
 l message.success.outlined.border.color {green.600}
 l message.success.simple.color {green.700}
@@ -1083,9 +992,6 @@ l message.warn.background color-mix(in srgb,{yellow.50}, transparent 5%)
 l message.warn.border.color {yellow.200}
 l message.warn.color {yellow.700}
 l message.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
-l message.warn.close.button.hover.background {yellow.100}
-l message.warn.close.button.focus.ring.color {yellow.700}
-l message.warn.close.button.focus.ring.shadow none
 l message.warn.outlined.color {yellow.700}
 l message.warn.outlined.border.color {yellow.600}
 l message.warn.simple.color {yellow.700}
@@ -1093,9 +999,6 @@ l message.error.background color-mix(in srgb, {red.50}, transparent 5%)
 l message.error.border.color {red.200}
 l message.error.color {red.700}
 l message.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
-l message.error.close.button.hover.background {red.100}
-l message.error.close.button.focus.ring.color {red.700}
-l message.error.close.button.focus.ring.shadow none
 l message.error.outlined.color {red.700}
 l message.error.outlined.border.color {red.600}
 l message.error.simple.color {red.700}
@@ -1103,9 +1006,6 @@ l message.secondary.background {surface.100}
 l message.secondary.border.color {surface.200}
 l message.secondary.color {surface.600}
 l message.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
-l message.secondary.close.button.hover.background {surface.200}
-l message.secondary.close.button.focus.ring.color {surface.600}
-l message.secondary.close.button.focus.ring.shadow none
 l message.secondary.outlined.color {surface.500}
 l message.secondary.outlined.border.color {surface.500}
 l message.secondary.simple.color {surface.500}
@@ -1113,9 +1013,6 @@ l message.contrast.background {surface.900}
 l message.contrast.border.color {surface.950}
 l message.contrast.color {surface.50}
 l message.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
-l message.contrast.close.button.hover.background {surface.800}
-l message.contrast.close.button.focus.ring.color {surface.50}
-l message.contrast.close.button.focus.ring.shadow none
 l message.contrast.outlined.color {surface.950}
 l message.contrast.outlined.border.color {surface.950}
 l message.contrast.simple.color {surface.950}
@@ -1123,9 +1020,6 @@ d message.info.background color-mix(in srgb, {blue.500}, transparent 84%)
 d message.info.border.color color-mix(in srgb, {blue.700}, transparent 64%)
 d message.info.color {blue.400}
 d message.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
-d message.info.close.button.hover.background rgba(255, 255, 255, 0.05)
-d message.info.close.button.focus.ring.color {blue.400}
-d message.info.close.button.focus.ring.shadow none
 d message.info.outlined.color {blue.400}
 d message.info.outlined.border.color {blue.500}
 d message.info.simple.color {blue.400}
@@ -1133,9 +1027,6 @@ d message.success.background color-mix(in srgb, {green.500}, transparent 84%)
 d message.success.border.color color-mix(in srgb, {green.700}, transparent 64%)
 d message.success.color {green.400}
 d message.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
-d message.success.close.button.hover.background rgba(255, 255, 255, 0.05)
-d message.success.close.button.focus.ring.color {green.400}
-d message.success.close.button.focus.ring.shadow none
 d message.success.outlined.color {green.400}
 d message.success.outlined.border.color {green.500}
 d message.success.simple.color {green.400}
@@ -1143,9 +1034,6 @@ d message.warn.background color-mix(in srgb, {yellow.500}, transparent 84%)
 d message.warn.border.color color-mix(in srgb, {yellow.700}, transparent 64%)
 d message.warn.color {yellow.400}
 d message.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
-d message.warn.close.button.hover.background rgba(255, 255, 255, 0.05)
-d message.warn.close.button.focus.ring.color {yellow.400}
-d message.warn.close.button.focus.ring.shadow none
 d message.warn.outlined.color {yellow.400}
 d message.warn.outlined.border.color {yellow.500}
 d message.warn.simple.color {yellow.400}
@@ -1153,9 +1041,6 @@ d message.error.background color-mix(in srgb, {red.500}, transparent 84%)
 d message.error.border.color color-mix(in srgb, {red.700}, transparent 64%)
 d message.error.color {red.400}
 d message.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
-d message.error.close.button.hover.background rgba(255, 255, 255, 0.05)
-d message.error.close.button.focus.ring.color {red.400}
-d message.error.close.button.focus.ring.shadow none
 d message.error.outlined.color {red.400}
 d message.error.outlined.border.color {red.500}
 d message.error.simple.color {red.400}
@@ -1163,9 +1048,6 @@ d message.secondary.background {surface.800}
 d message.secondary.border.color {surface.700}
 d message.secondary.color {surface.300}
 d message.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
-d message.secondary.close.button.hover.background {surface.700}
-d message.secondary.close.button.focus.ring.color {surface.300}
-d message.secondary.close.button.focus.ring.shadow none
 d message.secondary.outlined.color {surface.400}
 d message.secondary.outlined.border.color {surface.400}
 d message.secondary.simple.color {surface.400}
@@ -1173,9 +1055,6 @@ d message.contrast.background {surface.0}
 d message.contrast.border.color {surface.100}
 d message.contrast.color {surface.950}
 d message.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
-d message.contrast.close.button.hover.background {surface.100}
-d message.contrast.close.button.focus.ring.color {surface.950}
-d message.contrast.close.button.focus.ring.shadow none
 d message.contrast.outlined.color {surface.0}
 d message.contrast.outlined.border.color {surface.0}
 d message.contrast.simple.color {surface.0}
@@ -1185,10 +1064,6 @@ c card.color {content.color}
 c card.shadow 0 1px 3px 0 rgba(0, 0, 0, 0.1), 0 1px 2px -1px rgba(0, 0, 0, 0.1)
 c card.body.padding 1.25rem
 c card.body.gap 0.5rem
-c card.caption.gap 0.5rem
-c card.title.font.size 1.25rem
-c card.title.font.weight 500
-c card.subtitle.color {text.muted.color}
 c tag.font.size 0.875rem
 c tag.font.weight 700
 c tag.padding 0.25rem 0.5rem
@@ -1293,44 +1168,23 @@ c accordion.panel.border.color {content.border.color}
 c accordion.header.color {text.muted.color}
 c accordion.header.hover.color {text.color}
 c accordion.header.active.color {text.color}
-c accordion.header.active.hover.color {text.color}
 c accordion.header.padding 1.125rem
 c accordion.header.font.weight 600
-c accordion.header.border.radius 0
-c accordion.header.border.width 0
-c accordion.header.border.color {content.border.color}
 c accordion.header.background {content.background}
-c accordion.header.hover.background {content.background}
-c accordion.header.active.background {content.background}
-c accordion.header.active.hover.background {content.background}
 c accordion.header.focus.ring.width {focus.ring.width}
 c accordion.header.focus.ring.style {focus.ring.style}
 c accordion.header.focus.ring.color {focus.ring.color}
 c accordion.header.focus.ring.offset -1px
-c accordion.header.focus.ring.shadow {focus.ring.shadow}
 c accordion.header.toggle.icon.color {text.muted.color}
-c accordion.header.toggle.icon.hover.color {text.color}
-c accordion.header.toggle.icon.active.color {text.color}
-c accordion.header.toggle.icon.active.hover.color {text.color}
-c accordion.header.first.top.border.radius {content.border.radius}
-c accordion.header.first.border.width 0
-c accordion.header.last.bottom.border.radius {content.border.radius}
-c accordion.header.last.active.bottom.border.radius 0
-c accordion.content.border.width 0
-c accordion.content.border.color {content.border.color}
 c accordion.content.background {content.background}
 c accordion.content.color {text.color}
-c accordion.content.padding 0 1.125rem 1.125rem 1.125rem
 c tabs.transition.duration {transition.duration}
 c tabs.tablist.border.width 0 0 1px 0
 c tabs.tablist.background {content.background}
 c tabs.tablist.border.color {content.border.color}
 c tabs.tab.background transparent
-c tabs.tab.hover.background transparent
-c tabs.tab.active.background transparent
 c tabs.tab.border.width 0 0 1px 0
 c tabs.tab.border.color {content.border.color}
-c tabs.tab.hover.border.color {content.border.color}
 c tabs.tab.active.border.color {primary.color}
 c tabs.tab.color {text.muted.color}
 c tabs.tab.hover.color {text.color}
@@ -1343,40 +1197,18 @@ c tabs.tab.focus.ring.width {focus.ring.width}
 c tabs.tab.focus.ring.style {focus.ring.style}
 c tabs.tab.focus.ring.color {focus.ring.color}
 c tabs.tab.focus.ring.offset -1px
-c tabs.tab.focus.ring.shadow {focus.ring.shadow}
 c tabs.tabpanel.background {content.background}
 c tabs.tabpanel.color {content.color}
 c tabs.tabpanel.padding 0.875rem 1.125rem 1.125rem 1.125rem
-c tabs.tabpanel.focus.ring.width {focus.ring.width}
-c tabs.tabpanel.focus.ring.style {focus.ring.style}
-c tabs.tabpanel.focus.ring.color {focus.ring.color}
-c tabs.tabpanel.focus.ring.offset {focus.ring.offset}
-c tabs.tabpanel.focus.ring.shadow inset {focus.ring.shadow}
-c tabs.nav.button.background {content.background}
-c tabs.nav.button.color {text.muted.color}
-c tabs.nav.button.hover.color {text.color}
-c tabs.nav.button.width 2.5rem
-c tabs.nav.button.focus.ring.width {focus.ring.width}
-c tabs.nav.button.focus.ring.style {focus.ring.style}
-c tabs.nav.button.focus.ring.color {focus.ring.color}
-c tabs.nav.button.focus.ring.offset -1px
-c tabs.nav.button.focus.ring.shadow {focus.ring.shadow}
-c tabs.active.bar.height 1px
-c tabs.active.bar.bottom -1px
 c tabs.active.bar.background {primary.color}
-l tabs.nav.button.shadow 0px 0px 10px 50px rgba(255, 255, 255, 0.6)
-d tabs.nav.button.shadow 0px 0px 10px 50px color-mix(in srgb, {content.background}, transparent 50%)
 c dialog.background {overlay.modal.background}
 c dialog.border.color {overlay.modal.border.color}
 c dialog.color {overlay.modal.color}
 c dialog.border.radius {overlay.modal.border.radius}
 c dialog.shadow {overlay.modal.shadow}
 c dialog.header.padding {overlay.modal.padding}
-c dialog.header.gap 0.5rem
 c dialog.title.font.size 1.25rem
 c dialog.title.font.weight 600
-c dialog.content.padding 0 {overlay.modal.padding} {overlay.modal.padding} {overlay.modal.padding}
-c dialog.footer.padding 0 {overlay.modal.padding} {overlay.modal.padding} {overlay.modal.padding}
 c dialog.footer.gap 0.5rem
 c drawer.background {overlay.modal.background}
 c drawer.border.color {overlay.modal.border.color}
@@ -1385,22 +1217,17 @@ c drawer.shadow {overlay.modal.shadow}
 c drawer.header.padding {overlay.modal.padding}
 c drawer.title.font.size 1.5rem
 c drawer.title.font.weight 600
-c drawer.content.padding 0 {overlay.modal.padding} {overlay.modal.padding} {overlay.modal.padding}
-c drawer.footer.padding {overlay.modal.padding}
 c popover.background {overlay.popover.background}
 c popover.border.color {overlay.popover.border.color}
 c popover.color {overlay.popover.color}
 c popover.border.radius {overlay.popover.border.radius}
 c popover.shadow {overlay.popover.shadow}
-c popover.gutter 10px
-c popover.arrow.offset 1.25rem
 c popover.content.padding {overlay.popover.padding}
 c menu.background {content.background}
 c menu.border.color {content.border.color}
 c menu.color {content.color}
 c menu.border.radius {content.border.radius}
 c menu.shadow {overlay.navigation.shadow}
-c menu.transition.duration {transition.duration}
 c menu.list.padding {navigation.list.padding}
 c menu.list.gap {navigation.list.gap}
 c menu.item.focus.background {navigation.item.focus.background}
@@ -1410,11 +1237,6 @@ c menu.item.padding {navigation.item.padding}
 c menu.item.border.radius {navigation.item.border.radius}
 c menu.item.gap {navigation.item.gap}
 c menu.item.icon.color {navigation.item.icon.color}
-c menu.item.icon.focus.color {navigation.item.icon.focus.color}
-c menu.submenu.label.padding {navigation.submenu.label.padding}
-c menu.submenu.label.font.weight {navigation.submenu.label.font.weight}
-c menu.submenu.label.background {navigation.submenu.label.background}
-c menu.submenu.label.color {navigation.submenu.label.color}
 c menu.separator.border.color {content.border.color}
 c tooltip.max.width 12.5rem
 c tooltip.gutter 0.25rem
@@ -1428,143 +1250,65 @@ d tooltip.color {surface.0}
 c toast.width 25rem
 c toast.border.radius {content.border.radius}
 c toast.border.width 1px
-c toast.transition.duration {transition.duration}
 c toast.icon.size 1.125rem
 c toast.content.padding {overlay.popover.padding}
 c toast.content.gap 0.5rem
-c toast.text.gap 0.5rem
 c toast.summary.font.weight 500
 c toast.summary.font.size 1rem
 c toast.detail.font.weight 500
 c toast.detail.font.size 0.875rem
-c toast.close.button.width 1.75rem
-c toast.close.button.height 1.75rem
-c toast.close.button.border.radius 50%
-c toast.close.button.focus.ring.width {focus.ring.width}
-c toast.close.button.focus.ring.style {focus.ring.style}
-c toast.close.button.focus.ring.offset {focus.ring.offset}
-c toast.close.icon.size 1rem
 l toast.blur 1.5px
 l toast.info.background color-mix(in srgb, {blue.50}, transparent 5%)
 l toast.info.border.color {blue.200}
 l toast.info.color {blue.600}
 l toast.info.detail.color {surface.700}
 l toast.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
-l toast.info.close.button.hover.background {blue.100}
-l toast.info.close.button.focus.ring.color {blue.600}
-l toast.info.close.button.focus.ring.shadow none
 l toast.success.background color-mix(in srgb, {green.50}, transparent 5%)
 l toast.success.border.color {green.200}
 l toast.success.color {green.700}
-l toast.success.detail.color {surface.700}
 l toast.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
-l toast.success.close.button.hover.background {green.100}
-l toast.success.close.button.focus.ring.color {green.700}
-l toast.success.close.button.focus.ring.shadow none
 l toast.warn.background color-mix(in srgb,{yellow.50}, transparent 5%)
 l toast.warn.border.color {yellow.200}
 l toast.warn.color {yellow.700}
-l toast.warn.detail.color {surface.700}
 l toast.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
-l toast.warn.close.button.hover.background {yellow.100}
-l toast.warn.close.button.focus.ring.color {yellow.700}
-l toast.warn.close.button.focus.ring.shadow none
 l toast.error.background color-mix(in srgb, {red.50}, transparent 5%)
 l toast.error.border.color {red.200}
 l toast.error.color {red.700}
-l toast.error.detail.color {surface.700}
 l toast.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
-l toast.error.close.button.hover.background {red.100}
-l toast.error.close.button.focus.ring.color {red.700}
-l toast.error.close.button.focus.ring.shadow none
 l toast.secondary.background {surface.100}
 l toast.secondary.border.color {surface.200}
 l toast.secondary.color {surface.600}
-l toast.secondary.detail.color {surface.700}
 l toast.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
-l toast.secondary.close.button.hover.background {surface.200}
-l toast.secondary.close.button.focus.ring.color {surface.600}
-l toast.secondary.close.button.focus.ring.shadow none
 l toast.contrast.background {surface.900}
 l toast.contrast.border.color {surface.950}
 l toast.contrast.color {surface.50}
-l toast.contrast.detail.color {surface.0}
 l toast.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
-l toast.contrast.close.button.hover.background {surface.800}
-l toast.contrast.close.button.focus.ring.color {surface.50}
-l toast.contrast.close.button.focus.ring.shadow none
 d toast.blur 10px
 d toast.info.background color-mix(in srgb, {blue.500}, transparent 84%)
 d toast.info.border.color color-mix(in srgb, {blue.700}, transparent 64%)
 d toast.info.color {blue.400}
 d toast.info.detail.color {surface.0}
 d toast.info.shadow 0px 4px 8px 0px color-mix(in srgb, {blue.500}, transparent 96%)
-d toast.info.close.button.hover.background rgba(255, 255, 255, 0.05)
-d toast.info.close.button.focus.ring.color {blue.400}
-d toast.info.close.button.focus.ring.shadow none
 d toast.success.background color-mix(in srgb, {green.500}, transparent 84%)
 d toast.success.border.color color-mix(in srgb, {green.700}, transparent 64%)
 d toast.success.color {green.400}
-d toast.success.detail.color {surface.0}
 d toast.success.shadow 0px 4px 8px 0px color-mix(in srgb, {green.500}, transparent 96%)
-d toast.success.close.button.hover.background rgba(255, 255, 255, 0.05)
-d toast.success.close.button.focus.ring.color {green.400}
-d toast.success.close.button.focus.ring.shadow none
 d toast.warn.background color-mix(in srgb, {yellow.500}, transparent 84%)
 d toast.warn.border.color color-mix(in srgb, {yellow.700}, transparent 64%)
 d toast.warn.color {yellow.400}
-d toast.warn.detail.color {surface.0}
 d toast.warn.shadow 0px 4px 8px 0px color-mix(in srgb, {yellow.500}, transparent 96%)
-d toast.warn.close.button.hover.background rgba(255, 255, 255, 0.05)
-d toast.warn.close.button.focus.ring.color {yellow.400}
-d toast.warn.close.button.focus.ring.shadow none
 d toast.error.background color-mix(in srgb, {red.500}, transparent 84%)
 d toast.error.border.color color-mix(in srgb, {red.700}, transparent 64%)
 d toast.error.color {red.400}
-d toast.error.detail.color {surface.0}
 d toast.error.shadow 0px 4px 8px 0px color-mix(in srgb, {red.500}, transparent 96%)
-d toast.error.close.button.hover.background rgba(255, 255, 255, 0.05)
-d toast.error.close.button.focus.ring.color {red.400}
-d toast.error.close.button.focus.ring.shadow none
 d toast.secondary.background {surface.800}
 d toast.secondary.border.color {surface.700}
 d toast.secondary.color {surface.300}
-d toast.secondary.detail.color {surface.0}
 d toast.secondary.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.500}, transparent 96%)
-d toast.secondary.close.button.hover.background {surface.700}
-d toast.secondary.close.button.focus.ring.color {surface.300}
-d toast.secondary.close.button.focus.ring.shadow none
 d toast.contrast.background {surface.0}
 d toast.contrast.border.color {surface.100}
 d toast.contrast.color {surface.950}
-d toast.contrast.detail.color {surface.950}
 d toast.contrast.shadow 0px 4px 8px 0px color-mix(in srgb, {surface.950}, transparent 96%)
-d toast.contrast.close.button.hover.background {surface.100}
-d toast.contrast.close.button.focus.ring.color {surface.950}
-d toast.contrast.close.button.focus.ring.shadow none
-c autocomplete.background {form.field.background}
-c autocomplete.disabled.background {form.field.disabled.background}
-c autocomplete.filled.background {form.field.filled.background}
-c autocomplete.filled.hover.background {form.field.filled.hover.background}
-c autocomplete.filled.focus.background {form.field.filled.focus.background}
-c autocomplete.border.color {form.field.border.color}
-c autocomplete.hover.border.color {form.field.hover.border.color}
-c autocomplete.focus.border.color {form.field.focus.border.color}
-c autocomplete.invalid.border.color {form.field.invalid.border.color}
-c autocomplete.color {form.field.color}
-c autocomplete.disabled.color {form.field.disabled.color}
-c autocomplete.placeholder.color {form.field.placeholder.color}
-c autocomplete.invalid.placeholder.color {form.field.invalid.placeholder.color}
-c autocomplete.shadow {form.field.shadow}
-c autocomplete.padding.x {form.field.padding.x}
-c autocomplete.padding.y {form.field.padding.y}
-c autocomplete.border.radius {form.field.border.radius}
-c autocomplete.focus.ring.width {form.field.focus.ring.width}
-c autocomplete.focus.ring.style {form.field.focus.ring.style}
-c autocomplete.focus.ring.color {form.field.focus.ring.color}
-c autocomplete.focus.ring.offset {form.field.focus.ring.offset}
-c autocomplete.focus.ring.shadow {form.field.focus.ring.shadow}
-c autocomplete.transition.duration {form.field.transition.duration}
 c autocomplete.overlay.background {overlay.select.background}
 c autocomplete.overlay.border.color {overlay.select.border.color}
 c autocomplete.overlay.border.radius {overlay.select.border.radius}
@@ -1585,44 +1329,7 @@ c autocomplete.option.group.background {list.option.group.background}
 c autocomplete.option.group.color {list.option.group.color}
 c autocomplete.option.group.font.weight {list.option.group.font.weight}
 c autocomplete.option.group.padding {list.option.group.padding}
-c autocomplete.dropdown.width 2.5rem
-c autocomplete.dropdown.sm.width 2rem
-c autocomplete.dropdown.lg.width 3rem
-c autocomplete.dropdown.border.color {form.field.border.color}
-c autocomplete.dropdown.hover.border.color {form.field.border.color}
-c autocomplete.dropdown.active.border.color {form.field.border.color}
-c autocomplete.dropdown.border.radius {form.field.border.radius}
-c autocomplete.dropdown.focus.ring.width {focus.ring.width}
-c autocomplete.dropdown.focus.ring.style {focus.ring.style}
-c autocomplete.dropdown.focus.ring.color {focus.ring.color}
-c autocomplete.dropdown.focus.ring.offset {focus.ring.offset}
-c autocomplete.dropdown.focus.ring.shadow {focus.ring.shadow}
-c autocomplete.chip.border.radius {border.radius.sm}
-c autocomplete.empty.message.padding {list.option.padding}
-l autocomplete.chip.focus.background {surface.200}
-l autocomplete.chip.focus.color {surface.800}
-l autocomplete.dropdown.background {surface.100}
-l autocomplete.dropdown.hover.background {surface.200}
-l autocomplete.dropdown.active.background {surface.300}
-l autocomplete.dropdown.color {surface.600}
-l autocomplete.dropdown.hover.color {surface.700}
-l autocomplete.dropdown.active.color {surface.800}
-d autocomplete.chip.focus.background {surface.700}
-d autocomplete.chip.focus.color {surface.0}
-d autocomplete.dropdown.background {surface.800}
-d autocomplete.dropdown.hover.background {surface.700}
-d autocomplete.dropdown.active.background {surface.600}
-d autocomplete.dropdown.color {surface.300}
-d autocomplete.dropdown.hover.color {surface.200}
-d autocomplete.dropdown.active.color {surface.100}
 c datatable.transition.duration {transition.duration}
-c datatable.header.background {content.background}
-c datatable.header.border.color {datatable.border.color}
-c datatable.header.color {content.color}
-c datatable.header.border.width 0 0 1px 0
-c datatable.header.padding 0.75rem 1rem
-c datatable.header.sm.padding 0.375rem 0.5rem
-c datatable.header.lg.padding 1rem 1.25rem
 c datatable.header.cell.background {content.background}
 c datatable.header.cell.hover.background {content.hover.background}
 c datatable.header.cell.selected.background {highlight.background}
@@ -1636,95 +1343,24 @@ c datatable.header.cell.focus.ring.width {focus.ring.width}
 c datatable.header.cell.focus.ring.style {focus.ring.style}
 c datatable.header.cell.focus.ring.color {focus.ring.color}
 c datatable.header.cell.focus.ring.offset -1px
-c datatable.header.cell.focus.ring.shadow {focus.ring.shadow}
 c datatable.header.cell.sm.padding 0.375rem 0.5rem
 c datatable.header.cell.lg.padding 1rem 1.25rem
 c datatable.column.title.font.weight 600
 c datatable.row.background {content.background}
 c datatable.row.hover.background {content.hover.background}
-c datatable.row.selected.background {highlight.background}
 c datatable.row.color {content.color}
 c datatable.row.hover.color {content.hover.color}
-c datatable.row.selected.color {highlight.color}
-c datatable.row.focus.ring.width {focus.ring.width}
-c datatable.row.focus.ring.style {focus.ring.style}
-c datatable.row.focus.ring.color {focus.ring.color}
-c datatable.row.focus.ring.offset -1px
-c datatable.row.focus.ring.shadow {focus.ring.shadow}
 c datatable.body.cell.border.color {datatable.border.color}
 c datatable.body.cell.padding 0.75rem 1rem
 c datatable.body.cell.sm.padding 0.375rem 0.5rem
 c datatable.body.cell.lg.padding 1rem 1.25rem
-c datatable.footer.cell.background {content.background}
-c datatable.footer.cell.border.color {datatable.border.color}
-c datatable.footer.cell.color {content.color}
-c datatable.footer.cell.padding 0.75rem 1rem
-c datatable.footer.cell.sm.padding 0.375rem 0.5rem
-c datatable.footer.cell.lg.padding 1rem 1.25rem
-c datatable.column.footer.font.weight 600
-c datatable.footer.background {content.background}
-c datatable.footer.border.color {datatable.border.color}
-c datatable.footer.color {content.color}
-c datatable.footer.border.width 0 0 1px 0
-c datatable.footer.padding 0.75rem 1rem
-c datatable.footer.sm.padding 0.375rem 0.5rem
-c datatable.footer.lg.padding 1rem 1.25rem
-c datatable.drop.point.color {primary.color}
-c datatable.column.resizer.width 0.5rem
-c datatable.resize.indicator.width 1px
-c datatable.resize.indicator.color {primary.color}
 c datatable.sort.icon.color {text.muted.color}
 c datatable.sort.icon.hover.color {text.hover.muted.color}
 c datatable.sort.icon.size 0.875rem
-c datatable.loading.icon.size 2rem
-c datatable.row.toggle.button.hover.background {content.hover.background}
-c datatable.row.toggle.button.selected.hover.background {content.background}
-c datatable.row.toggle.button.color {text.muted.color}
-c datatable.row.toggle.button.hover.color {text.color}
-c datatable.row.toggle.button.selected.hover.color {primary.color}
-c datatable.row.toggle.button.size 1.75rem
-c datatable.row.toggle.button.border.radius 50%
-c datatable.row.toggle.button.focus.ring.width {focus.ring.width}
-c datatable.row.toggle.button.focus.ring.style {focus.ring.style}
-c datatable.row.toggle.button.focus.ring.color {focus.ring.color}
-c datatable.row.toggle.button.focus.ring.offset {focus.ring.offset}
-c datatable.row.toggle.button.focus.ring.shadow {focus.ring.shadow}
-c datatable.filter.inline.gap 0.5rem
-c datatable.filter.overlay.select.background {overlay.select.background}
-c datatable.filter.overlay.select.border.color {overlay.select.border.color}
-c datatable.filter.overlay.select.border.radius {overlay.select.border.radius}
-c datatable.filter.overlay.select.color {overlay.select.color}
-c datatable.filter.overlay.select.shadow {overlay.select.shadow}
-c datatable.filter.overlay.popover.background {overlay.popover.background}
-c datatable.filter.overlay.popover.border.color {overlay.popover.border.color}
-c datatable.filter.overlay.popover.border.radius {overlay.popover.border.radius}
-c datatable.filter.overlay.popover.color {overlay.popover.color}
-c datatable.filter.overlay.popover.shadow {overlay.popover.shadow}
-c datatable.filter.overlay.popover.padding {overlay.popover.padding}
-c datatable.filter.overlay.popover.gap 0.5rem
-c datatable.filter.rule.border.color {content.border.color}
-c datatable.filter.constraint.list.padding {list.padding}
-c datatable.filter.constraint.list.gap {list.gap}
-c datatable.filter.constraint.focus.background {list.option.focus.background}
-c datatable.filter.constraint.selected.background {list.option.selected.background}
-c datatable.filter.constraint.selected.focus.background {list.option.selected.focus.background}
-c datatable.filter.constraint.color {list.option.color}
-c datatable.filter.constraint.focus.color {list.option.focus.color}
-c datatable.filter.constraint.selected.color {list.option.selected.color}
-c datatable.filter.constraint.selected.focus.color {list.option.selected.focus.color}
-c datatable.filter.constraint.separator.border.color {content.border.color}
-c datatable.filter.constraint.padding {list.option.padding}
-c datatable.filter.constraint.border.radius {list.option.border.radius}
-c datatable.paginator.top.border.color {datatable.border.color}
-c datatable.paginator.top.border.width 0 0 1px 0
-c datatable.paginator.bottom.border.color {datatable.border.color}
-c datatable.paginator.bottom.border.width 0 0 1px 0
 l datatable.border.color {content.border.color}
 l datatable.row.striped.background {surface.50}
-l datatable.body.cell.selected.border.color {primary.100}
 d datatable.border.color {surface.800}
 d datatable.row.striped.background {surface.950}
-d datatable.body.cell.selected.border.color {primary.900}
 c paginator.padding 0.5rem 1rem
 c paginator.gap 0.25rem
 c paginator.border.radius {content.border.radius}
@@ -1733,22 +1369,15 @@ c paginator.color {content.color}
 c paginator.transition.duration {transition.duration}
 c paginator.nav.button.background transparent
 c paginator.nav.button.hover.background {content.hover.background}
-c paginator.nav.button.selected.background {highlight.background}
 c paginator.nav.button.color {text.muted.color}
 c paginator.nav.button.hover.color {text.hover.muted.color}
-c paginator.nav.button.selected.color {highlight.color}
 c paginator.nav.button.width 2.5rem
 c paginator.nav.button.height 2.5rem
-c paginator.nav.button.border.radius 50%
 c paginator.nav.button.focus.ring.width {focus.ring.width}
 c paginator.nav.button.focus.ring.style {focus.ring.style}
 c paginator.nav.button.focus.ring.color {focus.ring.color}
 c paginator.nav.button.focus.ring.offset {focus.ring.offset}
 c paginator.nav.button.focus.ring.shadow {focus.ring.shadow}
-c paginator.current.page.report.color {text.muted.color}
-c paginator.jump.to.page.input.max.width 2.5rem
-c breadcrumb.padding 1rem
-c breadcrumb.background {content.background}
 c breadcrumb.gap 0.5rem
 c breadcrumb.transition.duration {transition.duration}
 c breadcrumb.item.color {text.muted.color}
@@ -1763,7 +1392,6 @@ c breadcrumb.item.focus.ring.color {focus.ring.color}
 c breadcrumb.item.focus.ring.offset {focus.ring.offset}
 c breadcrumb.item.focus.ring.shadow {focus.ring.shadow}
 c breadcrumb.separator.color {navigation.item.icon.color}
-c steps.transition.duration {transition.duration}
 c steps.separator.background {content.border.color}
 c steps.item.link.border.radius {content.border.radius}
 c steps.item.link.focus.ring.width {focus.ring.width}
@@ -1778,7 +1406,6 @@ c steps.item.label.font.weight 500
 c steps.item.number.background {content.background}
 c steps.item.number.active.background {content.background}
 c steps.item.number.border.color {content.border.color}
-c steps.item.number.active.border.color {content.border.color}
 c steps.item.number.color {text.muted.color}
 c steps.item.number.active.color {primary.color}
 c steps.item.number.size 2rem
@@ -1790,15 +1417,11 @@ c progressbar.background {content.border.color}
 c progressbar.border.radius {content.border.radius}
 c progressbar.height 1.25rem
 c progressbar.value.background {primary.color}
-c progressbar.label.color {primary.contrast.color}
-c progressbar.label.font.size 0.75rem
-c progressbar.label.font.weight 600
 c skeleton.border.radius {content.border.radius}
 l skeleton.background {surface.200}
 l skeleton.animation.background rgba(255,255,255,0.4)
 d skeleton.background rgba(255, 255, 255, 0.06)
 d skeleton.animation.background rgba(255, 255, 255, 0.04)
-c panelmenu.gap 0.5rem
 c panelmenu.transition.duration {transition.duration}
 c panelmenu.panel.background {content.background}
 c panelmenu.panel.border.color {content.border.color}
@@ -1806,10 +1429,6 @@ c panelmenu.panel.border.width 1px
 c panelmenu.panel.color {content.color}
 c panelmenu.panel.padding 0.25rem 0.25rem
 c panelmenu.panel.border.radius {content.border.radius}
-c panelmenu.panel.first.border.width 1px
-c panelmenu.panel.first.top.border.radius {content.border.radius}
-c panelmenu.panel.last.border.width 1px
-c panelmenu.panel.last.bottom.border.radius {content.border.radius}
 c panelmenu.item.focus.background {navigation.item.focus.background}
 c panelmenu.item.color {navigation.item.color}
 c panelmenu.item.focus.color {navigation.item.focus.color}
@@ -1818,111 +1437,3 @@ c panelmenu.item.padding {navigation.item.padding}
 c panelmenu.item.border.radius {content.border.radius}
 c panelmenu.item.icon.color {navigation.item.icon.color}
 c panelmenu.item.icon.focus.color {navigation.item.icon.focus.color}
-c panelmenu.submenu.indent 1rem
-c panelmenu.submenu.icon.color {navigation.submenu.icon.color}
-c panelmenu.submenu.icon.focus.color {navigation.submenu.icon.focus.color}
-c datepicker.transition.duration {transition.duration}
-c datepicker.panel.background {content.background}
-c datepicker.panel.border.color {content.border.color}
-c datepicker.panel.color {content.color}
-c datepicker.panel.border.radius {content.border.radius}
-c datepicker.panel.shadow {overlay.popover.shadow}
-c datepicker.panel.padding {overlay.popover.padding}
-c datepicker.header.background {content.background}
-c datepicker.header.border.color {content.border.color}
-c datepicker.header.color {content.color}
-c datepicker.header.padding 0 0 0.5rem 0
-c datepicker.title.gap 0.5rem
-c datepicker.title.font.weight 500
-c datepicker.dropdown.width 2.5rem
-c datepicker.dropdown.sm.width 2rem
-c datepicker.dropdown.lg.width 3rem
-c datepicker.dropdown.border.color {form.field.border.color}
-c datepicker.dropdown.hover.border.color {form.field.border.color}
-c datepicker.dropdown.active.border.color {form.field.border.color}
-c datepicker.dropdown.border.radius {form.field.border.radius}
-c datepicker.dropdown.focus.ring.width {focus.ring.width}
-c datepicker.dropdown.focus.ring.style {focus.ring.style}
-c datepicker.dropdown.focus.ring.color {focus.ring.color}
-c datepicker.dropdown.focus.ring.offset {focus.ring.offset}
-c datepicker.dropdown.focus.ring.shadow {focus.ring.shadow}
-c datepicker.input.icon.color {form.field.icon.color}
-c datepicker.select.month.hover.background {content.hover.background}
-c datepicker.select.month.color {content.color}
-c datepicker.select.month.hover.color {content.hover.color}
-c datepicker.select.month.padding 0.25rem 0.5rem
-c datepicker.select.month.border.radius {content.border.radius}
-c datepicker.select.year.hover.background {content.hover.background}
-c datepicker.select.year.color {content.color}
-c datepicker.select.year.hover.color {content.hover.color}
-c datepicker.select.year.padding 0.25rem 0.5rem
-c datepicker.select.year.border.radius {content.border.radius}
-c datepicker.group.border.color {content.border.color}
-c datepicker.group.gap {overlay.popover.padding}
-c datepicker.day.view.margin 0.5rem 0 0 0
-c datepicker.week.day.padding 0.25rem
-c datepicker.week.day.font.weight 500
-c datepicker.week.day.color {content.color}
-c datepicker.date.hover.background {content.hover.background}
-c datepicker.date.selected.background {primary.color}
-c datepicker.date.range.selected.background {highlight.background}
-c datepicker.date.color {content.color}
-c datepicker.date.hover.color {content.hover.color}
-c datepicker.date.selected.color {primary.contrast.color}
-c datepicker.date.range.selected.color {highlight.color}
-c datepicker.date.width 2rem
-c datepicker.date.height 2rem
-c datepicker.date.border.radius 50%
-c datepicker.date.padding 0.25rem
-c datepicker.date.focus.ring.width {focus.ring.width}
-c datepicker.date.focus.ring.style {focus.ring.style}
-c datepicker.date.focus.ring.color {focus.ring.color}
-c datepicker.date.focus.ring.offset {focus.ring.offset}
-c datepicker.date.focus.ring.shadow {focus.ring.shadow}
-c datepicker.month.view.margin 0.5rem 0 0 0
-c datepicker.month.padding 0.375rem
-c datepicker.month.border.radius {content.border.radius}
-c datepicker.year.view.margin 0.5rem 0 0 0
-c datepicker.year.padding 0.375rem
-c datepicker.year.border.radius {content.border.radius}
-c datepicker.buttonbar.padding 0.5rem 0 0 0
-c datepicker.buttonbar.border.color {content.border.color}
-c datepicker.time.picker.padding 0.5rem 0 0 0
-c datepicker.time.picker.border.color {content.border.color}
-c datepicker.time.picker.gap 0.5rem
-c datepicker.time.picker.button.gap 0.25rem
-c datepicker.presets.min.width 9rem
-c datepicker.presets.padding 0
-c datepicker.presets.gap 0.75rem
-c datepicker.presets.list.gap {list.gap}
-c datepicker.presets.border.color {content.border.color}
-c datepicker.preset.padding {list.option.padding}
-c datepicker.preset.border.radius {list.option.border.radius}
-c datepicker.preset.color {list.option.color}
-c datepicker.preset.focus.background {list.option.focus.background}
-c datepicker.preset.focus.color {list.option.focus.color}
-c datepicker.preset.selected.background {list.option.selected.background}
-c datepicker.preset.selected.color {list.option.selected.color}
-c datepicker.preset.selected.focus.background {list.option.selected.focus.background}
-c datepicker.preset.selected.focus.color {list.option.selected.focus.color}
-c datepicker.preset.focus.ring.width {focus.ring.width}
-c datepicker.preset.focus.ring.style {focus.ring.style}
-c datepicker.preset.focus.ring.color {focus.ring.color}
-c datepicker.preset.focus.ring.offset {focus.ring.offset}
-c datepicker.preset.focus.ring.shadow {focus.ring.shadow}
-l datepicker.dropdown.background {surface.100}
-l datepicker.dropdown.hover.background {surface.200}
-l datepicker.dropdown.active.background {surface.300}
-l datepicker.dropdown.color {surface.600}
-l datepicker.dropdown.hover.color {surface.700}
-l datepicker.dropdown.active.color {surface.800}
-l datepicker.today.background {surface.200}
-l datepicker.today.color {surface.900}
-d datepicker.dropdown.background {surface.800}
-d datepicker.dropdown.hover.background {surface.700}
-d datepicker.dropdown.active.background {surface.600}
-d datepicker.dropdown.color {surface.300}
-d datepicker.dropdown.hover.color {surface.200}
-d datepicker.dropdown.active.color {surface.100}
-d datepicker.today.background {surface.700}
-d datepicker.today.color {surface.0}

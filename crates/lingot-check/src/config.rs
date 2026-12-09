@@ -836,10 +836,7 @@ fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Resu
             let v = text.ok_or_else(quoted)?;
             if !lingot_ui::theme::THEMES.contains(&v.as_str()) {
                 let (msg, fix) = one_of("theme", &v, lingot_ui::theme::THEMES);
-                return Err((
-                    msg,
-                    format!("{fix}; the other ExhaustiveUI presets (Lara, Material, Nora) are not in Lingot yet"),
-                ));
+                return Err((msg, format!("{fix} (the ExhaustiveUI presets)")));
             }
             ui.theme = v;
         }

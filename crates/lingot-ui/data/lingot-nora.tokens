@@ -1,0 +1,17 @@
+# Écarts de Lingot au préréglage Nora d'ExhaustiveUI (tranche 4, 9 décembre 2026).
+# Lus après nora.tokens et lingot.tokens, même format. Chaque écart est noté
+# dans docs/08-decisions.md (« Composants d'interface, tranche 4 ») ; le test
+# `every_theme_keeps_aa_contrast` les justifie.
+#
+# Option choisie en clair : blanc sur primary.600 (2,9 à 4,1:1 pour neuf
+# palettes claires). Un cran plus sombre, comme le bouton principal.
+l highlight.background {primary.700}
+l highlight.focus.background {primary.800}
+# En sombre, la couleur primaire à 500 sous un texte surface.950, et sur le
+# fond surface.900, tombe à 3,7-4,5:1 pour les palettes foncées. 400, comme
+# Aura et Lara ; survol et appui un cran plus clairs.
+d primary.color {primary.400}
+d primary.hover.color {primary.300}
+d primary.active.color {primary.200}
+d highlight.background {primary.400}
+d highlight.focus.background {primary.300}

@@ -85,7 +85,7 @@ fn reads(value: &str, out: &mut BTreeSet<String>) {
 
 /// Bâtit la feuille. Une erreur est un défaut des données du thème.
 pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
-    let tokens = theme::lingot();
+    let tokens = theme::lingot(&cfg.theme);
     let r = Resolver::new(&tokens, &cfg.primary);
     let mut vars = Vars::default();
 

@@ -1,0 +1,29 @@
+# Écarts de Lingot au préréglage Material d'ExhaustiveUI (tranche 4, 9 décembre 2026).
+# Lus après material.tokens et lingot.tokens, même format. Une clé suivie de
+# `@<palette>` ne vaut que pour cette couleur primaire (`[ui] primary`).
+# Chaque écart est noté dans docs/08-decisions.md (« Composants d'interface,
+# tranche 4 ») ; le test `every_theme_keeps_aa_contrast` les justifie.
+#
+# Les palettes de Material ne sont pas celles de Tailwind : orange, amber et
+# yellow restent clairs jusqu'à 900 (#FF6F00 pour amber : 2,79:1 sur blanc).
+# La couleur primaire en clair passe à 950 pour elles.
+l primary.color@orange {primary.950}
+l primary.color@amber {primary.950}
+l primary.color@yellow {primary.950}
+# En sombre, indigo, violet et purple à 400 tombent à 3,4-3,7:1 sur
+# surface.900 : 300 pour elles, survol et appui un cran plus clairs.
+d primary.color@indigo {primary.300}
+d primary.hover.color@indigo {primary.200}
+d primary.active.color@indigo {primary.100}
+d primary.color@violet {primary.300}
+d primary.hover.color@violet {primary.200}
+d primary.active.color@violet {primary.100}
+d primary.color@purple {primary.300}
+d primary.hover.color@purple {primary.200}
+d primary.active.color@purple {primary.100}
+# Option choisie, ligne en avant : texte primary.700 sur un voile de 12 % de
+# la couleur primaire (1,5 à 4,3:1 pour 13 palettes). Texte en 950.
+l highlight.color {primary.950}
+l highlight.focus.color {primary.950}
+# Notification d'avertissement en sombre : blanc sur jaune à 64 % (2,71:1).
+d toast.warn.color {surface.950}

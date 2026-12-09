@@ -11,7 +11,8 @@
 //        /chemin/vers/exhaustive-ui
 //
 // Sorties (dans crates/lingot-ui/data/) :
-//   aura.tokens            une ligne par jeton : `<portée> <clé> <valeur>`.
+//   <préréglage>.tokens    aura, lara, material, nora (tranche 4,
+//                          9 décembre 2026) : une ligne par jeton : `<portée> <clé> <valeur>`.
 //                          Portée : `p` primitive, `c` commun aux deux modes,
 //                          `l` mode clair, `d` mode sombre. Les clés suivent
 //                          la convention d'ExhaustiveUI : `formField.paddingX`
@@ -22,8 +23,8 @@
 //   exhaustive/<nom>.css   le CSS du composant tel qu'ExhaustiveUI l'écrit,
 //                          avec `dt('...')`, préfixe `.p-` renommé `.ui-`.
 //
-// Ne reprend que ce que Lingot emploie : la base d'Aura et les composants
-// ci-dessous.
+// Ne reprend que ce que Lingot emploie : la base de chaque préréglage et les
+// composants ci-dessous. Relancer ensuite scripts/prune-ui-tokens.py.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,7 +37,9 @@ if (!root) {
 }
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', 'crates', 'lingot-ui', 'data');
-const aura = path.join(root, 'packages', 'themes', 'src', 'presets', 'aura');
+const presets = path.join(root, 'packages', 'themes', 'src', 'presets');
+// Préréglages importés (tranche 4 : Lara, Material, Nora après Aura).
+const PRESETS = ['aura', 'lara', 'material', 'nora'];
 const styles = path.join(root, 'packages', 'styles', 'src');
 
 // Jetons des composants que Lingot rend.
@@ -53,64 +56,70 @@ const STYLES = ['button', 'inputtext', 'textarea', 'tag', 'badge', 'avatar'];
 // `paddingX` → `padding.x`, `formField` → `form.field`.
 const split = (k) => k.replace(/([a-z0-9])([A-Z])/g, '$1.$2').toLowerCase();
 
-const lines = [];
-const seen = new Set();
-const emit = (scope, key, value) => {
-    if (typeof value !== 'string' && typeof value !== 'number') {
-        throw new Error(`${key}: valeur inattendue ${JSON.stringify(value)}`);
+const importPreset = async (preset) => {
+    const dir = path.join(presets, preset);
+    const lines = [];
+    const seen = new Set();
+    const emit = (scope, key, value) => {
+        if (typeof value !== 'string' && typeof value !== 'number') {
+            throw new Error(`${key}: valeur inattendue ${JSON.stringify(value)}`);
+        }
+        const v = String(value).replace(/\s+/g, ' ').trim();
+        const id = `${scope} ${key}`;
+        if (seen.has(id)) throw new Error(`jeton en double : ${id}`);
+        seen.add(id);
+        lines.push(`${scope} ${key} ${v}`);
+    };
+
+    // Aplatit un objet de jetons sous `prefix`.
+    const flatten = (scope, prefix, obj) => {
+        for (const [k, v] of Object.entries(obj)) {
+            // Une section `root` imbriquée (`outlined.root.borderWidth`) se lit
+            // sans son nom, comme au premier niveau : `message.outlined.border.width`.
+            const key = k === 'root' && prefix ? prefix : prefix ? `${prefix}.${split(k)}` : split(k);
+            if (v && typeof v === 'object') flatten(scope, key, v);
+            else emit(scope, key, v);
+        }
+    };
+
+    const base = await import(path.join(dir, 'base', 'index.ts'));
+    flatten('p', '', base.primitive);
+    const { colorScheme, ...semantic } = base.semantic;
+    flatten('c', '', semantic);
+    flatten('l', '', colorScheme.light);
+    flatten('d', '', colorScheme.dark);
+
+    // Sections d'un composant : `root` → `nom.*`, une autre section `s` →
+    // `nom.s.*` ; de même dans `colorScheme.light` et `colorScheme.dark`.
+    const sections = (scope, name, obj) => {
+        for (const [section, v] of Object.entries(obj)) {
+            if (section === 'css') continue; // CSS libre d'un préréglage : non repris.
+            const prefix = section === 'root' ? name : `${name}.${split(section)}`;
+            if (v && typeof v === 'object') flatten(scope, prefix, v);
+            else emit(scope, prefix, v);
+        }
+    };
+    for (const name of TOKENS) {
+        const mod = await import(path.join(dir, name, 'index.ts'));
+        const { colorScheme: cs, ...rest } = mod.default;
+        sections('c', name, rest);
+        if (cs) {
+            sections('l', name, cs.light ?? {});
+            sections('d', name, cs.dark ?? {});
+        }
     }
-    const v = String(value).replace(/\s+/g, ' ').trim();
-    const id = `${scope} ${key}`;
-    if (seen.has(id)) throw new Error(`jeton en double : ${id}`);
-    seen.add(id);
-    lines.push(`${scope} ${key} ${v}`);
+
+    const header = [
+        `# Jetons du préréglage ${preset[0].toUpperCase()}${preset.slice(1)} d'ExhaustiveUI, importés par scripts/import-exhaustive-ui.mjs.`,
+        '# MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026 PrimeTek.',
+        '# Ne pas modifier à la main : relancer le script.',
+    ];
+    fs.writeFileSync(path.join(out, `${preset}.tokens`), header.concat(lines).join('\n') + '\n');
+    console.log(`${preset} : ${lines.length} jetons`);
 };
+for (const preset of PRESETS) await importPreset(preset);
 
-// Aplatit un objet de jetons sous `prefix`.
-const flatten = (scope, prefix, obj) => {
-    for (const [k, v] of Object.entries(obj)) {
-        // Une section `root` imbriquée (`outlined.root.borderWidth`) se lit
-        // sans son nom, comme au premier niveau : `message.outlined.border.width`.
-        const key = k === 'root' && prefix ? prefix : prefix ? `${prefix}.${split(k)}` : split(k);
-        if (v && typeof v === 'object') flatten(scope, key, v);
-        else emit(scope, key, v);
-    }
-};
-
-const base = await import(path.join(aura, 'base', 'index.ts'));
-flatten('p', '', base.primitive);
-const { colorScheme, ...semantic } = base.semantic;
-flatten('c', '', semantic);
-flatten('l', '', colorScheme.light);
-flatten('d', '', colorScheme.dark);
-
-// Sections d'un composant : `root` → `nom.*`, une autre section `s` →
-// `nom.s.*` ; de même dans `colorScheme.light` et `colorScheme.dark`.
-const sections = (scope, name, obj) => {
-    for (const [section, v] of Object.entries(obj)) {
-        if (section === 'css') continue; // CSS libre d'un préréglage : non repris.
-        const prefix = section === 'root' ? name : `${name}.${split(section)}`;
-        if (v && typeof v === 'object') flatten(scope, prefix, v);
-        else emit(scope, prefix, v);
-    }
-};
-for (const name of TOKENS) {
-    const mod = await import(path.join(aura, name, 'index.ts'));
-    const { colorScheme: cs, ...rest } = mod.default;
-    sections('c', name, rest);
-    if (cs) {
-        sections('l', name, cs.light ?? {});
-        sections('d', name, cs.dark ?? {});
-    }
-}
-
-const header = [
-    '# Jetons du préréglage Aura d\'ExhaustiveUI, importés par scripts/import-exhaustive-ui.mjs.',
-    '# MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026 PrimeTek.',
-    '# Ne pas modifier à la main : relancer le script.',
-];
 fs.mkdirSync(path.join(out, 'exhaustive'), { recursive: true });
-fs.writeFileSync(path.join(out, 'aura.tokens'), header.concat(lines).join('\n') + '\n');
 
 for (const name of STYLES) {
     const src = fs.readFileSync(path.join(styles, name, 'index.ts'), 'utf8');
@@ -122,4 +131,4 @@ for (const name of STYLES) {
     const head = `/* ExhaustiveUI, composant ${name} (styles/src/${name}/index.ts), préfixe .p- renommé .ui-.\n   MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026 PrimeTek. */\n`;
     fs.writeFileSync(path.join(out, 'exhaustive', `${name}.css`), head + css.trim() + '\n');
 }
-console.log(`${lines.length} jetons, ${STYLES.length} feuilles`);
+console.log(`${STYLES.length} feuilles`);

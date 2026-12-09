@@ -122,8 +122,15 @@ fn ui_config_values_are_checked() {
     assert!(e.fix.starts_with("did you mean `indigo`?"), "{}", e.fix);
     app.toml = format!("{TOML}[ui]\ndark = \"night\"\n");
     has(&app, "E0130", "`night` is not a known color scheme");
-    app.toml = format!("{TOML}[ui]\ntheme = \"lara\"\n");
-    has(&app, "E0130", "`lara` is not a known theme");
+    // Tranche 4 (9 décembre 2026), changement délibéré : `lara` est
+    // désormais un thème ; le refus se vérifie sur un nom voisin.
+    app.toml = format!("{TOML}[ui]\ntheme = \"lora\"\n");
+    let e = has(&app, "E0130", "`lora` is not a known theme");
+    assert!(e.fix.starts_with("did you mean `lara`?"), "{}", e.fix);
+    for theme in ["aura", "lara", "material", "nora"] {
+        app.toml = format!("{TOML}[ui]\ntheme = \"{theme}\"\n");
+        assert!(!app.errors().iter().any(|e| e.code == "E0130"), "{theme}");
+    }
     app.toml = format!("{TOML}[ui]\nmax_css_bytes = 12\n");
     has(&app, "E0130", "`max_css_bytes` must be a number of bytes");
     app.toml = format!("{TOML}[ui]\ncolor = \"red\"\n");

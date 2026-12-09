@@ -1,5 +1,5 @@
-//! Jetons du thème : lecture de `data/aura.tokens` et résolution des
-//! références `{a.b.c}` à la compilation.
+//! Jetons du thème : lecture de `data/<préréglage>.tokens` (Aura, Lara,
+//! Material, Nora) et résolution des références `{a.b.c}` à la compilation.
 //!
 //! Trois couches, comme dans ExhaustiveUI : les primitives (palettes,
 //! rayons), le sémantique (commun aux deux modes, ou propre au mode clair ou
@@ -32,8 +32,29 @@ pub const SHADES: &[&str] = &[
     "50", "100", "200", "300", "400", "500", "600", "700", "800", "900", "950",
 ];
 
-/// Les thèmes connus. Aura seul dans cette tranche.
-pub const THEMES: &[&str] = &["aura"];
+/// Les thèmes connus : les quatre préréglages d'ExhaustiveUI (Lara, Material
+/// et Nora depuis la tranche 4, 9 décembre 2026).
+pub const THEMES: &[&str] = &["aura", "lara", "material", "nora"];
+
+/// Jetons importés d'un préréglage, et écarts de Lingot propres à lui.
+fn sources(theme: &str) -> Option<(&'static str, &'static str)> {
+    Some(match theme {
+        "aura" => (include_str!("../data/aura.tokens"), ""),
+        "lara" => (
+            include_str!("../data/lara.tokens"),
+            include_str!("../data/lingot-lara.tokens"),
+        ),
+        "material" => (
+            include_str!("../data/material.tokens"),
+            include_str!("../data/lingot-material.tokens"),
+        ),
+        "nora" => (
+            include_str!("../data/nora.tokens"),
+            include_str!("../data/lingot-nora.tokens"),
+        ),
+        _ => return None,
+    })
+}
 
 /// Une référence qui ne se résout pas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,7 +85,7 @@ pub struct Tokens {
     dark: HashMap<String, String>,
 }
 
-/// Lit le format de `data/aura.tokens` : `<portée> <clé> <valeur>`.
+/// Lit le format de `data/<préréglage>.tokens` : `<portée> <clé> <valeur>`.
 pub fn parse(text: &str) -> Result<Tokens, String> {
     let mut t = Tokens::default();
     for (n, line) in text.lines().enumerate() {
@@ -87,23 +108,31 @@ pub fn parse(text: &str) -> Result<Tokens, String> {
     Ok(t)
 }
 
-/// Le thème Aura d'ExhaustiveUI, tel qu'importé.
-pub fn aura() -> Tokens {
+/// Un préréglage d'ExhaustiveUI, tel qu'importé (vide si le nom est
+/// inconnu : `lingot check` a déjà refusé ce nom).
+pub fn preset(theme: &str) -> Tokens {
     // Données du dépôt, vérifiées par les essais : une erreur ici est un
     // défaut de Lingot, pas de l'application.
-    parse(include_str!("../data/aura.tokens")).unwrap_or_default()
+    sources(theme)
+        .and_then(|(text, _)| parse(text).ok())
+        .unwrap_or_default()
 }
 
-/// Le thème que sert Lingot : Aura, puis les écarts de Lingot
-/// (`data/lingot.tokens` : contrastes et focus, rapport n° 46), qui
-/// remplacent les jetons de même portée et de même clé.
-pub fn lingot() -> Tokens {
-    let text = concat!(
-        include_str!("../data/aura.tokens"),
-        "\n",
-        include_str!("../data/lingot.tokens")
-    );
-    parse(text).unwrap_or_default()
+/// Le thème Aura d'ExhaustiveUI, tel qu'importé.
+pub fn aura() -> Tokens {
+    preset("aura")
+}
+
+/// Le thème que sert Lingot : le préréglage, puis les écarts de Lingot
+/// communs à tous (`data/lingot.tokens` : contrastes et focus, rapport
+/// n° 46), puis ceux du préréglage (`data/lingot-<nom>.tokens`, tranche 4) ;
+/// une ligne remplace le jeton de même portée et de même clé.
+pub fn lingot(theme: &str) -> Tokens {
+    let Some((text, own)) = sources(theme) else {
+        return Tokens::default();
+    };
+    let text = format!("{text}\n{}\n{own}", include_str!("../data/lingot.tokens"));
+    parse(&text).unwrap_or_default()
 }
 
 /// Variable CSS de Tailwind 4 qui porte ce jeton, s'il en a une.
@@ -182,7 +211,12 @@ impl<'a> Resolver<'a> {
             Scheme::Light => &self.tokens.light,
             Scheme::Dark => &self.tokens.dark,
         };
-        mode.get(key)
+        // Un écart de Lingot propre à une palette (`primary.color@amber`,
+        // tranche 4) passe avant le jeton commun à toutes.
+        let own = format!("{key}@{}", self.primary);
+        mode.get(&own)
+            .or_else(|| self.tokens.common.get(&own))
+            .or_else(|| mode.get(key))
             .or_else(|| self.tokens.common.get(key))
             .or_else(|| self.tokens.prim.get(key))
             .cloned()
@@ -498,7 +532,7 @@ mod tests {
         // éteint, contour invalide et anneau de focus, contre le fond de la
         // page et celui d'un champ, dans les deux modes, pour chaque
         // couleur primaire.
-        let t = lingot();
+        let t = lingot("aura");
         for primary in PALETTES {
             let r = Resolver::new(&t, primary);
             for s in [Scheme::Light, Scheme::Dark] {
@@ -521,6 +555,220 @@ mod tests {
         let r = Resolver::new(&t, "indigo");
         assert_eq!(r.literal("form.field.focus.ring.width", Scheme::Light).unwrap(), "2px");
         assert_eq!(r.literal("form.field.focus.ring.style", Scheme::Dark).unwrap(), "solid");
+    }
+
+    /// Couleur `[r, g, b, a]` (0 à 1) d'une valeur résolue : `#rgb`,
+    /// `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()`, `transparent` et
+    /// `color-mix(in srgb, X, transparent N%)`, les formes que les
+    /// préréglages emploient pour une couleur.
+    fn rgba(v: &str) -> Option<[f64; 4]> {
+        let v = v.trim();
+        if v == "transparent" {
+            return Some([0.0, 0.0, 0.0, 0.0]);
+        }
+        if let Some(h) = v.strip_prefix('#') {
+            let h: String = if h.len() == 3 {
+                h.chars().flat_map(|c| [c, c]).collect()
+            } else {
+                h.into()
+            };
+            let n = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|x| f64::from(x) / 255.0);
+            let a = if h.len() == 8 { n(6)? } else { 1.0 };
+            return Some([n(0)?, n(2)?, n(4)?, a]);
+        }
+        if let Some(inner) = v.strip_prefix("color-mix(in srgb,").and_then(|x| x.strip_suffix(')')) {
+            let (color, rest) = inner.rsplit_once(',')?;
+            let pct: f64 = rest
+                .trim()
+                .strip_prefix("transparent")?
+                .trim()
+                .strip_suffix('%')?
+                .parse()
+                .ok()?;
+            let mut c = rgba(color)?;
+            c[3] *= 1.0 - pct / 100.0;
+            return Some(c);
+        }
+        let inner = v
+            .strip_prefix("rgba(")
+            .or_else(|| v.strip_prefix("rgb("))?
+            .strip_suffix(')')?;
+        let p: Vec<f64> = inner.split(',').map(|x| x.trim().parse().ok()).collect::<Option<_>>()?;
+        Some([p[0] / 255.0, p[1] / 255.0, p[2] / 255.0, *p.get(3).unwrap_or(&1.0)])
+    }
+
+    /// `top` posé sur `ground` (opaque).
+    fn over(top: [f64; 4], ground: [f64; 4]) -> [f64; 4] {
+        let a = top[3];
+        [0, 1, 2]
+            .map(|i| top[i] * a + ground[i] * (1.0 - a))
+            .into_iter()
+            .chain([1.0])
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    }
+
+    fn lum(c: [f64; 4]) -> f64 {
+        let f = |v: f64| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2])
+    }
+
+    fn ratio(a: [f64; 4], b: [f64; 4]) -> f64 {
+        let (x, y) = (lum(a), lum(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Les jetons de couleur que lisent les feuilles de Lingot.
+    fn read_by_sheets() -> BTreeSet<String> {
+        let mut keys = BTreeSet::new();
+        for text in [
+            include_str!("../data/native.css"),
+            include_str!("../data/rich.css"),
+            include_str!("../data/data.css"),
+            include_str!("../data/datepicker.css"),
+            include_str!("../data/base.css"),
+            include_str!("../data/exhaustive/button.css"),
+            include_str!("../data/exhaustive/inputtext.css"),
+            include_str!("../data/exhaustive/textarea.css"),
+            include_str!("../data/exhaustive/tag.css"),
+            include_str!("../data/exhaustive/badge.css"),
+            include_str!("../data/exhaustive/avatar.css"),
+        ] {
+            let mut rest = text;
+            while let Some(at) = rest.find("dt('") {
+                let tail = &rest[at + 4..];
+                let end = tail.find('\'').unwrap_or(0);
+                keys.insert(tail[..end].to_string());
+                rest = &tail[end..];
+            }
+        }
+        keys
+    }
+
+    /// Les paires (texte, fond) d'un thème que les feuilles affichent au
+    /// repos ou au focus : chaque `X.color` lu dont `X.background` existe
+    /// (sinon le fond du contenu), les variantes `outlined` et `text` des
+    /// boutons, le texte atténué, l'indication d'un champ. Survol, appui et
+    /// état désactivé sont exclus : le WCAG 1.4.3 ne vise ni les états
+    /// passagers ni les contrôles inactifs (rapport n° 46, B8).
+    fn text_pairs(t: &Tokens) -> Vec<(String, String)> {
+        let read = read_by_sheets();
+        let known = |k: &str| t.common.contains_key(k) || t.light.contains_key(k) || t.dark.contains_key(k);
+        let mut pairs = vec![
+            ("text.color".to_string(), "content.background".to_string()),
+            ("text.muted.color".into(), "content.background".into()),
+            ("form.field.placeholder.color".into(), "form.field.background".into()),
+            ("form.field.color".into(), "form.field.background".into()),
+        ];
+        for key in &read {
+            let Some(base) = key.strip_suffix(".color") else {
+                continue;
+            };
+            if [
+                ".hover",
+                ".active",
+                ".disabled",
+                ".border",
+                ".icon",
+                ".shadow",
+                "ring",
+                "separator",
+                "mask",
+            ]
+            .iter()
+            .any(|x| base.contains(x))
+            {
+                continue;
+            }
+            let bg = format!("{base}.background");
+            if known(&bg) {
+                pairs.push((key.clone(), bg));
+            } else if base.starts_with("button.outlined.")
+                || base.starts_with("button.text.")
+                || base.starts_with("button.link")
+            {
+                pairs.push((key.clone(), "content.background".into()));
+            }
+        }
+        pairs.sort();
+        pairs.dedup();
+        pairs
+    }
+
+    /// Ratios sous le seuil, pour un thème : (palette, mode, texte, fond,
+    /// ratio).
+    fn aa_failures(theme: &str) -> Vec<String> {
+        let t = lingot(theme);
+        let mut out = Vec::new();
+        let pairs = text_pairs(&t);
+        for primary in PALETTES {
+            let r = Resolver::new(&t, primary);
+            for s in [Scheme::Light, Scheme::Dark] {
+                let color = |k: &str| r.literal(k, s).ok().and_then(|v| rgba(&v));
+                let page = color("content.background").unwrap();
+                for (fg, bg) in &pairs {
+                    let (Some(f), Some(b)) = (color(fg), color(bg)) else {
+                        continue;
+                    };
+                    let ground = over(b, page);
+                    let x = ratio(over(f, ground), ground);
+                    if x < 4.5 {
+                        out.push(format!("{theme} {primary} {s:?} {fg} on {bg}: {x:.2}"));
+                    }
+                }
+                let field = over(color("form.field.background").unwrap(), page);
+                for key in [
+                    "form.field.border.color",
+                    "toggleswitch.background",
+                    "form.field.invalid.border.color",
+                    "form.field.focus.ring.color",
+                ] {
+                    let c = color(key).unwrap();
+                    for g in [page, field] {
+                        let x = ratio(over(c, g), g);
+                        if x < 3.0 {
+                            out.push(format!("{theme} {primary} {s:?} {key} (non-text): {x:.2}"));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn every_theme_keeps_aa_contrast() {
+        // Tranche 4 (9 décembre 2026) : texte 4,5:1, contours 3:1, en clair
+        // et en sombre, pour chaque préréglage et chaque couleur primaire.
+        let mut all = Vec::new();
+        for theme in THEMES {
+            assert!(!text_pairs(&lingot(theme)).is_empty());
+            all.extend(aa_failures(theme));
+        }
+        assert!(all.is_empty(), "{} pairs under AA:\n{}", all.len(), all.join("\n"));
+    }
+
+    #[test]
+    fn every_theme_resolves_every_token_it_reads() {
+        for theme in THEMES {
+            let t = lingot(theme);
+            let r = Resolver::new(&t, "indigo");
+            for key in read_by_sheets() {
+                if key == "..." {
+                    continue;
+                }
+                for s in [Scheme::Light, Scheme::Dark] {
+                    r.literal(&key, s).unwrap_or_else(|e| panic!("{theme} {key}: {e}"));
+                }
+            }
+        }
     }
 
     #[test]
