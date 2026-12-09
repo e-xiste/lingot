@@ -285,8 +285,13 @@ fn insert_link(nodes: &mut [TNode], link: &str, st: &mut Scan) -> bool {
                     return true;
                 }
             }
+            // Rapport n° 52 : chaque branche qui ferme `<head>` (un gabarit
+            // par langue est une suite de `{{#if}}`) reçoit le lien.
             TNode::If { then, els, .. } => {
-                if insert_link(then, link, st) || insert_link(els, link, st) {
+                let mut other = st.clone();
+                let a = insert_link(then, link, st);
+                let b = insert_link(els, link, &mut other);
+                if a || b {
                     return true;
                 }
             }
@@ -315,7 +320,10 @@ fn insert_node(nodes: &mut Vec<TNode>, node: &TNode, st: &mut Scan) -> bool {
                 }
             }
             TNode::If { then, els, .. } => {
-                if insert_node(then, node, st) || insert_node(els, node, st) {
+                let mut other = st.clone();
+                let a = insert_node(then, node, st);
+                let b = insert_node(els, node, &mut other);
+                if a || b {
                     return true;
                 }
             }
@@ -327,7 +335,7 @@ fn insert_node(nodes: &mut Vec<TNode>, node: &TNode, st: &mut Scan) -> bool {
 
 /// Où en est la lecture du HTML : dans un commentaire, ou dans le texte
 /// brut d'un élément (`title`, `textarea`, `style`).
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Scan {
     comment: bool,
     raw: Option<&'static str>,

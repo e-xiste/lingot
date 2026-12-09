@@ -1,0 +1,153 @@
+{{#head}}<title>Démarrer avec Lingot</title><meta name="description" content="Compiler Lingot, servir l&#x27;application d&#x27;exemple, puis écrire une première application : table, vue, action, règle d&#x27;accès, page."><meta property="og:title" content="Démarrer avec Lingot"><meta property="og:description" content="Compiler Lingot, servir l&#x27;application d&#x27;exemple, puis écrire une première application : table, vue, action, règle d&#x27;accès, page."><meta property="og:url" content="{{request.url}}">{{/head}}
+<div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/" aria-current="page">Démarrer</a></li><li><a href="/docs/language/">Le langage</a></li><li><a href="/docs/interface/">Composants d'interface</a></li><li><a href="/docs/access/">Accès et comptes</a></li><li><a href="/docs/data/">Données et API</a></li><li><a href="/docs/runtime/">Direct, opérateur, tâches</a></li><li><a href="/docs/agents/">Brancher un agent</a></li><li><a href="/docs/commands/">Commandes et production</a></li></ul></nav><article class="prose"><h1>Démarrer</h1><p class="lede">En dix minutes : compiler le binaire, servir l'application d'exemple, puis écrire une petite application à la main pour voir ce qu'un agent écrira à votre place.</p>
+
+<div class="callout callout-warn"><p>Lingot est un premier jet (version 0.0.1). Il sert à éprouver une idée, pas à tenir une production. Le langage changera.</p></div>
+
+<h2 id="installer">Installer</h2>
+<p>Lingot se compile depuis les sources. Il faut <a href="https://www.rust-lang.org/tools/install">Rust</a> 1.94 ou plus récent.</p>
+{{#code sh}}
+git clone https://github.com/e-xiste/lingot
+cd lingot
+cargo build --release
+{{/code}}
+<p>Le binaire est <code>target/release/lingot</code>. Copiez-le dans un dossier de votre <code>PATH</code> pour suivre la suite telle quelle :</p>
+{{#code sh}}
+cp target/release/lingot ~/.local/bin/
+{{/code}}
+
+<h2 id="exemple">Servir l'exemple</h2>
+<p>Le dépôt contient une application complète, des carnets de notes partagés avec rôles, mots-clés et rappels : <a href="https://github.com/e-xiste/lingot/tree/main/examples/notes/app"><code>examples/notes</code></a>.</p>
+{{#code sh}}
+cd examples/notes
+lingot check app
+lingot dev app
+{{/code}}
+<p><code>lingot check</code> répond <code>ok: 5 tables, 6 views, 7 actions, 8 pages, 3 API routes</code>. <code>lingot dev</code> sert l'application sur <code>http://localhost:8081</code> et la recharge à chaque fichier modifié. Ouvrez <code>/signup</code> pour créer un compte. Les données vont dans <code>data/notes.redb</code>, relatif au dossier courant.</p>
+
+<h2 id="premiere-application">Une première application</h2>
+<p>Une application est un dossier : un fichier de configuration, des fichiers <code>.lingot</code>, des gabarits.</p>
+{{#code text}}
+memo/
+  lingot.toml
+  app.lingot
+  templates/
+    base.html
+    home.html
+    login.html
+    signup.html
+{{/code}}
+<h3>lingot.toml</h3>
+{{#code toml}}
+name = "memo"
+
+[server]
+port = 8080
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/memo.redb"
+{{/code}}
+<h3>app.lingot</h3>
+<p>Une table, une vue, une action, leurs règles d'accès et trois pages. Les comptes, les sessions et les mots de passe sont fournis par Lingot.</p>
+{{#code lingot}}
+table memos (
+  id         id primary key,
+  user_id    id not null references auth_user(id) on delete cascade
+             default session.user_id,
+  body       text not null,
+  created_at timestamp not null default now()
+);
+
+-- Les mémos de l'utilisateur courant, par pages de 20.
+view my_memos() as
+  select m.id, m.body, m.created_at
+  from memos m
+  where m.user_id = session.user_id
+  order by m.created_at desc, m.id
+  page 20;
+
+action add_memo(body text) as
+begin
+  check length(:body) between 1 and 500 else 'body_length';
+  insert into memos (body) values (:body);
+end;
+
+policy my_memos: authenticated;
+policy add_memo: authenticated;
+
+page "/" (cursor text = null)
+  load memos = my_memos(cursor => :cursor)
+  render "home.html" layout "base.html";
+
+page "/login" ()  render "login.html" layout "base.html";
+page "/signup" () render "signup.html" layout "base.html";
+{{/code}}
+<h3>Les gabarits</h3>
+<p><code>templates/base.html</code> est la mise en page ; <code>&#123;&#123;&gt; content&#125;&#125;</code> y place la page.</p>
+{{#code html}}
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Mémo</title></head>
+<body>
+{{> content}}
+</body>
+</html>
+{{/code}}
+<p><code>templates/home.html</code> affiche la vue et propose l'action :</p>
+{{#code html}}
+<h1>Mes mémos</h1>
+
+{{#if request.error}}<p>Erreur : {{request.error}}</p>{{/if}}
+
+<form lingot-action="add_memo">
+  <input name="body">
+  <button>Ajouter</button>
+</form>
+
+<ul>
+  {{#each memos.rows as m}}
+  <li>{{m.body}}</li>
+  {{else}}
+  <li>Aucun mémo.</li>
+  {{/each}}
+</ul>
+
+{{#if memos.next_cursor}}
+<a href="/?cursor={{memos.next_cursor}}">Page suivante</a>
+{{/if}}
+
+<form lingot-action="auth_logout" lingot-then="/login"><button>Se déconnecter</button></form>
+{{/code}}
+<p><code>templates/signup.html</code> appelle l'action intégrée d'inscription ; <code>login.html</code> est le même avec <code>auth_login</code>.</p>
+{{#code html}}
+<h1>Créer un compte</h1>
+{{#if request.error}}<p>Erreur : {{request.error}}</p>{{/if}}
+<form lingot-action="auth_signup" lingot-then="/">
+  <input type="email" name="email">
+  <input type="password" name="password">
+  <button>Créer le compte</button>
+</form>
+<a href="/login">J'ai déjà un compte</a>
+{{/code}}
+
+<h2 id="verifier">Vérifier et servir</h2>
+{{#code sh}}
+lingot check memo
+lingot dev memo
+{{/code}}
+<p>Un anonyme qui ouvre <code>/</code> est renvoyé vers <code>/login</code>, parce que la vue chargée exige un utilisateur. Pour voir une erreur du compilateur, supprimez la ligne <code>policy add_memo</code> : rien ne compile tant que chaque vue et chaque action n'a pas sa règle, et le message dit quoi ajouter.</p>
+<p><code>lingot explain memo my_memos</code> montre le plan de la vue : l'index déduit et la preuve qu'aucune table n'est parcourue en entier.</p>
+
+<h2 id="suite">Et ensuite</h2>
+<ul>
+<li><a href="/docs/language/">Le langage</a> : types, tables, vues, expressions, actions, pages et gabarits.</li>
+<li><a href="/docs/access/">Accès et comptes</a> : ce qu'une action peut écrire, inscription, mots de passe, jetons.</li>
+<li><a href="/docs/data/">Données et API</a> : requêtes avancées, forme du JSON, décimaux, documents JSON.</li>
+<li><a href="/docs/runtime/">Direct, opérateur et tâches</a> : pages en direct, actions planifiées, appels sortants, écritures par lots.</li>
+<li><a href="/docs/agents/">Brancher un agent</a> : la façon normale d'écrire du Lingot.</li>
+<li><a href="/docs/commands/">Commandes et production</a> : configuration, migrations, import, sauvegardes.</li>
+</ul>
+<p class="next"><a href="/docs/language/">Page suivante : Le langage</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#installer">Installer</a></li><li><a href="#exemple">Servir l'exemple</a></li><li><a href="#premiere-application">Une première application</a></li><li><a href="#verifier">Vérifier et servir</a></li><li><a href="#suite">Et ensuite</a></li></ul></nav></div>

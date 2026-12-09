@@ -1,0 +1,167 @@
+{{#head}}<title>Lingot commands and production</title><meta name="description" content="The commands of the lingot binary, the lingot.toml configuration, schema migrations, CSV data import and export, backups and what to know before serving an application."><meta property="og:title" content="Lingot commands and production"><meta property="og:description" content="The commands of the lingot binary, the lingot.toml configuration, schema migrations, CSV data import and export, backups and what to know before serving an application."><meta property="og:url" content="{{request.url}}">{{/head}}
+<div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Get started</a></li><li><a href="/docs/language/">The language</a></li><li><a href="/docs/interface/">Interface components</a></li><li><a href="/docs/access/">Access and accounts</a></li><li><a href="/docs/data/">Data and API</a></li><li><a href="/docs/runtime/">Live, operator, jobs</a></li><li><a href="/docs/agents/">Connect an agent</a></li><li><a href="/docs/commands/" aria-current="page">Commands and production</a></li></ul></nav><article class="prose"><h1>Commands and production</h1><p class="lede">A single binary does everything: check the source, explain a view, review security, serve the application, migrate and back up the database.</p>
+
+<h2 id="commands">The commands</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Command</th><th>Role</th></tr></thead>
+<tbody>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix.</td></tr>
+<tr><th><code>lingot explain &lt;app&gt; &lt;view|action&gt; [--json]</code></th><td>Shows the plan of a view or an action: indexes used, worst-case rows read.</td></tr>
+<tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Returns the <a href="/docs/access/#review">review report</a>: rules, tables read and written, routes, exemptions, security settings, and the <a href="/docs/access/#guessed">views read by a guessed id</a> (<code>guessable</code>), each with its fix.</td></tr>
+<tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>
+<tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
+<tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
+<tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name.</td></tr>
+<tr><th><code>lingot export &lt;app&gt; &lt;folder&gt;</code></th><td>Writes the rows of the database as CSV, in the format of <code>import</code>, without any secret.</td></tr>
+<tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs.</td></tr>
+<tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database.</td></tr>
+<tr><th><code>lingot verify-backup &lt;file&gt;</code></th><td>Checks a backup and counts its rows per table.</td></tr>
+<tr><th><code>lingot monitor &lt;app&gt; [--json]</code></th><td>Sums up the measures of the running server and gives the address of the <a href="/docs/runtime/#monitoring">dashboard</a>, valid once for one minute.</td></tr>
+<tr><th><code>lingot logs &lt;app&gt; [--follow]</code></th><td>Reads the server log, filtered by level, route, status, period, request id or text.</td></tr>
+<tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="configuration">Configuration</h2>
+<p><code>lingot.toml</code>, at the root of the application. Only <code>name</code> is mandatory; an unknown or out-of-range key is an E0130 error.</p>
+{{#code toml}}
+name = "notes"
+
+[server]
+port = 8080
+timezone = "Europe/Paris"
+proxies = 1
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/notes.redb"
+{{/code}}
+<div class="table-scroll">
+<table>
+<thead><tr><th>Key</th><th>Default</th><th>Role</th></tr></thead>
+<tbody>
+<tr><th><code>[server] port</code></th><td>8080</td><td>Listening port.</td></tr>
+<tr><th><code>[server] timezone</code></th><td>UTC</td><td>IANA time zone of <code>today()</code>, <code>extract</code> and <code>date(...)</code>.</td></tr>
+<tr><th><code>[server] proxies</code></th><td>0</td><td>Trusted proxies in front of Lingot (0 to 4): the client address is read from <code>X-Forwarded-For</code>.</td></tr>
+<tr><th><code>[server] max_rows_read</code></th><td>200,000</td><td>Rows a view or an action may read (1,000 to 100,000,000).</td></tr>
+<tr><th><code>[server] max_export_rows</code></th><td>1,000,000</td><td>Rows a CSV export (<code>download ... as csv</code>) sends at most (1,000 to 10,000,000); beyond, the download fails.</td></tr>
+<tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Declared page an anonymous visitor is sent to.</td></tr>
+<tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Minimum password length (1 to 128).</td></tr>
+<tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Failed logins allowed per address and per client, over a sliding minute.</td></tr>
+<tr><th><code>[auth] signups_per_minute</code></th><td>300</td><td>Sign-ups allowed per client over a sliding minute.</td></tr>
+<tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from.</td></tr>
+<tr><th><code>[data] backup_dir</code></th><td><code>backups</code> next to the file</td><td>Where the server writes a hot backup.</td></tr>
+<tr><th><code>[uploads] max_file_bytes</code></th><td>2 MiB</td><td>Maximum size of an uploaded file (up to 32 MiB).</td></tr>
+<tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB). A hard bound, never raised.</td></tr>
+<tr><th><code>[uploads] max_image_input_bytes</code></th><td>16 MiB</td><td>Largest image received by an <code>as image(n)</code> parameter, before reduction (up to 64 MiB). The whole form must fit in <code>max_request_bytes</code>, otherwise <code>lingot check</code> refuses (E0130) and gives the right value.</td></tr>
+<tr><th><code>[effects] concurrency</code></th><td>8</td><td>Concurrent outgoing calls (1 to 64).</td></tr>
+<tr><th><code>[effects] timeout_seconds</code></th><td>10</td><td>Duration of an outgoing call (1 to 120).</td></tr>
+<tr><th><code>[operator] token_env</code>, <code>header</code></th><td>absent</td><td>Name of the variable that holds the <a href="/docs/runtime/#operator">operator</a>'s secret, and the header that shows it. Both or neither.</td></tr>
+<tr><th><code>[monitor.alerts]</code></th><td>absent</td><td>Alerts of the <a href="/docs/runtime/#monitoring">monitoring</a>: <code>webhook</code>, <code>secret</code>, and at least one threshold among <code>error_rate_percent</code>, <code>p95_ms</code>, <code>jobs_pending</code>.</td></tr>
+<tr><th><code>[i18n] languages</code></th><td>absent</td><td>Languages of the application, the first one by default (<a href="/docs/language/#translations">translations</a>).</td></tr>
+<tr><th><code>[api.errors]</code></th><td>empty</td><td>Renames server error codes in the JSON (<a href="/docs/data/#shape">response shape</a>).</td></tr>
+</tbody>
+</table>
+</div>
+<p>Environment variables:</p>
+<ul>
+<li><code>LINGOT_LOG=off</code> turns off the request log on the console of <code>serve</code>; <code>LINGOT_LOG=json</code> writes it as JSON lines. The log on disk stays.</li>
+<li><code>LINGOT_CACHE_MB</code> sets the storage cache, 512 MB by default.</li>
+<li><code>LINGOT_STOP_SECONDS</code> bounds the wait for in-flight requests on shutdown, 10 s by default.</li>
+<li><code>LINGOT_SECRET_&lt;NAME&gt;</code> holds the value of an external effect's <code>secret('NAME')</code>; if it is missing, <code>serve</code> does not start.</li>
+<li>The variable named by <code>[operator] token_env</code> holds the operator's secret; <code>lingot.toml</code> only has its name.</li>
+</ul>
+
+<h2 id="dev">Developing</h2>
+<p><code>lingot dev</code> watches the application folder. If the source becomes invalid, the previous version keeps answering (header <code>X-Lingot-Dev: stale</code>) and the error is printed in the terminal. <code>GET /_lingot/dev/status</code> returns <code>&#123;"stale": false, "reloads": 3, "errors": ""&#125;</code>, for an agent waiting for its change to be served: <code>reloads</code> grows with every applied reload.</p>
+<p><code>lingot dev</code> applies schema migrations on its own and prints what it did.</p>
+
+<h2 id="serve">Serving</h2>
+{{#code sh}}
+lingot serve app
+{{/code}}
+<ul>
+<li><code>serve</code> writes one line per request to standard output: timestamp, method, path, status, durations, and the error code if any. Passwords never appear in it.</li>
+<li>Lingot serves HTTP/1.1 without TLS: put a proxy in front of it, and declare it with <code>proxies = 1</code> in <code>[server]</code>. Lingot then reads the client address from <code>X-Forwarded-For</code>, without trusting entries the client may have written.</li>
+<li><code>serve</code> refuses to start if the schema of the source differs from the one in the data file: it prints the plan, and <code>lingot migrate</code> applies it.</li>
+<li>Every error response carries the <code>X-Lingot-Error</code> header with its code; an error page says what to fix.</li>
+<li>On Linux, the server makes itself unreadable by other processes of the same account: neither <code>/proc/&lt;pid&gt;/environ</code>, where secrets travel, nor its memory, nor <code>gdb -p</code>. <code>lingot backup</code> and <code>lingot monitor</code> go through its socket and work as before; <code>ps</code> still sees it.</li>
+<li>An account uploads two files at once at most; the third gets 503 <code>busy</code>. An upload must keep 16 KiB/s on average after 10 s.</li>
+<li>System routes: <code>GET /_lingot/health</code> answers <code>ok</code>; <code>/_lingot/live</code> serves <a href="/docs/runtime/#live">live updates</a>; <code>/_lingot/jobs</code> the <a href="/docs/runtime/#jobs">job tracking</a>, for the operator.</li>
+</ul>
+
+<h2 id="stop">Stopping</h2>
+<p><code>serve</code> and <code>dev</code> stop on SIGTERM or SIGINT: no new connection, in-flight requests finish (10 s at most), the database is closed, <code>lingot: stopped</code>, exit code 0. A second signal exits at once (code 1). After a hard stop, startup checks the data file and says so.</p>
+
+<h2 id="migrations">Migrating the schema</h2>
+<p>The source is the truth: there is no migration file. Lingot stores the model of its tables in the database and compares it with the source.</p>
+{{#code sh}}
+lingot migrate app --dry-run
+lingot migrate app
+{{/code}}
+{{#code lingot}}
+migrate drop table drafts;
+migrate drop column notes.body;
+migrate rename table lists to notebooks;
+migrate rename column notes.title to name;
+{{/code}}
+<ul>
+<li><code>--dry-run</code> runs the plan and checks it against the rows without keeping anything; without it, the plan is applied in one transaction, all or nothing.</li>
+<li>Goes through on its own: new table, new column (filled with its default or <code>null</code>), value added at the end of an enumeration, <code>not null</code> or <code>references</code> removed, changed indexes.</li>
+<li>Declared in the source: a table or column dropped or renamed. <code>drop</code> names what the source no longer has; <code>rename</code> goes from a name it no longer has to a name it declares. A declaration already applied is ignored and may stay.</li>
+<li>Checked against the rows, rejected with an example: <code>not null</code>, <code>references</code> or <code>unique</code> added that rows violate; new <code>not null</code> column without a default on a filled table.</li>
+<li>Rejected: a type change (add a column, copy, remove the old one); an enumeration value removed, renamed or moved; any declaration on <code>auth_user</code>.</li>
+<li>A migration runs with the server stopped.</li>
+</ul>
+
+<h2 id="import">Importing data</h2>
+{{#code sh}}
+lingot import app --dir data-files/
+{{/code}}
+<p>The folder holds one <code>&lt;table&gt;.csv</code> file per table. The first line names the columns; <code>id</code> values are kept; an empty field or a missing column takes the column's default, <code>null</code> if it has none (an export, with its manifest, is read back exactly: empty field <code>null</code>, <code>""</code> empty text). Accounts come from <code>auth_user.csv</code>, with columns <code>id,email,password</code>: the password is in clear text there and Lingot hashes it on import.</p>
+<p>A <code>file</code> column gives a path relative to the imported folder, under <code>files/</code>: <code>files/avatars/star.png</code>. The path has no <code>..</code>, no symbolic link and is never absolute; the file is at most <code>[uploads] max_file_bytes</code>, its type is recognized from its content as on upload, and its original name is the last segment. Each refusal carries an <code>import_file_*</code> code and names the CSV, the line, the column and the path.</p>
+<p>To start from scratch, delete the data file.</p>
+
+<h2 id="export">Exporting data</h2>
+{{#code sh}}
+lingot export app export-monday/
+lingot import app --dir export-monday/
+{{/code}}
+<p><code>lingot export</code> writes one <code>&lt;table&gt;.csv</code> file per table, in the format <code>lingot import</code> reads, and a manifest, <code>lingot-export.csv</code>, that gives the number of rows and the next <code>id</code> of each table. Imported into an empty database of the same source, the export gives back the same rows, values, <code>id</code> values and counters: a <code>null</code> stays <code>null</code>, empty text is written <code>""</code>, and the <code>id</code> values of deleted rows do not come back. A truncated or edited file is refused on import.</p>
+<p>An export holds no secret: no password hash, no session, no API token, no server key, no journal. <code>auth_user.csv</code> has the columns <code>id,email,created_at</code>: after an import, every account must choose a new password. Uploaded files are written under <code>files/&lt;reference&gt;/&lt;name&gt;</code>, and the CSV holds that path: the import gives back the same contents under the same references, so the same <code>ETag</code> for an image. A name that cannot be a file name (empty, <code>.</code>, <code>..</code>, more than 255 bytes) becomes <code>file</code>, and the command says so.</p>
+<p>The folder must not exist or must be empty. The export is written into a temporary folder next to it, mode <code>0700</code>, files <code>0600</code>, then takes its name in a single rename: an error leaves no file. While the server runs, the command reads a hot backup taken through the server's socket, then removes it: all tables are from the same instant, and writes go on. A database of a million tasks exports in under a second with the server stopped, in seven seconds hot.</p>
+
+<h2 id="backup">Backing up and restoring</h2>
+{{#code sh}}
+lingot backup app saves/monday.redb
+lingot verify-backup saves/monday.redb
+lingot restore app saves/monday.redb
+{{/code}}
+<p>A backup is a snapshot: the copy sees every action that finished before it starts and none after, and neither reads nor writes wait for it. The file is written under a temporary name, synced, then given its name; a backup never replaces an existing file.</p>
+<p>While <code>lingot serve</code> runs, only the server may open the data file, so <code>lingot backup</code> asks it through the Unix socket the server opens next to the data file (<code>.&lt;file&gt;.sock</code>, mode <code>0600</code>). File permissions authenticate: the command runs under the server's account, with no secret and no port. The server writes the copy in <code>[data] backup_dir</code> (created <code>0700</code>), under an unpredictable name it chooses; the command checks that name, then moves the copy to the name you gave. Backups and restored data files are <code>0600</code>: they hold the password hashes.</p>
+<p><code>lingot restore</code> only runs with the server stopped. It refuses a damaged file, a backup written by a newer binary and a backup whose tables or indexes differ from the source; then restore with the source the backup was taken with, and run <code>lingot migrate</code>. The previous data file is kept as <code>&lt;file&gt;.before-restore-&lt;time&gt;</code>. Restoring brings back the sessions and tokens of the moment of the backup.</p>
+
+<h2 id="format">Changing binaries</h2>
+<p>Every database carries its data format. A binary refuses, without writing anything, a database in a format newer than its own: <code>serve</code>, <code>dev</code>, <code>migrate</code> and <code>import</code> stop with a message that gives both formats. Move to a newer binary, never to an older one; take a backup first.</p>
+
+<h2 id="timezone">Time zone</h2>
+<p><code>now()</code> and <code>timestamp</code> values are in UTC. <code>today()</code>, <code>extract</code> and <code>date(...)</code> follow the application's time zone:</p>
+{{#code toml}}
+[server]
+port = 8080
+timezone = "Europe/Paris"
+{{/code}}
+
+<h2 id="limits">Known limits</h2>
+<ul>
+<li>One write transaction at a time; long writes go through <a href="/docs/runtime/#batches"><code>in batches</code></a>.</li>
+<li>A migration stops the service: it runs with the server down, and does not change the type of a column.</li>
+<li>No built-in TLS, no list of an account's API tokens.</li>
+</ul>
+<p>The <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> (in French) keeps the list of open defects, and <a href="https://github.com/e-xiste/lingot/issues">GitHub issues</a> are open for feedback.</p>
+</article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#commands">The commands</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#dev">Developing</a></li><li><a href="#serve">Serving</a></li><li><a href="#stop">Stopping</a></li><li><a href="#migrations">Migrating the schema</a></li><li><a href="#import">Importing data</a></li><li><a href="#export">Exporting data</a></li><li><a href="#backup">Backing up and restoring</a></li><li><a href="#format">Changing binaries</a></li><li><a href="#timezone">Time zone</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>

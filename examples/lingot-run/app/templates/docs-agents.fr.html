@@ -1,0 +1,144 @@
+{{#head}}<title>Brancher un agent IA sur Lingot</title><meta name="description" content="Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, trente-neuf recettes, le catalogue des composants d&#x27;interface, une fiche par erreur et les outils de vérification."><meta property="og:title" content="Brancher un agent IA sur Lingot"><meta property="og:description" content="Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, trente-neuf recettes, le catalogue des composants d&#x27;interface, une fiche par erreur et les outils de vérification."><meta property="og:url" content="{{request.url}}">{{/head}}
+<div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Démarrer</a></li><li><a href="/docs/language/">Le langage</a></li><li><a href="/docs/interface/">Composants d'interface</a></li><li><a href="/docs/access/">Accès et comptes</a></li><li><a href="/docs/data/">Données et API</a></li><li><a href="/docs/runtime/">Direct, opérateur, tâches</a></li><li><a href="/docs/agents/" aria-current="page">Brancher un agent</a></li><li><a href="/docs/commands/">Commandes et production</a></li></ul></nav><article class="prose"><h1>Brancher un agent</h1><p class="lede">Lingot n'est pas fait pour être écrit à la main. Le binaire embarque un serveur MCP qui donne à un agent tout ce qu'il lui faut : le langage, un exemple, des recettes et les outils pour se corriger.</p>
+
+<h2 id="brancher">Brancher le serveur</h2>
+<p>Le serveur parle MCP sur l'entrée et la sortie standard : <code>lingot mcp</code>. Avec Claude Code :</p>
+{{#code sh}}
+claude mcp add lingot -- /chemin/vers/lingot mcp
+{{/code}}
+<p>Avec un autre client, déclarez un serveur local de commande <code>lingot</code> et d'argument <code>mcp</code> :</p>
+{{#code text}}
+{
+  "mcpServers": {
+    "lingot": { "command": "/chemin/vers/lingot", "args": ["mcp"] }
+  }
+}
+{{/code}}
+<p>Spécification, exemple, recettes, catalogue des composants et fiches d'erreur sont compilés dans le binaire : ils correspondent toujours à la version qui vérifie la source.</p>
+
+<h2 id="ressources">Ce que l'agent peut lire</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Ressource</th><th>Contenu</th></tr></thead>
+<tbody>
+<tr><th><code>lingot://spec</code></th><td>La spécification du langage, en moins de 20 000 octets. À lire en premier.</td></tr>
+<tr><th><code>lingot://exemples/notes</code></th><td>Une application entière, tous fichiers avec leur chemin : carnets partagés, rôles, mots-clés, rappels, API. À lire en second.</td></tr>
+<tr><th><code>lingot://recettes/&lt;sujet&gt;</code></th><td>Trente-neuf recettes, une par besoin (tableau ci-dessous).</td></tr>
+<tr><th><code>lingot://ui</code></th><td>Le catalogue des composants d'interface : clés de <code>[ui]</code> et leurs défauts, thèmes, palettes, une ligne par composant (éléments, options), règles communes. Environ 4 000 octets.</td></tr>
+<tr><th><code>lingot://ui/composants/&lt;nom&gt;</code></th><td>La fiche d'un composant, moins de 1 000 octets : élément, options, attributs que Lingot pose, module JavaScript et son poids, ce qui est obligatoire, règles et leurs codes d'erreur, un exemple qui compile.</td></tr>
+<tr><th><code>lingot://ui/classes</code></th><td>Les 2 466 classes Tailwind admises, écrites en familles et en plages (<code>&#123;p,px,py&#125;-&#123;S,px&#125;</code>), moins de 4 000 octets.</td></tr>
+<tr><th><code>lingot://erreurs/&lt;code&gt;</code></th><td>Une fiche par code d'erreur du compilateur, de E0101 à E0904 : cause, exemple fautif, exemple corrigé.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 id="recettes">Les recettes</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Sujet</th><th>Contenu</th></tr></thead>
+<tbody>
+<tr><th><code>ecran-crud</code></th><td>Un écran de gestion de bout en bout : formulaire et son message d'erreur, notification, tableau trié et paginé, état vide, dialogue de confirmation.</td></tr>
+<tr><th><code>interface</code></th><td><code>[ui]</code>, thèmes, champs, libellés et messages d'erreur, budgets.</td></tr>
+<tr><th><code>interface-riche</code></th><td>Dialogue, tiroir, menu, panneau, onglets, accordéon, infobulle, notification, liste filtrée.</td></tr>
+<tr><th><code>tableau</code></th><td>Tableau de données trié par <code>sort (...)</code>, pagination, fil d'Ariane, étapes, calendrier.</td></tr>
+<tr><th><code>icones</code>, <code>icones-suite</code></th><td>Icônes <code>&lt;svg ui="icon nom"&gt;</code>, options, accessibilité, liste des noms.</td></tr>
+<tr><th><code>pagination</code></th><td>Vue paginée, lien « page suivante », filtres conservés.</td></tr>
+<tr><th><code>partage</code></th><td>Table de membres, prédicats de lecture et d'écriture, règles.</td></tr>
+<tr><th><code>agregats</code></th><td>Compteurs par groupe avec <code>count(...) filter</code> et <code>left join</code>.</td></tr>
+<tr><th><code>collections</code></th><td><code>array(select ...)</code> pour des lignes imbriquées.</td></tr>
+<tr><th><code>formulaires</code></th><td>Action, formulaire, erreur affichée, champ en cause, résultat lu une fois.</td></tr>
+<tr><th><code>gabarit-commun</code></th><td>Utilisateur courant et menu dans le gabarit commun : <code>layout ... load</code>.</td></tr>
+<tr><th><code>auth</code></th><td>Pages d'inscription et de connexion avec les actions fournies.</td></tr>
+<tr><th><code>comptes</code></th><td>Inscription avec profil, connexion qui choisit la page suivante.</td></tr>
+<tr><th><code>mot-de-passe</code></th><td>Mot de passe oublié ou changé : <code>random_token()</code>, <code>auth_set_password</code>.</td></tr>
+<tr><th><code>api</code></th><td><code>expose</code>, jeton, formes des réponses et des erreurs.</td></tr>
+<tr><th><code>api-contrat</code></th><td>Contrat JSON : objets imbriqués, réponse d'une action par une vue, codes renommés.</td></tr>
+<tr><th><code>verifications</code></th><td>Refuser un paramètre dans une vue : <code>check ... else</code> avant le <code>select</code>.</td></tr>
+<tr><th><code>listes</code></th><td>Catalogue et liste d'administration avec <code>scan (...)</code>, recherche, total par jour.</td></tr>
+<tr><th><code>creneaux</code></th><td>Créneaux libres d'une journée : <code>generate_series</code> et <code>not exists</code> borné.</td></tr>
+<tr><th><code>decimaux</code></th><td>Prix, taux, mesures : <code>decimal(s)</code>, <code>round</code>, division.</td></tr>
+<tr><th><code>json</code></th><td>Type <code>json</code>, lecture d'un champ, réponse JSON d'un service extérieur.</td></tr>
+<tr><th><code>flux</code></th><td>Une ligne par élément d'un tableau JSON : <code>json_each</code>, <code>json_id</code>.</td></tr>
+<tr><th><code>upsert</code></th><td>Mettre à jour la ligne déjà présente : <code>on conflict (k) do update</code>.</td></tr>
+<tr><th><code>fichiers</code></th><td>Fichier téléversé : type <code>file</code>, formulaire, liste, <code>download</code>.</td></tr>
+<tr><th><code>images</code></th><td>Image envoyée, réduite à l'envoi (<code>file as image(n)</code>) et affichée dans une page : <code>download ... as image</code>, <code>&lt;img src&gt;</code>, cache.</td></tr>
+<tr><th><code>exports</code></th><td>Export CSV d'une vue de liste (<code>download ... as csv</code>), document imprimable par une feuille <code>@media print</code>.</td></tr>
+<tr><th><code>direct</code></th><td>Page mise à jour sans rechargement : <code>lingot-live</code>.</td></tr>
+<tr><th><code>operateur</code></th><td>Règle <code>operator</code>, en-tête secret, horloge figée, planification.</td></tr>
+<tr><th><code>effets</code></th><td>Appeler un service extérieur : <code>effect</code>, <code>perform</code>, reprises, secrets.</td></tr>
+<tr><th><code>lots</code></th><td>Écrire ou supprimer des milliers de lignes sans retenir les autres : <code>in batches</code>.</td></tr>
+<tr><th><code>traductions</code></th><td>Catalogues par langue, <code>&#123;&#123;t 'clé'&#125;&#125;</code>, pluriels, choix de la langue.</td></tr>
+<tr><th><code>migrations</code></th><td>Changer le schéma d'une base remplie : <code>lingot migrate</code>, déclarations <code>migrate</code>.</td></tr>
+<tr><th><code>exploitation</code></th><td>Servir, importer des CSV, sauvegarder, essayer par HTTP.</td></tr>
+<tr><th><code>supervision</code></th><td><code>lingot monitor</code>, <code>lingot logs</code>, tableau de bord, alertes.</td></tr>
+<tr><th><code>oidc</code></th><td>Connexion par un fournisseur d'identité.</td></tr>
+<tr><th><code>historique</code></th><td>Historique d'une ligne et de ses auteurs : <code>with history</code>.</td></tr>
+<tr><th><code>recherche</code></th><td>Recherche plein texte : <code>matches(...)</code>, rang.</td></tr>
+<tr><th><code>geo</code></th><td>Recherche par distance et par rectangle de carte.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="outils">Ce que l'agent peut lancer</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Outil</th><th>Arguments</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>lingot_check</code></th><td><code>path</code></td><td>Vérifie la source. Rend <code>&#123;ok, total, errors&#125;</code> : au plus 20 erreurs, chacune avec un code, une position et un champ <code>fix</code> ; <code>total</code> les compte toutes.</td></tr>
+<tr><th><code>lingot_explain</code></th><td><code>path</code>, <code>view</code></td><td>Montre le plan d'une vue : étapes, index utilisés, lignes lues au pire (<code>null</code> quand cela dépend des données).</td></tr>
+<tr><th><code>lingot_access</code></th><td><code>path</code></td><td>Le rapport de relecture : pour chaque vue et action, sa règle, les tables lues et écrites, ses dérogations, ce qui lie ses lignes à l'appelant, ses routes ; puis les prédicats, les routes et les réglages de sécurité.</td></tr>
+<tr><th><code>lingot_dev</code></th><td><code>path</code>, <code>command</code> (<code>start</code>, <code>stop</code>, <code>status</code>)</td><td>Sert l'application et la recharge à chaque changement, pour l'essayer par HTTP. Un serveur par session. Rend l'adresse, le chemin du fichier de données et la dernière erreur.</td></tr>
+<tr><th><code>ui_component</code></th><td><code>name</code> : un nom ou jusqu'à huit (<code>datatable sort paginator</code>), sans tenir compte de la casse</td><td>Rend la fiche de chaque composant, une fois chacun, la même que <code>lingot://ui/composants/&lt;nom&gt;</code>. Un nom d'une autre bibliothèque mène au composant (<code>modal</code> donne <code>dialog</code>, <code>dropdown</code> donne <code>menu</code> et cite <code>select</code>) ; chaque nom inconnu reçoit le plus proche.</td></tr>
+<tr><th><code>ui_class</code></th><td><code>class</code> : une classe ou tout un attribut, 4 Ko au plus ; <code>dark</code>, un booléen (vrai par défaut)</td><td>Juge les classes comme <code>lingot_check</code> (E0519) : <code>&#123;ok:true&#125;</code>, ou les classes refusées avec la correction, dont la classe admise la plus proche.</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>lingot_explain</code>, <code>lingot_access</code> et <code>lingot_dev</code> exigent une source sans erreur : l'agent passe d'abord <code>lingot_check</code>.</p>
+
+<h2 id="composants">Les composants d'interface</h2>
+<p>Une application qui déclare <code>[ui]</code> écrit ses composants sur des éléments HTML natifs, <code>ui="button outlined"</code>, et ses mises en page avec un sous-ensemble fermé de Tailwind 4. Le catalogue est tiré du code du compilateur, pas recopié : composants, éléments, options, attributs posés par Lingot, modules et poids sont calculés au démarrage du serveur. Les tests vérifient que chaque composant a sa fiche, que chaque exemple passe <code>lingot check</code>, et que retirer chaque élément dit obligatoire rend bien le code d'erreur annoncé.</p>
+<p>Le parcours le plus économe : lire <code>lingot://ui</code> une fois, demander à <code>ui_component</code> les fiches des seuls composants employés, en un appel, puis faire juger ses classes par <code>ui_class</code> avant <code>lingot_check</code>. La recette <code>ecran-crud</code> montre un écran entier qui compile.</p>
+
+<h2 id="consigne">Une consigne de départ</h2>
+<p>Donnez à l'agent votre cahier des charges et une consigne de ce genre :</p>
+{{#code text}}
+Écris cette application en Lingot dans le dossier app/.
+Lis d'abord lingot://spec puis lingot://exemples/notes,
+et la recette qui correspond à chaque besoin (lingot://recettes/...).
+Pour l'interface, lis lingot://ui et demande à ui_component la fiche
+de chaque composant que tu emploies.
+Lance lingot_check après chaque modification et corrige d'après le champ fix ;
+lingot://erreurs/<code> détaille une erreur.
+Quand lingot_check ne rend plus d'erreur, sers l'application avec lingot_dev
+et essaie chaque exigence par HTTP.
+{{/code}}
+<p>Dans le <a href="/poc/">POC</a>, un agent Claude Opus 5.5 parti de cette seule documentation a livré une application de tâches partagées qui passait les 95 tests d'acceptation au premier tour, en 8 minutes 27.</p>
+
+<h2 id="agents-md">Un fichier <code>AGENTS.md</code> dans l'application</h2>
+<p>Lingot n'a pas de commande <code>lingot new</code> : une application commence par son dossier et son <code>lingot.toml</code>. Pour qu'un agent qui ouvre ce dossier sache comment travailler, posez-y un <code>AGENTS.md</code> court, et un <code>CLAUDE.md</code> qui le reprend pour Claude Code :</p>
+{{#code text}}
+# Agents
+
+Application Lingot : source dans app/, compilée par le binaire lingot.
+
+- Brancher le MCP : claude mcp add lingot -- lingot mcp
+  (ailleurs : serveur local, commande lingot, argument mcp).
+- Lire lingot://spec, lingot://exemples/notes, puis lingot://ui pour l'interface.
+- Cycle : lingot check app après chaque modification (suivre chaque fix),
+  puis lingot dev app pour essayer par HTTP.
+
+Règles d'or :
+- Refus par défaut : chaque vue et chaque action a sa policy.
+- Aucun <script> : formulaires lingot-action, liens, lingot-live.
+- Composants par ui="..." (fiche : outil ui_component), classes Tailwind
+  du sous-ensemble (outil ui_class), jamais de classe ui-* écrite.
+{{/code}}
+<p>Et <code>CLAUDE.md</code>, d'une ligne : <code>@AGENTS.md</code>.</p>
+
+<h2 id="relire">Ce qu'il vous reste à relire</h2>
+<p>La source reste courte et lisible. Deux lectures suffisent à l'auditer :</p>
+<ul>
+<li><strong>Les règles d'accès.</strong> <code>lingot access app</code> les liste toutes, avec les tables que chaque vue et chaque action touchent, et commence par ce qui demande un regard (<code>review first</code>) : unités publiques, dérogations, parcours déclarés. Voir <a href="/docs/access/#relire">relire la sécurité</a>.</li>
+<li><strong>Les plans.</strong> <code>lingot explain app &lt;vue&gt;</code> montre ce que chaque écran lit réellement.</li>
+</ul>
+<p class="next"><a href="/docs/commands/">Page suivante : Commandes et production</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#brancher">Brancher le serveur</a></li><li><a href="#ressources">Ce que l'agent peut lire</a></li><li><a href="#outils">Ce que l'agent peut lancer</a></li><li><a href="#composants">Les composants d'interface</a></li><li><a href="#consigne">Une consigne de départ</a></li><li><a href="#agents-md">Un fichier AGENTS.md dans l'application</a></li><li><a href="#relire">Ce qu'il vous reste à relire</a></li></ul></nav></div>

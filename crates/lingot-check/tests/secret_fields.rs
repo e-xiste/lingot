@@ -104,12 +104,15 @@ fn a_field_type_is_read_as_the_browser_reads_it() {
         assert_eq!(errs[0].0, "E0507", "{field}: {errs:?}");
         assert!(errs[0].2.contains("type"), "{errs:?}");
     }
-    // Un `type` sur un autre élément n'est pas concerné.
-    let ok = form(
+    // Un `type` sur un autre élément n'est pas concerné par E0507 ; depuis
+    // le rapport n° 52 (Mo1), tout attribut répété est refusé (E0501).
+    let twice = form(
         "<input name=\"code\">",
         "<button type=\"submit\" type=\"submit\">x</button>",
     );
-    assert_eq!(errors(TOML, &ok), []);
+    let errs = errors(TOML, &twice);
+    assert_eq!(errs.len(), 1, "{errs:?}");
+    assert_eq!(errs[0].0, "E0501", "{errs:?}");
 }
 
 #[test]

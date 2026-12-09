@@ -21,6 +21,7 @@ pub mod pages;
 pub mod report;
 mod roles;
 pub mod ui;
+mod variants;
 mod writes;
 
 use compile::{Compiler, IndexReq, PEnv, SelMode, Unit, build_indexes, find_index};
@@ -222,11 +223,29 @@ fn bad_dir(set: &SourceSet, name: &str, errs: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Lit `public/` (et son seul sous-dossier admis, `.well-known/`) : ni
-/// lien suivi, ni fichier spécial lu, lecture bornée.
+/// Nom admis pour un fichier ou un dossier de `public/` : minuscules,
+/// chiffres, `.`, `_`, `-`, commençant par une lettre ou un chiffre.
+fn public_name_ok(name: &str) -> bool {
+    name.len() <= 100
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
+}
+
+/// Lit `public/` et ses sous-dossiers (rapport n° 52, B4 : `public/fonts/`
+/// est servi sous `/fonts/`), `ir::PUBLIC_MAX_DEPTH` niveaux au plus : ni
+/// lien suivi, ni fichier spécial lu, lecture bornée. Un dossier trop
+/// profond ou mal nommé n'est pas lu : il figure sous `nom/` (refusé).
 fn read_public(dir: &Path, prefix: &str, set: &mut SourceSet) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let depth = prefix.matches('/').count();
     for entry in rd.flatten() {
+        // Au-delà du nombre admis, la vérification refuse : inutile de
+        // lire plus loin.
+        if set.publics.len() > ir::PUBLIC_MAX_FILES {
+            return;
+        }
         let path = entry.path();
         let name = format!(
             "{prefix}{}",
@@ -240,8 +259,10 @@ fn read_public(dir: &Path, prefix: &str, set: &mut SourceSet) {
             continue;
         };
         if meta.is_dir() {
-            if name == ".well-known" {
-                read_public(&path, ".well-known/", set);
+            let base = name.rsplit('/').next().unwrap_or("");
+            let named = public_name_ok(base) || name == ".well-known";
+            if named && depth < ir::PUBLIC_MAX_DEPTH {
+                read_public(&path, &format!("{name}/"), set);
             } else {
                 set.publics.push((format!("{name}/"), Vec::new()));
             }
@@ -490,11 +511,26 @@ fn public_files(
     }
     for (name, body) in &src.publics {
         if let Some(dir) = name.strip_suffix('/') {
-            refuse(
-                dir,
-                format!("`public/{dir}` is a folder"),
-                "`public/` is flat, except `public/.well-known/`: move the files up".to_string(),
-            );
+            let base = dir.rsplit('/').next().unwrap_or("");
+            if public_name_ok(base) {
+                refuse(
+                    dir,
+                    format!(
+                        "folder `public/{dir}` is more than {} levels deep",
+                        ir::PUBLIC_MAX_DEPTH
+                    ),
+                    format!(
+                        "keep at most {} levels of folders in `public/` (`public/fonts/latin/x.woff2`): move the files up",
+                        ir::PUBLIC_MAX_DEPTH
+                    ),
+                );
+            } else {
+                refuse(
+                    dir,
+                    format!("folder name `public/{dir}` is not allowed"),
+                    "name folders with lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit (only `.well-known` starts with a dot)".to_string(),
+                );
+            }
             continue;
         }
         if let Some(real) = name.strip_suffix('@') {
@@ -506,13 +542,16 @@ fn public_files(
             );
             continue;
         }
-        let file = name.strip_prefix(".well-known/").unwrap_or(name);
-        let well_named = file.len() <= 100
-            && file.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
-            && file
-                .chars()
-                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
-        if !well_named {
+        let file = name.rsplit('/').next().unwrap_or(name);
+        let folders: Vec<&str> = name.split('/').collect();
+        let folders = &folders[..folders.len() - 1];
+        if !public_name_ok(file)
+            || folders.len() > ir::PUBLIC_MAX_DEPTH
+            || folders
+                .iter()
+                .enumerate()
+                .any(|(i, f)| !(public_name_ok(f) || i == 0 && *f == ".well-known"))
+        {
             refuse(
                 name,
                 format!("public file name `{name}` is not allowed"),
@@ -722,6 +761,11 @@ pub fn check(src: &SourceSet) -> Checked {
         }
         templates.insert(name.clone(), (t, file));
     }
+    // Rapport n° 52, B6 : `docs.fr.html` et `docs.en.html` sont les versions
+    // de `docs.html`, jointes en un seul gabarit.
+    if let Some(cfg) = &config {
+        variants::merge(&mut templates, &cfg.languages, &files, &mut errs);
+    }
     // Langue dans le chemin : les liens `canonical` et `hreflang` de chaque
     // page, avant `</head>`.
     if lang_path {
@@ -844,6 +888,7 @@ pub fn check(src: &SourceSet) -> Checked {
         operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
         // Configuration fautive : `request.theme` n'est pas reproché.
         ui: config.as_ref().is_none_or(|c| c.ui.is_some()),
+        origin: config.as_ref().is_none_or(|c| c.seo.is_some()),
         link: false,
         file_ok: false,
         file_view: false,

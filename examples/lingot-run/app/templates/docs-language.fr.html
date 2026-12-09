@@ -1,0 +1,442 @@
+{{#head}}<title>Le langage Lingot</title><meta name="description" content="Types, tables, vues, expressions, actions, règles d&#x27;accès, pages et gabarits : ce que la source d&#x27;une application Lingot peut contenir."><meta property="og:title" content="Le langage Lingot"><meta property="og:description" content="Types, tables, vues, expressions, actions, règles d&#x27;accès, pages et gabarits : ce que la source d&#x27;une application Lingot peut contenir."><meta property="og:url" content="{{request.url}}">{{/head}}
+<div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Démarrer</a></li><li><a href="/docs/language/" aria-current="page">Le langage</a></li><li><a href="/docs/interface/">Composants d'interface</a></li><li><a href="/docs/access/">Accès et comptes</a></li><li><a href="/docs/data/">Données et API</a></li><li><a href="/docs/runtime/">Direct, opérateur, tâches</a></li><li><a href="/docs/agents/">Brancher un agent</a></li><li><a href="/docs/commands/">Commandes et production</a></li></ul></nav><article class="prose"><h1>Le langage</h1><p class="lede">Lingot reprend SQL pour les données et HTML pour les pages, en n'acceptant qu'une façon d'écrire chaque chose. Tout ce qui n'est pas décrit dans cette documentation est refusé par <code>lingot check</code>, avec un code d'erreur et une correction proposée.</p>
+
+<p>Cette page présente le socle. La suite : <a href="/docs/access/">Accès et comptes</a> (contrôle des écritures, inscription, mots de passe), <a href="/docs/data/">Données et API</a> (requêtes avancées, forme du JSON, décimaux, documents JSON) et <a href="/docs/runtime/">Direct, opérateur et tâches</a>. La référence complète est la <a href="https://github.com/e-xiste/lingot/blob/main/crates/lingot-mcp/resources/spec.md">spécification servie aux agents</a>.</p>
+
+<h2 id="types">Lexique et types</h2>
+<ul>
+<li>Mots-clés et identifiants en minuscules ; le préfixe <code>auth_</code> est réservé. Chaque déclaration finit par <code>;</code>. Commentaires <code>--</code>.</li>
+<li>Chaînes entre apostrophes, <code>''</code> pour une apostrophe. Paramètres <code>:nom</code>. Utilisateur courant : <code>session.user_id</code>, <code>null</code> pour un anonyme.</li>
+<li>Un mot réservé peut nommer un paramètre : <code>(from date = null)</code>, lu par <code>:from</code>. Pas une table, une colonne ni un alias.</li>
+</ul>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Type</th><th>Valeurs</th><th>Forme texte (URL, formulaire, JSON)</th></tr></thead>
+<tbody>
+<tr><th><code>id</code></th><td>entier non signé, 64 bits</td><td><code>42</code></td></tr>
+<tr><th><code>int</code></th><td>entier signé, 64 bits</td><td><code>-7</code></td></tr>
+<tr><th><code>bool</code></th><td>vrai, faux</td><td><code>true</code>, <code>false</code></td></tr>
+<tr><th><code>text</code></th><td>UTF-8</td><td>tel quel</td></tr>
+<tr><th><code>date</code></th><td>jour civil</td><td><code>2027-03-02</code></td></tr>
+<tr><th><code>timestamp</code></th><td>instant UTC</td><td><code>2027-03-02T09:00:00Z</code></td></tr>
+<tr><th><code>decimal(s)</code></th><td>nombre exact à <code>s</code> décimales (1 à 9)</td><td><code>12.50</code>, une chaîne en JSON</td></tr>
+<tr><th><code>json</code></th><td>document JSON, 64 Kio au plus</td><td>tel quel</td></tr>
+<tr><th><code>file</code></th><td>fichier téléversé par un formulaire</td><td>aucune</td></tr>
+<tr><th>énumération</th><td>une des valeurs déclarées</td><td>la valeur</td></tr>
+</tbody>
+</table>
+</div>
+<p>Pas de flottants. Toute valeur peut être <code>null</code>, sauf contrainte <code>not null</code>. Une durée (<code>interval</code>) n'existe que dans un calcul : ni colonne, ni paramètre. <code>decimal(s)</code> et <code>json</code> sont détaillés dans <a href="/docs/data/">Données et API</a>.</p>
+
+<h2 id="tables">Tables</h2>
+{{#code lingot}}
+enum role ('owner', 'editor', 'reader');
+
+table notes (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  author_id   id default session.user_id references auth_user(id) on delete set null,
+  title       text not null,
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now(),
+  unique (notebook_id, title)
+);
+{{/code}}
+<ul>
+<li>La première colonne est toujours <code>id id primary key</code>, attribuée par Lingot.</li>
+<li><code>references t(id)</code> exige <code>on delete cascade</code>, <code>on delete restrict</code> (suppression refusée, <code>foreign_key_violation</code>) ou <code>on delete set null</code> (sur une colonne qui accepte <code>null</code>).</li>
+<li><code>default</code> accepte un littéral, <code>now()</code>, <code>today()</code> ou <code>session.user_id</code>. <code>unique (a, b)</code> est la seule contrainte de table.</li>
+<li>Aucun index ne se déclare : ils sont déduits des vues, des actions et des contraintes.</li>
+<li>La table <code>auth_user (id, email, created_at)</code> est fournie, en lecture seule ; le hachage du mot de passe n'est jamais lisible.</li>
+</ul>
+
+<h2 id="vues">Vues</h2>
+<p>Une vue est une requête nommée, une par besoin d'écran.</p>
+{{#code lingot}}
+view notebook_notes(notebook_id id, pinned bool = null) as
+  select n.id, n.title, lower(n.title) as sort_key
+  from notes n
+  where n.notebook_id = :notebook_id
+    and (:pinned is null or n.pinned = :pinned)
+  order by n.created_at desc, n.id
+  page 20;
+
+view note_detail(note_id id) returns one as
+  select n.id, n.title from notes n where n.id = :note_id;
+{{/code}}
+<ul>
+<li>Toute vue est bornée : <code>returns one</code> (un objet, 404 sans ligne), <code>page n</code> (pagination par curseur, le tri finit par <code>id</code>) ou <code>limit n</code> (au plus 1000).</li>
+<li>Chaque colonne s'écrit avec son alias de table (<code>n.title</code>) ; une expression porte <code>as nom</code>.</li>
+<li>Jointures <code>join</code> et <code>left join</code> sur une égalité entre colonnes, ou avec un paramètre (<code>on s.id = :service_id</code>). Le <code>on</code> d'un <code>left join</code> peut ajouter d'autres conditions sur la table jointe.</li>
+<li><code>where</code> : comparaisons, <code>between</code>, <code>in ('a', 'b')</code>, <code>is [not] null</code>, <code>[not] exists (...)</code> (imbricables) et prédicats. Un filtre facultatif s'écrit d'une seule façon : <code>(:p is null or ...)</code>.</li>
+<li>Agrégats <code>count</code>, <code>sum</code>, <code>min</code>, <code>max</code>, avec <code>filter (where ...)</code> et <code>group by</code>. Sans ligne, <code>count</code> vaut 0 et les autres <code>null</code> : <code>coalesce(sum(x.n), 0) as total</code>.</li>
+<li>Lignes imbriquées par <code>array(select ...) as nom</code> ; total par ligne par <code>(select count(*) from ... where x.parent_id = p.id) as nom</code>.</li>
+<li><code>order by</code> : colonnes, expressions ou alias, <code>asc</code>, <code>desc</code>, <code>nulls first</code>, <code>nulls last</code>. Un tri qu'aucun index ne sert se fait en mémoire et exige <code>limit</code>.</li>
+<li>Refusés : <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, le fenêtrage.</li>
+</ul>
+<div class="callout"><p><strong>Jamais de parcours complet.</strong> Chaque table doit être atteinte par une égalité sur un paramètre, sur <code>session.user_id</code> ou sur une colonne de jointure. Une vue qui lirait toute une table ne compile pas, sauf à le déclarer par <a href="/docs/data/#requetes"><code>scan (...)</code></a>. <code>lingot explain</code> montre le plan retenu, et une lecture de plus de 200 000 lignes s'arrête à l'exécution (<a href="/docs/data/#budgets">budgets</a>).</p></div>
+
+<h2 id="expressions">Expressions</h2>
+{{#code lingot}}
+function euros(c int) as (:c / 100) || ',' || lpad(:c % 100, 2, '0') || ' €';
+
+view order_lines(order_id id) as
+  select l.id, l.label, euros(l.qty * l.unit_cents) as amount,
+         case when l.qty >= 10 then 'bulk' else 'unit' end as kind
+  from lines l
+  where l.order_id = :order_id
+  order by l.id
+  limit 100;
+{{/code}}
+<ul>
+<li><strong>Calcul.</strong> <code>+</code>, <code>-</code>, <code>*</code>, <code>/</code> et <code>%</code> sur les <code>int</code> ; <code>/</code> tronque vers zéro, un arrondi s'écrit <code>(p * :pct + 50) / 100</code>. <code>date ± int</code> décale en jours, <code>date - date</code> rend un nombre de jours. Un débordement n'enroule jamais : l'exécution s'arrête avec <code>overflow</code>, une division par zéro avec <code>division_by_zero</code>.</li>
+<li><strong>Durées.</strong> <code>interval '90 minutes'</code> (<code>second</code>, <code>minute</code>, <code>hour</code>, <code>day</code>), <code>:n * interval '1 minute'</code>, <code>timestamp ± interval</code>, <code>now() - t.created_at &gt;= interval '2 hours'</code>. <code>:day + interval '9 hours'</code> est 9 h ce jour-là, à l'heure locale. Pas de mois ni d'années.</li>
+<li><strong>Calendrier.</strong> <code>extract(hour from x)</code> (<code>year</code>, <code>month</code>, <code>day</code>, <code>hour</code>, <code>minute</code>, <code>second</code>, <code>dow</code>, <code>epoch</code>) et <code>date(x)</code> lisent le fuseau de l'application ; <code>now()</code> est à la seconde.</li>
+<li><strong>Texte.</strong> <code>a || b</code> (un côté <code>text</code>, l'autre peut être un nombre, une date, un instant ou une énumération), <code>lower</code>, <code>upper</code>, <code>trim</code>, <code>length</code> (en caractères), <code>lpad(x, n, 'c')</code>.</li>
+<li><strong>Recherche.</strong> <code>contains(t, motif)</code> (sous-chaîne exacte : <code>contains(lower(n.title), lower(:q))</code> pour ignorer la casse), <code>starts_with(t, p)</code>, <code>only(:code, 'ABCDEF0123456789')</code> (chaque caractère est dans la liste). Ni <code>like</code>, ni expression régulière.</li>
+<li><strong>Conditions.</strong> <code>case when ... then ... [else ...] end</code>, évalué dans l'ordre et sans calculer les autres branches ; <code>coalesce(a, b)</code>.</li>
+<li><strong>Fonctions nommées.</strong> <code>function</code> nomme une expression de tout type, comme <code>predicate</code> nomme une condition. Son corps ne lit que ses paramètres ; un argument peut être un agrégat (<code>euros(sum(l.unit_cents))</code>).</li>
+<li><strong>Index.</strong> Un calcul qui ne lit aucune colonne de la table filtrée borne l'index comme un paramètre : <code>t.due &gt;= today() - 7</code>. Un calcul sur une colonne (<code>t.due + 7 &gt;= today()</code>) filtre après lecture.</li>
+</ul>
+
+<h2 id="actions">Actions</h2>
+<p>Une action est une transaction : tout réussit ou rien n'est écrit.</p>
+{{#code lingot}}
+action add_item(list_id id, title text) as
+begin
+  check length(trim(:title)) between 1 and 200 else 'title_length';
+  let n = select count(*) from items i where i.list_id = :list_id;
+  check :n < 500 else 'list_full' status 409;
+  let item_id = insert into items (list_id, title, pos)
+                values (:list_id, trim(:title), :n) returning id;
+  return :item_id as id, '/items/' || :item_id as redirect;
+end;
+policy add_item: owns_list(:list_id);
+
+action clear_done(list_id id) as
+begin
+  let n = delete from items where list_id = :list_id and done = true;
+  return :n as deleted;
+end;
+policy clear_done: owns_list(:list_id);
+{{/code}}
+<div class="table-scroll">
+<table>
+<thead><tr><th>Instruction</th><th>Effet</th></tr></thead>
+<tbody>
+<tr><th><code>check &lt;cond&gt; else '&lt;code&gt;' [status n];</code></th><td>Arrête l'action et rend le code. <code>status</code> (400 par défaut, 403, 404, 409 ou 422) vaut pour l'API.</td></tr>
+<tr><th><code>insert into t (...) values (...)</code></th><td>Ou <code>insert ... select ...</code>. Suivi au besoin de <code>on conflict do nothing</code> ou <a href="/docs/data/#upsert"><code>on conflict (k) do update</code></a>.</td></tr>
+<tr><th><code>update t set ... where ...;</code></th><td>Le <code>where</code> est obligatoire et borné comme une vue. <code>set qty = qty + 1</code> lit la ligne modifiée.</td></tr>
+<tr><th><code>delete from t where ...;</code></th><td>Idem. Une suppression entraîne au plus 100 000 lignes dépendantes.</td></tr>
+<tr><th><code>let nom = ...;</code></th><td><code>insert ... returning id</code>, <code>select</code> d'une valeur (un agrégat, ou une colonne d'une ligne désignée par sa clé), une expression, <code>random_token()</code>, le nombre de lignes d'un <code>update</code> ou d'un <code>delete</code>, ou un <a href="/docs/access/#comptes">appel <code>auth_*</code></a>. Se lit ensuite par <code>:nom</code>.</td></tr>
+<tr><th><code>return &lt;expr&gt; as nom, ...;</code></th><td>Dernière instruction, facultative. Une valeur nommée <code>redirect</code> choisit la page qui suit un formulaire.</td></tr>
+</tbody>
+</table>
+</div>
+<ul>
+<li>Une lecture par <code>let ... = select</code> voit les écritures déjà faites par l'action. Un agrégat se lit par <code>let</code>, puis le <code>check</code> porte sur <code>:nom</code>.</li>
+<li>Après <code>check :x is not null else '...';</code>, <code>:x</code> n'est plus tenu pour possiblement nul.</li>
+<li><code>redirect</code> est un chemin local (il commence par <code>/</code>, sinon <code>invalid_redirect</code>) ; c'est le seul endroit où <code>||</code> accepte un <code>id</code>. Par l'API, c'est une clé ordinaire.</li>
+<li>Codes produits par Lingot : <code>invalid_param</code>, <code>unique_violation</code>, <code>foreign_key_violation</code>, <code>overflow</code>, <code>division_by_zero</code>, <code>too_costly</code>, et <code>file_too_large</code>, <code>file_empty</code> pour un fichier.</li>
+<li>Actions fournies : <code>auth_signup</code>, <code>auth_login</code>, <code>auth_logout</code>, <code>auth_create_token</code>, <code>auth_revoke_tokens</code> (voir <a href="/docs/access/">Accès et comptes</a>).</li>
+</ul>
+
+<h2 id="acces">Règles d'accès</h2>
+{{#code lingot}}
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy landing:        public;
+{{/code}}
+<p>Chaque vue et chaque action a exactement une règle : <code>public</code>, <code>authenticated</code>, <code>operator</code> (réservée à l'exploitant, voir <a href="/docs/runtime/#operateur">l'opérateur</a>) ou une condition qui dépend de <code>session.user_id</code>. Sans règle, rien ne compile. Un prédicat nomme une condition pour la réutiliser. Les règles sont courtes et regroupées : c'est la partie de la source qu'un humain relit.</p>
+
+<h3>Ce qu'une action peut écrire</h3>
+<p>Une règle dit qui peut lancer une action ; elle ne dit pas quelles lignes l'action touche. Lingot vérifie donc aussi chaque <code>update</code> et chaque <code>delete</code> : son <code>where</code> doit relier la ligne écrite à l'utilisateur, ou à un paramètre que la règle contrôle.</p>
+{{#code lingot}}
+-- Refusé (E0305) : n'importe quel utilisateur connecté supprimerait la note d'un autre.
+action delete_note(id id) as begin delete from notes where id = :id; end;
+policy delete_note: authenticated;
+{{/code}}
+{{#code lingot}}
+-- Admis : la ligne appartient à l'utilisateur.
+action delete_note(id id) as
+begin delete from notes where id = :id and owner = session.user_id; end;
+policy delete_note: authenticated;
+{{/code}}
+<p>Une écriture qui ne dépend pas de l'utilisateur (un stock, un compteur, une action d'administrateur) se déclare dans la règle : <code>policy restock: is_admin() unscoped (stock);</code>. La commande <code>lingot access</code> liste ces dérogations, pour qu'un humain les relise. La règle complète, avec les tables de membres et les tables d'autorité, est dans <a href="/docs/access/#ecritures">Accès et comptes</a>.</p>
+
+<h2 id="pages">Pages et API</h2>
+{{#code lingot}}
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, cursor text = null)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load notes    = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+                                 cursor => :cursor)
+  render "notebook.html" layout "base.html";
+
+page "/settings" () authenticated render "settings.html" layout "base.html";
+
+layout "base.html" load me = who();
+
+expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
+expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;
+{{/code}}
+<ul>
+<li>Les segments <code>&#123;nom&#125;</code> du chemin sont des paramètres sans défaut ; les autres viennent de la chaîne de requête. Une valeur vide vaut <code>null</code> ; une valeur mal formée donne 400, ou, avec <code>day date = null else 'bad_day'</code>, le défaut et ce code dans <code>request.error</code>.</li>
+<li><code>load</code> prend des arguments nommés : un paramètre de la page, un littéral ou <code>session.user_id</code>. Un <code>load</code> ne lit pas un autre <code>load</code>. <code>load b = all_bookings(...) or my_bookings(...)</code> prend la première vue que la règle admet.</li>
+<li>L'accès d'une page découle des vues qu'elle charge : un anonyme est renvoyé à la page de connexion, une règle refusée rend 403, une vue <code>returns one</code> vide rend 404. Une page sans <code>load</code> est publique, sauf <code>authenticated</code>.</li>
+<li><code>layout "base.html" load me = who();</code> charge pour chaque page de ce gabarit commun ce qu'il affiche (l'utilisateur courant, un menu). La vue est <code>public</code> ; une vue <code>returns one</code> sans ligne y laisse ses champs à <code>null</code>.</li>
+<li>Une page refusée (403, 404, 400) s'affiche dans la mise en page de l'application, avec ses seuls <code>load</code> du <code>layout</code>.</li>
+<li>Chemins réservés : <code>/_action/</code>, <code>/_lingot/</code>, <code>/api/</code>, <code>/static/</code>.</li>
+<li><code>cache interval '1 hour'</code>, avant <code>render</code>, rend une page publique cachable par un CDN : <a href="#site">site public</a>.</li>
+<li>L'API JSON s'authentifie par <code>Authorization: Bearer &lt;jeton&gt;</code>. Une vue rend <code>&#123;"rows": [...], "next_cursor": ...&#125;</code> ; une erreur rend <code>&#123;"error": &#123;"code": "..."&#125;&#125;</code>. Méthodes, forme des réponses et codes : <a href="/docs/data/#api">Données et API</a>.</li>
+</ul>
+
+<h2 id="gabarits">Gabarits</h2>
+<p>Du HTML avec quatre constructions : <code>&#123;&#123;chemin&#125;&#125;</code>, <code>&#123;&#123;#if&#125;&#125;</code>, <code>&#123;&#123;#each&#125;&#125;</code> et <code>&#123;&#123;&gt; nom&#125;&#125;</code> pour inclure <code>templates/_nom.html</code>.</p>
+{{#code html}}
+<h1>{{notebook.name}}</h1>
+
+<ul lingot-live>
+  {{#each notes.rows as n}}
+  <li><a href="/notes/{{n.id}}">{{n.title}}</a></li>
+  {{else}}
+  <li>Aucune note.</li>
+  {{/each}}
+</ul>
+
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+<form lingot-action="create_note">
+  <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+  {{#if request.error_field == 'title'}}
+  <input name="title" value="{{request.input.title}}" aria-invalid="true">
+  {{else}}
+  <input name="title">
+  {{/if}}
+  <button>Ajouter</button>
+</form>
+{{/code}}
+<ul>
+<li>Chemins : les noms des <code>load</code>, <code>params.&lt;nom&gt;</code>, <code>session.user_id</code>, <code>request.path</code>, <code>request.target</code> (le chemin et sa chaîne de requête), <code>request.section</code> (le premier segment de l'adresse de la page, sans la langue : <code>docs</code> sur <code>/en/docs/access/</code>) et <code>request.url</code> (l'adresse absolue sur <code>[seo] origin</code>). Une vue <code>returns one</code> est un objet (<code>&#123;&#123;note.title&#125;&#125;</code>) ; toute autre porte ses lignes dans <code>rows</code>, et une vue paginée son <code>next_cursor</code>.</li>
+<li>Conditions de <code>&#123;&#123;#if&#125;&#125;</code> : un chemin (faux si <code>null</code>, <code>false</code>, vide), <code>==</code>, <code>!=</code>, <code>and</code>, <code>or</code>, <code>not</code>. Pas de <code>&lt;</code> ni de <code>&gt;</code> : projetez le drapeau dans la vue.</li>
+<li>Toute valeur est échappée. Il n'existe aucune construction pour sortir du HTML brut. <code>&lt;script&gt;</code> et les attributs <code>on*</code> sont refusés à la compilation, comme toute interpolation dans <code>&lt;style&gt;</code>, <code>&lt;meta&gt;</code> (sauf le <code>content</code> de <code>&lt;meta name="description"&gt;</code>), <code>&lt;base&gt;</code> ou une animation SVG (<code>&lt;set&gt;</code>, <code>&lt;animate&gt;</code>...), qui pourrait réécrire un lien, et dans les attributs SVG qui acceptent <code>url(...)</code> (<code>fill</code>, <code>stroke</code>, <code>filter</code>, <code>mask</code>, <code>clip-path</code>, <code>cursor</code>, <code>marker-*</code>).</li>
+<li>Un attribut d'URL (<code>href</code>, <code>src</code>..., SVG et MathML compris : <code>&lt;use href&gt;</code>, <code>xlink:href</code>) commence par <code>/</code>, <code>?</code> ou <code>#</code> ; chaque valeur interpolée y est encodée.</li>
+<li>Un formulaire <code>lingot-action</code> reçoit de Lingot sa méthode, sa cible et son jeton CSRF. Chaque champ correspond à un paramètre de l'action, vérifié à la compilation. Succès : vers <code>lingot-then</code> (par défaut, la page courante), ou vers le <code>redirect</code> rendu par l'action.</li>
+<li>Après un échec, la page lit une fois <code>request.error</code> (le code), <code>request.error_field</code> (le paramètre en cause, quand il est connu) et <code>request.input.&lt;champ&gt;</code> (la saisie, jamais un mot de passe ni un fichier). Après un succès, <code>request.result.&lt;nom&gt;</code> porte ce que l'action a rendu.</li>
+<li>Un élément marqué <code>lingot-live</code> se met à jour seul quand une action écrit dans une table que la page lit : voir <a href="/docs/runtime/#direct">la mise à jour en direct</a>.</li>
+</ul>
+
+<h2 id="traductions">Traductions</h2>
+<p>Une application peut parler plusieurs langues : son texte vient alors de catalogues, un par langue, tous vérifiés à la compilation.</p>
+{{#code toml}}
+# lingot.toml : la première langue est celle par défaut
+[i18n]
+languages = "fr en"
+{{/code}}
+{{#code toml}}
+# messages/fr.toml ; messages/en.toml a les mêmes clés
+nav.home = "Accueil"
+lang.en = "English"
+note.by = "Note de {name}, le {at}"
+note.likes.one = "{count} j'aime"
+note.likes.other = "{count} j'aime"
+{{/code}}
+{{#code html}}
+<html lang="{{request.lang}}">
+<a href="/">{{t 'nav.home'}}</a>
+<p title="{{t 'note.by' name=n.author at=n.created_at}}">{{t 'note.likes' count=n.likes}}</p>
+<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>
+{{/code}}
+<ul>
+<li>Langues admises : <code>en</code>, <code>fr</code>, <code>de</code>, <code>es</code>, <code>it</code>, <code>pt</code>, <code>nl</code>, <code>ja</code>, <code>zh</code>, <code>ko</code>. Un catalogue <code>messages/&lt;code&gt;.toml</code> par langue : une ligne <code>clé = "texte"</code> par message, paramètres <code>&#123;nom&#125;</code>, aucune balise. Tout est échappé.</li>
+<li>Chaque clé existe dans chaque langue, avec les mêmes paramètres, et sert au moins une fois (E0228) ; une clé absente est signalée dans le catalogue à qui elle manque, avec le texte à traduire. Un appel donne tous les paramètres du message, chacun par un chemin (E0227).</li>
+<li>Pluriel : <code>clé.one</code> et <code>clé.other</code> (<code>ja</code>, <code>zh</code>, <code>ko</code> : <code>.other</code> seul), choisis par <code>count=</code>, un <code>int</code>. En français, 0 et 1 sont au singulier. <code>one</code> et <code>other</code> sont réservés à ces formes.</li>
+<li>Dans un message, les nombres et les dates s'écrivent selon la langue : <code>12 345</code> ou <code>12,345</code>, <code>8 décembre 2026 à 14:05</code> ou <code>December 8, 2026 at 2:05 PM</code>, au fuseau de l'application. Un booléen ou une énumération se traduisent en choisissant le message par <code>&#123;&#123;#if&#125;&#125;</code>.</li>
+<li>Langue d'une requête : celle choisie par le lien <code>/_lingot/lang/&lt;code&gt;</code> (un cookie, un an), sinon l'en-tête <code>Accept-Language</code> du navigateur, sinon la première. <code>&#123;&#123;request.lang&#125;&#125;</code> la donne et la réponse porte <code>Content-Language</code> (et <code>Vary: Cookie, Accept-Language</code>). Avec <code>[i18n] path = true</code>, la langue vient du chemin (<a href="#site">site public</a>). Le lien revient à <code>then</code>, un chemin du même site, réencodé s'il porte une espace ou un accent ; <code>&#123;&#123;request.target&#125;&#125;</code> garde la chaîne de requête, <code>&#123;&#123;request.path&#125;&#125;</code> non.</li>
+<li>Dans le contenu d'un élément, un paramètre texte est isolé (U+2068, U+2069) : un titre qui porte un caractère de sens d'écriture ne retourne pas le reste du message, même s'il ferme lui-même un isolement. Rien n'est ajouté dans <code>&lt;textarea&gt;</code>, <code>&lt;option&gt;</code> ni <code>&lt;title&gt;</code>, dont le contenu revient par le formulaire.</li>
+<li>À deux langues ou plus, un texte écrit en dur dans un gabarit (contenu, <code>alt</code>, <code>title</code>, <code>placeholder</code>, les <code>aria-*</code> qui portent du texte, <code>abbr</code>, <code>value</code> d'un bouton <code>&lt;input&gt;</code> ou d'un champ texte sans <code>name</code>, chaîne CSS montrée : <code>content</code>, <code>quotes</code>, <code>list-style</code>, <code>@counter-style</code>..., y compris par <code>attr()</code> ou <code>var()</code> ; <code>&amp;Eacute;</code> et <code>&amp;#69</code> comptent comme des lettres) ne compile pas (E0516), et <code>&lt;html&gt;</code> porte <code>lang="&#123;&#123;request.lang&#125;&#125;"</code> (E0515).</li>
+<li>Limites : les pages d'erreur de Lingot restent en anglais, pas de variante régionale (<code>fr-CA</code>) ni de langue à d'autres pluriels.</li>
+</ul>
+
+<h2 id="statiques">Fichiers statiques</h2>
+<p>Le dossier <code>static/</code>, à côté de <code>templates/</code>, est servi sous <code>/static/&lt;nom&gt;</code>.</p>
+{{#code html}}
+<link rel="stylesheet" href="/static/app.css">
+<img src="/static/logo.svg" alt="Logo">
+{{/code}}
+<ul>
+<li>Un dossier à plat. Extensions servies : <code>css</code>, <code>png</code>, <code>jpg</code>, <code>jpeg</code>, <code>gif</code>, <code>webp</code>, <code>avif</code>, <code>svg</code>, <code>ico</code>, <code>woff2</code>, <code>txt</code>. Ni HTML ni JavaScript. 2 Mio au plus par fichier.</li>
+<li>Le nom s'écrit en entier, sans <code>&#123;&#123;...&#125;&#125;</code>, et le fichier doit exister : sinon rien ne compile.</li>
+<li>L'attribut <code>style</code> et la balise <code>&lt;style&gt;</code> sont neutralisés par la politique de contenu : le style passe par une feuille de <code>static/</code>, ou par celle que Lingot produit (<a href="/docs/interface/">composants d'interface</a>).</li>
+</ul>
+
+<h2 id="site">Site public : langue dans le chemin, cache, fichiers à la racine</h2>
+<p>Pour un site qu'un moteur de recherche lit et qu'un CDN garde : une adresse stable par langue, des pages identiques pour tous, des fichiers comme <code>robots.txt</code> à la racine. L'exemple <code>examples/site/</code> les réunit.</p>
+{{#code toml}}
+[i18n]
+languages = "fr en"   # fr à la racine, en sous /en/
+path = true
+[seo]
+origin = "https://example.com"
+sitemap = true        # /sitemap.xml
+{{/code}}
+{{#code lingot}}
+page "/docs" () load posts = recent_posts() cache interval '1 hour' render "docs.html" layout "base.html";
+{{/code}}
+<ul>
+<li><strong>Langue dans le chemin.</strong> <code>/docs</code> sert la première langue, <code>/en/docs</code> l'anglais ; <code>/en</code> mène à <code>/en/</code> et <code>/fr/docs</code> à <code>/docs</code> (308). <code>request.lang</code> vient du chemin seul : ni cookie ni <code>Accept-Language</code>, et <code>/</code> n'est jamais redirigé selon le navigateur. Exige deux langues et <code>[seo] origin</code> (E0130).</li>
+<li><strong>Liens internes.</strong> <code>href="/docs"</code> est rendu <code>/en/docs</code> sur une page anglaise : Lingot préfixe les liens (<code>href</code>, <code>&lt;link rel="prev|next|alternate"&gt;</code>, <code>action</code> d'un formulaire GET, <code>formaction</code>, <code>lingot-then</code>) dont le chemin est celui d'une page. Le chemin est d'abord mis en forme normale (<code>/./docs</code>, <code>/p/../docs</code>, <code>/%64ocs</code> deviennent <code>/docs</code>) ; un <code>..</code> après une interpolation est refusé (E0502). <code>/static/</code>, <code>/api/</code>, <code>/_lingot/</code>, <code>/_action/</code>, un <code>download</code> et les fichiers de <code>public/</code> ne le sont jamais.</li>
+<li><strong>Changer de langue.</strong> <code>&lt;a href="/_lingot/lang/en"&gt;</code> mène à la même page dans l'autre langue : adresse reconstruite depuis la route reconnue et ses seuls paramètres déclarés, jamais depuis le chemin brut ; sur une page d'erreur, la racine de la langue. Écrit avec <code>?then=</code> ou une ancre, il est refusé (E0515).</li>
+<li><strong>Redirections.</strong> Toute adresse <code>Location</code> passe par un seul contrôle : un chemin local, sans <code>//</code>, <code>\</code> ni caractère de contrôle ; sinon la racine. Une requête dont le chemin contient <code>//</code>, <code>\</code> ou un segment <code>.</code> ou <code>..</code> (<code>%2E%2E</code> compris) rend 404 avant tout traitement.</li>
+<li><strong><code>canonical</code> et <code>hreflang</code>.</strong> Lingot écrit avant <code>&lt;/head&gt;</code> le lien <code>canonical</code> et un <code>alternate hreflang</code> par langue, <code>x-default</code> compris, en adresses absolues sur <code>origin</code> (jamais l'en-tête <code>Host</code>). Écrits à la main dans un gabarit, ils sont refusés (E0501). Une page dont le chemin commence par un code de langue ne compile pas (E0508).</li>
+<li><strong><code>cache interval '…'</code></strong>, avant <code>render</code>, d'une seconde à un jour, pour le cache partagé : <code>Cache-Control: public, max-age=0, must-revalidate, s-maxage=…</code> (un CDN garde la page, le navigateur la redemande et reçoit 304), <code>ETag</code> fort, aucun cookie. Le serveur garde la page rendue, compressée une fois, jusqu'à la fin de sa durée ou la prochaine écriture dans la base. Refusé (E0523) si la page peut changer d'un visiteur à l'autre : <code>authenticated</code>, vue non <code>public</code> ou qui lit <code>session.user_id</code>, <code>session.*</code>, <code>request.error</code>, <code>request.input</code>, <code>request.result</code>, formulaire <code>lingot-action</code>, zone <code>lingot-live</code>, langue ou thème tirés d'un cookie. Toute réponse qui pose un cookie repasse en <code>no-store</code>. L'analyse voit <code>session.user_id</code> partout, <code>order by</code>, <code>group by</code> et <code>filter (where …)</code> compris ; en défense de profondeur, une page <code>cache</code> est rendue comme pour un visiteur anonyme (aucune session lue) et ignore les paramètres de requête non déclarés.</li>
+<li><strong><code>public/</code></strong> est servi à la racine : <code>robots.txt</code>, <code>llms.txt</code>, <code>favicon.ico</code>, <code>.well-known/</code>, et des sous-dossiers sur trois niveaux (<code>public/fonts/a.woff2</code> à <code>/fonts/a.woff2</code>) ; sans <code>favicon.ico</code>, <code>/favicon.ico</code> rend 204 (405 pour une autre méthode que GET ou HEAD), et une page <code>/&#123;slug&#125;</code> ne le reçoit jamais. <code>public/</code> et <code>static/</code> sont de vrais dossiers : un lien symbolique est refusé (E0108). Extensions de <code>static/</code> et <code>xml</code>, 1 Mio par fichier, 50 fichiers ; un fichier à l'adresse d'une page ou d'un <code>download</code> ne compile pas (E0108). Réponse <code>public, no-cache</code> avec <code>ETag</code>.</li>
+<li><strong>Sitemap.</strong> <code>[seo] sitemap = true</code> sert <code>/sitemap.xml</code> : les pages <code>cache</code> sans paramètre de chemin, dans chaque langue, avec leurs <code>hreflang</code>.</li>
+<li><strong>Titre et description.</strong> Un bloc <code>&#123;&#123;#head&#125;&#125;&lt;title&gt;&#123;&#123;t 'docs.title'&#125;&#125;&lt;/title&gt;&lt;meta name="description" content="&#123;&#123;t 'docs.summary'&#125;&#125;"&gt;&#123;&#123;/head&#125;&#125;</code> dans la mise en page porte les valeurs par défaut ; celui d'une page les remplace. Il ne contient que <code>&lt;title&gt;</code>, <code>&lt;meta&gt;</code> et <code>&lt;link&gt;</code>, une fois, dans <code>&lt;head&gt;</code> pour la mise en page et au premier niveau pour une page, sans texte hors du titre (E0506). <code>&#123;&#123;t&#125;&#125;</code> et les valeurs sont admis dans le <code>content</code> de <code>description</code>, <code>og:title</code>, <code>og:description</code>, <code>og:url</code> (<code>&#123;&#123;request.url&#125;&#125;</code>), <code>og:site_name</code> et des textes <code>twitter:</code> ; écrit en dur, ce texte se traduit comme celui de la page (E0516).</li>
+<li><strong>Un gabarit par langue.</strong> Pour un contenu long rédigé, <code>templates/docs.fr.html</code> et <code>templates/docs.en.html</code> sont les deux versions de <code>docs.html</code> : la page nomme <code>docs.html</code>, Lingot rend la version de <code>request.lang</code>. Le texte s'y écrit en dur (E0516 ne lit pas une version). Lingot vérifie qu'il y a une version par langue et qu'elles ont les mêmes liens, formulaires, valeurs, boucles, inclusions et <code>&#123;&#123;#head&#125;&#125;</code> : seuls le texte, les ancres et les liens de langue changent (E0506). Un texte court que la mise en page répète reste au catalogue.</li>
+<li><strong>Page introuvable.</strong> <code>templates/404.html</code>, facultatif, remplace la phrase de Lingot pour une adresse inconnue : dans la mise en page, dans la langue du chemin, au statut 404. Toute page d'erreur porte <code>X-Robots-Tag: noindex</code>.</li>
+<li><strong>Section courante.</strong> <code>&lt;body class="s-&#123;&#123;request.section&#125;&#125;"&gt;</code>, ou <code>&#123;&#123;#if request.section == 'docs'&#125;&#125;</code> pour marquer le menu.</li>
+<li><strong>Barre finale.</strong> <code>page "/docs/"</code> est l'adresse <code>/docs/</code>, avec sa barre, comme sur un hébergeur statique ; <code>/docs</code> y mène (308).</li>
+<li>Limites : pas d'export statique, pas de purge du cache partagé.</li>
+</ul>
+<p><strong>Blocs de code.</strong> <code>&#123;&#123;#code lingot&#125;&#125; … &#123;&#123;/code&#125;&#125;</code> montre du code coloré à la compilation, sans JavaScript.</p>
+{{#code html}}
+<h2>{{t 'docs.views'}}</h2>
+{{#code lingot}}
+-- Coloré à la compilation : aucun JavaScript.
+view recent_posts() as select p.id, p.title from posts p order by p.id desc limit 20;
+{{/code}}
+{{/code}}
+<ul>
+<li>Langages : <code>lingot</code>, <code>html</code> (gabarits), <code>sh</code>, <code>toml</code>, <code>json</code>, <code>css</code>, et <code>text</code> sans couleur. Lingot écrit <code>&lt;pre class="code" data-lang="lingot"&gt;&lt;code&gt;</code> et <code>&lt;span class="t-k"&gt;</code> (mot-clé), <code>t-s</code> (chaîne), <code>t-c</code> (commentaire), <code>t-p</code> (paramètre, balise de gabarit) ; une application <code>[ui]</code> en reçoit le style, une autre les habille dans sa feuille.</li>
+<li>Le contenu est du texte littéral, échappé caractère par caractère : ni balise ni <code>&#123;&#123;...&#125;&#125;</code> n'y sont lues, un bloc n'écrit donc jamais de HTML. Le saut de ligne après la balise ouvrante et la ligne blanche avant la fermante sont retirés ; un bloc <code>&#123;&#123;#code&#125;&#125;</code> entier peut se montrer dans un autre.</li>
+<li>Le code n'est pas un texte à traduire : dans une application à plusieurs langues, E0516 ne le lit pas. Refusés (E0120) : langage absent ou inconnu, bloc jamais fermé, bloc dans un <code>&lt;p&gt;</code>, un lien, un titre ou <code>&lt;head&gt;</code> (un <code>&lt;pre&gt;</code> n'y va pas).</li>
+</ul>
+
+<h2 id="interface">Composants d'interface</h2>
+<p>Une application qui déclare <code>[ui]</code> pose ses composants en attribut sur l'élément HTML natif (<code>&lt;button ui="button outlined"&gt;</code>), avec les utilitaires de Tailwind 4 dans <code>class</code> ; Lingot vérifie les options, les libellés et les structures, et produit lui-même la feuille de style. La référence complète (<code>[ui]</code>, composants et options, codes d'erreur, modules JavaScript, thèmes, tri et pagination, icônes) est sur la page <a href="/docs/interface/">Composants d'interface</a> ; chaque composant est rendu dans le <a href="/components/">catalogue</a>.</p>
+
+<h2 id="fichiers">Fichiers téléversés</h2>
+{{#code lingot}}
+table attachments (
+  id id primary key,
+  note_id id not null references notes(id) on delete cascade,
+  doc file not null
+);
+
+action attach(note_id id, doc file) as
+begin
+  check file_type(:doc) in ('pdf', 'png', 'jpeg') else 'file_type';
+  insert into attachments (note_id, doc) values (:note_id, :doc);
+end;
+
+view attachment_file(id id) returns one as
+  select a.doc from attachments a where a.id = :id;
+
+download "/attachments/{id}" (id id) from attachment_file(id => :id);
+{{/code}}
+<ul>
+<li>Les règles d'accès de l'action et de la vue, obligatoires, sont omises de cet extrait.</li>
+<li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom. Une action dont chaque paramètre <code>file</code> est facultatif (<code>photo file = null</code>) s'expose aussi en API : la même action sert la page, qui envoie la photo, et l'API, qui ne l'envoie jamais (un champ JSON <code>photo</code> est refusé, 400 <code>invalid_param</code>).</li>
+<li><code>file_name</code>, <code>file_size</code> et <code>file_type</code> sont les seules lectures possibles d'un fichier dans une requête.</li>
+<li><code>download</code> sert le fichier en pièce jointe, sous la règle d'accès de la vue. Il n'est jamais affiché comme une page.</li>
+<li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite. Un fichier plus gros ramène au formulaire avec <code>file_too_large</code>, dans la mise en page, le texte saisi réécrit. Au-delà de <code>[uploads] max_request_bytes</code> (32 Mio), ou sans jeton de formulaire valide, la réponse est 413.</li>
+</ul>
+
+<h3 id="images">Images affichées dans la page</h3>
+<p>Un avatar ou la photo d'un message s'affichent par <code>&lt;img src&gt;</code> quand la route se termine par <code>as image</code>.</p>
+{{#code lingot}}
+table photos (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  pic file not null
+);
+
+action add_photo(pic file as image(1600)) as
+begin
+  insert into photos (pic) values (:pic);
+end;
+policy add_photo: authenticated;
+
+view photo_file(id id) returns one as select p.pic from photos p where p.id = :id;
+policy photo_file: exists (select 1 from photos p where p.id = :id and p.owner = session.user_id);
+
+download "/photos/{id}" (id id) from photo_file(id => :id) as image;
+{{/code}}
+{{#code html}}
+<img src="/photos/{{p.id}}" alt="{{p.name}}" width="160">
+{{/code}}
+<ul>
+<li>La route sert l'image en ligne, seulement si son contenu commence comme un png, un jpeg, un gif ou un webp. Tout autre fichier, SVG et PDF compris, répond 404 : un fichier piégé n'est jamais lu comme une page ni comme un script.</li>
+<li>La règle de la vue est jugée à chaque requête, comme pour un téléchargement : visiteur anonyme renvoyé à la connexion, 403, 404.</li>
+<li>Le navigateur garde l'image et la revalide à chaque affichage (<code>ETag</code>, 304 si elle n'a pas changé). Un cache partagé ne la garde que si la vue est <code>public</code> et ne lit pas <code>session.user_id</code> : une image privée reste privée.</li>
+<li>Un <code>&lt;img src&gt;</code> vers un <code>download</code> sans <code>as image</code> ne compile pas (E0513).</li>
+<li>La taille d'affichage se règle dans le gabarit ou la feuille de style.</li>
+</ul>
+
+<h3 id=reduction>Images réduites à l'envoi</h3>
+<p>Une photo de téléphone pèse de 3 à 12 Mo et porte dans ses métadonnées la position GPS où elle a été prise. Un paramètre déclaré <code>file as image(1600)</code> reçoit l'image réduite, avant que l'action ne s'exécute :</p>
+<ul>
+<li>JPEG, PNG ou WebP, reconnus au contenu, jusqu'à <code>[uploads] max_image_input_bytes</code> (16 Mio par défaut). Le navigateur d'un iPhone convertit sa photo HEIC en JPEG quand le champ porte <code>accept="image/jpeg,image/png,image/webp"</code>.</li>
+<li>L'image est ramenée dans un carré de 1600 × 1600 px, proportions gardées, jamais agrandie, et redressée selon son orientation EXIF.</li>
+<li>Aucune métadonnée n'est gardée : ni position GPS, ni appareil, ni date. Seul le profil de couleur reste, reconstruit avec ses seules balises de couleur : ni description, ni fabricant, ni modèle d'écran. Un profil illisible est retiré.</li>
+<li>Elle est rangée en JPEG, ou en PNG si elle est transparente, et doit tenir dans <code>max_file_bytes</code>. Le nom <code>IMG_0042.HEIC</code> devient <code>IMG_0042.jpg</code>.</li>
+<li>GIF, HEIC, SVG, PDF, image animée, fichier tronqué, JPEG dont l'en-tête annonce plus d'image que le fichier n'en contient : <code>not_an_image</code>. Fichier trop lourd, plus de 50 millions de pixels, réduction qui demanderait plus de 64 Mio, ou image réduite trop lourde : <code>file_too_large</code>. La personne revient au formulaire, son texte réécrit.</li>
+<li>La règle de l'action est jugée avant tout décodage. Chaque image est réduite par un processus à part, borné en mémoire, en temps (10 s) et en nombre (un par cœur, quatre au plus, et pas plus que la mémoire du conteneur n'en tient) : une image piégée ne peut ni arrêter le serveur ni épuiser sa mémoire. Une photo de 12 Mpx se réduit en 0,16 s.</li>
+<li>Le formulaire entier doit tenir dans <code>[uploads] max_request_bytes</code> : sinon <code>lingot check</code> refuse (E0130) et propose la valeur.</li>
+<li>Un avatar : <code>avatar file as image(256)</code>. De 16 à 4096 px.</li>
+</ul>
+
+<h3 id="exports">Exports CSV et documents imprimables</h3>
+<p>Une liste se télécharge pour Excel ou LibreOffice quand une route <code>download</code> se termine par <code>as csv</code>.</p>
+{{#code lingot}}
+view my_entries(q text = null) as
+  select e.id, e.created_at, e.label, e.amount
+  from entries e
+  where e.owner = session.user_id and (:q is null or contains(lower(e.label), lower(:q)))
+  order by e.created_at desc, e.id desc
+  page 500;
+policy my_entries: authenticated;
+
+download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
+{{/code}}
+{{#code html}}
+<a href="/exports/entries.csv?q={{params.q}}" download>CSV</a>
+{{/code}}
+<ul>
+<li>La vue est une liste (<code>page n</code> : toutes les pages sont lues ; ou <code>limit n</code>), une valeur par colonne. Le dernier segment du chemin est le nom du fichier, écrit en dur : minuscules, chiffres, <code>.</code>, <code>_</code>, <code>-</code>, fini par <code>.csv</code>. Aucun nom de fichier ne vient d'une donnée.</li>
+<li>L'accès est celui de la vue, jugé avant le premier octet : visiteur anonyme renvoyé à la connexion, 403, 400, code d'un <code>check</code>.</li>
+<li>UTF-8 avec BOM (les accents s'ouvrent justes dans Excel), fins de ligne CRLF, guillemets selon la RFC 4180. Dans une application traduite, l'en-tête de chaque colonne est le message <code>csv.&lt;vue&gt;.&lt;colonne&gt;</code>, et en français, allemand, espagnol, italien, portugais ou néerlandais le séparateur est <code>;</code> et la virgule décimale, comme Excel l'attend.</li>
+<li>Une cellule qui commence par <code>=</code>, <code>+</code>, <code>-</code>, <code>@</code>, une tabulation ou une fin de ligne est écrite <code>"'=..."</code> : le tableur l'affiche, il ne l'exécute jamais.</li>
+<li>Lu par paquets de 1 000 lignes, la mémoire du serveur ne dépend pas du volume : un million de lignes (70 Mo) partent en une seconde, sous 40 Mio. Au-delà de <code>[server] max_export_rows</code> (un million), le téléchargement échoue au lieu de livrer un fichier tronqué. Huit exports à la fois, deux par compte.</li>
+</ul>
+<p>Un document à imprimer (facture, fiche, relevé) est une page ordinaire avec une feuille d'impression dans <code>static/</code>. Le navigateur coupe les pages et enregistre en PDF (Ctrl+P). Lingot ne produit pas de PDF côté serveur : une bibliothèque PDF demanderait son propre moteur de mise en page et ses polices, que le navigateur a déjà.</p>
+{{#code css}}
+@page { size: A4; margin: 15mm; }
+@media print {
+  header, nav, form { display: none; }
+  tr, .line { break-inside: avoid; }
+  .invoice + .invoice { break-before: page; }
+}
+{{/code}}
+
+<h2 id="erreurs">Erreurs du compilateur</h2>
+<p>Chaque erreur a un code stable, une position, un message en anglais et un champ <code>fix</code> qui dit quoi écrire. <code>lingot check app --json</code> les rend dans une forme lisible par un agent, et le serveur MCP sert une fiche par code (<code>lingot://erreurs/E0305</code>) : cause, exemple fautif, exemple corrigé.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Plage</th><th>Famille</th></tr></thead>
+<tbody>
+<tr><th>E01xx</th><td>Syntaxe, fichiers, <code>lingot.toml</code></td></tr>
+<tr><th>E02xx</th><td>Noms et types</td></tr>
+<tr><th>E03xx</th><td>Accès : règle absente, en double, qui ne dépend pas de l'utilisateur, écriture non couverte, <code>operator</code></td></tr>
+<tr><th>E04xx</th><td>Performance : parcours complet, vue non bornée, tri, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
+<tr><th>E05xx</th><td>Pages, gabarits, formulaires, composants, classes et cache (E0517 à E0523)</td></tr>
+<tr><th>E06xx</th><td>Routes : <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
+<tr><th>E07xx à E09xx</th><td>Migrations, effets externes, écritures par lots</td></tr>
+</tbody>
+</table>
+</div>
+<p class="next"><a href="/docs/interface/">Page suivante : Composants d'interface</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#types">Lexique et types</a></li><li><a href="#tables">Tables</a></li><li><a href="#vues">Vues</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#acces">Règles d'accès</a></li><li><a href="#pages">Pages et API</a></li><li><a href="#gabarits">Gabarits</a></li><li><a href="#traductions">Traductions</a></li><li><a href="#statiques">Fichiers statiques</a></li><li><a href="#site">Site public : langue dans le chemin, cache, fichiers à la racine</a></li><li><a href="#interface">Composants d'interface</a></li><li><a href="#fichiers">Fichiers téléversés</a></li><li><a href="#erreurs">Erreurs du compilateur</a></li></ul></nav></div>

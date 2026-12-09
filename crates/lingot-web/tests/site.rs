@@ -264,7 +264,10 @@ async fn a_cached_page_is_public_revalidated_and_sets_no_cookie() {
     let s = start("cache").await;
     let first = get(s.port, "/en/docs", &[]).await;
     assert_eq!(first.status, 200);
-    assert_eq!(first.header("cache-control"), Some("public, max-age=3600"));
+    assert_eq!(
+        first.header("cache-control"),
+        Some("public, max-age=0, must-revalidate, s-maxage=3600")
+    );
     let etag = first.header("etag").unwrap().to_string();
     assert!(etag.starts_with('"') && !etag.starts_with("W/"), "{etag}");
     assert!(first.cookies().is_empty(), "{}", first.head);
@@ -277,7 +280,10 @@ async fn a_cached_page_is_public_revalidated_and_sets_no_cookie() {
     let fresh = get(s.port, "/en/docs", &[("if-none-match", &etag)]).await;
     assert_eq!(fresh.status, 304);
     assert!(fresh.body.is_empty());
-    assert_eq!(fresh.header("cache-control"), Some("public, max-age=3600"));
+    assert_eq!(
+        fresh.header("cache-control"),
+        Some("public, max-age=0, must-revalidate, s-maxage=3600")
+    );
     // Corps compressé : un autre `ETag`.
     let gz = get(s.port, "/en/docs", &[("accept-encoding", "gzip")]).await;
     let gz_tag = gz.header("etag").unwrap();

@@ -148,6 +148,8 @@ pub struct Live {
     secrets: HashMap<String, String>,
     /// Compteurs de la supervision, une entrée par route déclarée.
     pub routes: Arc<crate::monitor::Routes>,
+    /// Réponses gardées des pages `cache` (rapport n° 52, B3).
+    page_cache: crate::pagecache::PageCache,
 }
 
 /// Curseur donné au moteur quand celui de la requête n'est pas signé pour
@@ -267,6 +269,7 @@ impl Live {
             publics,
             gate,
             secrets: secrets.into_iter().collect(),
+            page_cache: Default::default(),
         }
     }
 
@@ -567,6 +570,8 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 /// 404 dans la mise en page coûterait ses lectures à chaque onglet ouvert.
 fn no_favicon() -> Resp {
     let mut r = base(StatusCode::NO_CONTENT, "image/x-icon", Bytes::new());
+    // Sans corps, pas de type (rapport n° 52, m4).
+    r.headers_mut().remove(header::CONTENT_TYPE);
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
     r
@@ -592,40 +597,63 @@ fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     r
 }
 
-/// Une page `cache` (9 décembre 2026) : `Cache-Control: public` avec sa
-/// durée, un `ETag` fort sur le corps envoyé (`-gz` pour la forme
-/// compressée, qui est un autre corps), 304 si le client l'a déjà. Le corps
-/// ne varie pas d'un visiteur à l'autre : ni jeton CSRF, ni session, ni
-/// message d'action (vérifié à la compilation, E0523).
-fn cached_page(headers: &HeaderMap, secs: u32, body: String, extra: impl FnOnce(&mut Resp)) -> Resp {
-    let digest = lingot_exec::auth::sha256(body.as_bytes());
-    let mut hex = String::with_capacity(34);
-    for b in &digest[..10] {
-        hex.push_str(&format!("{b:02x}"));
+/// Une page `cache` (9 décembre 2026), servie depuis sa réponse gardée
+/// (rapport n° 52, B3) : un `ETag` fort sur le corps envoyé (`-gz` pour la
+/// forme compressée, qui est un autre corps), 304 si le client l'a déjà.
+/// Le corps ne varie pas d'un visiteur à l'autre : ni jeton CSRF, ni
+/// session, ni message d'action (vérifié à la compilation, E0523).
+///
+/// Rapport n° 52, B2 : un cache partagé (CDN) la garde la durée déclarée
+/// (`s-maxage`) ; le navigateur la revalide à chaque usage (`max-age=0,
+/// must-revalidate`), 304 tant qu'elle n'a pas changé : un redéploiement
+/// se voit tout de suite, sauf à travers un CDN qui la garde encore.
+/// `Content-Language` est posé par l'appelant, qui connaît le programme.
+fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry) -> Resp {
+    let gzip = page.gzip.as_ref().filter(|_| accepts_gzip(headers));
+    let etag = if gzip.is_some() {
+        format!("\"{}-gz\"", page.hex)
+    } else {
+        format!("\"{}\"", page.hex)
+    };
+    let mut r = html(
+        if etag_matches(headers, &etag) {
+            StatusCode::NOT_MODIFIED
+        } else {
+            StatusCode::OK
+        },
+        String::new(),
+    );
+    if r.status() == StatusCode::OK {
+        match gzip {
+            Some(gz) => {
+                *r.body_mut() = Full::new(gz.clone());
+                r.headers_mut()
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+            }
+            None => *r.body_mut() = Full::new(page.body.clone()),
+        }
     }
-    let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
-    let etag = if gzip {
-        format!("\"{hex}-gz\"")
-    } else {
-        format!("\"{hex}\"")
-    };
-    let mut r = if etag_matches(headers, &etag) {
-        let mut r = html(StatusCode::NOT_MODIFIED, String::new());
-        r.headers_mut()
-            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-        r
-    } else {
-        html_negotiated(headers, StatusCode::OK, body)
-    };
-    extra(&mut r);
     let h = r.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age={secs}")) {
+    h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age=0, must-revalidate, s-maxage={secs}")) {
         h.insert(header::CACHE_CONTROL, v);
     }
     if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
     }
     r
+}
+
+/// Rend gardable le corps d'une page `cache` : son empreinte (SHA-256,
+/// 10 octets) et sa forme compressée, une fois, au niveau le plus haut.
+fn keep_page(body: String, lang: usize) -> crate::pagecache::Entry {
+    let digest = lingot_exec::auth::sha256(body.as_bytes());
+    let mut hex = String::with_capacity(20);
+    for b in &digest[..10] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let gzip = (body.len() >= HTML_GZIP_MIN).then(|| Bytes::from(lingot_ui::gzip::gzip(body.as_bytes())));
+    crate::pagecache::Entry::new(hex, Bytes::from(body), gzip, lang)
 }
 
 /// Garde de dernière main (9 décembre 2026) : une réponse qui pose un
@@ -1054,6 +1082,9 @@ pub(crate) fn error_why(status: StatusCode, reason: &str, hint: &str) -> Resp {
     body.push_str("</body></html>");
     let fallback = status.as_str().to_string();
     let mut r = mark(html(status, body), if reason.is_empty() { &fallback } else { reason });
+    // Rapport n° 52, B1 : une page d'erreur n'est jamais indexée.
+    r.headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     r.extensions_mut().insert(ErrorMain(main));
     r
 }
@@ -1961,7 +1992,17 @@ impl App {
             lang,
             theme,
         }
-        .template(&el.template, el.nvars);
+        .template(
+            // Rapport n° 52, B1 : la page « introuvable » de l'application.
+            match &el.not_found {
+                Some((ops, _)) if resp.status() == StatusCode::NOT_FOUND => ops,
+                _ => &el.template,
+            },
+            match &el.not_found {
+                Some((_, nvars)) if resp.status() == StatusCode::NOT_FOUND => *nvars,
+                _ => el.nvars,
+            },
+        );
         let body = with_theme(program, theme, body);
         let (parts, _) = resp.into_parts();
         let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
@@ -2034,7 +2075,11 @@ impl App {
         // avant tout traitement (préfixe de langue compris). Aucune route n'a
         // de segment vide, et un navigateur lit `//hôte` et `/\hôte` comme
         // une autre origine : jamais de redirection vers lui.
-        let malformed = path.contains("//") || path.contains('\\');
+        // Rapport n° 52, m3 : un segment `.` ou `..`, même écrit `%2E%2E`,
+        // que le navigateur résout (norme URL de WHATWG) : aucune page n'en
+        // a, et un lien de langue ou un `canonical` qui le recopierait
+        // mènerait ailleurs.
+        let malformed = path.contains("//") || path.contains('\\') || path.split('/').any(crate::text::dot_segment);
         let (lang, route_path, moved) = match lang_path(&live.program, &path) {
             _ if malformed => (0, path.clone(), None),
             LangPath::At(i, p) => (i, p.to_string(), None),
@@ -2050,6 +2095,17 @@ impl App {
             Some(_) if matches!(verb, Some(Verb::Get)) => Found::None,
             _ => found,
         };
+        // Rapport n° 52, m4 : `/favicon.ico` passe avant une page à
+        // paramètre (`/{slug}`), qui chargerait ses vues à chaque onglet ;
+        // une page littérale `/favicon.ico` ou `public/favicon.ico` reste
+        // prioritaire.
+        let favicon = path == "/favicon.ico"
+            && !match live.router.find(&path, Some(Verb::Get)) {
+                Found::Hit(Target::Public(_) | Target::Download(_), _) => true,
+                Found::Hit(Target::Page(i), _) => live.program.pages[i].segs.iter().all(|s| matches!(s, Seg::Lit(_))),
+                _ => false,
+            };
+        let found = if favicon { Found::None } else { found };
         // Barre finale (9 décembre 2026) : `/docs` mène à la page `/docs/`
         // quand seule celle-ci existe, par 308, comme un hébergeur statique.
         let slash = match &found {
@@ -2093,7 +2149,9 @@ impl App {
             Found::None if slash.as_deref().is_some_and(crate::text::location_ok) => {
                 redirect_with(StatusCode::PERMANENT_REDIRECT, slash.as_deref().unwrap_or("/"))
             }
-            Found::None if path == "/favicon.ico" && matches!(verb, Some(Verb::Get)) => no_favicon(),
+            Found::None if favicon && matches!(verb, Some(Verb::Get)) => no_favicon(),
+            // Comme un fichier de `public/` : `GET` et `HEAD` seulement.
+            Found::None if favicon => wrong_method(1),
             Found::None => no_route(req.headers()),
             // Le tableau de bord : jamais public. Sans le secret de
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une
@@ -2647,6 +2705,18 @@ impl App {
             }
             None => query,
         };
+        // Rapport n° 52, B3 : la réponse gardée, tant qu'aucune écriture
+        // n'est venue et que sa durée court. Lue avant le rendu, la
+        // génération rend l'entrée échue si une écriture arrive pendant.
+        let generation = self.generation.load(Ordering::Acquire);
+        let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
+        if let (Some(secs), Some(key)) = (page.cache, &cache_key)
+            && let Some(kept) = live.page_cache.get(key, generation)
+        {
+            let mut resp = cached_page(headers, secs, &kept);
+            content_language(program, kept.lang, &mut resp);
+            return resp;
+        }
         let Loaded {
             client,
             params,
@@ -2747,9 +2817,13 @@ impl App {
             body
         };
         let body = with_ui_scripts(program, body);
-        if let Some(secs) = page.cache {
+        if let (Some(secs), Some(key)) = (page.cache, cache_key) {
             // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
-            return cached_page(headers, secs, body, |r| content_language(program, lang, r));
+            let kept = keep_page(body, lang);
+            let mut resp = cached_page(headers, secs, &kept);
+            content_language(program, kept.lang, &mut resp);
+            live.page_cache.put(key, generation, secs, kept);
+            return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
         content_language(program, lang, &mut resp);
@@ -4573,11 +4647,14 @@ mod tests {
     #[test]
     fn a_response_that_sets_a_cookie_is_never_public() {
         let headers = HeaderMap::new();
-        let mut r = cached_page(&headers, 300, "<p>page</p>".into(), |_| {});
-        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        // Rapport n° 52, B2 : `s-maxage` pour le cache partagé, le
+        // navigateur revalide (règle changée, notée dans les décisions).
+        let mut r = cached_page(&headers, 300, &keep_page("<p>page</p>".into(), 0));
+        let public = "public, max-age=0, must-revalidate, s-maxage=300";
+        assert_eq!(r.headers()[header::CACHE_CONTROL], public);
         assert!(r.headers().contains_key(header::ETAG));
         never_public_with_cookie(&mut r);
-        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        assert_eq!(r.headers()[header::CACHE_CONTROL], public);
         set_cookie(&mut r, SESSION_COOKIE, "token", 3600, true);
         never_public_with_cookie(&mut r);
         assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");

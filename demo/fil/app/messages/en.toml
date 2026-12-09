@@ -1,5 +1,6 @@
 # Fil, in English. Same keys as messages/fr.toml.
 app.name = "Fil"
+app.description = "Fil: short posts, follows and replies."
 lang.fr = "Français"
 lang.en = "English"
 
