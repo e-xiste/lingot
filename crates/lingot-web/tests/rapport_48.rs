@@ -48,7 +48,7 @@ page \"/login\" () render \"login.html\" layout \"base.html\";
 page \"/\" (q text = null, sort text = null, cursor text = null, limit int = null)
   load items = items_or(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
   render \"home.html\" layout \"base.html\";
-page \"/items\" (q text = null, sort text = null, cursor text = null, limit int = null)
+page \"/items\" (q text = null, sort text = null, cursor text = null, limit int = null else 'bad_limit')
   load items = items_or(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
   render \"home.html\" layout \"base.html\";
 ";
@@ -237,4 +237,12 @@ async fn b4_sort_links_keep_the_path_and_only_declared_parameters() {
         h.starts_with("/items?") && h.contains("q=pub") && !h.contains("zz"),
         "{h}"
     );
+    // Un paramètre écarté par son `else 'code'` n'est pas recopié : le
+    // message ne reviendrait pas à chaque tri.
+    for bad in ["limit=abc", "limit=-1"] {
+        let r = get(s.port, &format!("/items?{bad}&q=pub")).await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        let h = sort_href(&r.body);
+        assert!(h.contains("q=pub") && !h.contains("limit"), "{bad}: {h}");
+    }
 }

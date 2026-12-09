@@ -384,12 +384,19 @@ struct Client<'a> {
     secure: bool,
 }
 
+/// Paramètres lus de l'adresse : valeurs, code du premier paramètre écarté
+/// par son `else 'code'`, rangs des paramètres écartés.
+type UrlParams<'p> = (Vec<Value>, Option<&'p str>, Vec<usize>);
+
 /// Ce que le rendu d'une page a lu avant de bâtir le HTML.
 struct Loaded<'h, 'p> {
     client: Client<'h>,
     params: Vec<Value>,
     /// Le code du premier paramètre mal formé qui porte `else 'code'`.
     soft: Option<&'p str>,
+    /// Rangs des paramètres écartés ainsi : les liens de tri et de
+    /// pagination ne les recopient pas (rapport n° 48, B4).
+    dropped: Vec<usize>,
     loads: Vec<LoadData>,
 }
 
@@ -782,9 +789,10 @@ fn url_params<'p>(
     pairs: &[(String, String)],
     enums: &[Vec<String>],
     else_codes: &'p [Option<String>],
-) -> Result<(Vec<Value>, Option<&'p str>), Resp> {
+) -> Result<UrlParams<'p>, Resp> {
     let mut params = Vec::with_capacity(defs.len());
     let mut soft = None;
+    let mut dropped = Vec::new();
     for (pi, def) in defs.iter().enumerate() {
         let from_path = path_params.iter().position(|p| *p == pi);
         let decoded;
@@ -810,12 +818,13 @@ fn url_params<'p>(
                 (None, Some(code)) => {
                     params.push(def.default.clone());
                     soft = soft.or(Some(code));
+                    dropped.push(pi);
                 }
                 _ => return Err(bad_param_page(&b)),
             },
         }
     }
-    Ok((params, soft))
+    Ok((params, soft, dropped))
 }
 
 fn error_page(status: StatusCode) -> Resp {
@@ -2062,7 +2071,7 @@ impl App {
                 "the query string is not valid percent-encoded UTF-8",
             ));
         };
-        let (params, mut soft) = match url_params(
+        let (params, mut soft, mut dropped) = match url_params(
             &page.params,
             &live.page_path_params[idx],
             segs,
@@ -2134,6 +2143,7 @@ impl App {
                             _ => match page.else_codes[pi].as_deref() {
                                 Some(code) => {
                                     soft = soft.or(Some(code));
+                                    dropped.push(pi);
                                     None
                                 }
                                 None => return Err(bad_param_page(&bad_limit(max))),
@@ -2208,6 +2218,7 @@ impl App {
             client,
             params,
             soft,
+            dropped,
             loads,
         })
     }
@@ -2244,6 +2255,7 @@ impl App {
             client,
             params,
             soft,
+            dropped,
             loads,
         } = match self.page_loads(live, idx, segs, query, headers, trace) {
             Ok(loaded) => loaded,
@@ -2315,7 +2327,7 @@ impl App {
             user: client.user,
             path,
             back: if safe_local(&back) { &back } else { "/" },
-            page_params: Some(&page.params),
+            page_params: Some((&page.params, &dropped)),
             error: error.as_deref(),
             result: &result,
             error_field: error_field.as_deref(),
@@ -2398,7 +2410,7 @@ impl App {
             &live.enums,
             &[],
         ) {
-            Ok((p, _)) => p,
+            Ok((p, _, _)) => p,
             Err(_) if anon => return self.login_redirect(live),
             Err(resp) => return resp,
         };

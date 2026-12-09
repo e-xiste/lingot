@@ -1981,15 +1981,7 @@ impl<'a> P<'a> {
             {
                 self.labelledby_refs.push((v.clone(), *sp));
             }
-            self.component_rules(
-                e,
-                *sp,
-                &name,
-                &seen_attrs,
-                has_multiple.is_some(),
-                id_value.as_deref(),
-                named,
-            )?;
+            self.component_rules(e, *sp, &name, &seen_attrs, id_value.as_deref(), named)?;
             // Tranche 3 (9 décembre 2026) : le calendrier améliore un champ
             // de date, et seulement hors d'une zone `lingot-live`.
             if e.classes.contains(&"ui-datepicker") {
@@ -3264,7 +3256,6 @@ impl<'a> P<'a> {
         sp: Span,
         element: &str,
         seen: &[String],
-        multiple: bool,
         id: Option<&str>,
         named: bool,
     ) -> TResult<()> {
@@ -3291,7 +3282,7 @@ impl<'a> P<'a> {
             );
         }
         if e.classes.contains(&"ui-select-filter") {
-            if multiple || has("size") {
+            if has("multiple") || has("size") {
                 return self.fail(
                     "E0517",
                     sp,

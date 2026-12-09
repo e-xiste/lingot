@@ -21,9 +21,10 @@ pub struct Render<'a> {
     pub path: &'a str,
     /// Chemin et chaîne de requête de la page : où revenir après une action.
     pub back: &'a str,
-    /// Paramètres déclarés de la page : les seuls que les liens de tri et
-    /// de pagination recopient (rapport n° 48, B4). `None` : tous.
-    pub page_params: Option<&'a [ParamDef]>,
+    /// Paramètres déclarés de la page, et rangs de ceux écartés par leur
+    /// `else 'code'` : les liens de tri et de pagination ne recopient que
+    /// les premiers, moins les seconds (rapport n° 48, B4). `None` : tous.
+    pub page_params: Option<(&'a [ParamDef], &'a [usize])>,
     pub error: Option<&'a str>,
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
@@ -188,7 +189,9 @@ impl<'a> Render<'a> {
             if v.is_empty()
                 || drop.contains(&k)
                 || set.iter().any(|s| s.0 == k)
-                || self.page_params.is_some_and(|ps| !ps.iter().any(|p| p.name == k))
+                || self.page_params.is_some_and(|(ps, dropped)| {
+                    ps.iter().position(|p| p.name == k).is_none_or(|i| dropped.contains(&i))
+                })
             {
                 continue;
             }
