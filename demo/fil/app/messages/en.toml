@@ -19,6 +19,9 @@ error.not_an_image = "This file is not a readable image (JPEG, PNG or WebP)."
 
 common.when = "{at}"
 common.next = "Next"
+common.newest = "Newest"
+common.first = "First"
+common.pages = "Pages"
 common.cancel = "Cancel"
 common.older = "Older"
 

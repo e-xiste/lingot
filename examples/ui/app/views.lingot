@@ -1,0 +1,17 @@
+-- Les pays, filtrés par nom et par région, triés par l'appelant : chaque
+-- colonne de `sort (...)` donne deux plans servis par un index.
+view countries_list(q text = null, region region = null) as
+  select c.id, c.flag, c.name, c.alpha2, c.alpha3, c.code, c.region, c.zones
+  from countries c
+  where (:q is null or contains(lower(c.name), lower(:q)))
+    and (:region is null or c.region = :region)
+  order by c.name, c.id
+  page 10 max 50 sort (name, alpha2, code, region, zones)
+  scan (countries);
+policy countries_list: public;
+
+-- Un pays.
+view country(id id) returns one as
+  select c.id, c.flag, c.name, c.official_name, c.alpha2, c.alpha3, c.code, c.region, c.zones, c.zone
+  from countries c where c.id = :id;
+policy country: public;

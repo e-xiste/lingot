@@ -24,4 +24,4 @@ dark = "auto"       # auto (prefers-color-scheme), light, dark
 - `ui="error"` suit juste son champ `ui` (sans champ ni bouton entre eux, E0518), avec un texte ; montré seulement dans le formulaire qui a échoué (même action, même ligne d'un `{{#each}}`), le champ marqué `aria-invalid`.
 - `class` : utilitaires Tailwind 4, préfixes `sm:` `md:` `lg:` `hover:` `focus-visible:` `dark:` (`dark = "auto"`) `print:`. Autre classe, interpolation, `ui-*` écrit : E0519. Texte atténué : `text-surface-500 dark:text-surface-400`.
 - Chaque page : `<html lang>`, `<title>` dans `<head>`, un `<h1>` hors `{{#if}}`/`{{#each}}` ; chaque `<img>` : `alt`, `width`, `height` entiers (E0520).
-- Budgets (E0521) : `max_css_bytes` 120000, `max_css_gzip_bytes` 16000 ; JavaScript d'une page `max_js_bytes` 24000, `max_js_gzip_bytes` 8000.
+- Budgets (E0521) : `max_css_bytes` 140000, `max_css_gzip_bytes` 19000 ; JavaScript d'une page `max_js_bytes` 24000, `max_js_gzip_bytes` 8000.

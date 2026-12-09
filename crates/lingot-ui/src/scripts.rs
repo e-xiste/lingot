@@ -23,25 +23,52 @@ pub struct Module {
 }
 
 /// Les modules, dans l'ordre où une page les charge.
-pub const MODULES: &[Module] = &[Module {
-    name: "combobox",
-    class: "ui-select-filter",
-    classes: &[
-        "ui-combobox",
-        "ui-combobox-fluid",
-        "ui-combobox-input",
-        "ui-combobox-list",
-        "ui-combobox-option",
-        "ui-combobox-group",
-        "ui-combobox-more",
-        "ui-combobox-chosen",
-        "ui-inputtext",
-        "ui-inputtext-sm",
-        "ui-inputtext-lg",
-        "ui-inputtext-fluid",
-    ],
-    js: include_str!("../data/js/combobox.js"),
-}];
+pub const MODULES: &[Module] = &[
+    Module {
+        name: "combobox",
+        class: "ui-select-filter",
+        classes: &[
+            "ui-combobox",
+            "ui-combobox-fluid",
+            "ui-combobox-input",
+            "ui-combobox-list",
+            "ui-combobox-option",
+            "ui-combobox-group",
+            "ui-combobox-more",
+            "ui-combobox-chosen",
+            "ui-inputtext",
+            "ui-inputtext-sm",
+            "ui-inputtext-lg",
+            "ui-inputtext-fluid",
+        ],
+        js: include_str!("../data/js/combobox.js"),
+    },
+    Module {
+        // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
+        // `<input type="date">` (`ui="input calendar"`), inactif au doigt
+        // (`pointer: coarse`) où le sélecteur natif reste.
+        name: "datepicker",
+        class: "ui-datepicker",
+        classes: &[
+            "ui-datepicker-wrap",
+            "ui-datepicker-fluid",
+            "ui-datepicker-button",
+            "ui-datepicker-panel",
+            "ui-datepicker-up",
+            "ui-datepicker-end",
+            "ui-datepicker-header",
+            "ui-datepicker-title",
+            "ui-datepicker-nav",
+            "ui-datepicker-prev",
+            "ui-datepicker-next",
+            "ui-datepicker-year",
+            "ui-datepicker-grid",
+            "ui-datepicker-footer",
+            "ui-datepicker-today",
+        ],
+        js: include_str!("../data/js/datepicker.js"),
+    },
+];
 
 /// Le module qu'appelle une classe de composant.
 pub fn for_class(class: &str) -> Option<&'static Module> {
@@ -80,5 +107,6 @@ mod tests {
             assert!(m.class.starts_with("ui-"));
         }
         assert_eq!(for_class("ui-select-filter").map(|m| m.name), Some("combobox"));
+        assert_eq!(for_class("ui-datepicker").map(|m| m.name), Some("datepicker"));
     }
 }

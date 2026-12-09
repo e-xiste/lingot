@@ -1,0 +1,669 @@
+/* Données et navigation (tranche 3, 9 décembre 2026). Styles adaptés de ceux
+   d'ExhaustiveUI (DataTable, Paginator, Breadcrumb, Steps, ProgressBar,
+   Skeleton, PanelMenu) aux éléments natifs que Lingot écrit ; jetons Aura.
+   MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026 PrimeTek. */
+
+/* Tableau de données. Lingot l'enveloppe d'un `<div>` qui défile en largeur
+   sur un petit écran. */
+/* `position: relative` : une bulle d'aide placée dans une cellule défile
+   avec le tableau au lieu d'élargir la page. */
+.ui-datatable-wrap {
+    position: relative;
+    overflow-x: auto;
+    max-width: 100%;
+}
+
+.ui-datatable {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+.ui-datatable > caption {
+    text-align: start;
+}
+
+.ui-datatable th {
+    padding: dt('datatable.header.cell.padding');
+    background: dt('datatable.header.cell.background');
+    color: dt('datatable.header.cell.color');
+    border-bottom: 1px solid dt('datatable.header.cell.border.color');
+    font-weight: dt('datatable.column.title.font.weight');
+    text-align: start;
+    white-space: nowrap;
+    transition:
+        background dt('datatable.transition.duration'),
+        color dt('datatable.transition.duration');
+}
+
+.ui-datatable td {
+    padding: dt('datatable.body.cell.padding');
+    border-bottom: 1px solid dt('datatable.body.cell.border.color');
+}
+
+.ui-datatable tbody tr {
+    background: dt('datatable.row.background');
+    color: dt('datatable.row.color');
+    transition: background dt('datatable.transition.duration');
+}
+
+.ui-datatable tbody tr:last-child td {
+    border-bottom: 0 none;
+}
+
+.ui-datatable-striped tbody tr:nth-child(even) {
+    background: dt('datatable.row.striped.background');
+}
+
+.ui-datatable-hover tbody tr:hover {
+    background: dt('datatable.row.hover.background');
+    color: dt('datatable.row.hover.color');
+}
+
+.ui-datatable-gridlines th,
+.ui-datatable-gridlines td {
+    border: 1px solid dt('datatable.border.color');
+    border-width: 0 1px 1px 0;
+}
+
+.ui-datatable-gridlines th:first-child,
+.ui-datatable-gridlines td:first-child {
+    border-inline-start-width: 1px;
+}
+
+.ui-datatable-gridlines tr:first-child th {
+    border-top-width: 1px;
+}
+
+.ui-datatable-sm th {
+    padding: dt('datatable.header.cell.sm.padding');
+}
+
+.ui-datatable-sm td {
+    padding: dt('datatable.body.cell.sm.padding');
+}
+
+.ui-datatable-lg th {
+    padding: dt('datatable.header.cell.lg.padding');
+}
+
+.ui-datatable-lg td {
+    padding: dt('datatable.body.cell.lg.padding');
+}
+
+/* En-tête collé : le `<div>` borne la hauteur et défile. */
+.ui-datatable-wrap:has(> .ui-datatable-sticky) {
+    max-height: min(70vh, 40rem);
+    overflow-y: auto;
+}
+
+.ui-datatable-sticky thead th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+}
+
+/* En-tête triable : un lien, et `aria-sort` sur la colonne triée. */
+.ui-datatable th.ui-datatable-sortable {
+    padding: 0;
+}
+
+.ui-datatable th[aria-sort] {
+    background: dt('datatable.header.cell.selected.background');
+    color: dt('datatable.header.cell.selected.color');
+}
+
+.ui-datatable-sort {
+    display: inline-flex;
+    align-items: center;
+    gap: dt('datatable.header.cell.gap');
+    width: 100%;
+    padding: dt('datatable.header.cell.padding');
+    color: inherit;
+    text-decoration: none;
+    outline-color: transparent;
+}
+
+.ui-datatable-sm .ui-datatable-sort {
+    padding: dt('datatable.header.cell.sm.padding');
+}
+
+.ui-datatable-lg .ui-datatable-sort {
+    padding: dt('datatable.header.cell.lg.padding');
+}
+
+.text-right > .ui-datatable-sort {
+    justify-content: flex-end;
+}
+
+.ui-datatable th.ui-datatable-sortable:not([aria-sort]):hover {
+    background: dt('datatable.header.cell.hover.background');
+    color: dt('datatable.header.cell.hover.color');
+}
+
+.ui-datatable-sort:focus-visible {
+    outline: dt('datatable.header.cell.focus.ring.width') dt('datatable.header.cell.focus.ring.style') dt('datatable.header.cell.focus.ring.color');
+    outline-offset: dt('datatable.header.cell.focus.ring.offset');
+}
+
+.ui-datatable-sort-icon {
+    flex-shrink: 0;
+    width: dt('datatable.sort.icon.size');
+    height: dt('datatable.sort.icon.size');
+    color: dt('datatable.sort.icon.color');
+}
+
+.ui-datatable-sort:hover .ui-datatable-sort-icon {
+    color: dt('datatable.sort.icon.hover.color');
+}
+
+th[aria-sort] .ui-datatable-sort-icon {
+    color: inherit;
+}
+
+/* Pagination : deux liens, la première page et la suivante. */
+.ui-paginator {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: dt('paginator.gap');
+    padding: dt('paginator.padding');
+    background: dt('paginator.background');
+    color: dt('paginator.color');
+    border-radius: dt('paginator.border.radius');
+}
+
+.ui-paginator > a {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-width: dt('paginator.nav.button.width');
+    height: dt('paginator.nav.button.height');
+    padding: 0 1rem;
+    border-radius: 2rem;
+    background: dt('paginator.nav.button.background');
+    color: dt('paginator.nav.button.color');
+    line-height: 1;
+    text-decoration: none;
+    user-select: none;
+    outline-color: transparent;
+    transition:
+        background dt('paginator.transition.duration'),
+        color dt('paginator.transition.duration'),
+        outline-color dt('paginator.transition.duration');
+}
+
+.ui-paginator > a[href]:hover {
+    background: dt('paginator.nav.button.hover.background');
+    color: dt('paginator.nav.button.hover.color');
+}
+
+.ui-paginator > a:focus-visible {
+    box-shadow: dt('paginator.nav.button.focus.ring.shadow');
+    outline: dt('paginator.nav.button.focus.ring.width') dt('paginator.nav.button.focus.ring.style') dt('paginator.nav.button.focus.ring.color');
+    outline-offset: dt('paginator.nav.button.focus.ring.offset');
+}
+
+.ui-paginator > a[aria-disabled='true'] {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.ui-paginator > a > svg:dir(rtl) {
+    transform: rotate(180deg);
+}
+
+/* État vide. Dans une cellule, il garde l'affichage d'une cellule. */
+.ui-empty {
+    padding: 2rem 1rem;
+    color: dt('text.muted.color');
+    text-align: center;
+}
+
+.ui-empty:not(td) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+td.ui-empty > * {
+    margin: 0.75rem auto 0;
+}
+
+td.ui-empty > :first-child {
+    margin-top: 0;
+}
+
+.ui-empty > svg {
+    display: block;
+    width: 2.5rem;
+    height: 2.5rem;
+    color: dt('text.muted.color');
+    opacity: 0.6;
+}
+
+/* Fil d'Ariane : une liste ordonnée, la page courante marquée. */
+.ui-breadcrumb {
+    overflow-x: auto;
+    scrollbar-width: none;
+}
+
+.ui-breadcrumb > ol {
+    display: flex;
+    align-items: center;
+    flex-wrap: nowrap;
+    gap: dt('breadcrumb.gap');
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ui-breadcrumb li {
+    display: flex;
+    align-items: center;
+    gap: dt('breadcrumb.gap');
+    white-space: nowrap;
+    color: dt('breadcrumb.item.color');
+}
+
+/* Le séparateur, un chevron dessiné par deux bordures. */
+.ui-breadcrumb li + li::before {
+    content: '';
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 1.5px solid dt('breadcrumb.separator.color');
+    border-top: 1.5px solid dt('breadcrumb.separator.color');
+    transform: rotate(45deg);
+    margin-inline-end: 0.15rem;
+}
+
+.ui-breadcrumb li + li:dir(rtl)::before {
+    transform: rotate(-135deg);
+}
+
+.ui-breadcrumb a {
+    display: flex;
+    align-items: center;
+    gap: dt('breadcrumb.item.gap');
+    border-radius: dt('breadcrumb.item.border.radius');
+    color: dt('breadcrumb.item.color');
+    text-decoration: none;
+    outline-color: transparent;
+    transition: color dt('breadcrumb.transition.duration');
+}
+
+.ui-breadcrumb a:hover {
+    color: dt('breadcrumb.item.hover.color');
+}
+
+.ui-breadcrumb a > svg {
+    color: dt('breadcrumb.item.icon.color');
+}
+
+.ui-breadcrumb a:hover > svg {
+    color: dt('breadcrumb.item.icon.hover.color');
+}
+
+.ui-breadcrumb a:focus-visible {
+    box-shadow: dt('breadcrumb.item.focus.ring.shadow');
+    outline: dt('breadcrumb.item.focus.ring.width') dt('breadcrumb.item.focus.ring.style') dt('breadcrumb.item.focus.ring.color');
+    outline-offset: dt('breadcrumb.item.focus.ring.offset');
+}
+
+.ui-breadcrumb [aria-current='page'] {
+    color: dt('breadcrumb.item.hover.color');
+    font-weight: 500;
+}
+
+/* Étapes : des numéros par compteur CSS ; celles avant l'étape courante
+   sont faites. */
+.ui-steps {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: ui-step;
+}
+
+.ui-steps > li {
+    position: relative;
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    align-items: center;
+    gap: dt('steps.item.link.gap');
+    min-width: 0;
+    counter-increment: ui-step;
+    color: dt('steps.item.label.color');
+    font-weight: dt('steps.item.label.font.weight');
+    text-align: center;
+}
+
+.ui-steps > li::before {
+    content: counter(ui-step);
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: dt('steps.item.number.size');
+    height: dt('steps.item.number.size');
+    border: 2px solid dt('steps.item.number.border.color');
+    border-radius: dt('steps.item.number.border.radius');
+    background: dt('steps.item.number.background');
+    color: dt('steps.item.number.color');
+    font-size: dt('steps.item.number.font.size');
+    font-weight: dt('steps.item.number.font.weight');
+    box-shadow: dt('steps.item.number.shadow');
+}
+
+/* Le trait jusqu'à l'étape suivante. */
+.ui-steps > li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: calc(dt('steps.item.number.size') / 2 - 1px);
+    inset-inline-start: calc(50% + dt('steps.item.number.size') / 2 + 0.5rem);
+    width: calc(100% - dt('steps.item.number.size') - 1rem);
+    border-top: 2px solid dt('steps.separator.background');
+}
+
+.ui-steps > li > a,
+.ui-steps > li > span {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: inherit;
+    text-decoration: none;
+    border-radius: dt('steps.item.link.border.radius');
+    outline-color: transparent;
+}
+
+.ui-steps > li > a:hover {
+    text-decoration: underline;
+}
+
+.ui-steps > li > a:focus-visible {
+    box-shadow: dt('steps.item.link.focus.ring.shadow');
+    outline: dt('steps.item.link.focus.ring.width') dt('steps.item.link.focus.ring.style') dt('steps.item.link.focus.ring.color');
+    outline-offset: dt('steps.item.link.focus.ring.offset');
+}
+
+.ui-steps > li[aria-current='step'] {
+    color: dt('steps.item.label.active.color');
+}
+
+.ui-steps > li[aria-current='step']::before {
+    border-color: dt('primary.color');
+    background: dt('steps.item.number.active.background');
+    color: dt('steps.item.number.active.color');
+}
+
+.ui-steps > li:has(~ li[aria-current='step'])::before {
+    border-color: dt('primary.color');
+    background: dt('primary.color');
+    color: dt('primary.contrast.color');
+}
+
+.ui-steps > li:has(~ li[aria-current='step'])::after {
+    border-color: dt('primary.color');
+}
+
+.ui-steps-vertical {
+    flex-direction: column;
+    gap: 1.5rem;
+}
+
+.ui-steps-vertical > li {
+    flex-direction: row;
+    text-align: start;
+}
+
+.ui-steps-vertical > li:not(:last-child)::after {
+    top: calc(dt('steps.item.number.size') + 0.25rem);
+    inset-inline-start: calc(dt('steps.item.number.size') / 2 - 1px);
+    width: 0;
+    height: calc(100% + 1.5rem - dt('steps.item.number.size') - 0.5rem);
+    border-top: 0 none;
+    border-inline-start: 2px solid dt('steps.separator.background');
+}
+
+.ui-steps-vertical > li:has(~ li[aria-current='step'])::after {
+    border-color: dt('primary.color');
+}
+
+/* Progression (`<progress>`) et jauge (`<meter>`) natives. */
+.ui-progressbar,
+.ui-meter {
+    display: block;
+    width: 100%;
+    height: 0.75rem;
+    border: 0 none;
+    border-radius: dt('progressbar.border.radius');
+    background: dt('progressbar.background');
+    overflow: hidden;
+    appearance: none;
+}
+
+.ui-progressbar::-webkit-progress-bar {
+    background: dt('progressbar.background');
+}
+
+.ui-progressbar::-webkit-progress-value {
+    background: dt('progressbar.value.background');
+    transition: width 0.6s ease-in-out;
+}
+
+.ui-progressbar::-moz-progress-bar {
+    background: dt('progressbar.value.background');
+}
+
+.ui-progressbar-success {
+    --ui-progress: dt('green.500');
+}
+
+.ui-progressbar-warn {
+    --ui-progress: dt('orange.500');
+}
+
+.ui-progressbar-danger {
+    --ui-progress: dt('red.500');
+}
+
+.ui-progressbar-success::-webkit-progress-value,
+.ui-progressbar-warn::-webkit-progress-value,
+.ui-progressbar-danger::-webkit-progress-value {
+    background: var(--ui-progress);
+}
+
+.ui-progressbar-success::-moz-progress-bar,
+.ui-progressbar-warn::-moz-progress-bar,
+.ui-progressbar-danger::-moz-progress-bar {
+    background: var(--ui-progress);
+}
+
+.ui-progressbar-sm,
+.ui-meter-sm {
+    height: 0.375rem;
+}
+
+.ui-progressbar-lg,
+.ui-meter-lg {
+    height: dt('progressbar.height');
+}
+
+/* Sans valeur : une bande qui passe, sauf mouvement réduit. */
+.ui-progressbar:indeterminate {
+    background: linear-gradient(90deg, transparent 0 35%, dt('progressbar.value.background') 35% 65%, transparent 65% 100%) dt('progressbar.background');
+    background-size: 200% 100%;
+}
+
+.ui-progressbar:indeterminate::-webkit-progress-bar {
+    background: transparent;
+}
+
+.ui-progressbar:indeterminate::-moz-progress-bar {
+    background: transparent;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ui-progressbar:indeterminate {
+        animation: ui-progressbar-indeterminate 1.6s linear infinite;
+    }
+}
+
+@keyframes ui-progressbar-indeterminate {
+    from {
+        background-position: 150% 0;
+    }
+    to {
+        background-position: -50% 0;
+    }
+}
+
+.ui-meter::-webkit-meter-bar {
+    height: 100%;
+    border: 0 none;
+    border-radius: 0;
+    background: dt('progressbar.background');
+}
+
+.ui-meter::-webkit-meter-optimum-value {
+    background: dt('green.500');
+}
+
+.ui-meter::-webkit-meter-suboptimum-value {
+    background: dt('orange.500');
+}
+
+.ui-meter::-webkit-meter-even-less-good-value {
+    background: dt('red.500');
+}
+
+.ui-meter::-moz-meter-bar {
+    background: dt('green.500');
+}
+
+.ui-meter:-moz-meter-sub-optimum::-moz-meter-bar {
+    background: dt('orange.500');
+}
+
+.ui-meter:-moz-meter-sub-sub-optimum::-moz-meter-bar {
+    background: dt('red.500');
+}
+
+/* Squelette : une forme grise qu'une lueur traverse. */
+.ui-skeleton {
+    position: relative;
+    display: block;
+    min-height: 1rem;
+    overflow: hidden;
+    background: dt('skeleton.background');
+    border-radius: dt('skeleton.border.radius');
+}
+
+.ui-skeleton-text {
+    height: 0.875rem;
+    min-height: 0;
+    border-radius: 0.25rem;
+}
+
+.ui-skeleton-circle {
+    border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ui-skeleton::after {
+        content: '';
+        position: absolute;
+        inset: 0;
+        transform: translateX(-100%);
+        background: linear-gradient(90deg, rgba(255, 255, 255, 0), dt('skeleton.animation.background'), rgba(255, 255, 255, 0));
+        animation: ui-skeleton 1.2s infinite;
+    }
+    .ui-skeleton:dir(rtl)::after {
+        animation-direction: reverse;
+    }
+}
+
+@keyframes ui-skeleton {
+    to {
+        transform: translateX(100%);
+    }
+}
+
+/* Menu latéral : des liens, des titres de groupe (`<p>`) et des
+   séparateurs (`<hr>`) ; la page courante marquée. */
+.ui-sidenav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: dt('panelmenu.panel.padding');
+    border: dt('panelmenu.panel.border.width') solid dt('panelmenu.panel.border.color');
+    border-radius: dt('panelmenu.panel.border.radius');
+    background: dt('panelmenu.panel.background');
+    color: dt('panelmenu.panel.color');
+    align-self: start;
+}
+
+.ui-sidenav > a {
+    display: flex;
+    align-items: center;
+    gap: dt('panelmenu.item.gap');
+    padding: dt('panelmenu.item.padding');
+    border-radius: dt('panelmenu.item.border.radius');
+    color: dt('panelmenu.item.color');
+    text-decoration: none;
+    outline-color: transparent;
+    transition:
+        background dt('panelmenu.transition.duration'),
+        color dt('panelmenu.transition.duration');
+}
+
+.ui-sidenav > a > svg {
+    color: dt('panelmenu.item.icon.color');
+}
+
+.ui-sidenav > a:hover {
+    background: dt('panelmenu.item.focus.background');
+    color: dt('panelmenu.item.focus.color');
+}
+
+.ui-sidenav > a:hover > svg {
+    color: dt('panelmenu.item.icon.focus.color');
+}
+
+.ui-sidenav > a:focus-visible {
+    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline-offset: -1px;
+}
+
+.ui-sidenav > a[aria-current='page'] {
+    background: dt('highlight.background');
+    color: dt('highlight.color');
+    font-weight: 500;
+}
+
+.ui-sidenav > a[aria-current='page'] > svg {
+    color: inherit;
+}
+
+.ui-sidenav > p {
+    padding: 0.5rem 0.75rem 0.25rem;
+    color: dt('text.muted.color');
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
+}
+
+.ui-sidenav > hr {
+    margin: 0.25rem 0;
+    border: 0 none;
+    border-top: 1px solid dt('panelmenu.panel.border.color');
+}

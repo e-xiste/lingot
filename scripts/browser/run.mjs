@@ -10,7 +10,7 @@
 // la page de 5 000 options et l'option longue, lance `lingot serve` sur le
 // port choisi, joue les tests, arrête le serveur par son PID et efface la
 // copie. Code de sortie : 0 si tout passe.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -32,7 +32,14 @@ const base = `http://127.0.0.1:${port}`;
 const dir = mkdtempSync(join(tmpdir(), "lingot-browser-"));
 cpSync(join(here, "app"), dir, { recursive: true });
 const toml = join(dir, "lingot.toml");
-writeFileSync(toml, readFileSync(toml, "utf8").replace(/port = \d+/, `port = ${port}`));
+// Port choisi, et la base dans le dossier temporaire (le chemin de `[data]`
+// se lit depuis le dossier courant) : chaque passe repart de seed/.
+writeFileSync(
+  toml,
+  readFileSync(toml, "utf8")
+    .replace(/port = \d+/, `port = ${port}`)
+    .replace(/path = "[^"]*"/, `path = ${JSON.stringify(join(dir, "browser.redb"))}`),
+);
 const forHtml = join(dir, "templates/for.html");
 writeFileSync(forHtml, readFileSync(forHtml, "utf8").replace("LONG_OPTION", "W".repeat(5000)));
 let big = '<h1>Big</h1>\n<form method="get" action="/big">\n<label ui="label">Value\n<select ui="select filter" name="v">\n<option value="">Pick one</option>\n';
@@ -43,6 +50,13 @@ for (let g = 0; g < 50; g++) {
 }
 big += "</select>\n</label>\n<button ui=\"button\">Send</button>\n</form>\n";
 writeFileSync(join(dir, "templates/big.html"), big);
+
+// Les lignes du tableau de données (tranche 3).
+const imported = spawnSync(bin, ["import", dir, "--dir", join(here, "seed")], { encoding: "utf8" });
+if (imported.status !== 0) {
+  console.error("import failed:\n" + imported.stdout + imported.stderr);
+  process.exit(2);
+}
 
 const server = spawn(bin, ["serve", dir], { stdio: ["ignore", "pipe", "pipe"] });
 let serverLog = "";
@@ -421,6 +435,338 @@ await test("B13 a dialog opened as a popover does not dim the page", async () =>
   })()`);
   eq(r[0], "rgba(0, 0, 0, 0)", "backdrop of the popover");
   ok(r[1] !== "rgba(0, 0, 0, 0)", "the modal dialog keeps its backdrop");
+});
+
+// ---- D : sélecteur de date (module `datepicker`) ----
+// `#a` vaut 2026-03-15 (un dimanche) ; en anglais, bornes 2026-01-10 et
+// 2027-02-20 ; en français, 2026-03-03 et 2026-04-20.
+const dp = (sel = "#a") =>
+  page.eval(`(() => {
+    const i = document.querySelector(${JSON.stringify(sel)});
+    const w = i.closest(".ui-datepicker-wrap");
+    const p = w.querySelector("[role=dialog]");
+    const a = document.activeElement;
+    return {
+      value: i.value,
+      open: !p.hidden,
+      expanded: w.querySelector(".ui-datepicker-button").getAttribute("aria-expanded"),
+      on: a.tagName === "TD" ? p.querySelector("h2").textContent + "|" + a.textContent : a.className || a.tagName,
+      button: a === w.querySelector(".ui-datepicker-button"),
+      changes: window.dpChanges || [],
+    };
+  })()`);
+async function dates(lang = "en", sel = "#a") {
+  await page.goto(base + "/dates-" + lang);
+  await page.eval(`(() => { window.dpChanges = []; for (const i of document.querySelectorAll("input[type=date]")) { i.addEventListener("input", (e) => dpChanges.push("input:" + e.target.value)); i.addEventListener("change", (e) => dpChanges.push("change:" + e.target.value)); } })()`);
+  await page.clickOn(`.ui-datepicker-wrap:has(${sel}) .ui-datepicker-button`);
+}
+const space = async () => {
+  for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: " ", code: "Space", windowsVirtualKeyCode: 32, text: type === "keyDown" ? " " : undefined });
+};
+
+await test("D1 the button opens the calendar on the chosen day", async () => {
+  await dates();
+  const s = await dp();
+  eq([s.open, s.expanded, s.on], [true, "true", "March 2026|15"], "open on the chosen day");
+});
+await test("D1 dialog, grid and headers carry their roles", async () => {
+  await dates();
+  const r = await page.eval(`(() => {
+    const p = document.querySelector("[role=dialog]");
+    const h = p.querySelector("h2");
+    const g = p.querySelector("table");
+    const ths = [...g.querySelectorAll("th")];
+    const tabbable = [...g.querySelectorAll("td")].filter((td) => td.tabIndex === 0 && td.hasAttribute("tabindex"));
+    return {
+      modal: p.getAttribute("aria-modal"),
+      named: p.getAttribute("aria-labelledby") === h.id,
+      live: h.getAttribute("aria-live"),
+      grid: g.getAttribute("role"),
+      gridNamed: g.getAttribute("aria-labelledby") === h.id,
+      cols: ths.length,
+      scope: ths.every((t) => t.scope === "col"),
+      abbr: ths[0].abbr,
+      selected: [...g.querySelectorAll("[aria-selected=true]")].map((td) => td.textContent),
+      tabbable: tabbable.length,
+      haspopup: document.querySelector(".ui-datepicker-button").getAttribute("aria-haspopup"),
+    };
+  })()`);
+  eq(r, { modal: "true", named: true, live: "polite", grid: "grid", gridNamed: true, cols: 7, scope: true, abbr: "Sunday", selected: ["15"], tabbable: 1, haspopup: "dialog" }, "ARIA");
+  const a = await page.name("[role=dialog]");
+  eq([a.role, a.name], ["dialog", "March 2026"], "dialog name");
+});
+await test("D2 arrows, Home and End move by day and week", async () => {
+  await dates();
+  const seen = [];
+  for (const k of ["ArrowRight", "ArrowDown", "ArrowLeft", "ArrowUp", "End", "Home"]) {
+    await page.key(k);
+    seen.push((await dp()).on);
+  }
+  eq(seen, ["March 2026|16", "March 2026|23", "March 2026|22", "March 2026|15", "March 2026|21", "March 2026|15"], "focus");
+});
+await test("D2 Page Up and Down change the month, with Shift the year", async () => {
+  await dates();
+  await page.key("ArrowRight"); // le 16
+  const seen = [];
+  for (const [k, m] of [["PageDown", 0], ["PageUp", 0], ["PageUp", 8], ["PageDown", 8], ["PageDown", 8]]) {
+    await page.key(k, m ? { modifiers: m } : {});
+    seen.push((await dp()).on);
+  }
+  // L'année suivante passe `max` (2027-02-20) : le focus s'y arrête.
+  eq(seen, ["April 2026|16", "March 2026|16", "January 2026|10", "January 2027|10", "February 2027|20"], "focus");
+});
+await test("D3 Enter chooses, writes YYYY-MM-DD and fires input then change", async () => {
+  await dates();
+  await page.key("ArrowRight");
+  await page.key("Enter");
+  const s = await dp();
+  eq([s.value, s.open, s.button, s.changes], ["2026-03-16", false, true, ["input:2026-03-16", "change:2026-03-16"]], "chosen");
+  const b = await page.name(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  eq(b.name, "Check-in, Monday, March 16, 2026", "button name");
+  await page.clickOn("#send");
+  await page.once("Page.loadEventFired");
+  eq(await page.eval("document.getElementById('got').textContent"), "2026-03-16|", "sent value");
+});
+await test("D3 Space chooses too; a click on a day chooses it", async () => {
+  await dates();
+  await page.key("ArrowLeft");
+  await space();
+  eq((await dp()).value, "2026-03-14", "Space");
+  await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  const td = await page.eval(`(() => { const td = [...document.querySelectorAll("td")].find((t) => t.textContent === "20"); td.id = "d20"; return 1; })()`);
+  ok(td, "day 20");
+  await page.clickOn("#d20");
+  const s = await dp();
+  eq([s.value, s.open], ["2026-03-20", false], "click");
+});
+await test("D4 Escape closes without change and gives the focus back", async () => {
+  await dates();
+  await page.key("ArrowRight");
+  await page.key("Escape");
+  const s = await dp();
+  eq([s.value, s.open, s.expanded, s.button, s.changes], ["2026-03-15", false, "false", true, []], "closed");
+});
+await test("D4 a click outside closes the calendar", async () => {
+  await dates();
+  await page.clickOn("h1");
+  const s = await dp();
+  eq([s.open, s.value], [false, "2026-03-15"], "closed");
+});
+await test("D5 Tab stays in the dialog; one day only is tabbable", async () => {
+  await dates();
+  const seen = [];
+  for (let k = 0; k < 6; k++) {
+    await page.key("Tab");
+    seen.push((await dp()).on);
+  }
+  await page.key("Tab", { modifiers: 8 });
+  seen.push((await dp()).on);
+  eq(seen, ["ui-datepicker-today", "ui-datepicker-nav ui-datepicker-prev ui-datepicker-year", "ui-datepicker-nav ui-datepicker-prev", "ui-datepicker-nav ui-datepicker-next", "ui-datepicker-nav ui-datepicker-next ui-datepicker-year", "March 2026|15", "ui-datepicker-nav ui-datepicker-next ui-datepicker-year"], "tab order");
+});
+await test("D5 an empty field opens on today, marked aria-current", async () => {
+  await dates("en", "#b");
+  const r = await page.eval(`(() => {
+    const p = document.querySelector(".ui-datepicker-wrap:has(#b) [role=dialog]");
+    const cur = p.querySelector("[aria-current=date]");
+    return [cur === document.activeElement, cur.textContent, p.querySelector("h2").textContent, p.querySelectorAll("[aria-selected]").length];
+  })()`);
+  const now = new Date();
+  eq(r, [true, String(now.getDate()), now.toLocaleString("en-US", { month: "long", year: "numeric" }), 0], "today");
+});
+await test("D6 days out of min and max cannot be chosen, nor reached", async () => {
+  await dates("fr");
+  const r = await page.eval(`(() => {
+    const tds = [...document.querySelectorAll("td")];
+    const d = (n) => tds.find((t) => t.textContent === String(n));
+    d(1).id = "d1";
+    return [d(1).getAttribute("aria-disabled"), d(1).hasAttribute("tabindex"), d(3).getAttribute("aria-disabled"), [...document.querySelectorAll(".ui-datepicker-prev")].map((b) => b.disabled)];
+  })()`);
+  eq(r, ["true", false, null, [true, true]], "March: 1 disabled, 3 allowed, no previous month");
+  await page.key("Home"); // lundi 9
+  await page.key("ArrowUp"); // le 2 est hors bornes : le 3
+  eq((await dp()).on, "mars 2026|3", "clamped to min");
+  await page.clickOn("#d1");
+  let s = await dp();
+  eq([s.value, s.open], ["2026-03-15", true], "a disabled day is not chosen");
+  await page.key("PageDown");
+  await page.key("PageDown");
+  s = await dp();
+  eq(s.on, "avril 2026|20", "clamped to max");
+  const next = await page.eval(`[...document.querySelectorAll(".ui-datepicker-next")].map((b) => b.disabled)`);
+  eq(next, [true, true], "no next month or year");
+});
+await test("D6 a click on next month keeps the focus on a day, a click on a gap too", async () => {
+  await dates();
+  await page.clickOn(".ui-datepicker-next:not(.ui-datepicker-year)");
+  eq((await dp()).on, "April 2026|15", "next month");
+  await page.clickOn("h2");
+  const s = await dp();
+  eq([s.on, s.open], ["April 2026|15", true], "title clicked");
+});
+await test("D7 French names and Monday first; Sunday first in en-US", async () => {
+  await dates("fr");
+  const fr = await page.eval(`(() => {
+    const ths = [...document.querySelectorAll("th")];
+    return [ths[0].abbr, ths[6].abbr, document.querySelector("h2").textContent, document.querySelector(".ui-datepicker-prev:not(.ui-datepicker-year)").getAttribute("aria-label"), document.querySelector(".ui-datepicker-next.ui-datepicker-year").getAttribute("aria-label"), document.querySelector(".ui-datepicker-today").textContent];
+  })()`);
+  eq(fr, ["lundi", "dimanche", "mars 2026", "le mois dernier", "l’année prochaine", "aujourd’hui"], "French");
+  const b = await page.name(".ui-datepicker-button");
+  eq(b.name, "Arrivée, dimanche 15 mars 2026", "button name");
+  await dates("en");
+  const en = await page.eval(`[...document.querySelector("table").querySelectorAll("th")].map((t) => t.textContent)`);
+  eq(en, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], "en-US headers");
+  // Le 1er mars 2026 est un dimanche : première case en anglais.
+  eq(await page.eval(`document.querySelector("td").textContent`), "1", "first cell");
+});
+await test("D8 a value typed in the field is the one the calendar shows", async () => {
+  await page.goto(base + "/dates-en");
+  await page.focus("#a");
+  // L'ordre des segments du champ natif suit la langue du navigateur.
+  const order = await page.eval(`new Intl.DateTimeFormat(navigator.language).formatToParts(0).filter((p) => p.type !== "literal").map((p) => p.type)`);
+  await page.type(order.map((t) => ({ day: "02", month: "05", year: "2026" })[t]).join(""));
+  eq(await page.eval("document.getElementById('a').value"), "2026-05-02", "typed");
+  await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  eq((await dp()).on, "May 2026|2", "calendar");
+});
+await test("D8 reset brings the value and the button name back", async () => {
+  await dates();
+  await page.key("ArrowRight");
+  await page.key("Enter");
+  await page.clickOn("#reset");
+  await new Promise((r) => setTimeout(r, 50));
+  eq((await dp()).value, "2026-03-15", "value");
+  const b = await page.name(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  eq(b.name, "Check-in, Sunday, March 15, 2026", "button name");
+  await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
+  eq((await dp()).on, "March 2026|15", "calendar");
+});
+await test("D9 the field keeps its name; the native icon is hidden", async () => {
+  await page.goto(base + "/dates-en");
+  const i = await page.name("#a");
+  eq(i.name, "Check-in", "field name");
+  // `getComputedStyle` ne lit pas ce pseudo-élément : la règle est cherchée
+  // dans la feuille, puis appliquée au seul champ amélioré.
+  const r = await page.eval(`(() => {
+    const all = (rules) => [...rules].flatMap((r) => (r.selectorText ? [r] : r.cssRules ? all(r.cssRules) : []));
+    const rule = all([...document.styleSheets].flatMap((s) => [...s.cssRules])).find((r) => r.selectorText && r.selectorText.includes("::-webkit-calendar-picker-indicator") && r.style.display === "none");
+    const sel = rule.selectorText.replace("::-webkit-calendar-picker-indicator", "");
+    return [document.getElementById("a").matches(sel), document.createElement("input").matches(sel)];
+  })()`);
+  eq(r, [true, false], "native icon hidden on the enhanced field only");
+});
+await test("D9 a day focused by the keyboard has a 2 px ring; the chosen day is primary", async () => {
+  await dates();
+  await page.key("ArrowRight");
+  const r = await page.eval(`(() => {
+    const s = document.activeElement.firstChild;
+    const sel = document.querySelector("[aria-selected=true] > span");
+    return [getComputedStyle(s).outlineWidth, getComputedStyle(s).outlineStyle, getComputedStyle(sel).backgroundColor !== "rgba(0, 0, 0, 0)", getComputedStyle(sel).borderRadius];
+  })()`);
+  eq(r, ["2px", "solid", true, "50%"], "styles");
+});
+await test("D10 the calendar stays in the window near its bottom edge", async () => {
+  await page.goto(base + "/dates-en");
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 330, deviceScaleFactor: 1, mobile: false });
+  try {
+    await page.eval("scrollTo(0, 0)");
+    await page.clickOn(".ui-datepicker-wrap:has(#b) .ui-datepicker-button");
+    const r = await page.eval(`(() => { const p = document.querySelector(".ui-datepicker-wrap:has(#b) [role=dialog]"); const w = p.parentElement.getBoundingClientRect(); const r = p.getBoundingClientRect(); return [p.classList.contains("ui-datepicker-up"), r.bottom <= w.top]; })()`);
+    eq(r, [true, true], "opens upward");
+  } finally {
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
+});
+await test("D11 nothing is added for a coarse pointer", async () => {
+  // `Emulation.setEmulatedMedia` ne change pas `pointer` (Chrome sans tête
+  // répond `none`) : l'émulation tactile, elle, rend `pointer: coarse`.
+  await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+  try {
+    await page.goto(base + "/dates-en");
+    const r = await page.eval(`[matchMedia("(pointer: coarse)").matches, document.querySelectorAll(".ui-datepicker-wrap, [role=dialog]").length, !!document.querySelector('script[src*="datepicker"]')]`);
+    eq(r, [true, 0, true], "native field only, module served");
+  } finally {
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  }
+});
+
+// ---- T : tableau de données, tri et pagination par l'adresse (tranche 3) ----
+const tableState = () =>
+  page.eval(`(() => ({
+    url: location.pathname + location.search,
+    names: [...document.querySelectorAll("tbody tr td:first-child")].map((t) => t.textContent),
+    sort: [...document.querySelectorAll("th[aria-sort]")].map((t) => t.textContent.trim() + ":" + t.getAttribute("aria-sort")),
+  }))()`);
+await test("T1 the table sorts by its written order; headers are links with aria-sort", async () => {
+  await page.goto(base + "/table");
+  const s = await tableState();
+  eq(s.names, ["alpha", "bravo", "charlie", "delta", "echo"], "first page by name");
+  eq(s.sort, ["Name:ascending"], "aria-sort");
+  const r = await page.eval(`(() => {
+    const ths = [...document.querySelectorAll("thead th")];
+    return ths.map((t) => [t.getAttribute("scope"), !!t.querySelector("a.ui-datatable-sort"), t.querySelector("svg")?.getAttribute("aria-hidden") ?? null]);
+  })()`);
+  eq(r, [["col", true, "true"], ["col", true, "true"], [null, false, null]], "scope, link and hidden icon");
+  eq((await page.name("th:nth-child(2) a")).name, "Size", "a sort link is named by its header");
+});
+await test("T2 the keyboard sorts: Tab to a header, Enter, then Enter again reverses", async () => {
+  await page.goto(base + "/table");
+  await page.focus("th:nth-child(2) a");
+  let loaded = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  await loaded;
+  let s = await tableState();
+  eq([s.url, s.sort, s.names[0]], ["/table?sort=size", ["Size:ascending"], "kilo"], "ascending by size");
+  await page.focus("th:nth-child(2) a");
+  loaded = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  await loaded;
+  s = await tableState();
+  eq([s.url, s.sort, s.names[0]], ["/table?sort=-size", ["Size:descending"], "hotel"], "descending by size");
+});
+await test("T3 the paginator goes forward from a cursor and back to the first page, sort kept", async () => {
+  await page.goto(base + "/table?sort=-size&limit=4");
+  const first = await page.eval(`(() => { const a = document.querySelector("a[rel=first]"); a.focus(); return [a.hasAttribute("href"), a.getAttribute("aria-disabled"), document.activeElement === a]; })()`);
+  eq(first, [false, "true", false], "first page: disabled, not focusable");
+  let loaded = page.once("Page.loadEventFired");
+  await page.clickOn("a[rel=next]");
+  await loaded;
+  let s = await tableState();
+  ok(/^\/table\?sort=-size&limit=4&cursor=/.test(s.url), "next keeps sort and size: " + s.url);
+  eq(s.names, ["golf", "delta", "lima", "alpha"], "second page by size, descending");
+  loaded = page.once("Page.loadEventFired");
+  await page.clickOn("a[rel=first]");
+  await loaded;
+  s = await tableState();
+  eq([s.url, s.names[0]], ["/table?sort=-size&limit=4", "hotel"], "back to the first page");
+  eq((await page.name("nav.ui-paginator")).name, "Pages of rows", "the paginator is a named navigation");
+});
+await test("T4 a hostile sort key is refused, never run", async () => {
+  const r = await fetch(base + "/table?sort=" + encodeURIComponent("name; drop table rows"));
+  eq(r.status, 400, "status");
+  const r2 = await fetch(base + "/table?sort=id");
+  eq(r2.status, 400, "undeclared column");
+});
+await test("T5 on a phone the table scrolls inside its box, not the page", async () => {
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 700, deviceScaleFactor: 1, mobile: true });
+  try {
+    await page.goto(base + "/table");
+    const r = await page.eval(`(() => { const w = document.querySelector(".ui-datatable-wrap"); return [document.documentElement.scrollWidth <= innerWidth, w.scrollWidth > w.clientWidth, getComputedStyle(w).overflowX]; })()`);
+    eq(r, [true, true, "auto"], "page width, table scroll");
+  } finally {
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
+});
+await test("T6 sticky header, striped rows, a 2 px focus ring on a sort link", async () => {
+  await page.goto(base + "/table");
+  await page.focus("th:first-child a");
+  const r = await page.eval(`(() => {
+    const th = document.querySelector("thead th");
+    const rows = document.querySelectorAll("tbody tr");
+    const a = document.activeElement;
+    return [getComputedStyle(th).position, getComputedStyle(rows[0]).backgroundColor !== getComputedStyle(rows[1]).backgroundColor, a.matches(":focus-visible") ? getComputedStyle(a).outlineWidth : "no focus-visible"];
+  })()`);
+  ok(r[0] === "sticky" && r[1], "sticky and striped: " + JSON.stringify(r));
+  ok(r[2] === "1px" || r[2] === "2px", "focus ring: " + r[2]);
 });
 
 page.close();

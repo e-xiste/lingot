@@ -1,0 +1,250 @@
+id,name,official_name,alpha2,alpha3,code,flag,region,zones,zone
+1,Afghanistan,Islamic Republic of Afghanistan,AF,AFG,4,🇦🇫,asia,1,Asia/Kabul
+2,Albania,Republic of Albania,AL,ALB,8,🇦🇱,europe,1,Europe/Tirane
+3,Algeria,People's Democratic Republic of Algeria,DZ,DZA,12,🇩🇿,africa,1,Africa/Algiers
+4,American Samoa,,AS,ASM,16,🇦🇸,pacific,1,Pacific/Pago_Pago
+5,Andorra,Principality of Andorra,AD,AND,20,🇦🇩,europe,1,Europe/Andorra
+6,Angola,Republic of Angola,AO,AGO,24,🇦🇴,africa,1,Africa/Luanda
+7,Anguilla,,AI,AIA,660,🇦🇮,america,1,America/Anguilla
+8,Antarctica,,AQ,ATA,10,🇦🇶,antarctica,10,Antarctica/McMurdo
+9,Antigua and Barbuda,,AG,ATG,28,🇦🇬,america,1,America/Antigua
+10,Argentina,Argentine Republic,AR,ARG,32,🇦🇷,america,12,America/Argentina/Buenos_Aires
+11,Armenia,Republic of Armenia,AM,ARM,51,🇦🇲,asia,1,Asia/Yerevan
+12,Aruba,,AW,ABW,533,🇦🇼,america,1,America/Aruba
+13,Australia,,AU,AUS,36,🇦🇺,australia,12,Australia/Lord_Howe
+14,Austria,Republic of Austria,AT,AUT,40,🇦🇹,europe,1,Europe/Vienna
+15,Azerbaijan,Republic of Azerbaijan,AZ,AZE,31,🇦🇿,asia,1,Asia/Baku
+16,Bahamas,Commonwealth of the Bahamas,BS,BHS,44,🇧🇸,america,1,America/Nassau
+17,Bahrain,Kingdom of Bahrain,BH,BHR,48,🇧🇭,asia,1,Asia/Bahrain
+18,Bangladesh,People's Republic of Bangladesh,BD,BGD,50,🇧🇩,asia,1,Asia/Dhaka
+19,Barbados,,BB,BRB,52,🇧🇧,america,1,America/Barbados
+20,Belarus,Republic of Belarus,BY,BLR,112,🇧🇾,europe,1,Europe/Minsk
+21,Belgium,Kingdom of Belgium,BE,BEL,56,🇧🇪,europe,1,Europe/Brussels
+22,Belize,,BZ,BLZ,84,🇧🇿,america,1,America/Belize
+23,Benin,Republic of Benin,BJ,BEN,204,🇧🇯,africa,1,Africa/Porto-Novo
+24,Bermuda,,BM,BMU,60,🇧🇲,atlantic,1,Atlantic/Bermuda
+25,Bhutan,Kingdom of Bhutan,BT,BTN,64,🇧🇹,asia,1,Asia/Thimphu
+26,"Bolivia, Plurinational State of",Plurinational State of Bolivia,BO,BOL,68,🇧🇴,america,1,America/La_Paz
+27,"Bonaire, Sint Eustatius and Saba","Bonaire, Sint Eustatius and Saba",BQ,BES,535,🇧🇶,america,1,America/Kralendijk
+28,Bosnia and Herzegovina,Republic of Bosnia and Herzegovina,BA,BIH,70,🇧🇦,europe,1,Europe/Sarajevo
+29,Botswana,Republic of Botswana,BW,BWA,72,🇧🇼,africa,1,Africa/Gaborone
+30,Bouvet Island,,BV,BVT,74,🇧🇻,,0,
+31,Brazil,Federative Republic of Brazil,BR,BRA,76,🇧🇷,america,16,America/Noronha
+32,British Indian Ocean Territory,,IO,IOT,86,🇮🇴,indian,1,Indian/Chagos
+33,Brunei Darussalam,,BN,BRN,96,🇧🇳,asia,1,Asia/Brunei
+34,Bulgaria,Republic of Bulgaria,BG,BGR,100,🇧🇬,europe,1,Europe/Sofia
+35,Burkina Faso,,BF,BFA,854,🇧🇫,africa,1,Africa/Ouagadougou
+36,Burundi,Republic of Burundi,BI,BDI,108,🇧🇮,africa,1,Africa/Bujumbura
+37,Cabo Verde,Republic of Cabo Verde,CV,CPV,132,🇨🇻,atlantic,1,Atlantic/Cape_Verde
+38,Cambodia,Kingdom of Cambodia,KH,KHM,116,🇰🇭,asia,1,Asia/Phnom_Penh
+39,Cameroon,Republic of Cameroon,CM,CMR,120,🇨🇲,africa,1,Africa/Douala
+40,Canada,,CA,CAN,124,🇨🇦,america,23,America/St_Johns
+41,Cayman Islands,,KY,CYM,136,🇰🇾,america,1,America/Cayman
+42,Central African Republic,,CF,CAF,140,🇨🇫,africa,1,Africa/Bangui
+43,Chad,Republic of Chad,TD,TCD,148,🇹🇩,africa,1,Africa/Ndjamena
+44,Chile,Republic of Chile,CL,CHL,152,🇨🇱,america,4,America/Santiago
+45,China,People's Republic of China,CN,CHN,156,🇨🇳,asia,2,Asia/Shanghai
+46,Christmas Island,,CX,CXR,162,🇨🇽,indian,1,Indian/Christmas
+47,Cocos (Keeling) Islands,,CC,CCK,166,🇨🇨,indian,1,Indian/Cocos
+48,Colombia,Republic of Colombia,CO,COL,170,🇨🇴,america,1,America/Bogota
+49,Comoros,Union of the Comoros,KM,COM,174,🇰🇲,indian,1,Indian/Comoro
+50,Congo,Republic of the Congo,CG,COG,178,🇨🇬,africa,1,Africa/Brazzaville
+51,"Congo, The Democratic Republic of the",,CD,COD,180,🇨🇩,africa,2,Africa/Kinshasa
+52,Cook Islands,,CK,COK,184,🇨🇰,pacific,1,Pacific/Rarotonga
+53,Costa Rica,Republic of Costa Rica,CR,CRI,188,🇨🇷,america,1,America/Costa_Rica
+54,Croatia,Republic of Croatia,HR,HRV,191,🇭🇷,europe,1,Europe/Zagreb
+55,Cuba,Republic of Cuba,CU,CUB,192,🇨🇺,america,1,America/Havana
+56,Curaçao,Curaçao,CW,CUW,531,🇨🇼,america,1,America/Curacao
+57,Cyprus,Republic of Cyprus,CY,CYP,196,🇨🇾,asia,2,Asia/Nicosia
+58,Czechia,Czech Republic,CZ,CZE,203,🇨🇿,europe,1,Europe/Prague
+59,Côte d'Ivoire,Republic of Côte d'Ivoire,CI,CIV,384,🇨🇮,africa,1,Africa/Abidjan
+60,Denmark,Kingdom of Denmark,DK,DNK,208,🇩🇰,europe,1,Europe/Copenhagen
+61,Djibouti,Republic of Djibouti,DJ,DJI,262,🇩🇯,africa,1,Africa/Djibouti
+62,Dominica,Commonwealth of Dominica,DM,DMA,212,🇩🇲,america,1,America/Dominica
+63,Dominican Republic,,DO,DOM,214,🇩🇴,america,1,America/Santo_Domingo
+64,Ecuador,Republic of Ecuador,EC,ECU,218,🇪🇨,america,2,America/Guayaquil
+65,Egypt,Arab Republic of Egypt,EG,EGY,818,🇪🇬,africa,1,Africa/Cairo
+66,El Salvador,Republic of El Salvador,SV,SLV,222,🇸🇻,america,1,America/El_Salvador
+67,Equatorial Guinea,Republic of Equatorial Guinea,GQ,GNQ,226,🇬🇶,africa,1,Africa/Malabo
+68,Eritrea,the State of Eritrea,ER,ERI,232,🇪🇷,africa,1,Africa/Asmara
+69,Estonia,Republic of Estonia,EE,EST,233,🇪🇪,europe,1,Europe/Tallinn
+70,Eswatini,Kingdom of Eswatini,SZ,SWZ,748,🇸🇿,africa,1,Africa/Mbabane
+71,Ethiopia,Federal Democratic Republic of Ethiopia,ET,ETH,231,🇪🇹,africa,1,Africa/Addis_Ababa
+72,Falkland Islands (Malvinas),,FK,FLK,238,🇫🇰,atlantic,1,Atlantic/Stanley
+73,Faroe Islands,,FO,FRO,234,🇫🇴,atlantic,1,Atlantic/Faroe
+74,Fiji,Republic of Fiji,FJ,FJI,242,🇫🇯,pacific,1,Pacific/Fiji
+75,Finland,Republic of Finland,FI,FIN,246,🇫🇮,europe,1,Europe/Helsinki
+76,France,French Republic,FR,FRA,250,🇫🇷,europe,1,Europe/Paris
+77,French Guiana,,GF,GUF,254,🇬🇫,america,1,America/Cayenne
+78,French Polynesia,,PF,PYF,258,🇵🇫,pacific,3,Pacific/Tahiti
+79,French Southern Territories,,TF,ATF,260,🇹🇫,indian,1,Indian/Kerguelen
+80,Gabon,Gabonese Republic,GA,GAB,266,🇬🇦,africa,1,Africa/Libreville
+81,Gambia,Republic of the Gambia,GM,GMB,270,🇬🇲,africa,1,Africa/Banjul
+82,Georgia,,GE,GEO,268,🇬🇪,asia,1,Asia/Tbilisi
+83,Germany,Federal Republic of Germany,DE,DEU,276,🇩🇪,europe,2,Europe/Berlin
+84,Ghana,Republic of Ghana,GH,GHA,288,🇬🇭,africa,1,Africa/Accra
+85,Gibraltar,,GI,GIB,292,🇬🇮,europe,1,Europe/Gibraltar
+86,Greece,Hellenic Republic,GR,GRC,300,🇬🇷,europe,1,Europe/Athens
+87,Greenland,,GL,GRL,304,🇬🇱,america,4,America/Nuuk
+88,Grenada,,GD,GRD,308,🇬🇩,america,1,America/Grenada
+89,Guadeloupe,,GP,GLP,312,🇬🇵,america,1,America/Guadeloupe
+90,Guam,,GU,GUM,316,🇬🇺,pacific,1,Pacific/Guam
+91,Guatemala,Republic of Guatemala,GT,GTM,320,🇬🇹,america,1,America/Guatemala
+92,Guernsey,,GG,GGY,831,🇬🇬,europe,1,Europe/Guernsey
+93,Guinea,Republic of Guinea,GN,GIN,324,🇬🇳,africa,1,Africa/Conakry
+94,Guinea-Bissau,Republic of Guinea-Bissau,GW,GNB,624,🇬🇼,africa,1,Africa/Bissau
+95,Guyana,Republic of Guyana,GY,GUY,328,🇬🇾,america,1,America/Guyana
+96,Haiti,Republic of Haiti,HT,HTI,332,🇭🇹,america,1,America/Port-au-Prince
+97,Heard Island and McDonald Islands,,HM,HMD,334,🇭🇲,,0,
+98,Holy See (Vatican City State),,VA,VAT,336,🇻🇦,europe,1,Europe/Vatican
+99,Honduras,Republic of Honduras,HN,HND,340,🇭🇳,america,1,America/Tegucigalpa
+100,Hong Kong,Hong Kong Special Administrative Region of China,HK,HKG,344,🇭🇰,asia,1,Asia/Hong_Kong
+101,Hungary,Hungary,HU,HUN,348,🇭🇺,europe,1,Europe/Budapest
+102,Iceland,Republic of Iceland,IS,ISL,352,🇮🇸,atlantic,1,Atlantic/Reykjavik
+103,India,Republic of India,IN,IND,356,🇮🇳,asia,1,Asia/Kolkata
+104,Indonesia,Republic of Indonesia,ID,IDN,360,🇮🇩,asia,4,Asia/Jakarta
+105,"Iran, Islamic Republic of",Islamic Republic of Iran,IR,IRN,364,🇮🇷,asia,1,Asia/Tehran
+106,Iraq,Republic of Iraq,IQ,IRQ,368,🇮🇶,asia,1,Asia/Baghdad
+107,Ireland,,IE,IRL,372,🇮🇪,europe,1,Europe/Dublin
+108,Isle of Man,,IM,IMN,833,🇮🇲,europe,1,Europe/Isle_of_Man
+109,Israel,State of Israel,IL,ISR,376,🇮🇱,asia,1,Asia/Jerusalem
+110,Italy,Italian Republic,IT,ITA,380,🇮🇹,europe,1,Europe/Rome
+111,Jamaica,,JM,JAM,388,🇯🇲,america,1,America/Jamaica
+112,Japan,,JP,JPN,392,🇯🇵,asia,1,Asia/Tokyo
+113,Jersey,,JE,JEY,832,🇯🇪,europe,1,Europe/Jersey
+114,Jordan,Hashemite Kingdom of Jordan,JO,JOR,400,🇯🇴,asia,1,Asia/Amman
+115,Kazakhstan,Republic of Kazakhstan,KZ,KAZ,398,🇰🇿,asia,7,Asia/Almaty
+116,Kenya,Republic of Kenya,KE,KEN,404,🇰🇪,africa,1,Africa/Nairobi
+117,Kiribati,Republic of Kiribati,KI,KIR,296,🇰🇮,pacific,3,Pacific/Tarawa
+118,"Korea, Democratic People's Republic of",Democratic People's Republic of Korea,KP,PRK,408,🇰🇵,asia,1,Asia/Pyongyang
+119,"Korea, Republic of",,KR,KOR,410,🇰🇷,asia,1,Asia/Seoul
+120,Kuwait,State of Kuwait,KW,KWT,414,🇰🇼,asia,1,Asia/Kuwait
+121,Kyrgyzstan,Kyrgyz Republic,KG,KGZ,417,🇰🇬,asia,1,Asia/Bishkek
+122,Lao People's Democratic Republic,,LA,LAO,418,🇱🇦,asia,1,Asia/Vientiane
+123,Latvia,Republic of Latvia,LV,LVA,428,🇱🇻,europe,1,Europe/Riga
+124,Lebanon,Lebanese Republic,LB,LBN,422,🇱🇧,asia,1,Asia/Beirut
+125,Lesotho,Kingdom of Lesotho,LS,LSO,426,🇱🇸,africa,1,Africa/Maseru
+126,Liberia,Republic of Liberia,LR,LBR,430,🇱🇷,africa,1,Africa/Monrovia
+127,Libya,Libya,LY,LBY,434,🇱🇾,africa,1,Africa/Tripoli
+128,Liechtenstein,Principality of Liechtenstein,LI,LIE,438,🇱🇮,europe,1,Europe/Vaduz
+129,Lithuania,Republic of Lithuania,LT,LTU,440,🇱🇹,europe,1,Europe/Vilnius
+130,Luxembourg,Grand Duchy of Luxembourg,LU,LUX,442,🇱🇺,europe,1,Europe/Luxembourg
+131,Macao,Macao Special Administrative Region of China,MO,MAC,446,🇲🇴,asia,1,Asia/Macau
+132,Madagascar,Republic of Madagascar,MG,MDG,450,🇲🇬,indian,1,Indian/Antananarivo
+133,Malawi,Republic of Malawi,MW,MWI,454,🇲🇼,africa,1,Africa/Blantyre
+134,Malaysia,,MY,MYS,458,🇲🇾,asia,2,Asia/Kuala_Lumpur
+135,Maldives,Republic of Maldives,MV,MDV,462,🇲🇻,indian,1,Indian/Maldives
+136,Mali,Republic of Mali,ML,MLI,466,🇲🇱,africa,1,Africa/Bamako
+137,Malta,Republic of Malta,MT,MLT,470,🇲🇹,europe,1,Europe/Malta
+138,Marshall Islands,Republic of the Marshall Islands,MH,MHL,584,🇲🇭,pacific,2,Pacific/Majuro
+139,Martinique,,MQ,MTQ,474,🇲🇶,america,1,America/Martinique
+140,Mauritania,Islamic Republic of Mauritania,MR,MRT,478,🇲🇷,africa,1,Africa/Nouakchott
+141,Mauritius,Republic of Mauritius,MU,MUS,480,🇲🇺,indian,1,Indian/Mauritius
+142,Mayotte,,YT,MYT,175,🇾🇹,indian,1,Indian/Mayotte
+143,Mexico,United Mexican States,MX,MEX,484,🇲🇽,america,12,America/Mexico_City
+144,"Micronesia, Federated States of",Federated States of Micronesia,FM,FSM,583,🇫🇲,pacific,3,Pacific/Chuuk
+145,"Moldova, Republic of",Republic of Moldova,MD,MDA,498,🇲🇩,europe,1,Europe/Chisinau
+146,Monaco,Principality of Monaco,MC,MCO,492,🇲🇨,europe,1,Europe/Monaco
+147,Mongolia,,MN,MNG,496,🇲🇳,asia,2,Asia/Ulaanbaatar
+148,Montenegro,Montenegro,ME,MNE,499,🇲🇪,europe,1,Europe/Podgorica
+149,Montserrat,,MS,MSR,500,🇲🇸,america,1,America/Montserrat
+150,Morocco,Kingdom of Morocco,MA,MAR,504,🇲🇦,africa,1,Africa/Casablanca
+151,Mozambique,Republic of Mozambique,MZ,MOZ,508,🇲🇿,africa,1,Africa/Maputo
+152,Myanmar,Republic of Myanmar,MM,MMR,104,🇲🇲,asia,1,Asia/Yangon
+153,Namibia,Republic of Namibia,NA,NAM,516,🇳🇦,africa,1,Africa/Windhoek
+154,Nauru,Republic of Nauru,NR,NRU,520,🇳🇷,pacific,1,Pacific/Nauru
+155,Nepal,Federal Democratic Republic of Nepal,NP,NPL,524,🇳🇵,asia,1,Asia/Kathmandu
+156,Netherlands,Kingdom of the Netherlands,NL,NLD,528,🇳🇱,europe,1,Europe/Amsterdam
+157,New Caledonia,,NC,NCL,540,🇳🇨,pacific,1,Pacific/Noumea
+158,New Zealand,,NZ,NZL,554,🇳🇿,pacific,2,Pacific/Auckland
+159,Nicaragua,Republic of Nicaragua,NI,NIC,558,🇳🇮,america,1,America/Managua
+160,Niger,Republic of the Niger,NE,NER,562,🇳🇪,africa,1,Africa/Niamey
+161,Nigeria,Federal Republic of Nigeria,NG,NGA,566,🇳🇬,africa,1,Africa/Lagos
+162,Niue,Niue,NU,NIU,570,🇳🇺,pacific,1,Pacific/Niue
+163,Norfolk Island,,NF,NFK,574,🇳🇫,pacific,1,Pacific/Norfolk
+164,North Macedonia,Republic of North Macedonia,MK,MKD,807,🇲🇰,europe,1,Europe/Skopje
+165,Northern Mariana Islands,Commonwealth of the Northern Mariana Islands,MP,MNP,580,🇲🇵,pacific,1,Pacific/Saipan
+166,Norway,Kingdom of Norway,NO,NOR,578,🇳🇴,europe,1,Europe/Oslo
+167,Oman,Sultanate of Oman,OM,OMN,512,🇴🇲,asia,1,Asia/Muscat
+168,Pakistan,Islamic Republic of Pakistan,PK,PAK,586,🇵🇰,asia,1,Asia/Karachi
+169,Palau,Republic of Palau,PW,PLW,585,🇵🇼,pacific,1,Pacific/Palau
+170,"Palestine, State of",the State of Palestine,PS,PSE,275,🇵🇸,asia,2,Asia/Gaza
+171,Panama,Republic of Panama,PA,PAN,591,🇵🇦,america,1,America/Panama
+172,Papua New Guinea,Independent State of Papua New Guinea,PG,PNG,598,🇵🇬,pacific,2,Pacific/Port_Moresby
+173,Paraguay,Republic of Paraguay,PY,PRY,600,🇵🇾,america,1,America/Asuncion
+174,Peru,Republic of Peru,PE,PER,604,🇵🇪,america,1,America/Lima
+175,Philippines,Republic of the Philippines,PH,PHL,608,🇵🇭,asia,1,Asia/Manila
+176,Pitcairn,,PN,PCN,612,🇵🇳,pacific,1,Pacific/Pitcairn
+177,Poland,Republic of Poland,PL,POL,616,🇵🇱,europe,1,Europe/Warsaw
+178,Portugal,Portuguese Republic,PT,PRT,620,🇵🇹,europe,3,Europe/Lisbon
+179,Puerto Rico,,PR,PRI,630,🇵🇷,america,1,America/Puerto_Rico
+180,Qatar,State of Qatar,QA,QAT,634,🇶🇦,asia,1,Asia/Qatar
+181,Romania,,RO,ROU,642,🇷🇴,europe,1,Europe/Bucharest
+182,Russian Federation,,RU,RUS,643,🇷🇺,europe,26,Europe/Kaliningrad
+183,Rwanda,Rwandese Republic,RW,RWA,646,🇷🇼,africa,1,Africa/Kigali
+184,Réunion,,RE,REU,638,🇷🇪,indian,1,Indian/Reunion
+185,Saint Barthélemy,,BL,BLM,652,🇧🇱,america,1,America/St_Barthelemy
+186,"Saint Helena, Ascension and Tristan da Cunha",,SH,SHN,654,🇸🇭,atlantic,1,Atlantic/St_Helena
+187,Saint Kitts and Nevis,,KN,KNA,659,🇰🇳,america,1,America/St_Kitts
+188,Saint Lucia,,LC,LCA,662,🇱🇨,america,1,America/St_Lucia
+189,Saint Martin (French part),,MF,MAF,663,🇲🇫,america,1,America/Marigot
+190,Saint Pierre and Miquelon,,PM,SPM,666,🇵🇲,america,1,America/Miquelon
+191,Saint Vincent and the Grenadines,,VC,VCT,670,🇻🇨,america,1,America/St_Vincent
+192,Samoa,Independent State of Samoa,WS,WSM,882,🇼🇸,pacific,1,Pacific/Apia
+193,San Marino,Republic of San Marino,SM,SMR,674,🇸🇲,europe,1,Europe/San_Marino
+194,Sao Tome and Principe,Democratic Republic of Sao Tome and Principe,ST,STP,678,🇸🇹,africa,1,Africa/Sao_Tome
+195,Saudi Arabia,Kingdom of Saudi Arabia,SA,SAU,682,🇸🇦,asia,1,Asia/Riyadh
+196,Senegal,Republic of Senegal,SN,SEN,686,🇸🇳,africa,1,Africa/Dakar
+197,Serbia,Republic of Serbia,RS,SRB,688,🇷🇸,europe,1,Europe/Belgrade
+198,Seychelles,Republic of Seychelles,SC,SYC,690,🇸🇨,indian,1,Indian/Mahe
+199,Sierra Leone,Republic of Sierra Leone,SL,SLE,694,🇸🇱,africa,1,Africa/Freetown
+200,Singapore,Republic of Singapore,SG,SGP,702,🇸🇬,asia,1,Asia/Singapore
+201,Sint Maarten (Dutch part),Sint Maarten (Dutch part),SX,SXM,534,🇸🇽,america,1,America/Lower_Princes
+202,Slovakia,Slovak Republic,SK,SVK,703,🇸🇰,europe,1,Europe/Bratislava
+203,Slovenia,Republic of Slovenia,SI,SVN,705,🇸🇮,europe,1,Europe/Ljubljana
+204,Solomon Islands,,SB,SLB,90,🇸🇧,pacific,1,Pacific/Guadalcanal
+205,Somalia,Federal Republic of Somalia,SO,SOM,706,🇸🇴,africa,1,Africa/Mogadishu
+206,South Africa,Republic of South Africa,ZA,ZAF,710,🇿🇦,africa,1,Africa/Johannesburg
+207,South Georgia and the South Sandwich Islands,,GS,SGS,239,🇬🇸,atlantic,1,Atlantic/South_Georgia
+208,South Sudan,Republic of South Sudan,SS,SSD,728,🇸🇸,africa,1,Africa/Juba
+209,Spain,Kingdom of Spain,ES,ESP,724,🇪🇸,europe,3,Europe/Madrid
+210,Sri Lanka,Democratic Socialist Republic of Sri Lanka,LK,LKA,144,🇱🇰,asia,1,Asia/Colombo
+211,Sudan,Republic of the Sudan,SD,SDN,729,🇸🇩,africa,1,Africa/Khartoum
+212,Suriname,Republic of Suriname,SR,SUR,740,🇸🇷,america,1,America/Paramaribo
+213,Svalbard and Jan Mayen,,SJ,SJM,744,🇸🇯,arctic,1,Arctic/Longyearbyen
+214,Sweden,Kingdom of Sweden,SE,SWE,752,🇸🇪,europe,1,Europe/Stockholm
+215,Switzerland,Swiss Confederation,CH,CHE,756,🇨🇭,europe,1,Europe/Zurich
+216,Syrian Arab Republic,,SY,SYR,760,🇸🇾,asia,1,Asia/Damascus
+217,"Taiwan, Province of China","Taiwan, Province of China",TW,TWN,158,🇹🇼,asia,1,Asia/Taipei
+218,Tajikistan,Republic of Tajikistan,TJ,TJK,762,🇹🇯,asia,1,Asia/Dushanbe
+219,"Tanzania, United Republic of",United Republic of Tanzania,TZ,TZA,834,🇹🇿,africa,1,Africa/Dar_es_Salaam
+220,Thailand,Kingdom of Thailand,TH,THA,764,🇹🇭,asia,1,Asia/Bangkok
+221,Timor-Leste,Democratic Republic of Timor-Leste,TL,TLS,626,🇹🇱,asia,1,Asia/Dili
+222,Togo,Togolese Republic,TG,TGO,768,🇹🇬,africa,1,Africa/Lome
+223,Tokelau,,TK,TKL,772,🇹🇰,pacific,1,Pacific/Fakaofo
+224,Tonga,Kingdom of Tonga,TO,TON,776,🇹🇴,pacific,1,Pacific/Tongatapu
+225,Trinidad and Tobago,Republic of Trinidad and Tobago,TT,TTO,780,🇹🇹,america,1,America/Port_of_Spain
+226,Tunisia,Republic of Tunisia,TN,TUN,788,🇹🇳,africa,1,Africa/Tunis
+227,Turkmenistan,,TM,TKM,795,🇹🇲,asia,1,Asia/Ashgabat
+228,Turks and Caicos Islands,,TC,TCA,796,🇹🇨,america,1,America/Grand_Turk
+229,Tuvalu,,TV,TUV,798,🇹🇻,pacific,1,Pacific/Funafuti
+230,Türkiye,Republic of Türkiye,TR,TUR,792,🇹🇷,europe,1,Europe/Istanbul
+231,Uganda,Republic of Uganda,UG,UGA,800,🇺🇬,africa,1,Africa/Kampala
+232,Ukraine,,UA,UKR,804,🇺🇦,europe,2,Europe/Simferopol
+233,United Arab Emirates,,AE,ARE,784,🇦🇪,asia,1,Asia/Dubai
+234,United Kingdom,United Kingdom of Great Britain and Northern Ireland,GB,GBR,826,🇬🇧,europe,1,Europe/London
+235,United States,United States of America,US,USA,840,🇺🇸,america,29,America/New_York
+236,United States Minor Outlying Islands,,UM,UMI,581,🇺🇲,pacific,2,Pacific/Midway
+237,Uruguay,Eastern Republic of Uruguay,UY,URY,858,🇺🇾,america,1,America/Montevideo
+238,Uzbekistan,Republic of Uzbekistan,UZ,UZB,860,🇺🇿,asia,2,Asia/Samarkand
+239,Vanuatu,Republic of Vanuatu,VU,VUT,548,🇻🇺,pacific,1,Pacific/Efate
+240,"Venezuela, Bolivarian Republic of",Bolivarian Republic of Venezuela,VE,VEN,862,🇻🇪,america,1,America/Caracas
+241,Viet Nam,Socialist Republic of Viet Nam,VN,VNM,704,🇻🇳,asia,1,Asia/Ho_Chi_Minh
+242,"Virgin Islands, British",British Virgin Islands,VG,VGB,92,🇻🇬,america,1,America/Tortola
+243,"Virgin Islands, U.S.",Virgin Islands of the United States,VI,VIR,850,🇻🇮,america,1,America/St_Thomas
+244,Wallis and Futuna,,WF,WLF,876,🇼🇫,pacific,1,Pacific/Wallis
+245,Western Sahara,,EH,ESH,732,🇪🇭,africa,1,Africa/El_Aaiun
+246,Yemen,Republic of Yemen,YE,YEM,887,🇾🇪,asia,1,Asia/Aden
+247,Zambia,Republic of Zambia,ZM,ZMB,894,🇿🇲,africa,1,Africa/Lusaka
+248,Zimbabwe,Republic of Zimbabwe,ZW,ZWE,716,🇿🇼,africa,1,Africa/Harare
+249,Åland Islands,,AX,ALA,248,🇦🇽,europe,1,Europe/Mariehamn

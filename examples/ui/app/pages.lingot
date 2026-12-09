@@ -1,7 +1,26 @@
--- Vitrine des composants d'interface de Lingot : aucune donnée, aucune
--- action ; le formulaire de la liste filtrée revient à la page en GET.
+-- Vitrine des composants d'interface de Lingot : aucune action ; les
+-- formulaires reviennent à leur page en GET.
 page "/" (country text = null, plan text = null)
   render "home.html" layout "base.html";
 
 page "/settings" ()
   render "settings.html" layout "base.html";
+
+-- Tranche 3 : le sélecteur de date (`ui="input calendar"`), en GET.
+page "/booking" (arrival text = null, departure text = null)
+  render "booking.html" layout "base.html";
+
+-- Tranche 3 : tableau de données, tri, filtre et pagination par l'URL.
+page "/countries" (q text = null, region region = null else 'bad_region', sort text = null,
+                   cursor text = null, limit int = null else 'bad_limit')
+  load countries = countries_list(q => :q, region => :region, sort => :sort, cursor => :cursor, limit => :limit)
+  render "countries.html" layout "base.html";
+
+page "/countries/{id}" (id id)
+  load country = country(id => :id)
+  render "country.html" layout "base.html";
+
+-- Tranche 3 : fil d'Ariane, étapes, progression, jauge, squelette, état
+-- vide, menu latéral.
+page "/navigation" ()
+  render "navigation.html" layout "base.html";

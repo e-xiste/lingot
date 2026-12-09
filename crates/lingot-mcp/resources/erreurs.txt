@@ -407,6 +407,14 @@ policy a: authenticated;
 --- good lingot
 action a(doc json) as begin insert into notes (owner, title) select session.user_id, n.title from json_each(:doc, '') e join notes n on n.id = json_id(e.value, '/n') where n.owner = session.user_id; end;
 policy a: authenticated;
+# E0410 `sort (...)` invalide
+`sort (c1, c2)` suit `page n` ou `limit n` : la page passe `sort => :sort`, `?sort=c1` ou `?sort=-c1` choisit un plan compilé (clé inconnue : 400 `invalid_param`). Chaque nom est une colonne projetée, une fois, 8 au plus, sans sous-requête ; vue `page n` : une colonne de la première table, pas `id`. Ni `returns one` ni recherche. `lingot://recettes/tableau`.
+--- bad lingot
+view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (titl);
+policy v: authenticated;
+--- good lingot
+view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (title);
+policy v: authenticated;
 # E0501 Interpolation ou balise interdite
 `<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : valeur littérale, ou `{{#if}}` entre deux littéraux. `command` (`show-modal`, `close`...) et `commandfor` vont ensemble, sur un `<button>`, la cible par un `id` littéral de la page. `[ui]` : ni `style=` ni `<style>`. Jamais d'interpolation dans un nom de balise ou d'attribut.
 --- bad home
@@ -523,7 +531,11 @@ Dans une application `[ui]`, chaque page (son gabarit, sa mise en page, leurs in
 --- bad none
 --- good none
 # E0521 Feuille ou JavaScript au-delà du budget
-La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (120000 par défaut) et `max_css_gzip_bytes` compressée (16000) ; le JavaScript d'une page (liste filtrée, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par défaut) et `max_css_gzip_bytes` compressée (19000) ; le JavaScript d'une page (liste filtrée, calendrier, mise à jour en direct) au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000). `lingot check` affiche les poids. Réduis le nombre d'utilitaires distincts (une échelle d'espacements, peu de couleurs) ou de composants ; relève le plafond dans `[ui]` seulement si les pages en ont besoin.
+--- bad none
+--- good none
+# E0522 Tableau ou pagination sans chargement
+`<th ui="sort c">` d'un `<table ui="datatable">` trie le chargement de son `{{#each x.rows}}` : la vue déclare `c` dans `sort (...)`, la page déclare `sort text = null` et passe `sort => :sort`. `<nav ui="paginator x" aria-label="...">` nomme un chargement de la page d'une vue `page n`, à qui la page passe `cursor => :cursor` ; il contient `<a rel="first">` et `<a rel="next">` sans `href` (Lingot l'écrit). `lingot://recettes/tableau`.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

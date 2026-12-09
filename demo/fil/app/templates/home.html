@@ -22,7 +22,8 @@
   {{else}}
   <p ui="message secondary">{{t 'home.empty'}}</p>
   {{/each}}
-  {{#if posts.next_cursor}}
-  <a ui="button outlined" href="/?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
-  {{/if}}
+  <nav ui="paginator posts" aria-label="{{t 'common.pages'}}">
+    <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.newest'}}</a>
+    <a rel="next">{{t 'common.older'}} <svg ui="icon angle-right"></svg></a>
+  </nav>
 </section>

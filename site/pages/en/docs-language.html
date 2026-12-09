@@ -278,7 +278,7 @@ note.likes.other = "{count} likes"
 </ul>
 
 <h2 id="interface">Interface components</h2>
-<p>An application that declares <code>[ui]</code> gets a stylesheet made by Lingot: the components of ExhaustiveUI (Aura theme) in native HTML, its 278 icons, and a closed subset of the Tailwind 4 utilities. No component sends JavaScript, except the filtered list. Without <code>[ui]</code>, nothing changes.</p>
+<p>An application that declares <code>[ui]</code> gets a stylesheet made by Lingot: the components of ExhaustiveUI (Aura theme) in native HTML, its 278 icons, and a closed subset of the Tailwind 4 utilities. No component sends JavaScript, except the filtered list and the calendar. Without <code>[ui]</code>, nothing changes.</p>
 ```toml
 # lingot.toml
 [ui]
@@ -298,14 +298,14 @@ dark = "auto"        # auto (follows the system), light or dark
 <div ui="message success">Saved.</div>
 ```
 <ul>
-<li>Components: <code>button</code> (severities <code>secondary</code> to <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (including <code>type="date"</code>), <code>textarea</code>, native <code>select</code>, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>file</code> (<code>&lt;input type="file"&gt;</code>), <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code>. The <code>ui</code> attribute becomes <code>ui-*</code> classes: the rendered HTML stays plain HTML.</li>
+<li>Components: <code>button</code> (severities <code>secondary</code> to <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (including <code>type="date"</code>, and <code>calendar</code>), <code>textarea</code>, native <code>select</code>, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>file</code> (<code>&lt;input type="file"&gt;</code>), <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code>; tables and navigation below. The <code>ui</code> attribute becomes <code>ui-*</code> classes: the rendered HTML stays plain HTML.</li>
 <li>An unknown option does not compile and the compiler suggests the nearest one: <code>ui="button outline"</code> gives <code>did you mean `outlined`?</code> (E0517). Literal value, a component on an element it accepts.</li>
 <li>Accessibility is checked: every field has a label (inside its <code>&lt;label&gt;</code>, through <code>&lt;label for&gt;</code> or <code>aria-label</code>, E0518). A <code>ui="error"</code> written right after its field shows only when <em>this</em> form failed on that field: in a list of similar forms, only the one that was sent is marked (Lingot adds the hidden field <code>_form</code>). The field then gets <code>aria-invalid="true"</code> and <code>aria-describedby</code> pointing at the message, set by Lingot.</li>
 <li>Classes: Tailwind 4 utilities, exact names and values (layout, spacing, text, colors of the 22 palettes and of the theme, borders, radius, shadows), with <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> and <code>dark:</code>. A class outside the list, an arbitrary value <code>[...]</code> or an interpolation in <code>class</code> do not compile (E0519), with the nearest class suggested.</li>
 <li>The stylesheet holds only what the templates use. It is linked by itself before <code>&lt;/head&gt;</code>, served under a hashed name, kept for a year by the browser (<code>immutable</code>) and compressed with gzip. The content policy does not change: no <code>&lt;style&gt;</code>, no <code>style=</code>. <code>lingot check</code> prints its weight.</li>
 <li>Field borders and focus are raised above Aura to reach 3:1 (WCAG 1.4.11). Muted text: <code>text-surface-500 dark:text-surface-400</code>.</li>
-<li>Budget: 120,000 bytes, 16,000 compressed by default (all the components use 79,000 and 10,400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), and 24,000 bytes of JavaScript per page, 8,000 compressed (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>); above it, the check fails (E0521). Every page has <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> and an <code>&lt;h1&gt;</code>, every image <code>alt</code>, <code>width</code> and <code>height</code> (E0520).</li>
-<li>Limits: a single theme, no brand logos, no calendar (native <code>&lt;input type="date"&gt;</code>), the filtered list reads only the options of the page.</li>
+<li>Budget: 140,000 bytes, 19,000 compressed by default (all the components use 91,000 and 12,400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), and 24,000 bytes of JavaScript per page, 8,000 compressed (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>); above it, the check fails (E0521). Every page has <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> and an <code>&lt;h1&gt;</code>, every image <code>alt</code>, <code>width</code> and <code>height</code> (E0520).</li>
+<li>Limits: a single theme, no brand logos, the filtered list reads only the options of the page; a table does not stack into cards on a phone, with no row selection and no per-column filter.</li>
 </ul>
 
 <h3 id="rich-interface">Icons, dialogs, menus, tabs</h3>
@@ -345,8 +345,49 @@ dark = "auto"        # auto (follows the system), light or dark
 <li>Dialog and drawer (<code>ui="drawer right"</code>): a <code>&lt;dialog&gt;</code> with a literal <code>id</code> and a name, opened by <code>commandfor</code> and <code>command="show-modal"</code>, closed by <code>command="close"</code> or Escape. One dialog serves every row of a list: the row travels in a hidden field of the form. Menu and popover: <code>popovertarget</code>, under the button; Escape or a click elsewhere closes. <code>lingot check</code> checks that each target exists in the page and accepts the command (E0501).</li>
 <li>Tabs: <code>&lt;details&gt;</code> sharing one <code>name</code>, each with its <code>&lt;summary&gt;</code>, one <code>open</code>, sixteen at most (E0517); the bar scrolls on a narrow screen, and the open tab does not close on a click. Or a <code>&lt;nav aria-label&gt;</code> of links with <code>aria-current="page"</code>. Accordion: <code>&lt;details ui="accordion"&gt;</code>. Tooltip: a <code>&lt;span&gt;</code> that is a direct child of the button or link; the pointer can move onto it. Toast: bottom right by default, gone after 6 s; <code>sticky</code> keeps it, on a <code>&lt;dialog&gt;</code> with a button that closes it (E0517).</li>
 <li>None of this runs a script: they are browser elements. Commands (<code>commandfor</code>) arrived in Chrome 135, Firefox 144 and Safari 26.2; before, Lingot adds <code>popovertarget</code> and the dialog opens without a backdrop. Before <code>::details-content</code>, tabs stack; before <code>position-area</code>, the menu opens in the middle of the window.</li>
-<li>Filtered list: <code>ui="select filter"</code>. Without a script, a plain <code>&lt;select&gt;</code>. With it, a field where typing filters the options, by keyboard (arrows, Enter, Escape) and read by screen readers (the W3C <code>combobox</code>). Tab or a click elsewhere keeps the option named or highlighted, otherwise the previous choice comes back; <code>required</code> holds, Back and <code>reset</code> resync the field; <code>disabled</code> options, groups, IME input; 5,000 options stay under 25 ms per keystroke. No <code>multiple</code>, no <code>lingot-live</code> zone (E0517). It is the only JavaScript module: served by Lingot, never written by the application, 12.8 KB (4.3 KB compressed), loaded only on the pages that use it, with no inline script and no <code>eval</code>.</li>
+<li>Filtered list: <code>ui="select filter"</code>. Without a script, a plain <code>&lt;select&gt;</code>. With it, a field where typing filters the options, by keyboard (arrows, Enter, Escape) and read by screen readers (the W3C <code>combobox</code>). Tab or a click elsewhere keeps the option named or highlighted, otherwise the previous choice comes back; <code>required</code> holds, Back and <code>reset</code> resync the field; <code>disabled</code> options, groups, IME input; 5,000 options stay under 25 ms per keystroke. No <code>multiple</code>, no <code>lingot-live</code> zone (E0517). First JavaScript module (the second is the calendar): served by Lingot, never written by the application, 12.8 KB (4.3 KB compressed), loaded only on the pages that use it, with no inline script and no <code>eval</code>.</li>
 <li>Pages are sent gzipped to a browser that accepts it (a page of 200 different icons: 65 KB, 6.8 KB on the wire); the CSRF token changes with every response. In a <code>[ui]</code> application, <code>style=</code> and <code>&lt;style&gt;</code> are refused (E0501).</li>
+</ul>
+
+<h3 id="data-tables">Tables, sorting, pages and dates</h3>
+<p>Sorting and pages go through the address: every state has a link, with no script. The view declares the columns the caller may pick; Lingot compiles one plan per column and direction, and writes the links.</p>
+```lingot
+enum region ('africa', 'america', 'asia', 'europe', 'oceania');
+table countries (id id primary key, name text not null, code int not null, region region);
+
+view countries_list(q text = null) as
+  select c.id, c.name, c.code, c.region from countries c
+  where (:q is null or contains(lower(c.name), lower(:q)))
+  order by c.name, c.id
+  page 10 max 50 sort (name, code, region)
+  scan (countries);
+policy countries_list: public;
+
+page "/countries" (q text = null, sort text = null, cursor text = null, limit int = null)
+  load countries = countries_list(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
+  render "countries.html";
+```
+```html
+<table ui="datatable striped hover">
+  <thead><tr><th ui="sort name">Name</th><th ui="sort code" class="text-right">Code</th><th ui="sort region">Region</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as c}}<tr><td>{{c.name}}</td><td class="text-right">{{c.code}}</td><td>{{c.region}}</td></tr>
+    {{else}}<tr><td colspan="3" ui="empty">No country matches.</td></tr>{{/each}}
+  </tbody>
+</table>
+<nav ui="paginator countries" aria-label="Pages"><a rel="first">First</a><a rel="next">Next</a></nav>
+
+<nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/">Home</a></li><li><span aria-current="page">Countries</span></li></ol></nav>
+<ol ui="steps"><li><a href="/cart">Cart</a></li><li aria-current="step"><span>Payment</span></li><li><span>Review</span></li></ol>
+<label ui="label" for="up">Upload, 62 %</label><progress ui="progress" id="up" max="100" value="62">62 %</progress>
+<label ui="label">Arrival <input ui="input calendar" type="date" name="arrival" min="2026-12-10" max="2027-06-30"></label>
+```
+<ul>
+<li><code>sort (name, code, region)</code> follows <code>page n</code> or <code>limit n</code>; the page passes <code>sort =&gt; :sort</code>. <code>?sort=code</code> sorts ascending, <code>?sort=-code</code> descending; absent, the written order of the view. The request picks a compiled plan by its name: an unknown key (<code>?sort=id</code>, <code>?sort=name;drop</code>) gives 400, never a query built from data. In a <code>page n</code> view, each column belongs to the first table, other than <code>id</code>, served by an index (two per column: 8 columns at most). A missing or repeated column, a subquery, a <code>returns one</code> view: E0410.</li>
+<li><code>&lt;table ui="datatable"&gt;</code> (options <code>striped</code>, <code>gridlines</code>, <code>hover</code>, <code>small</code>, <code>large</code>, <code>sticky</code>) scrolls sideways on a phone without widening the page. <code>&lt;th ui="sort name"&gt;</code> gets <code>aria-sort</code>, a link and an icon: one click sorts, a second reverses, filters and page size stay, the cursor starts over.</li>
+<li><code>&lt;nav ui="paginator countries"&gt;</code>: <code>rel="next"</code> leads to the next page, <code>rel="first"</code> to the start; with no such page, the link is disabled (<code>aria-disabled</code>, out of the keyboard order). No previous page and no numbers: the cursor only moves forward. A table or paginator not tied to a load of the page (a column the view does not sort, <code>sort</code> or <code>cursor</code> not passed, a view without <code>page n</code>): E0522.</li>
+<li>Breadcrumb, steps (numbered, earlier ones marked done, <code>vertical</code>), styled <code>&lt;progress&gt;</code> and <code>&lt;meter&gt;</code> (with a label), <code>ui="skeleton"</code>, <code>ui="empty"</code>, side menu <code>&lt;nav ui="sidenav"&gt;</code>: native HTML, no script. A breadcrumb without <code>aria-current="page"</code>, steps without <code>aria-current="step"</code>: E0517; a navigation without a name: E0518.</li>
+<li>Date picker: <code>ui="input calendar"</code> on <code>type="date"</code>. Without a script, the native field. With it, a keyboard calendar (APG pattern: arrows, Page Up/Down for the month, Shift for the year, Enter, Escape) that keeps to <code>min</code> and <code>max</code> and follows the page language through <code>Intl</code> (names, first day of the week). On a touch screen, the phone's own picker stays. Second JavaScript module: 9.7 KB (3.7 KB compressed), only on the pages that use it.</li>
 </ul>
 
 <h2 id="files">Uploaded files</h2>

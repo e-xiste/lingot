@@ -1,0 +1,20 @@
+-- Vitrine, tranche 3 : les pays de la norme ISO 3166-1, lus par le tableau de
+-- données. Jeu public, sans secret : examples/ui/seed/countries.csv, produit
+-- par examples/ui/tools/countries.py.
+
+-- Région : la première partie du premier fuseau horaire du pays (IANA).
+enum region ('africa', 'america', 'antarctica', 'arctic', 'asia', 'atlantic', 'australia', 'europe', 'indian', 'pacific');
+
+table countries (
+  id            id primary key,
+  name          text not null,
+  official_name text,
+  alpha2        text not null,
+  alpha3        text not null,
+  code          int not null,
+  flag          text not null,
+  region        region,
+  zones         int not null,
+  zone          text,
+  unique (alpha2)
+);

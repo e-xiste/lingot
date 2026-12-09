@@ -4,7 +4,7 @@ use crate::compile::{Compiler, type_name};
 use crate::ir::*;
 use lingot_syntax::Span;
 use lingot_syntax::ast::{self, ExprKind};
-use lingot_syntax::template::{TExpr, TNode, Template};
+use lingot_syntax::template::{ListLink, ListTest, TExpr, TNode, Template};
 use std::collections::HashMap;
 
 enum RawSeg {
@@ -64,8 +64,47 @@ enum LoadTy {
     Rows(Vec<Field>, bool),
 }
 
+/// Tranche 3 : ce qu'un tableau triable ou une pagination lit d'un
+/// chargement de la page.
+#[derive(Clone)]
+struct LoadList {
+    load: usize,
+    view: String,
+    paged: bool,
+    /// Paramètres de la page qui portent le curseur et le tri.
+    cursor: Option<usize>,
+    sort: Option<usize>,
+    /// Clés de tri de la vue (`name`, `-name`...) et celle de son ordre écrit.
+    keys: Vec<String>,
+    default_sort: Option<String>,
+}
+
+fn load_lists(loads: &[Load], views: &[Option<View>]) -> Vec<Option<LoadList>> {
+    loads
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let v = views.get(l.view)?.as_ref()?;
+            Some(LoadList {
+                load: i,
+                view: v.name.clone(),
+                paged: v.paged(),
+                cursor: l.cursor,
+                sort: l.sort,
+                keys: v.sorts.iter().map(|s| s.0.clone()).collect(),
+                default_sort: v.default_sort.clone(),
+            })
+        })
+        .collect()
+}
+
 struct TEnv<'a> {
     loads: Vec<(String, LoadTy)>,
+    /// Tranche 3 : un élément par chargement, dans l'ordre de `loads`.
+    lists: Vec<Option<LoadList>>,
+    /// Listes de gabarit déjà jugées (position de leur composant) : le
+    /// chargement retenu, ou `None` après une erreur.
+    lists_done: Vec<(Span, Option<LoadList>)>,
     params: &'a [ParamDef],
     /// Variables de boucle visibles : (nom, champs, emplacement, liste de
     /// valeurs). Pour une liste de valeurs (`array(select <expr> ...)`), la
@@ -379,7 +418,7 @@ pub fn compile_pages(
                 continue;
             }
             let none: &[ParamDef] = &[];
-            let (args, (cursor, limit), args_ok) = view_args(
+            let (args, (cursor, limit, sort), args_ok) = view_args(
                 c,
                 view,
                 &l.args,
@@ -398,13 +437,14 @@ pub fn compile_pages(
                 };
                 let Some(av) = views[alt].as_ref() else { continue };
                 names.push(av.name.as_str());
-                let (args, (cursor, limit), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
+                let (args, (cursor, limit, sort), args_ok) = view_args(c, av, aargs, &params, an.span, "page");
                 ok &= args_ok;
                 alts.push(LoadAlt {
                     view: alt,
                     args,
                     cursor,
                     limit,
+                    sort,
                 });
             }
             load_tys.push((
@@ -421,6 +461,7 @@ pub fn compile_pages(
                 args,
                 cursor,
                 limit,
+                sort,
                 alts,
                 optional,
             });
@@ -428,6 +469,8 @@ pub fn compile_pages(
         // Gabarit.
         let mut env = TEnv {
             loads: load_tys,
+            lists: load_lists(&loads, views),
+            lists_done: Vec::new(),
             params: &params,
             vars: Vec::new(),
             nvars: 0,
@@ -1208,6 +1251,39 @@ fn or_view(
         );
         return None;
     }
+    // Tranche 3 : mêmes tris (`sort (...)`), que l'appelant choisit par le
+    // même paramètre quelle que soit la vue qui répond.
+    let keys = |v: &View| {
+        let mut k: Vec<String> = v.sorts.iter().map(|s| s.0.clone()).collect();
+        k.sort();
+        k
+    };
+    if keys(view) != keys(first) {
+        let show = |v: &View| {
+            let k: Vec<&str> = v
+                .sorts
+                .iter()
+                .filter(|s| !s.0.starts_with('-'))
+                .map(|s| s.0.as_str())
+                .collect();
+            if k.is_empty() {
+                "no `sort (...)`".to_string()
+            } else {
+                format!("`sort ({})`", k.join(", "))
+            }
+        };
+        c.err(
+            "E0607",
+            name.span,
+            format!(
+                "views `{f}` and `{n}` joined by `or` do not sort the same way: {} and {}",
+                show(first),
+                show(view)
+            ),
+            format!("end both views with the same `sort (...)` ({})", show(first)),
+        );
+        return None;
+    }
     if same_params && view.params != first.params {
         let show = |v: &View| {
             let list = v
@@ -1573,18 +1649,24 @@ fn csv_download(
             return None;
         }
     };
-    let (args, (cursor, limit), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
-    if cursor.is_some() || limit.is_some() {
+    let (args, (cursor, limit, sort), args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
+    if cursor.is_some() || limit.is_some() || sort.is_some() {
         c.err(
             "E0605",
             d.view.span,
             format!(
                 "CSV export \"{}\" passes `{}` to view `{}`",
                 d.path,
-                if cursor.is_some() { "cursor" } else { "limit" },
+                if cursor.is_some() {
+                    "cursor"
+                } else if limit.is_some() {
+                    "limit"
+                } else {
+                    "sort"
+                },
                 view.name
             ),
-            "remove `cursor => ...` and `limit => ...`: a CSV export reads every page of the view itself, up to `[server] max_export_rows`",
+            "remove `cursor => ...`, `limit => ...` and `sort => ...`: a CSV export reads every page of the view itself, in the order of the view, up to `[server] max_export_rows`",
         );
         ok = false;
     }
@@ -1703,6 +1785,9 @@ fn csv_download(
     })
 }
 
+/// Sources du curseur, de la taille de page et du tri d'un chargement.
+type LoadParams = (Option<usize>, Option<usize>, Option<usize>);
+
 /// Arguments nommés d'une vue, donnés par une page (`load`) ou par un
 /// `download`. `owner` : `page` ou `download`, pour les messages. Rend un
 /// argument par paramètre de la vue, les sources du curseur et de la taille
@@ -1714,14 +1799,51 @@ fn view_args(
     params: &[ParamDef],
     view_span: Span,
     owner: &str,
-) -> (Vec<ArgSrc>, (Option<usize>, Option<usize>), bool) {
+) -> (Vec<ArgSrc>, LoadParams, bool) {
     let what = if owner == "page" { "load" } else { "download" };
     let mut ok = true;
     let mut args = vec![ArgSrc::Default; view.params.len()];
     let mut given = vec![false; view.params.len()];
     let mut cursor = None;
     let mut limit = None;
+    let mut sort = None;
     for (an, ae) in call {
+        // `sort` : le tri choisi par l'appelant, d'une vue `sort (...)`
+        // (tranche 3, 9 décembre 2026).
+        if an.name == "sort" && !view.sorts.is_empty() {
+            let fix = format!(
+                "declare `sort text = null` on the {owner} and pass `sort => :sort`: `null` gives the order of the view, `{}` the others",
+                view.sorts.iter().map(|s| s.0.as_str()).collect::<Vec<_>>().join("`, `")
+            );
+            match &ae.kind {
+                _ if sort.is_some() => {
+                    c.err(
+                        "E0207",
+                        an.span,
+                        "argument `sort` is given twice",
+                        "pass each argument once",
+                    );
+                    ok = false;
+                }
+                ExprKind::Param(pn) => match params.iter().position(|x| x.name == *pn) {
+                    Some(pi) if params[pi].ty == ColType::Text => sort = Some(pi),
+                    _ => {
+                        c.err(
+                            "E0212",
+                            ae.span,
+                            format!("`sort` must come from a {owner} parameter of type `text`"),
+                            fix,
+                        );
+                        ok = false;
+                    }
+                },
+                _ => {
+                    c.err("E0212", ae.span, format!("`sort` must be a {owner} parameter"), fix);
+                    ok = false;
+                }
+            }
+            continue;
+        }
         // `limit` : la taille de page, sauf si la vue (qui n'est alors pas
         // `page n max m`) déclare elle-même un paramètre de ce nom.
         if an.name == "limit" && !view.params.iter().any(|p| p.name == "limit") {
@@ -1815,13 +1937,20 @@ fn view_args(
                 an.span,
                 format!("view `{}` has no parameter `{}`", view.name, an.name),
                 format!(
-                    "parameters of `{}`: {}{}",
+                    "parameters of `{}`: {}{}{}",
                     view.name,
                     if list.is_empty() { "none" } else { &list },
                     match (view.paged(), view.page_max()) {
                         (true, Some(_)) => ", cursor, limit",
                         (true, None) => ", cursor",
                         _ => "",
+                    },
+                    if !view.sorts.is_empty() {
+                        ", sort"
+                    } else if an.name == "sort" {
+                        "; to let the caller sort, end the view with `sort (<column>, ...)`"
+                    } else {
+                        ""
                     }
                 ),
             );
@@ -1962,7 +2091,7 @@ fn view_args(
             ok = false;
         }
     }
-    (args, (cursor, limit), ok)
+    (args, (cursor, limit, sort), ok)
 }
 
 /// `request.input.<nom>` nomme un champ d'un formulaire de la page, ni mot
@@ -2039,6 +2168,8 @@ fn error_layout(
     }
     let mut env = TEnv {
         loads: load_tys,
+        lists: load_lists(&loads, views),
+        lists_done: Vec::new(),
         params: &[],
         vars: Vec::new(),
         nvars: 0,
@@ -2736,6 +2867,120 @@ fn cond(c: &mut Compiler, env: &TEnv, e: &TExpr) -> Option<Cond> {
     })
 }
 
+/// La liste `list` du gabarit (tableau triable ou pagination, tranche 3),
+/// jugée une fois par page contre ses chargements (E0522).
+fn list_of(c: &mut Compiler, env: &mut TEnv, tpl: &Template, list: usize) -> Option<LoadList> {
+    let u = tpl.lists.get(list)?;
+    if let Some((_, done)) = env.lists_done.iter().find(|d| d.0 == u.span) {
+        return done.clone();
+    }
+    let found = judge_list(c, env, u);
+    env.lists_done.push((u.span, found.clone()));
+    found
+}
+
+fn judge_list(c: &mut Compiler, env: &TEnv, u: &lingot_syntax::template::ListUse) -> Option<LoadList> {
+    let what = if u.pager { "paginator" } else { "sortable table" };
+    let Some(load) = u.load.as_deref() else {
+        // Le gabarit l'a déjà refusé (tableau triable sans `{{#each}}`).
+        return None;
+    };
+    let rows: Vec<&str> = env
+        .loads
+        .iter()
+        .filter(|l| matches!(l.1, LoadTy::Rows(..)))
+        .map(|l| l.0.as_str())
+        .collect();
+    let Some(i) = env.loads.iter().position(|l| l.0 == load) else {
+        let near = lingot_ui::components::closest(load, rows.iter().copied());
+        c.err(
+            "E0522",
+            u.span,
+            format!("the {what} shows `{load}`, which is not a load of this page"),
+            match near {
+                Some(n) => format!("did you mean `{n}`? name a load of the page that returns rows"),
+                None if rows.is_empty() => {
+                    "load a paged view on the page first: `load tasks = my_tasks(cursor => :cursor)`".to_string()
+                }
+                None => format!("name a load of the page that returns rows: {}", rows.join(", ")),
+            },
+        );
+        return None;
+    };
+    let info = env.lists.get(i).cloned().flatten()?;
+    if matches!(env.loads[i].1, LoadTy::One(_)) {
+        c.err(
+            "E0522",
+            u.span,
+            format!("the {what} shows `{load}`, which returns one row"),
+            "a list shows the rows of a view with `page n` or `limit n`",
+        );
+        return None;
+    }
+    if u.pager {
+        if !info.paged {
+            c.err(
+                "E0522",
+                u.span,
+                format!("the paginator pages `{load}`, but view `{}` is not paged", info.view),
+                format!("end view `{}` with `page n` (cursor pagination), or remove the paginator: a view with `limit n` has one page", info.view),
+            );
+            return None;
+        }
+        if info.cursor.is_none() {
+            c.err(
+                "E0522",
+                u.span,
+                format!("the paginator pages `{load}`, but the page passes it no cursor"),
+                format!("declare `cursor text = null` on the page and pass `cursor => :cursor` to `{load}`"),
+            );
+            return None;
+        }
+        return Some(info);
+    }
+    if info.keys.is_empty() {
+        let (k, sp) = &u.keys[0];
+        c.err(
+            "E0522",
+            *sp,
+            format!("column `{k}` is sortable here, but view `{}` declares no `sort (...)`", info.view),
+            format!("end view `{}` with `sort ({k})` (after `page n` or `limit n`): Lingot compiles one plan per sort; or write a plain `<th>`", info.view),
+        );
+        return None;
+    }
+    let plain: Vec<&str> = info
+        .keys
+        .iter()
+        .filter(|k| !k.starts_with('-'))
+        .map(|k| k.as_str())
+        .collect();
+    for (k, sp) in &u.keys {
+        if !plain.contains(&k.as_str()) {
+            let near = lingot_ui::components::closest(k, plain.iter().copied());
+            c.err(
+                "E0522",
+                *sp,
+                format!("view `{}` cannot be sorted by `{k}`", info.view),
+                match near {
+                    Some(n) => format!("did you mean `{n}`? the view sorts by {}; add `{k}` to its `sort (...)` to sort by it", plain.join(", ")),
+                    None => format!("the view sorts by {}; add `{k}` to its `sort (...)` (a column of its first table for a paged view), or write a plain `<th>`", plain.join(", ")),
+                },
+            );
+            return None;
+        }
+    }
+    if info.sort.is_none() {
+        c.err(
+            "E0522",
+            u.span,
+            format!("the table sorts `{load}`, but the page passes it no `sort`"),
+            format!("declare `sort text = null` on the page and pass `sort => :sort` to `{load}`"),
+        );
+        return None;
+    }
+    Some(info)
+}
+
 /// Compile des nœuds de gabarit. `content` : la page à placer dans une mise
 /// en page.
 fn compile_nodes(
@@ -2925,6 +3170,70 @@ fn compile_nodes(
                     }
                     None => ok = false,
                 }
+            }
+            TNode::ListIf { list, test, then, els } => {
+                let Some(info) = list_of(c, env, tpl, *list) else {
+                    ok = false;
+                    continue;
+                };
+                let t = compile_nodes(c, env, tpl, then, content);
+                let f = compile_nodes(c, env, tpl, els, content);
+                let cond = match test {
+                    ListTest::Sorted(k) => match info.sort {
+                        Some(pi) => {
+                            let eq = Cond::Eq(Src::Param(pi), Value::text(k));
+                            if info.default_sort.as_deref() == Some(k.as_str()) {
+                                Cond::Or(
+                                    Box::new(eq),
+                                    Box::new(Cond::Not(Box::new(Cond::Truthy(Src::Param(pi))))),
+                                )
+                            } else {
+                                eq
+                            }
+                        }
+                        None => Cond::Const(false),
+                    },
+                    ListTest::NotFirst => match info.cursor {
+                        Some(pi) => Cond::Truthy(Src::Param(pi)),
+                        None => Cond::Const(false),
+                    },
+                    ListTest::HasNext => Cond::Truthy(Src::LoadCursor { load: info.load }),
+                };
+                match (t, f) {
+                    (Some(then), Some(els)) => out.push(Op::If {
+                        cond,
+                        then: merge_text(then),
+                        els: merge_text(els),
+                    }),
+                    _ => ok = false,
+                }
+            }
+            TNode::ListHref { list, link } => {
+                let Some(info) = list_of(c, env, tpl, *list) else {
+                    ok = false;
+                    continue;
+                };
+                let name = |pi: Option<usize>| pi.map(|i| env.params[i].name.clone());
+                let mut drop: Vec<String> = name(info.cursor).into_iter().collect();
+                let mut set = Vec::new();
+                match link {
+                    ListLink::Sort(k) => {
+                        if let Some(n) = name(info.sort) {
+                            drop.push(n.clone());
+                            // L'ordre écrit de la vue se demande sans `sort`.
+                            if info.default_sort.as_deref() != Some(k.as_str()) {
+                                set.push((n, QueryValue::Text(k.clone())));
+                            }
+                        }
+                    }
+                    ListLink::First => {}
+                    ListLink::Next => {
+                        if let Some(n) = name(info.cursor) {
+                            set.push((n, QueryValue::Cursor(info.load)));
+                        }
+                    }
+                }
+                out.push(Op::Query { drop, set });
             }
             TNode::Form { form, attrs, then } => {
                 let info = &tpl.forms[*form];

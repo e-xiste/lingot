@@ -50,6 +50,11 @@ const EXHAUSTIVE: &[(&str, &str)] = &[
 const NATIVE: &str = include_str!("../data/native.css");
 /// Composants riches de la tranche 2 (9 décembre 2026).
 const RICH: &str = include_str!("../data/rich.css");
+/// Données et navigation, tranche 3 (9 décembre 2026) : tableau, pagination,
+/// fil d'Ariane, étapes, progression, squelette, état vide, menu latéral.
+const DATA: &str = include_str!("../data/data.css");
+/// Calendrier du sélecteur de date (module `datepicker`).
+const CALENDAR: &str = include_str!("../data/datepicker.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -95,6 +100,10 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(NATIVE);
     src.push('\n');
     src.push_str(RICH);
+    src.push('\n');
+    src.push_str(DATA);
+    src.push('\n');
+    src.push_str(CALENDAR);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 

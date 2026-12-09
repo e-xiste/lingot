@@ -16,6 +16,7 @@
   <li><p ui="message secondary">{{t 'notif.none'}}</p></li>
   {{/each}}
 </ul>
-{{#if notifs.next_cursor}}
-<a ui="button outlined" href="/notifications?cursor={{notifs.next_cursor}}">{{t 'common.older'}}</a>
-{{/if}}
+<nav ui="paginator notifs" aria-label="{{t 'common.pages'}}">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.newest'}}</a>
+  <a rel="next">{{t 'common.older'}} <svg ui="icon angle-right"></svg></a>
+</nav>

@@ -11,3 +11,26 @@ page "/big" (v text = null)
 
 page "/plain" ()
   render "plain.html" layout "base.html";
+
+-- Sélecteur de date (module `datepicker`) : une page en anglais des
+-- États-Unis, une en français, avec `min` et `max`.
+page "/dates-en" (a text = null, b text = null)
+  render "dates-en.html" layout "base.html";
+
+page "/dates-fr" (a text = null)
+  render "dates-fr.html" layout "base.html";
+
+-- Tranche 3 : tableau de données triable et paginé, sur les lignes de
+-- seed/ (importées par le script avant le serveur).
+table rows (id id primary key, name text not null, size int not null);
+
+view rows_list() as
+  select r.id, r.name, r.size from rows r
+  order by r.name, r.id
+  page 5 max 20 sort (name, size)
+  scan (rows);
+policy rows_list: public;
+
+page "/table" (sort text = null, cursor text = null, limit int = null)
+  load rows = rows_list(sort => :sort, cursor => :cursor, limit => :limit)
+  render "table.html" layout "base.html";
