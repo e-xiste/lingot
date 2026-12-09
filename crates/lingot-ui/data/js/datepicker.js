@@ -311,6 +311,8 @@ function enhance(input) {
 }
 // Au doigt, le sélecteur natif ; à la souris ou au clavier, le calendrier.
 const coarse = matchMedia("(pointer: coarse)");
-const run = () => coarse.matches || document.querySelectorAll("input.ui-datepicker[type=date]").forEach(enhance);
+const run = (root = document) => coarse.matches || root.querySelectorAll("input.ui-datepicker[type=date]").forEach(enhance);
 run();
-coarse.addEventListener("change", run);
+coarse.addEventListener("change", () => run());
+// Un formulaire `ui="form"` rendu de nouveau par le serveur.
+document.addEventListener("lingot:swap", (e) => run(e.target));

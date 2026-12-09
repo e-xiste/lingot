@@ -139,6 +139,23 @@ pub const GUIDES: &[Guide] = &[
         example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-3\">\n  <label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label>\n  <small ui=\"error\">{{#if request.error == 'title_length'}}Between 1 and 120 characters.{{else}}Check this field.{{/if}}</small>\n  <button ui=\"button\">Add</button>\n</form>",
     },
     Guide {
+        name: "form",
+        required: &[
+            req("`lingot-action`", "E0517", " lingot-action=\"add_note\""),
+            req(
+                "`data-form-offline` : texte d'un envoi parti hors ligne",
+                "E0518",
+                " data-form-offline=\"Not sent: you seem offline.\"",
+            ),
+        ],
+        rules: &[
+            ("E0517", "hors d'une zone `lingot-live`"),
+            ("E0518", "`autosave` : `data-form-saving`, `-saved`, `-conflict`"),
+            ("E0517", "`autosave` : action à `check ... status 409`"),
+        ],
+        example: "<form ui=\"form\" lingot-action=\"add_note\" data-form-offline=\"Not sent: you seem offline.\">\n  <label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label>\n  <small ui=\"error\">1 to 120 characters.</small>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
         name: "message",
         required: &[],
         rules: &[(

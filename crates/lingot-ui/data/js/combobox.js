@@ -340,4 +340,7 @@ function enhance(sel) {
   sel.hidden = true;
   sel.tabIndex = -1;
 }
-for (const sel of document.querySelectorAll("select.ui-select-filter")) enhance(sel);
+const all = (root) => root.querySelectorAll("select.ui-select-filter").forEach(enhance);
+all(document);
+// Un formulaire `ui="form"` rendu de nouveau par le serveur.
+document.addEventListener("lingot:swap", (e) => all(e.target));

@@ -438,6 +438,36 @@ pub(crate) const ERROR_HEADER: header::HeaderName = header::HeaderName::from_sta
 
 /// Marque une réponse de son code d'erreur ou de la raison du refus : lisible
 /// par l'appelant (`curl -i`) et repris par le journal.
+/// En-tête d'un envoi et d'une relecture du module `form` (interface riche,
+/// tranche 1) : `<action> <rang>`.
+pub(crate) const FORM_HEADER: header::HeaderName = header::HeaderName::from_static("x-lingot-form");
+
+/// Réponse d'un formulaire envoyé par le module `form` : au lieu de la
+/// redirection 303, le même message (cookie signé) et l'adresse où aller
+/// dans `X-Lingot-Location`, avec le statut du code d'échec (`check ...
+/// status 409` : un conflit) ou 200. Une autre réponse (refus du protocole,
+/// page 403) reste telle quelle : le module se replie sur l'envoi ordinaire.
+fn for_module(action: &Action, mut r: Resp) -> Resp {
+    if r.status() != StatusCode::SEE_OTHER {
+        return r;
+    }
+    let Some(to) = r.headers_mut().remove(header::LOCATION) else {
+        return r;
+    };
+    let status = match r.headers().get(ERROR_HEADER).and_then(|v| v.to_str().ok()) {
+        Some(e) => {
+            let code = e.split(';').next().unwrap_or(e).trim();
+            StatusCode::from_u16(action.status_of(code)).unwrap_or(StatusCode::BAD_REQUEST)
+        }
+        None => StatusCode::OK,
+    };
+    *r.status_mut() = status;
+    let h = r.headers_mut();
+    h.insert(header::HeaderName::from_static("x-lingot-location"), to);
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    r
+}
+
 fn mark(mut r: Resp, why: &str) -> Resp {
     if let Ok(v) = HeaderValue::from_str(why) {
         r.headers_mut().insert(ERROR_HEADER, v);
@@ -884,7 +914,14 @@ fn with_ui_scripts(program: &Program, mut body: String) -> String {
         return body;
     };
     for s in &sheet.scripts {
-        if !body.contains(&format!(" {}", s.class)) {
+        // La classe du composant, entière, dans un attribut `class` : en tête
+        // (`class="ui-form"`, interface riche) ou après une autre.
+        let used = [" ", "\""].iter().any(|before| {
+            let pat = format!("{before}{}", s.class);
+            body.match_indices(&pat)
+                .any(|(i, m)| matches!(body.as_bytes().get(i + m.len()), Some(b' ' | b'"')))
+        });
+        if !used {
             continue;
         }
         let tag = format!("<script type=\"module\" src=\"{}\"></script>", s.path);
@@ -2317,7 +2354,17 @@ impl App {
                 let head = req.method() == Method::HEAD;
                 self.download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
             }
-            Found::Hit(Target::Form(i), _) => self.form(&live, i, req, peer, &mut trace).await,
+            Found::Hit(Target::Form(i), _) => {
+                // Interface riche : un envoi du module `form` reçoit où aller
+                // au lieu d'une redirection, qu'un `fetch` suivrait seul.
+                let module = req.headers().contains_key(FORM_HEADER);
+                let resp = self.form(&live, i, req, peer, &mut trace).await;
+                if module {
+                    for_module(&live.program.actions[i], resp)
+                } else {
+                    resp
+                }
+            }
             Found::Hit(Target::Lang(i), _) => {
                 let query = req.uri().query().unwrap_or("");
                 choose_lang(&live, i, query, req.headers())
@@ -2838,6 +2885,36 @@ impl App {
             theme,
         }
         .page(page);
+        // Interface riche : la relecture du module `form` ne reçoit que le
+        // formulaire envoyé, les zones `lingot-live` et les notifications.
+        let fragment = headers
+            .get(FORM_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(crate::fragment::parse_header)
+            .filter(|_| page.cache.is_none() && program.stylesheet.is_some());
+        if let Some((action, rank)) = fragment {
+            let mut resp = html_negotiated(headers, StatusCode::OK, crate::fragment::cut(&body, action, rank));
+            let h = resp.headers_mut();
+            h.insert(
+                header::HeaderName::from_static("x-lingot-fragment"),
+                HeaderValue::from_static("1"),
+            );
+            h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            content_language(program, lang, &mut resp);
+            if let Some(a) = new_anon {
+                set_cookie(
+                    &mut resp,
+                    ANON_COOKIE,
+                    &a,
+                    auth::SESSION_MICROS / 1_000_000,
+                    client.secure,
+                );
+            }
+            if flash_cookie.is_some() {
+                set_cookie(&mut resp, FLASH_COOKIE, "", 0, client.secure);
+            }
+            return resp;
+        }
         let body = with_theme(program, theme, body);
         let body = if program.live {
             crate::live::with_script(body)

@@ -1143,7 +1143,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1191,6 +1191,200 @@ await test("W2 at 320 px the header buttons are at least 24 px and clip nothing"
     eq(title, true, "the title keeps its icon in view");
   });
 });
+
+// ---- F : interface riche, tranche 1 (9 décembre 2026) ----
+// Formulaires sans rechargement (`ui="form"`), validation à la sortie des
+// champs, sauvegarde automatique (`ui="form autosave"`), sur la vitrine.
+const sc = (p) => `http://127.0.0.1:${showcase.port}${p}`;
+async function until(expr, what, ms = 5000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    if (await page.eval(expr)) return;
+    if (Date.now() > end) throw new Error("timeout: " + what);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+const sent = `(() => { window.__posts = 0; const f = window.fetch; window.fetch = (u, o) => { if (o && o.method === "POST") window.__posts++; return f(u, o); }; window.__mark = 1; })()`;
+let draftUrl = null;
+await test("F1 a form that names another page goes there, with its result", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/drafts"));
+  await page.eval(sent);
+  await page.focus("form.ui-form input[name=title]");
+  await page.type("Winter notes");
+  const nav = page.once("Page.loadEventFired");
+  await page.clickOn("form.ui-form button");
+  await nav;
+  draftUrl = await page.eval("location.pathname");
+  ok(/^\/drafts\/[A-Za-z0-9_-]{20,}$/.test(draftUrl), "draft address " + draftUrl);
+  eq(await page.eval(`document.querySelector("form.ui-form-autosave input[name=title]").value`), "Winter notes", "title");
+});
+await test("F2 a form is sent without reloading, emptied, its zones and toast refreshed", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("A good start");
+  await page.clickOn("form[action='/_action/add_remark'] button");
+  await until(`document.querySelector("[lingot-live]").textContent.includes("A good start")`, "the remark in the live list");
+  const r = await page.eval(`(() => ({ mark: window.__mark, posts: window.__posts,
+    text: document.querySelector("form[action='/_action/add_remark'] textarea").value,
+    focus: document.activeElement.name || document.activeElement.tagName,
+    toast: document.querySelector(".ui-toast")?.textContent.trim(),
+    busy: document.querySelector("form[action='/_action/add_remark']").getAttribute("aria-busy") }))()`);
+  eq(r, { mark: 1, posts: 1, text: "", focus: "body", toast: "Remark added.", busy: null }, "after the sending");
+  await until(`document.querySelector(".ui-toast-announce")?.textContent === "Remark added."`, "the toast announced");
+});
+await test("F3 an error appears at its field, which takes the focus", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  // Le navigateur ne juge pas ce champ : le serveur répond.
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("x");
+  await page.eval(`document.querySelector("form[action='/_action/add_remark']").requestSubmit()`);
+  await until(`document.querySelector("form[action='/_action/add_remark'] textarea").getAttribute("aria-invalid") === "true"`, "the field marked");
+  const r = await page.eval(`(() => { const t = document.querySelector("form[action='/_action/add_remark'] textarea");
+    const m = document.getElementById(t.getAttribute("aria-describedby"));
+    return { mark: window.__mark, focused: document.activeElement === t, message: m && !m.hidden ? m.textContent : null, kept: t.value }; })()`);
+  eq(r, { mark: 1, focused: true, message: "Between 2 and 200 characters.", kept: "x" }, "field, focus, message and typed text");
+  // Le champ quitté par un clic sur le bouton : le message n'écarte pas le
+  // bouton du pointeur, l'envoi part.
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  await page.focus("form[action='/_action/add_remark'] textarea");
+  await page.type("z");
+  await page.clickOn("form[action='/_action/add_remark'] button");
+  await until(`window.__posts === 1 && document.activeElement === document.querySelector("form[action='/_action/add_remark'] textarea")`, "sent by the click, focus back on the field");
+});
+await test("F4 a field is checked when left, with the message of the server", async () => {
+  await page.goto(sc("/drafts"));
+  await page.eval(sent);
+  await page.focus("form.ui-form input[name=title]");
+  await page.key("Tab");
+  const r = await page.eval(`(() => { const t = document.querySelector("form.ui-form input[name=title]");
+    const m = document.getElementById(t.getAttribute("aria-describedby") || "none");
+    return { invalid: t.getAttribute("aria-invalid"), message: m && !m.hidden ? m.textContent : null, posts: window.__posts }; })()`);
+  eq(r, { invalid: "true", message: "Between 1 and 80 characters.", posts: 0 }, "checked on leaving, nothing sent");
+  await page.focus("form.ui-form input[name=title]");
+  await page.type("Ok");
+  const c = await page.eval(`(() => { const t = document.querySelector("form.ui-form input[name=title]"); return [t.getAttribute("aria-invalid"), t.getAttribute("aria-describedby"), document.querySelector("form.ui-form .ui-error").hidden]; })()`);
+  eq(c, [null, null, true], "cleared once valid");
+  // Typé : le nombre de mots est un entier entre 50 et 5 000.
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(`document.querySelector("input[name=words]").value = ""`);
+  await page.focus("input[name=words]");
+  await page.type("12a");
+  await page.key("Tab");
+  eq(await page.eval(`document.querySelector("input[name=words]").getAttribute("aria-invalid")`), "true", "words");
+});
+await test("F5 a second sending while the first runs is not sent", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  const r = await page.eval(`(async () => {
+    const f = document.querySelector("form[action='/_action/add_remark']");
+    f.querySelector("textarea").value = "Twice";
+    const b = f.querySelector("button");
+    f.requestSubmit(b);
+    const during = [b.disabled, f.getAttribute("aria-busy")];
+    f.requestSubmit();
+    b.click();
+    await new Promise((r) => { const t = setInterval(() => { if (!f.isConnected) { clearInterval(t); r(); } }, 20); });
+    return { posts: window.__posts, during };
+  })()`);
+  eq(r, { posts: 1, during: [true, "true"] }, "one sending, busy and disabled meanwhile");
+  await until(`[...document.querySelectorAll("[lingot-live] li")].filter((l) => l.textContent === "Twice").length === 1`, "one remark");
+});
+await test("F6 offline: a clear message, nothing typed is lost", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.send("Network.enable");
+  await page.send("Network.emulateNetworkConditions", { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  try {
+    await page.focus("form[action='/_action/add_remark'] textarea");
+    await page.type("Kept");
+    await page.clickOn("form[action='/_action/add_remark'] button");
+    await until(`document.querySelector("form[action='/_action/add_remark'] .ui-form-alert").textContent !== ""`, "the alert");
+    const r = await page.eval(`(() => { const f = document.querySelector("form[action='/_action/add_remark']");
+      const a = f.querySelector(".ui-form-alert");
+      return { alert: a.textContent, role: a.getAttribute("role"), kept: f.querySelector("textarea").value, enabled: !f.querySelector("button").disabled, busy: f.getAttribute("aria-busy") }; })()`);
+    eq(r, { alert: "Not sent: you seem to be offline. Your remark is kept; try again.", role: "alert", kept: "Kept", enabled: true, busy: null }, "offline");
+  } finally {
+    await page.send("Network.emulateNetworkConditions", { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+  }
+});
+await test("F7 autosave: saved after a pause, announced politely, the version moves on", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  const v0 = await page.eval(`document.querySelector("form.ui-form-autosave input[name=version]").value`);
+  await page.focus("form.ui-form-autosave textarea[name=summary]");
+  await page.type("Cold days");
+  await until(`document.querySelector("form.ui-form-autosave .ui-form-status").textContent === "All changes saved."`, "saved");
+  const r = await page.eval(`(() => { const f = document.querySelector("form.ui-form-autosave"); const s = f.querySelector(".ui-form-status");
+    return { role: s.getAttribute("role"), posts: window.__posts, mark: window.__mark, version: f.querySelector("input[name=version]").value, focus: document.activeElement.name }; })()`);
+  eq(r, { role: "status", posts: 1, mark: 1, version: String(Number(v0) + 1), focus: "summary" }, "after the pause");
+  // Relue à neuf : la ligne a la nouvelle valeur.
+  await page.goto(sc(draftUrl));
+  eq(await page.eval(`document.querySelector("textarea[name=summary]").value`), "Cold days", "saved value");
+  // Sortie du champ : enregistré tout de suite.
+  await page.eval(sent);
+  await page.eval(`(() => { const t = document.querySelector("form.ui-form-autosave input[name=title]"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`);
+  await page.type("!");
+  await page.key("Tab");
+  await until(`window.__posts === 1 && document.querySelector("form.ui-form-autosave .ui-form-status").textContent === "All changes saved."`, "saved on leaving", 900);
+});
+await test("F8 autosave: a change made elsewhere is reported, never overwritten", async () => {
+  ok(draftUrl, "a draft");
+  await page.goto(sc(draftUrl));
+  await page.eval(sent);
+  // Une autre fenêtre enregistre la même version (envoi ordinaire).
+  const other = await page.eval(`(async () => {
+    const f = document.querySelector("form.ui-form-autosave");
+    const d = new URLSearchParams(new FormData(f));
+    d.set("title", "From elsewhere");
+    const r = await fetch(f.action, { method: "POST", body: d, credentials: "same-origin" });
+    return r.redirected && r.ok;
+  })()`);
+  ok(other, "the other window saved");
+  await page.eval(`(() => { const t = document.querySelector("form.ui-form-autosave input[name=title]"); t.focus(); t.setSelectionRange(t.value.length, t.value.length); })()`);
+  await page.type(" here");
+  await until(`document.querySelector("form.ui-form-autosave .ui-form-alert").textContent !== ""`, "the conflict");
+  const r = await page.eval(`(() => { const f = document.querySelector("form.ui-form-autosave");
+    return { alert: f.querySelector(".ui-form-alert").textContent, kept: f.querySelector("input[name=title]").value }; })()`);
+  eq(r, { alert: "This draft was changed in another window. Reload the page to see the latest version; your text stays here until then.", kept: "Winter notes! here" }, "conflict");
+  await page.goto(sc(draftUrl));
+  eq(await page.eval(`document.querySelector("input[name=title]").value`), "From elsewhere", "the other change kept");
+});
+await test("F9 without JavaScript the same forms post and come back", async () => {
+  ok(draftUrl, "a draft");
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  try {
+    await page.goto(sc(draftUrl));
+    const scripts = await page.eval(`document.querySelectorAll("script[src*='/form.']").length`);
+    eq(scripts, 1, "the module is linked");
+    await page.focus("form[action='/_action/add_remark'] textarea");
+    await page.type("No script");
+    const nav = page.once("Page.loadEventFired");
+    await page.clickOn("form[action='/_action/add_remark'] button");
+    await nav;
+    const r = await page.eval(`(() => ({ path: location.pathname, listed: document.querySelector("[lingot-live]").textContent.includes("No script"), toast: document.querySelector(".ui-toast")?.textContent.trim(), status: document.querySelectorAll(".ui-form-status").length }))()`);
+    eq(r, { path: draftUrl, listed: true, toast: "Remark added.", status: 0 }, "posted and back");
+    // Une erreur : le message du serveur, à sa place.
+    await page.focus("form[action='/_action/add_remark'] textarea");
+    await page.type("y");
+    const back = page.once("Page.loadEventFired");
+    await page.clickOn("form[action='/_action/add_remark'] button");
+    await back;
+    const e = await page.eval(`(() => { const t = document.querySelector("form[action='/_action/add_remark'] textarea"); return [t.getAttribute("aria-invalid"), document.getElementById(t.getAttribute("aria-describedby"))?.textContent]; })()`);
+    eq(e, ["true", "Between 2 and 200 characters."], "error without script");
+  } finally {
+    await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  }
+});
+
 if (shown) {
   shown.kill();
   await new Promise((r) => (shown.exitCode !== null ? r() : shown.on("exit", r)));

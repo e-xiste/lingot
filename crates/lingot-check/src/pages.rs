@@ -3857,8 +3857,37 @@ fn compile_nodes(
                     if action.file_params() > 0 {
                         attrs.insert(0, Op::Text(" enctype=\"multipart/form-data\"".into()));
                     }
+                    // Interface riche : les règles de l'action que le module
+                    // `form` juge à la sortie des champs.
+                    if info.enhanced {
+                        let names: Vec<&str> = info.fields.iter().map(|f| f.name.as_str()).collect();
+                        let rules = crate::formrules::client_rules(action, &names);
+                        let mut v = String::with_capacity(rules.len() + 16);
+                        for ch in rules.chars() {
+                            match ch {
+                                '"' => v.push_str("&quot;"),
+                                '&' => v.push_str("&amp;"),
+                                '<' => v.push_str("&lt;"),
+                                '>' => v.push_str("&gt;"),
+                                c => v.push(c),
+                            }
+                        }
+                        attrs.insert(0, Op::Text(format!(" data-rules=\"{v}\"")));
+                    }
                     attrs
                 });
+                // Une sauvegarde automatique n'écrase pas en silence ce qui a
+                // changé ailleurs : l'action dit le conflit par un code de
+                // statut 409, que le module annonce.
+                if info.autosave && !action.statuses.iter().any(|s| s.1 == 409) {
+                    c.err(
+                        "E0517",
+                        info.span,
+                        format!("`ui=\"form autosave\"` calls action `{}`, which has no conflict code", action.name),
+                        "an autosave would overwrite a change made elsewhere: give the row a `version int not null default 0` column, send it in a hidden field, and check it first, `check exists (select 1 from notes n where n.id = :id and n.version = :version) else 'stale' status 409;`, then `update notes set ..., version = :version + 1 where ...`",
+                    );
+                    ok = false;
+                }
                 match (a, t) {
                     (Some(attrs), Some(then)) => out.push(Op::Form {
                         action: ai,

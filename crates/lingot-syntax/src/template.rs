@@ -186,6 +186,12 @@ pub struct FormInfo {
     /// caché `_form`, son rang parmi les formulaires de la même action sur
     /// la page, pour ne marquer que lui quand l'envoi échoue.
     pub keyed: bool,
+    /// `ui="form"` (interface riche, tranche 1) : envoyé sans rechargement
+    /// par le module `form` ; ses messages `ui="error"` sont aussi rendus
+    /// cachés, pour la validation à la sortie des champs.
+    pub enhanced: bool,
+    /// `ui="form autosave"` : enregistré seul après une pause de saisie.
+    pub autosave: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -367,6 +373,9 @@ struct Control {
 #[derive(Clone, Debug)]
 struct ErrorZone {
     element: String,
+    /// Dans un formulaire `ui="form"` : l'`id` du message, retiré de sa
+    /// copie cachée, rendue quand l'envoi n'a pas échoué sur le champ.
+    hidden: Option<String>,
     open: usize,
     /// Indice, dans les nœuds du bloc, de sa balise ouvrante.
     start: usize,
@@ -1446,10 +1455,17 @@ impl<'a> P<'a> {
                             "write the message inside the element, as text or `{{t '...'}}`: `<small ui=\"error\">...</small>`",
                         );
                     }
+                    // Dans un `ui="form"`, le message reste dans la page,
+                    // caché et sans `id`, quand l'envoi n'a pas échoué sur
+                    // son champ : le module le montre à la sortie du champ.
+                    let els = match &z.hidden {
+                        Some(id) => hidden_copy(&then, id),
+                        None => Vec::new(),
+                    };
                     out.push(TNode::If {
                         cond: z.cond,
                         then,
-                        els: Vec::new(),
+                        els,
                         span: z.span,
                         failed_form: true,
                     });
@@ -1799,6 +1815,8 @@ impl<'a> P<'a> {
         let mut date_value: Option<Option<String>> = None;
         // `data-calendar-label` (tranche 4) : présent, et son texte non vide.
         let mut calendar_label: Option<bool> = None;
+        // Textes d'un `ui="form"` (interface riche) : (attribut, non vide).
+        let mut form_texts: Vec<(String, bool)> = Vec::new();
         // `class` écrits sur la balise, et `class` sans valeur (B2).
         let mut class_count = 0usize;
         // Classes de cette balise : à partir de ce rang dans `self.classes`.
@@ -2207,6 +2225,9 @@ impl<'a> P<'a> {
             }
             if attr == "data-calendar-label" {
                 calendar_label = Some(has_value && filled());
+            }
+            if FORM_TEXTS.contains(&attr.as_str()) {
+                form_texts.push((attr.clone(), has_value && filled()));
             }
             if attr == "aria-current" {
                 aria_current = Some(literal_value.as_deref().and_then(decode_attr));
@@ -2724,6 +2745,9 @@ impl<'a> P<'a> {
                 self.labelledby_refs.push((v.clone(), *sp));
             }
             self.component_rules(e, *sp, &name, &seen_attrs, id_value.as_deref(), named)?;
+            if e.component == "form" {
+                self.form_rules(e, *sp, lingot_action.is_some(), &form_texts)?;
+            }
             // Tranche 3 (9 décembre 2026) : le calendrier améliore un champ
             // de date, et seulement hors d'une zone `lingot-live`.
             if e.classes.contains(&"ui-datepicker") {
@@ -2827,6 +2851,16 @@ impl<'a> P<'a> {
                 self.filters.push(*sp);
             }
         }
+        if ui.as_ref().is_none_or(|(e, _)| e.component != "form")
+            && let Some((attr, _)) = form_texts.first()
+        {
+            return self.fail(
+                "E0517",
+                tag_span,
+                format!("`{attr}` outside a `<form ui=\"form\">`"),
+                "Lingot reads the `data-form-*` texts on a `<form ui=\"form\" lingot-action=\"...\">` only: move the attribute there, or remove it",
+            );
+        }
         // Un bouton montre sa valeur. Un champ texte sans `name` aussi
         // (rapport n° 44, B9) : jamais envoyé, il n'est que montré. Avec un
         // `name`, sa valeur est une donnée par défaut, renvoyée par le
@@ -2881,11 +2915,33 @@ impl<'a> P<'a> {
                         "remove `method` and `action`: the compiler adds them",
                     );
                 }
+                // Interface riche : `ui="form"` pose ses classes ici, la
+                // balise d'un formulaire d'action étant rendue par Lingot.
+                let mut enhanced = false;
+                let mut autosave = false;
+                if let Some((e, sp)) = &ui
+                    && e.component == "form"
+                {
+                    let classes = e.classes.join(" ");
+                    match class_at {
+                        Some(i) => parts.insert(i + 1, TNode::Text(format!("{classes} "))),
+                        None => parts.push(TNode::Text(format!(" class=\"{classes}\""))),
+                    }
+                    self.ui.push(UiUse {
+                        component: e.component,
+                        classes: e.classes.clone(),
+                        span: *sp,
+                    });
+                    enhanced = true;
+                    autosave = e.classes.contains(&"ui-form-autosave");
+                }
                 self.forms.push(FormInfo {
                     action,
                     span: aspan,
                     fields: Vec::new(),
-                    keyed: false,
+                    keyed: enhanced,
+                    enhanced,
+                    autosave,
                 });
                 let idx = self.forms.len() - 1;
                 self.open_form = Some(idx);
@@ -3377,8 +3433,10 @@ impl<'a> P<'a> {
             };
             let id = format!("{}-{}-error", safe(&self.forms[form].action), safe(&field));
             tail.push_str(&format!(" id=\"{id}\""));
+            let hidden = self.forms[form].enhanced.then(|| id.clone());
             self.controls[k].described = Some(id);
             self.error_zone = Some(ErrorZone {
+                hidden,
                 element: name.to_string(),
                 open: 1,
                 start: t.entry_len,
@@ -4109,6 +4167,80 @@ impl<'a> P<'a> {
         };
         if let Some((msg, fix)) = fault {
             return self.fail("E0517", t.span, msg, fix);
+        }
+        Ok(())
+    }
+
+    /// Interface riche, tranche 1 (9 décembre 2026) : un `<form ui="form">`
+    /// appelle une action, vit hors d'une zone `lingot-live` (réécrite, elle
+    /// perdrait la saisie), et porte ses textes : celui d'un envoi qui n'a
+    /// pas pu partir, et, avec `autosave`, ceux de l'indicateur. Jamais un
+    /// texte écrit dans Lingot : ils sont dans la langue de la page.
+    fn form_rules(
+        &mut self,
+        e: &lingot_ui::components::Expanded,
+        sp: Span,
+        action: bool,
+        texts: &[(String, bool)],
+    ) -> TResult<()> {
+        if !action {
+            return self.fail(
+                "E0517",
+                sp,
+                "a `ui=\"form\"` without `lingot-action`",
+                "write it on a form that calls an action, `<form ui=\"form\" lingot-action=\"save_note\" data-form-offline=\"...\">`: Lingot sends it without reloading the page; a search form (`method=\"get\"`) has no component",
+            );
+        }
+        if self.live.is_some() {
+            return self.fail(
+                "E0517",
+                sp,
+                "a `ui=\"form\"` inside a `lingot-live` zone",
+                "put the form outside the zone: a live zone is rewritten when its data changes, and the text being typed would be lost; the zones of the page are refreshed after each sending anyway",
+            );
+        }
+        let autosave = e.classes.contains(&"ui-form-autosave");
+        let wanted: &[(&str, &str)] = if autosave {
+            &[
+                ("data-form-offline", "Not saved: you seem to be offline."),
+                ("data-form-saving", "Saving…"),
+                ("data-form-saved", "Saved"),
+                (
+                    "data-form-conflict",
+                    "Changed elsewhere: reload the page to see the latest version.",
+                ),
+            ]
+        } else {
+            &[("data-form-offline", "Not sent: you seem to be offline. Try again.")]
+        };
+        for (attr, example) in wanted {
+            match texts.iter().find(|t| t.0 == *attr) {
+                Some((_, true)) => {}
+                Some((_, false)) => {
+                    return self.fail(
+                        "E0518",
+                        sp,
+                        format!("`{attr}` is empty"),
+                        format!("write the text, in the language of the page: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`)"),
+                    );
+                }
+                None => {
+                    return self.fail(
+                        "E0518",
+                        sp,
+                        format!("a `<form ui=\"{}\">` without `{attr}`", if autosave { "form autosave" } else { "form" }),
+                        format!("add the text the page shows and announces, in its language: `{attr}=\"{example}\"` (or a message, `{attr}=\"{{{{t '...'}}}}\"`)"),
+                    );
+                }
+            }
+        }
+        if !autosave && let Some((attr, _)) = texts.iter().find(|t| t.0 != "data-form-offline") {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{attr}` on a form without `autosave`"),
+                "the texts of the saving indicator belong to `ui=\"form autosave\"`: add `autosave`, or remove the attribute",
+            );
         }
         Ok(())
     }
@@ -5017,6 +5149,32 @@ fn error_field_is(field: &str, sp: Span) -> TExpr {
     )
 }
 
+/// Copie cachée d'un message `ui="error"` : sa balise perd son `id` (unique
+/// dans la page) et prend `hidden`.
+fn hidden_copy(nodes: &[TNode], id: &str) -> Vec<TNode> {
+    let mark = format!(" id=\"{id}\"");
+    let mut done = false;
+    nodes
+        .iter()
+        .map(|n| match n {
+            TNode::Text(t) if !done && t.contains(&mark) => {
+                done = true;
+                TNode::Text(t.replacen(&mark, " hidden", 1))
+            }
+            n => n.clone(),
+        })
+        .collect()
+}
+
+/// Textes d'un `<form ui="form">`, écrits par l'application et vérifiés
+/// (interface riche, tranche 1).
+const FORM_TEXTS: &[&str] = &[
+    "data-form-offline",
+    "data-form-saving",
+    "data-form-saved",
+    "data-form-conflict",
+];
+
 /// Remplace les marques `aria-describedby` des champs.
 fn patch_described(nodes: &mut [TNode], ids: &[Option<String>]) {
     for n in nodes {
@@ -5376,6 +5534,10 @@ const TEXT_ATTRS: &[&str] = &[
     "label",
     "aria-label",
     "data-calendar-label",
+    "data-form-offline",
+    "data-form-saving",
+    "data-form-saved",
+    "data-form-conflict",
     "aria-description",
     "aria-placeholder",
     "aria-roledescription",

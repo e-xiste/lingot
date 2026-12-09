@@ -183,6 +183,19 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "error message of the field before it, shown when the form fails on that field",
     },
+    // Interface riche, tranche 1 (9 décembre 2026) : un formulaire
+    // `lingot-action` envoyé sans rechargement, validé à la sortie de chaque
+    // champ ; `autosave` l'enregistre seul. Module servi par Lingot ; sans
+    // lui, le formulaire se poste comme les autres.
+    Component {
+        name: "form",
+        elements: &["form"],
+        input_types: &[],
+        base: &["ui-form"],
+        groups: &[("autosave", &[("autosave", "ui-form-autosave")])],
+        control: false,
+        about: "a `lingot-action` form sent without reloading the page, its fields checked when left; `autosave` saves it after a pause in typing (a JavaScript module served by Lingot, the form posting as usual without it)",
+    },
     Component {
         name: "message",
         elements: &["div", "p", "section", "aside"],

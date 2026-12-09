@@ -1,0 +1,254 @@
+//! Fragments d'une page, pour le module `form` (interface riche, tranche 1,
+//! 9 décembre 2026).
+//!
+//! Après un envoi sans rechargement, le module relit la page avec l'en-tête
+//! `X-Lingot-Form: <action> <rang>`. Le serveur la rend comme toujours (même
+//! gabarit, mêmes règles, message de l'action lu une fois), puis n'en garde
+//! que ce que le module remplace : le formulaire envoyé, les zones
+//! `lingot-live` et les notifications `ui="toast"` hors de lui. Chaque
+//! morceau part dans un `<template data-part>`, que le navigateur lit dans
+//! tout contexte (un `<tbody lingot-live>` reste un `<tbody>`).
+//!
+//! La page est le HTML que Lingot vient d'écrire : balises bien formées,
+//! attributs entre guillemets, texte échappé. La lecture ici suit les
+//! balises sans rien interpréter d'autre.
+
+/// Éléments sans balise fermante.
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
+];
+
+/// Une balise lue.
+struct Tag<'a> {
+    name: String,
+    start: usize,
+    /// Après `>`.
+    end: usize,
+    closing: bool,
+    self_closing: bool,
+    attrs: Vec<(String, &'a str)>,
+}
+
+impl Tag<'_> {
+    fn attr(&self, name: &str) -> Option<&str> {
+        self.attrs.iter().find(|a| a.0 == name).map(|a| a.1)
+    }
+}
+
+/// La balise suivante à partir de `from`, commentaires et texte brut
+/// (`<script>`, `<style>`, `<textarea>`, `<title>`) passés.
+fn next_tag(html: &str, mut from: usize) -> Option<Tag<'_>> {
+    let b = html.as_bytes();
+    loop {
+        let at = from + html.get(from..)?.find('<')?;
+        let rest = &html[at..];
+        if let Some(body) = rest.strip_prefix("<!--") {
+            from = at + 4 + body.find("-->").map_or(body.len(), |e| e + 3);
+            continue;
+        }
+        if rest.starts_with("<!") || rest.starts_with("<?") {
+            from = at + rest.find('>').map_or(rest.len(), |e| e + 1);
+            continue;
+        }
+        let closing = rest.starts_with("</");
+        let name_at = at + if closing { 2 } else { 1 };
+        if !b.get(name_at).is_some_and(u8::is_ascii_alphabetic) {
+            from = at + 1;
+            continue;
+        }
+        let mut i = name_at;
+        while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' && b[i] != b'/' {
+            i += 1;
+        }
+        let name = html[name_at..i].to_ascii_lowercase();
+        let mut attrs = Vec::new();
+        let mut self_closing = false;
+        loop {
+            while i < b.len() && b[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i >= b.len() {
+                return None;
+            }
+            if b[i] == b'>' {
+                i += 1;
+                break;
+            }
+            if b[i] == b'/' {
+                self_closing = true;
+                i += 1;
+                continue;
+            }
+            let k = i;
+            while i < b.len() && !b[i].is_ascii_whitespace() && !matches!(b[i], b'=' | b'>' | b'/') {
+                i += 1;
+            }
+            let key = html[k..i].to_ascii_lowercase();
+            let mut value = "";
+            if b.get(i) == Some(&b'=') {
+                i += 1;
+                match b.get(i) {
+                    Some(&q) if q == b'"' || q == b'\'' => {
+                        let v = i + 1;
+                        let e = v + html[v..].find(q as char)?;
+                        value = &html[v..e];
+                        i = e + 1;
+                    }
+                    _ => {
+                        let v = i;
+                        while i < b.len() && !b[i].is_ascii_whitespace() && b[i] != b'>' {
+                            i += 1;
+                        }
+                        value = &html[v..i];
+                    }
+                }
+            }
+            if !key.is_empty() {
+                attrs.push((key, value));
+            }
+        }
+        let mut tag = Tag {
+            name,
+            start: at,
+            end: i,
+            closing,
+            self_closing,
+            attrs,
+        };
+        // Texte brut : jusqu'à la balise fermante de même nom.
+        if !closing && matches!(tag.name.as_str(), "script" | "style" | "textarea" | "title") {
+            let close = format!("</{}", tag.name);
+            if let Some(e) = html[tag.end..].to_ascii_lowercase().find(&close) {
+                tag.end += e;
+            }
+        }
+        return Some(tag);
+    }
+}
+
+/// Fin de l'élément ouvert par `open` : après sa balise fermante.
+fn element_end(html: &str, open: &Tag<'_>) -> usize {
+    if open.self_closing || VOID.contains(&open.name.as_str()) {
+        return open.end;
+    }
+    let mut depth = 1usize;
+    let mut at = open.end;
+    while let Some(t) = next_tag(html, at) {
+        at = t.end;
+        if t.name != open.name {
+            continue;
+        }
+        if t.closing {
+            depth -= 1;
+            if depth == 0 {
+                return t.end;
+            }
+        } else if !t.self_closing {
+            depth += 1;
+        }
+    }
+    html.len()
+}
+
+/// `X-Lingot-Form: <action> <rang>` : l'action (lettres, chiffres, `_`) et
+/// le rang du formulaire parmi ceux de cette action (à partir de 1).
+pub fn parse_header(v: &str) -> Option<(&str, u32)> {
+    let (a, k) = v.trim().split_once(' ')?;
+    let ok = !a.is_empty() && a.len() <= 64 && a.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_');
+    let k: u32 = k.trim().parse().ok().filter(|k| *k >= 1)?;
+    ok.then_some((a, k))
+}
+
+/// Le fragment de `html` pour le formulaire de rang `rank` de l'action
+/// `action` : `<template data-part="form" data-count="n">` (le formulaire,
+/// vide s'il n'est plus rendu ; `n` : formulaires de cette action dans la
+/// page), puis un `<template data-part="live">` par zone et un
+/// `<template data-part="toast">` par notification hors du formulaire.
+pub fn cut(html: &str, action: &str, rank: u32) -> String {
+    let target = format!("/_action/{action}");
+    let mut count = 0u32;
+    let mut form: Option<(usize, usize)> = None;
+    let mut at = 0;
+    while let Some(t) = next_tag(html, at) {
+        at = t.end;
+        if !t.closing && t.name == "form" && t.attr("action") == Some(target.as_str()) {
+            count += 1;
+            if count == rank {
+                form = Some((t.start, element_end(html, &t)));
+            }
+        }
+    }
+    let mut out = String::with_capacity(html.len() / 2);
+    out.push_str(&format!("<template data-part=\"form\" data-count=\"{count}\">"));
+    if let Some((s, e)) = form {
+        out.push_str(&html[s..e]);
+    }
+    out.push_str("</template>");
+    let mut at = 0;
+    while let Some(t) = next_tag(html, at) {
+        at = t.end;
+        if t.closing || form.is_some_and(|(s, e)| t.start >= s && t.start < e) {
+            continue;
+        }
+        let part = if t.attr("lingot-live").is_some() {
+            "live"
+        } else if t
+            .attr("class")
+            .is_some_and(|c| c.split_ascii_whitespace().any(|c| c == "ui-toast"))
+        {
+            "toast"
+        } else {
+            continue;
+        };
+        let end = element_end(html, &t);
+        out.push_str(&format!("<template data-part=\"{part}\">"));
+        out.push_str(&html[t.start..end]);
+        out.push_str("</template>");
+        at = end;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PAGE: &str = "<!doctype html><html><head><title>A <b></title></head><body>\
+<!-- <form action=\"/_action/save\"> -->\
+<ul lingot-live><li><form method=\"post\" action=\"/_action/del\"><button>x</button></form></li><ul><li>n</li></ul></ul>\
+<form method=\"post\" action=\"/_action/save\" class=\"ui-form\"><input name=\"a\" value=\"1 &lt; 2\"><textarea name=\"b\"></form></textarea><div ui-x class=\"ui-toast\">in</div></form>\
+<form method=\"post\" action=\"/_action/save\" class=\"ui-form\"><input name=\"a\"><br/></form>\
+<table><tbody lingot-live><tr><td>1</td></tr></tbody></table>\
+<div class=\"ui-toast ui-toast-success\" role=\"status\"><p>Saved.</p></div><img src=\"/x\" alt=\"\">\
+</body></html>";
+
+    #[test]
+    fn the_sent_form_the_zones_and_the_toasts_outside_it() {
+        let f = cut(PAGE, "save", 1);
+        assert_eq!(
+            f,
+            "<template data-part=\"form\" data-count=\"2\"><form method=\"post\" action=\"/_action/save\" class=\"ui-form\"><input name=\"a\" value=\"1 &lt; 2\"><textarea name=\"b\"></form></textarea><div ui-x class=\"ui-toast\">in</div></form></template>\
+<template data-part=\"live\"><ul lingot-live><li><form method=\"post\" action=\"/_action/del\"><button>x</button></form></li><ul><li>n</li></ul></ul></template>\
+<template data-part=\"live\"><tbody lingot-live><tr><td>1</td></tr></tbody></template>\
+<template data-part=\"toast\"><div class=\"ui-toast ui-toast-success\" role=\"status\"><p>Saved.</p></div></template>"
+        );
+        let g = cut(PAGE, "save", 2);
+        assert!(g.starts_with("<template data-part=\"form\" data-count=\"2\"><form method=\"post\" action=\"/_action/save\" class=\"ui-form\"><input name=\"a\"><br/></form></template>"));
+        // Un formulaire qui n'est plus rendu : la partie est vide, le compte
+        // dit pourquoi.
+        let h = cut(PAGE, "save", 3);
+        assert!(
+            h.starts_with("<template data-part=\"form\" data-count=\"2\"></template><template data-part=\"live\">")
+        );
+        assert!(cut(PAGE, "nothing", 1).starts_with("<template data-part=\"form\" data-count=\"0\"></template>"));
+    }
+
+    #[test]
+    fn the_header_names_an_action_and_a_rank() {
+        assert_eq!(parse_header("save_note 2"), Some(("save_note", 2)));
+        assert_eq!(parse_header("save_note 0"), None);
+        assert_eq!(parse_header("save note"), None);
+        assert_eq!(parse_header("../x 1"), None);
+        assert_eq!(parse_header("save"), None);
+    }
+}

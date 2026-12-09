@@ -10,6 +10,7 @@ pub mod csv;
 mod cursor;
 mod effects;
 mod flash;
+pub mod fragment;
 pub mod images;
 pub mod lang;
 mod limiter;

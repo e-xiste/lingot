@@ -961,3 +961,27 @@ dialog.ui-toast:not([open]) {
         outline-offset: -2px;
     }
 }
+
+/* Formulaire sans rechargement (`ui="form"`, interface riche, tranche 1) :
+   pendant l'envoi, le pointeur dit l'attente ; sous le formulaire, l'état
+   de la sauvegarde (`status`, lu poliment) et l'échec (`alert`), sans
+   place tant qu'ils n'ont rien à dire. */
+.ui-form[aria-busy='true'] {
+    cursor: progress;
+}
+
+.ui-form-status {
+    font-size: dt('message.text.sm.font.size');
+    color: dt('text.muted.color');
+}
+
+.ui-form-alert {
+    font-size: dt('message.text.sm.font.size');
+    font-weight: dt('message.text.font.weight');
+    color: dt('message.error.simple.color');
+}
+
+.ui-form-status:empty,
+.ui-form-alert:empty {
+    display: none;
+}

@@ -86,6 +86,15 @@ pub const MODULES: &[Module] = &[
         classes: &["ui-toast-announce"],
         js: include_str!("../data/js/toast.js"),
     },
+    Module {
+        // Interface riche, tranche 1 (9 décembre 2026) : `ui="form"`, envoi
+        // sans rechargement, validation à la sortie des champs, sauvegarde
+        // automatique (`autosave`). Sans le module, le formulaire se poste.
+        name: "form",
+        class: "ui-form",
+        classes: &["ui-form-status", "ui-form-alert", "ui-toast-announce", "ui-invalid"],
+        js: include_str!("../data/js/form.js"),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
@@ -128,6 +137,7 @@ mod tests {
         assert_eq!(for_class("ui-datepicker").map(|m| m.name), Some("datepicker"));
         assert_eq!(for_class("ui-tooltip").map(|m| m.name), Some("tooltip"));
         assert_eq!(for_class("ui-toast").map(|m| m.name), Some("toast"));
+        assert_eq!(for_class("ui-form").map(|m| m.name), Some("form"));
         // Les modules d'accessibilité restent minuscules : ils partent sur
         // des pages qui n'avaient pas de JavaScript.
         for name in ["tooltip", "toast"] {
