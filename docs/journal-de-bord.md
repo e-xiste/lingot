@@ -616,3 +616,5 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - `/docs/language/` (gzip, une requête à la fois) : 2,39 ms → 0,14 ms ; 2 137 → 14 264 req/s à 16 ; `/fr/progress/` : 3,85 ms → 0,15 ms.
 - **Écarts** : deux tests changés pour des règles changées (attribut répété, `Cache-Control`), notés dans `08-decisions.md`.
 - **Questions ouvertes** : pas de brotli (dépendance lourde, le CDN recompresse) ; pas de purge du CDN ; une section qui ne suit pas l'adresse demanderait une déclaration par page ; les erreurs 400 et 403 gardent la phrase de Lingot, en anglais.
+
+**Question ouverte (9 décembre 2026, vérification de la fusion du rapport n° 52).** `rapport_49_b7_a_long_q_survives_the_sort_and_page_links` a échoué une fois dans la suite complète : un lien de tri ou de page recopiait le paramètre non déclaré `zz`. Le test a été relancé 40 fois seul, puis 48 fois en parallèle par lots de 12, sans aucun échec. La cause n'est pas trouvée, et l'enquête est confiée au prochain contre-test.
