@@ -26,7 +26,7 @@ path = "data/notes.redb"
 
 ## Lexique et types
 
-Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés, interdits comme nom de table, colonne, alias ou `load`, admis pour un paramètre (`:from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes `'...'` (`''` : une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
+Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés (sauf comme paramètre, `:from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes `'...'` (`''` : une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
 Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), `json` (`lingot://recettes/json`), énumérations. `null` possible sauf `not null`.
 
@@ -75,7 +75,7 @@ view note_detail(note_id id) returns one as
 - `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur une égalité entre colonnes ou avec un paramètre (`on s.id = :service_id`) ; le `on` d'un `left join` porte ensuite des inégalités.
 - `where` : `and or not = <> < <= > >= between`, `is [not] null`, `in ('a', 'b')`, `[not] exists (select 1 ...)` (imbricables), prédicats.
 - Filtre optionnel, seule forme admise : `(:p is null or <condition avec :p>)`.
-- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, chacun avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
+- Agrégats : `count(*)`, `count(c)`, `sum`, `min`, `max`, avec `filter (where ...)` facultatif ; `group by` sur des colonnes ou des expressions sans agrégat (`group by date(n.created_at)`, projetée à l'identique) ; sans lui, une seule ligne, admise avec `returns one`. Sans ligne, `count` vaut 0 et `sum`, `min`, `max` valent `null` : écris `coalesce(sum(n.x), 0) as total`.
 - `order by` : colonnes, expressions ou alias d'une colonne projetée (`order by total desc, lower(n.title)`), `asc` / `desc`, `nulls first` / `nulls last`. Sur une expression, le tri se fait en mémoire : `limit`, jamais `page`.
 - Fonctions : `now()` (à la seconde), `today()`, `lower(t)`, `upper(t)`, `trim(t)`, `length(t)`, `coalesce(a, b)`, `only(t, 'ABC123')` (tout caractère de `t` est dans la liste), `starts_with(t, p)` (préfixe ; borné par l'index avec une égalité ou `scan` ; `:q` vide = `null`).
 - Sous-chaîne : `contains(t, motif)`, octet pour octet (`%`, `_` littéraux), sans casse par `lower`, filtre sans index. Indexés : mots `matches(n.title, :q)`, lieu `within`, `inside` (`lingot://recettes/` `recherche`, `geo`).
@@ -139,7 +139,8 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
 - `load nom = vue(param => valeur, ...)` : arguments nommés, optionnels omis (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`), page d'erreur dans le `layout`. Une page sans `load` est publique, sauf `authenticated`.
-- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit lui-même (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
+- `cache interval '1 hour'` avant `render`, `public/`, langue dans le chemin : `lingot://recettes/site`.
 
 ```sql
 expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
@@ -148,7 +149,7 @@ expose action create_note as post "/api/notebooks/{notebook_id}/notes" status 20
 
 API JSON sous `/api/` (vue en `get`, action en `post`, `put` ou `delete`), authentifiée par `Authorization: Bearer <jeton>` (sauf vue `public`). `post`, `put` : corps JSON (`application/json`, vide = `{}`). Sans jeton : 401. Paramètres : chemin, puis chaîne de requête (`get` avec `cursor`, `limit` ; `delete`) ou corps JSON. Réponses : `{"rows": [...], "next_cursor": ...}` (`null` sans `page`), un objet pour `returns one` ou le `return` d'une action. Erreurs `{"error": {"code": "..."}}` : 400 (ou le `status` du `check` : 403, 404, 409, 422), 401, 403, 404.
 
-Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Si la vue refuse ou ne trouve rien, son erreur répond, l'action reste faite. Détail et `[api.errors]` de `lingot.toml` : `lingot://recettes/api-contrat`.
+Réponse d'une action par une vue : `expose action create_note as post "..." status 201 returns note_detail(note_id => id);`. Après validation, le corps est l'objet de cette vue `returns one`, lue sous sa propre règle ; `id` (sans `:`) est une valeur du `return` ou un paramètre de l'action. Vue refusée ou vide : son erreur répond, l'action reste faite. Détail et `[api.errors]` de `lingot.toml` : `lingot://recettes/api-contrat`.
 
 Liste sans curseur (vue à `limit`) : `expose view v as get "..." rows only;` rend `{"rows": [...]}`.
 
@@ -180,7 +181,7 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 
 ## Outils
 
-`lingot_check` après chaque modification : corrige d'après `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert. Recettes `lingot://recettes/exploitation` (servir, importer), `migrations` (schéma), `supervision`.
+`lingot_check` après chaque changement : suis le `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert. Recettes `lingot://recettes/exploitation` (servir, importer), `migrations` (schéma), `supervision`.
 
 ## Précisions
 
@@ -193,4 +194,4 @@ Chaque `name` est un paramètre de l'action ; chaque paramètre sans défaut a l
 - Une écriture qui ne touche aucune ligne réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- Style : `[ui]`, composants `ui="..."`, icônes, dialogues et classes Tailwind 4 : `lingot://recettes/interface`. Sinon `static/*.css`. `style=` et `<style>` sont neutralisés.
+- Style : `[ui]`, composants `ui="..."`, icônes, dialogues et classes Tailwind 4 : `lingot://recettes/interface`. Sinon `static/*.css`. `style=` et `<style>` neutralisés.

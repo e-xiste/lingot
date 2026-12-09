@@ -32,7 +32,7 @@ use lingot_store::schema::{
 use lingot_store::{KeyCol, RowLayout};
 use lingot_syntax::ast::{self, Decl, ExprKind, PolicyRule};
 use lingot_syntax::template::Template;
-use lingot_syntax::{Diagnostic, Span, parse_source_full, parse_template};
+use lingot_syntax::{Diagnostic, Span, parse_source_full, parse_template_with};
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
@@ -50,6 +50,11 @@ pub struct SourceSet {
     /// contenu), triés par nom. Un sous-dossier y figure sous `nom/` (refusé,
     /// E0109).
     pub messages: Vec<(String, String)>,
+    /// Fichiers de `public/`, servis à la racine (9 décembre 2026) : (nom,
+    /// contenu), triés par nom ; ceux de `public/.well-known/` sous
+    /// `.well-known/<nom>`. Un autre dossier y figure sous `nom/`, un lien
+    /// ou un fichier spécial sous `nom@` (refusés, E0108).
+    pub publics: Vec<(String, Vec<u8>)>,
     /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
     pub unreadable: Vec<(String, String)>,
 }
@@ -157,7 +162,50 @@ impl SourceSet {
             }
         }
         set.messages.sort();
+        read_public(&dir.join("public"), "", &mut set);
+        set.publics.sort();
         Ok(set)
+    }
+}
+
+/// Lit `public/` (et son seul sous-dossier admis, `.well-known/`) : ni
+/// lien suivi, ni fichier spécial lu, lecture bornée.
+fn read_public(dir: &Path, prefix: &str, set: &mut SourceSet) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let name = format!(
+            "{prefix}{}",
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default()
+        );
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            set.unreadable
+                .push((format!("public/{name}"), "cannot read file metadata".into()));
+            continue;
+        };
+        if meta.is_dir() {
+            if name == ".well-known" {
+                read_public(&path, ".well-known/", set);
+            } else {
+                set.publics.push((format!("{name}/"), Vec::new()));
+            }
+            continue;
+        }
+        if !meta.is_file() {
+            set.publics.push((format!("{name}@"), Vec::new()));
+            continue;
+        }
+        let mut body = Vec::new();
+        let read = std::fs::File::open(&path).and_then(|f| {
+            use std::io::Read;
+            f.take(ir::PUBLIC_MAX_BYTES as u64 + 1).read_to_end(&mut body)
+        });
+        match read {
+            Ok(_) => set.publics.push((name, body)),
+            Err(e) => set.unreadable.push((format!("public/{name}"), e.to_string())),
+        }
     }
 }
 
@@ -325,6 +373,210 @@ fn static_files(src: &SourceSet, errs: &mut Vec<Diagnostic>) -> Vec<ir::StaticFi
     out
 }
 
+/// Routes des pages (vrai) et des téléchargements (faux) : segments
+/// littéraux, `None` pour un paramètre. Un lien d'un gabarit n'est préfixé
+/// de la langue que s'il peut mener à une page (langue dans le chemin).
+fn link_routes(d: &[Decl]) -> Vec<(Vec<Option<String>>, bool)> {
+    let shape = |path: &str| -> Vec<Option<String>> {
+        if path == "/" {
+            return Vec::new();
+        }
+        path.trim_start_matches('/')
+            .split('/')
+            .map(|s| (!s.starts_with('{')).then(|| s.to_string()))
+            .collect()
+    };
+    d.iter()
+        .filter_map(|decl| match decl {
+            Decl::Page(p) => Some((shape(&p.path), true)),
+            Decl::Download(x) => Some((shape(&x.path), false)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Valide les fichiers de `public/` (E0108), servis à la racine, et ajoute
+/// le `sitemap.xml` de `[seo] sitemap` (9 décembre 2026). `pages` : les
+/// chemins déclarés ; `compiled` : les pages compilées.
+fn public_files(
+    src: &SourceSet,
+    config: Option<&ir::Config>,
+    pages: &[(&str, Span)],
+    compiled: &[ir::Page],
+    errs: &mut Vec<Diagnostic>,
+) -> Vec<ir::StaticFile> {
+    let mut out = Vec::new();
+    let mut refuse = |name: &str, msg: String, fix: String| {
+        errs.push(Diagnostic::new(
+            "E0108",
+            &format!("public/{name}"),
+            Span::new(0, 1, 1),
+            msg,
+            fix,
+        ));
+    };
+    let allowed = || {
+        let exts: Vec<String> = ir::PUBLIC_TYPES.iter().map(|t| format!("`.{}`", t.0)).collect();
+        exts.join(", ")
+    };
+    if src.publics.len() > ir::PUBLIC_MAX_FILES {
+        refuse(
+            "",
+            format!(
+                "`public/` holds {} files, the limit is {}",
+                src.publics.len(),
+                ir::PUBLIC_MAX_FILES
+            ),
+            "keep the files served at the root (`robots.txt`, `favicon.ico`, `llms.txt`...); the others go to `static/`"
+                .to_string(),
+        );
+    }
+    for (name, body) in &src.publics {
+        if let Some(dir) = name.strip_suffix('/') {
+            refuse(
+                dir,
+                format!("`public/{dir}` is a folder"),
+                "`public/` is flat, except `public/.well-known/`: move the files up".to_string(),
+            );
+            continue;
+        }
+        if let Some(real) = name.strip_suffix('@') {
+            refuse(
+                real,
+                format!("`public/{real}` is a symbolic link or a special file"),
+                "copy the file itself into `public/`: Lingot serves regular files only and never follows a link"
+                    .to_string(),
+            );
+            continue;
+        }
+        let file = name.strip_prefix(".well-known/").unwrap_or(name);
+        let well_named = file.len() <= 100
+            && file.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
+            && file
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'));
+        if !well_named {
+            refuse(
+                name,
+                format!("public file name `{name}` is not allowed"),
+                "use lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit".to_string(),
+            );
+            continue;
+        }
+        let ext = file.rsplit_once('.').map_or("", |p| p.1);
+        let Some((_, content_type)) = ir::PUBLIC_TYPES.iter().find(|t| t.0 == ext) else {
+            refuse(
+                name,
+                format!("public file `{name}` has an extension that Lingot does not serve"),
+                format!(
+                    "allowed extensions: {}; Lingot sends no JavaScript and no HTML from `public/`: a page is declared by `page`",
+                    allowed()
+                ),
+            );
+            continue;
+        };
+        if body.len() > ir::PUBLIC_MAX_BYTES {
+            refuse(
+                name,
+                format!("public file `{name}` is larger than {} MiB", ir::PUBLIC_MAX_BYTES >> 20),
+                "keep root files small; large media go to `static/` or outside the application".to_string(),
+            );
+            continue;
+        }
+        if let Some((path, _)) = pages.iter().find(|(p, _)| p.strip_prefix('/') == Some(name.as_str())) {
+            refuse(
+                name,
+                format!("public file `{name}` and page \"{path}\" have the same address"),
+                format!("rename the page or remove `public/{name}`: one address, one answer"),
+            );
+            continue;
+        }
+        out.push(ir::StaticFile {
+            name: name.clone(),
+            content_type,
+            body: body.clone(),
+            etag: format!("\"{:016x}\"", fnv1a(body)),
+        });
+    }
+    let Some(seo) = config.and_then(|c| c.seo.as_ref()).filter(|s| s.sitemap) else {
+        return out;
+    };
+    if src.publics.iter().any(|p| p.0 == "sitemap.xml") {
+        refuse(
+            "sitemap.xml",
+            "`public/sitemap.xml` and `[seo] sitemap = true` both make `/sitemap.xml`".into(),
+            "remove `public/sitemap.xml` and let Lingot write it from the cached pages, or remove `sitemap = true`"
+                .into(),
+        );
+        return out;
+    }
+    if let Some((path, _)) = pages.iter().find(|(p, _)| *p == "/sitemap.xml") {
+        refuse(
+            "sitemap.xml",
+            format!("page \"{path}\" and `[seo] sitemap = true` both make `/sitemap.xml`"),
+            "rename the page, or remove `sitemap = true`".into(),
+        );
+        return out;
+    }
+    let langs: &[String] = match config {
+        Some(c) if c.lang_path => &c.languages,
+        _ => &[],
+    };
+    let listed: Vec<&ir::Page> = compiled
+        .iter()
+        .filter(|p| p.cache.is_some() && p.segs.iter().all(|s| matches!(s, ir::Seg::Lit(_))))
+        .collect();
+    if listed.is_empty() {
+        errs.push(Diagnostic::new(
+            "E0130",
+            "lingot.toml",
+            Span::new(0, 1, 1),
+            "`[seo] sitemap = true`, but no page would be listed",
+            "the sitemap lists the pages that declare `cache` and have no path parameter: add `cache interval '1 hour'` to the public pages, or remove `sitemap`",
+        ));
+        return out;
+    }
+    let at = |lang: usize, path: &str| {
+        if lang == 0 {
+            format!("{}{path}", seo.origin)
+        } else {
+            format!("{}/{}{path}", seo.origin, langs[lang])
+        }
+    };
+    let mut xml = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\" xmlns:xhtml=\"http://www.w3.org/1999/xhtml\">\n",
+    );
+    for p in listed {
+        for lang in 0..langs.len().max(1) {
+            xml.push_str("<url><loc>");
+            xml.push_str(&at(lang, &p.path));
+            xml.push_str("</loc>");
+            if !langs.is_empty() {
+                for (i, code) in langs.iter().enumerate() {
+                    xml.push_str(&format!(
+                        "<xhtml:link rel=\"alternate\" hreflang=\"{code}\" href=\"{}\"/>",
+                        at(i, &p.path)
+                    ));
+                }
+                xml.push_str(&format!(
+                    "<xhtml:link rel=\"alternate\" hreflang=\"x-default\" href=\"{}\"/>",
+                    at(0, &p.path)
+                ));
+            }
+            xml.push_str("</url>\n");
+        }
+    }
+    xml.push_str("</urlset>\n");
+    let body = xml.into_bytes();
+    out.push(ir::StaticFile {
+        name: "sitemap.xml".into(),
+        content_type: "application/xml; charset=utf-8",
+        etag: format!("\"{:016x}\"", fnv1a(&body)),
+        body,
+    });
+    out
+}
+
 /// Vérifie toute la source d'une application.
 pub fn check(src: &SourceSet) -> Checked {
     let mut files: Vec<String> = src.files.iter().map(|f| f.0.clone()).collect();
@@ -361,12 +613,14 @@ pub fn check(src: &SourceSet) -> Checked {
     }
     let broken_kind = |k: &str| broken.iter().any(|b| b.0 == k);
     let statics = static_files(src, &mut errs);
+    let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
+    let lang_path = config.as_ref().is_some_and(|c| c.lang_path);
     let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
     // Liens de connexion des gabarits : (fichier, fournisseur, position).
     let mut oidc_links: Vec<(u32, String, Span)> = Vec::new();
     for (i, (name, text)) in src.templates.iter().enumerate() {
         let file = (tpl_base + i) as u32;
-        let (t, e) = parse_template(file, &files[file as usize], text);
+        let (t, e) = parse_template_with(file, &files[file as usize], text, lang_path);
         errs.extend(e);
         oidc_links.extend(t.oidc.iter().map(|(n, sp)| (file, n.clone(), *sp)));
         for (wanted, span) in &t.statics {
@@ -390,7 +644,15 @@ pub fn check(src: &SourceSet) -> Checked {
         }
         templates.insert(name.clone(), (t, file));
     }
-    let config = config::parse(src.toml.as_deref(), toml_file as u32, &mut errs);
+    // Langue dans le chemin : les liens `canonical` et `hreflang` de chaque
+    // page, avant `</head>`.
+    if lang_path {
+        for (t, _) in templates.values_mut() {
+            if t.seo.head_end {
+                ui::node_before_head_end(&mut t.nodes, lingot_syntax::template::TNode::HeadLinks);
+            }
+        }
+    }
     // Composants et classes des gabarits, feuille de l'application, liée
     // avant `</head>` (section « Composants d'interface »).
     let mut stylesheet = match &config {
@@ -486,6 +748,11 @@ pub fn check(src: &SourceSet) -> Checked {
 
     let mut c = Compiler {
         files: &files,
+        link_routes: if lang_path { link_routes(&decls) } else { Vec::new() },
+        lang_codes: match &config {
+            Some(cfg) if cfg.lang_path => cfg.languages.clone(),
+            _ => Vec::new(),
+        },
         errs,
         schema: Schema::default(),
         enum_vals: Vec::new(),
@@ -565,6 +832,8 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
     pages::image_sources(&mut c, &downloads, &templates);
+    let page_paths: Vec<(&str, Span)> = d.pages.iter().map(|p| (p.path.as_str(), p.span)).collect();
+    let publics = public_files(src, config.as_ref(), &page_paths, &pages, &mut c.errs);
     // Rapport n° 47 : cibles des boutons (toute application) ; styles en
     // ligne et listes filtrées sous une zone `lingot-live` (`[ui]`).
     ui::targets(&d.pages, &templates, &files, &mut c.errs);
@@ -651,6 +920,7 @@ pub fn check(src: &SourceSet) -> Checked {
             pages,
             apis,
             statics,
+            publics,
             stylesheet,
             schedules,
             migrations,

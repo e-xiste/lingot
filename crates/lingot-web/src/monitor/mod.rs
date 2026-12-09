@@ -318,7 +318,12 @@ impl Routes {
             Some(Target::Form(i)) => self.forms.get(i).copied().unwrap_or(UNMATCHED),
             // Feuilles, modules et choix du thème (tranche 4) : des fichiers servis.
             Some(
-                Target::Static(_) | Target::Stylesheet | Target::UiScript(_) | Target::ThemeSheet(_) | Target::Theme(_),
+                Target::Static(_)
+                | Target::Public(_)
+                | Target::Stylesheet
+                | Target::UiScript(_)
+                | Target::ThemeSheet(_)
+                | Target::Theme(_),
             ) => STATIC,
             Some(Target::Health) => HEALTH,
             Some(Target::DevStatus) => DEV,

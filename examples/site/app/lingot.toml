@@ -1,0 +1,25 @@
+name = "site"
+
+# Un site public bilingue (9 décembre 2026) : la langue dans le chemin
+# (`/` en français, `/en/` en anglais), des pages qu'un CDN peut garder,
+# `robots.txt` et `llms.txt` servis à la racine, un sitemap écrit par Lingot.
+[server]
+port = 8103
+
+# Aucun compte : la page exigée pour la connexion est l'accueil.
+[auth]
+login_page = "/"
+
+[data]
+path = "data/site.redb"
+
+[i18n]
+languages = "fr en"
+path = true
+
+[seo]
+origin = "https://site.example"
+sitemap = true
+
+[ui]
+primary = "teal"

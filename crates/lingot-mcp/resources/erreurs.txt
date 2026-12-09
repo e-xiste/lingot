@@ -40,7 +40,7 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0108 Fichier statique refusé
-`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus.
+`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. `public/` (servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`) admet aussi `xml` et le seul sous-dossier `.well-known/`, 1 Mio et 50 fichiers au plus ; un fichier n'y a pas l'adresse d'une page, ni `sitemap.xml` avec `[seo] sitemap = true`.
 --- bad none
 --- good none
 # E0109 Catalogue de messages invalide
@@ -458,7 +458,7 @@ page "/all" () load notes = my_notes() render "home.html";
 --- good home
 <form lingot-action="add_note"><input name="title"><button>x</button></form>
 # E0508 Page ou route de page invalide
-Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/`, `/api/` et `/static/` sont réservés ; `login_page` désigne une page déclarée.
+Chaque segment `{nom}` est un paramètre déclaré sans défaut ; deux pages n'ont pas le même chemin ; `/_action/`, `/_lingot/`, `/api/` et `/static/` sont réservés ; `login_page` désigne une page déclarée. Avec `[i18n] path = true`, une page ne commence pas par un code de langue : `page "/docs"` sert aussi `/en/docs`.
 --- bad lingot
 page "/notes/{note_id}" () render "login.html";
 --- good lingot
@@ -507,7 +507,7 @@ client_id = "notes"
 client_secret = "ACME_CLIENT"
 redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 # E0515 Lien de langue ou `<html lang>` invalide
-`/_lingot/lang/<code>` nomme une langue de `[i18n] languages`, code écrit en entier ; seule la chaîne de requête varie : `<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>` (`request.target` : chemin et requête). Le lien pose le cookie `lingot_lang` et revient à `then` (chemin du même site). Une application qui déclare `[i18n]` écrit `<html lang="{{request.lang}}">`, jamais une langue en dur.
+`/_lingot/lang/<code>` nomme une langue de `[i18n] languages`, code écrit en entier ; seule la chaîne de requête varie : `<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>` (`request.target` : chemin et requête). Le lien pose le cookie `lingot_lang` et revient à `then` (chemin du même site). Une application qui déclare `[i18n]` écrit `<html lang="{{request.lang}}">`, jamais une langue en dur. Avec `[i18n] path = true`, le lien s'écrit sans requête, `href="/_lingot/lang/en"` : Lingot y met l'adresse de la page dans cette langue.
 --- bad none
 --- good none
 # E0516 Texte en dur dans une application à plusieurs langues
@@ -536,6 +536,10 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 --- good none
 # E0522 Tableau ou pagination sans chargement
 `<th ui="sort c">` d'un `<table ui="datatable">` trie le chargement de son `{{#each x.rows}}` : la vue déclare `c` dans `sort (...)`, la page déclare `sort text = null` et passe `sort => :sort`. `<nav ui="paginator x" aria-label="...">` nomme un chargement de la page d'une vue `page n`, à qui la page passe `cursor => :cursor` ; il contient `<a rel="first">`, `<a rel="next">` et peut-être `<a rel="prev">` (pas pour une vue lue par recherche ou distance), sans `href` (Lingot l'écrit). `lingot://recettes/tableau`.
+--- bad none
+--- good none
+# E0523 `cache` d'une page refusé
+`cache interval '5 minutes'`, juste avant `render`, de 1 s à 1 jour, rend la page `Cache-Control: public` : elle est la même pour tous. Refusé si la page est `authenticated`, charge une vue non `public` ou qui lit `session.user_id`, si ses gabarits lisent `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, portent un formulaire `lingot-action` (jeton CSRF) ou une zone `lingot-live`, si la langue vient d'un cookie (deux langues sans `[i18n] path = true`) ou le thème (`[ui] themes`).
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

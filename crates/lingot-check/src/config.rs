@@ -41,7 +41,9 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         monitor_alerts: None,
         oidc: Vec::new(),
         languages: Vec::new(),
+        lang_path: false,
         ui: None,
+        seo: None,
     };
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
@@ -54,6 +56,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     let mut op_line: Option<usize> = None;
     // Ligne de `[data] backup_dir`, contrôlé contre `path` à la fin.
     let mut backup_line: Option<usize> = None;
+    // `[seo]` et `[i18n]` (9 décembre 2026) : lignes des sections, et
+    // `origin`, `sitemap`, contrôlés à la fin.
+    let mut seo_line: Option<usize> = None;
+    let mut i18n_line: Option<usize> = None;
+    let mut seo_origin: Option<String> = None;
+    let mut seo_sitemap = false;
     let mut section = String::new();
     // Sections et clés déjà lues : TOML interdit de les répéter (rapport
     // n° 46, B9).
@@ -95,6 +103,12 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
             if section == "operator" {
                 op_line.get_or_insert(ln);
+            }
+            if section == "seo" {
+                seo_line.get_or_insert(ln);
+            }
+            if section == "i18n" {
+                i18n_line.get_or_insert(ln);
             }
             if section == "monitor.alerts" {
                 alerts_line.get_or_insert(ln);
@@ -154,6 +168,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     | "monitor.alerts"
                     | "i18n"
                     | "ui"
+                    | "seo"
             ) {
                 fail(
                     ln,
@@ -163,7 +178,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]` and `[oidc.<name>]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]`, `[seo]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -312,6 +327,41 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     }
                 }
             }
+            "i18n.path" => match val {
+                "true" => cfg.lang_path = true,
+                "false" => cfg.lang_path = false,
+                _ => {
+                    fail(
+                        ln,
+                        "`[i18n] path` must be `true` or `false`".into(),
+                        "write `path = true` to put the language in the address (`/en/docs`), the first language at the root",
+                    );
+                    ok = false;
+                }
+            },
+            "seo.sitemap" => match val {
+                "true" => seo_sitemap = true,
+                "false" => seo_sitemap = false,
+                _ => {
+                    fail(
+                        ln,
+                        "`[seo] sitemap` must be `true` or `false`".into(),
+                        "write `sitemap = true`: Lingot serves `/sitemap.xml`, built from the cached pages without path parameter",
+                    );
+                    ok = false;
+                }
+            },
+            "seo.origin" => match as_str(val).as_deref().and_then(site_origin) {
+                Some(o) => seo_origin = Some(o),
+                None => {
+                    fail(
+                        ln,
+                        "`[seo] origin` must be the quoted public address of the site, scheme and host only".into(),
+                        "write `origin = \"https://example.com\"`: `https://`, the host, perhaps a port, no path, no query",
+                    );
+                    ok = false;
+                }
+            },
             "server.port" => match val.parse::<u16>() {
                 Ok(p) if p > 0 => cfg.port = p,
                 _ => {
@@ -663,7 +713,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -749,6 +799,51 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             }
         }
     }
+    // `[seo]` a son `origin` ; la langue dans le chemin a deux langues et
+    // une origine, pour écrire des liens `hreflang` absolus.
+    if let Some(ln) = seo_line {
+        match seo_origin.take() {
+            Some(origin) => {
+                cfg.seo = Some(crate::ir::SeoConfig {
+                    origin,
+                    sitemap: seo_sitemap,
+                })
+            }
+            None if !ok => {}
+            None => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    FILE,
+                    Span::new(file, ln as u32 + 1, 1),
+                    "section `[seo]` has no `origin`",
+                    "give the public address of the site: `[seo]`, `origin = \"https://example.com\"`; the canonical links, the `hreflang` links and the sitemap are written with it",
+                ));
+                ok = false;
+            }
+        }
+    }
+    if cfg.lang_path && ok {
+        let ln = i18n_line.unwrap_or(0) as u32 + 1;
+        if cfg.languages.len() < 2 {
+            errs.push(Diagnostic::new(
+                "E0130",
+                FILE,
+                Span::new(file, ln, 1),
+                "`[i18n] path = true` needs two languages or more",
+                "list the languages, `languages = \"en fr\"` (the first one at the root, `/fr/...` for the second), or remove `path`",
+            ));
+            ok = false;
+        } else if cfg.seo.is_none() {
+            errs.push(Diagnostic::new(
+                "E0130",
+                FILE,
+                Span::new(file, ln, 1),
+                "`[i18n] path = true` needs `[seo] origin`",
+                "add `[seo]` with `origin = \"https://example.com\"`: the `hreflang` links that tie the languages of a page are absolute addresses",
+            ));
+            ok = false;
+        }
+    }
     if cfg.data_path.is_empty() {
         cfg.data_path = format!("data/{}.redb", cfg.name);
     }
@@ -773,11 +868,36 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     ok.then_some(cfg)
 }
 
+/// L'origine publique d'un site : `https://hôte[:port]` (ou `http://`),
+/// minuscules, sans chemin ni requête ; une barre finale est retirée.
+fn site_origin(v: &str) -> Option<String> {
+    let v = v.strip_suffix('/').unwrap_or(v);
+    let rest = v.strip_prefix("https://").or_else(|| v.strip_prefix("http://"))?;
+    let (host, port) = match rest.rsplit_once(':') {
+        Some((h, p)) => (h, Some(p)),
+        None => (rest, None),
+    };
+    let host_ok = !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|l| {
+            !l.is_empty()
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        });
+    let port_ok = port.is_none_or(|p| p.parse::<u16>().is_ok_and(|n| n > 0) && !p.starts_with('0'));
+    (host_ok && port_ok).then(|| v.to_string())
+}
+
 /// Clés connues, préfixées par leur section (hors `[api.errors]` et
 /// `[oidc.<nom>]`) : le voisin d'une clé inconnue s'y cherche.
 const KEYS: &[&str] = &[
     "name",
     "i18n.languages",
+    "i18n.path",
+    "seo.origin",
+    "seo.sitemap",
     "server.port",
     "server.timezone",
     "server.proxies",

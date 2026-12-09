@@ -1,0 +1,48 @@
+-- Un site public bilingue : chaque page existe à la racine en français et
+-- sous `/en/` en anglais. Les pages publiques déclarent `cache` : elles
+-- sortent en `Cache-Control: public` avec un `ETag`, sans cookie.
+
+-- Les billets du blog, écrits par l'opérateur (`lingot import`).
+table posts (
+  id        id primary key,
+  title     text not null,
+  summary   text not null,
+  published date not null
+);
+
+view recent_posts() as
+  select p.id, p.title, p.summary, p.published
+  from posts p
+  order by p.id desc
+  limit 20
+  scan (posts);
+policy recent_posts: public;
+
+view post(id id) returns one as
+  select p.id, p.title, p.summary, p.published
+  from posts p
+  where p.id = :id;
+policy post: public;
+
+page "/" ()
+  cache interval '10 minutes'
+  render "home.html" layout "base.html";
+
+page "/docs" ()
+  cache interval '1 hour'
+  render "docs.html" layout "base.html";
+
+page "/blog" ()
+  load posts = recent_posts()
+  cache interval '5 minutes'
+  render "blog.html" layout "base.html";
+
+-- Un paramètre de chemin : mise en cache, mais absente du sitemap.
+page "/blog/{id}" (id id)
+  load post = post(id => :id)
+  cache interval '5 minutes'
+  render "post.html" layout "base.html";
+
+page "/about" ()
+  cache interval '1 day'
+  render "about.html" layout "base.html";

@@ -358,7 +358,7 @@ page "/settings" ()
   render "settings.html" layout "base.html";
 ```
 
-Forme complète : `page "<chemin>" (<params>) [authenticated] [load ...]* render "<gabarit>" [layout "<gabarit>"];`
+Forme complète : `page "<chemin>" (<params>) [authenticated] [load ...]* [cache interval '<n> <unité>'] render "<gabarit>" [layout "<gabarit>"];`
 
 ### 4.8 `expose`
 
@@ -1335,6 +1335,7 @@ Liste complète des codes :
 | E0520 | Page sans `<html lang>`, `<title>` ou `<h1>`, ou `<img>` sans `alt`, `width`, `height` (application `[ui]`) |
 | E0521 | Feuille de style ou JavaScript d'une page au-delà de son budget |
 | E0522 | Tableau triable ou pagination sans lien avec un chargement de la page : chargement inconnu, colonne que la vue ne trie pas, `sort` ou `cursor` non passés, vue sans `page n` |
+| E0523 | `cache` d'une page refusé : page qui dépend du visiteur (session, message d'action, formulaire, zone en direct, langue ou thème tirés d'un cookie), ou durée hors d'une seconde à un jour |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -2715,3 +2716,56 @@ La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compre
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
 **Limites.** Quatre préréglages (Aura, Lara, Material, Nora) ; pas de logos de marque ; quatre modules JavaScript (liste filtrée, sur les options de la page ; calendrier ; infobulle ; notification) ; pagination par curseur sans numéros ni total, et sans page précédente pour une vue lue par recherche ou par distance ; un tableau ne s'empile pas en cartes sur un téléphone (il défile en largeur) ; pas de choix de colonnes, de sélection de lignes ni de filtre par colonne dans le tableau (un formulaire GET de la page filtre) ;  pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
+
+
+## Sites publics (9 décembre 2026)
+
+Trois ajouts pour un site public, bilingue et bien référencé : la langue dans le chemin, des pages qu'un cache partagé garde, des fichiers servis à la racine. L'application `examples/site/` les montre.
+
+### La langue dans le chemin
+
+```toml
+[i18n]
+languages = "fr en"
+path = true
+
+[seo]
+origin = "https://example.com"
+```
+
+- `path = true` (`true` ou `false`, défaut `false`) exige deux langues ou plus et `[seo] origin` (**E0130**). `origin` : `https://` ou `http://`, l'hôte en minuscules, un port peut-être, ni chemin ni requête ; une barre finale est retirée.
+- Une page déclarée une fois, `page "/docs"`, est servie à `/docs` dans la première langue et à `/<code>/docs` dans chacune des autres ; `/` devient `/en/`. `/en` répond 308 vers `/en/` ; `/fr/docs` (la première langue sous son préfixe) répond 308 vers `/docs`. Seules les pages ont une adresse par langue : `/en/static/...`, `/en/api/...`, `/en/_lingot/...`, `/en/_action/...`, un `download` ou un fichier de `public/` sous un préfixe répondent 404.
+- `request.lang` vient du chemin, jamais du cookie `lingot_lang` ni d'`Accept-Language` : une adresse rend toujours la même langue, à un robot comme à une personne, et `/` n'est jamais redirigé. La réponse porte `Content-Language`, sans `Vary: Cookie, Accept-Language`. `request.path` et `request.target` restent l'adresse demandée, préfixe compris.
+- **Liens internes.** Lingot préfixe à l'affichage la langue de la page devant les adresses qui mènent à une page : `href` d'un `<a>` ou d'un `<area>`, `action` d'un `<form method="get">`, `formaction`, `lingot-then`. Une adresse est préfixée si son chemin (segments littéraux, un segment interpolé valant n'importe quel segment) correspond à une page déclarée et à aucun `download` ; `/static/`, `/api/`, `/_lingot/`, `/_action/`, un fichier de `public/` ne le sont jamais. L'auteur écrit `href="/docs"` ; une page anglaise rend `href="/en/docs"`. Le retour d'une action (`_back`) garde la langue de la page.
+- **Changer de langue.** `<a href="/_lingot/lang/en">` est rendu avec l'adresse de la page courante dans cette langue, chaîne de requête comprise (`/en/docs?q=1`). Écrit avec une requête (`?then=...`), il est refusé (**E0515**, avec le lien à écrire). La route `/_lingot/lang/<code>?then=/chemin` répond encore, par 303 vers `then` dans cette langue, sans cookie.
+- **`canonical` et `hreflang`.** Avant le premier `</head>` de chaque gabarit qui en a un, Lingot écrit `<link rel="canonical" href="<origin><adresse sans requête>">`, un `<link rel="alternate" hreflang="<code>" href="...">` par langue et `<link rel="alternate" hreflang="x-default">` vers la première langue. Les adresses sont absolues, sur `origin`, jamais sur l'en-tête `Host` qu'un client choisit. Rien sur une page d'erreur.
+- Une page dont le chemin commence par un code de langue déclaré (`page "/en/about"`) est refusée (**E0508**) ; une page déclarée deux fois l'était déjà. Une page `/{slug}` ne reçoit jamais `slug = en` : le préfixe l'emporte.
+
+### Pages mises en cache : `cache`
+
+```sql
+page "/docs" ()
+  load posts = recent_posts()
+  cache interval '1 hour'
+  render "docs.html" layout "base.html";
+```
+
+- `cache interval '<n> <unité>'`, juste avant `render`, d'une seconde à un jour (**E0523** au-delà ; une durée mal écrite est E0110 comme ailleurs).
+- La page sort en `Cache-Control: public, max-age=<secondes>`, avec un `ETag` fort, l'empreinte SHA-256 du corps envoyé (`"<hex>-gz"` pour le corps compressé, qui est un autre corps), et `Vary: Accept-Encoding`. `If-None-Match` qui nomme cet `ETag` donne 304.
+- Elle ne pose aucun cookie : ni `lingot_anon` (elle n'a pas de formulaire), ni l'effacement de `lingot_flash` (elle ne le lit pas). Toute réponse qui pose un cookie et se dit `public` est ramenée à `no-store` avant de partir, quelle que soit la route (garde testée).
+- Refusé à la compilation (**E0523**), parce que la page serait différente d'un visiteur à l'autre : `authenticated` ; une vue chargée (par la page ou son `layout`) qui n'est pas `public` ou lit `session.user_id`, ou un argument `session.user_id` ; dans les gabarits (page, mise en page, inclusions), `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, un formulaire `lingot-action` (son jeton CSRF est propre au navigateur), un champ `ui` marqué après un échec, une zone `lingot-live` ; une application à deux langues sans `[i18n] path = true` (la langue viendrait d'un cookie) ; une application qui offre `[ui] themes` (le thème aussi).
+- Le masquage du jeton CSRF ne s'applique pas : une page `cache` n'en a pas, son corps ne varie pas.
+- Une page d'erreur (403, 404...) reste `no-store`.
+
+### Fichiers servis à la racine : `public/`
+
+- Le dossier `public/`, à côté de `static/`, est servi à la racine : `public/robots.txt` à `/robots.txt`, `public/llms.txt`, `public/favicon.ico`, et le seul sous-dossier `public/.well-known/` à `/.well-known/<nom>`. Pourquoi `public/` : c'est le nom que Vite, Next.js, Rails ou Laravel donnent à ce dossier ; un agent le reconnaît.
+- Noms comme dans `static/` (minuscules, chiffres, `.`, `_`, `-`). Extensions de `static/` et `xml` : `txt`, `xml`, `ico`, `png`, `svg`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `css`, `woff2`. Ni HTML ni JavaScript. 1 Mio au plus par fichier, 50 fichiers au plus. Un autre dossier, un lien, un fichier spécial : refusés. Un fichier qui a l'adresse d'une page (`public/humans.txt` et `page "/humans.txt"`) est refusé. Tout écart : **E0108**.
+- Réponse : type déduit de l'extension, `ETag`, `Cache-Control: public, no-cache` (un cache garde, revalide à chaque usage), `nosniff`, politique de contenu fermée.
+
+### Sitemap : `[seo] sitemap = true`
+
+- Lingot sert `/sitemap.xml` (`application/xml`), écrit à la vérification : chaque page `cache` sans paramètre de chemin, dans chaque langue quand la langue est dans le chemin, avec ses `<xhtml:link rel="alternate" hreflang>` et `x-default`. Les pages sans `cache` n'y sont pas : elles peuvent dépendre du visiteur.
+- Refusé : `public/sitemap.xml` ou une page `/sitemap.xml` en plus (**E0108**) ; aucune page à lister (**E0130**).
+
+**Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; un `<meta name="description">` ne se traduit pas (aucune interpolation dans `<meta>`) ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; la coloration des blocs de code dans un gabarit est reportée.

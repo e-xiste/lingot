@@ -41,8 +41,9 @@ fn every_resource_answers_and_fits_its_budget() {
     };
     // Tranche 3 (9 décembre 2026) : recette `tableau` ajoutée, 38 → 39.
     // Catalogue des composants (9 décembre 2026) : `lingot://ui`,
-    // `lingot://ui/classes` et la recette `ecran-crud`, 40 → 43.
-    assert_eq!(items.len(), 43, "spec, example, catalog, classes, thirty-nine recipes");
+    // `lingot://ui/classes` et la recette `ecran-crud`, 40 → 43 ; recette
+    // `site` (sites publics, même jour), 43 → 44.
+    assert_eq!(items.len(), 44, "spec, example, catalog, classes, forty recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");

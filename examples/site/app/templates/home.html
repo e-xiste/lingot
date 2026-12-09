@@ -1,0 +1,22 @@
+<section class="flex flex-col gap-3">
+  <h1 class="text-4xl font-bold">{{t 'home.title'}}</h1>
+  <p class="text-lg text-surface-600 dark:text-surface-300">{{t 'home.lead'}}</p>
+  <div class="flex flex-wrap gap-2">
+    <a ui="button" href="/docs"><svg ui="icon book"></svg> {{t 'home.read_docs'}}</a>
+    <a ui="button outlined" href="/blog"><svg ui="icon pencil"></svg> {{t 'home.read_blog'}}</a>
+  </div>
+</section>
+<section class="grid gap-4 sm:grid-cols-3" aria-label="{{t 'home.points'}}">
+  <article ui="card" class="flex flex-col gap-2">
+    <h2 class="flex items-center gap-2 text-lg font-semibold"><svg ui="icon language"></svg> {{t 'home.lang.title'}}</h2>
+    <p>{{t 'home.lang.text'}}</p>
+  </article>
+  <article ui="card" class="flex flex-col gap-2">
+    <h2 class="flex items-center gap-2 text-lg font-semibold"><svg ui="icon bolt"></svg> {{t 'home.cache.title'}}</h2>
+    <p>{{t 'home.cache.text'}}</p>
+  </article>
+  <article ui="card" class="flex flex-col gap-2">
+    <h2 class="flex items-center gap-2 text-lg font-semibold"><svg ui="icon search"></svg> {{t 'home.seo.title'}}</h2>
+    <p>{{t 'home.seo.text'}}</p>
+  </article>
+</section>

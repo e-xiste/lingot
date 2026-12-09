@@ -183,6 +183,8 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     visit(&app_dir.join("templates"));
     visit(&app_dir.join("static"));
     visit(&app_dir.join("messages"));
+    visit(&app_dir.join("public"));
+    visit(&app_dir.join("public").join(".well-known"));
     Some((newest, count))
 }
 

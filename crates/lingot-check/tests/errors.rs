@@ -598,6 +598,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             TOML,
         ),
         ("E0522", "", "{{#each notes.rows as n}}<p>{{n.title}}</p>{{/each}}<nav ui=\"paginator notes\" aria-label=\"Pages\"><a rel=\"next\">Next</a></nav>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        // 9 décembre 2026 : une page `cache` qui porte un formulaire.
+        (
+            "E0523",
+            "page \"/c\" () cache interval '5 minutes' render \"login.html\";",
+            HOME,
+            TOML,
+        ),
         ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
         (
             "E0511",

@@ -11,6 +11,9 @@ pub enum Target {
     Api(usize),
     /// Fichier de `static/` : `GET /static/<nom>`.
     Static(usize),
+    /// Fichier de `public/`, ou le sitemap produit par Lingot, servi à la
+    /// racine (9 décembre 2026) : `GET /robots.txt`.
+    Public(usize),
     /// Feuille de style d'une application `[ui]` :
     /// `GET /_lingot/ui/<empreinte>.css`.
     Stylesheet,
@@ -157,6 +160,10 @@ impl Router {
                 false,
                 Target::Static(i),
             );
+        }
+        for (i, f) in p.publics.iter().enumerate() {
+            let segs: Vec<Option<&str>> = f.name.split('/').map(Some).collect();
+            r.add(&segs, Method::Get, false, Target::Public(i));
         }
         if let Some(sheet) = &p.stylesheet
             && let Some(name) = sheet.path.strip_prefix("/_lingot/ui/")

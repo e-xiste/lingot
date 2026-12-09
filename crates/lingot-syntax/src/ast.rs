@@ -272,6 +272,9 @@ pub struct PageDecl {
     pub params: Vec<Param>,
     pub authenticated: bool,
     pub loads: Vec<Load>,
+    /// `cache interval '<n> <unité>'` (9 décembre 2026) : durée en
+    /// secondes et position. La page sort en `Cache-Control: public`.
+    pub cache: Option<(i64, Span)>,
     pub render: (String, Span),
     pub layout: Option<(String, Span)>,
 }

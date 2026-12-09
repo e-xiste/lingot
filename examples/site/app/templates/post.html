@@ -1,0 +1,12 @@
+<nav ui="breadcrumb" aria-label="{{t 'nav.breadcrumb'}}">
+  <ol>
+    <li><a href="/">{{t 'nav.home'}}</a></li>
+    <li><a href="/blog">{{t 'nav.blog'}}</a></li>
+    <li><span aria-current="page">{{post.title}}</span></li>
+  </ol>
+</nav>
+<article class="flex flex-col gap-3">
+  <h1 class="text-3xl font-bold">{{post.title}}</h1>
+  <p class="text-sm text-surface-500 dark:text-surface-400">{{t 'blog.published' at=post.published}}</p>
+  <p class="text-lg">{{post.summary}}</p>
+</article>

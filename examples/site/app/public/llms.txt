@@ -1,0 +1,7 @@
+# Site Lingot
+
+> Example of a bilingual public site written in Lingot: French at the root, English under /en/.
+
+- [Documentation](https://site.example/docs): the language in the path, cached pages, files at the root.
+- [Documentation (English)](https://site.example/en/docs)
+- [Blog](https://site.example/blog)
