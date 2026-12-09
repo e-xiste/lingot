@@ -1212,6 +1212,10 @@ pub fn settings(p: &Program) -> Vec<Setting> {
     num("[server] max_rows_read", c.max_rows_read, DEFAULT_MAX_ROWS_READ);
     num("[server] max_export_rows", c.max_export_rows, DEFAULT_MAX_EXPORT_ROWS);
     num("[server] proxies", c.proxies as u64, 0);
+    // TLS natif (9 décembre 2026) : HSTS raccourci ou coupé.
+    if let Some(t) = &c.tls {
+        num("[server] hsts_max_age", t.hsts_max_age, crate::ir::DEFAULT_HSTS_MAX_AGE);
+    }
     num(
         "[auth] login_attempts_per_minute",
         u64::from(c.login_attempts_per_minute),

@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app>\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -173,8 +173,8 @@ fn main() -> ExitCode {
             lingot_mcp::run();
             ExitCode::SUCCESS
         }
-        ["serve", app] => serve(app, lingot_web::Mode::Serve),
-        ["dev", app] => serve(app, lingot_web::Mode::Dev),
+        ["serve", app] => serve(app, lingot_web::Mode::Serve, args.iter().any(|a| a == "--takeover")),
+        ["dev", app] => serve(app, lingot_web::Mode::Dev, false),
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         ["export", app, folder] => backup::export(app, folder),
@@ -187,8 +187,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn serve(app: &str, mode: lingot_web::Mode) -> ExitCode {
-    match lingot_web::run(Path::new(app), mode) {
+/// `lingot serve` et `lingot dev`. `takeover` : prendre la main sur le
+/// serveur en marche de la même base, sans coupure (aussi lancé par ce
+/// serveur au signal SIGUSR2).
+fn serve(app: &str, mode: lingot_web::Mode, takeover: bool) -> ExitCode {
+    match lingot_web::run_with(Path::new(app), mode, takeover) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("lingot: {e}");

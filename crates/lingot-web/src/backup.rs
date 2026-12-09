@@ -140,8 +140,11 @@ impl Drop for Socket {
 /// renommage : à aucun instant un autre compte ne peut s'y connecter. Un
 /// reste d'un serveur arrêté sans nettoyer est remplacé (le verrou de la
 /// base, déjà pris, dit qu'aucun autre serveur ne la sert).
+///
+/// `takeover` : où remettre une demande de passation (`lingot serve <app>
+/// --takeover`, module `upgrade`) ; `None` (`lingot dev`) : refusée.
 #[cfg(unix)]
-pub(crate) fn listen(app: &Arc<App>) -> Result<Socket, String> {
+pub(crate) fn listen(app: &Arc<App>, takeover: Option<Takeover>) -> Result<Socket, String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     let path = socket_path(&app.live().program.config.data_path);
     let cannot = |e: &dyn std::fmt::Display| {
@@ -187,7 +190,7 @@ pub(crate) fn listen(app: &Arc<App>) -> Result<Socket, String> {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             };
-            tokio::spawn(answer(app.clone(), stream));
+            tokio::spawn(answer(app.clone(), stream, takeover.clone()));
         }
     });
     Ok(socket)
@@ -196,13 +199,16 @@ pub(crate) fn listen(app: &Arc<App>) -> Result<Socket, String> {
 /// Hors Unix : pas de socket, pas de sauvegarde à chaud (`lingot backup`
 /// le dit).
 #[cfg(not(unix))]
-pub(crate) fn listen(_app: &Arc<App>) -> Result<Socket, String> {
+pub(crate) fn listen(_app: &Arc<App>, _takeover: Option<Takeover>) -> Result<Socket, String> {
     Ok(Socket { path: PathBuf::new() })
 }
 
+/// Où remettre la connexion d'un processus qui demande la passation.
+pub(crate) type Takeover = tokio::sync::mpsc::Sender<tokio::net::UnixStream>;
+
 /// Lit une demande, fait la sauvegarde, répond.
 #[cfg(unix)]
-async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
+async fn answer(app: Arc<App>, stream: tokio::net::UnixStream, takeover: Option<Takeover>) {
     let mut buf = Vec::with_capacity(REQUEST_MAX);
     let read = async {
         let mut chunk = [0u8; REQUEST_MAX];
@@ -226,6 +232,26 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream) {
         send(&stream, format!("ok {body}\n").as_bytes()).await;
         return;
     }
+    // Mise à jour sans coupure : la connexion est remise au serveur, qui
+    // passe ses ports et attend le `go` (module `upgrade`).
+    #[cfg(target_os = "linux")]
+    if ok && asked == Some(crate::upgrade::REQUEST.as_bytes()) {
+        let Some(tx) = takeover else {
+            crate::upgrade::refuse(&stream, "unsupported").await;
+            return;
+        };
+        if let Err(e) = tx.try_send(stream) {
+            let stream = match e {
+                tokio::sync::mpsc::error::TrySendError::Full(s) | tokio::sync::mpsc::error::TrySendError::Closed(s) => {
+                    s
+                }
+            };
+            crate::upgrade::refuse(&stream, "busy").await;
+        }
+        return;
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = takeover;
     if ok && asked == Some(TICKET_REQUEST.as_bytes()) {
         let port = app.live().program.config.port;
         app.monitor.journal.event(

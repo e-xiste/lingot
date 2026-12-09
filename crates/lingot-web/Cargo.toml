@@ -26,9 +26,11 @@ tokio = { version = "1.54", features = ["rt-multi-thread", "net", "sync", "time"
 # Appels système sans `unsafe` dans Lingot : limites du processus de
 # réduction des images (`setrlimit`, `PR_SET_NO_NEW_PRIVS`) et serveur non
 # lisible par un autre processus du même compte (`PR_SET_DUMPABLE`). Voir
-# docs/08-decisions.md, « Rapport n° 45 ».
+# docs/08-decisions.md, « Rapport n° 45 ». `net` et `std` (9 décembre 2026) :
+# passer les ports d'écoute au processus qui prend la main (`SCM_RIGHTS`,
+# mise à jour sans coupure) ; aucune crate de plus.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1.1.6", default-features = false, features = ["process", "thread"] }
+rustix = { version = "1.1.6", default-features = false, features = ["process", "thread", "net", "std"] }
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["io-util"] }

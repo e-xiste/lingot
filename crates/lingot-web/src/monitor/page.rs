@@ -58,7 +58,7 @@ pub async fn serve(
         if !app.monitor.access.ticket_ok(key, ticket) {
             return None;
         }
-        if !exchange_allowed(headers, live.program.config.proxies > 0, conn) {
+        if !exchange_allowed(headers, trusted_proto(&live.program.config), conn) {
             return Some(insecure_page());
         }
         return Some(ticket_page(ticket));
@@ -90,6 +90,13 @@ pub async fn serve(
     })
 }
 
+/// `X-Forwarded-Proto` est-il cru ? Avec un mandataire déclaré
+/// (`[server] proxies`), ou avec TLS natif : Lingot pose alors lui-même
+/// `https` sur chaque requête reçue en TLS (9 décembre 2026).
+fn trusted_proto(config: &lingot_check::ir::Config) -> bool {
+    config.proxies > 0 || config.tls.is_some()
+}
+
 /// La requête peut-elle recevoir le cookie `Secure` ? `proxied` : la
 /// configuration déclare un mandataire de confiance (`[server] proxies`),
 /// seul cas où `X-Forwarded-Proto` est cru (rapport n° 44, B4). `conn` :
@@ -113,6 +120,7 @@ pub fn redeem(
     conn: std::net::IpAddr,
     client: std::net::IpAddr,
 ) -> Option<Resp> {
+    let proxied = proxied || trusted_proto(&app.live().program.config);
     let h = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
     if !super::access::form_body(h("content-type")) || !super::access::same_origin(headers) {
         return None;

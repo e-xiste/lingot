@@ -24,6 +24,9 @@ pub mod retention;
 pub mod router;
 mod schedule;
 pub mod text;
+pub mod tls;
+#[cfg(target_os = "linux")]
+pub mod upgrade;
 mod uploads;
 pub mod writer;
 
@@ -340,7 +343,11 @@ fn watch(app: Arc<App>, app_dir: PathBuf) {
 
 /// Prépare l'application : vérification, base, schéma.
 pub fn prepare(app_dir: &Path, mode: Mode) -> Result<Arc<App>, String> {
-    let program = load_program(app_dir)?;
+    prepare_program(load_program(app_dir)?, mode)
+}
+
+/// `prepare`, la source déjà vérifiée.
+pub fn prepare_program(program: Program, mode: Mode) -> Result<Arc<App>, String> {
     let store = Arc::new(open_store(&program)?);
     sync_schema(&store, &program, mode == Mode::Dev)?;
     // Console : la ligne texte d'avant par requête (`lingot serve`), des
@@ -412,15 +419,18 @@ pub fn stop_grace() -> Duration {
 }
 
 /// Où en est la requête que sert une connexion : ce que l'arrêt lui doit.
-pub(crate) struct Phase(AtomicU8);
+/// Le second champ est prévenu à chaque requête qui commence.
+pub(crate) struct Phase(AtomicU8, tokio::sync::Notify);
 
-/// Aucune requête reçue : connexion au repos, en-têtes en cours de lecture,
-/// ou réponse précédente déjà partie.
+/// Connexion au repos, en-têtes en cours de lecture, ou réponse précédente
+/// déjà partie.
 const WAITING: u8 = 0;
 /// En-têtes lus, corps encore attendu.
 const RECEIVING: u8 = 1;
 /// Requête reçue en entier : elle est traitée, ou sa réponse part.
 const SERVING: u8 = 2;
+/// Connexion neuve : aucune requête n'y a encore commencé (9 décembre 2026).
+const FRESH: u8 = 3;
 
 impl Phase {
     /// Le corps de la requête est arrivé en entier.
@@ -473,6 +483,232 @@ pub struct Cut {
 }
 
 /// Sert l'application sur `listener` jusqu'à ce que `stop` aboutisse, puis
+/// l'arrête comme `serve_with`. Rend les connexions coupées.
+pub async fn serve_until(
+    app: Arc<App>,
+    listener: tokio::net::TcpListener,
+    stop: impl Future<Output = ()>,
+    grace: Duration,
+) -> Cut {
+    let ports = Ports {
+        main: listener,
+        redirect: None,
+    };
+    serve_with(app, ports, None, stop, |_| false, grace).await.0
+}
+
+/// Les ports d'écoute d'un serveur : le sien, et celui qui redirige HTTP
+/// vers HTTPS (`[server] http_redirect_port`).
+pub struct Ports {
+    pub main: tokio::net::TcpListener,
+    pub redirect: Option<tokio::net::TcpListener>,
+}
+
+impl Ports {
+    /// Écoute `port` (et `redirect`) sur toutes les adresses IPv4. À appeler
+    /// dans le runtime. File d'attente du noyau de 4 096 connexions (bornée
+    /// par `net.core.somaxconn`) : pendant une passation (mise à jour sans
+    /// coupure), les connexions y attendent le nouveau processus.
+    pub fn bind(port: u16, redirect: Option<u16>) -> Result<Ports, String> {
+        let main = Ports::bind_one(port).map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+        let redirect = match redirect {
+            Some(p) => {
+                Some(Ports::bind_one(p).map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?)
+            }
+            None => None,
+        };
+        Ok(Ports { main, redirect })
+    }
+
+    fn bind_one(port: u16) -> std::io::Result<tokio::net::TcpListener> {
+        let socket = tokio::net::TcpSocket::new_v4()?;
+        #[cfg(unix)]
+        socket.set_reuseaddr(true)?;
+        socket.bind(SocketAddr::from(([0, 0, 0, 0], port)))?;
+        socket.listen(4096)
+    }
+
+    /// Ouvre le port de redirection à côté d'un port reçu par passation.
+    #[cfg(target_os = "linux")]
+    fn bind_redirect(main: tokio::net::TcpListener, redirect: Option<u16>) -> Result<Ports, String> {
+        let redirect = match redirect {
+            Some(p) => {
+                Some(Ports::bind_one(p).map_err(|e| format!("cannot listen on port {p} (`http_redirect_port`): {e}"))?)
+            }
+            None => None,
+        };
+        Ok(Ports { main, redirect })
+    }
+
+    /// Des copies des descripteurs, à passer au processus qui prend la main.
+    #[cfg(target_os = "linux")]
+    fn fds(&self) -> std::io::Result<Vec<std::os::fd::OwnedFd>> {
+        use std::os::fd::AsFd;
+        let mut fds = vec![self.main.as_fd().try_clone_to_owned()?];
+        if let Some(r) = &self.redirect {
+            fds.push(r.as_fd().try_clone_to_owned()?);
+        }
+        Ok(fds)
+    }
+}
+
+/// Attend une connexion sur un port facultatif ; sans port, jamais.
+async fn accept_on(listener: Option<&tokio::net::TcpListener>) -> std::io::Result<(tokio::net::TcpStream, SocketAddr)> {
+    match listener {
+        Some(l) => l.accept().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Ce qu'une connexion doit savoir de l'arrêt et de TLS.
+#[derive(Clone)]
+struct Conn {
+    app: Arc<App>,
+    peer: SocketAddr,
+    /// Connexion TLS : `X-Forwarded-Proto: https` est posé sur la requête,
+    /// et `Strict-Transport-Security` sur la réponse s'il est demandé.
+    secure: bool,
+    hsts: Option<hyper::header::HeaderValue>,
+    grace: Duration,
+    unread_grace: Duration,
+    cut: Arc<(AtomicUsize, AtomicUsize)>,
+}
+
+/// Sert une connexion (en clair ou déchiffrée) jusqu'à sa fin, ou jusqu'à
+/// l'arrêt : la requête en cours reçoit sa réponse dans le délai.
+async fn connection<S>(io: S, c: Conn)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let mut stopping = c.app.stopping.subscribe();
+    let phase = Arc::new(Phase(AtomicU8::new(FRESH), tokio::sync::Notify::new()));
+    let seen = phase.clone();
+    let (app, peer, secure, hsts) = (c.app.clone(), c.peer, c.secure, c.hsts.clone());
+    let service = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
+        let app = app.clone();
+        let phase = seen.clone();
+        let hsts = hsts.clone();
+        async move {
+            // Les en-têtes sont lus. Sans corps, la requête est là en
+            // entier ; sinon elle le sera quand `App` aura lu le corps, et
+            // le dira par cette extension.
+            let whole = hyper::body::Body::is_end_stream(req.body());
+            phase
+                .0
+                .store(if whole { SERVING } else { RECEIVING }, Ordering::Relaxed);
+            phase.1.notify_one();
+            req.extensions_mut().insert(phase.clone());
+            // Une connexion TLS servie par Lingot : la requête est en HTTPS,
+            // quoi qu'en dise le client (cookies `Secure`, supervision).
+            if secure {
+                req.headers_mut().insert(
+                    hyper::header::HeaderName::from_static("x-forwarded-proto"),
+                    hyper::header::HeaderValue::from_static("https"),
+                );
+            }
+            let started = std::time::Instant::now();
+            let mut resp = match live::route(&app, &req, peer.ip()) {
+                Some(mut r) => {
+                    live::note(&app, &mut r, req.method(), started);
+                    r
+                }
+                None => live::full(app.handle(req, peer.ip()).await),
+            };
+            if let Some(v) = hsts {
+                resp.headers_mut().insert(hyper::header::STRICT_TRANSPORT_SECURITY, v);
+            }
+            // Une réponse est prête, corps lu ou non (refus avant de le
+            // lire) : elle part.
+            phase.received();
+            Ok::<_, std::convert::Infallible>(resp.map(|inner| Tracked { inner, phase }))
+        }
+    });
+    let mut builder = http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(30));
+    let conn = builder.serve_connection(TokioIo::new(io), service);
+    tokio::pin!(conn);
+    let stopped = async move {
+        let _ = stopping.wait_for(|s| *s).await;
+    };
+    // Une connexion fermée par le client n'est pas une erreur à signaler.
+    tokio::select! {
+        _ = conn.as_mut() => {}
+        () = stopped => {
+            // La requête en cours reçoit sa réponse, puis la connexion se
+            // ferme ; une connexion au repos se ferme tout de suite.
+            let now = tokio::time::Instant::now();
+            let (deadline, unread) = (now + c.grace, now + c.unread_grace);
+            // Une connexion acceptée juste avant l'arrêt, dont la requête
+            // n'est pas encore lue : hyper la fermerait sans réponse, et le
+            // client, qui vient d'envoyer, verrait une erreur (une mise à
+            // jour sans coupure n'en admet aucune). Sa requête a jusqu'à
+            // `unread` pour commencer ; elle est alors servie.
+            if phase.0.load(Ordering::Relaxed) == FRESH {
+                tokio::select! {
+                    _ = conn.as_mut() => return,
+                    () = phase.1.notified() => {}
+                    () = tokio::time::sleep_until(unread) => {}
+                }
+            }
+            conn.as_mut().graceful_shutdown();
+            // Une connexion neuve restée muette jusqu'à `unread` se ferme
+            // aussitôt (hyper n'y a rien lu) : comme une connexion au repos,
+            // elle n'est pas comptée parmi les coupées.
+            let unread = unread.max(tokio::time::Instant::now() + Duration::from_millis(50));
+            tokio::select! {
+                _ = conn.as_mut() => return,
+                () = tokio::time::sleep_until(unread) => {}
+            }
+            // Une requête qui n'est toujours pas arrivée en entier (en-têtes
+            // ou corps au compte-gouttes) ne retient pas l'arrêt : la
+            // connexion est lâchée. Rien n'en a été acquitté.
+            if phase.0.load(Ordering::Relaxed) != SERVING {
+                c.cut.0.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+            // Une requête reçue en entier a le délai entier. Passé ce délai
+            // la connexion est lâchée : pas de réponse, même si son
+            // écriture, déjà remise au fil d'écriture, aboutit.
+            tokio::select! {
+                _ = conn.as_mut() => {}
+                () = tokio::time::sleep_until(deadline) => {
+                    c.cut.1.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+}
+
+/// Une connexion du port de redirection : chaque requête reçoit sa
+/// redirection vers HTTPS (ou son fichier de défi ACME). Fermée à l'arrêt,
+/// après la réponse en cours.
+async fn redirect_connection(stream: tokio::net::TcpStream, app: Arc<App>, https_port: u16, webroot: Option<PathBuf>) {
+    let mut stopping = app.stopping.subscribe();
+    let service = service_fn(move |req: hyper::Request<hyper::body::Incoming>| {
+        let r = tls::redirect(&req, https_port, webroot.as_deref());
+        async move { Ok::<_, std::convert::Infallible>(r) }
+    });
+    let mut builder = http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(Duration::from_secs(10));
+    let conn = builder.serve_connection(TokioIo::new(stream), service);
+    tokio::pin!(conn);
+    let stopped = async move {
+        let _ = stopping.wait_for(|s| *s).await;
+    };
+    tokio::select! {
+        _ = conn.as_mut() => {}
+        () = stopped => {
+            conn.as_mut().graceful_shutdown();
+            let _ = tokio::time::timeout(STOP_UNREAD, conn.as_mut()).await;
+        }
+    }
+}
+
+/// Sert l'application sur `ports` jusqu'à ce que `stop` aboutisse, puis
 /// arrête le serveur dans l'ordre :
 /// 1. plus aucune connexion n'est acceptée ; les travaux de fond
 ///    (planifications, appels sortants, lots) n'entament plus rien ; les flux
@@ -483,14 +719,20 @@ pub struct Cut {
 /// 3. le fil d'écriture valide ce qu'il a reçu, puis se termine.
 ///
 /// Au retour plus aucune écriture n'est en cours ni ne commencera : la base
-/// peut être fermée (`Store::close`). Rend les connexions coupées ; leurs
-/// requêtes n'ont pas reçu de réponse.
-pub async fn serve_until(
+/// peut être fermée (`Store::close`). Rend les connexions coupées (leurs
+/// requêtes n'ont pas reçu de réponse), ce qu'a rendu `stop`, et les ports
+/// si `keep` le demande pour ce résultat (mise à jour sans coupure : ils
+/// restent ouverts, les connexions attendent dans la file du noyau) ;
+/// sinon ils sont fermés dès l'arrêt des acceptations. `tls` : connexions
+/// chiffrées par Lingot (TLS natif).
+pub async fn serve_with<R>(
     app: Arc<App>,
-    listener: tokio::net::TcpListener,
-    stop: impl Future<Output = ()>,
+    ports: Ports,
+    tls: Option<Arc<tls::Tls>>,
+    stop: impl Future<Output = R>,
+    keep: impl Fn(&R) -> bool,
     grace: Duration,
-) -> Cut {
+) -> (Cut, R, Option<Ports>) {
     let schedules = schedule::start(app.clone());
     let effects = effects::start(app.clone());
     let batches = batches::start(app.clone());
@@ -504,11 +746,21 @@ pub async fn serve_until(
     // elle-même dans l'un ou l'autre, jamais les deux.
     let cut = Arc::new((AtomicUsize::new(0), AtomicUsize::new(0)));
     let unread_grace = STOP_UNREAD.min(grace);
+    let (https_port, webroot) = {
+        let live = app.live();
+        let t = live.program.config.tls.as_ref();
+        (
+            live.program.config.port,
+            t.and_then(|t| t.acme_webroot.as_ref()).map(PathBuf::from),
+        )
+    };
+    let hsts = tls.as_ref().and_then(|t| t.hsts.clone());
     tokio::pin!(stop);
-    loop {
-        let accepted = tokio::select! {
-            a = listener.accept() => a,
-            () = &mut stop => break,
+    let reason = loop {
+        let (accepted, plain_http) = tokio::select! {
+            a = ports.main.accept() => (a, false),
+            a = accept_on(ports.redirect.as_ref()) => (a, true),
+            r = &mut stop => break r,
         };
         let (stream, peer) = match accepted {
             Ok(s) => s,
@@ -520,84 +772,53 @@ pub async fn serve_until(
             }
         };
         let _ = stream.set_nodelay(true);
-        let app = app.clone();
         let alive = alive.clone();
-        let mut stopping = app.stopping.subscribe();
-        let cut = cut.clone();
+        if plain_http {
+            let app = app.clone();
+            let webroot = webroot.clone();
+            tokio::spawn(async move {
+                let _alive = alive;
+                redirect_connection(stream, app, https_port, webroot).await;
+            });
+            continue;
+        }
+        let c = Conn {
+            app: app.clone(),
+            peer,
+            secure: tls.is_some(),
+            hsts: hsts.clone(),
+            grace,
+            unread_grace,
+            cut: cut.clone(),
+        };
+        let tls = tls.clone();
         tokio::spawn(async move {
             let _alive = alive;
-            let phase = Arc::new(Phase(AtomicU8::new(WAITING)));
-            let seen = phase.clone();
-            let service = service_fn(move |mut req: hyper::Request<hyper::body::Incoming>| {
-                let app = app.clone();
-                let phase = seen.clone();
-                async move {
-                    // Les en-têtes sont lus. Sans corps, la requête est là en
-                    // entier ; sinon elle le sera quand `App` aura lu le
-                    // corps, et le dira par cette extension.
-                    let whole = hyper::body::Body::is_end_stream(req.body());
-                    phase
-                        .0
-                        .store(if whole { SERVING } else { RECEIVING }, Ordering::Relaxed);
-                    req.extensions_mut().insert(phase.clone());
-                    let started = std::time::Instant::now();
-                    let resp = match live::route(&app, &req, peer.ip()) {
-                        Some(mut r) => {
-                            live::note(&app, &mut r, req.method(), started);
-                            r
-                        }
-                        None => live::full(app.handle(req, peer.ip()).await),
+            match tls {
+                None => connection(stream, c).await,
+                Some(tls) => {
+                    // La poignée de main est bornée ; à l'arrêt, une
+                    // connexion qui la fait encore est lâchée (rien n'en a
+                    // été reçu).
+                    let mut stopping = c.app.stopping.subscribe();
+                    let stopped = async move {
+                        let _ = stopping.wait_for(|s| *s).await;
                     };
-                    // Une réponse est prête, corps lu ou non (refus avant de
-                    // le lire) : elle part.
-                    phase.received();
-                    Ok::<_, std::convert::Infallible>(resp.map(|inner| Tracked { inner, phase }))
-                }
-            });
-            let mut builder = http1::Builder::new();
-            builder
-                .timer(TokioTimer::new())
-                .header_read_timeout(Duration::from_secs(30));
-            let conn = builder.serve_connection(TokioIo::new(stream), service);
-            tokio::pin!(conn);
-            let stopped = async move {
-                let _ = stopping.wait_for(|s| *s).await;
-            };
-            // Une connexion fermée par le client n'est pas une erreur à signaler.
-            tokio::select! {
-                _ = conn.as_mut() => {}
-                () = stopped => {
-                    // La requête en cours reçoit sa réponse, puis la connexion
-                    // se ferme ; une connexion au repos se ferme tout de suite.
-                    let deadline = tokio::time::Instant::now() + grace;
-                    conn.as_mut().graceful_shutdown();
-                    tokio::select! {
-                        _ = conn.as_mut() => return,
-                        () = tokio::time::sleep(unread_grace) => {}
-                    }
-                    // Une requête qui n'est toujours pas arrivée en entier
-                    // (en-têtes ou corps au compte-gouttes) ne retient pas
-                    // l'arrêt : la connexion est lâchée. Rien n'en a été
-                    // acquitté.
-                    if phase.0.load(Ordering::Relaxed) != SERVING {
-                        cut.0.fetch_add(1, Ordering::Relaxed);
-                        return;
-                    }
-                    // Une requête reçue en entier a le délai entier. Passé
-                    // ce délai la connexion est lâchée : pas de réponse, même
-                    // si son écriture, déjà remise au fil d'écriture, aboutit.
-                    tokio::select! {
-                        _ = conn.as_mut() => {}
-                        () = tokio::time::sleep_until(deadline) => {
-                            cut.1.fetch_add(1, Ordering::Relaxed);
-                        }
+                    let shake = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream));
+                    let shaken = tokio::select! {
+                        s = shake => s,
+                        () = stopped => return,
+                    };
+                    if let Ok(Ok(s)) = shaken {
+                        connection(s, c).await;
                     }
                 }
             }
         });
-    }
-    // Le port est rendu : un autre processus peut l'écouter dès maintenant.
-    drop(listener);
+    };
+    // Le port est rendu (un autre processus peut l'écouter dès maintenant),
+    // ou gardé pour celui qui prend la main.
+    let ports = keep(&reason).then_some(ports);
     app.stopping.send_replace(true);
     // Ce qu'ils ont déjà remis au fil d'écriture va à son terme ; un appel
     // sortant interrompu repart au démarrage suivant.
@@ -611,22 +832,24 @@ pub async fn serve_until(
         Err(_) => left.strong_count(),
     };
     app.writer.stop().await;
-    Cut {
+    let cut = Cut {
         unread: cut.0.load(Ordering::Relaxed),
         busy: cut.1.load(Ordering::Relaxed) + late,
-    }
+    };
+    (cut, reason, ports)
 }
 
-/// Aboutit au premier SIGTERM ou SIGINT, en l'annonçant. Dès lors, un
-/// second signal, ou `limit` écoulé, fait sortir le processus sur-le-champ
-/// avec le code 1, sans fermer la base : l'arrêt ne peut pas rester bloqué.
+/// Guette le premier SIGTERM ou SIGINT, en l'annonçant : la valeur passe à
+/// vrai. Dès lors, un second signal, ou `limit` écoulé, fait sortir le
+/// processus sur-le-champ avec le code 1, sans fermer la base : l'arrêt ne
+/// peut pas rester bloqué.
 #[cfg(unix)]
-fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<Output = ()>> {
+fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
     use tokio::signal::unix::{SignalKind, signal};
     // Inscrits avant que le serveur ne s'annonce : aucun signal n'est manqué.
     let mut term = signal(SignalKind::terminate())?;
     let mut int = signal(SignalKind::interrupt())?;
-    let (first, stop) = tokio::sync::oneshot::channel::<()>();
+    let (first, stop) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         let name = tokio::select! {
             _ = term.recv() => "SIGTERM",
@@ -636,7 +859,9 @@ fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<
             "lingot: {name} received, stopping (waiting up to {} s for the requests in progress)",
             grace.as_secs()
         );
-        let _ = first.send(());
+        #[cfg(target_os = "linux")]
+        upgrade::notify("STOPPING=1");
+        first.send_replace(true);
         // Un fil et non une tâche : il tient même si le runtime est saturé.
         let watchdog = std::thread::Builder::new().name("lingot-stop".into()).spawn(move || {
             std::thread::sleep(limit);
@@ -656,15 +881,13 @@ fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<
         eprintln!("lingot: second signal, exiting without closing the data file");
         std::process::exit(1);
     });
-    Ok(async move {
-        let _ = stop.await;
-    })
+    Ok(stop)
 }
 
 /// Hors Unix : Ctrl-C seulement, mêmes règles.
 #[cfg(not(unix))]
-fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<Output = ()>> {
-    let (first, stop) = tokio::sync::oneshot::channel::<()>();
+fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<tokio::sync::watch::Receiver<bool>> {
+    let (first, stop) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         if tokio::signal::ctrl_c().await.is_err() {
             return std::future::pending::<()>().await;
@@ -673,7 +896,7 @@ fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<
             "lingot: interrupt received, stopping (waiting up to {} s for the requests in progress)",
             grace.as_secs()
         );
-        let _ = first.send(());
+        first.send_replace(true);
         tokio::select! {
             _ = tokio::signal::ctrl_c() => eprintln!("lingot: second signal, exiting without closing the data file"),
             () = tokio::time::sleep(limit) => eprintln!(
@@ -683,12 +906,16 @@ fn stop_signal(grace: Duration, limit: Duration) -> std::io::Result<impl Future<
         }
         std::process::exit(1);
     });
-    Ok(async move {
-        // Émetteur lâché (signal illisible) : le serveur ne s'arrête pas.
-        if stop.await.is_err() {
-            std::future::pending::<()>().await;
-        }
-    })
+    Ok(stop)
+}
+
+/// Aboutit quand le premier signal d'arrêt est reçu ; jamais si le guet a
+/// disparu (signal illisible).
+async fn stopped(term: &tokio::sync::watch::Receiver<bool>) {
+    let mut term = term.clone();
+    if term.wait_for(|s| *s).await.is_err() {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// SIGTERM ou SIGINT pendant une commande qui écrit en une seule transaction
@@ -769,99 +996,161 @@ impl Interrupt {
 /// est fermée proprement, même si des connexions ont été coupées : la ligne
 /// d'arrêt les compte.
 pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
+    run_with(app_dir, mode, false)
+}
+
+/// Pourquoi le service a cessé.
+enum Ending {
+    /// SIGTERM ou SIGINT.
+    Stop,
+    /// Un processus prend la main ; l'instant (microsecondes Unix) où les
+    /// acceptations ont cessé.
+    #[cfg(target_os = "linux")]
+    Takeover(upgrade::Successor, i64),
+}
+
+/// Comment le serveur a fini.
+enum Served {
+    Stopped(Cut),
+    /// Un autre processus sert désormais (son pid).
+    HandedOver(Cut, u32),
+}
+
+/// La passation reçue par le processus qui prend la main : l'ancien, ses
+/// ports, et l'instant où il a cessé d'accepter.
+#[cfg(target_os = "linux")]
+struct Handover {
+    before: Option<upgrade::Predecessor>,
+    received: Option<upgrade::Received>,
+    at: i64,
+}
+
+#[cfg(not(target_os = "linux"))]
+struct Handover;
+
+/// Prend la main sur le serveur en marche de la même base : ses ports, puis
+/// sa base une fois qu'il l'a fermée. Tout ce qui peut échouer sans lui
+/// (source, certificat, secrets) a été vérifié avant.
+#[cfg(target_os = "linux")]
+fn take_over(program: &Program, grace: Duration) -> Result<Handover, String> {
+    let c = &program.config;
+    let socket = backup::socket_path(&c.data_path);
+    let redirect = c.tls.as_ref().and_then(|t| t.redirect_port);
+    let (mut before, received) = upgrade::take_over(&socket, c.port, redirect)?;
+    eprintln!("lingot: taking over from process {}", before.pid);
+    before.go()?;
+    // L'ancien finit ses requêtes (`grace`), puis ferme la base.
+    let at = before.wait_closed(grace + STOP_CLOSE + Duration::from_secs(5))?;
+    Ok(Handover {
+        before: Some(before),
+        received: Some(received),
+        at,
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn take_over(_program: &Program, _grace: Duration) -> Result<Handover, String> {
+    Err("error[takeover]: taking over a running server needs Linux\n  fix: stop the server (SIGTERM), then start the new one".into())
+}
+
+/// Ferme la base et écrit la supervision. Après cela, un autre processus
+/// peut ouvrir la base.
+fn finish(app: &App, event: &str, message: &str) -> Result<(), String> {
+    let closed = app.store.close();
+    // Les séries et le journal de la supervision, écrits à l'arrêt.
+    monitor::run::save(app);
+    app.monitor.journal.event(
+        monitor::journal::Level::Info,
+        monitor::journal::EntryKind::Server,
+        "server",
+        event,
+        message,
+    );
+    app.flush_log();
+    closed.map_err(|e| format!("the data file was not closed cleanly ({e}); the next start will check it"))
+}
+
+/// `run`. `takeover` (`lingot serve <app> --takeover`) : prendre la main sur
+/// le serveur en marche de la même base, sans coupure (module `upgrade`).
+pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String> {
     // Un autre processus du même compte ne lit ni l'environnement (les
     // secrets) ni la mémoire du serveur (rapport n° 45).
     if let Err(e) = images::hide_from_same_user() {
         eprintln!("lingot: warning: cannot make the server unreadable by other processes of its user: {e}");
     }
-    let app = prepare(app_dir, mode)?;
+    let program = load_program(app_dir)?;
+    // Le certificat est lu avant d'ouvrir la base (et avant une passation).
+    let tls = match &program.config.tls {
+        Some(t) => Some(tls::Tls::new(t)?),
+        None => None,
+    };
+    let grace = stop_grace();
+    let mut handover = None;
+    if takeover {
+        if mode == Mode::Dev {
+            return Err(
+                "error[takeover]: `--takeover` is for `lingot serve`\n  fix: `lingot dev` reloads the source by itself"
+                    .into(),
+            );
+        }
+        // Un secret manquant ferait échouer le démarrage après la passation.
+        let (_, missing) = effect_secrets(&program);
+        if !missing.is_empty() {
+            return Err(missing_secrets(&missing));
+        }
+        handover = Some(take_over(&program, grace)?);
+    }
+    // Gardé pour reprendre si un successeur échoue.
+    let kept = program.clone();
+    // Échec ici après une passation : l'ancien processus le voit à la
+    // fermeture de la connexion, rouvre la base et reprend.
+    let app = prepare_program(program, mode)?;
     // Les images reçues (`file as image(n)`) sont réduites par ce même
     // binaire, relancé par `/proc/self/exe` en `lingot __reduce-image`, dans
     // un processus à part.
     app.images.set_worker(images::self_binary());
-    let port = app.live().program.config.port;
-    let grace = stop_grace();
-    let served = tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| e.to_string())
-        .and_then(|rt| {
-            let served = rt.block_on(async {
-                let addr = SocketAddr::from(([0, 0, 0, 0], port));
-                let listener = tokio::net::TcpListener::bind(addr)
-                    .await
-                    .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-                let stop = stop_signal(grace, grace + STOP_CLOSE).map_err(|e| format!("cannot watch signals: {e}"))?;
-                // Restes d'une copie interrompue, puis la socket de
-                // sauvegarde, retirée à l'arrêt propre.
-                let backup_dir = app.live().program.config.backup_dir.clone();
-                for name in lingot_store::backup::sweep_orphans(Path::new(&backup_dir)) {
-                    eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
-                }
-                // Comme pour une base lisible par d'autres : signalé, pas
-                // changé (rapport n° 35).
-                if let Some(mode) = lingot_store::backup::open_dir_mode(Path::new(&backup_dir)) {
-                    eprintln!(
-                        "lingot: warning: other users of this system can add, rename or remove files in `{backup_dir}` (mode {mode:o}); they could replace a backup the server has just written: run `chmod 700 {backup_dir}`"
-                    );
-                }
-                // Le dossier du fichier de données (rapport n° 36, BC) : un
-                // autre compte qui peut y écrire renommerait la base, la
-                // socket de sauvegarde ou `backups`, et mettrait les siens à
-                // la place. Signalé, pas changé.
-                let data_path = PathBuf::from(&app.live().program.config.data_path);
-                let data_dir = match data_path.parent() {
-                    Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
-                    _ => PathBuf::from("."),
-                };
-                if let Some(mode) = lingot_store::backup::open_dir_mode(&data_dir) {
-                    let d = data_dir.display();
-                    eprintln!(
-                        "lingot: warning: other users of this system can add, rename or remove files in `{d}`, the folder of the data file (mode {mode:o}); they could put their own file in place of the data file, its backup socket or the backup folder: run `chmod 700 {d}`"
-                    );
-                }
-                let _socket = backup::listen(&app)?;
-                app.monitor.journal.event(
-                    monitor::journal::Level::Info,
-                    monitor::journal::EntryKind::Server,
-                    "server",
-                    "started",
-                    if mode == Mode::Dev { "server started (dev)" } else { "server started" },
-                );
-                eprintln!(
-                    "lingot: serving `{}` on http://localhost:{port} ({})",
-                    app.live().program.config.name,
-                    if mode == Mode::Dev { "dev" } else { "production" }
-                );
-                if mode == Mode::Dev {
-                    watch(app.clone(), app_dir.to_path_buf());
-                }
-                Ok::<Cut, String>(serve_until(app.clone(), listener, stop, grace).await)
-            });
-            // Le fil d'écriture est arrêté, ou n'a jamais rien reçu (port
-            // pris) : aucune écriture en cours, la fermeture est immédiate.
-            // Le runtime vit encore, pour le second signal.
-            let closed = app.store.close();
-            // Les séries et le journal de la supervision, écrits à l'arrêt.
-            monitor::run::save(&app);
-            app.monitor.journal.event(
-                monitor::journal::Level::Info,
-                monitor::journal::EntryKind::Server,
-                "server",
-                "stopped",
-                "server stopped",
-            );
-            app.flush_log();
-            // Sans attendre une tâche encore occupée : le processus sort.
-            rt.shutdown_background();
-            let cut = served?;
-            closed.map_err(|e| format!("the data file was not closed cleanly ({e}); the next start will check it"))?;
-            Ok(cut)
-        });
-    match served? {
-        Cut { unread: 0, busy: 0 } => eprintln!("lingot: stopped"),
+    let rt = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+        Ok(rt) => rt,
+        Err(e) => {
+            let _ = finish(&app, "stopped", "server stopped");
+            return Err(e.to_string());
+        }
+    };
+    let setup = Setup {
+        kept,
+        app_dir: app_dir.to_path_buf(),
+        mode,
+        tls,
+        grace,
+    };
+    let (app, finished, served) = rt.block_on(serve_all(app, &setup, &mut handover));
+    // Le fil d'écriture est arrêté, ou n'a jamais rien reçu (port pris) :
+    // aucune écriture en cours, la fermeture est immédiate. Déjà faite après
+    // une passation.
+    let closed = if finished {
+        Ok(())
+    } else {
+        finish(&app, "stopped", "server stopped")
+    };
+    // La base est fermée : un ancien processus qui attend encore notre
+    // verdict peut la rouvrir.
+    drop(handover);
+    // Sans attendre une tâche encore occupée : le processus sort.
+    rt.shutdown_background();
+    let served = served?;
+    closed?;
+    let (cut, handed) = match served {
+        Served::Stopped(cut) => (cut, None),
+        Served::HandedOver(cut, pid) => (cut, Some(pid)),
+    };
+    let how = match handed {
+        Some(pid) => format!("lingot: handed over to process {pid}"),
+        None => "lingot: stopped".to_string(),
+    };
+    match cut {
+        Cut { unread: 0, busy: 0 } => eprintln!("{how}"),
         cut => eprintln!(
-            "lingot: stopped, the data file is closed; {} connection(s) were cut: {} had not sent a whole request {} s after the signal, {} still busy after {} s",
+            "{how}, the data file is closed; {} connection(s) were cut: {} had not sent a whole request {} s after the signal, {} still busy after {} s",
             cut.unread + cut.busy,
             cut.unread,
             STOP_UNREAD.min(grace).as_secs(),
@@ -870,4 +1159,331 @@ pub fn run(app_dir: &Path, mode: Mode) -> Result<(), String> {
         ),
     }
     Ok(())
+}
+
+/// Ce que `serve_all` garde d'un tour à l'autre.
+struct Setup {
+    /// Le programme servi, pour rouvrir la base si un successeur échoue.
+    kept: Program,
+    app_dir: PathBuf,
+    mode: Mode,
+    tls: Option<Arc<tls::Tls>>,
+    grace: Duration,
+}
+
+/// Avertissements du démarrage sur les droits des dossiers, et restes d'une
+/// sauvegarde interrompue.
+fn startup_checks(app: &App) {
+    let backup_dir = app.live().program.config.backup_dir.clone();
+    for name in lingot_store::backup::sweep_orphans(Path::new(&backup_dir)) {
+        eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
+    }
+    // Comme pour une base lisible par d'autres : signalé, pas changé
+    // (rapport n° 35).
+    if let Some(mode) = lingot_store::backup::open_dir_mode(Path::new(&backup_dir)) {
+        eprintln!(
+            "lingot: warning: other users of this system can add, rename or remove files in `{backup_dir}` (mode {mode:o}); they could replace a backup the server has just written: run `chmod 700 {backup_dir}`"
+        );
+    }
+    // Le dossier du fichier de données (rapport n° 36, BC) : un autre compte
+    // qui peut y écrire renommerait la base, la socket de sauvegarde ou
+    // `backups`, et mettrait les siens à la place. Signalé, pas changé.
+    let data_path = PathBuf::from(&app.live().program.config.data_path);
+    let data_dir = match data_path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    if let Some(mode) = lingot_store::backup::open_dir_mode(&data_dir) {
+        let d = data_dir.display();
+        eprintln!(
+            "lingot: warning: other users of this system can add, rename or remove files in `{d}`, the folder of the data file (mode {mode:o}); they could put their own file in place of the data file, its backup socket or the backup folder: run `chmod 700 {d}`"
+        );
+    }
+}
+
+/// Recharge le certificat au signal SIGHUP et quand ses fichiers changent.
+fn watch_certificate(tls: Arc<tls::Tls>) -> std::io::Result<()> {
+    #[cfg(unix)]
+    let mut hup = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup())?;
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(tls::WATCH);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await;
+        loop {
+            #[cfg(unix)]
+            let why = tokio::select! {
+                _ = hup.recv() => "SIGHUP",
+                _ = tick.tick() => "the files changed",
+            };
+            #[cfg(not(unix))]
+            let why = {
+                tick.tick().await;
+                "the files changed"
+            };
+            if why == "SIGHUP" || tls.changed() {
+                tls.reload_saying(why);
+            }
+        }
+    });
+    Ok(())
+}
+
+/// SIGUSR2 : lance `<binaire> serve <app> --takeover`, qui prendra la main
+/// (module `upgrade`). Un seul à la fois. En `dev`, le signal est ignoré.
+#[cfg(target_os = "linux")]
+fn upgrade_on_signal(app_dir: PathBuf, mode: Mode) -> std::io::Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut usr2 = signal(SignalKind::user_defined2())?;
+    let binary = upgrade::binary();
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    tokio::spawn(async move {
+        while usr2.recv().await.is_some() {
+            if mode == Mode::Dev {
+                eprintln!("lingot: SIGUSR2 ignored: `lingot dev` reloads the source by itself");
+                continue;
+            }
+            if busy.swap(true, Ordering::SeqCst) {
+                eprintln!("lingot: SIGUSR2 ignored: an update is already in progress");
+                continue;
+            }
+            eprintln!(
+                "lingot: SIGUSR2 received, starting `{} serve {} --takeover`",
+                binary.display(),
+                app_dir.display()
+            );
+            let started = tokio::process::Command::new(&binary)
+                .arg("serve")
+                .arg(&app_dir)
+                .arg("--takeover")
+                .spawn();
+            match started {
+                Ok(mut child) => {
+                    let busy = busy.clone();
+                    tokio::spawn(async move {
+                        // Ce processus sert encore : le nouveau a échoué.
+                        let status = child.wait().await;
+                        busy.store(false, Ordering::SeqCst);
+                        let how = match status {
+                            Ok(s) => s.to_string(),
+                            Err(e) => e.to_string(),
+                        };
+                        eprintln!("lingot: the new process ended ({how}); this server goes on");
+                    });
+                }
+                Err(e) => {
+                    busy.store(false, Ordering::SeqCst);
+                    eprintln!("lingot: cannot start `{}`: {e}; this server goes on", binary.display());
+                }
+            }
+        }
+    });
+    Ok(())
+}
+
+/// Attend une demande de passation sur la socket du serveur, et offre les
+/// ports `fds` au demandeur. Rend la passation acceptée (`go` reçu).
+#[cfg(target_os = "linux")]
+async fn takeover_requested(
+    mut requests: tokio::sync::mpsc::Receiver<tokio::net::UnixStream>,
+    fds: Vec<std::os::fd::OwnedFd>,
+) -> Ending {
+    loop {
+        let Some(stream) = requests.recv().await else {
+            return std::future::pending().await;
+        };
+        match upgrade::offer(stream, &fds).await {
+            Ok(next) => {
+                let at = lingot_store::value::now_micros();
+                eprintln!(
+                    "lingot: process {} takes over; finishing the requests in progress",
+                    next.pid
+                );
+                return Ending::Takeover(next, at);
+            }
+            Err(e) => eprintln!("lingot: takeover refused: {e}; this server goes on"),
+        }
+    }
+}
+
+/// Sert jusqu'à l'arrêt ou la passation. Rend l'application du dernier tour,
+/// vrai si sa base est déjà fermée, et l'issue.
+async fn serve_all(
+    mut app: Arc<App>,
+    setup: &Setup,
+    handover: &mut Option<Handover>,
+) -> (Arc<App>, bool, Result<Served, String>) {
+    let grace = setup.grace;
+    let term = match stop_signal(grace, grace + STOP_CLOSE) {
+        Ok(t) => t,
+        Err(e) => return (app, false, Err(format!("cannot watch signals: {e}"))),
+    };
+    let (port, redirect) = {
+        let c = &app.live().program.config;
+        (c.port, c.tls.as_ref().and_then(|t| t.redirect_port))
+    };
+    #[cfg(target_os = "linux")]
+    let received = handover.as_mut().and_then(|h| h.received.take());
+    #[cfg(not(target_os = "linux"))]
+    let received: Option<()> = None;
+    let ports = match received {
+        #[cfg(target_os = "linux")]
+        Some(r) => {
+            let to_tokio = |l: std::net::TcpListener| {
+                l.set_nonblocking(true)?;
+                tokio::net::TcpListener::from_std(l)
+            };
+            let redirect_port = redirect;
+            let ports = to_tokio(r.main).and_then(|main| {
+                let redirect = r.redirect.map(to_tokio).transpose()?;
+                Ok(Ports { main, redirect })
+            });
+            match ports {
+                // Une redirection ajoutée par la nouvelle version : son port
+                // était libre.
+                Ok(Ports { main, redirect: None }) if redirect_port.is_some() => {
+                    Ports::bind_redirect(main, redirect_port)
+                }
+                Ok(p) => Ok(p),
+                Err(e) => Err(format!("cannot use the listening sockets passed over: {e}")),
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        Some(()) => unreachable!(),
+        None => Ports::bind(port, redirect),
+    };
+    let mut ports = match ports {
+        Ok(p) => p,
+        Err(e) => return (app, false, Err(e)),
+    };
+    if let Some(t) = &setup.tls
+        && let Err(e) = watch_certificate(t.clone())
+    {
+        eprintln!("lingot: cannot watch SIGHUP ({e}); the certificate is still reloaded when its files change");
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(e) = upgrade_on_signal(setup.app_dir.clone(), setup.mode) {
+        eprintln!("lingot: cannot watch SIGUSR2 ({e}); `lingot serve <app> --takeover` still takes over");
+    }
+    startup_checks(&app);
+    let mut first = true;
+    loop {
+        let (requests, asked) = tokio::sync::mpsc::channel::<tokio::net::UnixStream>(1);
+        // La socket de sauvegarde, retirée à l'arrêt propre ; elle reçoit
+        // aussi les demandes de passation (`lingot serve` seulement).
+        let socket = match backup::listen(&app, (setup.mode == Mode::Serve).then_some(requests)) {
+            Ok(s) => s,
+            Err(e) => return (app, false, Err(e)),
+        };
+        let mode = setup.mode;
+        app.monitor.journal.event(
+            monitor::journal::Level::Info,
+            monitor::journal::EntryKind::Server,
+            "server",
+            "started",
+            if mode == Mode::Dev {
+                "server started (dev)"
+            } else {
+                "server started"
+            },
+        );
+        let scheme = if setup.tls.is_some() { "https" } else { "http" };
+        eprintln!(
+            "lingot: serving `{}` on {scheme}://localhost:{port} ({})",
+            app.live().program.config.name,
+            if mode == Mode::Dev { "dev" } else { "production" }
+        );
+        if let Some(r) = redirect.filter(|_| first) {
+            eprintln!("lingot: plain HTTP on port {r} redirects to HTTPS");
+        }
+        #[cfg(target_os = "linux")]
+        match handover.as_mut().and_then(|h| h.before.take().map(|b| (b, h.at))) {
+            Some((before, at)) => {
+                // systemd suit désormais ce processus (`NotifyAccess=all`).
+                upgrade::notify(&format!("MAINPID={}\nREADY=1", std::process::id()));
+                let waited = (lingot_store::value::now_micros() - at).max(0) as f64 / 1000.0;
+                eprintln!(
+                    "lingot: took over from process {}; new connections waited {waited:.0} ms",
+                    before.pid
+                );
+                app.monitor.journal.event(
+                    monitor::journal::Level::Info,
+                    monitor::journal::EntryKind::Server,
+                    "server",
+                    "took_over",
+                    &format!("took over from the previous process; new connections waited {waited:.0} ms"),
+                );
+                before.ready();
+            }
+            None if first => upgrade::notify("READY=1"),
+            None => {}
+        }
+        if mode == Mode::Dev && first {
+            watch(app.clone(), setup.app_dir.clone());
+        }
+        first = false;
+        #[cfg(target_os = "linux")]
+        let fds = ports.fds().unwrap_or_default();
+        let watched = term.clone();
+        let stop = async move {
+            #[cfg(target_os = "linux")]
+            {
+                tokio::select! {
+                    () = stopped(&watched) => Ending::Stop,
+                    e = takeover_requested(asked, fds) => e,
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                drop(asked);
+                stopped(&watched).await;
+                Ending::Stop
+            }
+        };
+        let (cut, ending, back) = serve_with(
+            app.clone(),
+            ports,
+            setup.tls.clone(),
+            stop,
+            |e| !matches!(e, Ending::Stop),
+            grace,
+        )
+        .await;
+        drop(socket);
+        match ending {
+            Ending::Stop => return (app, false, Ok(Served::Stopped(cut))),
+            #[cfg(target_os = "linux")]
+            Ending::Takeover(next, at) => {
+                let pid = next.pid;
+                if let Err(e) = finish(&app, "handed_over", "data file closed for the process that takes over") {
+                    eprintln!("lingot: {e}");
+                }
+                if next.closed(at).await && next.verdict().await {
+                    return (app, true, Ok(Served::HandedOver(cut, pid)));
+                }
+                // Le successeur n'a pas pu servir (schéma différent, base
+                // illisible...) : la base est rouverte, les connexions en
+                // attente sont servies par ce processus.
+                if *term.borrow() {
+                    return (app, true, Ok(Served::Stopped(cut)));
+                }
+                eprintln!("lingot: process {pid} could not take over; serving again");
+                app = match prepare_program(setup.kept.clone(), mode) {
+                    Ok(a) => a,
+                    Err(e) => return (app, true, Err(e)),
+                };
+                app.images.set_worker(images::self_binary());
+                app.monitor.journal.event(
+                    monitor::journal::Level::Warn,
+                    monitor::journal::EntryKind::Server,
+                    "server",
+                    "takeover_failed",
+                    "the new process could not take over; this one serves again",
+                );
+                ports = match back {
+                    Some(p) => p,
+                    None => return (app, false, Err("the listening sockets were closed".into())),
+                };
+            }
+        }
+    }
 }

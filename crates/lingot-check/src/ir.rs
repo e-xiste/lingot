@@ -70,7 +70,32 @@ pub struct Config {
     /// `[seo]` (9 décembre 2026) : origine publique du site et sitemap.
     /// `None` sans la section.
     pub seo: Option<SeoConfig>,
+    /// `[server] tls_cert` et `tls_key` (9 décembre 2026) : TLS servi par
+    /// Lingot lui-même. `None` sans elles : HTTP en clair, derrière un
+    /// mandataire TLS (le cas recommandé).
+    pub tls: Option<TlsConfig>,
 }
+
+/// TLS natif (9 décembre 2026) : `[server] tls_cert`, `tls_key`,
+/// `http_redirect_port`, `hsts_max_age`, `acme_webroot`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TlsConfig {
+    /// Chaîne de certificats PEM, le certificat du site d'abord. Relatif au
+    /// dossier du processus, comme `[data] path`.
+    pub cert: String,
+    /// Clé privée PEM (PKCS#8, PKCS#1 ou SEC1).
+    pub key: String,
+    /// Port HTTP en clair qui renvoie chaque requête vers HTTPS (308).
+    pub redirect_port: Option<u16>,
+    /// `Strict-Transport-Security: max-age=<n>` ; 0 : pas d'en-tête.
+    pub hsts_max_age: u64,
+    /// Dossier servi sous `/.well-known/acme-challenge/` par le port de
+    /// redirection (le `--webroot` de certbot).
+    pub acme_webroot: Option<String>,
+}
+
+/// `[server] hsts_max_age` par défaut : un an.
+pub const DEFAULT_HSTS_MAX_AGE: u64 = 31_536_000;
 
 /// `[seo]` de `lingot.toml` (9 décembre 2026).
 #[derive(Clone, Debug, PartialEq, Eq)]

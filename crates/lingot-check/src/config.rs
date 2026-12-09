@@ -44,6 +44,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         lang_path: false,
         ui: None,
         seo: None,
+        tls: None,
     };
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
@@ -62,6 +63,9 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
     let mut i18n_line: Option<usize> = None;
     let mut seo_origin: Option<String> = None;
     let mut seo_sitemap = false;
+    // TLS natif (9 décembre 2026) : les clés et leur ligne, contrôlées
+    // ensemble à la fin.
+    let mut tls = TlsKeys::default();
     let mut section = String::new();
     // Sections et clés déjà lues : TOML interdit de les répéter (rapport
     // n° 46, B9).
@@ -403,6 +407,49 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             },
+            "server.tls_cert" | "server.tls_key" | "server.acme_webroot" => match as_str(val) {
+                Some(s) if !s.is_empty() && !s.contains('\0') => *tls.path(key) = Some((s, ln)),
+                _ => {
+                    // Notée quand même : pas d'erreur de plus sur la paire.
+                    *tls.path(key) = Some((String::new(), ln));
+                    fail(
+                        ln,
+                        format!("`{key}` must be a quoted file path"),
+                        match key {
+                            "tls_cert" => {
+                                "write `tls_cert = \"/etc/lingot/fullchain.pem\"`: the certificate chain in PEM, the site's certificate first"
+                            }
+                            "tls_key" => "write `tls_key = \"/etc/lingot/privkey.pem\"`: the private key in PEM",
+                            _ => {
+                                "write `acme_webroot = \"/var/lib/lingot/acme\"`, the folder given to `certbot certonly --webroot -w`"
+                            }
+                        },
+                    );
+                    ok = false;
+                }
+            },
+            "server.http_redirect_port" => match val.parse::<u16>() {
+                Ok(p) if p > 0 => tls.redirect = Some((p, ln)),
+                _ => {
+                    fail(
+                        ln,
+                        "`http_redirect_port` must be a number between 1 and 65535".into(),
+                        "write `http_redirect_port = 80`: plain HTTP on that port answers with a redirect to HTTPS",
+                    );
+                    ok = false;
+                }
+            },
+            "server.hsts_max_age" => match val.parse::<u64>() {
+                Ok(n) if n <= 63_072_000 => tls.hsts = Some((n, ln)),
+                _ => {
+                    fail(
+                        ln,
+                        "`hsts_max_age` must be a number of seconds between 0 and 63072000 (two years)".into(),
+                        "write `hsts_max_age = 31536000` (one year, the default), or `hsts_max_age = 0` to send no `Strict-Transport-Security` header",
+                    );
+                    ok = false;
+                }
+            },
             "server.max_rows_read" => match val.parse::<u64>() {
                 Ok(n) if (1_000..=100_000_000).contains(&n) => cfg.max_rows_read = n,
                 _ => {
@@ -713,7 +760,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -865,7 +912,96 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         ));
         ok = false;
     }
+    match tls.check(cfg.port) {
+        Ok(t) => cfg.tls = t,
+        Err((ln, msg, fix)) => {
+            errs.push(Diagnostic::new(
+                "E0130",
+                FILE,
+                Span::new(file, ln as u32 + 1, 1),
+                msg,
+                fix,
+            ));
+            ok = false;
+        }
+    }
     ok.then_some(cfg)
+}
+
+/// Les clés TLS de `[server]` lues, chacune avec sa ligne.
+#[derive(Default)]
+struct TlsKeys {
+    cert: Option<(String, usize)>,
+    key: Option<(String, usize)>,
+    webroot: Option<(String, usize)>,
+    redirect: Option<(u16, usize)>,
+    hsts: Option<(u64, usize)>,
+}
+
+impl TlsKeys {
+    /// La place d'une clé de chemin.
+    fn path(&mut self, key: &str) -> &mut Option<(String, usize)> {
+        match key {
+            "tls_cert" => &mut self.cert,
+            "tls_key" => &mut self.key,
+            _ => &mut self.webroot,
+        }
+    }
+
+    /// Les deux fichiers ou aucun ; les autres clés n'ont de sens qu'avec
+    /// eux. Rend (ligne, message, correction) si elles sont refusées.
+    fn check(self, port: u16) -> Result<Option<crate::ir::TlsConfig>, (usize, String, &'static str)> {
+        let (cert, key) = match (self.cert, self.key) {
+            (Some(c), Some(k)) => (c, k),
+            (Some((_, ln)), None) | (None, Some((_, ln))) => {
+                return Err((
+                    ln,
+                    "`tls_cert` and `tls_key` go together".into(),
+                    "write both `tls_cert = \"/etc/lingot/fullchain.pem\"` and `tls_key = \"/etc/lingot/privkey.pem\"`, or neither: behind a TLS proxy (Caddy, a CDN), Lingot serves plain HTTP",
+                ));
+            }
+            (None, None) => {
+                let alone = [
+                    self.redirect.map(|r| ("http_redirect_port", r.1)),
+                    self.hsts.map(|h| ("hsts_max_age", h.1)),
+                    self.webroot.map(|w| ("acme_webroot", w.1)),
+                ];
+                if let Some((name, ln)) = alone.into_iter().flatten().min_by_key(|a| a.1) {
+                    return Err((
+                        ln,
+                        format!("`{name}` needs `tls_cert` and `tls_key`"),
+                        "add `tls_cert` and `tls_key` to serve HTTPS yourself, or remove the key: behind a TLS proxy (Caddy, a CDN), the proxy redirects to HTTPS and sends `Strict-Transport-Security`",
+                    ));
+                }
+                return Ok(None);
+            }
+        };
+        if let Some((p, ln)) = self.redirect
+            && p == port
+        {
+            return Err((
+                ln,
+                "`http_redirect_port` is the HTTPS `port`".into(),
+                "write `port = 443` and `http_redirect_port = 80`: two different ports",
+            ));
+        }
+        if let Some((_, ln)) = &self.webroot
+            && self.redirect.is_none()
+        {
+            return Err((
+                *ln,
+                "`acme_webroot` needs `http_redirect_port`".into(),
+                "add `http_redirect_port = 80`: the certificate authority reads its challenge in plain HTTP on port 80",
+            ));
+        }
+        Ok(Some(crate::ir::TlsConfig {
+            cert: cert.0,
+            key: key.0,
+            redirect_port: self.redirect.map(|r| r.0),
+            hsts_max_age: self.hsts.map_or(crate::ir::DEFAULT_HSTS_MAX_AGE, |h| h.0),
+            acme_webroot: self.webroot.map(|w| w.0),
+        }))
+    }
 }
 
 /// L'origine publique d'un site : `https://hôte[:port]` (ou `http://`),
@@ -903,6 +1039,11 @@ const KEYS: &[&str] = &[
     "server.proxies",
     "server.max_rows_read",
     "server.max_export_rows",
+    "server.tls_cert",
+    "server.tls_key",
+    "server.http_redirect_port",
+    "server.hsts_max_age",
+    "server.acme_webroot",
     "auth.login_attempts_per_minute",
     "auth.signups_per_minute",
     "auth.login_page",
