@@ -1,0 +1,58 @@
+/* Page /components/ de lingot.run : mise en page du catalogue et cadre des
+   démonstrations. Hors de la feuille de Lingot, chargé sur cette page seule. */
+.catalog { display: grid; grid-template-columns: 14rem minmax(0, 52rem); gap: 3rem; padding: 3rem 2rem 5rem; max-width: 76rem; }
+.catalog-nav { position: sticky; top: 1.5rem; align-self: start; font-size: 0.95rem; max-height: calc(100vh - 3rem); overflow-y: auto; }
+.catalog-nav ul { list-style: none; margin: 0; padding: 0; }
+.catalog-nav > ul > li > a { display: block; font-weight: 600; padding: 0.45rem 0.8rem; border-left: 4px solid var(--rule); text-decoration: none; }
+.catalog-nav > ul > li > a:hover { border-left-color: var(--ink); }
+.catalog-nav ul ul { margin: 0 0 0.4rem; }
+.catalog-nav ul ul a { display: block; padding: 0.12rem 0 0.12rem 1.05rem; color: var(--muted); text-decoration: none; border-left: 4px solid var(--rule); }
+.catalog-nav ul ul a:hover { color: var(--ink); text-decoration: underline; }
+.catalog-main > h2 { font-size: clamp(1.7rem, 3vw, 2.2rem); margin: 4rem 0 1rem; }
+.catalog-main > h2::after { content: ""; display: block; width: 5rem; height: 0.4rem; margin-top: 0.7rem; background: var(--gold); }
+.catalog-main > h2:first-child { margin-top: 0; }
+.catalog-main > h3 { font-size: 1.3rem; margin: 2.75rem 0 0.6rem; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.3rem 0.7rem; }
+.catalog-main > h3 code { font-size: 0.9rem; font-family: var(--mono); background: var(--mist); padding: 0.1em 0.4em; border-radius: 3px; }
+.catalog-main > p, .catalog-main > ul { max-width: 46rem; }
+.js { display: inline-block; font: 600 0.78rem/1.6 var(--sans); padding: 0 0.5rem; border-radius: 3px; background: var(--gold); color: var(--ink); white-space: nowrap; }
+.facts { list-style: none; padding: 0; margin: 0 0 1rem; font-size: 0.98rem; }
+.facts li { position: relative; padding: 0.4rem 0 0.4rem 7.5rem; border-bottom: 1px solid var(--rule); }
+.facts li:last-child { border-bottom: 0; }
+.facts b { position: absolute; left: 0; font-weight: 600; }
+
+/* Cadre d'une démonstration : la feuille de Lingot ne vaut qu'à l'intérieur (@scope). */
+.lui { font-size: 1rem; line-height: 1.5; padding: 1.5rem; border: 1px solid var(--rule); border-radius: 6px 6px 0 0; overflow-wrap: break-word; }
+.demo + .code, .demo + details > .code { margin-top: 0; border-radius: 0 0 6px 6px; }
+.demo + details { margin: 0 0 1.5rem; }
+.demo + details > summary { cursor: pointer; padding: 0.55rem 1rem; background: var(--ink-deep); color: #e9eef0; font-size: 0.92rem; border-radius: 0 0 6px 6px; }
+.demo + details[open] > summary { border-radius: 0; }
+.demo + details > .code { margin-bottom: 0; }
+/* Les titres du site (Alfa Slab One, interligne serré) ne passent pas dans un cadre ;
+   dans la couche `base` de Lingot, sous ses utilitaires. */
+@layer base { @scope (.lui, .lui-t) { :is(h1, h2, h3, h4, h5, h6) { font-family: inherit; line-height: inherit; } } }
+/* Une notification est fixée dans un coin et s'efface après 6 s : ici, elle reste dans son cadre. */
+.lui .ui-toast { position: static; animation: none; width: auto; max-width: 25rem; }
+
+/* Thèmes : l'échantillon sous chaque thème, en clair et en sombre. */
+.themes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; margin: 1.5rem 0; }
+.theme-cell { margin: 0; min-width: 0; }
+.theme-cell figcaption { font: 400 1.1rem/1.4 var(--slab); margin-bottom: 0.45rem; }
+.theme-cell figcaption span { font: 400 0.95rem var(--sans); color: var(--muted); }
+.theme-frame { font-size: 1rem; line-height: 1.5; padding: 1.25rem; border-radius: 6px; border: 1px solid var(--rule); }
+
+@media (max-width: 75rem) {
+  .catalog { grid-template-columns: 12rem minmax(0, 1fr); gap: 2rem; }
+}
+@media (max-width: 56rem) {
+  .catalog { grid-template-columns: minmax(0, 1fr); padding: 1.5rem 1.25rem 4rem; }
+  .catalog-nav { position: static; max-height: none; }
+  .catalog-nav ul ul { display: none; }
+  .catalog-nav > ul { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+  .catalog-nav > ul > li > a { border: 1px solid var(--rule); border-radius: 4px; padding: 0.35rem 0.7rem; }
+  .lui { padding: 1rem; }
+  .facts li { padding-left: 0; }
+  .facts b { position: static; display: block; }
+  .themes { grid-template-columns: minmax(0, 1fr); }
+}
+.catalog-main > details { margin: 0 0 1.5rem; }
+.catalog-main > details > summary { cursor: pointer; font-weight: 600; padding: 0.3rem 0; }

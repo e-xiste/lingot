@@ -1,0 +1,315 @@
+path: /components/
+section: components
+title: Composants d'interface de Lingot : catalogue
+description: Les composants d'interface de Lingot rendus pour de vrai : formulaires, boutons, messages, dialogues, menus, onglets, tableau triable, icônes et les quatre thèmes, avec leur gabarit, leurs options et ce que le compilateur vérifie.
+---
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>Composants</h1>
+<p class="lede">Une application qui déclare <code>[ui]</code> pose ses composants en attribut sur l'élément HTML natif : <code>&lt;button ui="button outlined"&gt;</code>. Lingot vérifie les options, écrit les classes et produit lui-même la feuille de style. Tout ce qui suit est rendu par Lingot, pas dessiné.</p>
+<p class="actions"><a class="button" href="https://ui.lingot.run/">Démo en ligne</a><a class="button button-ghost" href="/docs/interface/">Documentation</a></p>
+</div>
+</section>
+
+<div class="catalog">
+<nav class="catalog-nav" aria-label="Familles de composants">
+<ul>
+<li><a href="#forms">Formulaires</a><ul><li><a href="#input">Champ</a></li><li><a href="#textarea">Zone de texte</a></li><li><a href="#select">Liste</a></li><li><a href="#filter">Liste filtrée</a></li><li><a href="#calendar">Calendrier</a></li><li><a href="#checkbox">Case et bouton radio</a></li><li><a href="#switch">Interrupteur</a></li><li><a href="#file">Fichier</a></li><li><a href="#error">Champ refusé</a></li></ul></li>
+<li><a href="#buttons">Boutons</a><ul><li><a href="#button">Gravités</a></li><li><a href="#button-styles">Variantes et tailles</a></li></ul></li>
+<li><a href="#feedback">Retour</a><ul><li><a href="#message">Message</a></li><li><a href="#toast">Notification</a></li><li><a href="#tag">Étiquette</a></li><li><a href="#badge">Pastille</a></li><li><a href="#avatar">Avatar</a></li><li><a href="#progress">Progression</a></li><li><a href="#meter">Jauge</a></li></ul></li>
+<li><a href="#overlays">Superpositions</a><ul><li><a href="#dialog">Dialogue</a></li><li><a href="#drawer">Tiroir</a></li><li><a href="#menu">Menu</a></li><li><a href="#popover">Popover</a></li><li><a href="#tooltip">Infobulle</a></li></ul></li>
+<li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Onglets</a></li><li><a href="#tabs-nav">Onglets de liens</a></li><li><a href="#accordion">Accordéon</a></li><li><a href="#breadcrumb">Fil d'Ariane</a></li><li><a href="#steps">Étapes</a></li><li><a href="#sidenav">Menu latéral</a></li></ul></li>
+<li><a href="#data">Données</a><ul><li><a href="#datatable">Tableau, tri, pages</a></li><li><a href="#empty">État vide</a></li><li><a href="#skeleton">Squelette</a></li><li><a href="#card">Carte</a></li></ul></li>
+<li><a href="#icons">Icônes</a></li>
+<li><a href="#themes">Thèmes</a></li>
+<li><a href="#weight">Poids</a></li>
+</ul>
+</nav>
+
+<div class="catalog-main">
+<h2 id="forms">Formulaires</h2>
+<p>Chaque champ <code>ui</code> a un libellé : il est dans son <code>&lt;label&gt;</code>, nommé par <code>&lt;label for&gt;</code>, <code>aria-label</code> ou <code>aria-labelledby</code>. Sinon rien ne compile (E0518). Un <code>&lt;label&gt;</code> ne contient qu'un champ.</p>
+<div class="callout"><p>Quatre composants chargent un petit module JavaScript servi par Lingot : la liste filtrée, le calendrier, l'infobulle (Échap) et la notification (annonce). Ce site n'envoie aucun script : ils sont montrés ici dans leur état natif, celui d'un navigateur sans JavaScript. Pour les voir avec leur module, ouvrez la <a href="https://ui.lingot.run/">démo en ligne</a>.</p></div>
+
+<h3 id="input">Champ <code>input</code></h3>
+<p>Texte, e-mail, mot de passe, recherche, nombre, date et heure.</p>
+{{demo input}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input&gt;</code> sans <code>type</code>, ou de type <code>text</code>, <code>email</code>, <code>password</code>, <code>search</code>, <code>url</code>, <code>tel</code>, <code>number</code>, <code>date</code>, <code>time</code>, <code>datetime-local</code>, <code>month</code>, <code>week</code>.</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code> (toute la largeur), <code>calendar</code> (plus bas).</li>
+<li><b>Vérifié</b> option inconnue ou deux tailles : E0517, avec la voisine proposée (<code>ui="input fluide"</code> donne <code>did you mean `fluid`?</code>). Libellé absent : E0518.</li>
+</ul>
+
+<h3 id="textarea">Zone de texte <code>textarea</code></h3>
+{{demo textarea}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;textarea&gt;</code>.</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code>.</li>
+<li><b>Vérifié</b> E0517 pour une option, E0518 pour le libellé.</li>
+</ul>
+
+<h3 id="select">Liste <code>select</code></h3>
+{{demo select}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;select&gt;</code> natif : le menu du système sur un téléphone.</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>, <code>filled</code>, <code>fluid</code>, <code>filter</code>.</li>
+<li><b>Vérifié</b> E0517, E0518.</li>
+</ul>
+
+<h3 id="filter">Liste filtrée <code>select filter</code> <span class="js">Module JS</span></h3>
+<p>Avec son module, la frappe filtre les options, au clavier et selon le modèle <em>combobox</em> du W3C. Sans, ci-dessous, un <code>&lt;select&gt;</code> ordinaire qui envoie la même valeur.</p>
+{{demo filter}}
+<ul class="facts">
+<li><b>Module</b> <code>combobox</code>, 12,8 Ko (4,3 Ko compressés), chargé sur les seules pages qui l'emploient.</li>
+<li><b>Vérifié</b> <code>multiple</code>, <code>size</code>, ou une liste filtrée dans une zone <code>lingot-live</code> : E0517.</li>
+</ul>
+
+<h3 id="calendar">Calendrier <code>input calendar</code> <span class="js">Module JS</span></h3>
+<p>Avec son module, un calendrier au clavier (modèle APG), dans la langue de la page. Sans, ou au doigt, le champ de date du navigateur.</p>
+{{demo calendar}}
+<ul class="facts">
+<li><b>Module</b> <code>datepicker</code>, 12,5 Ko (4,9 Ko compressés).</li>
+<li><b>Vérifié</b> <code>type="date"</code> seul ; <code>data-calendar-label</code>, qui nomme le bouton, exigé (E0518) ; <code>step</code>, une date littérale qui n'existe pas, <code>min</code> après <code>max</code>, <code>value</code> hors des bornes : E0517.</li>
+</ul>
+
+<h3 id="checkbox">Case et bouton radio <code>checkbox</code> <code>radio</code></h3>
+{{demo checkbox}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="checkbox"&gt;</code>, <code>&lt;input type="radio"&gt;</code>.</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>, <code>filled</code>.</li>
+<li><b>Vérifié</b> le composant convient au <code>type</code> (E0517), libellé (E0518).</li>
+</ul>
+
+<h3 id="switch">Interrupteur <code>switch</code></h3>
+{{demo switch}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="checkbox"&gt;</code> ; Lingot pose <code>role="switch"</code>.</li>
+<li><b>Vérifié</b> E0517, E0518. Un <code>role</code> écrit à la main : E0517.</li>
+</ul>
+
+<h3 id="file">Fichier <code>file</code></h3>
+{{demo file}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="file"&gt;</code>, option <code>fluid</code>. Il porte un message <code>ui="error"</code> comme les autres champs (fichier trop gros, pas une image).</li>
+</ul>
+
+<h3 id="error">Champ refusé <code>label</code> <code>error</code></h3>
+<p>Ce rendu est celui de la page après un envoi refusé par <code>check contains(:email, '@') else 'email_invalid'</code> : Lingot a marqué le champ, posé <code>aria-invalid</code> et <code>aria-describedby</code>, et montré le message.</p>
+{{demo error}}
+<ul class="facts">
+<li><b>Règle</b> <code>ui="error"</code> suit son champ, sans autre champ ni bouton entre eux (E0518), avec un texte. Il n'apparaît que dans le formulaire qui a échoué : dans une liste de formulaires semblables, seul celui qui a été envoyé est marqué.</li>
+<li><b>Vérifié</b> <code>id</code> et <code>aria-*</code> écrits par l'auteur sur le champ : E0517 (Lingot les pose). Message vide ou caché : E0518.</li>
+</ul>
+
+<h2 id="buttons">Boutons et actions</h2>
+<h3 id="button">Gravités <code>button</code></h3>
+{{demo button}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;button&gt;</code> ou <code>&lt;a&gt;</code>.</li>
+<li><b>Gravité</b> <code>secondary</code>, <code>success</code>, <code>info</code>, <code>warn</code>, <code>help</code>, <code>danger</code>, <code>contrast</code> ; sans, la couleur primaire.</li>
+<li><b>Vérifié</b> une gravité au plus (E0517).</li>
+</ul>
+
+<h3 id="button-styles">Variantes et tailles</h3>
+{{demo button-styles}}
+<ul class="facts">
+<li><b>Options</b> <code>outlined</code>, <code>text</code> ou <code>link</code> ; <code>small</code> ou <code>large</code> ; <code>rounded</code>, <code>raised</code>, <code>fluid</code>.</li>
+<li><b>Icône seule</b> le bouton devient carré. Il lui faut un nom : infobulle, texte <code>sr-only</code> ou <code>aria-label</code> (E0518). Un texte <code>hidden</code>, <code>aria-hidden</code> ou dans un <code>{{#if}}</code> sans <code>{{else}}</code> ne compte pas.</li>
+</ul>
+
+<h2 id="feedback">Retour</h2>
+<h3 id="message">Message <code>message</code></h3>
+{{demo message}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code>, <code>&lt;p&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code> ; Lingot pose <code>role="status"</code>, ou <code>alert</code> pour <code>warn</code> et <code>error</code>.</li>
+<li><b>Options</b> <code>success</code>, <code>warn</code>, <code>error</code>, <code>secondary</code>, <code>contrast</code> (info sans gravité) ; <code>outlined</code> ou <code>simple</code> ; <code>small</code> ou <code>large</code>.</li>
+</ul>
+
+<h3 id="toast">Notification <code>toast</code> <span class="js">Module JS</span></h3>
+<p>Dans une page, la notification se fixe en bas à droite et s'efface en CSS après 6 secondes, sauf survol ou focus ; <code>sticky</code> la garde jusqu'à son bouton de fermeture. Ici, elle reste dans son cadre. Son module (1,3 Ko) la fait lire par les lecteurs d'écran même quand elle est là dès le chargement.</p>
+{{demo toast}}
+<ul class="facts">
+<li><b>Options</b> <code>success</code>, <code>warn</code>, <code>error</code>, <code>secondary</code>, <code>contrast</code> ; <code>top-left</code>, <code>top-center</code>, <code>top-right</code>, <code>bottom-left</code>, <code>bottom-center</code>, <code>bottom-right</code> ; <code>sticky</code>.</li>
+<li><b>Vérifié</b> <code>sticky</code> s'écrit sur un <code>&lt;dialog&gt;</code> avec un <code>id</code> et un bouton <code>command="close"</code> vers lui (E0517).</li>
+</ul>
+
+<h3 id="tag">Étiquette <code>tag</code></h3>
+{{demo tag}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;span&gt;</code> ou <code>&lt;a&gt;</code>.</li>
+<li><b>Options</b> <code>secondary</code>, <code>success</code>, <code>info</code>, <code>warn</code>, <code>danger</code>, <code>contrast</code> ; <code>rounded</code>.</li>
+</ul>
+
+<h3 id="badge">Pastille <code>badge</code></h3>
+{{demo badge}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;span&gt;</code>.</li>
+<li><b>Options</b> les gravités de l'étiquette ; <code>small</code>, <code>large</code> ou <code>xlarge</code>. Vide, c'est un point.</li>
+</ul>
+
+<h3 id="avatar">Avatar <code>avatar</code></h3>
+{{demo avatar}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;img&gt;</code>, ou <code>&lt;span&gt;</code> dont la première lettre s'affiche.</li>
+<li><b>Options</b> <code>large</code> ou <code>xlarge</code>, <code>circle</code>.</li>
+</ul>
+
+<h3 id="progress">Progression <code>progress</code></h3>
+{{demo progress}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;progress&gt;</code> natif ; sans <code>value</code>, il est animé (en cours), et s'arrête sous mouvement réduit.</li>
+<li><b>Options</b> <code>success</code>, <code>warn</code>, <code>danger</code> ; <code>small</code> ou <code>large</code>.</li>
+<li><b>Vérifié</b> libellé exigé (E0518, <code>progress bar has no label</code>).</li>
+</ul>
+
+<h3 id="meter">Jauge <code>meter</code></h3>
+{{demo meter}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;meter&gt;</code> natif : vert dans la zone <code>optimum</code>, puis ambre, puis rouge.</li>
+<li><b>Options</b> <code>small</code> ou <code>large</code>. Libellé exigé (E0518).</li>
+</ul>
+
+<h2 id="overlays">Superpositions</h2>
+<p>Dialogue, tiroir, menu et popover s'ouvrent avec les commandes du navigateur, sans script : essayez-les. <code>lingot check</code> vérifie que chaque cible existe dans la page et accepte la commande (E0501).</p>
+
+<h3 id="dialog">Dialogue <code>dialog</code></h3>
+{{demo dialog}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;dialog&gt;</code> avec un <code>id</code> littéral (E0517) et un nom, <code>aria-labelledby</code> ou <code>aria-label</code> (E0518). Ouvert par <code>commandfor</code> et <code>command="show-modal"</code>, fermé par <code>command="close"</code> ou Échap.</li>
+<li><b>Options</b> <code>small</code>, <code>large</code> ou <code>xlarge</code> ; <code>top</code> ou <code>bottom</code>.</li>
+<li><b>Repli</b> avant les commandes (Chrome 135, Firefox 144, Safari 26.2), Lingot ajoute <code>popovertarget</code> : le dialogue s'ouvre sans fond.</li>
+</ul>
+
+<h3 id="drawer">Tiroir <code>drawer</code></h3>
+{{demo drawer}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;dialog&gt;</code>, ouvert comme un dialogue.</li>
+<li><b>Options</b> <code>left</code> (par défaut), <code>right</code>, <code>top</code>, <code>bottom</code> ; <code>large</code> ou <code>full</code>.</li>
+</ul>
+
+<h3 id="menu">Menu <code>menu</code></h3>
+{{demo menu}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code> ou <code>&lt;nav&gt;</code> avec un <code>id</code>, ouvert par <code>popovertarget</code>, placé sous son bouton par l'ancrage CSS. Échap ou un clic ailleurs le ferme.</li>
+<li><b>Options</b> <code>top</code>, <code>end</code>. Un <code>popover</code> écrit à la main : E0517 (Lingot le pose).</li>
+</ul>
+
+<h3 id="popover">Popover <code>popover</code></h3>
+{{demo popover}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>.</li>
+<li><b>Options</b> <code>top</code>, <code>end</code>.</li>
+</ul>
+
+<h3 id="tooltip">Infobulle <code>tooltip</code> <span class="js">Module JS</span></h3>
+<p>Survolez ou tabulez. Le pointeur peut passer sur l'infobulle ; son module (966 octets) la cache par Échap. Son texte nomme le bouton.</p>
+{{demo tooltip}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;span&gt;</code>, enfant direct d'un <code>&lt;button&gt;</code> ou d'un <code>&lt;a&gt;</code> (E0517).</li>
+<li><b>Options</b> <code>top</code> (par défaut), <code>bottom</code>, <code>left</code>, <code>right</code>.</li>
+</ul>
+
+<h2 id="navigation">Navigation</h2>
+<h3 id="tabs">Onglets <code>tabs</code></h3>
+{{demo tabs}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;div&gt;</code> de <code>&lt;details&gt;</code> d'un même <code>name</code>, chacun commençant par son <code>&lt;summary&gt;</code>, un seul <code>open</code>, seize au plus (E0517). Option <code>fluid</code>.</li>
+<li><b>Repli</b> avant <code>::details-content</code>, les panneaux s'empilent. Sur un écran étroit, la barre défile.</li>
+</ul>
+
+<h3 id="tabs-nav">Onglets de liens</h3>
+{{demo tabs-nav}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;nav&gt;</code> nommé (E0518) de liens, dont un porte <code>aria-current="page"</code> (E0517).</li>
+</ul>
+
+<h3 id="accordion">Accordéon <code>accordion</code></h3>
+{{demo accordion}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;details&gt;</code> avec son <code>&lt;summary&gt;</code> ; un même <code>name</code> n'en ouvre qu'un à la fois. Option <code>outlined</code>.</li>
+</ul>
+
+<h3 id="breadcrumb">Fil d'Ariane <code>breadcrumb</code></h3>
+{{demo breadcrumb}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;nav&gt;</code> nommé d'un <code>&lt;ol&gt;</code>, dont le dernier <code>&lt;li&gt;</code> porte <code>aria-current="page"</code>, écrit une fois et hors bloc (E0517, E0518). Il passe à la ligne sur un téléphone.</li>
+</ul>
+
+<h3 id="steps">Étapes <code>steps</code></h3>
+{{demo steps}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;ol&gt;</code> de <code>&lt;li&gt;</code>, l'étape courante marquée <code>aria-current="step"</code> (E0517) ; celles d'avant se montrent faites. Option <code>vertical</code>.</li>
+</ul>
+
+<h3 id="sidenav">Menu latéral <code>sidenav</code></h3>
+{{demo sidenav}}
+<ul class="facts">
+<li><b>Élément</b> un <code>&lt;nav&gt;</code> nommé (E0518) de liens, avec des titres <code>&lt;p&gt;</code> et des séparateurs <code>&lt;hr&gt;</code> ; la page courante porte <code>aria-current="page"</code>.</li>
+<li><b>Vérifié</b> dans ces quatre composants, une inclusion <code>{{&gt; nom}}</code> est refusée (E0517) : leur structure se juge dans le gabarit où ils sont écrits.</li>
+</ul>
+
+<h2 id="data">Données</h2>
+<h3 id="datatable">Tableau, tri et pages <code>datatable</code> <code>sort</code> <code>paginator</code></h3>
+<p>Le tri et les pages passent par l'adresse, sans script : chaque état a un lien. Cliquez sur un en-tête ou sur « Suivants » : la page du site se recharge, mais le tableau rendu reste celui de la première page.</p>
+{{demo datatable}}
+<p>La vue déclare les colonnes que l'appelant peut choisir ; Lingot compile deux plans par colonne et écrit les liens :</p>
+{{lingot-datatable}}
+<ul class="facts">
+<li><b>Tableau</b> <code>&lt;table ui="datatable"&gt;</code>, options <code>striped</code>, <code>gridlines</code>, <code>hover</code>, <code>small</code> ou <code>large</code>, <code>sticky</code>. Il défile en largeur sur un téléphone, sans élargir la page.</li>
+<li><b>Tri</b> <code>&lt;th ui="sort year"&gt;</code> : Lingot pose le lien, <code>aria-sort</code> et l'icône. La colonne doit être dans <code>sort (...)</code> de la vue et la page passer <code>sort =&gt; :sort</code> (E0522, E0212). Une clé inconnue dans l'adresse rend 400, jamais une requête faite de la donnée.</li>
+<li><b>Pages</b> <code>&lt;nav ui="paginator languages"&gt;</code> : <code>rel="first"</code>, <code>rel="prev"</code>, <code>rel="next"</code>. Sans page, le lien est désactivé. Le curseur est signé par le serveur. Pas de numéros ni de total.</li>
+<li><b>Vérifié</b> une colonne que la vue ne trie pas, une vue sans <code>page n</code> : E0522 ; un en-tête triable dans un <code>{{#each}}</code>, quelque chose d'interactif dedans : E0517.</li>
+</ul>
+
+<h3 id="empty">État vide <code>empty</code></h3>
+{{demo empty}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;p&gt;</code>, <code>&lt;li&gt;</code>, ou <code>&lt;td&gt;</code> dans le <code>{{else}}</code> d'un <code>{{#each}}</code> : il reste visible quand le tableau défile.</li>
+</ul>
+
+<h3 id="skeleton">Squelette <code>skeleton</code></h3>
+{{demo skeleton}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code> ou <code>&lt;span&gt;</code> vide, dimensionné par les utilitaires ; Lingot le cache aux lecteurs d'écran.</li>
+<li><b>Options</b> <code>circle</code>, <code>text</code>.</li>
+<li><b>Vérifié</b> un contenu, <code>tabindex</code>, <code>role</code> ou <code>aria-*</code> : E0517.</li>
+</ul>
+
+<h3 id="card">Carte <code>card</code></h3>
+{{demo card}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>, <code>&lt;li&gt;</code>. Les utilitaires de Tailwind 4 l'emportent sur le composant (<code>class="p-3"</code>).</li>
+</ul>
+
+<h2 id="icons">Icônes</h2>
+<p>Les 278 icônes d'ExhaustiveUI s'écrivent <code>&lt;svg ui="icon nom"&gt;&lt;/svg&gt;</code>. Le dessin est inséré dans la page à la vérification : seules les icônes employées partent, sans police ni requête. Un nom inconnu ne compile pas, avec le voisin proposé (E0517). Un échantillon :</p>
+{{demo icons fold}}
+<h3 id="icon-options">Options</h3>
+{{demo icon-options}}
+<ul class="facts">
+<li><b>Options</b> <code>sharp</code> (angles vifs), <code>solid</code> (plein), <code>light</code> ou <code>bold</code> (pas avec <code>solid</code>), <code>small</code>, <code>large</code> ou <code>xlarge</code>, <code>spin</code>. La couleur suit le texte (<code>text-*</code>).</li>
+<li><b>Accessibilité</b> décorative par défaut (<code>aria-hidden</code>) ; <code>aria-label</code> la fait lire (<code>role="img"</code>). La liste des noms est dans la <a href="/docs/interface/#icons">documentation</a>.</li>
+</ul>
+
+<h2 id="themes">Thèmes</h2>
+<p>Les quatre préréglages d'ExhaustiveUI, en clair et en sombre. Chacun tient le contraste AA pour les 22 palettes de Tailwind (Lingot corrige les jetons qui ne le tenaient pas). Le même gabarit, rendu sous chaque thème :</p>
+{{themes}}
+```toml
+[ui]
+theme = "aura"       # aura, lara, material ou nora
+themes = "lara nora" # au choix du visiteur, sans script (facultatif)
+primary = "indigo"   # une palette de Tailwind ; emerald par défaut
+dark = "auto"        # auto (selon le système), light ou dark
+```
+<details><summary>Voir le gabarit de l'échantillon</summary>
+{{demo-src theme}}
+</details>
+
+<h2 id="weight">Poids</h2>
+<p>La feuille ne contient que les composants, les options et les utilitaires que les gabarits emploient. Elle est servie sous un nom à empreinte, gardée un an par le navigateur et compressée. Pour l'application qui produit cette page (tous les composants, quatre modules sur une même page), <code>lingot check</code> affiche :</p>
+```text
+{{check}}
+```
+<p>Le budget par défaut est de 140 000 octets de CSS (19 000 compressés) et de 24 000 octets de JavaScript par page (8 000 compressés) ; au-delà, la vérification échoue (E0521). Cette application, qui met les quatre modules sur une page, relève <code>max_js_bytes</code>. La suite : la <a href="/docs/interface/">documentation des composants</a>.</p>
+</div>
+</div>

@@ -25,6 +25,10 @@
   --mono: "Fira Mono", ui-monospace, Menlo, Consolas, monospace;
 }
 
+/* Une couche : la feuille des composants de /components/, en couches elle aussi,
+   l'emporte dans ses cadres sans que le site ait à se défendre. */
+@layer site {
+
 *, *::before, *::after { box-sizing: border-box; }
 html { scroll-padding-top: 1.5rem; -webkit-text-size-adjust: 100%; }
 body { margin: 0; padding-left: var(--rail); font: 400 1.0625rem/1.6 var(--sans); color: var(--ink); background: var(--paper); }
@@ -111,6 +115,7 @@ strong { font-weight: 600; }
 .t-s { color: #8fd9c5; }
 .t-c { color: #97a6ad; font-style: normal; }
 .t-p { color: #f4a9bf; }
+.icon-names { white-space: pre-wrap; word-spacing: 0.3em; }
 :not(pre) > code { background: var(--mist); padding: 0.1em 0.35em; border-radius: 3px; }
 .band-ink :not(pre) > code, .band-purple :not(pre) > code, .band-green :not(pre) > code { background: rgba(255, 255, 255, 0.14); }
 
@@ -216,4 +221,14 @@ tbody th { font-weight: 600; }
   .rail nav a { padding: 0.55rem 0.4rem; }
   .bars-row > span { grid-row: auto; }
   .hero .code { box-shadow: 0.5rem 0.5rem 0 var(--gold); }
+}
+
+/* Sept entrées ne tiennent pas sur une ligne d'un téléphone : le rail passe à la ligne. */
+@media (max-width: 40rem) {
+  .rail { align-items: flex-start; }
+  .rail nav { flex-wrap: wrap; row-gap: 0.1rem; min-width: 0; }
+  .rail nav a { padding: 0.45rem 0.5rem; }
+  html { scroll-padding-top: 6.5rem; }
+}
+
 }

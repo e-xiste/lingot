@@ -94,6 +94,8 @@ expose view notebook_notes
 <dd>Les routes HTML et JSON, branchées sur les vues et les actions.</dd>
 <dt>templates/*.html</dt>
 <dd>Des gabarits HTML toujours échappés, avec des formulaires protégés contre le CSRF.</dd>
+<dt>[ui], ui="..."</dt>
+<dd>Des composants d'interface vérifiés à la compilation, et leur feuille de style faite par Lingot. Voir le <a href="/components/">catalogue</a>.</dd>
 <dt>static/*</dt>
 <dd>Feuilles de style, images et polices. Un fichier nommé par un gabarit doit exister.</dd>
 </dl>
@@ -158,7 +160,7 @@ claude mcp add lingot -- \
 <h2 class="bar-red">Ce que Lingot ne fait pas encore</h2>
 <p class="lede">Lingot est un premier jet destiné à prouver une thèse. Ne le mettez pas en production. La page <a href="/progress/">Avancement</a> dit ce qui est fait et ce qui vient.</p>
 <ul class="limits">
-<li>Aucun JavaScript écrit par l'application : le seul script est celui que Lingot sert aux pages mises à jour en direct.</li>
+<li>Aucun JavaScript écrit par l'application : les seuls scripts sont ceux que Lingot sert, aux pages mises à jour en direct et à quatre composants d'interface.</li>
 <li>Pas de stockage d'objets, et pas de lecture du JSON renvoyé par un service appelé.</li>
 <li>Pas de sauvegarde à chaud ni de réplication.</li>
 <li>Pas de nombres flottants dans le langage : les décimaux sont exacts, à virgule fixe.</li>

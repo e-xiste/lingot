@@ -1,0 +1,23 @@
+name = "components"
+
+# Catalogue des composants du site lingot.run (`/components/`).
+# `site/components-app/generate.py` sert cette application, relève ses pages
+# et ses feuilles (quatre thèmes, clair et sombre) et les range dans le site.
+# Rien de cette application ne part en ligne telle quelle.
+[server]
+port = 8115
+
+# Aucun compte : la page de connexion exigée est le catalogue.
+[auth]
+login_page = "/fr"
+
+[data]
+path = "data/components.redb"
+
+[ui]
+theme = "aura"
+primary = "indigo"
+dark = "light"
+# Les quatre modules sur une page : plus que le budget par défaut (24 000).
+max_js_bytes = 32000
+max_js_gzip_bytes = 12000

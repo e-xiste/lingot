@@ -1,0 +1,353 @@
+path: /docs/interface/
+section: docs
+title: Composants d'interface de Lingot : [ui], composants, thèmes, icônes
+h1: Composants d'interface
+description: La référence des composants d'interface de Lingot : la section [ui], chaque composant et ses options, les règles vérifiées et leurs codes d'erreur, les modules JavaScript, les thèmes, le tri et la pagination, les icônes et les limites.
+---
+<p class="lede">Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants d'ExhaustiveUI en HTML natif, ses 278 icônes, ses quatre thèmes et un sous-ensemble fermé des utilitaires de Tailwind 4. Sans <code>[ui]</code>, rien ne change.</p>
+
+<p>Chaque composant est montré, rendu par Lingot, dans le <a href="/components/">catalogue</a>, et la vitrine <code>examples/ui</code> tourne en ligne sur <a href="https://ui.lingot.run/">ui.lingot.run</a>, modules JavaScript compris. Les exemples de cette page sont tirés de cette vitrine.</p>
+
+<h2 id="ui">La section [ui]</h2>
+```toml
+[ui]
+theme = "aura"
+themes = "lara material nora"
+primary = "violet"
+dark = "auto"
+```
+<div class="table-scroll">
+<table>
+<thead><tr><th>Clé</th><th>Valeurs</th><th>Rôle</th></tr></thead>
+<tbody>
+<tr><th><code>theme</code></th><td><code>aura</code> (défaut), <code>lara</code>, <code>material</code>, <code>nora</code></td><td>Le préréglage d'ExhaustiveUI : couleurs de surface, rayons, espacements, focus.</td></tr>
+<tr><th><code>themes</code></th><td>des thèmes connus, sans doublon ni <code>theme</code></td><td>Les thèmes que le visiteur peut choisir, une feuille par thème (<a href="#themes">plus bas</a>).</td></tr>
+<tr><th><code>primary</code></th><td>une des 22 palettes de Tailwind ; <code>emerald</code> par défaut</td><td>La couleur primaire des boutons, liens, focus et éléments choisis.</td></tr>
+<tr><th><code>dark</code></th><td><code>auto</code>, <code>light</code>, <code>dark</code></td><td><code>auto</code> suit le système du visiteur (<code>prefers-color-scheme</code>) ; les variantes <code>dark:</code> ne sont admises qu'avec <code>auto</code>.</td></tr>
+<tr><th><code>max_css_bytes</code>, <code>max_css_gzip_bytes</code></th><td>140 000 et 19 000 par défaut</td><td>Budget de la feuille, par thème (E0521).</td></tr>
+<tr><th><code>max_js_bytes</code>, <code>max_js_gzip_bytes</code></th><td>24 000 et 8 000 par défaut</td><td>Budget du JavaScript d'une page : modules des composants et <code>lingot-live</code> (E0521).</td></tr>
+</tbody>
+</table>
+</div>
+<p>Une clé inconnue, écrite deux fois, un thème inconnu ou offert deux fois : E0130, avec le nom voisin proposé.</p>
+
+<h2 id="components">Les composants</h2>
+<p>Un composant s'écrit en attribut sur l'élément HTML natif qui le porte : <code>ui="&lt;composant&gt; &lt;option&gt;..."</code>. Lingot le remplace par des classes <code>ui-*</code> et pose lui-même les attributs d'accessibilité (<code>role</code>, <code>aria-invalid</code>, <code>aria-describedby</code>, <code>aria-sort</code>...). Le HTML rendu reste du HTML ordinaire.</p>
+```html
+<a ui="button text secondary" href="/countries"><svg ui="icon table"></svg> Data</a>
+<label ui="label">Name <input ui="input fluid" name="name" value="Ada Lovelace"></label>
+<label ui="label"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
+```
+<div class="table-scroll">
+<table>
+<thead><tr><th>Composant</th><th>Élément</th><th>Options</th></tr></thead>
+<tbody>
+<tr><th><code>button</code></th><td><code>button</code>, <code>a</code></td><td><code>secondary</code> <code>success</code> <code>info</code> <code>warn</code> <code>help</code> <code>danger</code> <code>contrast</code> ; <code>outlined</code> <code>text</code> <code>link</code> ; <code>small</code> <code>large</code> ; <code>rounded</code> ; <code>raised</code> ; <code>fluid</code></td></tr>
+<tr><th><code>input</code></th><td><code>input</code> texte, e-mail, mot de passe, recherche, URL, téléphone, nombre, date et heure</td><td><code>small</code> <code>large</code> ; <code>filled</code> ; <code>fluid</code> ; <code>calendar</code> (sur <code>type="date"</code>)</td></tr>
+<tr><th><code>textarea</code></th><td><code>textarea</code></td><td><code>small</code> <code>large</code> ; <code>filled</code> ; <code>fluid</code></td></tr>
+<tr><th><code>select</code></th><td><code>select</code></td><td><code>small</code> <code>large</code> ; <code>filled</code> ; <code>fluid</code> ; <code>filter</code></td></tr>
+<tr><th><code>checkbox</code>, <code>radio</code></th><td><code>input</code> de ce type</td><td><code>small</code> <code>large</code> ; <code>filled</code></td></tr>
+<tr><th><code>switch</code></th><td><code>input type="checkbox"</code></td><td>aucune</td></tr>
+<tr><th><code>file</code></th><td><code>input type="file"</code></td><td><code>fluid</code></td></tr>
+<tr><th><code>label</code></th><td><code>label</code></td><td>aucune</td></tr>
+<tr><th><code>error</code></th><td><code>small</code>, <code>p</code>, <code>span</code>, <code>div</code></td><td>aucune</td></tr>
+<tr><th><code>message</code></th><td><code>div</code>, <code>p</code>, <code>section</code>, <code>aside</code></td><td><code>success</code> <code>warn</code> <code>error</code> <code>secondary</code> <code>contrast</code> ; <code>outlined</code> <code>simple</code> ; <code>small</code> <code>large</code></td></tr>
+<tr><th><code>card</code></th><td><code>div</code>, <code>article</code>, <code>section</code>, <code>aside</code>, <code>li</code></td><td>aucune</td></tr>
+<tr><th><code>tag</code></th><td><code>span</code>, <code>a</code></td><td><code>secondary</code> <code>success</code> <code>info</code> <code>warn</code> <code>danger</code> <code>contrast</code> ; <code>rounded</code></td></tr>
+<tr><th><code>badge</code></th><td><code>span</code></td><td>gravités de <code>tag</code> ; <code>small</code> <code>large</code> <code>xlarge</code></td></tr>
+<tr><th><code>avatar</code></th><td><code>span</code>, <code>img</code></td><td><code>large</code> <code>xlarge</code> ; <code>circle</code></td></tr>
+<tr><th><code>icon</code></th><td><code>svg</code> vide</td><td>le nom, puis <code>sharp</code> ; <code>solid</code> ; <code>light</code> <code>bold</code> ; <code>small</code> <code>large</code> <code>xlarge</code> ; <code>spin</code></td></tr>
+<tr><th><code>accordion</code></th><td><code>details</code></td><td><code>outlined</code></td></tr>
+<tr><th><code>tabs</code></th><td><code>div</code> de <code>details</code>, ou <code>nav</code> de liens</td><td><code>fluid</code></td></tr>
+<tr><th><code>dialog</code></th><td><code>dialog</code></td><td><code>small</code> <code>large</code> <code>xlarge</code> ; <code>top</code> <code>bottom</code></td></tr>
+<tr><th><code>drawer</code></th><td><code>dialog</code></td><td><code>left</code> <code>right</code> <code>top</code> <code>bottom</code> ; <code>large</code> <code>full</code></td></tr>
+<tr><th><code>menu</code></th><td><code>div</code>, <code>nav</code></td><td><code>top</code> ; <code>end</code></td></tr>
+<tr><th><code>popover</code></th><td><code>div</code>, <code>section</code>, <code>aside</code></td><td><code>top</code> ; <code>end</code></td></tr>
+<tr><th><code>tooltip</code></th><td><code>span</code> enfant d'un <code>button</code> ou d'un <code>a</code></td><td><code>top</code> <code>bottom</code> <code>left</code> <code>right</code></td></tr>
+<tr><th><code>toast</code></th><td><code>div</code>, <code>p</code>, <code>section</code>, <code>dialog</code></td><td><code>success</code> <code>warn</code> <code>error</code> <code>secondary</code> <code>contrast</code> ; <code>top-left</code> <code>top-center</code> <code>top-right</code> <code>bottom-left</code> <code>bottom-center</code> <code>bottom-right</code> ; <code>sticky</code></td></tr>
+<tr><th><code>datatable</code></th><td><code>table</code></td><td><code>striped</code> ; <code>gridlines</code> ; <code>hover</code> ; <code>small</code> <code>large</code> ; <code>sticky</code></td></tr>
+<tr><th><code>sort</code></th><td><code>th</code></td><td>la colonne : <code>ui="sort name"</code></td></tr>
+<tr><th><code>paginator</code></th><td><code>nav</code></td><td>le chargement : <code>ui="paginator countries"</code></td></tr>
+<tr><th><code>empty</code></th><td><code>div</code>, <code>section</code>, <code>p</code>, <code>td</code>, <code>li</code></td><td>aucune</td></tr>
+<tr><th><code>breadcrumb</code></th><td><code>nav</code></td><td>aucune</td></tr>
+<tr><th><code>steps</code></th><td><code>ol</code></td><td><code>vertical</code></td></tr>
+<tr><th><code>progress</code></th><td><code>progress</code></td><td><code>success</code> <code>warn</code> <code>danger</code> ; <code>small</code> <code>large</code></td></tr>
+<tr><th><code>meter</code></th><td><code>meter</code></td><td><code>small</code> <code>large</code></td></tr>
+<tr><th><code>skeleton</code></th><td><code>div</code>, <code>span</code> vides</td><td><code>circle</code> <code>text</code></td></tr>
+<tr><th><code>sidenav</code></th><td><code>nav</code></td><td>aucune</td></tr>
+</tbody>
+</table>
+</div>
+<p>Les options séparées par « ; » sont des groupes exclusifs : deux options d'un même groupe (<code>small large</code>) sont refusées. Alias admis : <code>fileupload</code> et <code>upload</code> pour <code>file</code>.</p>
+
+<h2 id="forms">Champs et messages</h2>
+<p>Chaque champ <code>ui</code> (<code>input</code>, <code>textarea</code>, <code>select</code>, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>file</code>, <code>progress</code>, <code>meter</code>) a un libellé : dans son <code>&lt;label&gt;</code>, par <code>&lt;label for&gt;</code>, <code>aria-label</code> ou <code>aria-labelledby</code> vers un élément qui a un texte (E0518). Un <code>&lt;label&gt;</code> ne contient qu'un champ, <code>ui</code> ou non.</p>
+```html
+<form method="get" action="/settings" class="flex flex-col gap-4">
+  <label ui="label">Name <input ui="input fluid" name="name" value="Ada Lovelace"></label>
+  <label ui="label">Email <input ui="input fluid" type="email" name="email" value="ada@example.org"></label>
+  <label ui="label"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
+  <div class="flex gap-2"><button ui="button"><svg ui="icon save"></svg> Save</button><a ui="button text secondary" href="/">Cancel</a></div>
+</form>
+```
+<p>Un message d'erreur suit son champ. Il n'apparaît que si l'envoi de <em>ce</em> formulaire a échoué sur ce champ (le code de <code>check ... else</code> nomme le champ) :</p>
+```html
+<form lingot-action="sign_up" class="flex flex-col gap-3">
+  <label ui="label">E-mail <input ui="input fluid" name="email" value="ada.example.org"></label>
+  <small ui="error">Il manque le @ de l’adresse.</small>
+  <button ui="button" class="self-start">S’inscrire</button>
+</form>
+```
+<ul>
+<li>Au retour, Lingot marque le champ (<code>aria-invalid="true"</code>, <code>aria-describedby</code> vers le message, qui reçoit un <code>id</code>) et montre le message. L'auteur n'écrit ni <code>id</code> ni <code>aria-*</code> sur le champ (E0517).</li>
+<li>Dans une liste de formulaires semblables (une ligne par <code>{{#each}}</code>), seul celui qui a été envoyé est marqué : Lingot ajoute un champ caché <code>_form</code>, son rang parmi les formulaires de la même action.</li>
+<li>Un message vide, caché (<code>hidden</code>, <code>aria-hidden</code>), ou séparé de son champ par un autre champ ou un bouton : E0518.</li>
+<li>Contours des champs et focus sont relevés au-dessus d'Aura pour atteindre 3:1 (WCAG 1.4.11).</li>
+</ul>
+
+<h2 id="classes">Classes : Tailwind 4</h2>
+<p>L'attribut <code>class</code> reçoit des utilitaires de Tailwind 4, noms et valeurs exacts : mise en page, espacements, texte, couleurs des 22 palettes et du thème (<code>primary</code>, <code>surface</code>), bordures, arrondis, ombres, avec les préfixes <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> et <code>dark:</code>. Les utilitaires l'emportent sur les composants (<code>@layer</code>) : <code>&lt;section ui="card" class="flex flex-col gap-4"&gt;</code>.</p>
+```html
+<p class="text-surface-500 dark:text-surface-400">The 249 entries of ISO 3166-1. Sorting, filtering and pages go through the address: no script, and every state has a link.</p>
+```
+<ul>
+<li>Une classe hors du sous-ensemble (2 466 utilitaires), une valeur arbitraire <code>[...]</code>, une interpolation dans <code>class</code> ou une classe <code>ui-*</code> écrite à la main ne compilent pas (E0519), avec la classe voisine proposée. Pour varier l'aspect : <code>{{#if}}</code> et <code>{{else}}</code>.</li>
+<li><code>dark:</code> exige <code>dark = "auto"</code> (E0519). Texte atténué lisible dans les deux modes : <code>text-surface-500 dark:text-surface-400</code>.</li>
+<li>Dans une application <code>[ui]</code>, <code>style=</code> et <code>&lt;style&gt;</code> sont refusés (E0501) : la politique de contenu reste <code>default-src 'self'</code>.</li>
+</ul>
+
+<h2 id="overlays">Dialogues, menus, onglets, infobulles</h2>
+<p>Ce sont des éléments du navigateur, sans script : <code>&lt;dialog&gt;</code>, <code>popover</code>, les commandes <code>commandfor</code>/<code>command</code> et <code>&lt;details name&gt;</code>.</p>
+```html
+<button ui="button danger outlined" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Delete the project</button>
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete the project?</h2>
+  <p>Its 12 pages and their history go too. This cannot be undone.</p>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Cancel</button>
+    <button ui="button danger" commandfor="confirm" command="close"><svg ui="icon trash"></svg> Delete</button>
+  </footer>
+</dialog>
+```
+```html
+<button ui="button text secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small"></svg><span class="sr-only">Account</span></button>
+<div ui="menu end" id="account">
+  <p>Ada Lovelace</p>
+  <a href="/settings"><svg ui="icon user"></svg> Profile</a>
+  <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+  <hr>
+  <a href="/"><svg ui="icon sign-out"></svg> Sign out</a>
+</div>
+```
+```html
+<div ui="tabs">
+  <details name="plan-tabs" open>
+    <summary><svg ui="icon user"></svg> Personal</summary>
+    <p>One seat, every component, community support. Free forever for open source work.</p>
+  </details>
+  <details name="plan-tabs">
+    <summary><svg ui="icon users"></svg> Team</summary>
+    <p>Up to twenty seats, shared themes, review of every release. Billed monthly.</p>
+  </details>
+</div>
+```
+<ul>
+<li><strong>Dialogue et tiroir</strong> : un <code>&lt;dialog&gt;</code> avec un <code>id</code> littéral (E0517) et un nom (E0518), ouvert par <code>commandfor</code> et <code>command="show-modal"</code>, fermé par <code>command="close"</code> ou Échap. Un seul dialogue sert toutes les lignes d'une liste : la ligne passe par un champ caché. Cibles et commandes ne sont jamais interpolées (E0501).</li>
+<li><strong>Menu et popover</strong> : un <code>id</code>, ouverts par <code>popovertarget</code>, placés sous leur bouton par l'ancrage CSS ; Échap ou un clic ailleurs les ferme. <code>popover</code>, <code>role</code>, <code>open</code> écrits sur un composant qui les pose : E0517.</li>
+<li><strong>Cibles</strong> : <code>lingot check</code> juge chaque cible sur la page entière (gabarit, mise en page, inclusions) : l'élément existe, <code>show-modal</code> et <code>close</code> visent un <code>&lt;dialog&gt;</code>, <code>popovertarget</code> un élément <code>popover</code> (E0501).</li>
+<li><strong>Onglets</strong> : des <code>&lt;details&gt;</code> d'un même <code>name</code>, chacun commençant par son <code>&lt;summary&gt;</code>, un seul <code>open</code>, seize au plus, ni autre enfant ni texte (E0517) ; l'onglet ouvert ne se ferme pas d'un clic, la barre défile sur un écran étroit. Ou un <code>&lt;nav ui="tabs" aria-label&gt;</code> de liens dont un porte <code>aria-current="page"</code>. <strong>Accordéon</strong> : <code>&lt;details ui="accordion"&gt;</code>.</li>
+<li><strong>Infobulle</strong> : un <code>&lt;span ui="tooltip"&gt;</code> enfant direct d'un <code>&lt;button&gt;</code> ou d'un <code>&lt;a&gt;</code> (E0517), montré au survol et au focus clavier ; le pointeur peut passer dessus, Échap la cache (module <code>tooltip</code>). Son texte nomme le bouton.</li>
+<li><strong>Notification</strong> : <code>ui="toast"</code>, en bas à droite par défaut, effacée en CSS après 6 s sauf survol ou focus, annoncée par les lecteurs d'écran même présente au chargement (module <code>toast</code>). <code>sticky</code> s'écrit sur un <code>&lt;dialog id&gt;</code> qui contient un bouton <code>command="close"</code> vers lui (E0517).</li>
+<li><strong>Prise en charge</strong> : les commandes datent de Chrome 135, Firefox 144 et Safari 26.2 ; avant, Lingot ajoute <code>popovertarget</code> et le dialogue s'ouvre sans fond. Avant <code>::details-content</code>, les onglets s'empilent ; avant <code>position-area</code>, le menu s'ouvre au milieu de la fenêtre.</li>
+</ul>
+
+<h2 id="navigation">Navigation et progression</h2>
+```html
+<nav ui="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/"><svg ui="icon home"></svg><span class="sr-only">Overview</span></a></li>
+    <li><a href="/">Components</a></li>
+    <li><span aria-current="page">Navigation and progress</span></li>
+  </ol>
+</nav>
+```
+```html
+<ol ui="steps">
+  <li><a href="/navigation">Cart</a></li>
+  <li><a href="/navigation">Shipping</a></li>
+  <li aria-current="step"><span>Payment</span></li>
+  <li><span>Review</span></li>
+</ol>
+```
+```html
+<label ui="label" for="upload">Upload, 62 %</label>
+<progress ui="progress" id="upload" max="100" value="62">62 %</progress>
+```
+<ul>
+<li><strong>Fil d'Ariane</strong> : un <code>&lt;nav&gt;</code> nommé d'un <code>&lt;ol&gt;</code> dont le dernier <code>&lt;li&gt;</code> porte <code>aria-current="page"</code>. <strong>Étapes</strong> : un <code>&lt;ol&gt;</code>, l'étape courante <code>aria-current="step"</code>, celles d'avant marquées faites ; option <code>vertical</code>. <strong>Menu latéral</strong> : un <code>&lt;nav ui="sidenav"&gt;</code> nommé de liens, avec des titres <code>&lt;p&gt;</code> et des <code>&lt;hr&gt;</code>.</li>
+<li><code>aria-current</code> s'écrit une fois, hors bloc, avec la bonne valeur (E0517). Une navigation sans nom, ou au nom vide (espaces, <code>&amp;nbsp;</code>, caractère sans largeur, texte caché, <code>aria-labelledby</code> vers un élément vide) : E0518. Une inclusion <code>{{&gt; nom}}</code> dans des étapes, un menu latéral, un fil d'Ariane, une pagination, un squelette ou un en-tête triable : E0517 ; la structure se juge dans le gabarit où le composant est écrit.</li>
+<li><strong>Progression et jauge</strong> : <code>&lt;progress&gt;</code> et <code>&lt;meter&gt;</code> natifs, avec un libellé (E0518). Sans <code>value</code>, la barre est animée. <strong>Squelette</strong> : vide, sans <code>tabindex</code>, <code>role</code> ni <code>aria-*</code> (E0517), caché aux lecteurs d'écran par Lingot. <strong>État vide</strong> : <code>ui="empty"</code>, par exemple dans le <code>{{else}}</code> d'un <code>{{#each}}</code>.</li>
+</ul>
+
+<h2 id="datatable">Tableau, tri et pagination</h2>
+<p>Le tri et les pages passent par l'adresse : chaque état a un lien, sans script. La vue déclare les colonnes que l'appelant peut choisir ; Lingot compile deux plans par colonne (un par sens) et écrit les liens.</p>
+```lingot
+view countries_list(q text = null, region region = null) as
+  select c.id, c.flag, c.name, c.alpha2, c.alpha3, c.code, c.region, c.zones
+  from countries c
+  where (:q is null or contains(lower(c.name), lower(:q)))
+    and (:region is null or c.region = :region)
+  order by c.name, c.id
+  page 10 max 50 sort (name, alpha2, code, region, zones)
+  scan (countries);
+policy countries_list: public;
+
+page "/countries" (q text = null, region region = null else 'bad_region', sort text = null,
+                   cursor text = null, limit int = null else 'bad_limit')
+  load countries = countries_list(q => :q, region => :region, sort => :sort, cursor => :cursor, limit => :limit)
+  render "countries.html" layout "base.html";
+```
+```html
+<table ui="datatable striped hover">
+  <caption class="sr-only">Countries, sorted by the column marked in its header</caption>
+  <thead>
+    <tr>
+      <th><span class="sr-only">Flag</span></th>
+      <th ui="sort name">Name</th>
+      <th ui="sort alpha2">Alpha-2</th>
+      <th>Alpha-3</th>
+      <th ui="sort code" class="text-right">Code</th>
+      <th ui="sort region">Region</th>
+      <th ui="sort zones" class="text-right">Time zones</th>
+      <th><span class="sr-only">Actions</span></th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#each countries.rows as c}}
+    <tr>
+      <td class="text-xl" aria-hidden="true">{{c.flag}}</td>
+      <td class="font-medium">{{c.name}}</td>
+      <td><span ui="tag secondary">{{c.alpha2}}</span></td>
+      <td>{{c.alpha3}}</td>
+      <td class="text-right">{{c.code}}</td>
+      <td class="capitalize">{{c.region}}</td>
+      <td class="text-right">{{c.zones}}</td>
+      <td class="text-right"><a ui="button text secondary small" href="/countries/{{c.id}}"><svg ui="icon arrow-right"></svg><span ui="tooltip left">Details of {{c.name}}</span></a></td>
+    </tr>
+    {{else}}
+    <tr>
+      <td colspan="8" ui="empty">
+        <svg ui="icon search xlarge"></svg>
+        <p>No country matches these filters.</p>
+        <a ui="button outlined small" href="/countries">Show every country</a>
+      </td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
+
+<nav ui="paginator countries" aria-label="Pages of countries">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> First</a>
+  <a rel="prev"><svg ui="icon angle-left"></svg> Previous</a>
+  <a rel="next">Next <svg ui="icon angle-right"></svg></a>
+</nav>
+```
+<ul>
+<li><strong>Côté vue</strong> : <code>sort (c1, c2...)</code> suit <code>page n</code> ou <code>limit n</code>. Dans une vue <code>page n</code>, chaque colonne est de la première table, autre que <code>id</code>, et servie par un index déduit (deux par colonne, 8 colonnes au plus) ; dans une vue <code>limit n</code>, toute colonne projetée. Une colonne inconnue, en double, une sous-requête, une vue <code>returns one</code>, de recherche ou géographique : E0410. Ajouter ou retirer une colonne de tri change les index : <code>lingot migrate</code>.</li>
+<li><strong>Côté page</strong> : <code>sort text = null</code> passé par <code>sort =&gt; :sort</code>, <code>cursor text = null</code> par <code>cursor =&gt; :cursor</code>, jamais à un autre paramètre (E0212) ; dans un <code>or</code>, <code>sort</code>, <code>cursor</code> et <code>limit</code> vont à toutes les vues ou à aucune (E0607). <code>?sort=code</code> trie en croissant, <code>?sort=-code</code> en décroissant ; absent, l'ordre écrit de la vue. Une clé inconnue rend 400 : la requête choisit un plan compilé, elle n'en construit jamais un.</li>
+<li><strong>Côté gabarit</strong> : <code>&lt;table ui="datatable"&gt;</code> montre le chargement de son premier <code>{{#each &lt;load&gt;.rows}}</code>. <code>&lt;th ui="sort name"&gt;</code> reçoit le lien, <code>aria-sort</code> et l'icône : un clic trie, un second inverse, les filtres et la taille de page restent, le curseur repart du début. Un en-tête triable s'écrit hors de <code>{{#each}}</code>, avec un texte fixe, rien d'interactif dedans, et pas dans une inclusion (E0517). Le tableau défile en largeur sur un téléphone.</li>
+<li><strong>Pagination</strong> : <code>&lt;nav ui="paginator &lt;load&gt;" aria-label&gt;</code> contient <code>rel="first"</code>, <code>rel="prev"</code> (facultatif) et <code>rel="next"</code>. Lingot écrit leur adresse, ou les désactive (<code>aria-disabled</code>, hors du parcours au clavier) ; l'auteur n'écrit ni <code>href</code>, ni <code>role</code>, ni <code>tabindex</code>, ni <code>target</code> (E0517). Un chargement inconnu, une colonne que la vue ne trie pas, <code>sort</code> ou <code>cursor</code> non passés, une vue sans <code>page n</code>, <code>rel="prev"</code> sur une vue de recherche ou de distance : E0522.</li>
+<li><strong>Curseur</strong> : signé par le serveur (HMAC de la vue, du tri, des arguments et de la position), et lié au lecteur quand la vue lit la session. Forgé, ou repris avec d'autres filtres, un autre tri ou par un autre compte : 400 <code>invalid_cursor</code>, avant toute lecture. À l'aller-retour, chaque page revient identique, sans doublon ni trou.</li>
+</ul>
+
+<h2 id="calendar">Liste filtrée et calendrier</h2>
+```html
+<label ui="label">Arrival <input ui="input calendar fluid" type="date" name="arrival" data-calendar-label="Choose the arrival date" min="2026-12-10" max="2027-06-30" value="{{params.arrival}}"></label>
+```
+<ul>
+<li><strong>Liste filtrée</strong>, <code>&lt;select ui="select filter"&gt;</code> : sans script, un <code>&lt;select&gt;</code> ordinaire. Avec, la frappe filtre les options (modèle <em>combobox</em> du W3C) : flèches, Entrée, Échap ; Tab ou un clic ailleurs valident l'option nommée ou mise en avant, sinon le choix précédent revient ; <code>required</code> tient ; groupes, options <code>disabled</code>, saisie IME ; 5 000 options sous 25 ms par frappe. Refusés : <code>multiple</code>, <code>size</code>, une zone <code>lingot-live</code> (E0517). Les options sont celles de la page.</li>
+<li><strong>Calendrier</strong>, <code>ui="input calendar"</code> sur <code>type="date"</code> seul : au clavier (modèle APG : flèches, Page↑ Page↓, Maj pour l'année, Entrée, Échap), dans la langue de la page (<code>Intl</code>), dans la couche supérieure du navigateur (jamais rogné par un dialogue, un tiroir ou des onglets), placé là où il tient. <code>data-calendar-label</code> nomme son bouton (E0518). <code>step</code>, une date littérale qui n'existe pas, <code>min</code> après <code>max</code>, une <code>value</code> hors des bornes, une zone <code>lingot-live</code> : E0517. Au doigt, le sélecteur du téléphone reste.</li>
+</ul>
+
+<h2 id="modules">Modules JavaScript</h2>
+<p>Une application n'écrit jamais de script (<code>&lt;script&gt;</code> reste refusé). Lingot sert lui-même un module par composant qui en a besoin, sous <code>/_lingot/ui/&lt;nom&gt;.&lt;empreinte&gt;.js</code>, gardé un an et compressé, chargé par <code>&lt;script type="module"&gt;</code> sur les seules pages dont le HTML porte le composant. Sans module, chaque composant marche avec l'élément natif.</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Module</th><th>Composant</th><th class="n">Octets</th><th class="n">Compressés</th><th>Sans lui</th></tr></thead>
+<tbody>
+<tr><th><code>combobox</code></th><td><code>select filter</code></td><td class="n">12 822</td><td class="n">4 319</td><td><code>&lt;select&gt;</code> natif</td></tr>
+<tr><th><code>datepicker</code></th><td><code>input calendar</code></td><td class="n">12 506</td><td class="n">4 864</td><td>champ de date du navigateur</td></tr>
+<tr><th><code>tooltip</code></th><td><code>tooltip</code></td><td class="n">966</td><td class="n">569</td><td>Échap ne cache pas l'infobulle</td></tr>
+<tr><th><code>toast</code></th><td><code>toast</code></td><td class="n">1 346</td><td class="n">743</td><td>notification du chargement non annoncée</td></tr>
+<tr><th><code>live</code></th><td>zones <code>lingot-live</code></td><td class="n">3 040</td><td class="n">1 365</td><td>la page ne se met pas à jour seule</td></tr>
+</tbody>
+</table>
+</div>
+<p>Aucun module n'emploie de script en ligne, <code>eval</code>, <code>innerHTML</code> ni de style en ligne ; la politique de contenu reste <code>default-src 'self'</code>. Une page qui emploie la liste filtrée, le calendrier et le direct dépasse le budget par défaut de 24 000 octets : elle relève <code>max_js_bytes</code>.</p>
+
+<h2 id="icons">Icônes</h2>
+```html
+<button ui="button"><svg ui="icon plus"></svg> New project</button>
+<button ui="button text danger"><svg ui="icon trash"></svg><span ui="tooltip">Delete</span></button>
+<svg ui="icon heart solid" class="text-red-500"></svg>
+<svg ui="icon spinner spin" aria-label="Loading"></svg>
+```
+<ul>
+<li>Les 278 icônes d'ExhaustiveUI, chacune en quatre tracés (<code>sharp</code> pour les angles vifs, <code>solid</code> pour le plein). Le dessin est écrit dans la page à la vérification : ni police ni requête, et seules les icônes employées partent. Les pages partent compressées : 200 icônes différentes, 65 Ko, 6,8 Ko sur le réseau.</li>
+<li>Décorative par défaut (<code>aria-hidden="true"</code>) ; <code>aria-label</code> ou <code>aria-labelledby</code> la fait lire (<code>role="img"</code>). Un bouton ou un lien qui ne contient qu'une icône a un nom : infobulle, texte <code>sr-only</code> ou <code>aria-label</code> (E0518) ; il devient carré.</li>
+<li>Un nom inconnu ne compile pas, avec le voisin proposé (E0517). Pas de logos de marque.</li>
+</ul>
+<p>Les noms, <code>a(-b|-c)</code> valant <code>a-b</code> et <code>a-c</code>, <code>a(|-b)</code> valant <code>a</code> et <code>a-b</code> :</p>
+<pre class="code icon-names"><code>address-book align(-center|-justify|-left|-right) angle(-double-down|-double-left|-double-right|-double-up|-down|-left|-right|-up) arrow(-circle-down|-circle-left|-circle-right|-circle-up|-down|-down-left|-down-left-and-arrow-up-right-to-center|-down-right|-left|-right|-right-arrow-left|-up|-up-left|-up-right|-up-right-and-arrow-down-left-from-center) arrows(-alt|-h|-v) asterisk at backward ban barcode bars bell(|-slash) bolt book bookmark box briefcase building(|-columns) bullseye calculator calendar(|-clock|-minus|-plus|-times) camera car caret(-down|-left|-right|-up) cart(-arrow-down|-minus|-plus) chart(-bar|-line|-pie|-scatter) check(|-circle|-square) chevron(-circle-down|-circle-left|-circle-right|-circle-up|-down|-left|-right|-up) circle(|-off|-on) clipboard clock clone cloud(|-download|-upload) code cog comment comments compass copy credit-card crown database delete-left desktop directions(|-alt) dollar download eject ellipsis(-h|-v) envelope equals eraser euro exclamation(-circle|-triangle) expand external-link eye(|-slash) face-smile fast(-backward|-forward) file(|-arrow-up|-check|-edit|-excel|-export|-import|-pdf|-plus|-word) filter(|-slash) flag folder(|-open|-plus) forward gauge gift globe graduation-cap hammer hashtag headphones heart history home hourglass id-card image images inbox indian-rupee info(|-circle) key language lightbulb link list(|-check) lock(|-open) map(|-marker) mars megaphone microchip(|-ai) microphone minus(|-circle) mobile money-bill moon objects-column palette paperclip pause(|-circle) pen-to-square pencil percentage phone play(|-circle) plus(|-circle) pound power-off print qrcode question(|-circle) receipt refresh replay reply save search(|-minus|-plus) send server share-alt shield shop shopping(-bag|-cart) sign(-in|-out) sitemap sliders(-h|-v) sort(|-alpha-down|-alpha-down-alt|-alpha-up|-alpha-up-alt|-alt|-alt-slash|-amount-down|-amount-down-alt|-amount-up|-amount-up-alt|-down|-numeric-down|-numeric-down-alt|-numeric-up|-numeric-up-alt|-up) sparkles spinner(|-dotted) star(|-half) step(-backward|-backward-alt|-forward|-forward-alt) stop(|-circle) stopwatch sun sync table tablet tag tags th-large thumbs(-down|-up) thumbtack ticket times(|-circle) trash trophy truck turkish-lira undo unlock upload user(|-edit|-minus|-plus) users venus verified video volume(-down|-off|-up) wallet warehouse wave-pulse wifi window(-maximize|-minimize) wrench</code></pre>
+
+<h2 id="themes">Thèmes</h2>
+<p>Aura, Lara, Material et Nora, les quatre préréglages d'ExhaustiveUI, en clair et en sombre : voyez-les côte à côte dans le <a href="/components/#themes">catalogue</a>. Chacun tient le contraste AA (4,5:1 pour le texte, 3:1 pour les contours) pour les 22 palettes, en clair et en sombre ; Lingot corrige les jetons qui ne le tenaient pas. Avec tous les composants et toutes les options, un thème pèse de 87 à 91 Ko, 12 Ko compressés.</p>
+<p><code>themes</code> laisse le visiteur choisir, sans script : un lien vers <code>/_lingot/theme/&lt;nom&gt;</code> pose un cookie (un an) et revient à la page, qui lie alors la feuille de ce thème.</p>
+```html
+<button ui="button text secondary" class="ml-auto md:ml-0" popovertarget="theme"><svg ui="icon palette"></svg><span class="sr-only">Theme</span><span ui="tooltip bottom">Theme: {{request.theme}}</span></button>
+<div ui="menu end" id="theme">
+  <p>Theme</p>
+  <a href="/_lingot/theme/aura?then={{request.target}}">Aura</a>
+  <a href="/_lingot/theme/lara?then={{request.target}}">Lara</a>
+  <a href="/_lingot/theme/material?then={{request.target}}">Material</a>
+  <a href="/_lingot/theme/nora?then={{request.target}}">Nora</a>
+</div>
+```
+<p>Un lien vers un thème non offert : E0517. <code>{{request.theme}}</code> donne le thème en cours (E0505 sans <code>[ui]</code>). La page porte <code>Vary: Cookie</code> dès qu'un thème est offert.</p>
+
+<h2 id="checks">Ce que Lingot vérifie</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>Code</th><th>Refusé</th></tr></thead>
+<tbody>
+<tr><th>E0130</th><td>Une clé de <code>[ui]</code> inconnue ou en double, un thème inconnu, offert deux fois ou aussi dans <code>theme</code>.</td></tr>
+<tr><th>E0212</th><td><code>sort =&gt;</code> ou <code>cursor =&gt;</code> qui ne reçoit pas le paramètre de page du même nom, ou qui sert aussi de filtre.</td></tr>
+<tr><th>E0410</th><td>Une colonne de <code>sort (...)</code> inconnue, en double, une sous-requête, une vue qui ne se trie pas.</td></tr>
+<tr><th>E0501</th><td>Une cible de commande ou de <code>popovertarget</code> absente, interpolée ou du mauvais type ; une commande <code>--x</code> ; <code>style=</code> ou <code>&lt;style&gt;</code> dans une application <code>[ui]</code>.</td></tr>
+<tr><th>E0517</th><td>Un composant ou une option inconnue (voisin proposé), deux options d'un groupe, un élément qui ne convient pas, une valeur interpolée ; un <code>id</code>, <code>aria-*</code>, <code>role</code>, <code>popover</code>, <code>open</code> qu'écrit déjà Lingot ; une structure fausse (onglets, fil d'Ariane, étapes, squelette, en-tête triable, pagination, notification <code>sticky</code>, calendrier, inclusion dans ces composants) ; un lien de thème vers un thème non offert ; un attribut <code>ui</code> sans <code>[ui]</code>.</td></tr>
+<tr><th>E0518</th><td>Un champ sans libellé, deux champs dans un <code>&lt;label&gt;</code>, un message d'erreur vide, caché ou séparé de son champ ; un bouton ou un lien à icône seule sans nom ; un dialogue, des onglets de liens, un fil d'Ariane, un menu latéral ou une pagination sans nom ; un calendrier sans <code>data-calendar-label</code> ; une barre de progression ou une jauge sans libellé.</td></tr>
+<tr><th>E0519</th><td>Une classe hors du sous-ensemble de Tailwind 4, une valeur arbitraire, une interpolation dans <code>class</code>, une classe <code>ui-*</code> écrite à la main, <code>dark:</code> sans <code>dark = "auto"</code>.</td></tr>
+<tr><th>E0520</th><td>Une page sans <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> dans <code>&lt;head&gt;</code> ou <code>&lt;h1&gt;</code> hors bloc ; une image sans <code>alt</code>, <code>width</code> ou <code>height</code> entiers.</td></tr>
+<tr><th>E0521</th><td>Une feuille (par thème) ou le JavaScript d'une page au-delà du budget.</td></tr>
+<tr><th>E0522</th><td>Un tableau, un en-tête triable ou une pagination sans lien avec un chargement de la page qui le permet.</td></tr>
+</tbody>
+</table>
+</div>
+<p>Chaque refus a une position et une correction proposée. Le détail de chaque code est dans la fiche que le <a href="/docs/agents/">serveur MCP</a> sert à l'agent (<code>lingot://erreurs/E0517</code>).</p>
+
+<h2 id="stylesheet">La feuille de style</h2>
+<ul>
+<li>Lingot l'écrit lui-même, en Rust, à la vérification : pas de Node, pas de CLI de Tailwind. Elle ne contient que les classes des gabarits, les composants et options employés et les jetons qu'ils lisent, en couches <code>@layer theme, base, components, utilities</code>.</li>
+<li>Elle est liée seule avant le premier <code>&lt;/head&gt;</code>, servie sous <code>/_lingot/ui/&lt;empreinte&gt;.css</code>, <code>immutable</code> pour un an, compressée en gzip une fois. <code>lingot check</code> affiche son poids et celui du JavaScript de la page la plus lourde.</li>
+<li>Repère : la vitrine <code>examples/ui</code>, qui emploie presque tous les composants, a une feuille de 60 Ko, 10 Ko compressés ; la démo Fil, 35 Ko et 6 Ko.</li>
+</ul>
+
+<h2 id="limits">Limites connues</h2>
+<ul>
+<li>Pas de numéros de page ni de total ; pas de page précédente pour une vue lue par recherche ou par distance.</li>
+<li>Un tableau ne s'empile pas en cartes sur un téléphone ; ni sélection de lignes, ni colonnes masquables, ni filtre par colonne ; tri sur une seule colonne à la fois ; une vue <code>page n</code> ne trie que par les colonnes de sa première table.</li>
+<li>Un en-tête triable ne vit pas dans une inclusion.</li>
+<li>La liste filtrée ne lit que les options de la page.</li>
+<li>Le thème choisi par le visiteur passe par un cookie, pas par l'adresse : une page partagée s'ouvre dans le thème du destinataire.</li>
+<li>Pas de logos de marque parmi les icônes ; pas de classe calculée ; gzip seul, sans Brotli.</li>
+</ul>

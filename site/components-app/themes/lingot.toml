@@ -1,0 +1,18 @@
+name = "themes"
+
+# Échantillon des quatre thèmes du catalogue (`/components/#themes`) :
+# `site/components-app/generate.py` le sert en clair puis en sombre, avec
+# `themes = "lara material nora"`, et relève les huit feuilles.
+[server]
+port = 8115
+
+[auth]
+login_page = "/fr"
+
+[data]
+path = "data/themes.redb"
+
+[ui]
+theme = "aura"
+primary = "indigo"
+dark = "light"

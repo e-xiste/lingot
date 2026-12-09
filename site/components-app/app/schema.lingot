@@ -1,0 +1,17 @@
+-- Langages de programmation, lus par le tableau de données du catalogue.
+enum typing ('static', 'dynamic');
+
+table languages (
+  id      id primary key,
+  name    text not null,
+  year    int not null,
+  creator text not null,
+  typing  typing not null,
+  unique (name)
+);
+
+-- Une inscription, pour montrer un champ refusé et son message.
+table signups (
+  id    id primary key,
+  email text not null
+);

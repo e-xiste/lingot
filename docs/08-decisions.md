@@ -2653,3 +2653,20 @@ Chaque défaut a été rejoué sur le code de la tranche 4 avant d'être corrig�
 **Poids.** Module du calendrier : 12 506 octets (4 876 en gzip), sous les plafonds du test (14 000 et 5 000), commentaires raccourcis pour y tenir.
 
 **Ressources MCP.** Fiches E0212 (`cursor`, ni filtre ni deux paramètres, `limit` dans un `or`), E0517 (inclusions, squelette) et E0518 (élément vide, un champ par `<label>`, `ui` ou non) ; recette `pagination` (curseur lié au lecteur). `spec.md` inchangé (19 495 octets).
+
+## Site : page Composants, documentation des composants et `llms.txt` (9 décembre 2026)
+
+**Demande.** Intégrer les composants d'interface à la documentation du site et les présenter dans la barre de menu.
+
+**Décisions.**
+- **Rendu réel, pas de copie.** Le catalogue `/components/` montre ce que le binaire rend. `site/components-app/` contient deux petites applications `[ui]` (la principale, et un échantillon pour les thèmes) ; `generate.py` les sert sur le port 8115, relève le HTML de chaque `<section id="demo-…">` et la feuille `/_lingot/ui/<hash>.css`, et écrit `site/components/demos.json` et `site/static/components.<hash>.css`. `build.py` ne lance pas le binaire : le site se construit sans Rust, et on régénère à la main quand les composants changent.
+- **Isolation.** La feuille de Lingot est enfermée dans `@scope (.lui)` (sélecteurs `html`, `:root`, `body` ramenés à `:scope` ; `@keyframes`, `@font-face`, `@property` sortis du bloc). `site.css` passe entier dans `@layer site`, déclaré en premier : dans un cadre, les couches de Lingot gagnent ; hors cadre, rien de Lingot ne s'applique. Les titres des cadres retrouvent la police du composant par une remise à zéro dans `@layer base`.
+- **Thèmes.** Lingot écrit les valeurs des jetons dans les règles : deux thèmes diffèrent par leurs règles, pas seulement par des variables. Les huit feuilles (quatre thèmes, clair et sombre) sont alignées règle par règle ; une règle identique partout est écrite une fois sous `.lui-t`, les autres une fois par cadre `.lui-<thème>-<mode>`. Coût : 86 Ko bruts, environ 8 Ko compressés.
+- **Rien d'actif.** Aucun JavaScript sur le site (`script-src` absent de la politique) : les composants à module (liste filtrée, calendrier, infobulle, notification) sont montrés dans leur état natif, avec une phrase qui le dit et un lien vers `ui.lingot.run`. Dialogue, tiroir, menu, popover et onglets marchent en direct, sans script. Les formulaires visent l'ancre de leur démo (`form-action 'none'`), les champs cachés `_csrf`, `_back` et `_form` sont retirés.
+- **Documentation.** La section `#interface` de `docs-language` devient la page `/docs/interface/`, enrichie (tableau de tous les composants et options, codes, modules et poids, liste des 278 icônes, limites) ; un paragraphe et un lien restent dans `docs-language`. Les blocs de code viennent de `examples/ui` ou de `site/components-app`.
+- **`/llms.txt`.** Format llmstxt.org, produit par `build.py` à partir des descriptions des pages anglaises : ce qu'est Lingot, chaque page de documentation, le catalogue, le serveur MCP et sa connexion.
+- **Rail du téléphone.** Avec sept entrées, le rail débordait (507 px dans 351) : sous 40rem, il passe à la ligne.
+
+**Ports.** 8115 (génération), 8116 (site servi pour les vérifications), arrêts par PID.
+
+**Dépendances.** Aucune.

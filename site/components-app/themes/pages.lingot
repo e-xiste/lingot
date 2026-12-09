@@ -1,0 +1,7 @@
+-- L'échantillon des thèmes : sa feuille est relevée pour chaque thème, en
+-- clair et en sombre.
+page "/fr" ()
+  render "fr.html" layout "base-fr.html";
+
+page "/en" ()
+  render "en.html" layout "base-en.html";

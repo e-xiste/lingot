@@ -1,0 +1,11 @@
+id,name,year,creator,typing
+1,C,1972,Dennis Ritchie,static
+2,Erlang,1986,Joe Armstrong,dynamic
+3,Go,2009,Robert Griesemer,static
+4,Haskell,1990,Simon Peyton Jones,static
+5,Lua,1993,Roberto Ierusalimschy,dynamic
+6,OCaml,1996,Xavier Leroy,static
+7,Python,1991,Guido van Rossum,dynamic
+8,Ruby,1995,Yukihiro Matsumoto,dynamic
+9,Rust,2015,Graydon Hoare,static
+10,Smalltalk,1972,Alan Kay,dynamic

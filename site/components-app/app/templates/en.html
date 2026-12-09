@@ -1,0 +1,407 @@
+<section id="demo-input">
+<form class="grid gap-4 sm:grid-cols-2">
+  <label ui="label">Name <input ui="input fluid" name="name" placeholder="Ada Lovelace"></label>
+  <label ui="label">Email <input ui="input fluid" type="email" name="email" value="ada@example.org"></label>
+  <label ui="label">Small <input ui="input small fluid" name="small"></label>
+  <label ui="label">Filled <input ui="input filled fluid" type="search" name="q" placeholder="Search…"></label>
+</form>
+</section>
+
+<section id="demo-textarea">
+<label ui="label">Message <textarea ui="textarea fluid" name="body" rows="3">Hello, I would like to book the room on Thursday.</textarea></label>
+</section>
+
+<section id="demo-select">
+<label ui="label">Plan
+  <select ui="select fluid" name="plan">
+    <option>Free</option><option selected>Team</option><option>Enterprise</option>
+  </select>
+</label>
+</section>
+
+<section id="demo-filter">
+<label ui="label">Country
+  <select ui="select filter fluid" name="country">
+    <option value="">Choose a country</option>
+    <option>Belgium</option><option>Canada</option><option>France</option><option>Germany</option><option>Japan</option><option>Switzerland</option>
+  </select>
+</label>
+</section>
+
+<section id="demo-calendar">
+<label ui="label">Arrival <input ui="input calendar fluid" type="date" name="arrival" min="2026-12-10" max="2027-06-30" value="2026-12-18" data-calendar-label="Choose the arrival date"></label>
+</section>
+
+<section id="demo-checkbox">
+<fieldset class="flex flex-wrap gap-6">
+  <legend class="sr-only">Preferences</legend>
+  <label ui="label" class="flex-row items-center"><input type="checkbox" ui="checkbox" name="news" checked> News</label>
+  <label ui="label" class="flex-row items-center"><input type="checkbox" ui="checkbox" name="offers"> Offers</label>
+  <label ui="label" class="flex-row items-center"><input type="radio" ui="radio" name="freq" value="day" checked> Daily</label>
+  <label ui="label" class="flex-row items-center"><input type="radio" ui="radio" name="freq" value="week"> Weekly</label>
+</fieldset>
+</section>
+
+<section id="demo-switch">
+<div class="flex flex-col gap-3">
+  <label ui="label" class="flex-row items-center"><input type="checkbox" ui="switch" name="digest" checked> Weekly digest</label>
+  <label ui="label" class="flex-row items-center"><input type="checkbox" ui="switch" name="sound"> Sounds</label>
+</div>
+</section>
+
+<section id="demo-file">
+<label ui="label">Photo <input ui="file fluid" type="file" name="photo"></label>
+</section>
+
+<section id="demo-button">
+<div class="flex flex-wrap items-center gap-2">
+  <button ui="button"><svg ui="icon check"></svg> Save</button>
+  <button ui="button secondary">Secondary</button>
+  <button ui="button success">Success</button>
+  <button ui="button info">Info</button>
+  <button ui="button warn">Warning</button>
+  <button ui="button help">Help</button>
+  <button ui="button danger"><svg ui="icon trash"></svg> Delete</button>
+  <button ui="button contrast">Contrast</button>
+</div>
+</section>
+
+<section id="demo-button-styles">
+<div class="flex flex-col gap-3">
+  <div class="flex flex-wrap items-center gap-2">
+    <button ui="button outlined">Outlined</button>
+    <button ui="button text">Text</button>
+    <a ui="button link" href="/docs/">Link</a>
+    <button ui="button raised">Raised</button>
+    <button ui="button rounded">Rounded</button>
+  </div>
+  <div class="flex flex-wrap items-center gap-2">
+    <button ui="button small">Small</button>
+    <button ui="button">Normal</button>
+    <button ui="button large">Large</button>
+    <button ui="button text secondary"><svg ui="icon pencil"></svg><span ui="tooltip">Edit</span></button>
+    <button ui="button rounded outlined"><svg ui="icon heart"></svg><span class="sr-only">Like</span></button>
+  </div>
+  <button ui="button outlined fluid"><svg ui="icon download"></svg> Export all</button>
+</div>
+</section>
+
+<section id="demo-message">
+<div class="flex flex-col gap-2">
+  <div ui="message">Your trial ends in 3 days.</div>
+  <div ui="message success">The project is saved.</div>
+  <div ui="message warn">This page will be archived tomorrow.</div>
+  <div ui="message error">Sending failed: try again.</div>
+  <div ui="message secondary outlined">Draft saved at 2:02 pm.</div>
+  <p ui="message simple">Simple message, no background.</p>
+</div>
+</section>
+
+<section id="demo-toast">
+<div class="flex flex-col gap-3">
+  <div ui="toast success"><svg ui="icon check-circle"></svg><p>Saved<small>The project was updated.</small></p></div>
+  <dialog ui="toast error sticky" id="failed"><svg ui="icon times-circle"></svg><p>Not saved<small>The server does not answer.</small></p><button ui="button text secondary small" commandfor="failed" command="close"><svg ui="icon times"></svg><span ui="tooltip">Close</span></button></dialog>
+</div>
+</section>
+
+<section id="demo-tag">
+<div class="flex flex-wrap items-center gap-2">
+  <span ui="tag">New</span>
+  <span ui="tag secondary">Draft</span>
+  <span ui="tag success">Published</span>
+  <span ui="tag info">Reviewed</span>
+  <span ui="tag warn">Pending</span>
+  <span ui="tag danger">Rejected</span>
+  <span ui="tag contrast rounded">v0.0.1</span>
+</div>
+</section>
+
+<section id="demo-badge">
+<div class="flex flex-wrap items-center gap-4">
+  <span class="flex items-center gap-2">Messages <span ui="badge">4</span></span>
+  <span class="flex items-center gap-2">Alerts <span ui="badge danger">12</span></span>
+  <span class="flex items-center gap-2">Online <span ui="badge success small"></span></span>
+  <span ui="badge warn large">Beta</span>
+  <span ui="badge contrast xlarge">9</span>
+</div>
+</section>
+
+<section id="demo-avatar">
+<div class="flex items-center gap-3">
+  <span ui="avatar" aria-hidden="true">Ada</span>
+  <span ui="avatar circle" aria-hidden="true">Grace</span>
+  <span ui="avatar large circle" aria-hidden="true">Linus</span>
+  <span ui="avatar xlarge" aria-hidden="true">Barbara</span>
+</div>
+</section>
+
+<section id="demo-progress">
+<div class="flex flex-col gap-3">
+  <label ui="label" for="upload">Upload, 62%</label>
+  <progress ui="progress" id="upload" max="100" value="62">62%</progress>
+  <label ui="label" for="done">Tasks done, 9 of 10</label>
+  <progress ui="progress success small" id="done" max="10" value="9">9 of 10</progress>
+  <label ui="label" for="pending">Waiting for the server</label>
+  <progress ui="progress" id="pending">Pending</progress>
+</div>
+</section>
+
+<section id="demo-meter">
+<div class="grid gap-4 sm:grid-cols-3">
+  <label ui="label">Disk, 30% <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="30">30%</meter></label>
+  <label ui="label">Disk, 80% <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="80">80%</meter></label>
+  <label ui="label">Disk, 96% <meter ui="meter" min="0" max="100" low="70" high="90" optimum="10" value="96">96%</meter></label>
+</div>
+</section>
+
+<section id="demo-dialog">
+<button ui="button danger outlined" commandfor="confirm" command="show-modal"><svg ui="icon trash"></svg> Delete the project</button>
+<dialog ui="dialog" id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">Delete the project?</h2>
+  <p>Its 12 pages and their history go too. This cannot be undone.</p>
+  <footer>
+    <button ui="button text secondary" commandfor="confirm" command="close">Cancel</button>
+    <button ui="button danger" commandfor="confirm" command="close"><svg ui="icon trash"></svg> Delete</button>
+  </footer>
+</dialog>
+</section>
+
+<section id="demo-drawer">
+<button ui="button secondary" commandfor="filters" command="show-modal"><svg ui="icon filter"></svg> Filters</button>
+<dialog ui="drawer right" id="filters" aria-labelledby="filters-title">
+  <h2 id="filters-title">Filters</h2>
+  <form class="flex flex-col gap-4">
+    <label ui="label"><input type="checkbox" ui="switch" name="mine"> My projects only</label>
+    <label ui="label">Search <input ui="input fluid" type="search" name="q"></label>
+    <button ui="button fluid"><svg ui="icon search"></svg> Apply</button>
+  </form>
+  <footer><button ui="button text secondary fluid" commandfor="filters" command="close">Close</button></footer>
+</dialog>
+</section>
+
+<section id="demo-menu">
+<button ui="button outlined secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span> Account <svg ui="icon chevron-down small"></svg></button>
+<div ui="menu" id="account">
+  <p>Ada Lovelace</p>
+  <a href="/settings"><svg ui="icon user"></svg> Profile</a>
+  <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+  <hr>
+  <a href="/"><svg ui="icon sign-out"></svg> Sign out</a>
+</div>
+</section>
+
+<section id="demo-popover">
+<button ui="button text" popovertarget="help"><svg ui="icon question-circle"></svg> What is this?</button>
+<div ui="popover" id="help">
+  <p class="text-sm">A panel that opens next to its button and closes with Escape or a click elsewhere. No script.</p>
+</div>
+</section>
+
+<section id="demo-tooltip">
+<div class="flex flex-wrap items-center gap-2">
+  <button ui="button text secondary"><svg ui="icon share-alt"></svg><span ui="tooltip">Share</span></button>
+  <button ui="button text secondary"><svg ui="icon bookmark"></svg><span ui="tooltip bottom">Keep</span></button>
+  <button ui="button text secondary"><svg ui="icon arrow-left"></svg><span ui="tooltip left">Previous</span></button>
+  <button ui="button text secondary"><svg ui="icon arrow-right"></svg><span ui="tooltip right">Next</span></button>
+</div>
+</section>
+
+<section id="demo-tabs">
+<div ui="tabs">
+  <details name="plan-tabs" open>
+    <summary><svg ui="icon user"></svg> Personal</summary>
+    <p>One seat, every component, community support.</p>
+  </details>
+  <details name="plan-tabs">
+    <summary><svg ui="icon users"></svg> Team</summary>
+    <p>Up to twenty seats, shared themes, a review of every release.</p>
+  </details>
+  <details name="plan-tabs">
+    <summary><svg ui="icon building"></svg> Enterprise</summary>
+    <p>Unlimited seats, single sign-on, a support contract.</p>
+  </details>
+</div>
+</section>
+
+<section id="demo-tabs-nav">
+<nav ui="tabs" aria-label="Settings sections">
+  <a href="/settings" aria-current="page"><svg ui="icon user"></svg> Profile</a>
+  <a href="/settings/alerts"><svg ui="icon bell"></svg> Alerts</a>
+  <a href="/settings/security"><svg ui="icon lock"></svg> Security</a>
+</nav>
+</section>
+
+<section id="demo-accordion">
+<div>
+  <details ui="accordion" name="faq" open>
+    <summary>Does a page send any JavaScript?</summary>
+    <p>No, unless it uses a component with a module: a few kilobytes, on that page only.</p>
+  </details>
+  <details ui="accordion" name="faq">
+    <summary>How do the dialog and the menu open?</summary>
+    <p>With the browser’s own commands: <code>commandfor</code> and <code>popovertarget</code> on a button.</p>
+  </details>
+  <details ui="accordion" name="faq">
+    <summary>And in an older browser?</summary>
+    <p>The dialog opens as a popover, the tabs stack, the menu opens in the middle of the window.</p>
+  </details>
+</div>
+</section>
+
+<section id="demo-breadcrumb">
+<nav ui="breadcrumb" aria-label="Breadcrumb">
+  <ol>
+    <li><a href="/"><svg ui="icon home"></svg><span class="sr-only">Home</span></a></li>
+    <li><a href="/projects">Projects</a></li>
+    <li><span aria-current="page">Showcase site</span></li>
+  </ol>
+</nav>
+</section>
+
+<section id="demo-steps">
+<div class="flex flex-col gap-6">
+  <ol ui="steps">
+    <li><a href="/cart">Cart</a></li>
+    <li><a href="/shipping">Shipping</a></li>
+    <li aria-current="step"><span>Payment</span></li>
+    <li><span>Review</span></li>
+  </ol>
+  <ol ui="steps vertical">
+    <li><span>Account created</span></li>
+    <li aria-current="step"><span>Email confirmed</span></li>
+    <li><span>First project</span></li>
+  </ol>
+</div>
+</section>
+
+<section id="demo-sidenav">
+<nav ui="sidenav" aria-label="Sections" class="max-w-xs">
+  <p>Project</p>
+  <a href="/dashboard" aria-current="page"><svg ui="icon objects-column"></svg> Dashboard</a>
+  <a href="/pages"><svg ui="icon file"></svg> Pages</a>
+  <a href="/calendar"><svg ui="icon calendar"></svg> Calendar</a>
+  <hr>
+  <p>Account</p>
+  <a href="/settings"><svg ui="icon cog"></svg> Settings</a>
+</nav>
+</section>
+
+<section id="demo-datatable">
+<div class="flex flex-col gap-4">
+<table ui="datatable striped hover">
+  <caption class="sr-only">Languages, sorted by the column marked in its header</caption>
+  <thead>
+    <tr><th ui="sort name">Language</th><th ui="sort year" class="text-right">Year</th><th>Creator</th><th>Typing</th></tr>
+  </thead>
+  <tbody>
+    {{#each languages.rows as l}}
+    <tr>
+      <td class="font-medium">{{l.name}}</td>
+      <td class="text-right">{{l.year}}</td>
+      <td>{{l.creator}}</td>
+      <td>{{#if l.typing == 'static'}}<span ui="tag">static</span>{{else}}<span ui="tag secondary">dynamic</span>{{/if}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" ui="empty">No language.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+<nav ui="paginator languages" aria-label="Pages of languages">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> First</a>
+  <a rel="prev"><svg ui="icon angle-left"></svg> Previous</a>
+  <a rel="next">Next <svg ui="icon angle-right"></svg></a>
+</nav>
+</div>
+</section>
+
+<section id="demo-empty">
+<div ui="empty">
+  <svg ui="icon inbox xlarge"></svg>
+  <p class="font-semibold">No message yet</p>
+  <p>Messages from your team will show here.</p>
+  <a ui="button small" href="/invite"><svg ui="icon plus"></svg> Invite someone</a>
+</div>
+</section>
+
+<section id="demo-skeleton">
+<div class="flex flex-col gap-3">
+  <div class="flex items-center gap-3">
+    <div ui="skeleton circle" class="size-12"></div>
+    <div class="flex flex-1 flex-col gap-2">
+      <div ui="skeleton text" class="w-1/2"></div>
+      <div ui="skeleton text" class="w-3/4"></div>
+    </div>
+  </div>
+  <div ui="skeleton" class="h-24 w-full"></div>
+</div>
+</section>
+
+<section id="demo-card">
+<div class="grid gap-4 sm:grid-cols-2">
+  <article ui="card" class="flex flex-col gap-2">
+    <h4 class="text-lg font-semibold">Showcase site</h4>
+    <p class="text-surface-500">12 pages, updated 2 hours ago.</p>
+    <div class="flex gap-2"><span ui="tag success">Published</span><span ui="tag secondary">Team</span></div>
+  </article>
+  <article ui="card" class="flex flex-col gap-2">
+    <h4 class="text-lg font-semibold">Shop</h4>
+    <p class="text-surface-500">48 products, 3 orders to process.</p>
+    <div class="flex gap-2"><span ui="tag warn">Pending</span></div>
+  </article>
+</div>
+</section>
+
+<section id="demo-icons">
+<ul class="grid grid-cols-3 gap-2 sm:grid-cols-6">
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon home large"></svg><code class="text-xs">home</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon search large"></svg><code class="text-xs">search</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon bell large"></svg><code class="text-xs">bell</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon envelope large"></svg><code class="text-xs">envelope</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon calendar large"></svg><code class="text-xs">calendar</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon user large"></svg><code class="text-xs">user</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon users large"></svg><code class="text-xs">users</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon cog large"></svg><code class="text-xs">cog</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon lock large"></svg><code class="text-xs">lock</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon key large"></svg><code class="text-xs">key</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon trash large"></svg><code class="text-xs">trash</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon pencil large"></svg><code class="text-xs">pencil</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon plus large"></svg><code class="text-xs">plus</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon check large"></svg><code class="text-xs">check</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon times large"></svg><code class="text-xs">times</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon filter large"></svg><code class="text-xs">filter</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon download large"></svg><code class="text-xs">download</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon upload large"></svg><code class="text-xs">upload</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon share-alt large"></svg><code class="text-xs">share-alt</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon link large"></svg><code class="text-xs">link</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon heart large"></svg><code class="text-xs">heart</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon star large"></svg><code class="text-xs">star</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon bookmark large"></svg><code class="text-xs">bookmark</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon comments large"></svg><code class="text-xs">comments</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon chart-bar large"></svg><code class="text-xs">chart-bar</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon table large"></svg><code class="text-xs">table</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon database large"></svg><code class="text-xs">database</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon cloud-upload large"></svg><code class="text-xs">cloud-upload</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon globe large"></svg><code class="text-xs">globe</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon map-marker large"></svg><code class="text-xs">map-marker</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon shopping-cart large"></svg><code class="text-xs">shopping-cart</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon credit-card large"></svg><code class="text-xs">credit-card</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon image large"></svg><code class="text-xs">image</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon file-pdf large"></svg><code class="text-xs">file-pdf</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon sun large"></svg><code class="text-xs">sun</code></li>
+  <li class="flex flex-col items-center gap-1 p-2"><svg ui="icon moon large"></svg><code class="text-xs">moon</code></li>
+</ul>
+</section>
+
+<section id="demo-icon-options">
+<div class="flex flex-wrap items-center gap-5 text-2xl">
+  <svg ui="icon heart"></svg>
+  <svg ui="icon heart solid" class="text-red-600"></svg>
+  <svg ui="icon star sharp"></svg>
+  <svg ui="icon star solid" class="text-amber-500"></svg>
+  <svg ui="icon cloud-upload light"></svg>
+  <svg ui="icon cloud-upload bold"></svg>
+  <svg ui="icon bell small"></svg>
+  <svg ui="icon bell xlarge"></svg>
+  <svg ui="icon spinner spin" aria-label="Loading"></svg>
+</div>
+</section>
