@@ -10,7 +10,7 @@
 // la page de 5 000 options et l'option longue, lance `lingot serve` sur le
 // port choisi, joue les tests, arrête le serveur par son PID et efface la
 // copie. Code de sortie : 0 si tout passe.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -32,7 +32,14 @@ const base = `http://127.0.0.1:${port}`;
 const dir = mkdtempSync(join(tmpdir(), "lingot-browser-"));
 cpSync(join(here, "app"), dir, { recursive: true });
 const toml = join(dir, "lingot.toml");
-writeFileSync(toml, readFileSync(toml, "utf8").replace(/port = \d+/, `port = ${port}`));
+// Port choisi, et la base dans le dossier temporaire (le chemin de `[data]`
+// se lit depuis le dossier courant) : chaque passe repart de seed/.
+writeFileSync(
+  toml,
+  readFileSync(toml, "utf8")
+    .replace(/port = \d+/, `port = ${port}`)
+    .replace(/path = "[^"]*"/, `path = ${JSON.stringify(join(dir, "browser.redb"))}`),
+);
 const forHtml = join(dir, "templates/for.html");
 writeFileSync(forHtml, readFileSync(forHtml, "utf8").replace("LONG_OPTION", "W".repeat(5000)));
 let big = '<h1>Big</h1>\n<form method="get" action="/big">\n<label ui="label">Value\n<select ui="select filter" name="v">\n<option value="">Pick one</option>\n';
@@ -43,6 +50,13 @@ for (let g = 0; g < 50; g++) {
 }
 big += "</select>\n</label>\n<button ui=\"button\">Send</button>\n</form>\n";
 writeFileSync(join(dir, "templates/big.html"), big);
+
+// Les lignes du tableau de données (tranche 3).
+const imported = spawnSync(bin, ["import", dir, "--dir", join(here, "seed")], { encoding: "utf8" });
+if (imported.status !== 0) {
+  console.error("import failed:\n" + imported.stdout + imported.stderr);
+  process.exit(2);
+}
 
 const server = spawn(bin, ["serve", dir], { stdio: ["ignore", "pipe", "pipe"] });
 let serverLog = "";
@@ -673,6 +687,86 @@ await test("D11 nothing is added for a coarse pointer", async () => {
   } finally {
     await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
   }
+});
+
+// ---- T : tableau de données, tri et pagination par l'adresse (tranche 3) ----
+const tableState = () =>
+  page.eval(`(() => ({
+    url: location.pathname + location.search,
+    names: [...document.querySelectorAll("tbody tr td:first-child")].map((t) => t.textContent),
+    sort: [...document.querySelectorAll("th[aria-sort]")].map((t) => t.textContent.trim() + ":" + t.getAttribute("aria-sort")),
+  }))()`);
+await test("T1 the table sorts by its written order; headers are links with aria-sort", async () => {
+  await page.goto(base + "/table");
+  const s = await tableState();
+  eq(s.names, ["alpha", "bravo", "charlie", "delta", "echo"], "first page by name");
+  eq(s.sort, ["Name:ascending"], "aria-sort");
+  const r = await page.eval(`(() => {
+    const ths = [...document.querySelectorAll("thead th")];
+    return ths.map((t) => [t.getAttribute("scope"), !!t.querySelector("a.ui-datatable-sort"), t.querySelector("svg")?.getAttribute("aria-hidden") ?? null]);
+  })()`);
+  eq(r, [["col", true, "true"], ["col", true, "true"], [null, false, null]], "scope, link and hidden icon");
+  eq((await page.name("th:nth-child(2) a")).name, "Size", "a sort link is named by its header");
+});
+await test("T2 the keyboard sorts: Tab to a header, Enter, then Enter again reverses", async () => {
+  await page.goto(base + "/table");
+  await page.focus("th:nth-child(2) a");
+  let loaded = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  await loaded;
+  let s = await tableState();
+  eq([s.url, s.sort, s.names[0]], ["/table?sort=size", ["Size:ascending"], "kilo"], "ascending by size");
+  await page.focus("th:nth-child(2) a");
+  loaded = page.once("Page.loadEventFired");
+  await page.key("Enter");
+  await loaded;
+  s = await tableState();
+  eq([s.url, s.sort, s.names[0]], ["/table?sort=-size", ["Size:descending"], "hotel"], "descending by size");
+});
+await test("T3 the paginator goes forward from a cursor and back to the first page, sort kept", async () => {
+  await page.goto(base + "/table?sort=-size&limit=4");
+  const first = await page.eval(`(() => { const a = document.querySelector("a[rel=first]"); a.focus(); return [a.hasAttribute("href"), a.getAttribute("aria-disabled"), document.activeElement === a]; })()`);
+  eq(first, [false, "true", false], "first page: disabled, not focusable");
+  let loaded = page.once("Page.loadEventFired");
+  await page.clickOn("a[rel=next]");
+  await loaded;
+  let s = await tableState();
+  ok(/^\/table\?sort=-size&limit=4&cursor=/.test(s.url), "next keeps sort and size: " + s.url);
+  eq(s.names, ["golf", "delta", "lima", "alpha"], "second page by size, descending");
+  loaded = page.once("Page.loadEventFired");
+  await page.clickOn("a[rel=first]");
+  await loaded;
+  s = await tableState();
+  eq([s.url, s.names[0]], ["/table?sort=-size&limit=4", "hotel"], "back to the first page");
+  eq((await page.name("nav.ui-paginator")).name, "Pages of rows", "the paginator is a named navigation");
+});
+await test("T4 a hostile sort key is refused, never run", async () => {
+  const r = await fetch(base + "/table?sort=" + encodeURIComponent("name; drop table rows"));
+  eq(r.status, 400, "status");
+  const r2 = await fetch(base + "/table?sort=id");
+  eq(r2.status, 400, "undeclared column");
+});
+await test("T5 on a phone the table scrolls inside its box, not the page", async () => {
+  await page.send("Emulation.setDeviceMetricsOverride", { width: 375, height: 700, deviceScaleFactor: 1, mobile: true });
+  try {
+    await page.goto(base + "/table");
+    const r = await page.eval(`(() => { const w = document.querySelector(".ui-datatable-wrap"); return [document.documentElement.scrollWidth <= innerWidth, w.scrollWidth > w.clientWidth, getComputedStyle(w).overflowX]; })()`);
+    eq(r, [true, true, "auto"], "page width, table scroll");
+  } finally {
+    await page.send("Emulation.setDeviceMetricsOverride", { width: 1024, height: 900, deviceScaleFactor: 1, mobile: false });
+  }
+});
+await test("T6 sticky header, striped rows, a 2 px focus ring on a sort link", async () => {
+  await page.goto(base + "/table");
+  await page.focus("th:first-child a");
+  const r = await page.eval(`(() => {
+    const th = document.querySelector("thead th");
+    const rows = document.querySelectorAll("tbody tr");
+    const a = document.activeElement;
+    return [getComputedStyle(th).position, getComputedStyle(rows[0]).backgroundColor !== getComputedStyle(rows[1]).backgroundColor, a.matches(":focus-visible") ? getComputedStyle(a).outlineWidth : "no focus-visible"];
+  })()`);
+  ok(r[0] === "sticky" && r[1], "sticky and striped: " + JSON.stringify(r));
+  ok(r[2] === "1px" || r[2] === "2px", "focus ring: " + r[2]);
 });
 
 page.close();

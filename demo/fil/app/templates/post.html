@@ -61,7 +61,8 @@
   {{else}}
   <p ui="message secondary">{{t 'post.no_replies'}}</p>
   {{/each}}
-  {{#if replies.next_cursor}}
-  <a ui="button outlined" href="/p/{{post.id}}?cursor={{replies.next_cursor}}">{{t 'common.next'}}</a>
-  {{/if}}
+  <nav ui="paginator replies" aria-label="{{t 'common.pages'}}">
+    <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.first'}}</a>
+    <a rel="next">{{t 'common.next'}} <svg ui="icon angle-right"></svg></a>
+  </nav>
 </section>

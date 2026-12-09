@@ -157,24 +157,23 @@ impl<'a> Render<'a> {
         }
     }
 
-    /// Tranche 3 : `?` et la chaîne de requête de la page, sans les
+    /// Tranche 3 : le chemin de la page et sa chaîne de requête, sans les
     /// paramètres `drop` ni ceux que `set` récrit, ni les valeurs vides
     /// (`null` pour la page), puis `set`. Chaque nom et chaque valeur est
     /// décodé puis encodé en pourcent : rien d'autre que `[A-Za-z0-9-._~%=&]`
     /// n'est écrit dans l'attribut.
     fn query(&self, drop: &[String], set: &[(String, QueryValue)], out: &mut String) {
-        out.push('?');
+        // Le chemin de la page (déjà jugé local, `back`), puis la requête.
+        let (path, q) = self.back.split_once('?').unwrap_or((self.back, ""));
+        esc_attr(path, out);
         let mut first = true;
         let mut pair = |k: &str, v: &str, out: &mut String| {
-            if !first {
-                out.push_str("&amp;");
-            }
+            out.push_str(if first { "?" } else { "&amp;" });
             first = false;
             pct_encode(k, out);
             out.push('=');
             pct_encode(v, out);
         };
-        let q = self.back.split_once('?').map_or("", |(_, q)| q);
         for (k, v) in parse_pairs(q).unwrap_or_default() {
             if v.is_empty() || drop.contains(&k) || set.iter().any(|s| s.0 == k) {
                 continue;

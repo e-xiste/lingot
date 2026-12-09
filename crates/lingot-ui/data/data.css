@@ -5,7 +5,10 @@
 
 /* Tableau de données. Lingot l'enveloppe d'un `<div>` qui défile en largeur
    sur un petit écran. */
+/* `position: relative` : une bulle d'aide placée dans une cellule défile
+   avec le tableau au lieu d'élargir la page. */
 .ui-datatable-wrap {
+    position: relative;
     overflow-x: auto;
     max-width: 100%;
 }

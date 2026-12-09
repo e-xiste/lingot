@@ -6,6 +6,7 @@
   <li><p ui="message secondary">{{t 'people.no_following'}}</p></li>
   {{/each}}
 </ul>
-{{#if people.next_cursor}}
-<a ui="button outlined" href="/u/{{profile.handle}}/following?cursor={{people.next_cursor}}">{{t 'common.next'}}</a>
-{{/if}}
+<nav ui="paginator people" aria-label="{{t 'common.pages'}}">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.first'}}</a>
+  <a rel="next">{{t 'common.next'}} <svg ui="icon angle-right"></svg></a>
+</nav>

@@ -19,6 +19,9 @@ error.not_an_image = "Ce fichier n’est pas une image lisible (JPEG, PNG ou Web
 
 common.when = "{at}"
 common.next = "Suivants"
+common.newest = "Plus récents"
+common.first = "Début"
+common.pages = "Pages"
 common.cancel = "Annuler"
 common.older = "Plus anciens"
 

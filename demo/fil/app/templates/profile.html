@@ -33,7 +33,8 @@
   {{else}}
   <p ui="message secondary">{{t 'profile.no_posts'}}</p>
   {{/each}}
-  {{#if posts.next_cursor}}
-  <a ui="button outlined" href="/u/{{profile.handle}}?cursor={{posts.next_cursor}}">{{t 'common.older'}}</a>
-  {{/if}}
+  <nav ui="paginator posts" aria-label="{{t 'common.pages'}}">
+    <a rel="first"><svg ui="icon angle-double-left"></svg> {{t 'common.newest'}}</a>
+    <a rel="next">{{t 'common.older'}} <svg ui="icon angle-right"></svg></a>
+  </nav>
 </section>

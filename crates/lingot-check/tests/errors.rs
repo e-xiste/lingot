@@ -591,6 +591,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
         ("E0518", "", "<input ui=\"input\" name=\"q\">", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         ("E0519", "", "<p class=\"font-blod\">x</p>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         ("E0520", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
+        (
+            "E0410",
+            "view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (nope); policy v: authenticated;",
+            HOME,
+            TOML,
+        ),
+        ("E0522", "", "{{#each notes.rows as n}}<p>{{n.title}}</p>{{/each}}<nav ui=\"paginator notes\" aria-label=\"Pages\"><a rel=\"next\">Next</a></nav>", "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n"),
         ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
         (
             "E0511",
