@@ -2503,6 +2503,18 @@ fn resolve(c: &mut Compiler, env: &TEnv, path: &[String], span: Span) -> Option<
             }
             Some(Resolved::Scalar(Src::RequestLang, ColType::Text))
         }
+        ("request", [_, f]) if f == "theme" => {
+            if !c.ui {
+                c.err(
+                    "E0505",
+                    span,
+                    "`request.theme` is the theme of the request, and the application declares no `[ui]`",
+                    "add `[ui]` to `lingot.toml`, with `themes = \"...\"` for the themes a visitor may choose",
+                );
+                return None;
+            }
+            Some(Resolved::Scalar(Src::RequestTheme, ColType::Text))
+        }
         ("request", [_, f]) if f == "error" => Some(Resolved::Scalar(Src::RequestError, ColType::Text)),
         ("request", [_, f]) if f == "error_field" => Some(Resolved::Scalar(Src::RequestErrorField, ColType::Text)),
         ("request", [_, i, name]) if i == "input" => {

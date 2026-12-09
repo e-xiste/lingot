@@ -56,3 +56,8 @@ policy rows_none: public;
 page "/account" ()
   load rows = rows_none()
   render "account.html" layout "base.html";
+
+-- Tranche 4 : notification présente au chargement (annoncée), infobulle
+-- fermée par Échap, choix du thème côté serveur.
+page "/notice" ()
+  render "notice.html" layout "base.html";

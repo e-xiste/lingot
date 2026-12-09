@@ -8,7 +8,7 @@
 //! a un titre, un `<h1>`, une langue et des images décrites (E0520). Sans
 //! `[ui]`, rien ne change, sauf qu'un attribut `ui` est refusé (E0517).
 
-use crate::ir::{Script, Stylesheet, UiConfig};
+use crate::ir::{Script, Stylesheet, ThemeSheet, UiConfig};
 use lingot_syntax::ast::PageDecl;
 use lingot_syntax::template::{TNode, Template};
 use lingot_syntax::{Diagnostic, Span};
@@ -111,7 +111,11 @@ pub fn stylesheet(
     for m in lingot_ui::scripts::MODULES {
         if usage.classes.contains(m.class) {
             usage.classes.extend(m.classes.iter().map(|c| c.to_string()));
-            usage.components.insert("input".into());
+            // Un module qui crée un champ (liste filtrée, calendrier) en
+            // garde le style ; l'infobulle et la notification n'en créent pas.
+            if m.classes.contains(&"ui-inputtext") || m.name == "datepicker" {
+                usage.components.insert("input".into());
+            }
             let js = m.js.as_bytes().to_vec();
             let hash = format!("{:016x}", sheet::fnv1a(&js));
             scripts.push(Script {
@@ -127,60 +131,127 @@ pub fn stylesheet(
     if errs.len() > before {
         return None;
     }
-    let conf = sheet::Config {
-        theme: cfg.theme.clone(),
-        primary: cfg.primary.clone(),
-        mode,
-    };
     let at = Span::new(toml_file, cfg.line, 1);
-    let built = match sheet::build(&conf, &usage) {
-        Ok(s) => s,
-        Err(e) => {
-            errs.push(Diagnostic::new(
-                "E0130",
-                "lingot.toml",
-                at,
-                format!("the theme `{}` does not resolve: {e}", cfg.theme),
-                "this is a defect of Lingot's theme data: report it; meanwhile choose another `primary`",
-            ));
-            return None;
-        }
-    };
-    let css = built.css.into_bytes();
-    let gzip = lingot_ui::gzip::gzip(&css);
-    if css.len() > cfg.max_css_bytes || gzip.len() > cfg.max_css_gzip_bytes {
-        let (what, size, max, key) = if css.len() > cfg.max_css_bytes {
-            ("", css.len(), cfg.max_css_bytes, "max_css_bytes")
-        } else {
-            (" compressed", gzip.len(), cfg.max_css_gzip_bytes, "max_css_gzip_bytes")
-        };
+    // Tranche 4 : un thème offert en plus ne répète pas le thème par défaut.
+    if let Some(dup) = cfg.themes.iter().find(|t| **t == cfg.theme) {
         errs.push(Diagnostic::new(
-            "E0521",
+            "E0130",
             "lingot.toml",
             at,
-            format!("the stylesheet weighs {size} bytes{what}, over the budget of {max} bytes"),
-            format!(
-                "use fewer distinct utility classes (one spacing scale, a few colors) or fewer components; raise `[ui] {key}` only if the pages need it ({} now)",
-                counted(usage.components.len(), "component", "components") + ", "
-                    + &counted(usage.utilities.len(), "utility class", "utility classes")
-            ),
+            format!("theme `{dup}` is both `theme` and one of `themes`"),
+            "`theme` is the default; `themes` lists only the other themes a visitor may choose",
         ));
         return None;
     }
-    let path = format!("{SHEET_PREFIX}{}.css", built.hash);
+    // Un lien `/_lingot/theme/<nom>` nomme un thème offert.
+    let offered: Vec<&str> = std::iter::once(cfg.theme.as_str())
+        .chain(cfg.themes.iter().map(|t| t.as_str()))
+        .collect();
+    for name in &names {
+        let (t, f) = &templates[*name];
+        for (theme, sp) in &t.themes {
+            if !offered.contains(&theme.as_str()) {
+                let list: Vec<String> = offered.iter().map(|o| format!("`{o}`")).collect();
+                errs.push(Diagnostic::new(
+                    "E0517",
+                    &file_of(*f),
+                    *sp,
+                    format!(
+                        "theme link names `{}`, which the application does not offer",
+                        lingot_ui::shown(theme)
+                    ),
+                    if lingot_ui::theme::THEMES.contains(&theme.as_str()) {
+                        format!(
+                            "offer it in `lingot.toml`: `[ui] themes = \"{theme}\"` (offered now: {})",
+                            list.join(", ")
+                        )
+                    } else {
+                        format!("name an offered theme: {}", list.join(", "))
+                    },
+                ));
+            }
+        }
+    }
+    if errs.len() > before {
+        return None;
+    }
+    // La feuille de chaque thème offert : mêmes composants, mêmes classes,
+    // même budget.
+    let mut built_all = Vec::with_capacity(offered.len());
+    for theme in &offered {
+        let conf = sheet::Config {
+            theme: theme.to_string(),
+            primary: cfg.primary.clone(),
+            mode,
+        };
+        let built = match sheet::build(&conf, &usage) {
+            Ok(s) => s,
+            Err(e) => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    "lingot.toml",
+                    at,
+                    format!("the theme `{theme}` does not resolve: {e}"),
+                    "this is a defect of Lingot's theme data: report it; meanwhile choose another `primary`",
+                ));
+                return None;
+            }
+        };
+        let css = built.css.into_bytes();
+        let gzip = lingot_ui::gzip::gzip(&css);
+        if css.len() > cfg.max_css_bytes || gzip.len() > cfg.max_css_gzip_bytes {
+            let (what, size, max, key) = if css.len() > cfg.max_css_bytes {
+                ("", css.len(), cfg.max_css_bytes, "max_css_bytes")
+            } else {
+                (" compressed", gzip.len(), cfg.max_css_gzip_bytes, "max_css_gzip_bytes")
+            };
+            let of = if offered.len() > 1 {
+                format!(" of theme `{theme}`")
+            } else {
+                String::new()
+            };
+            errs.push(Diagnostic::new(
+                "E0521",
+                "lingot.toml",
+                at,
+                format!("the stylesheet{of} weighs {size} bytes{what}, over the budget of {max} bytes"),
+                format!(
+                    "use fewer distinct utility classes (one spacing scale, a few colors) or fewer components; raise `[ui] {key}` only if the pages need it ({} now)",
+                    counted(usage.components.len(), "component", "components") + ", "
+                        + &counted(usage.utilities.len(), "utility class", "utility classes")
+                ),
+            ));
+            return None;
+        }
+        built_all.push((theme.to_string(), built.hash, css, gzip));
+    }
+    let mut built_all = built_all.into_iter();
+    let (theme, hash, css, gzip) = built_all.next()?;
+    let path = format!("{SHEET_PREFIX}{hash}.css");
     let link = format!("<link rel=\"stylesheet\" href=\"{path}\">");
     for (t, _) in templates.values_mut() {
         if t.seo.head_end {
             link_before_head_end(&mut t.nodes, &link);
         }
     }
+    let themes = built_all
+        .map(|(name, hash, css, gzip)| ThemeSheet {
+            name,
+            path: format!("{SHEET_PREFIX}{hash}.css"),
+            etag: format!("\"{hash}\""),
+            css,
+            gzip,
+        })
+        .collect();
     Some(Stylesheet {
-        etag: format!("\"{}\"", built.hash),
+        etag: format!("\"{hash}\""),
         path,
         css,
         gzip,
         scripts,
         heaviest_page_js: None,
+        theme,
+        themes,
     })
 }
 

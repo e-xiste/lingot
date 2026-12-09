@@ -25,7 +25,11 @@ fn pager(links: &str) -> String {
 #[test]
 fn b3_a_calendar_has_no_step_and_date_bounds_in_order() {
     let cal = |attrs: &str| {
-        format!(r#"<label ui="label">Day <input ui="input calendar" type="date" name="d" {attrs}></label>"#)
+        // Tranche 4 (9 décembre 2026), changement délibéré : le bouton du
+        // calendrier est nommé par `data-calendar-label`, désormais exigé.
+        format!(
+            r#"<label ui="label">Day <input ui="input calendar" type="date" name="d" data-calendar-label="Pick" {attrs}></label>"#
+        )
     };
     ok(&cal(r#"min="2026-12-07" max="2027-01-31""#));
     ok(&cal(r#"min="{{params.from}}" max="2027-01-31""#));
@@ -103,11 +107,12 @@ fn b8_a_progress_bar_without_label_is_named_as_such() {
 
 #[test]
 fn b3_a_label_names_one_field() {
+    // Tranche 4, changement délibéré : `data-calendar-label` exigé.
     ok(
-        r#"<label ui="label">From <input ui="input calendar" type="date" name="a"></label><label ui="label">To <input ui="input calendar" type="date" name="b"></label>"#,
+        r#"<label ui="label">From <input ui="input calendar" type="date" name="a" data-calendar-label="Pick"></label><label ui="label">To <input ui="input calendar" type="date" name="b" data-calendar-label="Pick"></label>"#,
     );
     refused(
-        r#"<label ui="label">From to <input ui="input calendar" type="date" name="a"> <input ui="input calendar" type="date" name="b"></label>"#,
+        r#"<label ui="label">From to <input ui="input calendar" type="date" name="a" data-calendar-label="Pick"> <input ui="input calendar" type="date" name="b" data-calendar-label="Pick"></label>"#,
         "E0518",
         "a second field inside the same `<label>`",
     );

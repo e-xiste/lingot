@@ -667,6 +667,22 @@ mod tests {
             ("form.field.placeholder.color".into(), "form.field.background".into()),
             ("form.field.color".into(), "form.field.background".into()),
         ];
+        // États choisis (pas des appuis) : l'onglet ouvert, l'en-tête
+        // d'accordéon ouvert, l'étape courante, la colonne triée.
+        for (fg, bg) in [
+            ("tabs.tab.active.color", "tabs.tab.background"),
+            ("accordion.header.active.color", "accordion.header.active.background"),
+            ("steps.item.label.active.color", "content.background"),
+            ("steps.item.number.active.color", "steps.item.number.active.background"),
+            (
+                "datatable.header.cell.selected.color",
+                "datatable.header.cell.selected.background",
+            ),
+        ] {
+            if known(fg) && known(bg) {
+                pairs.push((fg.into(), bg.into()));
+            }
+        }
         for key in &read {
             let Some(base) = key.strip_suffix(".color") else {
                 continue;

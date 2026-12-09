@@ -160,6 +160,8 @@ pub struct Compiler<'a> {
     /// La règle `operator` est admise : `lingot.toml` a une section
     /// `[operator]`.
     pub operator: bool,
+    /// L'application déclare `[ui]` : `request.theme` existe (tranche 4).
+    pub ui: bool,
     /// Valeur `redirect` d'une action en cours de compilation : `||` y
     /// accepte un `id`, pour écrire le chemin de la ligne créée.
     pub link: bool,

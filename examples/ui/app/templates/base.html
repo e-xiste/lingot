@@ -18,7 +18,15 @@
         <a ui="button text secondary" href="/booking"><svg ui="icon calendar"></svg> Dates</a>
         <a ui="button text secondary" href="/settings"><svg ui="icon sliders-h"></svg> Settings</a>
       </nav>
-      <a ui="button text secondary" class="ml-auto md:ml-0" href="/settings"><svg ui="icon bell"></svg><span ui="tooltip bottom">Notifications</span></a>
+      <button ui="button text secondary" class="ml-auto md:ml-0" popovertarget="theme"><svg ui="icon palette"></svg><span class="sr-only">Theme</span><span ui="tooltip bottom">Theme: {{request.theme}}</span></button>
+      <div ui="menu end" id="theme">
+        <p>Theme</p>
+        <a href="/_lingot/theme/aura?then={{request.target}}">Aura</a>
+        <a href="/_lingot/theme/lara?then={{request.target}}">Lara</a>
+        <a href="/_lingot/theme/material?then={{request.target}}">Material</a>
+        <a href="/_lingot/theme/nora?then={{request.target}}">Nora</a>
+      </div>
+      <a ui="button text secondary" href="/settings"><svg ui="icon bell"></svg><span ui="tooltip bottom">Notifications</span></a>
       <button ui="button text secondary" popovertarget="account"><span ui="avatar circle" aria-hidden="true">Ada</span><svg ui="icon chevron-down small"></svg><span class="sr-only">Account</span></button>
       <div ui="menu end" id="account">
         <p>Ada Lovelace</p>

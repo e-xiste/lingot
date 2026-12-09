@@ -136,6 +136,9 @@ pub struct Live {
     /// Modules des composants (tranche 2), bruts et compressés, dans
     /// l'ordre de `Stylesheet::scripts`.
     scripts: Vec<(Bytes, Bytes)>,
+    /// Feuilles des autres thèmes offerts (tranche 4), brutes et
+    /// compressées, dans l'ordre de `Stylesheet::themes`.
+    theme_sheets: Vec<(Bytes, Bytes)>,
     /// Accès de l'opérateur, si `lingot.toml` a une section `[operator]`.
     gate: Option<Gate>,
     /// Valeurs des `secret('NOM')` des effets, par nom. Jamais écrites,
@@ -231,10 +234,17 @@ impl Live {
             .flat_map(|s| s.scripts.iter())
             .map(|m| (Bytes::copy_from_slice(&m.js), Bytes::copy_from_slice(&m.gzip)))
             .collect();
+        let theme_sheets = program
+            .stylesheet
+            .iter()
+            .flat_map(|s| s.themes.iter())
+            .map(|t| (Bytes::copy_from_slice(&t.css), Bytes::copy_from_slice(&t.gzip)))
+            .collect();
         Live {
             stylesheet,
             stylesheet_gzip,
             scripts,
+            theme_sheets,
             routes: Arc::new(crate::monitor::Routes::new(&program)),
             topics: Arc::new(crate::live::Topics::new(&program)),
             program: Arc::new(program),
@@ -585,6 +595,99 @@ fn stylesheet(live: &Live, headers: &HeaderMap) -> Resp {
         &live.stylesheet,
         &live.stylesheet_gzip,
     )
+}
+
+/// Feuille d'un autre thème offert (tranche 4) : servie comme la feuille
+/// par défaut.
+fn theme_sheet(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
+    let (Some(t), Some((raw, gz))) = (
+        live.program.stylesheet.as_ref().and_then(|s| s.themes.get(i)),
+        live.theme_sheets.get(i),
+    ) else {
+        return error_why(StatusCode::NOT_FOUND, "no_route", "");
+    };
+    immutable(headers, &t.etag, "text/css; charset=utf-8", raw, gz)
+}
+
+/// Cookie du thème choisi (tranche 4) : le nom d'un thème offert.
+pub const THEME_COOKIE: &str = "lingot_theme";
+
+/// Le thème d'une requête : rang dans `Stylesheet::offered`. Le cookie
+/// `lingot_theme` s'il nomme un thème offert, sinon `[ui] theme` (0).
+fn request_theme(program: &Program, headers: &HeaderMap) -> usize {
+    let Some(sheet) = program.stylesheet.as_ref().filter(|s| !s.themes.is_empty()) else {
+        return 0;
+    };
+    cookie(cookie_header(headers), THEME_COOKIE)
+        .and_then(|c| sheet.offered().position(|t| t == c))
+        .unwrap_or(0)
+}
+
+/// Une page rendue lie la feuille du thème de la requête (tranche 4) : le
+/// lien écrit à la vérification nomme celle du thème par défaut ; il est
+/// remplacé, une fois, par celle du thème choisi. Avec des thèmes offerts,
+/// la page dépend du cookie : `Vary: Cookie`.
+fn with_theme(program: &Program, theme: usize, body: String) -> String {
+    let Some(sheet) = program.stylesheet.as_ref() else {
+        return body;
+    };
+    let Some(t) = theme.checked_sub(1).and_then(|i| sheet.themes.get(i)) else {
+        return body;
+    };
+    body.replacen(
+        &format!("<link rel=\"stylesheet\" href=\"{}\">", sheet.path),
+        &format!("<link rel=\"stylesheet\" href=\"{}\">", t.path),
+        1,
+    )
+}
+
+fn vary_theme(program: &Program, resp: &mut Resp) {
+    if program.stylesheet.as_ref().is_some_and(|s| !s.themes.is_empty()) {
+        resp.headers_mut()
+            .append(header::VARY, HeaderValue::from_static("Cookie"));
+    }
+}
+
+/// `GET /_lingot/theme/<nom>?then=/chemin` (tranche 4) : retient le thème
+/// choisi (cookie `lingot_theme`, un an) et renvoie vers `then`, comme le
+/// choix de la langue. Une préférence d'affichage : ni écriture en base, ni
+/// jeton CSRF.
+fn choose_theme(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Resp {
+    let Some(name) = live
+        .program
+        .stylesheet
+        .as_ref()
+        .and_then(|s| s.offered().nth(idx))
+        .map(str::to_string)
+    else {
+        return error_page(StatusCode::NOT_FOUND);
+    };
+    let Some(pairs) = parse_pairs(query) else {
+        return error_why(
+            StatusCode::BAD_REQUEST,
+            "bad_query",
+            "the query string is not valid percent-encoded UTF-8",
+        );
+    };
+    if let Some((k, _)) = pairs.iter().find(|(k, _)| k != "then") {
+        let k: String = k
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .take(40)
+            .collect();
+        return error_why(
+            StatusCode::BAD_REQUEST,
+            "bad_query",
+            &format!("unknown parameter `{k}`: the only parameter is `then`, a local path such as `?then=/account`"),
+        );
+    }
+    let then = last(&pairs, "then")
+        .and_then(crate::text::local_location)
+        .unwrap_or_else(|| "/".into());
+    let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
+    let mut r = redirect(&then);
+    set_cookie(&mut r, THEME_COOKIE, &name, crate::lang::LANG_COOKIE_SECONDS, secure);
+    r
 }
 
 /// Module d'un composant (tranche 2) : servi comme la feuille, nom à
@@ -1633,6 +1736,7 @@ impl App {
             String::new()
         };
         let lang = request_lang(program, headers);
+        let theme = request_theme(program, headers);
         let body = Render {
             program,
             enums: &live.enums,
@@ -1650,11 +1754,14 @@ impl App {
             slot: &main,
             csrf: &csrf,
             lang,
+            theme,
         }
         .template(&el.template, el.nvars);
+        let body = with_theme(program, theme, body);
         let (parts, _) = resp.into_parts();
         let mut out = Response::from_parts(parts, Full::new(Bytes::from(body)));
         content_language(program, lang, &mut out);
+        vary_theme(program, &mut out);
         if let Some(a) = new_anon {
             set_cookie(
                 &mut out,
@@ -1830,6 +1937,11 @@ impl App {
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
             Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
             Found::Hit(Target::UiScript(i), _) => ui_script(&live, i, req.headers()),
+            Found::Hit(Target::ThemeSheet(i), _) => theme_sheet(&live, i, req.headers()),
+            Found::Hit(Target::Theme(i), _) => {
+                let query = req.uri().query().unwrap_or("");
+                choose_theme(&live, i, query, req.headers())
+            }
             Found::Hit(Target::DevStatus, _) => {
                 if self.dev {
                     let err = self.dev_error();
@@ -2325,6 +2437,7 @@ impl App {
             format!("{path}?{query}")
         };
         let lang = request_lang(program, headers);
+        let theme = request_theme(program, headers);
         let body = Render {
             program,
             enums: &live.enums,
@@ -2342,8 +2455,10 @@ impl App {
             slot: "",
             csrf: &csrf,
             lang,
+            theme,
         }
         .page(page);
+        let body = with_theme(program, theme, body);
         let body = if program.live {
             crate::live::with_script(body)
         } else {
@@ -2352,6 +2467,7 @@ impl App {
         let body = with_ui_scripts(program, body);
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
         content_language(program, lang, &mut resp);
+        vary_theme(program, &mut resp);
         if let Some(a) = new_anon {
             set_cookie(
                 &mut resp,

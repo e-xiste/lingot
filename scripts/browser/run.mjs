@@ -522,7 +522,9 @@ await test("D3 Enter chooses, writes YYYY-MM-DD and fires input then change", as
   const s = await dp();
   eq([s.value, s.open, s.button, s.changes], ["2026-03-16", false, true, ["input:2026-03-16", "change:2026-03-16"]], "chosen");
   const b = await page.name(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
-  eq(b.name, "Check-in, Monday, March 16, 2026", "button name");
+  // Tranche 4 (9 décembre 2026), changement délibéré : le bouton est nommé
+  // par `data-calendar-label`, plus par le libellé du champ.
+  eq(b.name, "Choose the check-in date, Monday, March 16, 2026", "button name");
   await page.clickOn("#send");
   await page.once("Page.loadEventFired");
   eq(await page.eval("document.getElementById('got').textContent"), "2026-03-16|", "sent value");
@@ -616,7 +618,9 @@ await test("D7 French names and Monday first; Sunday first in en-US", async () =
   // suivante mène à avril.
   eq(fr, ["lundi", "dimanche", "mars 2026", "mars 2026", "avril 2026", "aujourd’hui"], "French");
   const b = await page.name(".ui-datepicker-button");
-  eq(b.name, "Arrivée, dimanche 15 mars 2026", "button name");
+  // Tranche 4 (9 décembre 2026), changement délibéré : le bouton est nommé
+  // par `data-calendar-label`, plus par le libellé du champ.
+  eq(b.name, "Choisir la date d’arrivée, dimanche 15 mars 2026", "button name");
   await dates("en");
   const en = await page.eval(`[...document.querySelector("table").querySelectorAll("th")].map((t) => t.textContent)`);
   eq(en, ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], "en-US headers");
@@ -641,7 +645,9 @@ await test("D8 reset brings the value and the button name back", async () => {
   await new Promise((r) => setTimeout(r, 50));
   eq((await dp()).value, "2026-03-15", "value");
   const b = await page.name(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
-  eq(b.name, "Check-in, Sunday, March 15, 2026", "button name");
+  // Tranche 4 (9 décembre 2026), changement délibéré : le bouton est nommé
+  // par `data-calendar-label`, plus par le libellé du champ.
+  eq(b.name, "Choose the check-in date, Sunday, March 15, 2026", "button name");
   await page.clickOn(".ui-datepicker-wrap:has(#a) .ui-datepicker-button");
   eq((await dp()).on, "March 2026|15", "calendar");
 });
@@ -914,6 +920,92 @@ await test("U2 on a phone the empty state of a wide table stays on screen", asyn
     const after = await page.eval(`(() => { const w = document.querySelector(".ui-datatable-wrap").getBoundingClientRect(); const e = document.querySelector("td.ui-empty a").getBoundingClientRect(); return e.left >= w.left - 0.5 && e.right <= w.right + 0.5; })()`);
     eq(after, true, "still visible when the table scrolls");
   });
+});
+
+// ---- V : tranche 4 (9 décembre 2026) ----
+await test("V1 Escape hides the tooltip shown by focus; it comes back on the next focus", async () => {
+  await page.goto(base + "/notice");
+  await page.focus("#tip");
+  const shown = () =>
+    page.eval(`(() => { const t = document.querySelector("#tip .ui-tooltip"); return getComputedStyle(t).visibility !== "hidden" && getComputedStyle(t).opacity !== "0" && t.getBoundingClientRect().width > 20; })()`);
+  // `page.focus` ne montre pas `:focus-visible` : la touche Tab, si.
+  await page.eval(`document.activeElement.blur()`);
+  await page.eval(`document.querySelector("h1").tabIndex = -1, document.querySelector("h1").focus()`);
+  await page.key("Tab");
+  eq(await page.eval(`document.activeElement.id`), "tip", "focused by Tab");
+  await new Promise((r) => setTimeout(r, 250));
+  eq(await shown(), true, "shown on focus");
+  await page.key("Escape");
+  await new Promise((r) => setTimeout(r, 250));
+  eq([await shown(), await page.eval(`document.activeElement.id`)], [false, "tip"], "hidden, focus kept");
+  eq((await page.name("#tip")).name, "Delete this item", "the button keeps its name");
+  await page.key("Tab", { modifiers: 8 });
+  await page.key("Tab");
+  await new Promise((r) => setTimeout(r, 250));
+  eq(await shown(), true, "back on the next focus");
+});
+await test("V2 a toast present at load is announced in a live region", async () => {
+  await page.goto(base + "/notice");
+  const before = await page.eval(`[...document.querySelectorAll(".ui-toast-announce")].map((r) => [r.getAttribute("role"), r.textContent])`);
+  eq(before, [["status", ""]], "an empty status region first");
+  await new Promise((r) => setTimeout(r, 450));
+  const after = await page.eval(`(() => { const r = document.querySelector(".ui-toast-announce"); const b = r.getBoundingClientRect(); return [r.textContent, b.width <= 1 && b.height <= 1]; })()`);
+  eq(after[1], true, "visually hidden");
+  ok(/^Saved\.\s*Your settings are kept\.$/.test(after[0]), "announced text: " + after[0]);
+});
+await test("V3 the calendar button is named by data-calendar-label; the page is inert while it is open", async () => {
+  await dates();
+  const inert = () =>
+    page.eval(`[document.querySelector("header").inert, document.querySelector("#send").closest("[inert]") !== null, document.querySelector("#a").closest("[inert]") !== null, document.querySelector(".ui-datepicker-wrap:has(#a) .ui-datepicker-button").closest("[inert]") !== null]`);
+  eq(await inert(), [true, true, false, false], "open: the page is inert, the field and its button are not");
+  await page.key("Escape");
+  eq(await inert(), [false, false, false, false], "closed: nothing is inert");
+  eq(await page.eval(`document.querySelectorAll("[inert]").length`), 0, "no inert left");
+  eq((await page.name(".ui-datepicker-wrap:has(#b) .ui-datepicker-button")).name, "Choose a free day", "an empty field: the label alone");
+});
+await test("V4 the previous page link walks back without a gap or a duplicate", async () => {
+  await page.goto(base + "/table?sort=-size&limit=4");
+  const prev0 = await page.eval(`(() => { const a = document.querySelector("a[rel=prev]"); return [a.hasAttribute("href"), a.getAttribute("aria-disabled")]; })()`);
+  eq(prev0, [false, "true"], "first page: no previous");
+  const pages = [(await tableState()).names];
+  for (;;) {
+    const has = await page.eval(`document.querySelector("a[rel=next]").hasAttribute("href")`);
+    if (!has) break;
+    const loaded = page.once("Page.loadEventFired");
+    await page.clickOn("a[rel=next]");
+    await loaded;
+    pages.push((await tableState()).names);
+  }
+  ok(pages.length >= 3, "at least three pages: " + pages.length);
+  const all = pages.flat();
+  eq(new Set(all).size, all.length, "no duplicate going forward");
+  for (let i = pages.length - 2; i >= 0; i--) {
+    const loaded = page.once("Page.loadEventFired");
+    await page.clickOn("a[rel=prev]");
+    await loaded;
+    const s = await tableState();
+    eq(s.names, pages[i], "page " + i + " going back");
+    eq(s.sort, ["Size:descending"], "sort kept");
+  }
+  eq(await page.eval(`document.querySelector("a[rel=prev]").hasAttribute("href")`), false, "back at the start");
+});
+await test("V5 the theme is chosen on the server by a link, without script", async () => {
+  await page.goto(base + "/notice");
+  const sheet = () => page.eval(`[document.querySelector("link[rel=stylesheet]").getAttribute("href"), document.getElementById("theme").textContent, document.querySelectorAll("script:not([src])").length]`);
+  const [aura, t0] = await sheet();
+  eq(t0, "aura", "default theme");
+  let loaded = page.once("Page.loadEventFired");
+  await page.clickOn("#to-lara");
+  await loaded;
+  const [lara, t1] = await sheet();
+  eq([t1, await page.eval("location.pathname")], ["lara", "/notice"], "lara, same page");
+  ok(lara !== aura, "another stylesheet");
+  const ok2 = await page.eval(`fetch(document.querySelector("link[rel=stylesheet]").href).then((r) => r.status)`);
+  eq(ok2, 200, "lara stylesheet served");
+  loaded = page.once("Page.loadEventFired");
+  await page.clickOn("#to-aura");
+  await loaded;
+  eq((await sheet()).slice(0, 2), [aura, "aura"], "back to aura");
 });
 
 page.close();

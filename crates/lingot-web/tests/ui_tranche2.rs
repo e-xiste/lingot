@@ -134,12 +134,17 @@ async fn the_filtered_list_module_goes_only_with_its_pages() {
         path.starts_with("/_lingot/ui/combobox.") && path.ends_with(".js"),
         "{path}"
     );
-    // Un seul module, juste avant `</body>`, et aucun script en ligne.
-    assert_eq!(html.matches("<script").count(), 1, "{html}");
+    // Les modules juste avant `</body>`, et aucun script en ligne.
+    // Tranche 4 (9 décembre 2026), changement délibéré : l'infobulle de la
+    // page a son module (Échap la cache), servi après celui de la liste.
+    assert_eq!(html.matches("<script").count(), 2, "{html}");
     assert!(
-        html.contains(&format!("<script type=\"module\" src=\"{path}\"></script></body>")),
+        html.contains(&format!(
+            "<script type=\"module\" src=\"{path}\"></script><script type=\"module\" src=\"/_lingot/ui/tooltip."
+        )),
         "{html}"
     );
+    assert!(html.ends_with(".js\"></script></body></html>"), "{html}");
     assert_eq!(
         page.header("content-security-policy"),
         Some("default-src 'self'; frame-ancestors 'none'")

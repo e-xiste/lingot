@@ -14,6 +14,12 @@ pub enum Target {
     /// Feuille de style d'une application `[ui]` :
     /// `GET /_lingot/ui/<empreinte>.css`.
     Stylesheet,
+    /// Feuille d'un autre thème offert (`[ui] themes`, tranche 4) :
+    /// `GET /_lingot/ui/<empreinte>.css`.
+    ThemeSheet(usize),
+    /// Choix du thème `i` de `Stylesheet::offered` (tranche 4) :
+    /// `GET /_lingot/theme/<nom>`.
+    Theme(usize),
     /// Module d'un composant `[ui]` (tranche 2) :
     /// `GET /_lingot/ui/<nom>.<empreinte>.js`.
     UiScript(usize),
@@ -161,6 +167,28 @@ impl Router {
                 false,
                 Target::Stylesheet,
             );
+        }
+        if let Some(sheet) = &p.stylesheet
+            && !sheet.themes.is_empty()
+        {
+            for (i, t) in sheet.themes.iter().enumerate() {
+                if let Some(name) = t.path.strip_prefix("/_lingot/ui/") {
+                    r.add(
+                        &[Some("_lingot"), Some("ui"), Some(name)],
+                        Method::Get,
+                        false,
+                        Target::ThemeSheet(i),
+                    );
+                }
+            }
+            for (i, name) in sheet.offered().enumerate() {
+                r.add(
+                    &[Some("_lingot"), Some("theme"), Some(name)],
+                    Method::Get,
+                    false,
+                    Target::Theme(i),
+                );
+            }
         }
         for (i, s) in p.stylesheet.iter().flat_map(|s| s.scripts.iter()).enumerate() {
             if let Some(name) = s.path.strip_prefix("/_lingot/ui/") {

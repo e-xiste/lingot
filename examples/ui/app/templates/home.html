@@ -1,7 +1,7 @@
 {{#if params.country}}<dialog ui="toast success sticky" id="saved"><svg ui="icon check-circle"></svg><p>Saved<small>Shipping to {{params.country}}, plan {{params.plan}}.</small></p><button ui="button text secondary small" commandfor="saved" command="close"><svg ui="icon times"></svg><span ui="tooltip">Close</span></button></dialog>{{/if}}
 <div class="flex flex-col gap-2">
   <h1 class="text-3xl font-bold">Interface components</h1>
-  <p class="text-surface-500 dark:text-surface-400">ExhaustiveUI's Aura theme, written as native HTML by Lingot. One module of JavaScript, for the filtered list.</p>
+  <p class="text-surface-500 dark:text-surface-400">ExhaustiveUI's themes (now {{request.theme}}: choose another with the palette button), written as native HTML by Lingot. JavaScript only for the filtered list, the calendar and two small accessibility helpers.</p>
 </div>
 
 <section ui="card" class="flex flex-col gap-4" aria-labelledby="icons-title">

@@ -184,6 +184,9 @@ pub struct Template {
     /// Langues nommées par un lien `/_lingot/lang/<code>` : (code,
     /// position). Le vérificateur exige une langue déclarée (E0515).
     pub langs: Vec<(String, Span)>,
+    /// Thèmes nommés par un lien `/_lingot/theme/<nom>` (tranche 4) : (nom,
+    /// position). Le vérificateur exige un thème offert par `[ui]`.
+    pub themes: Vec<(String, Span)>,
     /// Chaque balise `<html>` : porte-t-elle exactement
     /// `lang="{{request.lang}}"` ? Exigé d'une application qui déclare
     /// `[i18n]` (E0515).
@@ -426,6 +429,7 @@ struct P<'a> {
     oidc: Vec<(String, Span)>,
     messages: Vec<(String, Span)>,
     langs: Vec<(String, Span)>,
+    themes: Vec<(String, Span)>,
     html: Vec<(bool, Span)>,
     texts: Vec<(String, Span)>,
     deferred_texts: Vec<(String, String, Span)>,
@@ -653,6 +657,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         oidc: Vec::new(),
         messages: Vec::new(),
         langs: Vec::new(),
+        themes: Vec::new(),
         html: Vec::new(),
         texts: Vec::new(),
         deferred_texts: Vec::new(),
@@ -727,6 +732,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
             oidc: p.oidc,
             messages: p.messages,
             langs: p.langs,
+            themes: p.themes,
             html: p.html,
             texts: p.texts,
             deferred_texts: p.deferred_texts,
@@ -1306,6 +1312,8 @@ impl<'a> P<'a> {
         // `min` et `max` (valeur littérale, `Some(None)` si interpolée) : les
         // bornes d'un calendrier (rapport n° 48, B3).
         let mut bounds: (Option<Option<String>>, Option<Option<String>>) = (None, None);
+        // `data-calendar-label` (tranche 4) : présent, et son texte non vide.
+        let mut calendar_label: Option<bool> = None;
         // `class` écrits sur la balise, et `class` sans valeur (B2).
         let mut class_count = 0usize;
         // Classes de cette balise : à partir de ce rang dans `self.classes`.
@@ -1659,6 +1667,9 @@ impl<'a> P<'a> {
             }
             if attr == "aria-labelledby" {
                 labelledby = Some(literal_value.as_deref().and_then(decode_attr));
+            }
+            if attr == "data-calendar-label" {
+                calendar_label = Some(has_value && filled());
             }
             if attr == "aria-current" {
                 aria_current = Some(literal_value.as_deref().and_then(decode_attr));
@@ -2052,6 +2063,28 @@ impl<'a> P<'a> {
                         format!("`min=\"{lo}\"` is after `max=\"{hi}\"` on a calendar"),
                         "swap them: no day could be chosen",
                     );
+                }
+                // Tranche 4 : le bouton qui ouvre le calendrier est nommé par
+                // l'application (dans la langue de la page), jamais par un
+                // texte écrit dans Lingot.
+                match calendar_label {
+                    Some(true) => {}
+                    Some(false) => {
+                        return self.fail(
+                            "E0518",
+                            *sp,
+                            "`data-calendar-label` is empty",
+                            "write what the button does, in the language of the page: `data-calendar-label=\"Choose the arrival date\"` (or a message, `data-calendar-label=\"{{t 'booking.pick_arrival'}}\"`)",
+                        );
+                    }
+                    None => {
+                        return self.fail(
+                            "E0518",
+                            *sp,
+                            "the button of a calendar has no name",
+                            "name it on the field, in the language of the page: `<input ui=\"input calendar\" type=\"date\" name=\"arrival\" data-calendar-label=\"Choose the arrival date\">`; a screen reader reads it, followed by the chosen date",
+                        );
+                    }
                 }
                 self.filters.push(*sp);
             }
@@ -2809,8 +2842,10 @@ impl<'a> P<'a> {
                     return self.fail(
                         "E0517",
                         sp,
-                        "a sortable header outside a `ui=\"datatable\"` table",
-                        "put `<th ui=\"sort <column>\">` in the `<thead>` of a `<table ui=\"datatable\">` whose rows come from `{{#each <load>.rows as row}}`",
+                        // Rapport n° 48, B7 : une inclusion est jugée seule ;
+                        // le message le dit au lieu de nier la table.
+                        "a sortable header outside a `ui=\"datatable\"` table of the same template",
+                        "put `<th ui=\"sort <column>\">` in the `<thead>` of a `<table ui=\"datatable\">` whose rows come from `{{#each <load>.rows as row}}`, in the same template: a sortable header cannot sit in an inclusion (`{{> name}}`), the rest of the header can",
                     );
                 };
                 if each != self.each_depth {
@@ -3701,6 +3736,22 @@ impl<'a> P<'a> {
                 }
             }
         }
+        if ok_local && let Some(rest) = first.strip_prefix("/_lingot/theme/") {
+            // Choix du thème (tranche 4) : nom écrit en entier, seule la
+            // chaîne de requête peut varier.
+            let path_end = rest.find(['?', '#']);
+            let name = &rest[..path_end.unwrap_or(rest.len())];
+            if !name.is_empty() && !name.contains('/') && (!dynamic || path_end.is_some()) {
+                self.themes.push((name.to_string(), span));
+                return Ok(());
+            }
+            return self.fail(
+                "E0517",
+                span,
+                format!("theme link in attribute `{attr}` is not `/_lingot/theme/<name>`"),
+                "write the theme in full, for example `<a href=\"/_lingot/theme/lara?then={{request.target}}\">`: only the query string after `?` may hold an interpolation",
+            );
+        }
         if ok_local && let Some(rest) = first.strip_prefix("/_lingot/lang/") {
             // Choix de la langue : code écrit en entier, seule la chaîne de
             // requête peut varier.
@@ -4072,6 +4123,7 @@ const TEXT_ATTRS: &[&str] = &[
     "placeholder",
     "label",
     "aria-label",
+    "data-calendar-label",
     "aria-description",
     "aria-placeholder",
     "aria-roledescription",

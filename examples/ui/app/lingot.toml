@@ -15,8 +15,10 @@ path = "data/ui.redb"
 # filtrée. Tranche 3 : tableau de données triable et paginé sur les pays
 # d'ISO 3166-1 (`lingot import examples/ui/app --dir examples/ui/seed`), fil
 # d'Ariane, étapes, progression, jauge, squelette, état vide, menu latéral,
-# sélecteur de date.
+# sélecteur de date. Tranche 4 : thèmes Lara, Material et Nora, choisis par
+# le visiteur côté serveur (`/_lingot/theme/<nom>`).
 [ui]
 theme = "aura"
+themes = "lara material nora"
 primary = "violet"
 dark = "auto"

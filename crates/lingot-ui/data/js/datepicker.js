@@ -117,10 +117,30 @@ function enhance(input) {
     name = c.textContent.replace(/\s+/g, " ").trim();
     if (label.contains(input) && name && !input.hasAttribute("aria-labelledby")) attr(input, "aria-label", name);
   }
+  // Le bouton est nommé par l'application (`data-calendar-label`, exigé à
+  // la vérification, tranche 4), suivi de la date choisie.
+  const call = input.dataset.calendarLabel || name;
   const rename = () => {
     const t = parse(input.value);
-    attr(btn, "aria-label", [name, t != null && full.format(t)].filter(Boolean).join(", "));
+    attr(btn, "aria-label", [call, t != null && full.format(t)].filter(Boolean).join(", "));
     btn.disabled = input.disabled || input.readOnly;
+  };
+  // Le panneau est modal (`aria-modal`) : le reste de la page devient
+  // `inert` tant qu'il est ouvert (tranche 4), puis le redevient. Son champ
+  // et son bouton restent vivants : y revenir ferme le calendrier.
+  let inerted = [];
+  const fence = (on) => {
+    for (const x of inerted) x.inert = false;
+    inerted = [];
+    if (!on) return;
+    for (let e = wrap; e.parentElement && e !== document.body; e = e.parentElement) {
+      for (const s of e.parentElement.children) {
+        if (s !== e && !s.inert && s.tagName !== "SCRIPT") {
+          s.inert = true;
+          inerted.push(s);
+        }
+      }
+    }
   };
 
   let focus, min, max, chosen, today, start;
@@ -167,6 +187,7 @@ function enhance(input) {
   };
   const close = (back) => {
     if (panel.hidden) return;
+    fence(false);
     panel.hidden = true;
     attr(btn, "aria-expanded", "false");
     if (back) btn.focus();
@@ -183,6 +204,7 @@ function enhance(input) {
     attr(btn, "aria-expanded", "true");
     place();
     cell(focus).focus();
+    fence(true);
   };
   // Rapport n° 48 : le panneau s'ouvre du côté où il tient, en sens logique
   // (au début du champ, sinon à sa fin ; dessous, sinon dessus). Si rien ne

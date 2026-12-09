@@ -496,6 +496,8 @@ pub fn check(src: &SourceSet) -> Checked {
         // Configuration fautive : on ne reproche pas en plus l'absence de
         // `[operator]`.
         operator: config.as_ref().is_none_or(|c| c.operator.is_some()),
+        // Configuration fautive : `request.theme` n'est pas reproché.
+        ui: config.as_ref().is_none_or(|c| c.ui.is_some()),
         link: false,
         file_ok: false,
         file_view: false,

@@ -43,6 +43,9 @@ pub struct Render<'a> {
     /// Langue de la requête : rang dans `program.i18n.langs` (0 sans
     /// traductions).
     pub lang: usize,
+    /// Thème de la requête (tranche 4) : rang dans
+    /// `Stylesheet::offered` (0 : `[ui] theme`).
+    pub theme: usize,
 }
 
 static NULL: Value = Value::Null;
@@ -89,6 +92,13 @@ impl<'a> Render<'a> {
             Src::Param(i) => Cow::Borrowed(&self.params[*i]),
             Src::SessionUser => Cow::Owned(self.user.map_or(Value::Null, Value::Id)),
             Src::RequestPath => Cow::Owned(Value::text(self.path)),
+            Src::RequestTheme => Cow::Owned(
+                self.program
+                    .stylesheet
+                    .as_ref()
+                    .and_then(|s| s.offered().nth(self.theme))
+                    .map_or(Value::Null, Value::text),
+            ),
             Src::RequestTarget => Cow::Owned(Value::text(self.back)),
             Src::RequestLang => Cow::Owned(
                 self.program

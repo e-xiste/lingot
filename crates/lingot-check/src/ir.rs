@@ -70,6 +70,9 @@ pub struct Config {
 pub struct UiConfig {
     /// Préréglage d'ExhaustiveUI : `aura`.
     pub theme: String,
+    /// Autres thèmes qu'un visiteur peut choisir (`[ui] themes`, tranche
+    /// 4) : une feuille de plus chacun, choisie par le cookie `lingot_theme`.
+    pub themes: Vec<String>,
     /// Palette de la couleur primaire.
     pub primary: String,
     /// `auto`, `light` ou `dark`.
@@ -100,6 +103,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         UiConfig {
             theme: "aura".into(),
+            themes: Vec::new(),
             primary: "emerald".into(),
             dark: "auto".into(),
             max_css_bytes: UI_MAX_CSS_BYTES,
@@ -126,6 +130,30 @@ pub struct Stylesheet {
     /// Le JavaScript de la page qui en charge le plus : (chemin de la page,
     /// octets, octets compressés), modules et `lingot-live` compris.
     pub heaviest_page_js: Option<(String, usize, usize)>,
+    /// Le thème de cette feuille (`[ui] theme`).
+    pub theme: String,
+    /// Les feuilles des autres thèmes offerts (`[ui] themes`, tranche 4),
+    /// mêmes composants et mêmes classes.
+    pub themes: Vec<ThemeSheet>,
+}
+
+/// La feuille d'un thème offert en plus du thème par défaut (tranche 4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemeSheet {
+    pub name: String,
+    /// `/_lingot/ui/<empreinte>.css`.
+    pub path: String,
+    pub css: Vec<u8>,
+    pub gzip: Vec<u8>,
+    pub etag: String,
+}
+
+impl Stylesheet {
+    /// Les thèmes qu'un visiteur peut choisir, le thème par défaut en
+    /// premier : l'indice est celui de `/_lingot/theme/<nom>`.
+    pub fn offered(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.theme.as_str()).chain(self.themes.iter().map(|t| t.name.as_str()))
+    }
 }
 
 /// Module d'un composant, servi par Lingot (jamais écrit par l'application).
@@ -1594,6 +1622,9 @@ pub enum Src {
     Param(usize),
     SessionUser,
     RequestPath,
+    /// Le thème de la requête (tranche 4) : `[ui] theme`, ou celui que le
+    /// cookie `lingot_theme` choisit parmi `[ui] themes`.
+    RequestTheme,
     RequestError,
     RequestResult(String),
     /// `request.error_field` : le paramètre en cause du dernier échec.

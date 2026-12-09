@@ -2,8 +2,8 @@
   <h1 class="text-2xl">Dates</h1>
   <p id="got">{{params.a}}|{{params.b}}</p>
   <form method="get" action="/dates-en" id="f" class="flex flex-col gap-4">
-    <label ui="label">Check-in <input ui="input calendar" type="date" name="a" id="a" value="2026-03-15" min="2026-01-10" max="2027-02-20"></label>
-    <label ui="label">Free day <input ui="input calendar fluid" type="date" name="b" id="b"></label>
+    <label ui="label">Check-in <input ui="input calendar" type="date" name="a" id="a" data-calendar-label="Choose the check-in date" value="2026-03-15" min="2026-01-10" max="2027-02-20"></label>
+    <label ui="label">Free day <input ui="input calendar fluid" type="date" name="b" id="b" data-calendar-label="Choose a free day"></label>
     <div class="flex gap-2">
       <button ui="button" id="send">Send</button>
       <button ui="button text" type="reset" id="reset">Reset</button>

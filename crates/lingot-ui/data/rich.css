@@ -582,6 +582,20 @@ nav.ui-tabs-fluid > a {
     pointer-events: auto;
 }
 
+/* Échap l'a cachée (module `tooltip`, tranche 4) : de nouveau hors de la
+   vue, toujours lue comme nom du bouton, jusqu'au prochain survol ou focus. */
+.ui-tooltip-off > .ui-tooltip {
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+}
+
 /* Survolable (WCAG 1.4.13, rapport n° 47, M6) : l'infobulle est dans son
    bouton, donc le survoler la garde ; ce pont couvre l'écart entre eux. */
 .ui-tooltip::before {
@@ -668,6 +682,19 @@ nav.ui-tabs-fluid > a {
 
 .ui-toast-sticky {
     animation: ui-toast-sticky 0.3s;
+}
+
+/* Région où le module `toast` recopie une notification présente au
+   chargement, pour qu'elle soit annoncée (tranche 4) : lue, jamais vue. */
+.ui-toast-announce {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
 }
 
 /* Une notification `<dialog>` fermée disparaît ; son bouton de fermeture

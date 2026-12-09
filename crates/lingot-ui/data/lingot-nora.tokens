@@ -15,3 +15,9 @@ d primary.hover.color {primary.300}
 d primary.active.color {primary.200}
 d highlight.background {primary.400}
 d highlight.focus.background {primary.300}
+# Onglet ouvert : Nora le remplit de la couleur primaire par une règle de
+# style propre au préréglage, que la feuille de Lingot ne reprend pas ; son
+# texte (primary.contrast.color) tombait sur le fond de la barre (1:1).
+# Texte de la couleur primaire et barre dessous, comme Material.
+c tabs.tab.active.color {primary.color}
+c tabs.active.bar.background {primary.color}

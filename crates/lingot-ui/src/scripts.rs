@@ -69,6 +69,23 @@ pub const MODULES: &[Module] = &[
         ],
         js: include_str!("../data/js/datepicker.js"),
     },
+    Module {
+        // Tranche 4 (9 décembre 2026) : Échap cache l'infobulle montrée
+        // (WCAG 1.4.13). Sans le module, elle se montre et se cache en CSS.
+        name: "tooltip",
+        class: "ui-tooltip",
+        classes: &["ui-tooltip-off"],
+        js: include_str!("../data/js/tooltip.js"),
+    },
+    Module {
+        // Tranche 4 : une notification présente au chargement est annoncée
+        // aux lecteurs d'écran (une région `status` n'annonce que ce qui
+        // change).
+        name: "toast",
+        class: "ui-toast",
+        classes: &["ui-toast-announce"],
+        js: include_str!("../data/js/toast.js"),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
@@ -109,5 +126,13 @@ mod tests {
         }
         assert_eq!(for_class("ui-select-filter").map(|m| m.name), Some("combobox"));
         assert_eq!(for_class("ui-datepicker").map(|m| m.name), Some("datepicker"));
+        assert_eq!(for_class("ui-tooltip").map(|m| m.name), Some("tooltip"));
+        assert_eq!(for_class("ui-toast").map(|m| m.name), Some("toast"));
+        // Les modules d'accessibilité restent minuscules : ils partent sur
+        // des pages qui n'avaient pas de JavaScript.
+        for name in ["tooltip", "toast"] {
+            let m = MODULES.iter().find(|m| m.name == name).unwrap();
+            assert!(m.js.len() < 2_000, "{name}: {} bytes", m.js.len());
+        }
     }
 }

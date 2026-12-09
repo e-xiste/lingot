@@ -78,6 +78,25 @@ fn main() -> ExitCode {
                     ),
                     None => (String::new(), String::new()),
                 };
+                // Tranche 4 : la feuille de chaque thème offert en plus.
+                if let Some(s) = p.stylesheet.as_ref().filter(|s| !s.themes.is_empty()) {
+                    let each: Vec<String> = s
+                        .themes
+                        .iter()
+                        .map(|t| {
+                            format!(
+                                "{{\"theme\":\"{}\",\"css_bytes\":{},\"css_gzip_bytes\":{}}}",
+                                t.name,
+                                t.css.len(),
+                                t.gzip.len()
+                            )
+                        })
+                        .collect();
+                    sheet_json.push_str(&format!(",\"themes\":[{}]", each.join(",")));
+                    for t in &s.themes {
+                        sheet_text.push_str(&format!(", {} {} B ({} B gzip)", t.name, t.css.len(), t.gzip.len()));
+                    }
+                }
                 // Le JavaScript de la page qui en charge le plus (budget
                 // E0521, tranche 2).
                 if let Some((page, raw, gz)) = p.stylesheet.as_ref().and_then(|s| s.heaviest_page_js.as_ref()) {

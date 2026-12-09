@@ -13,5 +13,6 @@ path = "data/browser.redb"
 
 [ui]
 theme = "aura"
+themes = "lara"
 primary = "indigo"
 dark = "auto"

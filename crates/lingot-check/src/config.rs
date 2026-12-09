@@ -625,6 +625,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 }
             },
             "ui.theme"
+            | "ui.themes"
             | "ui.primary"
             | "ui.dark"
             | "ui.max_css_bytes"
@@ -801,6 +802,7 @@ const KEYS: &[&str] = &[
     "monitor.alerts.p95_ms",
     "monitor.alerts.jobs_pending",
     "ui.theme",
+    "ui.themes",
     "ui.primary",
     "ui.dark",
     "ui.max_css_bytes",
@@ -839,6 +841,34 @@ fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Resu
                 return Err((msg, format!("{fix} (the ExhaustiveUI presets)")));
             }
             ui.theme = v;
+        }
+        "themes" => {
+            let v = text.ok_or_else(quoted)?;
+            let mut names: Vec<String> = Vec::new();
+            for name in v.split_whitespace() {
+                if !lingot_ui::theme::THEMES.contains(&name) {
+                    let (msg, fix) = one_of("theme", name, lingot_ui::theme::THEMES);
+                    return Err((
+                        msg,
+                        format!("{fix}; `themes` lists the other themes a visitor may choose, separated by spaces"),
+                    ));
+                }
+                if names.iter().any(|n| n == name) {
+                    return Err((
+                        format!("theme `{name}` is offered twice"),
+                        "name each theme once: `themes = \"lara material\"`".into(),
+                    ));
+                }
+                names.push(name.to_string());
+            }
+            if names.is_empty() {
+                return Err((
+                    "`themes` is empty".into(),
+                    "list the other themes a visitor may choose, `themes = \"lara material nora\"`, or remove the line"
+                        .into(),
+                ));
+            }
+            ui.themes = names;
         }
         "primary" => {
             let v = text.ok_or_else(quoted)?;
