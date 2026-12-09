@@ -364,9 +364,13 @@ pub fn check(src: &SourceSet) -> Checked {
     let mut templates: HashMap<String, (Template, u32)> = HashMap::new();
     // Liens de connexion des gabarits : (fichier, fournisseur, position).
     let mut oidc_links: Vec<(u32, String, Span)> = Vec::new();
+    // Un gabarit refusé n'est pas lu jusqu'au bout : ses `{{t}}` manquent
+    // (rapport n° 50, A1).
+    let mut templates_failed = false;
     for (i, (name, text)) in src.templates.iter().enumerate() {
         let file = (tpl_base + i) as u32;
         let (t, e) = parse_template(file, &files[file as usize], text);
+        templates_failed |= !e.is_empty();
         errs.extend(e);
         oidc_links.extend(t.oidc.iter().map(|(n, sp)| (file, n.clone(), *sp)));
         for (wanted, span) in &t.statics {
@@ -440,6 +444,7 @@ pub fn check(src: &SourceSet) -> Checked {
         &catalogs,
         &unreadable,
         &templates,
+        templates_failed,
         &decls
             .iter()
             .filter_map(|d| match d {
@@ -621,9 +626,13 @@ pub fn check(src: &SourceSet) -> Checked {
         }
     }
     // Les causes d'abord : configuration, source, puis gabarits.
-    let rank = |f: &str| (f.starts_with("templates/"), f != "lingot.toml");
+    // Rapport n° 50, A1 : une clé de catalogue que nul gabarit n'emploie
+    // (E0228) se déduit des gabarits ; elle passe après eux, pour que
+    // `lingot_check`, limité à 20 erreurs, montre les causes d'abord.
+    let derived = |e: &Diagnostic| e.code == "E0228" && e.message.ends_with("is used by no template");
+    let rank = |e: &Diagnostic| (derived(e), e.file.starts_with("templates/"), e.file != "lingot.toml");
     errors.sort_by(|a, b| {
-        (rank(&a.file), &a.file, a.line, a.column, a.code).cmp(&(rank(&b.file), &b.file, b.line, b.column, b.code))
+        (rank(a), &a.file, a.line, a.column, a.code).cmp(&(rank(b), &b.file, b.line, b.column, b.code))
     });
     errors.dedup();
     // Une route inconnue : la mise en page de la page de connexion, que tout

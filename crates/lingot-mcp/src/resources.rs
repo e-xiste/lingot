@@ -365,5 +365,11 @@ pub fn read(uri: &str) -> Option<String> {
         let code = code.to_ascii_uppercase();
         return sheets().iter().find(|s| s.code == code).map(sheet_text);
     }
+    // Rapport n° 50, B9 : le nom d'une recette, comme celui d'une fiche, se
+    // lit sans tenir compte de la casse.
+    if let Some(slug) = uri.strip_prefix("lingot://recettes/") {
+        let slug = slug.to_ascii_lowercase();
+        return RECIPES.iter().find(|r| r.0 == slug).map(|r| r.2.to_string());
+    }
     fixed().into_iter().find(|r| r.uri == uri).map(|r| r.text)
 }

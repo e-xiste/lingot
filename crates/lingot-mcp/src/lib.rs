@@ -21,6 +21,20 @@ const SERVER_INFO: &str = "\"io.modelcontextprotocol/serverInfo\":{\"name\":\"li
 const INSTRUCTIONS: &str = "Lingot compiles a declarative source into a full web application. Read lingot://spec first, then lingot://exemples/notes. Run lingot_check after every change and follow each error's `fix`; lingot://erreurs/<code> explains an error code. For the interface, read lingot://ui, then ui_component for each component you use and ui_class for your classes.";
 /// `lingot_check` rend au plus ce nombre d'erreurs, et le total.
 const MAX_ERRORS: usize = 20;
+/// Une URI plus longue n'est pas cherchée (la plus longue fait 40 octets).
+const MAX_URI: usize = 256;
+
+/// Le type d'une valeur JSON, pour un message.
+fn json_type(j: &Json) -> &'static str {
+    match j {
+        Json::Null => "null",
+        Json::Bool(_) => "a boolean",
+        Json::Num(_) => "a number",
+        Json::Str(_) => "a string",
+        Json::Arr(_) => "an array",
+        Json::Obj(_) => "an object",
+    }
+}
 
 fn to_string(j: &Json) -> String {
     match j {
@@ -85,7 +99,7 @@ fn tool_error(message: &str) -> String {
     tool_result(&format!("{{\"error\":{}}}", json_str(message)), true)
 }
 
-const TOOLS: &str = r#"[{"name":"lingot_check","description":"Check a Lingot application. Returns {ok, total, errors}; each error has code, file, line, column, message and fix. At most 20 errors are returned; total counts them all. Run it after every change.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_explain","description":"Execution plan of a view (not of an action): steps, indexes used, worst-case rows read (null when it depends on the data).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"view":{"type":"string","description":"Name of a declared view"}},"required":["path","view"]}},{"name":"lingot_access","description":"Security review of an application. `entries` holds, for every view and action (`kind`): its policy, the tables it reads and writes, the tables an action exempts from the write check (`unscoped`), `scope` (views: the `where` equality with `session.user_id` that bounds the rows, or `none`), `guessable` (an `authenticated` view where a parameter compared to an `id` or `references` column picks rows not tied to the caller: any signed-in user reads them by guessing the id; each item has param, column, designates and fix; absent when none), `routes` (how it is reached; empty: no route), `form` and `api`. Then the entries of kind `predicate` (body), `route` (method, path, targets and their policies: pages, forms, `expose`, `download`, `schedule`) and `setting` (security settings of lingot.toml away from their default).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_dev","description":"Start, stop or query the development server. One server per session: `start` replaces the application served. It reloads on every source change; `GET <url>/_lingot/dev/status` returns {stale, reloads, errors} and `reloads` grows at each reload. Returns {running, url, path, data, last_error}; `data` is the absolute path of the data file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"command":{"type":"string","enum":["start","stop","status"]}},"required":["path","command"]}},{"name":"ui_component","description":"Sheet of one or more interface components (`ui=\"...\"`): element, options, attributes Lingot sets, JavaScript module and weight, what is required, rules with their error codes, and a minimal example that passes lingot_check. Accepts the usual names of other libraries (`modal` gives `dialog`).","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Component name, or several separated by spaces: `datatable sort paginator`"}},"required":["name"]}},{"name":"ui_class","description":"Judge Tailwind classes as lingot_check does (E0519). Returns {ok:true}, or {ok:false, refused:[{class, message, fix}]} with the closest allowed class in `fix`.","inputSchema":{"type":"object","properties":{"class":{"type":"string","description":"One class or a whole `class` attribute: `flex gap-4 md:grid-cols-2`"},"dark":{"type":"boolean","description":"`[ui] dark = \"auto\"` (the default): `dark:` allowed. Default true."}},"required":["class"]}}]"#;
+const TOOLS: &str = r#"[{"name":"lingot_check","description":"Check a Lingot application. Returns {ok, total, errors}; each error has code, file, line, column, message and fix. At most 20 errors are returned; total counts them all. Run it after every change.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_explain","description":"Execution plan of a view (not of an action): steps, indexes used, worst-case rows read (null when it depends on the data).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"view":{"type":"string","description":"Name of a declared view"}},"required":["path","view"]}},{"name":"lingot_access","description":"Security review of an application. `entries` holds, for every view and action (`kind`): its policy, the tables it reads and writes, the tables an action exempts from the write check (`unscoped`), `scope` (views: the `where` equality with `session.user_id` that bounds the rows, or `none`), `guessable` (an `authenticated` view where a parameter compared to an `id` or `references` column picks rows not tied to the caller: any signed-in user reads them by guessing the id; each item has param, column, designates and fix; absent when none), `routes` (how it is reached; empty: no route), `form` and `api`. Then the entries of kind `predicate` (body), `route` (method, path, targets and their policies: pages, forms, `expose`, `download`, `schedule`) and `setting` (security settings of lingot.toml away from their default).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"}},"required":["path"]}},{"name":"lingot_dev","description":"Start, stop or query the development server. One server per session: `start` replaces the application served. It reloads on every source change; `GET <url>/_lingot/dev/status` returns {stale, reloads, errors} and `reloads` grows at each reload. Returns {running, url, path, data, last_error}; `data` is the absolute path of the data file.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"Application directory (contains lingot.toml)"},"command":{"type":"string","enum":["start","stop","status"]}},"required":["path","command"]}},{"name":"ui_component","description":"Sheet of one or more interface components (`ui=\"...\"`): element, options, attributes Lingot sets, JavaScript module and weight, what is required, rules with their error codes, and a minimal example that passes lingot_check. Accepts the usual names of other libraries (`modal` gives `dialog`).","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Component name, or up to 8 separated by spaces: `datatable sort paginator`"}},"required":["name"]}},{"name":"ui_class","description":"Judge Tailwind classes as lingot_check does (E0519). Returns {ok:true}, or {ok:false, refused:[{class, message, fix}]} with the closest allowed class in `fix`.","inputSchema":{"type":"object","properties":{"class":{"type":"string","description":"One class or a whole `class` attribute: `flex gap-4 md:grid-cols-2`"},"dark":{"type":"boolean","description":"`[ui] dark = \"auto\"` (the default): `dark:` allowed. Default true."}},"required":["class"]}}]"#;
 
 impl Server {
     pub fn new(log_dir: Option<std::path::PathBuf>) -> Server {
@@ -260,11 +274,23 @@ impl Server {
     }
 
     fn call_tool(&mut self, name: &str, args: Option<&Json>) -> Result<String, (i64, String)> {
+        // Rapport n° 50, B8 : un argument absent et un argument du mauvais
+        // type se disent différemment.
         let arg = |key: &str| -> Result<&str, (i64, String)> {
-            args.and_then(|a| a.get(key))
-                .and_then(Json::as_str)
-                .ok_or((-32602, format!("missing string argument `{key}`")))
+            match args.and_then(|a| a.get(key)) {
+                None => Err((-32602, format!("missing argument `{key}` (a string)"))),
+                Some(Json::Str(s)) => Ok(s.as_str()),
+                Some(other) => Err((
+                    -32602,
+                    format!("argument `{key}` must be a string, not {}", json_type(other)),
+                )),
+            }
         };
+        if let Some(a) = args
+            && !matches!(a, Json::Obj(_))
+        {
+            return Err((-32602, format!("`arguments` must be an object, not {}", json_type(a))));
+        }
         Ok(match name {
             "lingot_check" => self.check(arg("path")?),
             "lingot_explain" => {
@@ -296,7 +322,11 @@ impl Server {
             }
             "ui_component" => {
                 let names = arg("name")?;
-                self.log("tool", name, &format!(",\"name\":{}", json_str(names)));
+                self.log(
+                    "tool",
+                    name,
+                    &format!(",\"name\":{}", json_str(&lingot_ui::shown(names))),
+                );
                 match ui::component_tool(names) {
                     Ok(text) => tool_result(&text, false),
                     Err(e) => tool_error(&e),
@@ -304,11 +334,28 @@ impl Server {
             }
             "ui_class" => {
                 let class = arg("class")?;
-                let dark = args.and_then(|a| a.get("dark")) != Some(&Json::Bool(false));
+                // Rapport n° 50, B8 : `"false"`, `0` ou `null` ne valent pas
+                // `false` ; ils étaient lus comme `true`.
+                let dark = match args.and_then(|a| a.get("dark")) {
+                    None => true,
+                    Some(Json::Bool(b)) => *b,
+                    Some(other) => {
+                        return Err((
+                            -32602,
+                            format!(
+                                "argument `dark` must be a boolean (true or false), not {}",
+                                json_type(other)
+                            ),
+                        ));
+                    }
+                };
                 self.log("tool", name, "");
-                tool_result(&ui::class_tool(class, dark), false)
+                match ui::class_tool(class, dark) {
+                    Ok(text) => tool_result(&text, false),
+                    Err(e) => tool_error(&e),
+                }
             }
-            other => return Err((-32602, format!("Unknown tool: {other}"))),
+            other => return Err((-32602, format!("Unknown tool: {}", lingot_ui::shown(other)))),
         })
     }
 
@@ -324,6 +371,20 @@ impl Server {
             return Some(
                 "{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{\"code\":-32600,\"message\":\"Invalid Request: batches are not supported, send one request per line\"}}".into(),
             );
+        }
+        let invalid = |why: &str| {
+            Some(format!(
+                "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":-32600,\"message\":{}}}}}",
+                json_str(&format!("Invalid Request: {why}"))
+            ))
+        };
+        if !matches!(msg, Json::Obj(_)) {
+            return invalid("a request is a JSON object");
+        }
+        // Rapport n° 50, B13 : JSON-RPC limite `id` à une chaîne, un nombre
+        // ou `null`.
+        if let Some(Json::Obj(_) | Json::Arr(_) | Json::Bool(_)) = msg.get("id") {
+            return invalid("`id` must be a string, a number or null");
         }
         let id = msg.get("id").map(to_string);
         let method = msg.get("method").and_then(Json::as_str).unwrap_or("");
@@ -400,9 +461,22 @@ impl Server {
                 "{{\"resultType\":\"complete\",\"resourceTemplates\":[{{\"uriTemplate\":\"lingot://erreurs/{{code}}\",\"name\":\"Fiche d'erreur\",\"description\":\"Cause, exemple fautif et exemple corrigé d'un code d'erreur du compilateur (E0101 à E0803)\",\"mimeType\":\"text/markdown\"}},{{\"uriTemplate\":\"lingot://ui/composants/{{nom}}\",\"name\":\"Fiche de composant\",\"description\":\"Élément, options, obligatoire, règles et exemple d'un composant ui=\\\"...\\\" (noms : lingot://ui)\",\"mimeType\":\"text/markdown\"}}],{cache}}}"
             ),
             "resources/read" => {
-                let uri = params.and_then(|p| p.get("uri")).and_then(Json::as_str).unwrap_or("");
-                self.log("resource", uri, "");
-                match resources::read(uri) {
+                let uri = match params.and_then(|p| p.get("uri")) {
+                    Some(Json::Str(s)) => s.as_str(),
+                    None => return error(-32602, "missing `uri`: the resource to read, a string", ""),
+                    Some(other) => {
+                        return error(-32602, &format!("`uri` must be a string, not {}", json_type(other)), "");
+                    }
+                };
+                // Rapport n° 50, B3 : l'URI renvoyée en écho est tronquée, et
+                // une URI démesurée n'est pas cherchée.
+                self.log("resource", &lingot_ui::shown(uri), "");
+                let found = if uri.len() > MAX_URI {
+                    None
+                } else {
+                    resources::read(uri)
+                };
+                match found {
                     Some(text) => format!(
                         "{{\"resultType\":\"complete\",\"contents\":[{{\"uri\":{},\"mimeType\":\"text/markdown\",\"text\":{}}}],{cache}}}",
                         json_str(uri),
@@ -412,37 +486,125 @@ impl Server {
                         return error(
                             -32602,
                             "Resource not found",
-                            &format!(",\"data\":{{\"uri\":{}}}", json_str(uri)),
+                            &format!(",\"data\":{{\"uri\":{}}}", json_str(&lingot_ui::shown(uri))),
                         );
                     }
                 }
             }
             "tools/list" => format!("{{\"resultType\":\"complete\",\"tools\":{TOOLS},{cache}}}"),
             "tools/call" => {
-                let name = params.and_then(|p| p.get("name")).and_then(Json::as_str).unwrap_or("");
+                let name = match params.and_then(|p| p.get("name")) {
+                    Some(Json::Str(s)) => s.as_str(),
+                    None => return error(-32602, "missing `name`: the tool to call, a string", ""),
+                    Some(other) => {
+                        return error(
+                            -32602,
+                            &format!("`name` must be a string, not {}", json_type(other)),
+                            "",
+                        );
+                    }
+                };
                 match self.call_tool(name, params.and_then(|p| p.get("arguments"))) {
                     Ok(r) => r,
                     Err((code, message)) => return error(code, &message, ""),
                 }
             }
-            other => return error(-32601, &format!("Method not found: {other}"), ""),
+            other => {
+                return error(-32601, &format!("Method not found: {}", lingot_ui::shown(other)), "");
+            }
         };
         Some(format!("{{\"jsonrpc\":\"2.0\",\"id\":{id},\"result\":{result}}}"))
     }
 
     /// Boucle du serveur : jusqu'à la fermeture de l'entrée.
+    ///
+    /// Rapport n° 50, B1 : la boucle lit des octets, non des lignes UTF-8
+    /// (`lines()` s'arrêtait sans rien dire au premier octet invalide). Une
+    /// ligne qui n'est pas de l'UTF-8 valide reçoit `-32700` et la session
+    /// continue ; une ligne de plus de `MAX_LINE` octets est lue jusqu'à sa
+    /// fin sans être gardée et reçoit `-32700` ; un `\r` final (CRLF) et une
+    /// dernière ligne sans `\n` sont acceptés. Seules la fin de l'entrée et
+    /// une erreur de lecture ou d'écriture arrêtent la boucle.
     pub fn serve(&mut self, input: impl Read, mut output: impl Write) {
-        for line in std::io::BufReader::new(input).lines().map_while(Result::ok) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if let Some(reply) = self.handle(&line)
+        let mut reader = std::io::BufReader::new(input);
+        let mut buf: Vec<u8> = Vec::new();
+        while let Ok(Some(line)) = read_line(&mut reader, &mut buf) {
+            let reply = match line {
+                Line::TooLong => Some(parse_error(&format!("the line is longer than {MAX_LINE} bytes"))),
+                Line::Read => {
+                    let bytes = buf.strip_suffix(b"\r").unwrap_or(&buf);
+                    match std::str::from_utf8(bytes) {
+                        Ok(text) if text.trim().is_empty() => None,
+                        Ok(text) => self.handle(text),
+                        Err(e) => Some(parse_error(&format!(
+                            "the line is not valid UTF-8 (byte {})",
+                            e.valid_up_to() + 1
+                        ))),
+                    }
+                }
+            };
+            if let Some(reply) = reply
                 && writeln!(output, "{reply}").and_then(|_| output.flush()).is_err()
             {
                 break;
             }
         }
         self.dev_stop();
+    }
+}
+
+/// Taille maximale d'un message, en octets : aucun outil ne prend plus
+/// qu'un chemin ou quelques noms.
+pub const MAX_LINE: usize = 1 << 20;
+
+/// Erreur JSON-RPC de lecture, sans `id` (il n'a pas pu être lu).
+fn parse_error(detail: &str) -> String {
+    format!(
+        "{{\"jsonrpc\":\"2.0\",\"id\":null,\"error\":{{\"code\":-32700,\"message\":{}}}}}",
+        json_str(&format!("Parse error: {detail}"))
+    )
+}
+
+enum Line {
+    /// La ligne est dans le tampon, sans son `\n`.
+    Read,
+    /// Ligne trop longue, lue jusqu'à sa fin et jetée.
+    TooLong,
+}
+
+/// Lit une ligne d'octets dans `buf`, sans son `\n`, en gardant au plus
+/// `MAX_LINE` octets. `Ok(None)` : fin de l'entrée sans octet lu.
+fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>) -> std::io::Result<Option<Line>> {
+    buf.clear();
+    let mut too_long = false;
+    let mut any = false;
+    loop {
+        let chunk = match reader.fill_buf() {
+            Ok(c) => c,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        let kind = |too_long| if too_long { Line::TooLong } else { Line::Read };
+        if chunk.is_empty() {
+            // Fin de l'entrée : une dernière ligne sans `\n` compte.
+            return Ok(any.then(|| kind(too_long)));
+        }
+        any = true;
+        let newline = chunk.iter().position(|&b| b == b'\n');
+        let take = newline.unwrap_or(chunk.len());
+        if !too_long {
+            if buf.len() + take > MAX_LINE {
+                too_long = true;
+                buf.clear();
+                buf.shrink_to(4096);
+            } else {
+                buf.extend_from_slice(&chunk[..take]);
+            }
+        }
+        reader.consume(newline.map_or(take, |i| i + 1));
+        if newline.is_some() {
+            return Ok(Some(kind(too_long)));
+        }
     }
 }
 

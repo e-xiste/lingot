@@ -571,7 +571,19 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("radiobutton", "radio"),
     ("toggleswitch", "switch"),
     ("toggle", "switch"),
-    ("dropdown", "select"),
+    // Rapport n° 50, B12 : « dropdown » nomme un menu d'actions chez
+    // Bootstrap, Radix, shadcn, DaisyUI et Flowbite ; PrimeNG a renommé son
+    // `Dropdown` en `Select` (v18). L'outil `ui_component` cite aussi
+    // `select`, et `<select ui="dropdown">` propose `select` (`expand`).
+    ("dropdown", "menu"),
+    ("spinner", "icon spinner spin"),
+    ("loader", "icon spinner spin"),
+    ("offcanvas", "drawer"),
+    ("sheet", "drawer"),
+    ("popup", "dialog"),
+    ("confirm", "dialog"),
+    ("navbar", "sidenav"),
+    ("pill", "tag rounded"),
     ("chip", "tag"),
     ("alert", "message"),
     ("datepicker", "input calendar"),
@@ -667,10 +679,17 @@ pub fn closest<'a>(word: &str, candidates: impl IntoIterator<Item = &'a str>) ->
         return None;
     }
     let limit = (len / 3).max(1);
+    let candidates: Vec<&'a str> = candidates.into_iter().collect();
+    // Rapport n° 50, B7, B9 : la casse seule ne fait pas un autre mot
+    // (`BUTTON` → `button`, `P-4` → `p-4`, pas `m-4`).
+    if let Some(c) = candidates.iter().find(|c| c.eq_ignore_ascii_case(word)) {
+        return Some(c);
+    }
+    let lower = word.to_lowercase();
     candidates
         .into_iter()
         .filter(|c| c.chars().count().abs_diff(len) <= limit)
-        .map(|c| (distance(word, c), c))
+        .map(|c| (distance(&lower, c), c))
         .filter(|(d, _)| *d <= limit)
         .min_by_key(|(d, _)| *d)
         .map(|(_, c)| c)
@@ -697,7 +716,12 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         ));
     };
     let Some(comp) = component(name) else {
-        let alias = ALIASES.iter().find(|a| a.0 == name).map(|a| a.1);
+        let lower = name.to_ascii_lowercase();
+        let alias = ALIASES.iter().find(|a| a.0 == lower).map(|a| match a.1 {
+            // `<select ui="dropdown">` : le champ, non le menu.
+            "menu" if element == "select" && lower == "dropdown" => "select",
+            t => t,
+        });
         let near = alias.or_else(|| closest(name, COMPONENTS.iter().map(|c| c.name)));
         return Err((
             format!("unknown component `{}` in `ui`", crate::shown(name)),
@@ -1070,5 +1094,22 @@ mod tests {
         assert_eq!(distance("outline", "outlined"), 1);
         assert_eq!(closest("secundary", ["secondary", "success"]), Some("secondary"));
         assert_eq!(closest("zzzz", ["secondary"]), None);
+    }
+
+    /// Rapport n° 50, B9, B12 : la casse seule propose le nom ; `dropdown`
+    /// mène au menu, sauf sur un `<select>`.
+    #[test]
+    fn case_and_dropdown_suggestions() {
+        assert_eq!(closest("BUTTON", ["badge", "button"]), Some("button"));
+        assert_eq!(closest("P-4", ["m-4", "p-4"]), Some("p-4"));
+        let fix = |ui: &str, el: &str| expand(ui, el, None).err().unwrap().1;
+        assert!(fix("dropdown", "div").starts_with("did you mean `menu`?"));
+        assert!(fix("dropdown", "select").starts_with("did you mean `select`?"));
+        assert!(fix("BUTTON", "button").starts_with("did you mean `button`?"));
+        assert!(fix("Modal", "dialog").starts_with("did you mean `dialog`?"));
+        for (alias, target) in ALIASES {
+            let name = target.split(' ').next().unwrap();
+            assert!(component(name).is_some(), "{alias} → {target}");
+        }
     }
 }
