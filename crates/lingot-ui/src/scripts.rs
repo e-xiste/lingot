@@ -45,10 +45,27 @@ pub const MODULES: &[Module] = &[
     },
     Module {
         // Tranche 3 (9 décembre 2026) : calendrier surgissant d'un
-        // `<input type="date">` (`ui="input calendar"`), actif en pointeur fin.
+        // `<input type="date">` (`ui="input calendar"`), inactif au doigt
+        // (`pointer: coarse`) où le sélecteur natif reste.
         name: "datepicker",
         class: "ui-datepicker",
-        classes: &["ui-datepicker-wrap", "ui-datepicker-button", "ui-datepicker-panel"],
+        classes: &[
+            "ui-datepicker-wrap",
+            "ui-datepicker-fluid",
+            "ui-datepicker-button",
+            "ui-datepicker-panel",
+            "ui-datepicker-up",
+            "ui-datepicker-end",
+            "ui-datepicker-header",
+            "ui-datepicker-title",
+            "ui-datepicker-nav",
+            "ui-datepicker-prev",
+            "ui-datepicker-next",
+            "ui-datepicker-year",
+            "ui-datepicker-grid",
+            "ui-datepicker-footer",
+            "ui-datepicker-today",
+        ],
         js: include_str!("../data/js/datepicker.js"),
     },
 ];
