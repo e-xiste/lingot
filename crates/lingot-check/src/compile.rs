@@ -3887,10 +3887,18 @@ impl<'a> Compiler<'a> {
                 Access::Range { at_most_one, .. } => *at_most_one,
                 Access::Search { .. } => false,
             });
+        // Rapport n° 51 (C1) : un tri qui lit `session.user_id` reste dans la
+        // requête même sur une ligne au plus, pour que l'analyse de la
+        // dépendance à la session (E0523) le voie ; trier une ligne ne coûte
+        // rien.
+        let sort_reads_session = order.iter().any(|o| {
+            o.e.as_ref()
+                .is_some_and(|e| any_expr_all(e, &|x| matches!(x, CExpr::SessionUser)))
+        });
         // Une suite rend ses valeurs en ordre croissant.
         let order_served = order.is_empty()
             || search_order.is_some()
-            || single_row
+            || (single_row && !sort_reads_session)
             || match &series {
                 Some(g) => {
                     let rank = match g.each {

@@ -118,6 +118,22 @@ pub fn safe_local(path: &str) -> bool {
         && path.bytes().all(|b| b > 0x20 && b != 0x7f && b != b'\\')
 }
 
+/// Rapport n° 51, M1 : le seul validateur d'une adresse `Location` produite
+/// par Lingot, appliqué après toute réécriture (préfixe de langue retiré ou
+/// ajouté, `then`, `_back`, `redirect` d'une action, page de connexion).
+/// Un chemin local : un `/` unique en tête, aucun `//` dans le chemin (un
+/// navigateur lit `//hôte` comme une autre origine), aucune barre oblique
+/// inverse (lue comme `/`), aucun caractère de contrôle, d'espace ou non
+/// ASCII, 8 Kio au plus. Une adresse absolue (`https:`, `javascript:`) ne
+/// commence pas par `/` : refusée.
+pub fn location_ok(to: &str) -> bool {
+    let path = to.split(['?', '#']).next().unwrap_or("");
+    path.starts_with('/')
+        && !path.contains("//")
+        && to.len() <= 8192
+        && to.bytes().all(|b| b > 0x20 && b < 0x7f && b != b'\\')
+}
+
 /// Un chemin local décodé (`then` du lien de langue), prêt pour
 /// `Location` : mêmes refus que [`safe_local`] (`//`, `/\`, contrôles,
 /// barre oblique inverse), mais une espace ou un caractère non ASCII est
@@ -205,6 +221,40 @@ mod tests {
             assert_eq!(local_location(bad), None, "{bad:?}");
         }
         assert_eq!(local_location(&format!("/{}", "a".repeat(2048))), None);
+    }
+
+    /// Rapport n° 51, M1 : chaque vecteur, après réécriture.
+    #[test]
+    fn locations_stay_on_the_site() {
+        for ok in [
+            "/",
+            "/en/",
+            "/docs?q=1",
+            "/a?then=//x",
+            "/a#//x",
+            "/p/%2F%2Fevil.com",
+            "/login",
+        ] {
+            assert!(location_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "//evil.com",
+            "///evil.com",
+            "/\\evil.com",
+            "//evil.com/%2E%2E",
+            "/en//evil.com",
+            "/a//b?x",
+            "https://evil.com",
+            "javascript:alert(1)",
+            "evil.com",
+            "/a\r\nSet-Cookie: x=1",
+            "/a b",
+            "/\u{e9}",
+            "/a\\b",
+        ] {
+            assert!(!location_ok(bad), "{bad:?}");
+        }
     }
 
     #[test]

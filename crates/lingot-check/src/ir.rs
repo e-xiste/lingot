@@ -1071,18 +1071,29 @@ impl View {
     }
 
     /// Ce que la vue rend dépend de la session : sa règle admet selon
-    /// l'appelant (tout sauf `public`), ou sa requête ou une condition
-    /// d'entrée lit `session.user_id`. Un curseur d'une telle vue est lié à
-    /// son lecteur (rapport n° 49, M1).
+    /// l'appelant (tout sauf `public`), ou elle lit `session.user_id`
+    /// quelque part. Un curseur d'une telle vue est lié à son lecteur
+    /// (rapport n° 49, M1) ; une page `cache` ne la charge pas (E0523).
+    ///
+    /// Rapport n° 51, C1 : un seul parcours exhaustif, partagé par tous ceux
+    /// qui demandent si une vue dépend de la session. Il lit toute la
+    /// requête (conditions, accès, projection, `group by`, agrégats et leur
+    /// `filter (where ...)`, `order by`), chaque sous-requête en entier
+    /// (`array(...)` et son tri, `exists`, sous-requête scalaire), les
+    /// `check`, et chaque variante de `sort (...)`. Les prédicats et les
+    /// fonctions sont dépliés dans l'arbre à la compilation : leur corps
+    /// est lu là où ils sont appelés.
     pub fn reads_session(&self) -> bool {
-        fn user(e: &CExpr) -> bool {
-            matches!(e, CExpr::SessionUser)
-                || crate::compile::any_child(e, &user, &|q| crate::compile::each_query_cond(q, &user))
-        }
-        !matches!(self.policy, Policy::Public)
-            || crate::compile::each_query_cond(&self.query, &user)
-            || self.query.project.iter().any(user)
-            || self.checks.iter().any(|c| user(&c.cond))
+        !matches!(self.policy, Policy::Public) || self.reads_session_user()
+    }
+
+    /// La vue lit `session.user_id` en un point quelconque de son arbre,
+    /// sa règle mise à part (voir [`View::reads_session`]).
+    pub fn reads_session_user(&self) -> bool {
+        let user = |e: &CExpr| matches!(e, CExpr::SessionUser);
+        crate::compile::any_query_all(&self.query, &user)
+            || self.checks.iter().any(|c| crate::compile::any_expr_all(&c.cond, &user))
+            || self.sorts.iter().any(|(_, v)| v.reads_session_user())
     }
 
     /// Plus grande taille de page que l'appelant peut demander par `limit`

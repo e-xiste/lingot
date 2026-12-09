@@ -16,15 +16,19 @@ page "/docs" () load items = recent() cache interval '1 hour' render "docs.html"
 ```
 
 ```html
-<html lang="{{request.lang}}">
+<!-- base.html -->
+<head>{{#head}}<title>{{t 'site.name'}}</title>{{/head}}</head>
 <a href="/docs">{{t 'nav.docs'}}</a>            <!-- /en/docs sur une page anglaise -->
 <a href="/_lingot/lang/en">{{t 'lang.en'}}</a>  <!-- cette page en anglais -->
+<!-- docs.html : remplace le {{#head}} de base.html -->
+{{#head}}<title>{{t 'docs.title'}}</title><meta name="description" content="{{t 'docs.summary'}}">{{/head}}
 ```
 
-- `/docs` sert le français, `/en/docs` l'anglais ; `/en` va à `/en/`, `/fr/docs` à `/docs` (308). Ni cookie ni `Accept-Language` : `request.lang` vient du chemin.
-- Les liens `href` (et `lingot-then`, `action` d'un `<form method="get">`) vers une page gardent la langue. Pas de préfixe pour `/static/`, `/api/`, `/_lingot/`, `/_action/` ni un `download`.
-- Chaque page reçoit, avant `</head>`, `<link rel="canonical">` et un `<link rel="alternate" hreflang>` par langue, `x-default` compris, sur `origin`.
-- Page sous un code de langue (`/en/x`) : E0508 ; lien de langue avec `?then=` : E0515.
-- `cache` (1 s à 1 jour) : `Cache-Control: public, max-age`, `ETag`, 304, aucun cookie. Refusé (E0523) avec `authenticated`, une vue non `public` ou qui lit `session.user_id`, `session.*`, `request.error`, `request.input`, `request.result`, un formulaire `lingot-action`, `lingot-live`, ou une langue tirée d'un cookie (deux langues sans `path`).
-- `public/` est servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`, `.well-known/...`. Extensions de `static/` et `xml`, 1 Mio, 50 fichiers ; jamais l'adresse d'une page (E0108).
-- Le sitemap liste les pages `cache` sans paramètre de chemin, dans chaque langue, avec `hreflang`.
+- `/docs` sert le français, `/en/docs` l'anglais ; `/en` va à `/en/`, `/fr/docs` à `/docs` (308). `request.lang` vient du chemin.
+- Les liens vers une page (`href`, `lingot-then`, `<link rel="next">`...) gardent la langue ; ni `/static/`, `/api/`, `/_lingot/`, ni un `download`.
+- Avant `</head>` : `canonical` et un `alternate hreflang` par langue, `x-default` compris, sur `origin`.
+- `{{#head}}` : `<title>`, `<meta>`, `<link>` seulement, une fois, hors bloc.
+- Page sous un code de langue : E0508 ; lien de langue avec `?` ou `#` : E0515.
+- `cache` (1 s à 1 jour) : `public, max-age`, `ETag`, 304, aucun cookie, rendue pour un anonyme. Refusé (E0523) avec `authenticated`, une vue non `public` ou qui lit `session.user_id`, `session.*`, `request.error`, `request.input`, un formulaire `lingot-action`, `lingot-live`, une langue tirée d'un cookie.
+- `public/`, vrai dossier, servi à la racine : `robots.txt`, `favicon.ico` (sinon 204), `.well-known/...`. Extensions de `static/` et `xml`, 1 Mio, 50 fichiers ; jamais l'adresse d'une page (E0108).
+- Le sitemap liste les pages `cache` sans paramètre de chemin, dans chaque langue.

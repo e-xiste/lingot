@@ -40,7 +40,7 @@ Un fichier `.lingot`, un gabarit ou `lingot.toml` n'est pas de l'UTF-8 valide. R
 --- bad none
 --- good none
 # E0108 Fichier statique refusé
-`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. `public/` (servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`) admet aussi `xml` et le seul sous-dossier `.well-known/`, 1 Mio et 50 fichiers au plus ; un fichier n'y a pas l'adresse d'une page, ni `sitemap.xml` avec `[seo] sitemap = true`.
+`static/` est un dossier à plat. Un nom s'écrit en minuscules, chiffres, `.`, `_`, `-`. Extensions servies : `css`, `png`, `jpg`, `jpeg`, `gif`, `webp`, `avif`, `svg`, `ico`, `woff2`, `txt`. Ni HTML ni JavaScript. 2 Mio au plus par fichier, 200 fichiers au plus. `public/` (servi à la racine : `robots.txt`, `llms.txt`, `favicon.ico`) admet aussi `xml` et le seul sous-dossier `.well-known/`, 1 Mio et 50 fichiers au plus ; un fichier n'y a pas l'adresse d'une page ou d'un `download`, ni `sitemap.xml` avec `[seo] sitemap = true`. `public/` et `static/` sont de vrais dossiers de l'application : jamais un lien symbolique ni un fichier.
 --- bad none
 --- good none
 # E0109 Catalogue de messages invalide
@@ -416,13 +416,13 @@ policy v: authenticated;
 view v() as select n.id, n.title from notes n where n.owner = session.user_id order by n.title, n.id limit 10 sort (title);
 policy v: authenticated;
 # E0501 Interpolation ou balise interdite
-`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire HTML, `<meta>`, `<base>` ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : valeur littérale, ou `{{#if}}` entre deux littéraux. `command` (`show-modal`, `close`...) et `commandfor` vont ensemble, sur un `<button>`, la cible par un `id` littéral de la page. `[ui]` : ni `style=` ni `<style>`. Jamais d'interpolation dans un nom de balise ou d'attribut.
+`<script>`, les attributs `on*`, et toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` (sauf `content` d'une `name="description"`), `<base>` ou une animation SVG (`<set>`, `<animate*>`, `<discard>`) sont refusés ; une animation ne vise jamais `href`, `on*` ni `style`. Pas d'interpolation non plus dans `fill`, `stroke`, `filter`, `mask`, `clip-path`, `cursor`, `marker-*`, qui acceptent `url(...)` : littéral, ou `{{#if}}` entre deux littéraux. `command` (`show-modal`...) et `commandfor` vont ensemble, sur un `<button>`, cible par un `id` littéral de la page. `[ui]` : ni `style=` ni `<style>`. Rien d'interpolé dans un nom de balise ou d'attribut.
 --- bad home
 <p onclick="go()">Notes</p>
 --- good home
 <p>Notes</p>
 # E0502 URL non admise
-Un attribut d'URL commence par un littéral `/`, `?` ou `#` ; les valeurs interpolées viennent après. Sans interpolation, `https://`, `http://`, `mailto:` et `tel:` sont admis.
+Un attribut d'URL commence par un littéral `/`, `?` ou `#` ; les valeurs interpolées viennent après. Sans interpolation, `https://`, `http://`, `mailto:` et `tel:` sont admis. Avec `[i18n] path = true`, pas de segment `.` ou `..` après une interpolation (`/p/{{x}}/../y`).
 --- bad home
 {{#each notes.rows as n}}<a href="{{n.title}}">x</a>{{/each}}
 --- good home
@@ -446,13 +446,13 @@ Le chemin ne mène à rien. Un `load` de vue à plusieurs lignes se lit par `.ro
 --- good home
 {{#each notes.rows as n}}{{n.title}}{{/each}}
 # E0506 Gabarit introuvable
-Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`).
+Le fichier nommé par `render`, `layout` ou `{{> nom}}` n'existe pas dans `templates/` (`{{> nom}}` lit `templates/_nom.html`). Aussi : `{{#head}}` mal placé. Il s'écrit une fois, au premier niveau, avec `<title>`, `<meta>`, `<link>` seulement ; celui d'une page remplace celui de sa mise en page, qui doit en avoir un.
 --- bad lingot
 page "/all" () load notes = my_notes() render "all.html";
 --- good lingot
 page "/all" () load notes = my_notes() render "home.html";
 # E0507 Formulaire invalide
-`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté. Un `<input>` porte au plus un `type`, littéral.
+`lingot-action` nomme une action déclarée ou intégrée ; n'écris pas `method` ni `action` à côté. Un `<input>` porte au plus un `type`, littéral. `formmethod` : jamais dans un formulaire `lingot-action`, seulement `get` ailleurs (écrire passe par une action).
 --- bad home
 <form lingot-action="remove_note"><button>x</button></form>
 --- good home
@@ -507,7 +507,7 @@ client_id = "notes"
 client_secret = "ACME_CLIENT"
 redirect_uri = "https://notes.example/_lingot/oidc/acme/callback"
 # E0515 Lien de langue ou `<html lang>` invalide
-`/_lingot/lang/<code>` nomme une langue de `[i18n] languages`, code écrit en entier ; seule la chaîne de requête varie : `<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>` (`request.target` : chemin et requête). Le lien pose le cookie `lingot_lang` et revient à `then` (chemin du même site). Une application qui déclare `[i18n]` écrit `<html lang="{{request.lang}}">`, jamais une langue en dur. Avec `[i18n] path = true`, le lien s'écrit sans requête, `href="/_lingot/lang/en"` : Lingot y met l'adresse de la page dans cette langue.
+`/_lingot/lang/<code>` nomme une langue de `[i18n] languages`, code écrit en entier ; seule la chaîne de requête varie : `<a href="/_lingot/lang/en?then={{request.target}}">{{t 'lang.en'}}</a>` (`request.target` : chemin et requête). Le lien pose le cookie `lingot_lang` et revient à `then` (chemin du même site). Une application qui déclare `[i18n]` écrit `<html lang="{{request.lang}}">`, jamais une langue en dur. Avec `[i18n] path = true`, le lien s'écrit sans requête ni ancre, `href="/_lingot/lang/en"` : Lingot y met l'adresse de la page dans cette langue.
 --- bad none
 --- good none
 # E0516 Texte en dur dans une application à plusieurs langues
@@ -539,7 +539,7 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 --- bad none
 --- good none
 # E0523 `cache` d'une page refusé
-`cache interval '5 minutes'`, juste avant `render`, de 1 s à 1 jour, rend la page `Cache-Control: public` : elle est la même pour tous. Refusé si la page est `authenticated`, charge une vue non `public` ou qui lit `session.user_id`, si ses gabarits lisent `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, portent un formulaire `lingot-action` (jeton CSRF) ou une zone `lingot-live`, si la langue vient d'un cookie (deux langues sans `[i18n] path = true`) ou le thème (`[ui] themes`).
+`cache interval '5 minutes'`, juste avant `render`, de 1 s à 1 jour, rend la page `Cache-Control: public` : elle est la même pour tous. Elle est rendue pour un anonyme. Refusé si la page est `authenticated`, charge une vue non `public` ou qui lit `session.user_id` où que ce soit (`order by`, `group by`, `filter (where ...)`, prédicat, fonction), si ses gabarits lisent `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, portent un formulaire `lingot-action` (jeton CSRF) ou une zone `lingot-live`, si la langue vient d'un cookie (deux langues sans `[i18n] path = true`) ou le thème (`[ui] themes`).
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

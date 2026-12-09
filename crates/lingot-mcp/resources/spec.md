@@ -28,7 +28,7 @@ path = "data/notes.redb"
 
 Mots-clés et identifiants en minuscules (`[a-z_][a-z0-9_]*`), préfixe `auth_` réservé. Mots réservés (sauf comme paramètre, `:from`) : `select from where join left on and or not is null in exists between as order group by limit true false insert update delete into values set session`. Commentaires `--`. Chaînes `'...'` (`''` : une apostrophe). Paramètres `:nom`. Compte courant : `session.user_id` (`null` si anonyme). Chaque déclaration finit par `;`.
 
-Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, `lingot://recettes/decimaux`), `json` (`lingot://recettes/json`), énumérations. `null` possible sauf `not null`.
+Types : `id`, `int`, `bool`, `text`, `date` (`AAAA-MM-JJ`), `timestamp` (UTC, rendu `2027-03-02T09:00:00Z`), `decimal(2)` (exact, recette `decimaux`), `json` (`lingot://recettes/json`), énumérations. `null` possible sauf `not null`.
 
 ## Déclarations
 
@@ -69,7 +69,7 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : taille par `?limit=` (1 à 100). `sort (a, b)` : tri par `?sort=-a` (`lingot://recettes/tableau`).
+- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : taille par `?limit=` (1 à 100). `sort (a, b)` : tri par `?sort=-a` (recette `tableau`).
 - Avant le `select`, sans `;` : `check <cond> else '<code>' [status 404]`, jugé après la règle, répond le code au lieu d'une liste vide (paramètres, `exists`, prédicats ; `null` échoue). Recette `verifications`.
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur une égalité entre colonnes ou avec un paramètre (`on s.id = :service_id`) ; le `on` d'un `left join` porte ensuite des inégalités.
@@ -87,10 +87,10 @@ view note_detail(note_id id) returns one as
 - `extract(c from x)`, un `int` : `year month day hour minute second dow` (0 = dimanche) `epoch`, en heure locale ; `epoch` d'une durée : ses secondes. `date(ts)` : jour local.
 - Texte : `a || b` (sous `+ -`) : un côté `text`, l'autre aussi `int`, `date`, `timestamp` ou énumération (forme JSON), ni `bool` ni `id`. `lpad(x, n, 'c')` (`n` ≤ 100) complète à gauche.
 - Fichier (`lingot://recettes/fichiers`) : type `file` (colonne, paramètre d'action, `<input type="file">`), lu par `file_name(f)`, `file_size(f)`, `file_type(f)`, servi par `download "/f/{id}" (id id) from vue(id => :id);` ; `... as image;` l'affiche, `p file as image(1600)` la réduit (recette `images`).
-- CSV d'une vue de liste : `download "/e.csv" () from v() as csv;` ; impression : `lingot://recettes/exports`.
+- CSV d'une vue de liste : `download "/e.csv" () from v() as csv;` ; impression : recette `exports`.
 - `array(select ... where <égalité avec la ligne> order by ... limit n) as nom` (n ≤ 100), dans la projection d'une vue : une liste d'objets (`[{"v": 1}]`) ; une seule expression sans alias rend des valeurs (`["a", "b"]`, recette `creneaux`). Sans égalité si elle part d'une suite, aux bornes sans colonne : `array(select ... from generate_series(0, 35) g where ... order by g.value limit 36)`.
-- Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. `lingot://recettes/api-contrat`.
-- `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. `lingot://recettes/agregats`.
+- Objet imbriqué : `s.id as service.id, s.name as service.name` rend `"service": {"id": 3, "name": "Coupe"}` ; un niveau, vue ou `array` ; gabarit `{{b.service.name}}`, tri `order by service.name`. Recette `api-contrat`.
+- `(select <agrégat> from ... where x.parent_id = p.id) as nom` : un total par ligne, seul dans sa colonne de vue (oui/non : `exists (select 1 ...) as liked`). Une valeur faite d'agrégats (calcul, `coalesce`, `case`), une égalité avec la ligne, ni `group by`, ni `order by`, ni `limit` ; `filter` et d'autres conditions admis. Recette `agregats`.
 - Refusés : `distinct`, `union`, `with`, `having`, `like` (`contains`, `starts_with`), fenêtrage, `case x when`, autres sous-requêtes, `order by 1`.
 
 Performance : chaque table est atteinte par une égalité sur un paramètre, `session.user_id` ou une colonne de jointure (E0401), sauf la première table d'une vue qui porte `scan (...)`. Une inégalité ne borne que la colonne qui suit, dans la table filtrée (sur une table jointe : filtre, vue à `limit`). Une table jointe fixée à une ligne par son `id` ou un `unique` (`a.handle = :handle`) est lue d'abord : `p` se trie et se pagine comme sous `p.author_id = ...`. Le tri d'une vue `page` suit les colonnes de la table filtrée ; sinon : `limit`, qui borne le résultat. Lire plus de 200 000 lignes (`[server] max_rows_read`) : 400 `too_costly`.
@@ -105,7 +105,7 @@ begin
 end;
 ```
 
-Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `... select ...` (`order by`, `limit` admis), puis `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (`lingot://recettes/upsert`) · `let nom = insert ... returning col;`, `let nom = select <expr> from ... where ...;`, `let nom = <expr>;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null`. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes de Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
+Une action est une transaction, tout ou rien : `check <cond> else '<code>' [status 409];` · `insert into t (cols) values (...)` ou `... select ...` (`order by`, `limit` admis), puis `on conflict do nothing` ou `on conflict (k) do update set c = excluded.c` (recette `upsert`) · `let nom = insert ... returning col;`, `let nom = select <expr> from ... where ...;`, `let nom = <expr>;` (lu ensuite par `:nom`) · `update t set c = expr, ... where <cond>;` · `delete from t where <cond>;` · `return <expr> as nom, ...;` en dernier. Après `check :x is not null else '...';`, `:x` n'est plus `null`. Le `where` est obligatoire et borné comme une vue. `let ... = select` lit, écritures de l'action comprises, un agrégat seul (`let n = select count(*) from files f where f.item_id = :id;`) ou une expression d'une ligne désignée par `x.id = ...` ou une contrainte `unique` entière (`null` sans ligne) ; ni `as`, ni `group by`, `order by`, `limit`. Codes de Lingot : `invalid_param`, `unique_violation`, `foreign_key_violation`, `overflow`, `division_by_zero`, `file_too_large`, `file_empty`.
 
 Actions intégrées : `auth_signup(email, password)` (`email_invalid`, `email_taken`, `password_too_short`), `auth_login(email, password)` (`invalid_credentials`), et `rate_limited`, `auth_logout()`, `auth_create_token(label)` rend `token`, `auth_revoke_tokens(label)` (`lingot://recettes/api`). Dans une action : `lingot://recettes/comptes`, `mot-de-passe`. OIDC : `lingot://recettes/oidc`.
 
@@ -139,8 +139,8 @@ page "/settings" () authenticated render "settings.html" layout "base.html";
 - `{nom}` dans le chemin : paramètre sans défaut. Les autres viennent de la chaîne de requête ; vide vaut `null`, mal formé donne 400, ou, avec `day date = null else 'bad_day'`, le défaut et ce code dans `request.error` (page rendue).
 - `load nom = vue(param => valeur, ...)` : arguments nommés, optionnels omis (`cursor`, `limit` compris) ; valeur = `:param` de la page, littéral ou `session.user_id`. Un `load` ne lit pas un autre `load`. `load b = toutes(...) or miennes(...)` : voir `or` plus bas.
 - L'accès découle des vues chargées : anonyme renvoyé à `login_page`, règle refusée 403, `returns one` vide 404 (garde : filtre-la par `session.user_id`), page d'erreur dans le `layout`. Une page sans `load` est publique, sauf `authenticated`.
-- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), `lingot://recettes/gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
-- `cache interval '1 hour'` avant `render`, `public/`, langue dans le chemin : `lingot://recettes/site`.
+- Le gabarit `layout` place le contenu par `{{> content}}`. Ce qu'il lit (utilisateur courant) se charge une fois : `layout "base.html" load me = who();` (vue `public`), recette `gabarit-commun`. Réservés : `/_action/`, `/_lingot/`, `/api/`, `/static/`.
+- `cache interval '1 hour'` avant `render`, `public/`, langue dans le chemin, `{{#head}}` (titre et description d'une page) : recette `site`.
 
 ```sql
 expose view notebook_notes as get "/api/notebooks/{notebook_id}/notes";
@@ -166,7 +166,7 @@ Opérateur (recette `operateur`) : `policy x: operator;` (en-tête secret `[oper
 - Conditions : un chemin (faux si `null`, `false`, vide), `==` et `!=` entre chemins ou littéraux, `and`, `or`, `not`. Ni `<`, ni `>`, ni `{{else if}}`.
 - Direct : `<ul lingot-live>` se relit seul quand une action écrit (recette `direct`).
 - Langues : `{{t 'clé'}}`, recette `traductions`.
-- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>`, `<base>`, une animation SVG ou un attribut `url()`.
+- Interdits : `<script>`, `on*` ; toute interpolation dans `<style>`, `style=`, un commentaire, `<meta>` (sauf `content` d'une description), `<base>`, une animation SVG ou un attribut `url()`.
 - Un attribut d'URL (`href`, `src`...) commence par `/`, `?` ou `#` : `href="/notes/{{n.id}}"`. `{{#if}}` et `{{#each}}` entourent des balises entières.
 
 ```html

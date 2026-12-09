@@ -114,6 +114,14 @@ pub enum TNode {
     /// Langue dans le chemin : liens `canonical` et `alternate hreflang`,
     /// placés par le vérificateur avant `</head>`.
     HeadLinks,
+    /// `{{#head}} ... {{/head}}` (rapport n° 51) : `<title>`, `<meta>` et
+    /// `<link>` d'une page. Dans une mise en page, ceux par défaut ; dans le
+    /// gabarit d'une page, ceux qui les remplacent. Au premier niveau du
+    /// gabarit, une fois au plus.
+    Head {
+        body: Vec<TNode>,
+        span: Span,
+    },
 }
 
 /// Ce qu'une condition de liste teste.
@@ -407,6 +415,106 @@ fn url_segments(value: &[TNode]) -> Option<Vec<Option<String>>> {
     Some(segs)
 }
 
+/// Rapport n° 51, m3 : la forme normale (RFC 3986, § 6.2.2) du chemin
+/// littéral d'une adresse locale, avant de juger si elle mène à une page :
+/// un `%XX` d'un caractère non réservé (`A-Z a-z 0-9 - . _ ~`) est décodé,
+/// puis les segments `.` et `..` sont retirés. Le navigateur lit l'adresse
+/// ainsi ; `/./docs`, `/p/../docs` et `/%64ocs` mènent tous à `/docs`, et
+/// reçoivent donc le préfixe de langue. Après une interpolation, un segment
+/// `.` ou `..` retirerait une valeur inconnue : refusé (`Err`). Rien ne
+/// change pour une adresse qui n'est pas un chemin local, ni après `?`.
+fn normalize_link(value: &mut [TNode]) -> Result<(), &'static str> {
+    match value.first() {
+        Some(TNode::Text(t)) if t.starts_with('/') && !t.starts_with("//") && !t.starts_with("/\\") => {}
+        _ => return Ok(()),
+    }
+    let len = value.len();
+    for (k, node) in value.iter_mut().enumerate() {
+        let TNode::Text(t) = node else { continue };
+        let end = t.find(['?', '#']).unwrap_or(t.len());
+        // Le chemin finit dans ce nœud : son dernier segment est complet.
+        let last = end < t.len() || k + 1 == len;
+        let (path, rest) = t.split_at(end);
+        let path = decode_unreserved(path);
+        let path = if k == 0 {
+            remove_dots(&path, last)
+        } else {
+            let pieces: Vec<&str> = path.split('/').collect();
+            // Le premier morceau continue le segment interpolé ; le dernier
+            // n'est complet que si le chemin finit ici.
+            let n = pieces.len();
+            let dot = pieces
+                .iter()
+                .enumerate()
+                .skip(1)
+                .any(|(i, p)| (i + 1 < n || last) && matches!(*p, "." | ".."));
+            if dot {
+                return Err("has a `.` or `..` segment after an interpolation");
+            }
+            path
+        };
+        let stop = end < t.len();
+        let joined = format!("{path}{rest}");
+        *t = joined;
+        if stop {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// `%XX` d'un caractère non réservé, décodé ; tout autre `%XX` gardé tel
+/// quel (en majuscules ou non, comme écrit).
+fn decode_unreserved(path: &str) -> String {
+    let b = path.as_bytes();
+    let mut out = String::with_capacity(path.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && i + 2 < b.len()
+            && let (Some(h), Some(l)) = ((b[i + 1] as char).to_digit(16), (b[i + 2] as char).to_digit(16))
+        {
+            let c = (h * 16 + l) as u8;
+            if c.is_ascii_alphanumeric() || matches!(c, b'-' | b'.' | b'_' | b'~') {
+                out.push(c as char);
+                i += 3;
+                continue;
+            }
+        }
+        let ch = path[i..].chars().next().unwrap_or('\0');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+/// Retire les segments `.` et `..` d'un chemin qui commence par `/`
+/// (RFC 3986, § 5.2.4). `complete` : le dernier segment est entier (sinon
+/// il continue dans une interpolation, et n'est pas un segment point).
+fn remove_dots(path: &str, complete: bool) -> String {
+    let segs: Vec<&str> = path[1..].split('/').collect();
+    let n = segs.len();
+    let mut out: Vec<&str> = Vec::new();
+    for (i, s) in segs.iter().enumerate() {
+        let is_last = i + 1 == n;
+        match *s {
+            "." if !is_last || complete => {
+                if is_last {
+                    out.push("");
+                }
+            }
+            ".." if !is_last || complete => {
+                out.pop();
+                if is_last {
+                    out.push("");
+                }
+            }
+            s => out.push(s),
+        }
+    }
+    format!("/{}", out.join("/"))
+}
+
 /// Le code d'un lien de langue écrit en entier, `/_lingot/lang/<code>`.
 fn lang_link(value: &[TNode]) -> Option<String> {
     match value {
@@ -510,6 +618,13 @@ struct P<'a> {
     plain_field: Option<String>,
     /// `<head>` ouvert, et `<template>` ouverts.
     in_head: bool,
+    /// Dans un bloc `{{#head}}` ; un bloc déjà lu dans ce gabarit.
+    in_head_block: bool,
+    head_block_seen: bool,
+    /// `<meta>` en cours : position d'une interpolation dans son `content`,
+    /// permise pour `name="description"` seulement (jugé à la fin de la
+    /// balise, `name` pouvant suivre `content`).
+    meta_content: Option<Span>,
     template_depth: usize,
     controls: Vec<Control>,
     /// Dernier champ `ui` du formulaire ouvert : celui que décrit un
@@ -746,6 +861,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         ids: Vec::new(),
         plain_field: None,
         in_head: false,
+        in_head_block: false,
+        head_block_seen: false,
+        meta_content: None,
         template_depth: 0,
         controls: Vec::new(),
         last_control: None,
@@ -1042,6 +1160,14 @@ impl<'a> P<'a> {
                     }
                     Tag::Include(name) => {
                         flush!();
+                        if self.in_head_block {
+                            return self.fail(
+                                "E0506",
+                                span,
+                                format!("inclusion `{{{{> {name}}}}}` in `{{{{#head}}}}`"),
+                                "write the `<title>`, `<meta>` and `<link>` of the block in place: a `{{#head}}` block includes nothing",
+                            );
+                        }
                         // Rapport n° 49, M5 : la structure d'un composant
                         // (élément courant, liens d'une pagination, squelette
                         // vide, texte d'un en-tête triable, panneaux d'onglets)
@@ -1061,6 +1187,32 @@ impl<'a> P<'a> {
                             self.live_includes.push(span);
                         }
                         out.push(TNode::Include { name, span });
+                    }
+                    Tag::Head => {
+                        flush!();
+                        // Rapport n° 51 : au premier niveau, une fois, hors
+                        // d'un élément ouvert du corps.
+                        if self.depth != 1 || self.head_block_seen || self.field.is_some() {
+                            return self.fail(
+                                "E0506",
+                                span,
+                                if self.head_block_seen {
+                                    "a second `{{#head}}` block in this template"
+                                } else {
+                                    "`{{#head}}` inside a block or an element"
+                                },
+                                "write one `{{#head}} ... {{/head}}` at the top level of the template, outside `{{#if}}` and `{{#each}}`: in the layout, inside `<head>`, with the default `<title>`; in a page template, with the `<title>` and `<meta name=\"description\">` of that page",
+                            );
+                        }
+                        self.head_block_seen = true;
+                        let outer = std::mem::replace(&mut self.in_head, true);
+                        self.in_head_block = true;
+                        let body = self.nodes();
+                        self.in_head_block = false;
+                        self.in_head = outer;
+                        let (body, stop) = body?;
+                        self.expect_close(stop, "head", span)?;
+                        out.push(TNode::Head { body, span });
                     }
                     Tag::Else => {
                         flush!();
@@ -1386,6 +1538,14 @@ impl<'a> P<'a> {
         {
             z.open += 1;
         }
+        if self.in_head_block && !matches!(name.as_str(), "title" | "meta" | "link") {
+            return self.fail(
+                "E0506",
+                tag_span,
+                format!("`<{name}>` in `{{{{#head}}}}`"),
+                "a `{{#head}}` block holds `<title>`, `<meta>` and `<link>` only: `{{#head}}<title>{{t 'docs.title'}}</title><meta name=\"description\" content=\"{{t 'docs.summary'}}\">{{/head}}`",
+            );
+        }
         if name == "script" {
             return self.fail(
                 "E0501",
@@ -1408,6 +1568,11 @@ impl<'a> P<'a> {
         // Attribut que Lingot fixe lui-même dans un formulaire d'action.
         let mut fixed_by_lingot: Option<(String, Span)> = None;
         let mut has_method_or_action: Option<Span> = None;
+        // Rang dans `parts` du préfixe de langue posé sur le `href` d'un
+        // `<link>` (rapport n° 51, m3) : gardé pour `rel` `prev`, `next` et
+        // `alternate` seulement, jugé à la fin de la balise (`rel` peut
+        // suivre `href`).
+        let mut link_prefix_at: Option<usize> = None;
         // Premier attribut `type` d'un `<input>` : un second est refusé.
         let mut type_seen = false;
         // `<html lang="...">` : la valeur est-elle `{{request.lang}}` ?
@@ -1563,7 +1728,12 @@ impl<'a> P<'a> {
                                     format!("`{attr}` accepts `url(...)`, which loads a resource chosen by the data: keep the value literal (`{attr}=\"#336\"`, `{attr}=\"url(#shade)\"`), or choose between literal values with `{{{{#if}}}}`"),
                                 );
                             }
-                            if name == "meta" || name == "base" {
+                            // Rapport n° 51 : le `content` d'une description
+                            // se traduit ; jugé à la fin de la balise
+                            // (`name` peut suivre `content`).
+                            if name == "meta" && attr == "content" {
+                                self.meta_content.get_or_insert(sp);
+                            } else if name == "meta" || name == "base" {
                                 return self.fail(
                                     "E0501",
                                     sp,
@@ -1909,6 +2079,14 @@ impl<'a> P<'a> {
                 }
                 "lingot-then" => {
                     let mut value = value;
+                    if self.lang_path && normalize_link(&mut value).is_err() {
+                        return self.fail(
+                            "E0502",
+                            attr_span,
+                            "literal URL in attribute `lingot-then` has a `.` or `..` segment after an interpolation",
+                            "write the path without `.` or `..` segments: `/p/{{value}}/edit`, not `/p/{{value}}/../edit`",
+                        );
+                    }
                     if self.lang_path
                         && let Some(segs) = page_link(&value)
                     {
@@ -1984,6 +2162,26 @@ impl<'a> P<'a> {
                 }
                 "multiple" => has_multiple = Some(attr_span),
                 "enctype" | "formenctype" => fixed_by_lingot = Some((attr.clone(), attr_span)),
+                // Rapport n° 51, m6 : un bouton qui change la méthode du
+                // formulaire. Hors d'un formulaire `lingot-action`, seul
+                // `get` est permis (un envoi qui écrit passe par une
+                // action) ; dans un tel formulaire, rien : il poste déjà, et
+                // `get` mettrait son jeton CSRF dans l'adresse.
+                "formmethod" => {
+                    let get = literal_value.as_deref().is_some_and(|m| m.eq_ignore_ascii_case("get"));
+                    if self.open_form.is_some() || !get {
+                        return self.fail(
+                            "E0507",
+                            attr_span,
+                            if self.open_form.is_some() {
+                                "`formmethod` in a `lingot-action` form".to_string()
+                            } else {
+                                "`formmethod` other than `get`: a form that writes must call an action".to_string()
+                            },
+                            "remove `formmethod`; to write, use `<form lingot-action=\"action_name\">` with its own button: the compiler sets the method, the target and the CSRF token",
+                        );
+                    }
+                }
                 _ => {}
             }
             if attr == "class" && has_value {
@@ -2013,15 +2211,29 @@ impl<'a> P<'a> {
                 // page dans l'autre langue.
                 let link_attr = matches!(
                     (name.as_str(), attr.as_str()),
-                    ("a" | "area", "href") | ("form", "action") | ("button" | "input", "formaction")
+                    ("a" | "area" | "link", "href") | ("form", "action") | ("button" | "input", "formaction")
                 );
+                let mut value = value;
                 if self.lang_path && link_attr {
                     if let Some(code) = lang_link(&value) {
                         parts.push(TNode::LangHref { code });
                         parts.push(TNode::Text(quote.to_string()));
                         continue;
                     }
+                    // Rapport n° 51, m3 : la forme normale d'abord (`/./docs`,
+                    // `/p/../docs`, `/%64ocs` sont `/docs` pour le navigateur).
+                    if let Err(msg) = normalize_link(&mut value) {
+                        return self.fail(
+                            "E0502",
+                            attr_span,
+                            format!("literal URL in attribute `{attr}` {msg}"),
+                            "write the path without `.` or `..` segments after an interpolation: `/p/{{value}}/edit`, not `/p/{{value}}/../edit`",
+                        );
+                    }
                     if let Some(segs) = page_link(&value) {
+                        if name == "link" {
+                            link_prefix_at = Some(parts.len());
+                        }
                         parts.push(TNode::LangPrefix { segs });
                     }
                 }
@@ -2046,13 +2258,44 @@ impl<'a> P<'a> {
                 self.seo.images.push((missing, tag_span));
             }
         }
+        // Rapport n° 51 : une interpolation dans `<meta content>` n'est
+        // permise que pour `<meta name="description">`, sans attribut qui
+        // change le sens de la balise (`http-equiv="refresh"` redirige).
+        if let Some(sp) = self.meta_content.take() {
+            let description = field_name
+                .as_ref()
+                .and_then(|(v, _)| decode_attr(v))
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("description"));
+            let other = ["http-equiv", "charset", "property", "itemprop"]
+                .iter()
+                .any(|a| seen_attrs.iter().any(|s| s == a));
+            if !description || other {
+                return self.fail(
+                    "E0501",
+                    sp,
+                    "interpolation in a `<meta>` tag",
+                    "`<meta>` can redirect or re-root the page: keep its attributes literal; only `<meta name=\"description\" content=\"{{t 'page.summary'}}\">` may hold an interpolation, in `content`",
+                );
+            }
+        }
+        // Rapport n° 51, m3 : `<link rel="prev|next|alternate" href="/page">`
+        // mène à une page, il garde la langue ; tout autre `<link>`
+        // (`icon`, `stylesheet`, `alternate stylesheet`...) nomme un fichier.
+        if let Some(i) = link_prefix_at {
+            let toks: Vec<&str> = rel_value.as_deref().unwrap_or("").split_ascii_whitespace().collect();
+            let page = toks.iter().any(|t| matches!(*t, "prev" | "next")) || toks == ["alternate"];
+            if !page {
+                parts.remove(i);
+            }
+        }
         if name == "input" && input_type.as_deref() == Some("image") && !seen_attrs.iter().any(|s| s == "alt") {
             self.seo.images.push((vec!["alt"], tag_span));
         }
         // Le `<title>` dans `<head>` et le `<h1>` comptent hors des blocs,
         // hors du texte d'un `<title>` ou d'un `<textarea>`, hors d'un
         // `<template>` ; un `<h1 hidden>` ne compte pas (rapport n° 46, M4).
-        let counted = self.depth == 1 && self.field.is_none() && self.template_depth == 0;
+        let top = self.depth == 1 || (self.in_head_block && self.depth == 2);
+        let counted = top && self.field.is_none() && self.template_depth == 0;
         match name.as_str() {
             "title" if counted && self.in_head => self.seo.title = true,
             "h1" if counted && !seen_attrs.iter().any(|s| s == "hidden") => self.seo.h1 = true,
@@ -4080,10 +4323,16 @@ impl<'a> P<'a> {
             let path_end = rest.find(['?', '#']);
             let code = &rest[..path_end.unwrap_or(rest.len())];
             if self.lang_path && !code.is_empty() && !code.contains('/') && (dynamic || path_end.is_some()) {
+                // Rapport n° 51, m4 : nommer ce qui suit le code.
+                let what = match path_end.map(|i| rest.as_bytes()[i]) {
+                    Some(b'#') => "an anchor (`#...`)",
+                    Some(_) => "a query string",
+                    None => "an interpolation",
+                };
                 return self.fail(
                     "E0515",
                     span,
-                    format!("language link in attribute `{attr}` has a query string, but the language is in the path"),
+                    format!("language link in attribute `{attr}` has {what}, but the language is in the path"),
                     format!("write `{attr}=\"/_lingot/lang/{code}\"` alone: with `[i18n] path = true`, Lingot writes the address of this page in that language"),
                 );
             }
@@ -4246,6 +4495,12 @@ impl<'a> P<'a> {
                         )
                     }
                 }
+                "head" if args.is_empty() => Ok(Tag::Head),
+                "head" => fail(
+                    self,
+                    "malformed `{{#head}}`".into(),
+                    "write `{{#head}}<title>...</title>{{/head}}`: the block takes no argument",
+                ),
                 "unless" => fail(
                     self,
                     "`{{#unless}}` does not exist".into(),
@@ -4259,18 +4514,18 @@ impl<'a> P<'a> {
                 _ => fail(
                     self,
                     format!("unknown block `{{{{#{kw}}}}}`"),
-                    "the blocks are `{{#if}}` and `{{#each}}`",
+                    "the blocks are `{{#if}}`, `{{#each}}` and `{{#head}}`",
                 ),
             }
         } else if let Some(rest) = trimmed.strip_prefix('/') {
             let n = rest.trim();
-            if n == "if" || n == "each" {
+            if n == "if" || n == "each" || n == "head" {
                 Ok(Tag::Close(n.to_string()))
             } else {
                 fail(
                     self,
                     format!("unknown closing tag `{{{{/{n}}}}}`"),
-                    "the blocks are `{{/if}}` and `{{/each}}`",
+                    "the blocks are `{{/if}}`, `{{/each}}` and `{{/head}}`",
                 )
             }
         } else if let Some(rest) = trimmed.strip_prefix('>') {
@@ -4410,7 +4665,8 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::ListHref { .. }
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
-            | TNode::HeadLinks => false,
+            | TNode::HeadLinks
+            | TNode::Head { .. } => false,
         })
 }
 
@@ -4672,6 +4928,8 @@ enum Tag {
     If(TExpr),
     Each(Vec<String>, String),
     Include(String),
+    /// `{{#head}}` (rapport n° 51).
+    Head,
     Else,
     Close(String),
 }

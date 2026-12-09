@@ -66,10 +66,9 @@ fn the_application_compiles() {
 /// déclarées inutilisées, seule la vraie erreur est rendue.
 #[test]
 fn a1_a_refused_template_does_not_make_its_keys_unused() {
-    let base = BASE.replace(
-        "<head>",
-        "<head><meta name=\"description\" content=\"{{t 'app.name'}}\">",
-    );
+    // Rapport n° 51, changement de règle délibéré : `<meta name="description">`
+    // admet désormais `{{t}}` ; une autre `<meta>` reste refusée.
+    let base = BASE.replace("<head>", "<head><meta name=\"keywords\" content=\"{{t 'app.name'}}\">");
     let errs = run(&base, HOME, "");
     assert_eq!(errs.len(), 1, "{errs:?}");
     assert_eq!(errs[0].1, "E0501", "{errs:?}");
