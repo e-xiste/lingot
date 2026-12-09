@@ -135,6 +135,9 @@ struct TEnv<'a> {
     page_file: &'a str,
     /// Mise en page d'erreur : `{{> content}}` devient [`Op::Slot`].
     error_slot: bool,
+    /// Le gabarit de la page se compile à la place de `{{> content}}` :
+    /// son `{{#head}}` a été placé dans celui de la mise en page.
+    under_layout: bool,
     /// Noms cités par `request.input.<nom>` (vrai) et comparés à
     /// `request.error_field` (faux), jugés à la fin de la page contre ses
     /// formulaires.
@@ -540,6 +543,7 @@ pub fn compile_pages(
             no_live: None,
             page_file: &p.render.0,
             error_slot: false,
+            under_layout: false,
             field_refs: Default::default(),
             form_fields: Vec::new(),
             live_seen: false,
@@ -559,6 +563,19 @@ pub fn compile_pages(
                         *lspan,
                         format!("layout \"{lname}\" never places the page content"),
                         "add `{{> content}}` where the page goes",
+                    );
+                    ok = false;
+                }
+                let has_head = |t: &Template| t.nodes.iter().any(|n| matches!(n, TNode::Head { .. }));
+                if !layout.broken && has_head(page_tpl) && !has_head(layout) {
+                    c.err(
+                        "E0506",
+                        *lspan,
+                        format!(
+                            "template \"{}\" has a `{{{{#head}}}}` block, but layout \"{lname}\" has none to replace",
+                            p.render.0
+                        ),
+                        "in the `<head>` of the layout, wrap the default title: `{{#head}}<title>{{t 'site.name'}}</title>{{/head}}`; a page's `{{#head}}` replaces it",
                     );
                     ok = false;
                 }
@@ -736,16 +753,10 @@ pub fn compile_pages(
         }
         let (args, _, args_ok) = view_args(c, view, &d.args, &params, d.view.span, "download");
         if ok && args_ok {
-            let is_user = |e: &CExpr| *e == CExpr::SessionUser;
             let shared = d.image
-                && view.policy == Policy::Public
+                && !view.reads_session()
                 && view.user_conds.is_empty()
-                && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser))
-                && !crate::compile::any_query_all(&view.query, &is_user)
-                && !view
-                    .checks
-                    .iter()
-                    .any(|k| crate::compile::any_expr_all(&k.cond, &is_user));
+                && !args.iter().any(|a| matches!(a, ArgSrc::SessionUser));
             dls.push(Download {
                 path: d.path.clone(),
                 segs,
@@ -2335,6 +2346,7 @@ fn error_layout(
         no_live: None,
         page_file: lname,
         error_slot: true,
+        under_layout: false,
         field_refs: Default::default(),
         form_fields: Vec::new(),
         live_seen: false,
@@ -3298,6 +3310,36 @@ fn compile_nodes(
                 None => out.push(Op::Text("/".into())),
             },
             TNode::HeadLinks => out.push(Op::HeadLinks),
+            // Rapport n° 51 : `{{#head}}`. Dans la mise en page, celui de la
+            // page s'il y en a un, sinon le sien ; dans la page placée par
+            // `{{> content}}`, rien (il est déjà placé) ; sans mise en page
+            // ou dans une page d'erreur, le sien.
+            TNode::Head { body, span } => {
+                if !env.include_stack.is_empty() {
+                    c.err(
+                        "E0506",
+                        *span,
+                        "`{{#head}}` in an included template",
+                        "write `{{#head}}` in the layout (inside `<head>`) or in the page template, not in a `_partial.html`",
+                    );
+                    ok = false;
+                    continue;
+                }
+                if env.under_layout {
+                    continue;
+                }
+                let page_head = content.and_then(|page| {
+                    page.nodes.iter().find_map(|n| match n {
+                        TNode::Head { body, .. } => Some((page, body)),
+                        _ => None,
+                    })
+                });
+                let (from, nodes) = page_head.unwrap_or((tpl, body));
+                match compile_nodes(c, env, from, nodes, None) {
+                    Some(ops) => out.extend(ops),
+                    None => ok = false,
+                }
+            }
             TNode::Msg { key, args, ctx, span } => match message(c, env, key, args, *ctx, *span) {
                 Some(Some(op)) => out.push(op),
                 // Catalogues fautifs : leurs erreurs suffisent.
@@ -3426,10 +3468,12 @@ fn compile_nodes(
                             if !live_through_include(c, env, page, env.page_file) {
                                 ok = false;
                             }
+                            env.under_layout = true;
                             match compile_nodes(c, env, page, &page.nodes, None) {
                                 Some(ops) => out.extend(ops),
                                 None => ok = false,
                             }
+                            env.under_layout = false;
                             env.no_live = outer;
                         }
                         None if env.error_slot => out.push(Op::Slot),

@@ -561,6 +561,17 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 /// Fichier de `public/` servi à la racine (9 décembre 2026) : comme un
 /// fichier de `static/`, revalidé par `ETag` ; un cache partagé peut le
 /// garder (`public, no-cache`).
+/// `GET /favicon.ico` sans `public/favicon.ico` (rapport n° 51) : 204, sans
+/// corps, qu'un cache garde un jour. Un navigateur demande ce fichier à
+/// chaque site qui n'en nomme pas d'autre (`<link rel="icon">`) : une page
+/// 404 dans la mise en page coûterait ses lectures à chaque onglet ouvert.
+fn no_favicon() -> Resp {
+    let mut r = base(StatusCode::NO_CONTENT, "image/x-icon", Bytes::new());
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
+    r
+}
+
 fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
     let file = &live.program.publics[i];
     let fresh = etag_matches(headers, &file.etag);
@@ -1183,16 +1194,25 @@ fn choose_lang(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Res
     // Langue dans le chemin : la même page dans cette langue, sans cookie.
     if live.program.config.lang_path {
         let (path, query) = then.split_once('?').unwrap_or((&then, ""));
+        // Rapport n° 51, m2 : `/en` se lit `/en/`, `/fr/x` (la première
+        // langue sous son préfixe) se lit `/x` : la forme stable d'abord,
+        // puis le chemin sans préfixe.
         let bare = match lang_path(&live.program, path) {
             LangPath::At(_, bare) => bare.to_string(),
-            LangPath::Moved(to) => to,
+            LangPath::Moved(to) => match lang_path(&live.program, &to) {
+                LangPath::At(_, bare) => bare.to_string(),
+                LangPath::Moved(again) => again,
+            },
         };
+        let root = if idx == 0 { "/".to_string() } else { format!("/{code}/") };
         let mut to = if idx == 0 { bare } else { format!("/{code}{bare}") };
         if !query.is_empty() {
             to.push('?');
             to.push_str(query);
         }
-        return redirect(&to);
+        // Rapport n° 51, M1 : validé après la réécriture ; sinon la racine
+        // de la langue.
+        return redirect(if crate::text::location_ok(&to) { &to } else { &root });
     }
     let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
     let mut r = redirect(&then);
@@ -1206,8 +1226,43 @@ fn choose_lang(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Res
     r
 }
 
+/// Les en-têtes d'où se lisent le visiteur (session, liaison anonyme), sa
+/// langue et son thème : aucun pour une page `cache`, rendue comme pour un
+/// visiteur anonyme (rapport n° 51, C1).
+fn visitor_headers<'h>(page: &Page, headers: &'h HeaderMap) -> &'h HeaderMap {
+    static NONE: std::sync::LazyLock<HeaderMap> = std::sync::LazyLock::new(HeaderMap::new);
+    if page.cache.is_some() { &NONE } else { headers }
+}
+
+/// Paramètres déclarés de la chaîne de requête d'une page `cache`, réencodés
+/// (rapport n° 51, m7) : les autres (`utm_source`, `fbclid`...) sont
+/// ignorés, si bien que le corps ne dépend que d'eux. Une chaîne mal
+/// encodée reste telle quelle : la page répond 400 comme ailleurs.
+fn declared_query(params: &[ParamDef], query: &str) -> Option<String> {
+    let pairs = parse_pairs(query)?;
+    let mut out = String::new();
+    for (k, v) in pairs {
+        if params.iter().any(|p| p.name == k) {
+            if !out.is_empty() {
+                out.push('&');
+            }
+            crate::text::pct_encode(&k, &mut out);
+            out.push('=');
+            crate::text::pct_encode(&v, &mut out);
+        }
+    }
+    Some(out)
+}
+
+/// Une redirection 303. Toute adresse passe par
+/// [`crate::text::location_ok`] (rapport n° 51, M1) : sinon `/`.
 fn redirect(to: &str) -> Resp {
-    let mut r = html(StatusCode::SEE_OTHER, String::new());
+    redirect_with(StatusCode::SEE_OTHER, to)
+}
+
+fn redirect_with(status: StatusCode, to: &str) -> Resp {
+    let mut r = html(status, String::new());
+    let to = if crate::text::location_ok(to) { to } else { "/" };
     let loc = HeaderValue::from_str(to).unwrap_or(HeaderValue::from_static("/"));
     r.headers_mut().insert(header::LOCATION, loc);
     r
@@ -1895,6 +1950,7 @@ impl App {
             back: if safe_local(path) { path } else { "/" },
             query: "",
             page_params: None,
+            segs: &[],
             error: None,
             result: &[],
             error_field: None,
@@ -1974,11 +2030,18 @@ impl App {
         let request_id = self.monitor.journal.request_id();
         // Langue dans le chemin : `/en/docs` est la page `/docs` en anglais ;
         // seules les pages ont une adresse par langue.
+        // Rapport n° 51, M1 : un chemin qui porte `//` ou `\` ne mène à rien,
+        // avant tout traitement (préfixe de langue compris). Aucune route n'a
+        // de segment vide, et un navigateur lit `//hôte` et `/\hôte` comme
+        // une autre origine : jamais de redirection vers lui.
+        let malformed = path.contains("//") || path.contains('\\');
         let (lang, route_path, moved) = match lang_path(&live.program, &path) {
+            _ if malformed => (0, path.clone(), None),
             LangPath::At(i, p) => (i, p.to_string(), None),
             LangPath::Moved(to) => (0, path.clone(), Some(to)),
         };
         let found = match live.router.find(&route_path, verb) {
+            _ if malformed => Found::None,
             Found::Hit(Target::Page(i), segs) => Found::Hit(Target::Page(i), segs),
             _ if lang > 0 => Found::None,
             other => other,
@@ -1998,10 +2061,14 @@ impl App {
                     to.push('?');
                     to.push_str(q);
                 }
-                let mut r = redirect(&to);
-                *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
-                r
+                // Une adresse que le validateur refuse : 404, jamais `/`.
+                if crate::text::location_ok(&to) {
+                    redirect_with(StatusCode::PERMANENT_REDIRECT, &to)
+                } else {
+                    no_route(req.headers())
+                }
             }
+            Found::None if path == "/favicon.ico" && matches!(verb, Some(Verb::Get)) => no_favicon(),
             Found::None => no_route(req.headers()),
             // Le tableau de bord : jamais public. Sans le secret de
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une
@@ -2334,7 +2401,13 @@ impl App {
             Ok(r) => r,
             Err(e) => return Err(internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e)),
         };
-        let client = match self.client(&r, headers, real) {
+        // Rapport n° 51, C1 : une page `cache` est rendue pour un visiteur
+        // anonyme, quoi que porte la requête. Aucun cookie lu (ni session,
+        // ni liaison anonyme) : `session.user_id` vaut `null` dans ses vues
+        // et ses prédicats. Défense en profondeur derrière E0523 : même si
+        // l'analyse laissait passer une lecture de la session, aucune
+        // donnée propre à un visiteur ne sortirait en cache public.
+        let client = match self.client(&r, visitor_headers(page, headers), real) {
             Ok(c) => c,
             Err(e) => {
                 return Err(internal(
@@ -2538,6 +2611,17 @@ impl App {
     ) -> Resp {
         let program = &live.program;
         let page = &program.pages[idx];
+        // Rapport n° 51, m7 : une page `cache` ignore les paramètres qu'elle
+        // ne déclare pas ; son corps (liens de langue, `request.target`,
+        // retour) n'en dépend jamais.
+        let kept;
+        let query = match page.cache.and_then(|_| declared_query(&page.params, query)) {
+            Some(q) => {
+                kept = q;
+                kept.as_str()
+            }
+            None => query,
+        };
         let Loaded {
             client,
             params,
@@ -2606,8 +2690,9 @@ impl App {
         } else {
             format!("{path}?{query}")
         };
-        let lang = lang_of(program, path, headers);
-        let theme = request_theme(program, headers);
+        let seen = visitor_headers(page, headers);
+        let lang = lang_of(program, path, seen);
+        let theme = request_theme(program, seen);
         let body = Render {
             program,
             enums: &live.enums,
@@ -2618,6 +2703,7 @@ impl App {
             back: if safe_local(&back) { &back } else { "/" },
             query,
             page_params: Some((&page.params, &dropped)),
+            segs: &page.segs,
             error: error.as_deref(),
             result: &result,
             error_field: error_field.as_deref(),

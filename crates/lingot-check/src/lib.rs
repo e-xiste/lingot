@@ -57,6 +57,10 @@ pub struct SourceSet {
     pub publics: Vec<(String, Vec<u8>)>,
     /// Fichiers illisibles : (nom, cause). Chacun donne une erreur E0107.
     pub unreadable: Vec<(String, String)>,
+    /// `static` ou `public` qui n'est pas un vrai dossier (rapport n° 51,
+    /// Mo1 et m5) : (dossier, `true` pour un lien symbolique, `false` pour
+    /// un fichier ou un fichier spécial). Refusé (E0108), jamais lu.
+    pub bad_dirs: Vec<(&'static str, bool)>,
 }
 
 impl SourceSet {
@@ -96,7 +100,8 @@ impl SourceSet {
             }
         }
         set.templates.sort();
-        if let Ok(rd) = std::fs::read_dir(dir.join("static")) {
+        let static_ok = served_dir(dir, "static", &mut set);
+        if let Some(rd) = static_ok.then(|| std::fs::read_dir(dir.join("static")).ok()).flatten() {
             for entry in rd {
                 let path = entry?.path();
                 let name = path
@@ -162,9 +167,58 @@ impl SourceSet {
             }
         }
         set.messages.sort();
-        read_public(&dir.join("public"), "", &mut set);
+        if served_dir(dir, "public", &mut set) {
+            read_public(&dir.join("public"), "", &mut set);
+        }
         set.publics.sort();
         Ok(set)
+    }
+}
+
+/// Rapport n° 51, Mo1 : `static/` et `public/` sont des dossiers de
+/// l'application, jamais un lien symbolique (qui servirait un dossier hors
+/// de l'application, `/etc` par exemple) ni un fichier. Le type se lit sans
+/// suivre le lien. `true` : un vrai dossier, ou absent ; sinon il est noté
+/// dans `bad_dirs` (E0108) et rien n'en est lu, pas même les noms.
+fn served_dir(app: &Path, name: &'static str, set: &mut SourceSet) -> bool {
+    match std::fs::symlink_metadata(app.join(name)) {
+        Ok(m) if m.file_type().is_symlink() => {
+            set.bad_dirs.push((name, true));
+            false
+        }
+        Ok(m) if !m.is_dir() => {
+            set.bad_dirs.push((name, false));
+            false
+        }
+        _ => true,
+    }
+}
+
+/// E0108 pour `static` ou `public` qui n'est pas un vrai dossier.
+fn bad_dir(set: &SourceSet, name: &str, errs: &mut Vec<Diagnostic>) {
+    for (_, link) in set.bad_dirs.iter().filter(|d| d.0 == name) {
+        let (msg, fix) = if *link {
+            (
+                format!("`{name}/` is a symbolic link"),
+                format!(
+                    "make `{name}/` a real folder of the application and copy the files into it: Lingot never follows a link, which could serve files from outside the application"
+                ),
+            )
+        } else {
+            (
+                format!("`{name}` is a file, not a folder"),
+                format!(
+                    "`{name}/` must be a folder: remove or rename the file `{name}`, then put the served files in a folder `{name}/`"
+                ),
+            )
+        };
+        errs.push(Diagnostic::new(
+            "E0108",
+            &format!("{name}/"),
+            Span::new(0, 1, 1),
+            msg,
+            fix,
+        ));
     }
 }
 
@@ -288,6 +342,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 /// Valide les fichiers de `static/` (E0108) et prépare ceux qui seront servis.
 fn static_files(src: &SourceSet, errs: &mut Vec<Diagnostic>) -> Vec<ir::StaticFile> {
     let mut out = Vec::new();
+    bad_dir(src, "static", errs);
     let mut refuse = |name: &str, msg: String, fix: String| {
         errs.push(Diagnostic::new(
             "E0108",
@@ -402,10 +457,12 @@ fn public_files(
     src: &SourceSet,
     config: Option<&ir::Config>,
     pages: &[(&str, Span)],
+    downloads: &[&str],
     compiled: &[ir::Page],
     errs: &mut Vec<Diagnostic>,
 ) -> Vec<ir::StaticFile> {
     let mut out = Vec::new();
+    bad_dir(src, "public", errs);
     let mut refuse = |name: &str, msg: String, fix: String| {
         errs.push(Diagnostic::new(
             "E0108",
@@ -491,6 +548,15 @@ fn public_files(
             );
             continue;
         }
+        // Rapport n° 51, m1 : un `download` aussi a une adresse.
+        if let Some(path) = downloads.iter().find(|p| p.strip_prefix('/') == Some(name.as_str())) {
+            refuse(
+                name,
+                format!("public file `{name}` and download \"{path}\" have the same address"),
+                format!("change the path of the download or remove `public/{name}`: one address, one answer"),
+            );
+            continue;
+        }
         out.push(ir::StaticFile {
             name: name.clone(),
             content_type,
@@ -507,6 +573,14 @@ fn public_files(
             "`public/sitemap.xml` and `[seo] sitemap = true` both make `/sitemap.xml`".into(),
             "remove `public/sitemap.xml` and let Lingot write it from the cached pages, or remove `sitemap = true`"
                 .into(),
+        );
+        return out;
+    }
+    if downloads.contains(&"/sitemap.xml") {
+        refuse(
+            "sitemap.xml",
+            "download \"/sitemap.xml\" and `[seo] sitemap = true` both make `/sitemap.xml`".into(),
+            "change the path of the download, or remove `sitemap = true`".into(),
         );
         return out;
     }
@@ -838,7 +912,8 @@ pub fn check(src: &SourceSet) -> Checked {
     );
     pages::image_sources(&mut c, &downloads, &templates);
     let page_paths: Vec<(&str, Span)> = d.pages.iter().map(|p| (p.path.as_str(), p.span)).collect();
-    let publics = public_files(src, config.as_ref(), &page_paths, &pages, &mut c.errs);
+    let download_paths: Vec<&str> = d.downloads.iter().map(|x| x.path.as_str()).collect();
+    let publics = public_files(src, config.as_ref(), &page_paths, &download_paths, &pages, &mut c.errs);
     // Rapport n° 47 : cibles des boutons (toute application) ; styles en
     // ligne et listes filtrées sous une zone `lingot-live` (`[ui]`).
     ui::targets(&d.pages, &templates, &files, &mut c.errs);

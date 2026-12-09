@@ -579,3 +579,16 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Écarts** : aucun à la spécification ; deux règles de gabarit ajoutées (E0517), toutes les applications du dépôt passent.
 - **Laissé** : `<meta name="description">` traduisible et `<title>` par page (A2), et un `/favicon.ico` servi par défaut : au chantier du référencement en cours (langue dans le chemin, cache, fichiers à la racine) ; noms propres de thèmes et E0516 (A4), avatar texte lu deux fois (A11).
 - **Questions ouvertes** : un appel `ui_component` qui mêle noms connus et inconnus reste un refus entier ; le rendre partiel demanderait un `isError` à moitié vrai.
+
+## Rapport n° 51 : fuite par le cache, redirections ouvertes, `{{#head}}` (9 décembre 2026)
+
+- **Fait** :
+  - critique : E0523 voit `session.user_id` partout (un seul parcours, `View::reads_session`, pour `cache` et le partage des images), et une page `cache` est rendue pour un anonyme : aucune session, langue ni thème tirés des en-têtes, même si l'analyse était contournée ;
+  - majeurs : chemin à `//` ou `\` → 404 avant tout ; un seul contrôle de toute adresse `Location` (`text::location_ok`), sauf la redirection vers le fournisseur OIDC ; lien de langue rebâti depuis la route reconnue et ses paramètres déclarés, racine de la langue sur une page d'erreur ; `then=/en` compris ;
+  - `public/` et `static/` liens symboliques ou fichiers refusés (E0108) à la vérification comme au démarrage ;
+  - mineurs : conflit `public/` et `download` (E0108), liens normalisés puis préfixés, `<link rel="prev|next|alternate">` préfixé, E0515 nomme l'ancre, `formmethod` borné (E0507), paramètres non déclarés ignorés par une page `cache` ;
+  - restes du rapport n° 50 : `{{#head}}` (titre et description par page, la mise en page donne le défaut), `<meta name="description" content="{{t ...}}">` admis, `/favicon.ico` 204 par défaut ; `examples/site` les emploie.
+- **Mesures** : `spec.md` 19 487 → 19 489 octets ; recette `site` 1 834 → 1 952 ; fiches touchées sous 1 000 octets servis (E0501, la plus longue, raccourcie à moins de 1 000 : « commentaire HTML », exemples de `command` resserrés).
+- **Écarts** : aucun à la spécification, mise à jour (Sites publics, Formulaires, interdits des gabarits). Trois tests changés pour des règles changées, notés dans `08-decisions.md`.
+- **Laissé** : `[data] path` relatif lu depuis le dossier courant (hors périmètre du rapport).
+- **Questions ouvertes** : un bloc `{{#head}}` dans une inclusion est refusé ; un composant qui voudrait poser son titre devra passer par la page.

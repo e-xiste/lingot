@@ -213,8 +213,10 @@ async fn the_language_comes_from_the_path_and_links_keep_it() {
     assert_eq!(en.header("content-language"), Some("en"));
     assert_eq!(href_of(&en.body, "home"), "/en/");
     assert_eq!(href_of(&en.body, "docs"), "/en/docs");
-    assert_eq!(href_of(&en.body, "fr"), "/docs?q=1");
-    assert_eq!(href_of(&en.body, "en"), "/en/docs?q=1");
+    // Rapport n° 51 (m7, M2), changement de règle délibéré : le lien de
+    // langue ne recopie que les paramètres déclarés ; `/docs` n'en a pas.
+    assert_eq!(href_of(&en.body, "fr"), "/docs");
+    assert_eq!(href_of(&en.body, "en"), "/en/docs");
     assert_eq!(href_of(&en.body, "robots"), "/robots.txt");
     for link in [
         "<link rel=\"canonical\" href=\"https://site.example/en/docs\">",

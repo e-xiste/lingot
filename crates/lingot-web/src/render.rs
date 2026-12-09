@@ -30,6 +30,10 @@ pub struct Render<'a> {
     /// `else 'code'` : les liens de tri et de pagination ne recopient que
     /// les premiers, moins les seconds (rapport n° 48, B4). `None` : tous.
     pub page_params: Option<(&'a [ParamDef], &'a [usize])>,
+    /// Segments de la route reconnue (rapport n° 51, M2) : d'eux, et des
+    /// valeurs de `params`, se rebâtit l'adresse de la page dans une autre
+    /// langue. Vide sur une page d'erreur.
+    pub segs: &'a [Seg],
     pub error: Option<&'a str>,
     pub result: &'a [(String, String)],
     /// `request.error_field` : le paramètre en cause du dernier échec.
@@ -193,14 +197,14 @@ impl<'a> Render<'a> {
         // Rapport n° 49, B7 : la requête vient de la page elle-même, pas de
         // `back` (borné à 2 048 octets) ; seuls ses paramètres déclarés
         // reviennent, décodés puis réencodés.
-        let (path, q) = match self.back.split_once('?') {
-            Some((p, _)) => (p, self.query),
-            None if crate::text::safe_local(self.path) => (self.path, self.query),
-            None => (self.back, self.query),
+        let path = match self.back.split_once('?') {
+            Some((p, _)) => p,
+            None if crate::text::safe_local(self.path) => self.path,
+            None => self.back,
         };
-        let q = if self.page_params.is_some() { q } else { "" };
         esc_attr(path, out);
         let mut first = true;
+        self.declared_pairs(drop, set, &mut first, out);
         let mut pair = |k: &str, v: &str, out: &mut String| {
             out.push_str(if first { "?" } else { "&amp;" });
             first = false;
@@ -208,18 +212,6 @@ impl<'a> Render<'a> {
             out.push('=');
             pct_encode(v, out);
         };
-        for (k, v) in parse_pairs(q).unwrap_or_default() {
-            if v.is_empty()
-                || drop.contains(&k)
-                || set.iter().any(|s| s.0 == k)
-                || self.page_params.is_some_and(|(ps, dropped)| {
-                    ps.iter().position(|p| p.name == k).is_none_or(|i| dropped.contains(&i))
-                })
-            {
-                continue;
-            }
-            pair(&k, &v, out);
-        }
         for (k, v) in set {
             match v {
                 QueryValue::Text(t) => pair(k, t, out),
@@ -251,11 +243,57 @@ impl<'a> Render<'a> {
     }
 
     /// Le chemin de la page sans le préfixe de sa langue (`/en/docs` donne
-    /// `/docs`, `/en/` donne `/`).
-    fn bare_path(&self) -> &'a str {
-        match crate::app::lang_path(self.program, self.path) {
-            crate::app::LangPath::At(_, bare) if !bare.is_empty() => bare,
-            _ => "/",
+    /// `/docs`, `/en/` donne `/`), rebâti depuis la route reconnue (rapport
+    /// n° 51, M2) : ses segments littéraux, et la valeur de chaque paramètre
+    /// de chemin réencodée. Jamais le chemin brut de la requête, qui peut
+    /// porter `//` ou `\`. Une page d'erreur n'a pas de route : `/`.
+    fn bare_path(&self) -> String {
+        let mut out = String::new();
+        for seg in self.segs {
+            out.push('/');
+            match seg {
+                Seg::Lit(l) => out.push_str(l),
+                Seg::Param(i) => {
+                    let mut text = String::new();
+                    if let (Some(v), Some((defs, _))) = (self.params.get(*i), self.page_params) {
+                        write_text(v, defs[*i].ty, self.enums, &mut text);
+                    }
+                    // `.` et `..` seuls ne sont pas des segments : encodés.
+                    if text.bytes().all(|b| b == b'.') {
+                        for _ in 0..text.len() {
+                            out.push_str("%2E");
+                        }
+                    } else {
+                        pct_encode(&text, &mut out);
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            out.push('/');
+        }
+        out
+    }
+
+    /// Les paramètres déclarés de la chaîne de requête de la page, décodés
+    /// puis réencodés, sans ceux écartés par leur `else`, ni ceux de `drop`
+    /// et `set`, ni les valeurs vides. Rapport n° 51, m7 : un paramètre que
+    /// la page ne déclare pas n'est jamais recopié.
+    fn declared_pairs(&self, drop: &[String], set: &[(String, QueryValue)], first: &mut bool, out: &mut String) {
+        let Some((ps, dropped)) = self.page_params else { return };
+        for (k, v) in parse_pairs(self.query).unwrap_or_default() {
+            if v.is_empty()
+                || drop.contains(&k)
+                || set.iter().any(|s| s.0 == k)
+                || ps.iter().position(|p| p.name == k).is_none_or(|i| dropped.contains(&i))
+            {
+                continue;
+            }
+            out.push_str(if *first { "?" } else { "&amp;" });
+            *first = false;
+            pct_encode(&k, out);
+            out.push('=');
+            pct_encode(&v, out);
         }
     }
 
@@ -268,6 +306,7 @@ impl<'a> Render<'a> {
             return;
         };
         let bare = self.bare_path();
+        let bare = bare.as_str();
         let link = |rel: &str, lang: Option<(usize, &str)>, out: &mut String| {
             out.push_str("<link rel=\"");
             out.push_str(rel);
@@ -364,12 +403,16 @@ impl<'a> Render<'a> {
                 }
                 Op::Query { drop, set } => self.query(drop, set, out),
                 Op::LangPrefix => self.lang_prefix(self.lang, out),
+                // Rapport n° 51, M2 : l'adresse de la page dans cette langue,
+                // faite de la route reconnue et de ses paramètres déclarés ;
+                // sur une page d'erreur, la racine de la langue.
                 Op::LangHref(i) => {
                     self.lang_prefix(*i, out);
-                    esc_attr(self.bare_path(), out);
-                    if !self.query.is_empty() && self.page_params.is_some() {
-                        out.push('?');
-                        esc_attr(self.query, out);
+                    if self.page_params.is_none() {
+                        out.push('/');
+                    } else {
+                        esc_attr(&self.bare_path(), out);
+                        self.declared_pairs(&[], &[], &mut true, out);
                     }
                 }
                 Op::HeadLinks => self.head_links(out),

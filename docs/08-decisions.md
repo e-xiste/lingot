@@ -2798,3 +2798,45 @@ Chaque reproduction a été rejouée sur 33af31a avant correction (`essais/teste
 **Tests.** Aucun test existant modifié. Ajoutés : `crates/lingot-mcp/tests/rapport_50.rs` (11), `crates/lingot-check/tests/rapport_50.rs` (5), `crates/lingot-syntax/tests/rapport_50.rs` (4), `lingot-ui` : `case_and_dropdown_suggestions`. Le test des obligatoires de `crates/lingot-mcp/tests/ui.rs` vérifie le nouvel obligatoire de `button`.
 
 **Dépendances.** Aucune.
+
+## Rapport n° 51 (9 décembre 2026, binaire 666cd8c, testeur sous-agent, attaque des sites publics)
+
+Chaque reproduction a été rejouée sur 666cd8c avant correction (port 8100, `essais/testeur-51/`) puis sur le binaire corrigé.
+
+**C1 (critique). E0523 aveugle à `order by`, `group by`, `filter (where …)`.** `cache_refusal` cherchait `session.user_id` dans `where`, `select` et les `check`, chacun par son propre parcours ; un tri, un regroupement ou le filtre d'un agrégat qui le lisaient (directement, par un prédicat ou par une fonction, tous deux déjà dépliés en `CExpr`) passaient, et la page mise en cache servait à tous les données du premier visiteur. Correction en deux couches :
+- **Un seul parcours.** `View::reads_session_user()` (`crates/lingot-check/src/ir.rs`) parcourt toute la requête par `any_query_all` (projections, `where`, `group by`, `having`, arguments et filtres d'agrégats, tris, sous-requêtes, `array(...)`), les `check` et les tris nommés (`sort (...)`). `reads_session()` (règle non `public` ou lecture de l'utilisateur) est la seule question posée : par `cache_refusal` (pages et mise en page) et par le partage d'un `download` d'image entre visiteurs, qui avait son propre test incomplet. Un tri sur une ligne au plus (`array(select ... where j.id = i.id order by j.owner = session.user_id ...)`) était jeté par le planificateur, donc invisible : un tri qui lit la session est désormais gardé (trier une ligne ne coûte rien), et la vue est refusée comme sa source le dit.
+- **Défense en profondeur à l'exécution.** Une page `cache` est rendue comme pour un visiteur anonyme : aucun en-tête de la requête n'est lu pour la session, la langue ni le thème (`visitor_headers` rend une table vide), donc `session.user_id` vaut `null`. Le test d'exécution (`crates/lingot-web/tests/rapport_51.rs`) passe outre l'analyse en posant `cache` sur une page refusée après compilation : la réponse avec le cookie d'Ann est octet pour octet celle d'un anonyme (même `ETag`, aucune de ses lignes, aucun `Set-Cookie`).
+
+**M1 (majeur). Redirection ouverte.** `/fr//evil.com` répondait `308 //evil.com` ; `/_lingot/lang/en?then=//evil.com` (et `/\evil.com`, `%2F%2F`...) aussi. Règles :
+- une requête dont le chemin contient `//` ou `\` rend 404 avant tout traitement (aucune page, aucun fichier n'a un tel chemin ; `/static/a//b` compris) ; le flux `lingot-live` refuse ces chemins de même ;
+- toute adresse `Location` sort par `redirect_with`, qui la passe à un seul contrôle, `text::location_ok` : commence par un seul `/`, aucun `//` dans le chemin, ni `\`, ni caractère de contrôle ou non ASCII, 8 Kio au plus ; sinon la racine. La 308 de langue répond 404 si sa cible est refusée ;
+- exception : la redirection vers le fournisseur OIDC (absolue par nature, adresse de la configuration, jamais de la requête) ne passe pas par ce contrôle.
+
+**M2 (majeur). Lien de langue de la page 404.** Le lien de langue était bâti sur le chemin brut ; sur `/fr//evil.com` en 404 il devenait `//evil.com`. Désormais, sur une page d'erreur, il mène à la racine de la langue (`/`, `/en/`) ; sur une page, il est rebâti depuis la route reconnue (segments littéraux, paramètres de chemin réencodés, un segment fait de points écrit `%2E`) et les seuls paramètres de requête déclarés. `?then=/en` est compris comme `/en/` (m2).
+
+**Mo1 (moyen). `public/` ou `static/` liens symboliques.** Ils étaient suivis : un lien vers `/etc` publiait ce qu'il désigne (dans la limite des noms et extensions). Règle la plus stricte raisonnable : `public/` et `static/` doivent être de vrais dossiers de l'application. Un lien symbolique (même vers un dossier voisin de l'application) ou un fichier à leur place est refusé (E0108) par `SourceSet::load`, que `check` et `serve` partagent, sans rien lire de la cible. Les fichiers de ces dossiers étaient déjà refusés s'ils étaient des liens. Le chemin de l'application lui-même n'est pas examiné : c'est le choix de l'opérateur, pas de la source.
+
+**Mineurs.**
+- m1 : un fichier de `public/` qui a l'adresse d'un `download` est refusé (E0108), comme un `download "/sitemap.xml"` avec `[seo] sitemap = true`.
+- m2 : voir M2.
+- m3 : plutôt que refuser `.`, `..` et `%XX` (règle que le rapport proposait), le chemin littéral d'un lien est mis en forme normale avant le préfixage, comme le navigateur le résoudra (`/./docs`, `/p/../docs`, `/%64ocs` → `/docs`) : l'auteur garde une écriture correcte, le lien garde sa langue. Seul un `.` ou `..` après une interpolation, dont l'effet dépend de la valeur, est refusé (E0502, la famille « URL non admise »). `<link rel="prev">`, `rel="next"` et `rel="alternate"` (seul) sont préfixés ; un autre `rel` (`stylesheet`, `icon`...) ne l'est pas.
+- m4 : E0515 nomme ce qui suit le code : une ancre, une chaîne de requête ou une interpolation.
+- m5 : voir Mo1 (`public` fichier).
+- m6 : `formmethod` est refusé dans un formulaire `lingot-action`, et ailleurs sauf la valeur littérale `get` (E0507) : un envoi qui écrit passe par une action.
+- m7 : une page `cache` **ignore** les paramètres de requête non déclarés, plutôt que les refuser. Un refus (400) casserait les liens de campagne (`?utm_source=`) et les rechargements de CDN, et n'empêche pas un CDN de stocker la variante ; ignorer rend la même page, au même `ETag`, quelle que soit la chaîne (un CDN qui normalise la clé n'y perd rien). Sur toute page, le lien de langue ne recopie que les paramètres déclarés.
+
+**Restes du rapport n° 50.**
+- **`<title>` par page : un bloc `{{#head}} … {{/head}}`.** Dans la mise en page, il porte les valeurs par défaut ; dans le gabarit d'une page, il les remplace. Il ne contient que `<title>`, `<meta>` et `<link>`, sans inclusion, une fois, au premier niveau du gabarit ; une page à bloc sous une mise en page sans bloc est refusée (E0506). Pourquoi : c'est la forme que l'agent connaît (`{% block %}` de Jinja et Twig, `@section` de Blade, `<svelte:head>`, métadonnées de React 19), le titre est écrit là où la page dit son contenu et peut lire ses chargements (`{{post.title}}`), et chaque valeur reste échappée dans le contexte de l'élément qui l'écrit. Écartés : une clé imposée (`page.<route>.title` dans les catalogues), qui n'admet pas un titre tiré de la base, et un attribut de la déclaration `page`, qui mettrait du texte d'affichage dans le langage.
+- **`<meta name="description">` traduisible.** L'interpolation est admise dans le seul `content` d'un `<meta name="description">` dont le `name` est littéral et qui n'a ni `http-equiv`, ni `charset`, ni `property`, ni `itemprop` (E0501 sinon) : `http-equiv="refresh"` ou `Content-Security-Policy` restent hors d'atteinte d'une donnée. Le test `a1_a_refused_template_does_not_make_its_keys_unused` (rapport n° 50) prend désormais `<meta name="keywords">` pour garder un gabarit refusé.
+- **`/favicon.ico` par défaut.** Sans `public/favicon.ico`, `GET /favicon.ico` répond 204 sans corps, `Cache-Control: public, max-age=86400`. Une 404 rendue dans la mise en page coûtait ses chargements à chaque onglet ouvert ; un 204 dit « pas d'icône » sans erreur dans la console, et le navigateur ne redemande pas pendant un jour. Pas d'icône intégrée : Lingot ne choisit pas l'image d'une application.
+
+**Laissé.** La remarque hors périmètre du rapport (un `[data] path` relatif lu depuis le dossier courant) : connue, à traiter avec l'exploitation.
+
+**Tests modifiés délibérément (changements de règle).**
+- `crates/lingot-web/tests/site.rs`, `the_language_comes_from_the_path_and_links_keep_it` : le lien de langue de `/en/docs?q=1` devient `/docs` (et non `/docs?q=1`), `/docs` ne déclarant pas `q` (m7, M2).
+- `crates/lingot-web/tests/rapport_41_oidc.rs`, `the_return_path_resists_encodings` : `?then=%2Fa%2F..%2F%2Fevil.example` donne `/` (et non `/a/..//evil.example`), aucune adresse `Location` n'ayant plus de `//` dans son chemin (M1).
+- `crates/lingot-check/tests/rapport_50.rs`, `a1_a_refused_template_does_not_make_its_keys_unused` : `<meta name="keywords">` au lieu de `name="description"`, devenu admis.
+
+**Tests ajoutés.** `crates/lingot-check/tests/rapport_51.rs` (10 : chaque position de lecture de la session, mise en page, vue publique sans session admise, liens symboliques et fichiers, conflit avec un `download`, normalisation et `<link rel>`, ancre, `formmethod`, bloc `{{#head}}` et refus de `<meta>`) ; `crates/lingot-web/tests/rapport_51.rs` (5 : rendu anonyme d'une page `cache` sans l'analyse, un test par vecteur de M1, liens de langue de M2, m7, favicon) ; `text::tests::locations_stay_on_the_site`.
+
+**Dépendances.** Aucune.

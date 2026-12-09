@@ -1275,7 +1275,9 @@ async fn the_return_path_resists_encodings() {
         ("?then=%2F%EF%BC%8F%EF%BC%8Fevil.example", "/"),
         ("?then=%2Fok&then=%2F%2Fevil.example", "/"),
         ("?then=%2F%252F%252Fevil.example", "/%2F%2Fevil.example"),
-        ("?then=%2Fa%2F..%2F%2Fevil.example", "/a/..//evil.example"),
+        // Rapport n° 51 (M1), changement de règle délibéré : aucun `//`
+        // dans le chemin d'une adresse `Location`, même après un `..`.
+        ("?then=%2Fa%2F..%2F%2Fevil.example", "/"),
     ] {
         let mut jar = Jar::default();
         let a = start(s.port, "one", then, &mut jar).await;

@@ -245,6 +245,10 @@ fn page_param(query: Option<&str>) -> Result<Option<String>, ()> {
 /// Le rang de la page servie à `path` et ses segments paramètres, trouvés
 /// comme le routeur trouve la page d'une requête `GET`.
 fn resolve<'p>(live: &Live, path: &'p str) -> Option<(usize, Vec<&'p str>)> {
+    // Comme le routeur (rapport n° 51, M1) : `//` ou `\` ne mène à rien.
+    if path.contains("//") || path.contains('\\') {
+        return None;
+    }
     // Langue dans le chemin : la page sous son préfixe.
     let path = match crate::app::lang_path(&live.program, path) {
         crate::app::LangPath::At(_, bare) => bare,
