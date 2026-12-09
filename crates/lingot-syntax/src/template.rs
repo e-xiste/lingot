@@ -270,6 +270,10 @@ pub struct Template {
     /// Blocs de code coloré (`{{#code lingot}}`, 9 décembre 2026) : leurs
     /// positions. Une application `[ui]` en reçoit alors le style.
     pub code: Vec<Span>,
+    /// Le bloc `{{#head}}`, s'il est écrit hors de tout élément (rapport
+    /// n° 52, m1) : admis dans une page, refusé dans une mise en page, dont
+    /// le bloc est enfant direct de `<head>`.
+    pub head_outside: Option<Span>,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -639,6 +643,11 @@ struct P<'a> {
     /// Blocs `{{#code}}` lus.
     code: Vec<Span>,
     head_block_seen: bool,
+    /// Éléments ouverts, du plus extérieur au plus intérieur (sans les
+    /// éléments vides) ; une balise fermante retire jusqu'à son élément.
+    open_elems: Vec<String>,
+    /// Le `{{#head}}` du gabarit, écrit hors de tout élément.
+    head_outside: Option<Span>,
     /// `<meta>` en cours : position d'une interpolation dans son `content`,
     /// permise pour `name="description"` seulement (jugé à la fin de la
     /// balise, `name` pouvant suivre `content`).
@@ -736,20 +745,6 @@ struct Tabs {
 /// Éléments vides du HTML : sans balise fermante.
 const VOID: &[&str] = &[
     "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr",
-];
-
-/// Attributs qu'un élément ne porte qu'une fois : le navigateur garde le
-/// premier, et Lingot lit ou pose ceux-ci (rapport n° 47, M8).
-const ONCE: &[&str] = &[
-    "id",
-    "command",
-    "commandfor",
-    "popover",
-    "popovertarget",
-    "popovertargetaction",
-    "role",
-    "aria-label",
-    "aria-labelledby",
 ];
 
 /// Un `<button>` ou un `<a>` ouvert.
@@ -883,6 +878,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         inline_open: 0,
         code: Vec::new(),
         head_block_seen: false,
+        open_elems: Vec::new(),
+        head_outside: None,
         meta_content: None,
         template_depth: 0,
         controls: Vec::new(),
@@ -961,6 +958,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             styles: p.styles,
             lists: p.lists,
             code: p.code,
+            head_outside: p.head_outside,
         },
         p.errs,
     )
@@ -1068,6 +1066,14 @@ impl<'a> P<'a> {
             if self.at("{{") {
                 let span = self.span();
                 let tag = self.mustache()?;
+                if self.in_head_block && self.field.is_none() && matches!(tag, Tag::Out(_) | Tag::Msg(..)) {
+                    return self.fail(
+                        "E0506",
+                        span,
+                        "text in `{{#head}}`",
+                        "write the value inside `<title>` or in the `content` of a `<meta>`: `{{#head}}<title>{{post.title}}</title>{{/head}}`; a text outside them ends `<head>` for the browser",
+                    );
+                }
                 match tag {
                     Tag::Out(path) => {
                         flush!();
@@ -1213,17 +1219,33 @@ impl<'a> P<'a> {
                         flush!();
                         // Rapport n° 51 : au premier niveau, une fois, hors
                         // d'un élément ouvert du corps.
-                        if self.depth != 1 || self.head_block_seen || self.field.is_some() {
+                        // Rapport n° 52, m1 : hors de tout élément (une
+                        // page), ou enfant direct de `<head>` (une mise en
+                        // page) ; jamais dans le corps, où un moteur de
+                        // recherche ne lit ni titre ni description.
+                        let placed = match self.open_elems.last() {
+                            None => true,
+                            Some(e) => e == "head",
+                        };
+                        if self.depth != 1 || self.head_block_seen || self.field.is_some() || !placed {
                             return self.fail(
                                 "E0506",
                                 span,
                                 if self.head_block_seen {
-                                    "a second `{{#head}}` block in this template"
+                                    "a second `{{#head}}` block in this template".to_string()
+                                } else if self.depth != 1 || self.field.is_some() {
+                                    "`{{#head}}` inside a block or an element".to_string()
                                 } else {
-                                    "`{{#head}}` inside a block or an element"
+                                    format!(
+                                        "`{{{{#head}}}}` inside `<{}>`",
+                                        self.open_elems.last().map_or("", |e| e.as_str())
+                                    )
                                 },
-                                "write one `{{#head}} ... {{/head}}` at the top level of the template, outside `{{#if}}` and `{{#each}}`: in the layout, inside `<head>`, with the default `<title>`; in a page template, with the `<title>` and `<meta name=\"description\">` of that page",
+                                "write one `{{#head}} ... {{/head}}` at the top level of the template, outside `{{#if}}` and `{{#each}}`: in the layout, directly inside `<head>`, with the default `<title>`; in a page template, outside any element, with the `<title>` and `<meta name=\"description\">` of that page",
                             );
+                        }
+                        if self.open_elems.is_empty() {
+                            self.head_outside = Some(span);
                         }
                         self.head_block_seen = true;
                         let outer = std::mem::replace(&mut self.in_head, true);
@@ -1325,6 +1347,19 @@ impl<'a> P<'a> {
                     });
                 }
             } else {
+                // Rapport n° 52, m1 : dans `{{#head}}`, hors du texte d'un
+                // `<title>`, seuls des blancs. Un texte ferme `<head>` pour
+                // le navigateur : la suite (description, `canonical`)
+                // tomberait dans le corps.
+                if self.in_head_block && self.field.is_none() && !self.b[self.i].is_ascii_whitespace() {
+                    let at = self.span();
+                    return self.fail(
+                        "E0506",
+                        at,
+                        "text in `{{#head}}`",
+                        "a `{{#head}}` block holds only `<title>`, `<meta>` and `<link>`, with blanks between them: the browser ends `<head>` at the first text and moves the rest into the body; put the text inside `<title>`, or after the block",
+                    );
+                }
                 if human_at.is_none() {
                     human_at = Some(self.span());
                 }
@@ -1428,6 +1463,9 @@ impl<'a> P<'a> {
                 );
             }
             text.push(self.next());
+            if let Some(k) = self.open_elems.iter().rposition(|e| *e == name) {
+                self.open_elems.truncate(k);
+            }
             if let Some(e) = self.id_open.last_mut()
                 && e.1 == name
             {
@@ -1673,6 +1711,7 @@ impl<'a> P<'a> {
         let mut aria_label_path: Option<Vec<String>> = None;
         // Tranche 3 : `rel` littéral d'un lien de pagination.
         let mut rel_value: Option<String> = None;
+        let mut self_closed = false;
         loop {
             let ws_start = self.i;
             self.skip_ws();
@@ -1692,6 +1731,7 @@ impl<'a> P<'a> {
             if self.at("/>") {
                 self.skip(2);
                 parts.push(TNode::Text(" /".into()));
+                self_closed = true;
                 break;
             }
             if self.at("{{") {
@@ -1904,12 +1944,17 @@ impl<'a> P<'a> {
                 [TNode::Text(t)] => Some(t.clone()),
                 _ => None,
             };
-            if ONCE.contains(&attr.as_str()) && seen_attrs.contains(&attr) {
+            // Rapport n° 52, Mo1 : tout attribut répété est refusé, sur tout
+            // élément. Le navigateur garde le premier et ignore les autres :
+            // Lingot jugerait sinon la balise sur un autre attribut que celui
+            // que lit le navigateur (`<meta name="referrer" name="description">`).
+            // `type` d'un `<input>` et `class` ont leur propre message.
+            if seen_attrs.contains(&attr) && !(attr == "class" || attr == "type" && name == "input") {
                 return self.fail(
                     "E0501",
                     attr_span,
-                    format!("attribute `{attr}` is written twice"),
-                    format!("keep one `{attr}`: the browser reads only the first"),
+                    format!("attribute `{attr}` is written twice on `<{name}>`"),
+                    format!("keep one `{attr}`: the browser reads only the first and ignores the others"),
                 );
             }
             seen_attrs.push(attr.clone());
@@ -2296,6 +2341,29 @@ impl<'a> P<'a> {
                 parts.push(TNode::Text(lead));
             }
         }
+        // Éléments ouverts (rapport n° 52, m1) : un `{{#head}}` est hors de
+        // tout élément, ou enfant direct de `<head>`.
+        if !self_closed && !VOID.contains(&name.as_str()) {
+            self.open_elems.push(name.clone());
+        }
+        // Rapport n° 52, m2 : avec la langue dans le chemin, Lingot écrit
+        // `canonical` et `hreflang` ; les écrire aussi en ferait deux.
+        if self.lang_path && name == "link" {
+            let toks: Vec<&str> = rel_value.as_deref().unwrap_or("").split_ascii_whitespace().collect();
+            let canonical = toks.contains(&"canonical");
+            if canonical || toks.contains(&"alternate") && seen_attrs.iter().any(|a| a == "hreflang") {
+                return self.fail(
+                    "E0501",
+                    tag_span,
+                    if canonical {
+                        "`<link rel=\"canonical\">` written by hand: Lingot writes it"
+                    } else {
+                        "`<link rel=\"alternate\" hreflang>` written by hand: Lingot writes it"
+                    },
+                    "remove the `<link>`: with `[i18n] path = true`, Lingot writes before `</head>` the `canonical` link of the page and one `alternate hreflang` per language, absolute on `[seo] origin`",
+                );
+            }
+        }
         if name == "html" {
             self.html.push((html_lang == Some(true), tag_span));
             self.seo.html.push((lang_filled, tag_span));
@@ -2355,6 +2423,14 @@ impl<'a> P<'a> {
             "head" => self.in_head = true,
             "template" => self.template_depth += 1,
             _ => {}
+        }
+        if ui_attr.is_none() && class_count > 1 {
+            return self.fail(
+                "E0501",
+                tag_span,
+                format!("attribute `class` is written twice on `<{name}>`"),
+                "keep one `class` with all the classes: the browser reads only the first and ignores the others",
+            );
         }
         if ui_attr.is_some() && (class_count > 1 || class_bare) {
             return self.fail(

@@ -134,6 +134,14 @@ pub fn location_ok(to: &str) -> bool {
         && to.bytes().all(|b| b > 0x20 && b < 0x7f && b != b'\\')
 }
 
+/// Rapport n° 52, m3 : un segment de chemin que le navigateur lit comme
+/// `.` ou `..`, écrit tel quel ou en pourcent (`%2e`, `.%2E`...), selon la
+/// norme URL de WHATWG.
+pub fn dot_segment(seg: &str) -> bool {
+    let s = seg.to_ascii_lowercase().replace("%2e", ".");
+    s == "." || s == ".."
+}
+
 /// Un chemin local décodé (`then` du lien de langue), prêt pour
 /// `Location` : mêmes refus que [`safe_local`] (`//`, `/\`, contrôles,
 /// barre oblique inverse), mais une espace ou un caractère non ASCII est
@@ -221,6 +229,17 @@ mod tests {
             assert_eq!(local_location(bad), None, "{bad:?}");
         }
         assert_eq!(local_location(&format!("/{}", "a".repeat(2048))), None);
+    }
+
+    /// Rapport n° 52, m3 : segments `.` et `..`, encodés ou non.
+    #[test]
+    fn dot_segments_are_read_as_the_browser_reads_them() {
+        for dot in [".", "..", "%2e", "%2E%2E", ".%2e", "%2e."] {
+            assert!(dot_segment(dot), "{dot}");
+        }
+        for seg in ["", "...", "a.", ".a", "%2e%2e%2e", "%252e", "docs"] {
+            assert!(!dot_segment(seg), "{seg}");
+        }
     }
 
     /// Rapport n° 51, M1 : chaque vecteur, après réécriture.

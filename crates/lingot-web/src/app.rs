@@ -567,6 +567,8 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 /// 404 dans la mise en page coûterait ses lectures à chaque onglet ouvert.
 fn no_favicon() -> Resp {
     let mut r = base(StatusCode::NO_CONTENT, "image/x-icon", Bytes::new());
+    // Sans corps, pas de type (rapport n° 52, m4).
+    r.headers_mut().remove(header::CONTENT_TYPE);
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("public, max-age=86400"));
     r
@@ -2034,7 +2036,11 @@ impl App {
         // avant tout traitement (préfixe de langue compris). Aucune route n'a
         // de segment vide, et un navigateur lit `//hôte` et `/\hôte` comme
         // une autre origine : jamais de redirection vers lui.
-        let malformed = path.contains("//") || path.contains('\\');
+        // Rapport n° 52, m3 : un segment `.` ou `..`, même écrit `%2E%2E`,
+        // que le navigateur résout (norme URL de WHATWG) : aucune page n'en
+        // a, et un lien de langue ou un `canonical` qui le recopierait
+        // mènerait ailleurs.
+        let malformed = path.contains("//") || path.contains('\\') || path.split('/').any(crate::text::dot_segment);
         let (lang, route_path, moved) = match lang_path(&live.program, &path) {
             _ if malformed => (0, path.clone(), None),
             LangPath::At(i, p) => (i, p.to_string(), None),
@@ -2050,6 +2056,17 @@ impl App {
             Some(_) if matches!(verb, Some(Verb::Get)) => Found::None,
             _ => found,
         };
+        // Rapport n° 52, m4 : `/favicon.ico` passe avant une page à
+        // paramètre (`/{slug}`), qui chargerait ses vues à chaque onglet ;
+        // une page littérale `/favicon.ico` ou `public/favicon.ico` reste
+        // prioritaire.
+        let favicon = path == "/favicon.ico"
+            && !match live.router.find(&path, Some(Verb::Get)) {
+                Found::Hit(Target::Public(_) | Target::Download(_), _) => true,
+                Found::Hit(Target::Page(i), _) => live.program.pages[i].segs.iter().all(|s| matches!(s, Seg::Lit(_))),
+                _ => false,
+            };
+        let found = if favicon { Found::None } else { found };
         // Barre finale (9 décembre 2026) : `/docs` mène à la page `/docs/`
         // quand seule celle-ci existe, par 308, comme un hébergeur statique.
         let slash = match &found {
@@ -2093,7 +2110,9 @@ impl App {
             Found::None if slash.as_deref().is_some_and(crate::text::location_ok) => {
                 redirect_with(StatusCode::PERMANENT_REDIRECT, slash.as_deref().unwrap_or("/"))
             }
-            Found::None if path == "/favicon.ico" && matches!(verb, Some(Verb::Get)) => no_favicon(),
+            Found::None if favicon && matches!(verb, Some(Verb::Get)) => no_favicon(),
+            // Comme un fichier de `public/` : `GET` et `HEAD` seulement.
+            Found::None if favicon => wrong_method(1),
             Found::None => no_route(req.headers()),
             // Le tableau de bord : jamais public. Sans le secret de
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une

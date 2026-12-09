@@ -573,6 +573,17 @@ pub fn compile_pages(
                     );
                     ok = false;
                 }
+                // Rapport n° 52, m1 : le bloc d'une mise en page est dans
+                // son `<head>`, où le navigateur lit titre et description.
+                if let Some(at) = layout.head_outside.filter(|_| !layout.broken) {
+                    c.err(
+                        "E0506",
+                        at,
+                        format!("the `{{{{#head}}}}` of layout \"{lname}\" is outside `<head>`"),
+                        "move the block directly inside the `<head>` of the layout: `<head><meta charset=\"utf-8\">{{#head}}<title>{{t 'site.name'}}</title>{{/head}}</head>`",
+                    );
+                    ok = false;
+                }
                 let has_head = |t: &Template| t.nodes.iter().any(|n| matches!(n, TNode::Head { .. }));
                 if !layout.broken && has_head(page_tpl) && !has_head(layout) {
                     c.err(
