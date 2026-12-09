@@ -181,7 +181,14 @@ async fn m1_a_cursor_serves_only_the_read_it_was_given_for() {
         format!("/?q=pub&sort=title&cursor={c}"),
         format!("/?q=pub&sort=-title&cursor={c}"),
         format!("/?q=pub&cursor={}", &c[..c.len() - 1]),
-        format!("/?q=pub&cursor={}A", &c[..c.len() - 1]),
+        // Dernier caractère remplacé par un autre : `A` ne changeait rien
+        // quand il y était déjà (un cas sur quatre, défaut du test corrigé le
+        // 9 décembre 2026, voir docs/08-decisions.md).
+        format!(
+            "/?q=pub&cursor={}{}",
+            &c[..c.len() - 1],
+            if c.ends_with('A') { 'Q' } else { 'A' }
+        ),
         format!(
             "/?q=pub&cursor={}",
             b64(&lingot_exec::auth::b64_decode(&c).unwrap()[..16])

@@ -3008,3 +3008,7 @@ Demande : envoi sans rechargement, validation à la sortie d'un champ, sauvegard
 **Tests ajoutés.** `crates/lingot-syntax/tests/interface_riche.rs`, `crates/lingot-web/tests/interface_riche.rs` (protocole, conflit, E0517 sans 409), `lingot_web::fragment::tests` (2), navigateur F1 à F9.
 
 **Dépendances.** Aucune.
+
+## Défaut de test : `m1_a_cursor_serves_only_the_read_it_was_given_for` (9 décembre 2026)
+
+Le test remplaçait le dernier caractère du curseur par `A` et attendait un refus. Or ce caractère, qui ne porte que deux bits de la signature de 16 octets en base64url, ne peut être que `A`, `Q`, `g` ou `w`. Il valait donc déjà `A` environ une fois sur quatre : le curseur était intact, la page répondait 200, et le test échouait. L'agent de l'interface riche l'a relevé. Correction : le test met `Q` si le caractère est `A`, sinon `A`. L'intention, un caractère changé doit être refusé, est inchangée ; le serveur n'est pas en cause.
