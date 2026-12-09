@@ -1,0 +1,17 @@
+-- Produit par examples/lingot-run/tools/import.py depuis site/pages : ne pas modifier.
+-- Chaque page existe en anglais à sa place et en français sous /fr/ ([i18n] path = true).
+-- Toutes sont publiques et gardées par un cache partagé une heure.
+
+page "/" () cache interval '1 hour' render "index.html" layout "base.html";
+page "/components/" () cache interval '1 hour' render "components.html" layout "base.html";
+page "/demos/" () cache interval '1 hour' render "demos.html" layout "base.html";
+page "/docs/" () cache interval '1 hour' render "docs.html" layout "base.html";
+page "/docs/access/" () cache interval '1 hour' render "docs-access.html" layout "base.html";
+page "/docs/agents/" () cache interval '1 hour' render "docs-agents.html" layout "base.html";
+page "/docs/commands/" () cache interval '1 hour' render "docs-commands.html" layout "base.html";
+page "/docs/data/" () cache interval '1 hour' render "docs-data.html" layout "base.html";
+page "/docs/interface/" () cache interval '1 hour' render "docs-interface.html" layout "base.html";
+page "/docs/language/" () cache interval '1 hour' render "docs-language.html" layout "base.html";
+page "/docs/runtime/" () cache interval '1 hour' render "docs-runtime.html" layout "base.html";
+page "/poc/" () cache interval '1 hour' render "poc.html" layout "base.html";
+page "/progress/" () cache interval '1 hour' render "progress.html" layout "base.html";

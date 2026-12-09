@@ -1,0 +1,210 @@
+{{#head}}<title>{{t 'docs_runtime.meta.title'}}</title><meta name="description" content="{{t 'docs_runtime.meta.description'}}">{{#if request.lang == 'fr'}}<meta property="og:title" content="Mise à jour en direct, opérateur et tâches de fond dans Lingot"><meta property="og:description" content="Pages mises à jour en direct sans JavaScript à écrire, routes réservées à l&#x27;exploitant, horloge réglable, actions planifiées, appels HTTP sortants, écritures par lots et supervision de production."><meta property="og:url" content="https://lingot.run/fr/docs/runtime/">{{else}}<meta property="og:title" content="Live updates, operator and background jobs in Lingot"><meta property="og:description" content="Pages updated live with no JavaScript to write, routes reserved for whoever runs the application, an adjustable clock, scheduled actions, outgoing HTTP calls, batched writes and production monitoring."><meta property="og:url" content="https://lingot.run/docs/runtime/">{{/if}}{{/head}}
+<div class="doc"><nav class="docnav" aria-label="{{t 'site.doc_nav'}}"><p>{{t 'site.doc_nav'}}</p><ul><li><a href="/docs/">{{t 'site.docs.p1'}}</a></li><li><a href="/docs/language/">{{t 'site.docs.p2'}}</a></li><li><a href="/docs/interface/">{{t 'site.docs.p3'}}</a></li><li><a href="/docs/access/">{{t 'site.docs.p4'}}</a></li><li><a href="/docs/data/">{{t 'site.docs.p5'}}</a></li><li><a href="/docs/runtime/" aria-current="page">{{t 'site.docs.p6'}}</a></li><li><a href="/docs/agents/">{{t 'site.docs.p7'}}</a></li><li><a href="/docs/commands/">{{t 'site.docs.p8'}}</a></li></ul></nav><article class="prose"><h1>{{t 'docs_runtime.t1'}}</h1><p class="lede">{{t 'docs_runtime.t2'}}</p>
+
+<h2 id="{{t 'docs_runtime.t3'}}">{{t 'docs_runtime.t4'}}</h2>
+<p>{{t 'docs_runtime.t5'}}</p>
+{{#if request.lang == 'fr'}}{{#code html}}
+<h1>Réservations du jour</h1>
+<ul lingot-live>
+  {{#each bookings.rows as b}}
+  <li>{{b.start}} {{b.client}} ({{b.status}})</li>
+  {{else}}
+  <li>Aucune réservation.</li>
+  {{/each}}
+</ul>
+{{/code}}{{else}}{{#code html}}
+<h1>Today's bookings</h1>
+<ul lingot-live>
+  {{#each bookings.rows as b}}
+  <li>{{b.start}} {{b.client}} ({{b.status}})</li>
+  {{else}}
+  <li>No bookings.</li>
+  {{/each}}
+</ul>
+{{/code}}{{/if}}
+<ul>
+<li>{{t 'docs_runtime.t6'}}</li>
+<li>{{t 'docs_runtime.t7'}}<code>{{t 'docs_runtime.t8'}}&lt;{{t 'docs_runtime.t9'}}</code>{{t 'docs_runtime.t10'}} <code>&lt;{{t 'docs_interface.t260'}}</code> {{t 'docs_runtime.t11'}}</li>
+<li>{{t 'docs_runtime.t12'}}</li>
+<li><code>{{t 'components.t137'}}</code> {{t 'docs_runtime.t13'}} <code>&#123;&#123;{{t 'components.t246'}}&#125;&#125;</code>{{t 'docs_runtime.t14'}} <code>&#123;&#123;{{t 'components.t500'}}&#125;&#125;</code> {{t 'docs_runtime.t15'}}</li>
+<li>{{t 'docs_runtime.t16'}}</li>
+<li>{{t 'docs_runtime.t17'}}<code>{{t 'docs_commands.t299'}}</code>).</li>
+</ul>
+
+<h2 id="{{t 'docs_runtime.t18'}}">{{t 'docs_runtime.t19'}}</h2>
+<p>{{t 'docs_runtime.t20'}}</p>
+{{#if request.lang == 'fr'}}{{#code toml}}
+[operator]
+token_env = "OPS_TOKEN"   # nom de la variable d'environnement, jamais le secret
+header = "X-Ops-Token"    # en-tête HTTP, commence par X-
+{{/code}}{{else}}{{#code toml}}
+[operator]
+token_env = "OPS_TOKEN"   # name of the environment variable, never the secret
+header = "X-Ops-Token"    # HTTP header, starts with X-
+{{/code}}{{/if}}
+{{#code lingot}}
+view outbox_all() as
+  select o.id, o.recipient, o.body from outbox o order by o.id limit 1000;
+policy outbox_all: operator;
+expose view outbox_all as get "/_ops/outbox";
+
+action purge_outbox() as
+begin
+  let n = delete from outbox where sent = true and sent_at <= now() - interval '30 days';
+  return :n as deleted;
+end;
+policy purge_outbox: operator;
+expose action purge_outbox as delete "/_ops/outbox";
+schedule purge_outbox every interval '1 hour';
+
+expose action clock_set as put "/_ops/clock";
+expose action clock_read as get "/_ops/clock";
+{{/code}}
+<ul>
+<li>{{t 'docs_runtime.t21'}}</li>
+<li>{{t 'docs_runtime.t22'}} <code>{{t 'docs_access.t26'}}</code> {{t 'docs_runtime.t23'}} <code>{{t 'docs_agents.t74'}}</code> {{t 'docs_runtime.t24'}} <code>{{t 'docs_language.t262'}}</code>, <code>{{t 'docs_language.t263'}}</code>, <code>{{t 'docs_language.t264'}}</code> {{t 'docs_runtime.t25'}} <code>{{t 'docs_access.t501'}}</code>{{#if request.lang == 'fr'}} {{t 'docs_runtime.t26'}} {{else}}{{t 'docs_runtime.t27'}} {{/if}}<code>{{t 'docs_language.t247'}}</code>{{t 'docs_runtime.t28'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_runtime.t29'}} <code>{{t 'docs_access.t130'}}</code>{{#if request.lang == 'fr'}}.{{else}} {{t 'docs_language.t259'}}{{/if}}</li>
+<li>{{t 'docs_runtime.t30'}} <code>{{t 'docs_data.t10'}}</code>{{t 'docs_runtime.t31'}} <code>{{t 'docs_access.t38'}}</code> {{t 'docs_runtime.t32'}} <code>{{t 'docs_commands.t8'}}</code> {{t 'demos.t43'}} <code>{{t 'docs_access.t111'}}</code> {{t 'docs_runtime.t33'}} <code>{{t 'docs_data.t17'}}</code>, <code>{{t 'docs_data.t8'}}</code> {{t 'docs_commands.t211'}} <code>{{t 'docs_data.t70'}}</code>.</li>
+<li><code>{{t 'docs_runtime.t34'}}</code> {{t 'demos.t43'}} <code>{{t 'docs_runtime.t35'}}</code> {{t 'docs_runtime.t36'}}</li>
+</ul>
+
+<h2 id="{{t 'docs_runtime.t37'}}">{{t 'docs_runtime.t38'}}</h2>
+<p>{{t 'docs_runtime.t39'}} <code>{{t 'docs_runtime.t40'}}</code>{{t 'docs_runtime.t41'}} <code>{{t 'docs_access.t12'}}</code> {{t 'docs_runtime.t42'}} <code>{{t 'docs_runtime.t43'}}</code> {{t 'docs_runtime.t44'}} <code>{{t 'docs_data.t52'}}</code> {{t 'docs_commands.t211'}} <code>{{t 'docs_data.t51'}}</code>{{t 'docs_runtime.t45'}} <code>{{t 'docs_runtime.t46'}}</code> {{t 'docs_runtime.t44'}} <code>{{t 'docs_data.t49'}}</code>{{t 'docs_runtime.t47'}} <code>&#123;{{t 'docs_runtime.t48'}}&#125;</code>.</p>
+<ul>
+<li><code>&#123;{{t 'docs_runtime.t49'}}&#125;</code> {{t 'docs_runtime.t50'}} <code>&#123;{{t 'docs_runtime.t51'}}&#125;</code> {{t 'docs_runtime.t52'}}</li>
+<li>{{t 'docs_runtime.t53'}} <code>{{t 'docs_commands.t299'}}</code>, <code>{{t 'docs_commands.t58'}}</code>{{t 'docs_runtime.t54'}}</li>
+<li>{{t 'docs_runtime.t55'}}</li>
+</ul>
+
+<h2 id="schedule">{{t 'docs_runtime.t56'}}</h2>
+<ul>
+<li><code>{{t 'docs_access.t501'}} &lt;{{t 'docs_runtime.t57'}}&lt;{{t 'docs_runtime.t58'}} &lt;{{t 'docs_runtime.t59'}}</code>{{t 'docs_runtime.t60'}} <code>{{t 'docs_access.t26'}}</code>{{t 'docs_runtime.t61'}}</li>
+<li><code>{{t 'docs_access.t491'}}</code> {{t 'demos.t43'}} <code>{{t 'docs_commands.t20'}}</code> {{t 'docs_runtime.t62'}}</li>
+<li>{{t 'docs_runtime.t63'}}<code>{{t 'docs_runtime.t64'}} &lt;{{t 'docs_agents.t34'}}</code>{{t 'docs_runtime.t65'}}</li>
+<li>{{t 'docs_runtime.t66'}}</li>
+<li>{{t 'docs_runtime.t67'}} {{#if request.lang == 'fr'}}<a href="/docs/access/#autorite">{{t 'docs_data.t531'}}</a>{{else}}<a href="/docs/access/#authority">{{t 'docs_data.t210'}}</a>{{/if}}{{t 'docs_runtime.t68'}} <code>{{t 'docs_runtime.t69'}}</code>{{t 'docs_runtime.t70'}} <code>{{t 'docs_access.t130'}}</code> {{t 'docs_runtime.t71'}}<code>{{t 'docs_runtime.t72'}}</code>{{t 'docs_runtime.t73'}}</li>
+</ul>
+
+<h2 id="{{t 'docs_runtime.t74'}}">{{t 'docs_runtime.t75'}}</h2>
+<p>{{t 'docs_runtime.t76'}} <code>{{t 'docs_agents.t126'}}</code> {{t 'docs_runtime.t77'}} <code>{{t 'docs_access.t169'}}</code>{{t 'docs_runtime.t78'}}</p>
+{{#code lingot}}
+effect send_mail(to text, subject text) as
+  post "https://api.mail.example/v1/messages"
+  header "Authorization" = 'Bearer ' || secret('MAIL_KEY')
+  json (to => :to, subject => :subject)
+  retry 5
+  then mail_done(to => :to, status => response.status)
+  else mail_failed(to => :to, status => response.status);
+
+action invite(email text) as
+begin
+  insert into invitations (email) values (lower(trim(:email)));
+  perform send_mail(to => lower(trim(:email)), subject => 'Invitation');
+end;
+policy invite: authenticated;
+
+action mail_done(to text, status int) as
+begin
+  update invitations set sent = true where email = :to;
+end;
+policy mail_done: operator;
+
+action mail_failed(to text, status int) as
+begin
+  update invitations set failed = true where email = :to;
+end;
+policy mail_failed: operator;
+{{/code}}
+<ul>
+<li>{{t 'docs_runtime.t79'}} <code>{{t 'docs_runtime.t80'}}</code>, <code>{{t 'docs_commands.t107'}}</code> {{t 'docs_runtime.t81'}} <code>{{t 'docs_runtime.t82'}}</code>, <code>{{t 'docs_runtime.t83'}}</code> {{t 'docs_runtime.t84'}} <code>{{t 'docs_access.t167'}}</code>, <code>{{t 'components.t247'}}</code>{{t 'docs_runtime.t85'}} <code>{{t 'docs_data.t49'}}</code>, <code>{{t 'docs_data.t51'}}</code>, <code>{{t 'docs_data.t52'}}</code>, <code>{{t 'docs_access.t32'}}</code>.</li>
+<li>{{t 'docs_runtime.t86'}} <code>{{t 'docs_access.t488'}}</code> (<code>{{t 'docs_runtime.t87'}}</code> {{t 'docs_runtime.t88'}} <code>&#123;{{t 'docs_access.t536'}}&#125;</code> {{t 'docs_runtime.t89'}}</li>
+<li><code>{{t 'docs_runtime.t90'}}</code> {{t 'docs_runtime.t91'}} <code>{{t 'docs_commands.t107'}}</code>{{#if request.lang == 'fr'}} {{t 'docs_runtime.t92'}} {{else}}{{t 'docs_runtime.t93'}} {{/if}}<code>{{t 'docs_runtime.t94'}}</code>{{#if request.lang == 'fr'}}{{t 'docs_runtime.t95'}}{{else}} {{t 'docs_runtime.t96'}}{{/if}}</li>
+<li>{{t 'docs_runtime.t97'}}<code>{{t 'docs_commands.t102'}}</code>, <code>{{t 'docs_runtime.t98'}}</code>{{t 'docs_runtime.t99'}} <code>{{t 'docs_access.t167'}}</code>{{t 'docs_runtime.t100'}} <code>{{t 'components.t247'}}</code>{{t 'docs_runtime.t101'}} <code>{{t 'docs_runtime.t102'}}</code> {{t 'docs_runtime.t103'}} <code>{{t 'components.t247'}}</code>.</li>
+<li>{{t 'docs_runtime.t104'}} <code>{{t 'docs_runtime.t105'}}</code> {{t 'docs_runtime.t106'}}</li>
+<li><code>{{t 'docs_access.t167'}}</code> {{t 'demos.t43'}} <code>{{t 'components.t247'}}</code> {{t 'docs_runtime.t107'}} <code>{{t 'docs_access.t26'}}</code>{{#if request.lang == 'fr'}}{{t 'docs_runtime.t108'}} {{else}} {{t 'docs_runtime.t109'}} {{/if}}<code>{{t 'docs_runtime.t110'}}</code>, <code>{{t 'docs_runtime.t111'}}</code> {{t 'docs_commands.t211'}} <code>{{t 'docs_data.t184'}}</code>{{t 'docs_runtime.t112'}}</li>
+<li>{{t 'docs_runtime.t113'}} <code>{{t 'docs_access.t169'}}</code>{{#if request.lang == 'fr'}} {{t 'docs_runtime.t114'}} {{else}}{{t 'docs_runtime.t115'}} {{/if}}<code>{{t 'docs_access.t169'}}</code> {{t 'docs_runtime.t116'}}<code>{{t 'docs_runtime.t117'}}</code>), <code>{{t 'docs_access.t130'}}</code> {{t 'docs_runtime.t118'}}</li>
+<li>{{#if request.lang == 'fr'}}100 {{else}}{{t 'docs_runtime.t119'}} {{/if}}<code>{{t 'docs_access.t169'}}</code> {{t 'docs_runtime.t120'}}<code>{{t 'docs_runtime.t121'}}</code>{{t 'docs_runtime.t122'}}</li>
+</ul>
+
+<h2 id="{{t 'docs_runtime.t123'}}">{{t 'docs_runtime.t124'}}</h2>
+<p>{{t 'docs_runtime.t125'}} <code>{{t 'docs_agents.t130'}}</code> {{t 'docs_runtime.t126'}} <code>{{t 'docs_access.t209'}}</code>{{t 'docs_runtime.t14'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_runtime.t127'}} <code>{{t 'docs_access.t32'}}</code> {{t 'docs_runtime.t128'}}</p>
+{{#code lingot}}
+action publish(body text) as
+begin
+  let post_id = insert into posts (author_id, body)
+                values (session.user_id, :body) returning id;
+  insert into feed (owner_id, post_id)
+    select f.follower_id, :post_id from follows f
+    where f.followee_id = session.user_id
+    on conflict do nothing
+    in batches;
+  return :post_id as id;
+end;
+policy publish: authenticated;
+{{/code}}
+<ul>
+<li>{{t 'docs_runtime.t129'}}</li>
+<li>{{t 'docs_runtime.t130'}} <code>{{t 'docs_access.t371'}}</code>{{#if request.lang == 'fr'}}, {{else}} {{t 'docs_runtime.t131'}} {{/if}}<code>{{t 'docs_access.t17'}}</code> {{t 'docs_runtime.t132'}}</li>
+<li>{{t 'docs_runtime.t133'}} <code>{{t 'docs_data.t8'}}</code> {{t 'docs_runtime.t134'}} <code>{{t 'docs_data.t17'}}</code>{{t 'docs_runtime.t135'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_runtime.t136'}} <code>{{t 'docs_access.t374'}}</code>{{#if request.lang == 'fr'}} : {{else}}: {{/if}}<code>{{t 'docs_data.t220'}}</code> {{t 'docs_runtime.t137'}}</li>
+<li>{{t 'docs_runtime.t138'}}<code>{{t 'docs_runtime.t139'}}</code>{{t 'docs_runtime.t140'}}</li>
+<li>{{t 'docs_runtime.t141'}} <code>{{t 'docs_runtime.t142'}}</code>.</li>
+<li>{{t 'docs_runtime.t143'}} <code>{{t 'docs_agents.t130'}}</code>{{t 'docs_runtime.t144'}}</li>
+</ul>
+
+<h2 id="{{t 'docs_runtime.t145'}}">{{t 'docs_runtime.t146'}}</h2>
+<p>{{t 'docs_runtime.t147'}}</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_runtime.t148'}}</th><th>{{t 'docs_commands.t5'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_runtime.t149'}}</code></th><td>{{t 'docs_runtime.t150'}} <code>{{t 'docs_runtime.t151'}}</code> {{t 'demos.t43'}} <code>{{t 'docs_runtime.t152'}}&lt;{{t 'docs_runtime.t153'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_runtime.t154'}}&#123;{{t 'components.t199'}}&#125;</code></th><td>{{t 'docs_runtime.t155'}}</td></tr>
+<tr><th><code>{{t 'docs_runtime.t156'}}&#123;{{t 'components.t199'}}&#125;</code></th><td>{{t 'docs_runtime.t157'}} <code>&#123;{{t 'docs_runtime.t158'}}&#125;</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p>{{t 'docs_runtime.t159'}} <code>{{t 'docs_agents.t137'}}</code> {{t 'docs_runtime.t160'}}</p>
+
+<h2 id="{{t 'docs_runtime.t161'}}">{{t 'docs_runtime.t162'}}</h2>
+<p>{{t 'docs_runtime.t163'}}</p>
+<pre><code>{{t 'docs_runtime.t164'}}
+{{t 'docs_runtime.t165'}}
+{{t 'docs_runtime.t166'}}
+...
+{{t 'docs_runtime.t167'}}</code></pre>
+<p>{{t 'docs_runtime.t168'}} <code>{{t 'docs_runtime.t169'}}</code>{{#if request.lang == 'fr'}} {{t 'docs_runtime.t170'}} {{else}}{{t 'docs_runtime.t171'}} {{/if}}<code>{{t 'docs_runtime.t87'}}</code> {{t 'docs_runtime.t172'}} <code>{{t 'docs_runtime.t169'}}</code>{{t 'docs_runtime.t173'}}<code>{{t 'docs_commands.t61'}}</code>{{t 'docs_runtime.t174'}} <code>{{t 'docs_runtime.t175'}}</code> {{t 'docs_runtime.t176'}}</p>
+<p>{{t 'docs_runtime.t177'}}</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_runtime.t148'}}</th><th>{{t 'docs_commands.t5'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_runtime.t178'}}</code></th><td>{{t 'docs_runtime.t179'}} <code>{{t 'docs_runtime.t180'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_runtime.t181'}}</code></th><td>{{t 'docs_runtime.t182'}} <code>{{t 'docs_runtime.t183'}}</code> {{t 'docs_runtime.t184'}} <code>{{t 'docs_runtime.t185'}}</code>{{t 'docs_runtime.t186'}}</td></tr>
+<tr><th><code>{{t 'docs_runtime.t187'}}</code></th><td>{{t 'docs_runtime.t188'}}<code>{{t 'docs_runtime.t189'}}</code>{{t 'docs_runtime.t190'}}</td></tr>
+</tbody>
+</table>
+</div>
+<p>{{#if request.lang == 'fr'}}{{t 'docs_runtime.t191'}}{{else}}{{t 'docs_runtime.t192'}} {{/if}}{{#if request.lang == 'fr'}}<a href="#operateur">{{t 'docs_access.t844'}}</a>{{else}}<a href="#operator">{{t 'docs_access.t26'}}</a>{{/if}} {{t 'docs_runtime.t193'}} <code>{{t 'docs_runtime.t194'}}</code>{{#if request.lang == 'fr'}} :{{else}}:{{/if}}</p>
+<pre><code>&#123;{{t 'docs_runtime.t195'}}
+ {{t 'docs_runtime.t196'}}&#123;{{t 'docs_runtime.t197'}}&#125;,
+ {{t 'docs_runtime.t198'}}&#123;{{t 'docs_runtime.t199'}}&#123;{{t 'docs_runtime.t200'}}&#125;{{t 'docs_runtime.t201'}}
+            {{t 'docs_runtime.t202'}}&#123;{{t 'docs_runtime.t203'}}&#125;,
+            {{t 'docs_runtime.t204'}}&#123;&#125;&#125;],
+ {{t 'docs_runtime.t205'}}
+ {{t 'docs_runtime.t206'}}&#123;{{t 'docs_runtime.t207'}}&#125;],
+ {{t 'docs_runtime.t208'}}&#123;{{t 'docs_runtime.t209'}}&#125;&#125;</code></pre>
+<p>{{t 'docs_runtime.t210'}}</p>
+<ul>
+<li>{{t 'docs_runtime.t211'}}<code>{{t 'docs_runtime.t212'}}&#123;{{t 'docs_runtime.t200'}}&#125;</code>{{t 'docs_runtime.t213'}}</li>
+<li>{{t 'docs_runtime.t214'}} <code>{{t 'docs_runtime.t215'}}</code>{{#if request.lang == 'fr'}} {{t 'docs_runtime.t216'}}{{else}}{{t 'docs_runtime.t217'}}{{/if}}</li>
+<li>{{t 'docs_runtime.t218'}} <code>.&lt;{{t 'docs_runtime.t219'}}</code> {{t 'docs_runtime.t220'}}</li>
+<li>{{t 'docs_runtime.t221'}} <code>.&lt;{{t 'docs_runtime.t222'}}</code>{{t 'docs_runtime.t223'}} <code>{{t 'docs_runtime.t224'}}</code> {{t 'docs_runtime.t225'}} <code>{{t 'docs_runtime.t226'}}</code> {{t 'docs_runtime.t227'}}</li>
+<li>{{t 'docs_runtime.t228'}}</li>
+</ul>
+<p>{{t 'docs_runtime.t229'}} <code>{{t 'docs_runtime.t230'}}</code> {{t 'docs_runtime.t231'}}</p>
+<pre><code>{{t 'docs_commands.t112'}}
+{{t 'docs_runtime.t232'}}
+{{t 'docs_runtime.t233'}}
+{{t 'docs_runtime.t234'}}
+{{t 'docs_runtime.t235'}}
+{{t 'docs_runtime.t236'}}</code></pre>
+<p class="next"><a href="/docs/agents/">{{t 'docs_runtime.t237'}}</a></p></article><nav class="toc" aria-label="{{t 'site.toc'}}"><p>{{t 'site.toc'}}</p><ul><li>{{#if request.lang == 'fr'}}<a href="#direct">{{t 'docs_runtime.t238'}}</a>{{else}}<a href="#live">{{t 'docs_runtime.t239'}}</a>{{/if}}</li><li>{{#if request.lang == 'fr'}}<a href="#operateur">{{t 'docs_runtime.t240'}}</a>{{else}}<a href="#operator">{{t 'docs_runtime.t241'}}</a>{{/if}}</li><li>{{#if request.lang == 'fr'}}<a href="#horloge">{{t 'docs_runtime.t242'}}</a>{{else}}<a href="#clock">{{t 'docs_runtime.t243'}}</a>{{/if}}</li><li><a href="#schedule">{{t 'docs_runtime.t56'}}</a></li><li>{{#if request.lang == 'fr'}}<a href="#effets">{{t 'docs_runtime.t244'}}</a>{{else}}<a href="#effects">{{t 'docs_runtime.t245'}}</a>{{/if}}</li><li>{{#if request.lang == 'fr'}}<a href="#lots">{{t 'docs_runtime.t246'}}</a>{{else}}<a href="#batches">{{t 'docs_runtime.t247'}}</a>{{/if}}</li><li>{{#if request.lang == 'fr'}}<a href="#travaux">{{t 'docs_runtime.t248'}}</a>{{else}}<a href="#jobs">{{t 'docs_runtime.t249'}}</a>{{/if}}</li><li>{{#if request.lang == 'fr'}}<a href="#supervision">{{t 'docs_runtime.t250'}}</a>{{else}}<a href="#monitoring">{{t 'docs_runtime.t251'}}</a>{{/if}}</li></ul></nav></div>

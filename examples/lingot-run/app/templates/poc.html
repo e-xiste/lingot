@@ -1,0 +1,162 @@
+{{#head}}<title>{{t 'poc.meta.title'}}</title><meta name="description" content="{{t 'poc.meta.description'}}">{{#if request.lang == 'fr'}}<meta property="og:title" content="Le POC et les tests : Lingot contre Symfony"><meta property="og:description" content="Deux agents IA, le même cahier des charges, une suite cachée de 95 tests et une campagne de charge sur un million de tâches. Résultats, protocole et limites."><meta property="og:url" content="https://lingot.run/fr/poc/">{{else}}<meta property="og:title" content="The POC and the tests: Lingot versus Symfony"><meta property="og:description" content="Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations."><meta property="og:url" content="https://lingot.run/poc/">{{/if}}{{/head}}
+<section class="band band-purple page-head">
+<div class="wrap">
+<h1>{{t 'poc.t1'}}</h1>
+<p class="lede">{{t 'poc.t2'}}</p>
+</div>
+</section>
+
+<section class="band band-mist" id="{{t 'poc.t3'}}">
+<div class="wrap text">
+<h2 class="bar-purple">{{t 'poc.t4'}}</h2>
+<p>{{t 'poc.t5'}}</p>
+<p class="actions"><a class="button" href="https://todo-lingot.lingot.run/login" target="_blank" rel="noopener">{{t 'poc.t6'}}</a><a class="button button-ghost" href="https://todo-symfony.lingot.run/login" target="_blank" rel="noopener">{{t 'poc.t7'}}</a></p>
+<ul>
+<li><strong>{{t 'poc.t8'}}</strong>{{#if request.lang == 'fr'}} : {{else}}: {{/if}}<code>{{t 'poc.t9'}}</code>{{t 'demos.t45'}} <code>{{t 'poc.t10'}}</code>{{t 'poc.t11'}} <code>{{t 'poc.t12'}}</code> {{t 'poc.t13'}} <code>{{t 'poc.t14'}}</code> {{t 'poc.t15'}}</li>
+<li><strong>{{t 'demos.t58'}}</strong>{{#if request.lang == 'fr'}} {{t 'poc.t16'}}{{else}}{{t 'poc.t17'}}{{/if}}</li>
+<li><strong>{{t 'demos.t64'}}</strong> {{t 'poc.t18'}}</li>
+<li><strong>{{t 'poc.t19'}}</strong>{{t 'poc.t20'}} <a href="/progress/">{{t 'poc.t21'}}</a>{{t 'poc.t22'}}</li>
+</ul>
+<p>{{t 'poc.t23'}} <a href="https://github.com/e-xiste/lingot/tree/main/poc/a">{{t 'poc.t24'}}</a> {{t 'demos.t43'}} <a href="https://github.com/e-xiste/lingot/tree/main/poc/b">{{t 'poc.t25'}}</a>.</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-purple">{{t 'poc.t26'}}</h2>
+<ul>
+<li><strong>{{t 'poc.t27'}}</strong>{{t 'poc.t28'}} <a href="https://github.com/e-xiste/lingot/blob/main/docs/04-todo-cahier-des-charges.md">{{t 'poc.t29'}}</a> {{t 'poc.t30'}}</li>
+<li><strong>{{t 'poc.t31'}}</strong> {{t 'poc.t32'}}</li>
+<li><strong>{{t 'poc.t33'}}</strong> {{t 'poc.t34'}}</li>
+<li><strong>{{t 'poc.t35'}}</strong> {{t 'poc.t36'}}</li>
+<li><strong>{{t 'poc.t37'}}</strong> {{t 'poc.t38'}}</li>
+</ul>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-green">{{t 'poc.t39'}}</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th></th><th class="n">{{t 'poc.t40'}}</th><th class="n">{{t 'poc.t41'}}</th></tr></thead>
+<tbody>
+<tr><th>{{t 'poc.t42'}}</th><td class="n">1</td><td class="n">2</td></tr>
+<tr><th>{{t 'poc.t43'}}</th><td class="n">95</td><td class="n">80</td></tr>
+<tr><th>{{t 'poc.t44'}}</th><td class="n">{{t 'index.t23'}}</td><td class="n">{{t 'poc.t45'}}</td></tr>
+<tr><th>{{t 'poc.t46'}}</th><td class="n">{{#if request.lang == 'fr'}}117 000{{else}}117,000{{/if}}</td><td class="n">{{#if request.lang == 'fr'}}300 000{{else}}300,000{{/if}}</td></tr>
+<tr><th>{{t 'poc.t47'}}</th><td class="n">42</td><td class="n">135</td></tr>
+<tr><th>{{t 'poc.t48'}}</th><td class="n">568</td><td class="n">{{t 'poc.t49'}}</td></tr>
+</tbody>
+</table>
+</div>
+<p>{{t 'poc.t50'}}</p>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-purple">{{t 'poc.t51'}}</h2>
+<p>{{t 'poc.t52'}}</p>
+<h3>{{t 'poc.t53'}}</h3>
+<ul class="legend"><li class="a">{{t 'poc.t40'}}</li><li>{{t 'poc.t41'}}</li></ul>
+<div class="bars">
+<div class="bars-row"><span>{{t 'poc.t54'}}<small>{{t 'poc.t55'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}5 332{{else}}5,332{{/if}}</div><div class="bar" style="--v:33%">{{#if request.lang == 'fr'}}1 758{{else}}1,758{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t56'}}<small>{{t 'poc.t57'}}&#123;{{t 'components.t199'}}&#125;</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}16 881{{else}}16,881{{/if}}</div><div class="bar" style="--v:11.1%">{{#if request.lang == 'fr'}}1 878{{else}}1,878{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t58'}}<small>{{t 'poc.t59'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}13 998{{else}}13,998{{/if}}</div><div class="bar" style="--v:13.9%">{{#if request.lang == 'fr'}}1 949{{else}}1,949{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t60'}}<small>{{t 'poc.t61'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}5 070{{else}}5,070{{/if}}</div><div class="bar" style="--v:32.1%">{{#if request.lang == 'fr'}}1 625{{else}}1,625{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t62'}}<small>{{t 'docs_runtime.t212'}}&#123;{{t 'components.t199'}}&#125;</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}51 627{{else}}51,627{{/if}}</div><div class="bar" style="--v:5.9%">{{#if request.lang == 'fr'}}3 058{{else}}3,058{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t63'}}<small>{{t 'poc.t64'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}44 219{{else}}44,219{{/if}}</div><div class="bar" style="--v:12.3%">{{#if request.lang == 'fr'}}5 423{{else}}5,423{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t65'}}<small>{{t 'poc.t66'}}&#123;{{t 'components.t199'}}&#125;{{t 'poc.t67'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}18 380{{else}}18,380{{/if}}</div><div class="bar" style="--v:17%">{{#if request.lang == 'fr'}}3 116{{else}}3,116{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t68'}}<small>{{t 'poc.t69'}}&#123;{{t 'components.t199'}}&#125;{{t 'poc.t67'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}2 607{{else}}2,607{{/if}}</div><div class="bar" style="--v:72.8%">{{#if request.lang == 'fr'}}1 897{{else}}1,897{{/if}}</div></div>
+<div class="bars-row"><span>{{t 'poc.t70'}}<small>{{t 'poc.t71'}}</small></span><div class="bar bar-a" style="--v:100%">{{#if request.lang == 'fr'}}2 442{{else}}2,442{{/if}}</div><div class="bar" style="--v:34%">830</div></div>
+</div>
+<p class="note">{{t 'poc.t72'}}</p>
+
+<h3>{{t 'poc.t73'}}</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'poc.t74'}}</th><th class="n">{{t 'poc.t40'}}</th><th class="n">{{t 'poc.t41'}}</th><th class="n">{{t 'poc.t75'}}</th></tr></thead>
+<tbody>
+<tr><th>{{t 'poc.t54'}}</th><td class="n">{{t 'poc.t76'}}</td><td class="n">{{t 'poc.t77'}}</td><td class="n">{{#if request.lang == 'fr'}}×3,0{{else}}×3.0{{/if}}</td></tr>
+<tr><th>{{t 'poc.t56'}}</th><td class="n">{{t 'poc.t78'}}</td><td class="n">{{t 'poc.t79'}}</td><td class="n">{{#if request.lang == 'fr'}}×9,0{{else}}×9.0{{/if}}</td></tr>
+<tr><th>{{t 'poc.t58'}}</th><td class="n">{{t 'poc.t80'}}</td><td class="n">{{t 'poc.t81'}}</td><td class="n">{{#if request.lang == 'fr'}}×7,2{{else}}×7.2{{/if}}</td></tr>
+<tr><th>{{t 'poc.t60'}}</th><td class="n">{{t 'poc.t82'}}</td><td class="n">{{t 'poc.t83'}}</td><td class="n">{{#if request.lang == 'fr'}}×3,1{{else}}×3.1{{/if}}</td></tr>
+<tr><th>{{t 'poc.t62'}}</th><td class="n">{{t 'poc.t84'}}</td><td class="n">{{t 'poc.t85'}}</td><td class="n">{{#if request.lang == 'fr'}}×16,9{{else}}×16.9{{/if}}</td></tr>
+<tr><th>{{t 'poc.t63'}}</th><td class="n">{{t 'poc.t86'}}</td><td class="n">{{t 'poc.t87'}}</td><td class="n">{{#if request.lang == 'fr'}}×8,2{{else}}×8.2{{/if}}</td></tr>
+<tr><th>{{t 'poc.t65'}}</th><td class="n">{{t 'poc.t88'}}</td><td class="n">{{t 'poc.t89'}}</td><td class="n">{{#if request.lang == 'fr'}}×5,9{{else}}×5.9{{/if}}</td></tr>
+<tr><th>{{t 'poc.t68'}}</th><td class="n">{{t 'poc.t90'}}</td><td class="n">{{t 'poc.t91'}}</td><td class="n">{{#if request.lang == 'fr'}}×1,4{{else}}×1.4{{/if}}</td></tr>
+<tr><th>{{t 'poc.t70'}}</th><td class="n">{{t 'poc.t92'}}</td><td class="n">{{t 'poc.t93'}}</td><td class="n">{{#if request.lang == 'fr'}}×2,9{{else}}×2.9{{/if}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>{{t 'poc.t94'}}</h3>
+<p>{{t 'poc.t95'}}</p>
+
+<h3>{{t 'poc.t96'}}</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th></th><th class="n">{{t 'poc.t40'}}</th><th class="n">{{t 'poc.t41'}}</th></tr></thead>
+<tbody>
+<tr><th>{{t 'poc.t97'}}</th><td class="n">{{t 'poc.t98'}}</td><td class="n">{{t 'poc.t99'}}</td></tr>
+<tr><th>{{t 'poc.t100'}}</th><td class="n">{{t 'poc.t101'}}</td><td class="n">{{t 'poc.t102'}}</td></tr>
+<tr><th>{{t 'poc.t103'}}</th><td class="n">1</td><td class="n">14</td></tr>
+<tr><th>{{t 'poc.t104'}}</th><td class="n">{{t 'poc.t105'}}</td><td class="n">{{t 'poc.t106'}}</td></tr>
+<tr><th>{{t 'poc.t107'}}</th><td class="n">{{t 'poc.t108'}}</td><td class="n">{{t 'poc.t109'}}</td></tr>
+</tbody>
+</table>
+</div>
+<p>{{t 'poc.t110'}}</p>
+<p>{{t 'poc.t111'}} <a href="https://github.com/e-xiste/lingot/blob/main/mesures/2026-12-05-poc-a-lingot.json">{{t 'poc.t112'}}</a>, <a href="https://github.com/e-xiste/lingot/blob/main/mesures/2026-12-05-poc-b-symfony.json">{{t 'poc.t113'}}</a>{{t 'poc.t114'}}</p>
+</div>
+</section>
+
+<section class="band band-ink">
+<div class="wrap text">
+<h2>{{t 'poc.t115'}}</h2>
+<ul>
+<li><strong>{{t 'poc.t116'}}</strong> {{t 'poc.t117'}}</li>
+<li><strong>{{t 'poc.t118'}}</strong>{{t 'poc.t119'}}</li>
+<li><strong>{{t 'poc.t120'}}</strong> {{t 'poc.t121'}}</li>
+<li><strong>{{t 'poc.t122'}}</strong> {{t 'poc.t123'}}</li>
+<li><strong>{{t 'poc.t124'}}</strong>{{t 'poc.t125'}}</li>
+</ul>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap text">
+<h2 class="bar-red">{{t 'poc.t126'}}</h2>
+<ul>
+<li>{{t 'poc.t127'}}</li>
+<li>{{t 'poc.t128'}}</li>
+<li>{{t 'poc.t129'}} <code>{{t 'docs_commands.t20'}}</code> {{t 'poc.t130'}} <code>{{t 'docs_access.t467'}}</code>.</li>
+<li>{{t 'poc.t131'}} <code>{{t 'docs_data.t85'}}</code>{{#if request.lang == 'fr'}}.{{else}} {{t 'poc.t132'}}{{/if}}</li>
+<li>{{t 'poc.t133'}}</li>
+</ul>
+<p>{{t 'docs_commands.t309'}} <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">{{t 'docs_commands.t310'}}</a> {{t 'poc.t134'}}</p>
+</div>
+</section>
+
+<section class="band band-mist">
+<div class="wrap text">
+<h2 class="bar-green">{{t 'poc.t135'}}</h2>
+<h3>{{t 'poc.t136'}}</h3>
+<p>{{t 'poc.t137'}}</p>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'poc.t138'}}</th><th>{{t 'poc.t139'}}</th></tr></thead>
+<tbody>
+<tr><th>{{t 'poc.t140'}}</th><td>{{t 'poc.t141'}}</td></tr>
+<tr><th>{{t 'poc.t142'}}</th><td>{{t 'poc.t143'}} <code>{{t 'poc.t144'}}</code>{{#if request.lang == 'fr'}}{{t 'poc.t145'}}{{else}} {{t 'poc.t146'}}{{/if}}</td></tr>
+</tbody>
+</table>
+</div>
+<h3>{{t 'poc.t147'}}</h3>
+<p>{{t 'poc.t148'}} <code>{{t 'poc.t149'}}</code> {{t 'demos.t43'}} <code>{{t 'poc.t150'}}</code> {{t 'poc.t151'}}</p>
+<h3>{{t 'poc.t152'}}</h3>
+<p>{{t 'poc.t153'}} <code>{{t 'components.t332'}}</code> {{t 'poc.t154'}}</p>
+<p class="actions"><a class="button" href="/docs/">{{t 'index.t52'}}</a></p>
+</div>
+</section>
