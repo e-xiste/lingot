@@ -10,7 +10,7 @@
 <tr><th><code>lingot explain &lt;app&gt; &lt;view|action&gt; [--json]</code></th><td>Shows the plan of a view or an action: indexes used, worst-case rows read.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Returns the <a href="/docs/access/#review">review report</a>: rules, tables read and written, routes, exemptions, security settings, and the <a href="/docs/access/#guessed">views read by a guessed id</a> (<code>guessable</code>), each with its fix.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>
-<tr><th><code>lingot serve &lt;app&gt;</code></th><td>Serves the application in production.</td></tr>
+<tr><th><code>lingot serve &lt;app&gt; [--takeover]</code></th><td>Serves the application in production; with <code>--takeover</code>, <a href="#update">takes over</a> from the running server, without downtime.</td></tr>
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name.</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;folder&gt;</code></th><td>Writes the rows of the database as CSV, in the format of <code>import</code>, without any secret.</td></tr>
@@ -49,6 +49,10 @@ path = "data/notes.redb"
 <tr><th><code>[server] timezone</code></th><td>UTC</td><td>IANA time zone of <code>today()</code>, <code>extract</code> and <code>date(...)</code>.</td></tr>
 <tr><th><code>[server] proxies</code></th><td>0</td><td>Trusted proxies in front of Lingot (0 to 4): the client address is read from <code>X-Forwarded-For</code>.</td></tr>
 <tr><th><code>[server] max_rows_read</code></th><td>200,000</td><td>Rows a view or an action may read (1,000 to 100,000,000).</td></tr>
+<tr><th><code>[server] tls_cert</code>, <code>tls_key</code></th><td>absent</td><td>Certificate (PEM chain) and key: Lingot serves HTTPS itself on <code>port</code> (<a href="#tls">native TLS</a>). Both or neither.</td></tr>
+<tr><th><code>[server] http_redirect_port</code></th><td>absent</td><td>With native TLS: plain HTTP port that sends every request to HTTPS (308).</td></tr>
+<tr><th><code>[server] hsts_max_age</code></th><td>31,536,000</td><td>With native TLS: <code>Strict-Transport-Security: max-age=</code> in seconds (0 to two years); 0, no header.</td></tr>
+<tr><th><code>[server] acme_webroot</code></th><td>absent</td><td>With <code>http_redirect_port</code>: folder served under <code>/.well-known/acme-challenge/</code>, certbot's <code>--webroot</code>.</td></tr>
 <tr><th><code>[server] max_export_rows</code></th><td>1,000,000</td><td>Rows a CSV export (<code>download ... as csv</code>) sends at most (1,000 to 10,000,000); beyond, the download fails.</td></tr>
 <tr><th><code>[auth] login_page</code></th><td><code>/login</code></td><td>Declared page an anonymous visitor is sent to.</td></tr>
 <tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Minimum password length (1 to 128).</td></tr>
@@ -87,7 +91,7 @@ lingot serve app
 {{/code}}
 <ul>
 <li><code>serve</code> writes one line per request to standard output: timestamp, method, path, status, durations, and the error code if any. Passwords never appear in it.</li>
-<li>Lingot serves HTTP/1.1 without TLS: put a proxy in front of it, and declare it with <code>proxies = 1</code> in <code>[server]</code>. Lingot then reads the client address from <code>X-Forwarded-For</code>, without trusting entries the client may have written.</li>
+<li>Lingot serves HTTP/1.1. The recommended setup: a TLS proxy in front of it (<a href="#caddy">Caddy</a>, a CDN), declared with <code>proxies = 1</code> in <code>[server]</code>. Lingot then reads the client address from <code>X-Forwarded-For</code>, without trusting entries the client may have written. It can also serve <a href="#tls">HTTPS itself</a>.</li>
 <li><code>serve</code> refuses to start if the schema of the source differs from the one in the data file: it prints the plan, and <code>lingot migrate</code> applies it.</li>
 <li>Every error response carries the <code>X-Lingot-Error</code> header with its code; an error page says what to fix.</li>
 <li>On Linux, the server makes itself unreadable by other processes of the same account: neither <code>/proc/&lt;pid&gt;/environ</code>, where secrets travel, nor its memory, nor <code>gdb -p</code>. <code>lingot backup</code> and <code>lingot monitor</code> go through its socket and work as before; <code>ps</code> still sees it.</li>
@@ -97,6 +101,90 @@ lingot serve app
 
 <h2 id="stop">Stopping</h2>
 <p><code>serve</code> and <code>dev</code> stop on SIGTERM or SIGINT: no new connection, in-flight requests finish (10 s at most), the database is closed, <code>lingot: stopped</code>, exit code 0. A second signal exits at once (code 1). After a hard stop, startup checks the data file and says so.</p>
+
+<h2 id="production">Going to production</h2>
+<h3 id="caddy">Behind Caddy (recommended)</h3>
+<p>Caddy obtains and renews the certificate (ACME, Let's Encrypt), serves HTTP/2 and HTTP/3, redirects HTTP to HTTPS and sends HSTS. Lingot listens in plain HTTP on the loopback:</p>
+{{#code text}}
+# /etc/caddy/Caddyfile
+app.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:8080
+	header Strict-Transport-Security "max-age=31536000"
+}
+{{/code}}
+<p>In <code>lingot.toml</code>, <code>proxies = 1</code>: one trusted proxy. A CDN in front of Caddy makes two.</p>
+
+<h3 id="tls">Native TLS</h3>
+<p>Without a proxy, Lingot serves HTTPS itself (rustls, TLS 1.2 and 1.3, HTTP/1.1):</p>
+{{#code toml}}
+[server]
+port = 443
+tls_cert = "/etc/letsencrypt/live/app.example.com/fullchain.pem"
+tls_key = "/etc/letsencrypt/live/app.example.com/privkey.pem"
+http_redirect_port = 80          # plain HTTP: 308 redirect to HTTPS
+hsts_max_age = 31536000          # default; 0 removes the header
+acme_webroot = "/var/lib/lingot/acme"   # optional, for certbot --webroot
+{{/code}}
+<ul>
+<li>The certificate is read at start: an unreadable file, or a key that does not go with the certificate, stops the start with an <code>error[tls]</code> and its fix.</li>
+<li>It reloads without a restart: on SIGHUP, and when the date or size of either file changes (checked every 10 s). A refused pair leaves the previous one in service and says so. The following connections get the new certificate.</li>
+<li>Lingot does not obtain certificates itself (no built-in ACME). With certbot: <code>certbot certonly --webroot -w /var/lib/lingot/acme -d app.example.com</code>; the redirect port serves the challenge, and the renewal is picked up by itself.</li>
+<li>Every request received over TLS is marked <code>https</code> (<code>Secure</code> cookies, the monitor dashboard); whatever the client writes in <code>X-Forwarded-Proto</code> is replaced.</li>
+<li>Ports 443 and 80: give the service the <code>CAP_NET_BIND_SERVICE</code> capability (see the systemd unit), never the root account.</li>
+</ul>
+
+<h3 id="update">Updating without downtime</h3>
+<p>A new binary or a new source takes over without losing a request. Replace the binary (at the same path) or the source, then send SIGUSR2 to the server:</p>
+{{#code sh}}
+install -m 755 lingot-new /usr/local/bin/lingot   # or the new source in app/
+kill -USR2 "$(systemctl show -p MainPID --value lingot)"   # or: systemctl reload lingot
+{{/code}}
+<ol>
+<li>The server starts <code>&lt;binary&gt; serve &lt;app&gt; --takeover</code>. The new process checks the source, the certificate and the secrets without opening anything: on an error it exits, and the old one goes on as if nothing happened.</li>
+<li>It asks the old one for the listening sockets through its Unix socket (the one of <code>lingot backup</code>): they pass from one process to the other without being closed.</li>
+<li>The old one stops accepting, finishes the requests in progress, closes the data file. Connections that arrive meanwhile wait in the kernel's queue.</li>
+<li>The new one opens the data file and accepts: <code>lingot: took over from process N; new connections waited 35 ms</code>. The old one exits (<code>lingot: handed over to process M</code>, code 0).</li>
+</ol>
+<ul>
+<li>Measured waiting window: 32 to 56 ms (optimised binary, empty data file or one million rows), no request lost under a continuous flow of reads and writes (<code>scripts/upgrade-under-load.py</code>).</li>
+<li><code>lingot-live</code> streams end cleanly; the browser reconnects to the new process and reads the page again.</li>
+<li>An idle kept-alive connection is closed: a browser then resends its <code>GET</code> on a new connection, as HTTP/1.1 provides. A request sent on that connection at the very instant it closes can fail at a proxy; that is the limit of HTTP/1.1, shared by every server.</li>
+<li><b>Schema change</b>: <code>serve</code> never migrates. The new process sees the different schema, says so, and the old one reopens the data file and goes on. Run <code>lingot migrate &lt;app&gt;</code> with the server stopped (<code>--dry-run</code> first, and a hot backup before), then start.</li>
+<li>A new <code>port</code> or <code>http_redirect_port</code> needs a restart. Updating without downtime needs Linux; <code>lingot dev</code> ignores SIGUSR2 (it reloads by itself).</li>
+</ul>
+
+<h3 id="systemd">systemd unit</h3>
+{{#code text}}
+# /etc/systemd/system/lingot.service
+[Unit]
+Description=Lingot app
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# notify: Lingot says when it serves, and which process serves after an update.
+Type=notify
+NotifyAccess=all
+User=lingot
+WorkingDirectory=/srv/app
+ExecStart=/usr/local/bin/lingot serve app
+ExecReload=/bin/kill -USR2 $MAINPID
+KillMode=mixed
+TimeoutStopSec=60
+Restart=on-failure
+EnvironmentFile=-/etc/lingot/app.env
+# Native TLS on 443 and 80 without root:
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/srv/app/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
+{{/code}}
+<p><code>Type=notify</code> and <code>NotifyAccess=all</code> are needed for updates: the process that takes over announces its pid (<code>MAINPID</code>), and systemd follows it instead of stopping the service when the old one exits (it writes <code>Supervising process N which is not our child</code>; stopping and restarting on failure are still tracked, tried with systemd 262). <code>KillMode=mixed</code> sends SIGTERM to the main process only, which stops cleanly. In a container where Lingot is process 1, an in-place update makes no sense: publish a new image.</p>
 
 <h2 id="migrations">Migrating the schema</h2>
 <p>The source is the truth: there is no migration file. Lingot stores the model of its tables in the database and compares it with the source.</p>
@@ -160,8 +248,8 @@ timezone = "Europe/Paris"
 <h2 id="limits">Known limits</h2>
 <ul>
 <li>One write transaction at a time; long writes go through <a href="/docs/runtime/#batches"><code>in batches</code></a>.</li>
-<li>A migration stops the service: it runs with the server down, and does not change the type of a column.</li>
-<li>No built-in TLS, no list of an account's API tokens.</li>
+<li>A migration stops the service: it runs with the server down, and does not change the type of a column. An update without downtime does not change the schema.</li>
+<li>No built-in ACME (Caddy, or certbot with <code>acme_webroot</code>), no native HTTP/2, no list of an account's API tokens.</li>
 </ul>
 <p>The <a href="https://github.com/e-xiste/lingot/blob/main/docs/journal-de-bord.md">project log</a> (in French) keeps the list of open defects, and <a href="https://github.com/e-xiste/lingot/issues">GitHub issues</a> are open for feedback.</p>
-</article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#commands">The commands</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#dev">Developing</a></li><li><a href="#serve">Serving</a></li><li><a href="#stop">Stopping</a></li><li><a href="#migrations">Migrating the schema</a></li><li><a href="#import">Importing data</a></li><li><a href="#export">Exporting data</a></li><li><a href="#backup">Backing up and restoring</a></li><li><a href="#format">Changing binaries</a></li><li><a href="#timezone">Time zone</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
+</article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#commands">The commands</a></li><li><a href="#configuration">Configuration</a></li><li><a href="#dev">Developing</a></li><li><a href="#serve">Serving</a></li><li><a href="#stop">Stopping</a></li><li><a href="#production">Going to production</a></li><li><a href="#migrations">Migrating the schema</a></li><li><a href="#import">Importing data</a></li><li><a href="#export">Exporting data</a></li><li><a href="#backup">Backing up and restoring</a></li><li><a href="#format">Changing binaries</a></li><li><a href="#timezone">Time zone</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
