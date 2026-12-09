@@ -470,5 +470,4 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - pas de page précédente ni de total (curseurs vers l'avant seulement) ;
   - pas de lignes en cartes sur mobile ;
   - pas de sélection de lignes ;
-  - avatar rogné dans l'en-tête de la vitrine ;
-  - contre-test du testeur.
+  - contre-test du testeur : fait (rapport n° 48, 2 hauts, 6 moyens, 9 bas). Corrigé : curseurs signés par HMAC, calendrier placé selon la place et la direction, vérifications robustes aux blocs, avatar. Laissé : un dépassement `too_costly` de la lecture bornée, antérieur, qui révèle encore approximativement des lignes cachées entre deux lignes visibles (seul un index sur le filtre l'évite).
