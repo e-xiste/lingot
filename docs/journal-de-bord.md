@@ -618,3 +618,20 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Questions ouvertes** : pas de brotli (dépendance lourde, le CDN recompresse) ; pas de purge du CDN ; une section qui ne suit pas l'adresse demanderait une déclaration par page ; les erreurs 400 et 403 gardent la phrase de Lingot, en anglais.
 
 **Question ouverte (9 décembre 2026, vérification de la fusion du rapport n° 52).** `rapport_49_b7_a_long_q_survives_the_sort_and_page_links` a échoué une fois dans la suite complète : un lien de tri ou de page recopiait le paramètre non déclaré `zz`. Le test a été relancé 40 fois seul, puis 48 fois en parallèle par lots de 12, sans aucun échec. La cause n'est pas trouvée, et l'enquête est confiée au prochain contre-test.
+
+## Rapport du testeur n° 53 (9 décembre 2026)
+
+- **Fait** :
+  - Mo1 : la réserve des pages `cache` compte ses clés dans les 64 Mio, et ne garde pas une clé de plus de 2 Kio ;
+  - m7 : seule une écriture qui touche une table vide la réserve ; gzip fait à la demande, niveau 6 pour une réponse non gardée ;
+  - m1 : la même structure entre langues se lit dans l'analyse (adresses, `lingot-*`, valeurs d'attribut, conditions) ; blanc autour de `=` refusé ;
+  - m2 : le `{{#head}}` d'une page porte son `<title>` (E0520), dans chaque version ;
+  - m3 : formulaire d'action refusé dans `404.html` ; m4 : un `returns one` vide rend `404.html` (spécification alignée) ;
+  - m5 : `public/static`, `public/api`, `public/<langue>` refusés ; m6 : metas d'adresse limitées à `{{request.url}}` ou `https://` ;
+  - m8 : plus d'erreurs en cascade autour des versions par langue ; m9 : `request.section` vient de la route déclarée ;
+  - défaut du test `rapport_49_b7` corrigé (le curseur base64url contenait « zz ») ;
+  - documentation : spécification, décisions, fiches E0108, E0501, E0506, E0516, E0520, recettes `site` et `traductions`, pages `docs-language` du site (fr, en), lingot.run régénéré.
+- **Changement cassant** : depuis le rapport n° 52 (B5), une description ou une balise de partage écrite en dur ne compile plus dans une application à plusieurs langues (le CRM du testeur 50). E0516 le dit maintenant à part et nomme la clé à créer (`meta.description`) et la balise réécrite. Nouveaux refus de ce lot, à connaître pour une application existante : `{{#head}}` de page sans `<title>` (avec `[ui]`), blanc autour de `=`, `og:url` ou `og:image` qui ne sont ni `{{request.url}}` ni `https://`, dossier `public/static`, `public/api` ou `public/<langue>`, formulaire d'action dans `404.html`, versions par langue dont les adresses externes ou les requêtes diffèrent.
+- **Mesures** : 4 300 adresses de 64 Ko : 347 → 17 Mio de RSS ; rendu manqué d'une page `cache` en identité : 2,62 → 0,44 ms ; une action en échec ne fait plus rendre les pages gardées.
+- **Écarts** : deux tests changés, notés dans `08-decisions.md` (défaut du test `rapport_49_b7`, règle E0520 dans `rapport_52.rs`).
+- **Questions ouvertes** : `templates/` reste lu sans sous-dossiers ; un formulaire de la mise en page reste sans jeton sur la page 404 (non signalé par le testeur, non refusé) ; la page 404 lit encore `session.user_id` et `request.error` (sans fuite, vérifié par le testeur).
