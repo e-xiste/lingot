@@ -301,7 +301,21 @@ page "/docs" () load posts = recent_posts() cache interval '1 hour' render "docs
 <li><strong><code>public/</code></strong> est servi à la racine : <code>robots.txt</code>, <code>llms.txt</code>, <code>favicon.ico</code>, et <code>.well-known/</code> ; sans <code>favicon.ico</code>, <code>/favicon.ico</code> rend 204. <code>public/</code> et <code>static/</code> sont de vrais dossiers : un lien symbolique est refusé (E0108). Extensions de <code>static/</code> et <code>xml</code>, 1 Mio par fichier, 50 fichiers ; un fichier à l'adresse d'une page ou d'un <code>download</code> ne compile pas (E0108). Réponse <code>public, no-cache</code> avec <code>ETag</code>.</li>
 <li><strong>Sitemap.</strong> <code>[seo] sitemap = true</code> sert <code>/sitemap.xml</code> : les pages <code>cache</code> sans paramètre de chemin, dans chaque langue, avec leurs <code>hreflang</code>.</li>
 <li><strong>Titre et description.</strong> Un bloc <code>{{#head}}&lt;title&gt;{{t 'docs.title'}}&lt;/title&gt;&lt;meta name="description" content="{{t 'docs.summary'}}"&gt;{{/head}}</code> dans la mise en page porte les valeurs par défaut ; celui d'une page les remplace. Il ne contient que <code>&lt;title&gt;</code>, <code>&lt;meta&gt;</code> et <code>&lt;link&gt;</code>, une fois, au premier niveau (E0506).</li>
-<li>Limites : pas d'export statique, pas de purge du cache partagé, pas de coloration du code.</li>
+<li><strong>Barre finale.</strong> <code>page "/docs/"</code> est l'adresse <code>/docs/</code>, avec sa barre, comme sur un hébergeur statique ; <code>/docs</code> y mène (308).</li>
+<li>Limites : pas d'export statique, pas de purge du cache partagé.</li>
+</ul>
+<p><strong>Blocs de code.</strong> <code>{{#code lingot}} … {{/code}}</code> montre du code coloré à la compilation, sans JavaScript.</p>
+```html
+<h2>{{t 'docs.views'}}</h2>
+{{#code lingot}}
+-- Coloré à la compilation : aucun JavaScript.
+view recent_posts() as select p.id, p.title from posts p order by p.id desc limit 20;
+{{/code}}
+```
+<ul>
+<li>Langages : <code>lingot</code>, <code>html</code> (gabarits), <code>sh</code>, <code>toml</code>, <code>json</code>, <code>css</code>, et <code>text</code> sans couleur. Lingot écrit <code>&lt;pre class="code" data-lang="lingot"&gt;&lt;code&gt;</code> et <code>&lt;span class="t-k"&gt;</code> (mot-clé), <code>t-s</code> (chaîne), <code>t-c</code> (commentaire), <code>t-p</code> (paramètre, balise de gabarit) ; une application <code>[ui]</code> en reçoit le style, une autre les habille dans sa feuille.</li>
+<li>Le contenu est du texte littéral, échappé caractère par caractère : ni balise ni <code>{{...}}</code> n'y sont lues, un bloc n'écrit donc jamais de HTML. Le saut de ligne après la balise ouvrante et la ligne blanche avant la fermante sont retirés ; un bloc <code>{{#code}}</code> entier peut se montrer dans un autre.</li>
+<li>Le code n'est pas un texte à traduire : dans une application à plusieurs langues, E0516 ne le lit pas. Refusés (E0120) : langage absent ou inconnu, bloc jamais fermé, bloc dans un <code>&lt;p&gt;</code>, un lien, un titre ou <code>&lt;head&gt;</code> (un <code>&lt;pre&gt;</code> n'y va pas).</li>
 </ul>
 
 <h2 id="interface">Composants d'interface</h2>

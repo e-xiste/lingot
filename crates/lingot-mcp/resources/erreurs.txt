@@ -56,7 +56,7 @@ policy v: authenticated;
 view v(q text) as select n.id from notes n where n.owner = session.user_id and lower(n.title) = lower(:q) limit 10;
 policy v: authenticated;
 # E0120 Syntaxe de gabarit
-Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}` et `{{> nom}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`.
+Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom}}`, `{{#head}}` et `{{#code langage}}` existent. Pas de `{{else if}}`, pas d'assistants `(eq a b)` : écris `a == b` et imbrique les `{{#if}}`. Un bloc `{{#code lingot}}...{{/code}}` (`html`, `sh`, `toml`, `json`, `css`, `text`) est fermé, hors d'un `<p>`, d'un lien ou d'un titre.
 --- bad home
 {{#if notes.rows}}a{{else if notes.rows}}b{{/if}}
 --- good home

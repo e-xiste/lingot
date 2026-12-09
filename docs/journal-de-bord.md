@@ -592,3 +592,14 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - **Écarts** : aucun à la spécification, mise à jour (Sites publics, Formulaires, interdits des gabarits). Trois tests changés pour des règles changées, notés dans `08-decisions.md`.
 - **Laissé** : `[data] path` relatif lu depuis le dossier courant (hors périmètre du rapport).
 - **Questions ouvertes** : un bloc `{{#head}}` dans une inclusion est refusé ; un composant qui voudrait poser son titre devra passer par la page.
+
+## Rapport n° 52 : blocs de code coloré, lingot.run en Lingot (9 décembre 2026)
+
+- **Fait** :
+  - `{{#code <langage>}} ... {{/code}}` : code littéral, coloré à la compilation (`lingot`, `html`, `sh`, `toml`, `json`, `css`, `text`), entièrement échappé, jamais lu comme gabarit ; E0120 pour un bloc mal formé ou mal placé, E0106 au-delà de 64 Kio ; style fourni aux applications `[ui]` qui en ont un ;
+  - `page "/docs/"` : barre finale admise pour une page, `/docs` → 308 `/docs/` ;
+  - `examples/lingot-run/` : les 26 pages de lingot.run (13 par langue, anglais à la racine, français sous `/fr/`), rail, table des matières, pied de page, catalogue des composants, `cache interval '1 hour'`, `public/`, sitemap, `{{#head}}`, blocs de code ; `tools/import.py`, `tools/compare.py`, `tools/weigh.py` ;
+  - documentation : spécification (Sites publics, gabarits, chemins), `docs-language` du site (fr, en), `spec.md`, recette `site` et fiche E0120 du MCP.
+- **Mesures** : `compare.py` : 26 pages et 11 fichiers, mêmes adresses, même texte, même code, mêmes liens, un écart (défaut du site statique) ; poids +0,3 % ; Lighthouse 97 à 100 contre 99 à 100 en performance, 100 ailleurs des deux côtés ; captures identiques au pixel près hors 404. Détail dans `08-decisions.md`.
+- **Écarts** : deux extensions délibérées, notées : la barre finale et le bloc `{{#code}}`.
+- **Questions ouvertes** (les manques trouvés, liste complète dans `08-decisions.md`) : contenu rédigé par langue sans 6 000 messages, page 404 de l'application, Open Graph traduisible, `public/` qui lit `[seo] origin`, compression gardée pour les pages `cache`.

@@ -347,7 +347,7 @@ page "/lists/{list_id}" (list_id id, done bool = null, tag_id id = null, cursor 
 
 - Les segments `{nom}` du chemin sont des paramètres déclarés ; les autres viennent de la chaîne de requête. Une valeur vide vaut `null`. Une valeur mal formée donne 400, sauf pour un paramètre qui porte `else '<code>'` (« Suites du premier jet de Réservations »).
 - `load nom = vue(param => expr, ...)` : les arguments sont toujours nommés. Un argument est un paramètre de la page (`:nom`), un littéral ou `session.user_id`. Un `load` ne lit pas le résultat d'un autre `load` : si une page a besoin d'une valeur dérivée, la vue la calcule par jointure.
-- Les chemins qui commencent par `/_action/`, `/_lingot/` ou `/api/` sont réservés. Un segment `{nom}` correspond à un paramètre sans défaut.
+- Les chemins qui commencent par `/_action/`, `/_lingot/` ou `/api/` sont réservés. Un segment `{nom}` correspond à un paramètre sans défaut. Un chemin de page peut finir par `/` (`page "/docs/"`, 9 décembre 2026) : section « Sites publics ».
 - `layout` est facultatif. Le gabarit de mise en page place le contenu avec `{{> content}}`.
 - L'accès à la page découle des vues chargées : visiteur anonyme renvoyé vers `login_page`, règle refusée donnant 403, vue `returns one` vide donnant 404.
 - Une page sans `load` est publique. Pour la réserver aux utilisateurs connectés, écrire `authenticated` avant `render` :
@@ -383,6 +383,7 @@ Les gabarits sont du HTML avec un sous-ensemble de la syntaxe Handlebars.
 | `{{#each liste as nom}} ... {{else}} ... {{/each}}` | Boucle ; `else` si la liste est vide |
 | `{{#if expr}} ... {{else}} ... {{/if}}` | Condition |
 | `{{> nom}}` | Inclusion de `templates/_nom.html`, dans la portée courante |
+| `{{#code lingot}} ... {{/code}}` | Bloc de code coloré à la compilation (section « Sites publics », 9 décembre 2026) |
 
 Un `load` d'une vue `returns one` est un objet : `{{task.title}}`. Un `load` de toute autre vue, paginée ou à `limit`, porte ses lignes dans `rows` : `{{#each tasks.rows as t}}`. Une vue paginée porte aussi `next_cursor`, vide à la dernière page. Une colonne à alias pointé se lit par son chemin entier : `{{b.service.name}}` (section « Forme des réponses de l'API »).
 
@@ -2786,4 +2787,27 @@ page "/docs" ()
 - Lingot sert `/sitemap.xml` (`application/xml`), écrit à la vérification : chaque page `cache` sans paramètre de chemin, dans chaque langue quand la langue est dans le chemin, avec ses `<xhtml:link rel="alternate" hreflang>` et `x-default`. Les pages sans `cache` n'y sont pas : elles peuvent dépendre du visiteur.
 - Refusé : `public/sitemap.xml`, une page ou un `download` `/sitemap.xml` en plus (**E0108**) ; aucune page à lister (**E0130**).
 
-**Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; la coloration des blocs de code dans un gabarit est reportée.
+### Barre finale (9 décembre 2026)
+
+- Un chemin de page peut finir par `/` : `page "/docs/"` est servie à `/docs/`, et `/fr/docs/` avec la langue dans le chemin. C'est la forme des adresses d'un hébergeur statique (`docs/index.html`) : un site repris garde ses adresses. Un `download` ou une route `/api/` n'en a pas (E0605, E0601), un segment vide ailleurs qu'à la fin reste refusé (E0508).
+- `GET /docs` (sans barre), quand seule `/docs/` existe, répond 308 vers `/docs/`, chaîne de requête gardée, par le validateur des redirections. L'inverse n'est pas fait : `/docs` et `/docs/` sont deux pages si les deux sont déclarées.
+- Les liens internes, le `canonical`, `hreflang` et le sitemap reprennent l'adresse déclarée, barre comprise.
+
+### Blocs de code : `{{#code <langage>}}` (9 décembre 2026)
+
+```html
+<h2>{{t 'docs.views'}}</h2>
+{{#code lingot}}
+-- Une vue publique.
+view recent_posts() as select p.id, p.title from posts p order by p.id desc limit 20;
+{{/code}}
+```
+
+- Le code est un texte littéral du gabarit, coloré une fois, à la compilation, sans JavaScript. Langages : `lingot`, `html` (gabarit), `sh`, `toml`, `json`, `css`, et `text` sans couleur.
+- Rendu : `<pre class="code" data-lang="lingot"><code>...</code></pre>`, chaque caractère échappé ; les seules balises écrites sont des `<span class="t-k">` (mot-clé), `t-s` (chaîne), `t-c` (commentaire), `t-p` (paramètre `:nom`, balise `{{...}}`, clé JSON). Ni balise ni `{{...}}` ne sont lues dans le code : un bloc n'écrit jamais de HTML et ne contourne aucun contrôle du gabarit.
+- Le saut de ligne qui suit `{{#code x}}` et la dernière ligne blanche avant `{{/code}}` sont retirés. Les paires `{{#code ...}}` / `{{/code}}` du code sont comptées : un bloc peut en montrer un entier ; un `{{/code}}` seul ne se montre pas en bloc.
+- Une application `[ui]` reçoit le style des blocs dans sa feuille quand un gabarit en a ; une autre les habille dans sa feuille de `static/` (classes `code`, `t-k`, `t-s`, `t-c`, `t-p`).
+- Le code n'est pas un texte à traduire : E0516 ne le lit pas. Un code qui change avec la langue s'écrit dans `{{#if request.lang == 'fr'}}`.
+- Refusés (**E0120**) : langage absent ou inconnu (voisin proposé), bloc jamais fermé, `{{/code}}` sans ouverture, bloc dans `<head>`, un `<title>`, `<textarea>` ou `<option>`, ou un élément de texte (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, un titre...) où un `<pre>` ne va pas. Plus de 64 Kio : **E0106**.
+
+**Limites.** Pas d'export statique ; le `canonical` ignore la chaîne de requête ; la page de connexion (`login_page`) reste sans préfixe ; pas de purge du cache partagé : une page reste servie au plus `max-age` après un changement ; pas de page d'erreur propre à l'application (la phrase de Lingot, en anglais, dans la mise en page).
