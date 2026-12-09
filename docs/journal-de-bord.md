@@ -450,4 +450,4 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - annonce de la notification présente au chargement ;
   - source paginée côté serveur pour la liste filtrée ;
   - compression du HTML ;
-  - contre-test du testeur.
+  - contre-test du testeur : fait (rapport n° 47, 3 défauts hauts dans la liste filtrée, tous corrigés) ; pages HTML désormais compressées en gzip, jeton anti-falsification masqué contre BREACH ; 27 tests navigateur (`node scripts/browser/run.mjs`).
