@@ -301,7 +301,21 @@ page "/docs" () load posts = recent_posts() cache interval '1 hour' render "docs
 <li><strong><code>public/</code></strong> is served at the root: <code>robots.txt</code>, <code>llms.txt</code>, <code>favicon.ico</code>, and <code>.well-known/</code>; without <code>favicon.ico</code>, <code>/favicon.ico</code> gives 204. <code>public/</code> and <code>static/</code> are real folders: a symbolic link is refused (E0108). Extensions of <code>static/</code> plus <code>xml</code>, 1 MiB per file, 50 files; a file at the address of a page or a <code>download</code> does not compile (E0108). Response <code>public, no-cache</code> with <code>ETag</code>.</li>
 <li><strong>Sitemap.</strong> <code>[seo] sitemap = true</code> serves <code>/sitemap.xml</code>: the <code>cache</code> pages without a path parameter, in each language, with their <code>hreflang</code>.</li>
 <li><strong>Title and description.</strong> A <code>{{#head}}&lt;title&gt;{{t 'docs.title'}}&lt;/title&gt;&lt;meta name="description" content="{{t 'docs.summary'}}"&gt;{{/head}}</code> block in the layout holds the defaults; a page's own block replaces them. It holds only <code>&lt;title&gt;</code>, <code>&lt;meta&gt;</code> and <code>&lt;link&gt;</code>, once, at the top level (E0506).</li>
-<li>Limits: no static export, no purge of the shared cache, no code highlighting.</li>
+<li><strong>Trailing slash.</strong> <code>page "/docs/"</code> is the address <code>/docs/</code>, with its slash, as on a static host; <code>/docs</code> leads to it (308).</li>
+<li>Limits: no static export, no purge of the shared cache.</li>
+</ul>
+<p><strong>Code blocks.</strong> <code>{{#code lingot}} … {{/code}}</code> shows code colored at compile time, with no JavaScript.</p>
+```html
+<h2>{{t 'docs.views'}}</h2>
+{{#code lingot}}
+-- Colored at compile time: no JavaScript.
+view recent_posts() as select p.id, p.title from posts p order by p.id desc limit 20;
+{{/code}}
+```
+<ul>
+<li>Languages: <code>lingot</code>, <code>html</code> (templates), <code>sh</code>, <code>toml</code>, <code>json</code>, <code>css</code>, and <code>text</code> for none. Lingot writes <code>&lt;pre class="code" data-lang="lingot"&gt;&lt;code&gt;</code> and <code>&lt;span class="t-k"&gt;</code> (keyword), <code>t-s</code> (string), <code>t-c</code> (comment), <code>t-p</code> (parameter, template tag); an application with <code>[ui]</code> receives their style, another styles them in its sheet.</li>
+<li>The content is literal text, escaped character by character: neither tags nor <code>{{...}}</code> are read in it, so a block never writes HTML. The newline after the opening tag and the blank line before the closing one are dropped; a whole <code>{{#code}}</code> block may be shown inside another.</li>
+<li>Code is not text to translate: in a multilingual application, E0516 does not read it. Refused (E0120): no or unknown language, block never closed, block inside <code>&lt;p&gt;</code>, a link, a heading or <code>&lt;head&gt;</code> (a <code>&lt;pre&gt;</code> does not go there).</li>
 </ul>
 
 <h2 id="interface">Interface components</h2>

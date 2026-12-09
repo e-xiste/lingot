@@ -1,0 +1,632 @@
+{{#head}}<title>{{t 'docs_access.meta.title'}}</title><meta name="description" content="{{t 'docs_access.meta.description'}}">{{#if request.lang == 'fr'}}<meta property="og:title" content="Accès, écritures et comptes dans Lingot"><meta property="og:description" content="Règles d&#x27;accès, contrôle des écritures, tables d&#x27;autorité, insertions, inscription et connexion dans une action, mots de passe, jetons d&#x27;API, limites de connexion et fournisseurs d&#x27;identité (OIDC)."><meta property="og:url" content="https://lingot.run/fr/docs/access/">{{else}}<meta property="og:title" content="Access, writes and accounts in Lingot"><meta property="og:description" content="Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens, login limits and identity providers (OIDC)."><meta property="og:url" content="https://lingot.run/docs/access/">{{/if}}{{/head}}
+{{#if request.lang == 'fr'}}<div class="doc"><nav class="docnav" aria-label="{{t 'site.doc_nav'}}"><p>{{t 'site.doc_nav'}}</p><ul><li><a href="/docs/">{{t 'docs_access.t545'}}</a></li><li><a href="/docs/language/">{{t 'docs_access.t546'}}</a></li><li><a href="/docs/interface/">{{t 'docs_access.t547'}}</a></li><li><a href="/docs/access/" aria-current="page">{{t 'docs_access.t548'}}</a></li><li><a href="/docs/data/">{{t 'docs_access.t549'}}</a></li><li><a href="/docs/runtime/">{{t 'docs_access.t550'}}</a></li><li><a href="/docs/agents/">{{t 'docs_access.t551'}}</a></li><li><a href="/docs/commands/">{{t 'docs_access.t552'}}</a></li></ul></nav><article class="prose"><h1>{{t 'docs_access.t548'}}</h1><p class="lede">{{t 'docs_access.t553'}}</p>
+
+<h2 id="regles">{{t 'docs_access.t554'}}</h2>
+{{#code lingot}}
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy catalogue:      public;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t555'}} <code>{{t 'docs_access.t12'}} &lt;{{t 'docs_access.t556'}} &lt;{{t 'docs_access.t14'}}</code>{{t 'docs_access.t557'}}</li>
+<li>{{t 'docs_access.t558'}} <code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t559'}} <code>{{t 'docs_access.t19'}}</code>{{t 'docs_access.t560'}} <code>{{t 'docs_access.t21'}}</code> {{t 'docs_access.t561'}} <code>{{t 'docs_access.t23'}}</code>.</li>
+<li>{{t 'docs_access.t562'}} <code>{{t 'components.t538'}}</code>{{t 'docs_access.t563'}}</li>
+<li><code>{{t 'docs_access.t26'}}</code> {{t 'docs_access.t564'}} <a href="/docs/runtime/#operateur">{{t 'docs_access.t565'}}</a>.</li>
+</ul>
+
+<h2 id="ecritures">{{t 'docs_access.t566'}}</h2>
+<p>{{t 'docs_access.t567'}}<code>{{t 'docs_access.t31'}}</code>, <code>{{t 'docs_access.t32'}}</code>{{t 'docs_access.t568'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t569'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t570'}}</p>
+<p>{{t 'docs_access.t571'}} <code>{{t 'docs_access.t38'}}</code> {{t 'docs_access.t572'}} <code>{{t 'components.t190'}}</code>{{t 'docs_access.t573'}}</p>
+<ul>
+<li><strong>{{t 'docs_access.t574'}}</strong> : <code>{{t 'docs_access.t42'}}</code>{{t 'docs_access.t575'}}<code>{{t 'docs_access.t44'}}</code> {{t 'components.t632'}} <code>{{t 'docs_access.t45'}}</code>).</li>
+<li><strong>{{t 'docs_access.t576'}}</strong> : <code>{{t 'docs_access.t47'}}</code>{{t 'docs_access.t577'}} <code>{{t 'docs_access.t49'}}</code> {{t 'docs_access.t578'}} <code>{{t 'docs_access.t51'}}</code>{{t 'docs_access.t579'}}</li>
+<li><strong>{{t 'docs_access.t580'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t581'}}</strong> : <code>{{t 'docs_access.t56'}}</code>{{t 'docs_access.t582'}}</li>
+<li><strong>{{t 'docs_access.t583'}}</strong> : <code>{{t 'docs_access.t59'}}</code>{{t 'docs_access.t584'}} <code>{{t 'docs_access.t61'}}</code> {{t 'docs_access.t585'}} <code>{{t 'docs_access.t63'}}</code> {{t 'docs_access.t586'}}</li>
+</ul>
+{{#code lingot}}
+action clear_pinned(notebook_id id) as
+begin
+  update notes set pinned = false where notebook_id = :notebook_id;
+end;
+policy clear_pinned: can_edit(:notebook_id);
+
+action rename_note(id id, title text) as
+begin
+  update notes set title = :title where id = :id and can_edit(notebook_id);
+end;
+policy rename_note: authenticated;
+
+action delete_my_note(id id) as
+begin
+  delete from notes where id = :id and author_id = session.user_id;
+end;
+policy delete_my_note: authenticated;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t587'}} <code>{{t 'docs_access.t66'}}</code> {{t 'components.t735'}} <code>{{t 'docs_access.t67'}}</code> {{t 'docs_access.t588'}} <code>{{t 'docs_access.t69'}}</code>{{t 'docs_access.t589'}}</li>
+<li>{{t 'docs_access.t590'}} <code>{{t 'components.t58'}}</code>{{t 'docs_access.t591'}}<code>{{t 'docs_access.t73'}}</code> {{t 'docs_access.t592'}} <code>{{t 'docs_access.t66'}}</code>). <code>{{t 'docs_access.t75'}}</code> {{t 'docs_access.t593'}}</li>
+<li>{{t 'docs_access.t594'}} <code>{{t 'docs_access.t78'}}</code>, <code>&lt;&gt;</code>{{t 'docs_access.t595'}} <code>{{t 'components.t58'}}</code> {{t 'components.t887'}} <code>{{t 'docs_access.t38'}}</code>{{t 'docs_access.t596'}} <code>{{t 'docs_access.t81'}}</code>{{t 'docs_access.t597'}} <code>{{t 'docs_access.t83'}}</code> {{t 'docs_access.t598'}} <code>{{t 'docs_access.t599'}}</code>{{t 'docs_access.t595'}} <code>{{t 'components.t199'}}</code> {{t 'components.t644'}} <code>{{t 'docs_access.t86'}}</code>.</li>
+<li>{{t 'docs_access.t600'}} <a href="#depot">{{t 'docs_access.t601'}}</a>{{t 'docs_access.t602'}} <code>{{t 'docs_access.t31'}}</code>.</li>
+</ul>
+
+<h2 id="unscoped">{{t 'docs_access.t603'}} <code>{{t 'docs_access.t91'}}</code></h2>
+{{#code lingot}}
+action buy(item_id id) as
+begin
+  update stock set qty = qty - 1 where item_id = :item_id and qty > 0;
+  insert into orders (item_id) values (:item_id);
+end;
+policy buy: authenticated unscoped (stock);
+{{/code}}
+<p>{{t 'docs_access.t604'}} <code>{{t 'docs_access.t94'}}</code>{{t 'docs_access.t605'}} <code>{{t 'docs_access.t31'}}</code> {{t 'components.t696'}} <code>{{t 'docs_access.t32'}}</code> {{t 'docs_access.t606'}}</p>
+<ul>
+<li>{{t 'docs_access.t607'}} <code>{{t 'docs_access.t91'}}</code> {{t 'docs_access.t608'}} <code>{{t 'docs_access.t26'}}</code>.</li>
+<li>{{t 'docs_access.t609'}} <code>{{t 'docs_access.t101'}}</code>.</li>
+<li>{{t 'docs_access.t610'}} <code>{{t 'docs_access.t103'}}</code> {{t 'docs_access.t611'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t612'}} <a href="#depot">{{t 'docs_access.t613'}}</a> {{t 'docs_access.t614'}} <code>{{t 'docs_access.t107'}}</code>{{t 'docs_access.t615'}}<code>{{t 'docs_access.t109'}}</code>{{t 'docs_access.t616'}}</li>
+<li><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t617'}} <code>{{t 'docs_access.t113'}}</code>.</li>
+</ul>
+
+<h2 id="autorite">{{t 'docs_access.t618'}}</h2>
+<p>{{t 'docs_access.t619'}} <code>{{t 'docs_access.t116'}}</code> {{t 'docs_access.t620'}} <code>{{t 'docs_access.t118'}}</code>{{t 'docs_access.t621'}} <code>{{t 'docs_access.t120'}}</code> {{t 'docs_access.t622'}}</p>
+<p>{{t 'docs_access.t623'}} <strong>{{t 'docs_access.t624'}}</strong> {{t 'docs_access.t625'}} <code>{{t 'docs_access.t125'}}</code>{{t 'docs_access.t626'}} <code>{{t 'docs_access.t45'}}</code>{{t 'docs_access.t627'}} <strong>{{t 'docs_access.t628'}}</strong> {{t 'docs_access.t629'}}</p>
+<ul>
+<li><code>{{t 'docs_access.t130'}}</code>{{t 'docs_access.t630'}}<code>{{t 'components.t199'}}</code> {{t 'docs_access.t631'}}</li>
+<li>{{t 'docs_access.t632'}}</li>
+<li><code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t633'}}</li>
+<li>{{t 'docs_access.t634'}} <code>{{t 'components.t199'}}</code> {{t 'components.t644'}} <code>{{t 'docs_access.t86'}}</code> {{t 'docs_access.t635'}}</li>
+<li>{{t 'components.t813'}} <code>{{t 'docs_access.t138'}}</code> {{t 'docs_access.t611'}} <code>{{t 'docs_access.t81'}}</code> {{t 'docs_access.t636'}}</li>
+</ul>
+<p>{{t 'docs_access.t637'}} <strong>{{t 'docs_access.t638'}}</strong> {{t 'docs_access.t639'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t640'}}<code>{{t 'docs_access.t145'}}</code>{{t 'docs_access.t641'}} <code>{{t 'docs_access.t147'}}</code>{{t 'docs_access.t642'}}</p>
+<p>{{t 'docs_access.t643'}} <code>{{t 'docs_access.t103'}}</code>{{t 'docs_access.t644'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t645'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t646'}} <code>{{t 'docs_access.t130'}}</code>{{t 'docs_access.t647'}}</p>
+{{#code lingot}}
+action share(notebook_id id, user_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, :user_id, 'reader');
+end;
+policy share: can_edit(:notebook_id);
+{{/code}}
+<p>{{t 'docs_access.t648'}} <code>{{t 'docs_access.t54'}}</code> {{t 'components.t814'}} <code>{{t 'docs_access.t38'}}</code> {{t 'docs_access.t649'}} <code>{{t 'docs_access.t157'}}</code> {{t 'docs_access.t650'}}</p>
+{{#code lingot}}
+-- Chacun peut s'inscrire dans n'importe quel carnet :
+-- members.notebook_id n'est plus de confiance, et can_edit ne couvre plus rien.
+action join_notebook(notebook_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, session.user_id, 'reader');
+end;
+policy join_notebook: authenticated;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t651'}}</li>
+<li>{{t 'docs_access.t652'}} <code>{{t 'docs_access.t161'}}</code>{{t 'docs_access.t653'}} <code>{{t 'docs_access.t163'}}</code> {{t 'docs_access.t654'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t655'}}</li>
+<li>{{t 'docs_access.t656'}} <code>{{t 'docs_access.t167'}}</code> {{t 'components.t632'}} <code>{{t 'components.t247'}}</code> {{t 'docs_access.t657'}} <code>{{t 'docs_access.t169'}}</code> {{t 'docs_access.t658'}} <a href="/docs/runtime/#effets">{{t 'docs_access.t659'}}</a>{{t 'docs_access.t660'}} <code>{{t 'docs_access.t169'}}</code>.</li>
+<li>{{t 'docs_access.t661'}}</li>
+<li><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t662'}} <code>{{t 'docs_access.t175'}}</code> : <code>{{t 'docs_access.t177'}}</code>{{t 'docs_access.t663'}} <code>{{t 'docs_access.t179'}} &lt;{{t 'docs_access.t180'}}&lt;{{t 'docs_access.t664'}} &lt;{{t 'docs_access.t665'}}</code> {{t 'docs_access.t666'}}</li>
+<li>{{t 'docs_access.t667'}} <a href="#roles">{{t 'docs_access.t668'}}</a>.</li>
+<li>{{t 'docs_access.t669'}} <a href="#derives">{{t 'docs_access.t670'}}</a>.</li>
+</ul>
+
+<h2 id="depot">{{t 'docs_access.t671'}}</h2>
+<p>{{t 'docs_access.t580'}} <code>{{t 'docs_access.t103'}}</code> {{t 'docs_access.t672'}} <strong>{{t 'docs_access.t613'}}</strong> {{t 'docs_access.t673'}} <code>{{t 'docs_access.t191'}}</code> {{t 'docs_access.t674'}} <code>{{t 'docs_access.t193'}}</code> {{t 'docs_access.t675'}} <code>{{t 'docs_access.t195'}}</code>{{t 'docs_access.t676'}} <code>{{t 'components.t108'}}</code> {{t 'docs_access.t677'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t675'}} <code>{{t 'components.t58'}}</code> {{t 'docs_access.t678'}} <code>{{t 'docs_access.t103'}}</code> {{t 'docs_access.t679'}} <a href="#autorite">{{t 'docs_access.t680'}}</a>.</p>
+<ul>
+<li>{{t 'docs_access.t681'}} <code>{{t 'docs_access.t202'}}</code> {{t 'docs_access.t675'}} <code>{{t 'docs_access.t23'}}</code>{{t 'docs_access.t682'}}</li>
+<li>{{t 'docs_access.t683'}}<code>{{t 'docs_access.t205'}}</code>{{t 'components.t734'}} <code>{{t 'docs_access.t116'}}</code>{{t 'docs_access.t684'}}</li>
+<li>{{t 'docs_access.t685'}} <code>{{t 'docs_access.t208'}}</code>, <code>{{t 'docs_access.t209'}}</code>, <code>{{t 'docs_access.t157'}}</code> {{t 'docs_access.t686'}} <code>{{t 'docs_access.t211'}}</code>{{t 'docs_access.t687'}} <code>{{t 'docs_access.t45'}}</code> {{t 'docs_access.t688'}} <code>{{t 'docs_access.t42'}}</code>.</li>
+<li>{{t 'docs_access.t689'}} <code>{{t 'docs_access.t215'}}</code> {{t 'components.t888'}} <code>{{t 'docs_access.t31'}}</code> {{t 'components.t808'}} <code>{{t 'docs_access.t211'}}</code> : <code>{{t 'docs_access.t217'}}</code> {{t 'docs_access.t675'}} <code>{{t 'docs_access.t23'}}</code> {{t 'docs_access.t690'}}<code>{{t 'docs_access.t219'}}</code>{{t 'docs_access.t691'}} <code>{{t 'docs_access.t221'}}</code>{{t 'docs_access.t692'}} <code>{{t 'docs_access.t45'}}</code>{{t 'docs_access.t595'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t693'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t694'}}</li>
+<li>{{t 'docs_access.t695'}} <code>{{t 'docs_access.t35'}}</code>{{t 'docs_access.t696'}}</li>
+<li>{{t 'docs_access.t697'}} <code>{{t 'docs_access.t228'}}</code>. <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t698'}} <code>{{t 'docs_access.t113'}}</code>.</li>
+</ul>
+
+<h2 id="roles">{{t 'docs_access.t699'}}</h2>
+<p><code>{{t 'docs_access.t116'}}</code> {{t 'docs_access.t700'}} <code>{{t 'docs_access.t232'}}</code> {{t 'docs_access.t701'}} <code>{{t 'docs_access.t234'}}</code> {{t 'docs_access.t675'}} <code>{{t 'docs_access.t195'}}</code> {{t 'docs_access.t702'}}</p>
+<p>{{t 'docs_access.t703'}}<code>=</code>, <code>{{t 'docs_access.t237'}}</code>, <code>&lt;&gt;</code>{{t 'docs_access.t704'}}<code>{{t 'docs_access.t239'}}</code>{{t 'docs_access.t705'}} <code>{{t 'components.t58'}}</code>, <code>{{t 'docs_access.t81'}}</code> {{t 'components.t632'}} <code>{{t 'docs_access.t241'}}</code>{{t 'docs_access.t706'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t707'}} <strong>{{t 'docs_access.t708'}}</strong>{{t 'docs_access.t605'}} <strong>{{t 'docs_access.t709'}}</strong> {{t 'docs_access.t710'}}<code>{{t 'docs_access.t103'}}</code>{{t 'docs_access.t711'}} <code>{{t 'docs_access.t209'}}</code>, <code>{{t 'docs_access.t249'}}</code>, <code>{{t 'docs_access.t250'}}</code>{{t 'docs_access.t712'}}</p>
+<ul>
+<li>{{t 'docs_access.t713'}}<code>{{t 'docs_access.t253'}}</code> {{t 'docs_access.t714'}} <code>{{t 'docs_access.t255'}}</code> {{t 'components.t696'}} <code>{{t 'docs_access.t256'}}</code> {{t 'docs_access.t715'}}</li>
+<li>{{t 'docs_access.t716'}}<code>{{t 'docs_access.t259'}}</code>{{t 'docs_access.t717'}} <code>{{t 'docs_access.t86'}}</code>{{t 'docs_access.t718'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t719'}}<code>{{t 'docs_access.t263'}}</code> {{t 'docs_access.t720'}} <code>{{t 'docs_access.t255'}}</code> {{t 'docs_access.t721'}} <code>{{t 'docs_access.t86'}}</code> {{t 'docs_access.t722'}}<code>{{t 'docs_access.t267'}}</code>, <code>{{t 'components.t78'}}</code>{{t 'docs_access.t723'}}<code>{{t 'docs_access.t269'}}</code>{{t 'docs_access.t724'}} <code>{{t 'docs_access.t271'}}</code>{{t 'docs_access.t725'}}<code>{{t 'docs_access.t273'}}</code>{{t 'docs_access.t726'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t727'}} <code>{{t 'docs_access.t276'}}</code>{{t 'docs_access.t728'}}</li>
+<li>{{t 'docs_access.t729'}} <code>{{t 'docs_access.t279'}}</code> {{t 'docs_access.t730'}} <code>{{t 'docs_access.t281'}}</code>{{t 'docs_access.t731'}}<a href="#donne">{{t 'docs_access.t732'}}</a>) ;</li>
+<li>{{t 'docs_access.t733'}}<code>{{t 'docs_access.t285'}}</code>) ;</li>
+<li>{{t 'docs_access.t734'}} <code>{{t 'docs_access.t169'}}</code> {{t 'docs_access.t735'}}</li>
+<li>{{t 'docs_access.t736'}} <code>{{t 'docs_access.t289'}}</code> {{t 'docs_access.t737'}} <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t738'}} <code>{{t 'docs_access.t26'}}</code>{{t 'docs_access.t739'}}</li>
+</ul>
+<p>{{t 'docs_access.t740'}}<code>{{t 'docs_access.t271'}}</code>{{t 'docs_access.t741'}} <code>{{t 'docs_access.t295'}}</code>{{t 'docs_access.t742'}} <code>{{t 'docs_access.t297'}}</code> {{t 'docs_access.t743'}} <code>{{t 'docs_access.t299'}}</code>.</p>
+<p>{{t 'docs_access.t744'}} <strong>{{t 'docs_access.t745'}}</strong> {{t 'docs_access.t746'}}<code>{{t 'docs_access.t303'}}</code>{{t 'docs_access.t747'}}</p>
+<p><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t748'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t749'}} <code>{{t 'docs_access.t306'}}</code>{{t 'docs_access.t750'}} <code>{{t 'docs_access.t309'}}</code> {{t 'docs_access.t751'}} <code>{{t 'components.t332'}}</code>.</p>
+
+<h2 id="derives">{{t 'docs_access.t752'}}</h2>
+<p>{{t 'docs_access.t753'}} <code>{{t 'docs_access.t314'}}</code> {{t 'docs_access.t754'}} <code>{{t 'docs_access.t316'}}</code> {{t 'docs_access.t675'}} <code>{{t 'docs_access.t195'}}</code> {{t 'docs_access.t755'}} <code>{{t 'docs_access.t318'}}</code> {{t 'docs_access.t756'}}<code>{{t 'docs_access.t320'}}</code>{{t 'docs_access.t757'}} <code>{{t 'docs_access.t118'}}</code>{{t 'docs_access.t758'}}</p>
+<p>{{t 'docs_access.t759'}} <strong>{{t 'docs_access.t760'}}</strong> {{t 'docs_access.t761'}}<code>{{t 'docs_access.t326'}}</code>, <code>{{t 'docs_access.t327'}}</code>{{t 'docs_access.t762'}}</p>
+<ul>
+<li>{{t 'docs_access.t763'}}</li>
+<li>{{t 'docs_access.t764'}}</li>
+<li>{{t 'docs_access.t765'}}<code>{{t 'docs_access.t285'}}</code>{{t 'docs_access.t766'}}</li>
+</ul>
+<p>{{t 'docs_access.t767'}} <strong>{{t 'docs_access.t768'}}</strong> {{t 'docs_access.t769'}} <strong>{{t 'docs_access.t770'}}</strong> {{t 'docs_access.t771'}} <code>{{t 'docs_access.t338'}}</code>{{t 'docs_access.t772'}} <code>{{t 'docs_access.t118'}}</code> {{t 'docs_access.t773'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t675'}} <code>{{t 'components.t58'}}</code>{{t 'docs_access.t774'}} <code>{{t 'docs_access.t81'}}</code> {{t 'docs_access.t775'}} <code>{{t 'docs_access.t241'}}</code>{{t 'docs_access.t776'}}<code>{{t 'docs_access.t342'}}</code>{{t 'docs_access.t777'}}</p>
+<p>{{t 'docs_access.t778'}}</p>
+<ul>
+<li>{{t 'docs_access.t779'}}<code>{{t 'docs_access.t346'}}</code>{{t 'docs_access.t780'}}</li>
+<li>{{t 'docs_access.t781'}} <code>{{t 'docs_access.t349'}}</code>{{t 'docs_access.t782'}} <code>{{t 'docs_access.t351'}}</code>{{t 'docs_access.t783'}} <code>{{t 'docs_access.t353'}}</code>{{t 'docs_access.t784'}}</li>
+</ul>
+<p><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t748'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t785'}} <code>{{t 'docs_access.t355'}}</code> {{t 'docs_access.t786'}} <code>{{t 'components.t332'}}</code>.</p>
+<p>{{t 'docs_access.t787'}} <code>{{t 'docs_access.t32'}}</code> {{t 'docs_access.t788'}} <a href="#donne">{{t 'docs_access.t789'}}</a> {{t 'docs_access.t790'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t791'}}</p>
+
+<h2 id="donne">{{t 'docs_access.t792'}}</h2>
+<p>{{t 'docs_access.t793'}}</p>
+<p>{{t 'docs_access.t794'}} <strong>{{t 'docs_access.t795'}}</strong> {{t 'docs_access.t796'}} <code>{{t 'docs_access.t255'}}</code> {{t 'docs_access.t797'}} <code>{{t 'docs_access.t263'}}</code> {{t 'docs_access.t798'}} <strong>{{t 'docs_access.t789'}}</strong>{{t 'docs_access.t799'}}</p>
+{{#code lingot}}
+table members (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role role not null,
+  granted_by id references members(id) on delete cascade,
+  unique (notebook_id, user_id)
+);
+
+action invite(notebook_id id, who id, role role) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  let giver = select x.id from members x where x.notebook_id = :notebook_id and x.user_id = session.user_id;
+  insert into members (notebook_id, user_id, role, granted_by) values (:notebook_id, :who, :role, :giver) on conflict do nothing;
+end;
+policy invite: can_edit(:notebook_id);
+{{/code}}
+<p>{{t 'docs_access.t800'}} <code>{{t 'docs_access.t353'}}</code>{{t 'docs_access.t801'}} <code>{{t 'docs_access.t371'}}</code>{{t 'docs_access.t802'}} <code>{{t 'docs_access.t209'}}</code>{{t 'docs_access.t803'}} <code>{{t 'docs_access.t374'}}</code>{{t 'docs_access.t804'}} <code>{{t 'docs_access.t211'}}</code>{{t 'docs_access.t805'}} <code>{{t 'docs_access.t377'}}</code>{{t 'docs_access.t806'}}</p>
+<p>{{t 'docs_access.t807'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t808'}}<code>{{t 'docs_access.t381'}}</code> {{t 'docs_access.t809'}}<code>{{t 'docs_access.t383'}}</code>{{t 'docs_access.t810'}}<code>{{t 'docs_access.t385'}}</code>{{t 'docs_access.t811'}}</p>
+<p>{{t 'docs_access.t812'}} <code>{{t 'docs_access.t388'}}</code>. <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t813'}}<code>{{t 'docs_access.t309'}}</code>{{t 'docs_access.t814'}} <strong>{{t 'docs_access.t815'}}</strong> {{t 'docs_access.t816'}}</p>
+<p>{{t 'docs_access.t817'}}<code>{{t 'docs_access.t394'}} &lt;{{t 'docs_access.t395'}}</code>{{t 'docs_access.t818'}} <code>{{t 'docs_access.t397'}}</code>{{t 'docs_access.t819'}}</p>
+
+<h2 id="comptes">{{t 'docs_access.t820'}}</h2>
+<p>{{t 'docs_access.t821'}} <code>{{t 'docs_access.t400'}}</code> {{t 'components.t696'}} <code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t822'}}</p>
+{{#code lingot}}
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/welcome' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'staff' then '/staff' else '/account' end as redirect;
+end;
+policy sign_in: public;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t823'}} <code>{{t 'docs_access.t404'}}</code>, <code>{{t 'docs_access.t405'}}</code>, <code>{{t 'docs_access.t406'}}</code>, <code>{{t 'docs_access.t407'}}</code>, <code>{{t 'docs_access.t408'}}</code>.</li>
+<li>{{t 'docs_access.t824'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t825'}} <code>{{t 'docs_access.t411'}}</code>.</li>
+<li>{{t 'docs_access.t826'}} <code>{{t 'docs_access.t400'}}</code> {{t 'components.t632'}} <code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t827'}}</li>
+<li><strong>{{t 'docs_access.t828'}}</strong> {{t 'docs_access.t829'}} <code>{{t 'docs_access.t416'}}</code>{{t 'docs_access.t830'}} <code>{{t 'docs_access.t418'}}</code>.</li>
+<li>{{t 'docs_access.t831'}}<code>{{t 'docs_access.t411'}}</code> {{t 'docs_access.t832'}}<code>{{t 'docs_access.t400'}}</code> {{t 'docs_access.t833'}}<code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t834'}}</li>
+<li>{{t 'docs_access.t835'}}</li>
+</ul>
+
+<h2 id="mot-de-passe">{{t 'docs_access.t836'}}</h2>
+{{#code lingot}}
+action forgot_password(email text) as
+begin
+  let token = random_token();
+  insert into password_resets (user_id, token, expires_at)
+    select u.id, :token, now() + interval '30 minutes'
+    from auth_user u where u.email = lower(trim(:email));
+  insert into outbox (recipient, body)
+    select u.email, '/reset?token=' || :token
+    from auth_user u where u.email = lower(trim(:email));
+end;
+policy forgot_password: public;
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r
+            where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token' status 404;
+  delete from password_resets where user_id = :uid;
+  auth_set_password(:uid, :password);
+  return '/login' as redirect;
+end;
+policy reset_password: public unscoped (password_resets, auth_user);
+{{/code}}
+<ul>
+<li><code>{{t 'docs_access.t423'}}</code> {{t 'docs_access.t837'}}</li>
+<li><code>{{t 'docs_access.t425'}}&lt;{{t 'docs_access.t838'}}</code> {{t 'docs_access.t839'}} <code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t840'}} <code>{{t 'docs_access.t101'}}</code>{{t 'docs_access.t841'}} <code>{{t 'docs_access.t430'}}</code>.</li>
+<li>{{t 'docs_access.t842'}} <code>{{t 'docs_access.t432'}}</code> {{t 'docs_access.t843'}}<a href="/docs/runtime/#operateur">{{t 'docs_access.t844'}}</a>{{t 'docs_access.t845'}} <a href="/docs/runtime/#effets">{{t 'docs_access.t846'}}</a>.</li>
+</ul>
+
+<h2 id="jetons">{{t 'docs_access.t847'}}</h2>
+{{#code lingot}}
+action change_password(password text) as
+begin
+  auth_set_password(session.user_id, :password);
+  auth_revoke_tokens(session.user_id, null);
+  return '/login' as redirect;
+end;
+policy change_password: authenticated;
+
+expose action auth_revoke_tokens as delete "/api/tokens";
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t848'}} <code>{{t 'docs_access.t438'}}</code> {{t 'docs_access.t849'}} <code>{{t 'components.t184'}}</code>{{t 'docs_access.t850'}} <code>{{t 'docs_access.t441'}}</code>{{t 'docs_access.t851'}} <code>{{t 'docs_access.t443'}}</code>.</li>
+<li><code>{{t 'docs_access.t444'}}</code> {{t 'docs_access.t852'}}<code>{{t 'docs_access.t446'}}</code>{{t 'docs_access.t853'}} <code>{{t 'docs_access.t448'}}</code> {{t 'docs_access.t854'}}<code>{{t 'docs_access.t450'}}</code>.</li>
+<li>{{t 'docs_access.t855'}}</li>
+</ul>
+
+<h2 id="sessions">{{t 'docs_access.t856'}}</h2>
+<ul>
+<li>{{t 'docs_access.t857'}}</li>
+<li>{{t 'docs_access.t858'}}</li>
+<li><code>{{t 'docs_access.t455'}}</code> {{t 'docs_access.t859'}} <code>{{t 'docs_access.t408'}}</code>{{t 'docs_access.t860'}}</li>
+<li><code>{{t 'docs_access.t458'}}</code> {{t 'docs_access.t861'}}</li>
+<li>{{t 'docs_access.t862'}} <code>{{t 'docs_access.t408'}}</code> {{t 'docs_access.t863'}}</li>
+<li>{{t 'docs_access.t864'}}<code>{{t 'docs_access.t463'}}</code>{{t 'docs_access.t865'}}</li>
+</ul>
+
+<h2 id="oidc">{{t 'docs_access.t866'}}</h2>
+<p>{{t 'docs_access.t867'}} <code>{{t 'docs_access.t467'}}</code> {{t 'docs_access.t868'}}</p>
+{{#code toml}}
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # le nom du secret : LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+{{/code}}
+{{#code html}}
+<a href="/_lingot/oidc/google/start?then=/account">Continuer avec Google</a>
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t869'}} <code>{{t 'docs_access.t470'}}</code> {{t 'components.t696'}} <code>{{t 'docs_access.t471'}}</code>{{t 'docs_access.t870'}} <code>{{t 'docs_access.t471'}}</code>{{t 'docs_access.t871'}}</li>
+<li>{{t 'docs_access.t872'}} <code>{{t 'docs_access.t475'}}</code>), <strong>{{t 'docs_access.t873'}}</strong>{{t 'docs_access.t874'}}<code>{{t 'docs_access.t405'}}</code>{{t 'docs_access.t875'}}</li>
+<li>{{t 'docs_access.t876'}} <code>{{t 'docs_access.t167'}}</code> {{t 'docs_access.t877'}} <code>/</code>{{t 'docs_access.t878'}} <code>{{t 'docs_access.t482'}}</code> (<code>{{t 'docs_access.t483'}}</code>, <code>{{t 'docs_access.t484'}}</code>, <code>{{t 'docs_access.t485'}}</code>, <code>{{t 'docs_access.t486'}}</code>, <code>{{t 'docs_access.t487'}}</code>, <code>{{t 'docs_access.t405'}}</code>, <code>{{t 'docs_access.t408'}}</code>).</li>
+<li><code>{{t 'docs_access.t488'}}</code> {{t 'docs_access.t879'}} <code>{{t 'docs_access.t489'}}</code> {{t 'docs_access.t880'}} <code>{{t 'docs_access.t491'}}</code> {{t 'docs_access.t881'}} <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t882'}}</li>
+<li>{{t 'docs_access.t883'}}</li>
+</ul>
+
+<h2 id="relire">{{t 'docs_access.t884'}}</h2>
+<p><code>{{t 'docs_access.t496'}}</code> {{t 'docs_access.t885'}} <code>{{t 'docs_access.t113'}}</code> {{t 'docs_access.t886'}} <code>{{t 'docs_access.t35'}}</code>{{t 'docs_access.t887'}} <code>{{t 'docs_access.t91'}}</code>{{t 'docs_access.t888'}}</p>
+<ul>
+<li>{{t 'docs_access.t889'}} <code>{{t 'docs_access.t501'}}</code>{{t 'docs_access.t890'}} <code>{{t 'docs_access.t503'}}</code>{{t 'docs_access.t891'}}</li>
+<li><code>{{t 'docs_access.t503'}}</code> {{t 'docs_access.t892'}} <code>{{t 'components.t530'}}</code> {{t 'docs_access.t893'}} <code>{{t 'docs_access.t86'}}</code>, <code>{{t 'docs_access.t507'}}</code>, <code>{{t 'docs_access.t508'}}</code> {{t 'components.t632'}} <code>{{t 'docs_access.t509'}}</code>{{t 'docs_access.t894'}} <code>{{t 'components.t530'}}</code> {{t 'docs_access.t895'}}</li>
+<li>{{t 'docs_access.t896'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t897'}} <code>{{t 'docs_access.t467'}}</code>. <code>{{t 'docs_access.t514'}}</code> {{t 'docs_access.t898'}}</li>
+</ul>
+
+<h3 id="devine">{{t 'docs_access.t899'}}</h3>
+<p>{{t 'docs_access.t900'}} <code>{{t 'docs_access.t23'}}</code> {{t 'docs_access.t901'}} <code>{{t 'docs_access.t193'}}</code>{{t 'docs_access.t902'}} <code>{{t 'docs_access.t520'}}</code>{{t 'docs_access.t903'}}</p>
+{{#code text}}
+guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows of any `notebooks` whose id they guess
+  fix: ... `policy notebook_notes: exists (select 1 from notebooks x where x.id = :notebook_id and x.owner = session.user_id);` ...
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t904'}} <code>{{t 'components.t199'}}</code> {{t 'components.t632'}} <code>{{t 'docs_access.t86'}}</code>{{t 'docs_access.t905'}} <code>{{t 'docs_access.t38'}}</code>{{t 'docs_access.t595'}} <code>{{t 'docs_access.t524'}}</code>{{t 'docs_access.t906'}} <code>{{t 'docs_access.t526'}}</code> {{t 'docs_access.t907'}}</li>
+<li>{{t 'docs_access.t908'}}<code>{{t 'docs_access.t195'}}</code>{{t 'docs_access.t909'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t910'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t911'}} <code>{{t 'docs_access.t35'}}</code> {{t 'components.t696'}} <code>{{t 'docs_access.t26'}}</code>.</li>
+<li>{{t 'docs_access.t912'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t913'}}</li>
+<li>{{t 'docs_access.t914'}} <code>{{t 'docs_access.t520'}}</code> {{t 'docs_access.t915'}} <code>{{t 'docs_access.t536'}}</code>, <code>{{t 'docs_access.t537'}}</code>, <code>{{t 'docs_access.t538'}}</code>, <code>{{t 'docs_access.t539'}}</code> {{t 'docs_access.t916'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t917'}}</li>
+</ul>
+<p class="next"><a href="/docs/data/">{{t 'docs_access.t918'}}</a></p></article><nav class="toc" aria-label="{{t 'docs_access.t919'}}"><p>{{t 'docs_access.t919'}}</p><ul><li><a href="#regles">{{t 'docs_access.t554'}}</a></li><li><a href="#ecritures">{{t 'docs_access.t566'}}</a></li><li><a href="#unscoped">{{t 'docs_access.t920'}}</a></li><li><a href="#autorite">{{t 'docs_access.t618'}}</a></li><li><a href="#depot">{{t 'docs_access.t671'}}</a></li><li><a href="#roles">{{t 'docs_access.t699'}}</a></li><li><a href="#derives">{{t 'docs_access.t752'}}</a></li><li><a href="#donne">{{t 'docs_access.t792'}}</a></li><li><a href="#comptes">{{t 'docs_access.t820'}}</a></li><li><a href="#mot-de-passe">{{t 'docs_access.t836'}}</a></li><li><a href="#jetons">{{t 'docs_access.t847'}}</a></li><li><a href="#sessions">{{t 'docs_access.t856'}}</a></li><li><a href="#oidc">{{t 'docs_access.t866'}}</a></li><li><a href="#relire">{{t 'docs_access.t884'}}</a></li></ul></nav></div>{{else}}<div class="doc"><nav class="docnav" aria-label="{{t 'site.doc_nav'}}"><p>{{t 'site.doc_nav'}}</p><ul><li><a href="/docs/">{{t 'docs_access.t1'}}</a></li><li><a href="/docs/language/">{{t 'docs_access.t2'}}</a></li><li><a href="/docs/interface/">{{t 'docs_access.t3'}}</a></li><li><a href="/docs/access/" aria-current="page">{{t 'docs_access.t4'}}</a></li><li><a href="/docs/data/">{{t 'docs_access.t5'}}</a></li><li><a href="/docs/runtime/">{{t 'docs_access.t6'}}</a></li><li><a href="/docs/agents/">{{t 'docs_access.t7'}}</a></li><li><a href="/docs/commands/">{{t 'docs_access.t8'}}</a></li></ul></nav><article class="prose"><h1>{{t 'docs_access.t4'}}</h1><p class="lede">{{t 'docs_access.t9'}}</p>
+
+<h2 id="rules">{{t 'docs_access.t10'}}</h2>
+{{#code lingot}}
+predicate can_read(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id);
+
+predicate can_edit(notebook_id id) as
+  exists (select 1 from members m
+          where m.notebook_id = :notebook_id and m.user_id = session.user_id
+            and m.role in ('owner', 'editor'));
+
+policy notebook_notes: can_read(:notebook_id);
+policy my_notebooks:   authenticated;
+policy catalogue:      public;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t11'}} <code>{{t 'docs_access.t12'}} &lt;{{t 'docs_access.t13'}} &lt;{{t 'docs_access.t14'}}</code>{{t 'docs_access.t15'}}</li>
+<li>{{t 'docs_access.t16'}} <code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t18'}} <code>{{t 'docs_access.t19'}}</code>{{t 'docs_access.t20'}} <code>{{t 'docs_access.t21'}}</code> {{t 'docs_access.t22'}} <code>{{t 'docs_access.t23'}}</code>.</li>
+<li>{{t 'docs_access.t24'}} <code>{{t 'components.t538'}}</code>{{t 'docs_access.t25'}}</li>
+<li><code>{{t 'docs_access.t26'}}</code> {{t 'docs_access.t27'}} <a href="/docs/runtime/#operator">{{t 'docs_access.t28'}}</a>.</li>
+</ul>
+
+<h2 id="writes">{{t 'docs_access.t29'}}</h2>
+<p>{{t 'docs_access.t30'}}<code>{{t 'docs_access.t31'}}</code>, <code>{{t 'docs_access.t32'}}</code>{{t 'docs_access.t33'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t34'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t36'}}</p>
+<p>{{t 'docs_access.t37'}} <code>{{t 'docs_access.t38'}}</code> {{t 'docs_access.t39'}} <code>{{t 'components.t190'}}</code>{{t 'docs_access.t40'}}</p>
+<ul>
+<li><strong>{{t 'docs_access.t41'}}</strong>: <code>{{t 'docs_access.t42'}}</code>{{t 'docs_access.t43'}}<code>{{t 'docs_access.t44'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t45'}}</code>).</li>
+<li><strong>{{t 'docs_access.t46'}}</strong>: <code>{{t 'docs_access.t47'}}</code>{{t 'docs_access.t48'}} <code>{{t 'docs_access.t49'}}</code> {{t 'docs_access.t50'}} <code>{{t 'docs_access.t51'}}</code>{{t 'docs_access.t52'}}</li>
+<li><strong>{{t 'docs_access.t53'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t55'}}</strong>: <code>{{t 'docs_access.t56'}}</code>{{t 'docs_access.t57'}}</li>
+<li><strong>{{t 'docs_access.t58'}}</strong>: <code>{{t 'docs_access.t59'}}</code>{{t 'docs_access.t60'}} <code>{{t 'docs_access.t61'}}</code> {{t 'docs_access.t62'}} <code>{{t 'docs_access.t63'}}</code> {{t 'docs_access.t64'}}</li>
+</ul>
+{{#code lingot}}
+action clear_pinned(notebook_id id) as
+begin
+  update notes set pinned = false where notebook_id = :notebook_id;
+end;
+policy clear_pinned: can_edit(:notebook_id);
+
+action rename_note(id id, title text) as
+begin
+  update notes set title = :title where id = :id and can_edit(notebook_id);
+end;
+policy rename_note: authenticated;
+
+action delete_my_note(id id) as
+begin
+  delete from notes where id = :id and author_id = session.user_id;
+end;
+policy delete_my_note: authenticated;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t65'}} <code>{{t 'docs_access.t66'}}</code> {{t 'components.t263'}} <code>{{t 'docs_access.t67'}}</code> {{t 'docs_access.t68'}} <code>{{t 'docs_access.t69'}}</code>{{t 'docs_access.t70'}}</li>
+<li>{{t 'docs_access.t71'}} <code>{{t 'components.t58'}}</code>{{t 'docs_access.t72'}}<code>{{t 'docs_access.t73'}}</code> {{t 'docs_access.t74'}} <code>{{t 'docs_access.t66'}}</code>). <code>{{t 'docs_access.t75'}}</code> {{t 'docs_access.t76'}}</li>
+<li>{{t 'docs_access.t77'}} <code>{{t 'docs_access.t78'}}</code>, <code>&lt;&gt;</code>{{t 'docs_access.t79'}} <code>{{t 'components.t58'}}</code> {{t 'components.t507'}} <code>{{t 'docs_access.t38'}}</code>{{t 'docs_access.t80'}} <code>{{t 'docs_access.t81'}}</code>{{t 'docs_access.t82'}} <code>{{t 'docs_access.t83'}}</code> {{t 'docs_access.t84'}} <code>{{t 'docs_access.t85'}}</code>{{t 'docs_access.t79'}} <code>{{t 'components.t199'}}</code> {{t 'components.t75'}} <code>{{t 'docs_access.t86'}}</code>.</li>
+<li>{{t 'docs_access.t87'}} <a href="#deposit">{{t 'docs_access.t88'}}</a>{{t 'docs_access.t89'}} <code>{{t 'docs_access.t31'}}</code>.</li>
+</ul>
+
+<h2 id="unscoped">{{t 'docs_access.t90'}} <code>{{t 'docs_access.t91'}}</code> {{t 'docs_access.t92'}}</h2>
+{{#code lingot}}
+action buy(item_id id) as
+begin
+  update stock set qty = qty - 1 where item_id = :item_id and qty > 0;
+  insert into orders (item_id) values (:item_id);
+end;
+policy buy: authenticated unscoped (stock);
+{{/code}}
+<p>{{t 'docs_access.t93'}} <code>{{t 'docs_access.t94'}}</code>{{t 'docs_access.t95'}} <code>{{t 'docs_access.t31'}}</code> {{t 'components.t190'}} <code>{{t 'docs_access.t32'}}</code> {{t 'docs_access.t96'}}</p>
+<ul>
+<li>{{t 'docs_access.t97'}} <code>{{t 'docs_access.t91'}}</code>{{t 'docs_access.t98'}} <code>{{t 'docs_access.t26'}}</code> {{t 'docs_access.t99'}}</li>
+<li>{{t 'docs_access.t100'}} <code>{{t 'docs_access.t101'}}</code>.</li>
+<li>{{t 'docs_access.t102'}} <code>{{t 'docs_access.t103'}}</code> {{t 'components.t383'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t104'}} <a href="#deposit">{{t 'docs_access.t105'}}</a>{{t 'docs_access.t106'}} <code>{{t 'docs_access.t107'}}</code>{{t 'docs_access.t108'}}<code>{{t 'docs_access.t109'}}</code>{{t 'docs_access.t110'}}</li>
+<li><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t112'}} <code>{{t 'docs_access.t113'}}</code>.</li>
+</ul>
+
+<h2 id="authority">{{t 'docs_access.t114'}}</h2>
+<p>{{t 'docs_access.t115'}} <code>{{t 'docs_access.t116'}}</code> {{t 'docs_access.t117'}} <code>{{t 'docs_access.t118'}}</code>{{t 'docs_access.t119'}} <code>{{t 'docs_access.t120'}}</code> {{t 'docs_access.t121'}}</p>
+<p>{{t 'docs_access.t122'}} <strong>{{t 'docs_access.t123'}}</strong> {{t 'docs_access.t124'}} <code>{{t 'docs_access.t125'}}</code> {{t 'docs_access.t126'}} <code>{{t 'docs_access.t45'}}</code>{{t 'docs_access.t127'}} <strong>{{t 'docs_access.t128'}}</strong> {{t 'docs_access.t129'}}</p>
+<ul>
+<li><code>{{t 'docs_access.t130'}}</code>{{t 'docs_access.t131'}} <code>{{t 'components.t199'}}</code> {{t 'docs_access.t132'}}</li>
+<li>{{t 'docs_access.t133'}}</li>
+<li><code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t134'}}</li>
+<li>{{t 'docs_access.t135'}} <code>{{t 'components.t199'}}</code> {{t 'docs_access.t136'}} <code>{{t 'docs_access.t86'}}</code> {{t 'docs_access.t137'}}</li>
+<li>{{t 'components.t390'}} <code>{{t 'docs_access.t138'}}</code> {{t 'docs_access.t139'}} <code>{{t 'docs_access.t81'}}</code> {{t 'docs_access.t140'}}</li>
+</ul>
+<p>{{t 'docs_access.t141'}} <strong>{{t 'docs_access.t142'}}</strong> {{t 'docs_access.t143'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t144'}}<code>{{t 'docs_access.t145'}}</code>{{t 'docs_access.t146'}} <code>{{t 'docs_access.t147'}}</code>{{t 'docs_access.t148'}}</p>
+<p>{{t 'docs_access.t149'}} <code>{{t 'docs_access.t103'}}</code>{{t 'docs_access.t150'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t151'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t152'}} <code>{{t 'docs_access.t130'}}</code>{{t 'docs_access.t153'}}</p>
+{{#code lingot}}
+action share(notebook_id id, user_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, :user_id, 'reader');
+end;
+policy share: can_edit(:notebook_id);
+{{/code}}
+<p>{{t 'docs_access.t154'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t155'}} <code>{{t 'docs_access.t38'}}</code> {{t 'docs_access.t156'}} <code>{{t 'docs_access.t157'}}</code> {{t 'docs_access.t158'}}</p>
+{{#code lingot}}
+-- Anyone can join any notebook:
+-- members.notebook_id is no longer trusted, and can_edit no longer covers anything.
+action join_notebook(notebook_id id) as
+begin
+  insert into members (notebook_id, user_id, role)
+  values (:notebook_id, session.user_id, 'reader');
+end;
+policy join_notebook: authenticated;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t159'}}</li>
+<li>{{t 'docs_access.t160'}} <code>{{t 'docs_access.t161'}}</code>{{t 'docs_access.t162'}} <code>{{t 'docs_access.t163'}}</code> {{t 'docs_access.t164'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t165'}}</li>
+<li>{{t 'docs_access.t166'}} <code>{{t 'docs_access.t167'}}</code> {{t 'components.t58'}} <code>{{t 'components.t247'}}</code> {{t 'docs_access.t168'}} <code>{{t 'docs_access.t169'}}</code> {{t 'docs_access.t170'}} <a href="/docs/runtime/#effects">{{t 'docs_access.t171'}}</a>{{t 'docs_access.t172'}} <code>{{t 'docs_access.t169'}}</code>.</li>
+<li>{{t 'docs_access.t173'}}</li>
+<li><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t174'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t176'}} <code>{{t 'docs_access.t177'}}</code>{{t 'docs_access.t178'}} <code>{{t 'docs_access.t179'}} &lt;{{t 'docs_access.t180'}}&lt;{{t 'docs_access.t181'}} &lt;{{t 'docs_access.t182'}}</code> {{t 'docs_access.t183'}}</li>
+<li>{{t 'docs_access.t184'}} <a href="#roles">{{t 'docs_access.t185'}}</a>.</li>
+<li>{{t 'docs_access.t186'}} <a href="#derived">{{t 'docs_access.t187'}}</a>.</li>
+</ul>
+
+<h2 id="deposit">{{t 'docs_access.t188'}}</h2>
+<p>{{t 'docs_access.t53'}} <code>{{t 'docs_access.t103'}}</code> {{t 'docs_access.t189'}} <strong>{{t 'docs_access.t105'}}</strong>{{t 'docs_access.t190'}} <code>{{t 'docs_access.t191'}}</code> {{t 'docs_access.t192'}} <code>{{t 'docs_access.t193'}}</code> {{t 'docs_access.t194'}} <code>{{t 'docs_access.t195'}}</code>{{t 'docs_access.t196'}} <code>{{t 'components.t108'}}</code> {{t 'docs_access.t197'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t194'}} <code>{{t 'components.t58'}}</code> {{t 'docs_access.t198'}} <code>{{t 'docs_access.t103'}}</code> {{t 'docs_access.t199'}} <a href="#authority">{{t 'docs_access.t200'}}</a>.</p>
+<ul>
+<li>{{t 'docs_access.t201'}} <code>{{t 'docs_access.t202'}}</code> {{t 'docs_access.t194'}} <code>{{t 'docs_access.t23'}}</code>{{t 'docs_access.t203'}}</li>
+<li>{{t 'docs_access.t204'}}<code>{{t 'docs_access.t205'}}</code>{{t 'components.t261'}} <code>{{t 'docs_access.t116'}}</code>{{t 'docs_access.t206'}}</li>
+<li>{{t 'docs_access.t207'}} <code>{{t 'docs_access.t208'}}</code>, <code>{{t 'docs_access.t209'}}</code>, <code>{{t 'docs_access.t157'}}</code> {{t 'docs_access.t210'}} <code>{{t 'docs_access.t211'}}</code>{{t 'docs_access.t212'}} <code>{{t 'docs_access.t45'}}</code> {{t 'docs_access.t213'}} <code>{{t 'docs_access.t42'}}</code>.</li>
+<li>{{t 'docs_access.t214'}} <code>{{t 'docs_access.t215'}}</code> {{t 'components.t508'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t216'}} <code>{{t 'docs_access.t211'}}</code>: <code>{{t 'docs_access.t217'}}</code> {{t 'docs_access.t194'}} <code>{{t 'docs_access.t23'}}</code> {{t 'docs_access.t218'}}<code>{{t 'docs_access.t219'}}</code>{{t 'docs_access.t220'}} <code>{{t 'docs_access.t221'}}</code>{{t 'docs_access.t222'}} <code>{{t 'docs_access.t45'}}</code>{{t 'docs_access.t79'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t223'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t224'}}</li>
+<li>{{t 'docs_access.t225'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t226'}}</li>
+<li>{{t 'docs_access.t227'}} <code>{{t 'docs_access.t228'}}</code>. <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t229'}} <code>{{t 'docs_access.t113'}}</code>.</li>
+</ul>
+
+<h2 id="roles">{{t 'docs_access.t230'}}</h2>
+<p><code>{{t 'docs_access.t116'}}</code> {{t 'docs_access.t231'}} <code>{{t 'docs_access.t232'}}</code> {{t 'docs_access.t233'}} <code>{{t 'docs_access.t234'}}</code> {{t 'docs_access.t194'}} <code>{{t 'docs_access.t195'}}</code> {{t 'docs_access.t235'}}</p>
+<p>{{t 'docs_access.t236'}}<code>=</code>, <code>{{t 'docs_access.t237'}}</code>, <code>&lt;&gt;</code>{{t 'docs_access.t238'}}<code>{{t 'docs_access.t239'}}</code>{{t 'docs_access.t240'}} <code>{{t 'components.t58'}}</code>, <code>{{t 'docs_access.t81'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t241'}}</code>{{t 'docs_access.t242'}} <code>{{t 'docs_access.t54'}}</code>{{t 'docs_access.t243'}} <strong>{{t 'docs_access.t244'}}</strong>{{t 'docs_access.t245'}} <strong>{{t 'docs_access.t246'}}</strong> {{t 'docs_access.t247'}}<code>{{t 'docs_access.t103'}}</code>{{t 'docs_access.t248'}} <code>{{t 'docs_access.t209'}}</code>, <code>{{t 'docs_access.t249'}}</code>, <code>{{t 'docs_access.t250'}}</code>{{t 'docs_access.t251'}}</p>
+<ul>
+<li>{{t 'docs_access.t252'}}<code>{{t 'docs_access.t253'}}</code> {{t 'docs_access.t254'}} <code>{{t 'docs_access.t255'}}</code> {{t 'components.t190'}} <code>{{t 'docs_access.t256'}}</code> {{t 'docs_access.t257'}}</li>
+<li>{{t 'docs_access.t258'}}<code>{{t 'docs_access.t259'}}</code>{{t 'docs_access.t260'}} <code>{{t 'docs_access.t86'}}</code>{{t 'docs_access.t261'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t262'}}<code>{{t 'docs_access.t263'}}</code> {{t 'docs_access.t264'}} <code>{{t 'docs_access.t255'}}</code> {{t 'docs_access.t265'}} <code>{{t 'docs_access.t86'}}</code> {{t 'docs_access.t266'}}<code>{{t 'docs_access.t267'}}</code>, <code>{{t 'components.t78'}}</code>{{t 'docs_access.t268'}}<code>{{t 'docs_access.t269'}}</code>{{t 'docs_access.t270'}} <code>{{t 'docs_access.t271'}}</code>{{t 'docs_access.t272'}}<code>{{t 'docs_access.t273'}}</code>{{t 'docs_access.t274'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t275'}} <code>{{t 'docs_access.t276'}}</code>{{t 'docs_access.t277'}}</li>
+<li>{{t 'docs_access.t278'}} <code>{{t 'docs_access.t279'}}</code>{{t 'docs_access.t280'}} <code>{{t 'docs_access.t281'}}</code>{{t 'docs_access.t282'}}<a href="#given">{{t 'docs_access.t283'}}</a>);</li>
+<li>{{t 'docs_access.t284'}}<code>{{t 'docs_access.t285'}}</code>);</li>
+<li>{{t 'docs_access.t286'}} <code>{{t 'docs_access.t169'}}</code> {{t 'docs_access.t287'}}</li>
+<li>{{t 'docs_access.t288'}} <code>{{t 'docs_access.t289'}}</code> {{t 'docs_access.t290'}} <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t291'}} <code>{{t 'docs_access.t26'}}</code>{{t 'docs_access.t292'}}</li>
+</ul>
+<p>{{t 'docs_access.t293'}}<code>{{t 'docs_access.t271'}}</code>{{t 'docs_access.t294'}} <code>{{t 'docs_access.t295'}}</code>{{t 'docs_access.t296'}} <code>{{t 'docs_access.t297'}}</code> {{t 'docs_access.t298'}} <code>{{t 'docs_access.t299'}}</code>.</p>
+<p>{{t 'docs_access.t300'}} <strong>{{t 'docs_access.t301'}}</strong> {{t 'docs_access.t302'}}<code>{{t 'docs_access.t303'}}</code>{{t 'docs_access.t304'}}</p>
+<p><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t305'}} <code>{{t 'docs_access.t306'}}</code> {{t 'docs_access.t307'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t308'}} <code>{{t 'docs_access.t309'}}</code> {{t 'docs_access.t310'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t311'}}</p>
+
+<h2 id="derived">{{t 'docs_access.t312'}}</h2>
+<p>{{t 'docs_access.t313'}} <code>{{t 'docs_access.t314'}}</code> {{t 'docs_access.t315'}} <code>{{t 'docs_access.t316'}}</code> {{t 'docs_access.t194'}} <code>{{t 'docs_access.t195'}}</code> {{t 'docs_access.t317'}} <code>{{t 'docs_access.t318'}}</code> {{t 'docs_access.t319'}}<code>{{t 'docs_access.t320'}}</code>{{t 'docs_access.t321'}} <code>{{t 'docs_access.t118'}}</code>{{t 'docs_access.t322'}}</p>
+<p>{{t 'docs_access.t323'}} <strong>{{t 'docs_access.t324'}}</strong> {{t 'docs_access.t325'}}<code>{{t 'docs_access.t326'}}</code>, <code>{{t 'docs_access.t327'}}</code>{{t 'docs_access.t328'}}</p>
+<ul>
+<li>{{t 'docs_access.t329'}}</li>
+<li>{{t 'docs_access.t330'}}</li>
+<li>{{t 'docs_access.t331'}}<code>{{t 'docs_access.t285'}}</code>{{t 'docs_access.t332'}}</li>
+</ul>
+<p>{{t 'docs_access.t333'}} <strong>{{t 'docs_access.t334'}}</strong> {{t 'docs_access.t335'}} <strong>{{t 'docs_access.t336'}}</strong>{{t 'docs_access.t337'}} <code>{{t 'docs_access.t338'}}</code>{{t 'docs_access.t339'}} <code>{{t 'docs_access.t118'}}</code>{{t 'docs_access.t340'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t194'}} <code>{{t 'components.t58'}}</code>, <code>{{t 'docs_access.t81'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t241'}}</code>{{t 'docs_access.t341'}}<code>{{t 'docs_access.t342'}}</code>{{t 'docs_access.t343'}}</p>
+<p>{{t 'docs_access.t344'}}</p>
+<ul>
+<li>{{t 'docs_access.t345'}}<code>{{t 'docs_access.t346'}}</code>{{t 'docs_access.t347'}}</li>
+<li>{{t 'docs_access.t348'}} <code>{{t 'docs_access.t349'}}</code>{{t 'docs_access.t350'}} <code>{{t 'docs_access.t351'}}</code>{{t 'docs_access.t352'}} <code>{{t 'docs_access.t353'}}</code>{{t 'docs_access.t354'}}</li>
+</ul>
+<p><code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t305'}} <code>{{t 'docs_access.t355'}}</code> {{t 'docs_access.t307'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t356'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t311'}}</p>
+<p>{{t 'docs_access.t357'}} <code>{{t 'docs_access.t32'}}</code> {{t 'docs_access.t358'}} <a href="#given">{{t 'docs_access.t359'}}</a> {{t 'docs_access.t360'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t361'}}</p>
+
+<h2 id="given">{{t 'docs_access.t362'}}</h2>
+<p>{{t 'docs_access.t363'}}</p>
+<p>{{t 'docs_access.t364'}} <strong>{{t 'docs_access.t365'}}</strong> {{t 'docs_access.t366'}} <code>{{t 'docs_access.t255'}}</code> {{t 'docs_access.t254'}} <code>{{t 'docs_access.t263'}}</code> {{t 'docs_access.t367'}} <strong>{{t 'docs_access.t359'}}</strong>{{t 'docs_access.t368'}}</p>
+{{#code lingot}}
+table members (
+  id id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id id not null references auth_user(id) on delete cascade,
+  role role not null,
+  granted_by id references members(id) on delete cascade,
+  unique (notebook_id, user_id)
+);
+
+action invite(notebook_id id, who id, role role) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  let giver = select x.id from members x where x.notebook_id = :notebook_id and x.user_id = session.user_id;
+  insert into members (notebook_id, user_id, role, granted_by) values (:notebook_id, :who, :role, :giver) on conflict do nothing;
+end;
+policy invite: can_edit(:notebook_id);
+{{/code}}
+<p>{{t 'docs_access.t369'}} <code>{{t 'docs_access.t353'}}</code>{{t 'docs_access.t370'}} <code>{{t 'docs_access.t371'}}</code> {{t 'docs_access.t372'}} <code>{{t 'docs_access.t209'}}</code>{{t 'docs_access.t373'}} <code>{{t 'docs_access.t374'}}</code>{{t 'docs_access.t375'}} <code>{{t 'docs_access.t211'}}</code>{{t 'docs_access.t376'}} <code>{{t 'docs_access.t377'}}</code>{{t 'docs_access.t378'}}</p>
+<p>{{t 'docs_access.t379'}} <code>{{t 'docs_access.t31'}}</code> {{t 'docs_access.t380'}}<code>{{t 'docs_access.t381'}}</code> {{t 'docs_access.t382'}}<code>{{t 'docs_access.t383'}}</code>{{t 'docs_access.t384'}}<code>{{t 'docs_access.t385'}}</code>{{t 'docs_access.t386'}}</p>
+<p>{{t 'docs_access.t387'}} <code>{{t 'docs_access.t388'}}</code>. <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t389'}}<code>{{t 'docs_access.t309'}}</code>{{t 'docs_access.t390'}} <strong>{{t 'docs_access.t391'}}</strong> {{t 'docs_access.t392'}}</p>
+<p>{{t 'docs_access.t393'}}<code>{{t 'docs_access.t394'}} &lt;{{t 'docs_access.t395'}}</code>{{t 'docs_access.t396'}} <code>{{t 'docs_access.t397'}}</code>{{t 'docs_access.t398'}}</p>
+
+<h2 id="accounts">{{t 'docs_access.t399'}}</h2>
+<p>{{t 'docs_access.t90'}} <code>{{t 'docs_access.t400'}}</code> {{t 'components.t190'}} <code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t402'}}</p>
+{{#code lingot}}
+action register(email text, password text, name text) as
+begin
+  check length(trim(:name)) between 1 and 80 else 'name_length';
+  let uid = auth_signup(:email, :password);
+  insert into profiles (user_id, name) values (:uid, trim(:name));
+  return '/welcome' as redirect;
+end;
+policy register: public;
+
+action sign_in(email text, password text) as
+begin
+  let uid = auth_login(:email, :password);
+  let role = select p.role from profiles p where p.user_id = :uid;
+  return case when :role = 'staff' then '/staff' else '/account' end as redirect;
+end;
+policy sign_in: public;
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t403'}} <code>{{t 'docs_access.t404'}}</code>, <code>{{t 'docs_access.t405'}}</code>, <code>{{t 'docs_access.t406'}}</code>, <code>{{t 'docs_access.t407'}}</code>, <code>{{t 'docs_access.t408'}}</code>.</li>
+<li>{{t 'docs_access.t409'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t410'}} <code>{{t 'docs_access.t411'}}</code>.</li>
+<li>{{t 'docs_access.t412'}} <code>{{t 'docs_access.t400'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t413'}}</li>
+<li><strong>{{t 'docs_access.t414'}}</strong> {{t 'docs_access.t415'}} <code>{{t 'docs_access.t416'}}</code>{{t 'docs_access.t417'}} <code>{{t 'docs_access.t418'}}</code>.</li>
+<li>{{t 'docs_access.t90'}} <code>{{t 'docs_access.t411'}}</code> {{t 'components.t391'}} <code>{{t 'docs_access.t400'}}</code> {{t 'docs_access.t419'}} <code>{{t 'docs_access.t401'}}</code> {{t 'docs_access.t420'}}</li>
+<li>{{t 'docs_access.t421'}}</li>
+</ul>
+
+<h2 id="passwords">{{t 'docs_access.t422'}}</h2>
+{{#code lingot}}
+action forgot_password(email text) as
+begin
+  let token = random_token();
+  insert into password_resets (user_id, token, expires_at)
+    select u.id, :token, now() + interval '30 minutes'
+    from auth_user u where u.email = lower(trim(:email));
+  insert into outbox (recipient, body)
+    select u.email, '/reset?token=' || :token
+    from auth_user u where u.email = lower(trim(:email));
+end;
+policy forgot_password: public;
+
+action reset_password(token text, password text) as
+begin
+  let uid = select r.user_id from password_resets r
+            where r.token = :token and r.expires_at > now();
+  check :uid is not null else 'invalid_token' status 404;
+  delete from password_resets where user_id = :uid;
+  auth_set_password(:uid, :password);
+  return '/login' as redirect;
+end;
+policy reset_password: public unscoped (password_resets, auth_user);
+{{/code}}
+<ul>
+<li><code>{{t 'docs_access.t423'}}</code> {{t 'docs_access.t424'}}</li>
+<li><code>{{t 'docs_access.t425'}}&lt;{{t 'docs_access.t426'}}</code> {{t 'docs_access.t427'}} <code>{{t 'docs_access.t17'}}</code>{{t 'docs_access.t428'}} <code>{{t 'docs_access.t101'}}</code>{{t 'docs_access.t429'}} <code>{{t 'docs_access.t430'}}</code>.</li>
+<li>{{t 'docs_access.t431'}} <code>{{t 'docs_access.t432'}}</code> {{t 'docs_access.t433'}} <a href="/docs/runtime/#operator">{{t 'docs_access.t26'}}</a>{{t 'docs_access.t434'}} <a href="/docs/runtime/#effects">{{t 'docs_access.t435'}}</a>.</li>
+</ul>
+
+<h2 id="tokens">{{t 'docs_access.t436'}}</h2>
+{{#code lingot}}
+action change_password(password text) as
+begin
+  auth_set_password(session.user_id, :password);
+  auth_revoke_tokens(session.user_id, null);
+  return '/login' as redirect;
+end;
+policy change_password: authenticated;
+
+expose action auth_revoke_tokens as delete "/api/tokens";
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t437'}} <code>{{t 'docs_access.t438'}}</code> {{t 'docs_access.t439'}} <code>{{t 'components.t184'}}</code>{{t 'docs_access.t440'}} <code>{{t 'docs_access.t441'}}</code>{{t 'docs_access.t442'}} <code>{{t 'docs_access.t443'}}</code>.</li>
+<li><code>{{t 'docs_access.t444'}}</code> {{t 'docs_access.t445'}}<code>{{t 'docs_access.t446'}}</code>{{t 'docs_access.t447'}} <code>{{t 'docs_access.t448'}}</code> {{t 'docs_access.t449'}} <code>{{t 'docs_access.t450'}}</code>.</li>
+<li>{{t 'docs_access.t451'}}</li>
+</ul>
+
+<h2 id="sessions">{{t 'docs_access.t452'}}</h2>
+<ul>
+<li>{{t 'docs_access.t453'}}</li>
+<li>{{t 'docs_access.t454'}}</li>
+<li><code>{{t 'docs_access.t455'}}</code> {{t 'docs_access.t456'}} <code>{{t 'docs_access.t408'}}</code>{{t 'docs_access.t457'}}</li>
+<li><code>{{t 'docs_access.t458'}}</code> {{t 'docs_access.t459'}}</li>
+<li>{{t 'docs_access.t460'}} <code>{{t 'docs_access.t408'}}</code> {{t 'docs_access.t461'}}</li>
+<li>{{t 'docs_access.t462'}}<code>{{t 'docs_access.t463'}}</code>{{t 'docs_access.t464'}}</li>
+</ul>
+
+<h2 id="oidc">{{t 'docs_access.t465'}}</h2>
+<p>{{t 'docs_access.t466'}} <code>{{t 'docs_access.t467'}}</code> {{t 'docs_access.t468'}}</p>
+{{#code toml}}
+[oidc.google]
+issuer = "https://accounts.google.com"
+client_id = "1234.apps.googleusercontent.com"
+client_secret = "GOOGLE_CLIENT"   # the name of the secret: LINGOT_SECRET_GOOGLE_CLIENT
+redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
+{{/code}}
+{{#code html}}
+<a href="/_lingot/oidc/google/start?then=/account">Continue with Google</a>
+{{#if request.error}}<p class="error">{{request.error}}</p>{{/if}}
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t469'}} <code>{{t 'docs_access.t470'}}</code> {{t 'components.t190'}} <code>{{t 'docs_access.t471'}}</code>{{t 'docs_access.t472'}} <code>{{t 'docs_access.t471'}}</code>{{t 'docs_access.t473'}}</li>
+<li>{{t 'docs_access.t474'}} <code>{{t 'docs_access.t475'}}</code>), <strong>{{t 'docs_access.t476'}}</strong>{{t 'docs_access.t477'}}<code>{{t 'docs_access.t405'}}</code>{{t 'docs_access.t478'}}</li>
+<li>{{t 'docs_access.t479'}} <code>{{t 'docs_access.t167'}}</code> {{t 'docs_access.t480'}} <code>/</code>{{t 'docs_access.t481'}} <code>{{t 'docs_access.t482'}}</code> (<code>{{t 'docs_access.t483'}}</code>, <code>{{t 'docs_access.t484'}}</code>, <code>{{t 'docs_access.t485'}}</code>, <code>{{t 'docs_access.t486'}}</code>, <code>{{t 'docs_access.t487'}}</code>, <code>{{t 'docs_access.t405'}}</code>, <code>{{t 'docs_access.t408'}}</code>).</li>
+<li><code>{{t 'docs_access.t488'}}</code> {{t 'components.t146'}} <code>{{t 'docs_access.t489'}}</code> {{t 'docs_access.t490'}} <code>{{t 'docs_access.t491'}}</code> {{t 'docs_access.t492'}} <code>{{t 'docs_access.t111'}}</code> {{t 'docs_access.t493'}}</li>
+<li>{{t 'docs_access.t494'}}</li>
+</ul>
+
+<h2 id="review">{{t 'docs_access.t495'}}</h2>
+<p><code>{{t 'docs_access.t496'}}</code> {{t 'docs_access.t497'}} <code>{{t 'docs_access.t113'}}</code>: <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t498'}} <code>{{t 'docs_access.t91'}}</code> {{t 'docs_access.t499'}}</p>
+<ul>
+<li>{{t 'docs_access.t500'}} <code>{{t 'docs_access.t501'}}</code>{{t 'docs_access.t502'}} <code>{{t 'docs_access.t503'}}</code> {{t 'docs_access.t504'}}</li>
+<li><code>{{t 'docs_access.t503'}}</code> {{t 'docs_access.t505'}} <code>{{t 'components.t530'}}</code> {{t 'docs_access.t506'}} <code>{{t 'docs_access.t86'}}</code>, <code>{{t 'docs_access.t507'}}</code>, <code>{{t 'docs_access.t508'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t509'}}</code>{{t 'docs_access.t510'}} <code>{{t 'components.t530'}}</code> {{t 'docs_access.t511'}}</li>
+<li>{{t 'docs_access.t512'}} <code>{{t 'docs_access.t175'}}</code> {{t 'docs_access.t513'}} <code>{{t 'docs_access.t467'}}</code>. <code>{{t 'docs_access.t514'}}</code> {{t 'docs_access.t515'}}</li>
+</ul>
+
+<h3 id="guessed">{{t 'docs_access.t516'}}</h3>
+<p>{{t 'docs_access.t517'}} <code>{{t 'docs_access.t23'}}</code> {{t 'docs_access.t518'}} <code>{{t 'docs_access.t193'}}</code>{{t 'docs_access.t519'}} <code>{{t 'docs_access.t520'}}</code> {{t 'docs_access.t521'}}</p>
+{{#code text}}
+guessable: notes.notebook_id = :notebook_id: any signed-in user reads the rows of any `notebooks` whose id they guess
+  fix: ... `policy notebook_notes: exists (select 1 from notebooks x where x.id = :notebook_id and x.owner = session.user_id);` ...
+{{/code}}
+<ul>
+<li>{{t 'docs_access.t522'}} <code>{{t 'components.t199'}}</code> {{t 'components.t58'}} <code>{{t 'docs_access.t86'}}</code> {{t 'docs_access.t523'}} <code>{{t 'docs_access.t38'}}</code>{{t 'components.t154'}} <code>{{t 'docs_access.t524'}}</code>{{t 'docs_access.t525'}} <code>{{t 'docs_access.t526'}}</code> {{t 'docs_access.t527'}}</li>
+<li>{{t 'docs_access.t528'}}<code>{{t 'docs_access.t195'}}</code>{{t 'docs_access.t529'}} <code>{{t 'docs_access.t17'}}</code> {{t 'docs_access.t530'}} <code>{{t 'docs_access.t54'}}</code> {{t 'docs_access.t531'}} <code>{{t 'docs_access.t35'}}</code> {{t 'components.t190'}} <code>{{t 'docs_access.t26'}}</code>.</li>
+<li>{{t 'docs_access.t532'}} <code>{{t 'docs_access.t35'}}</code> {{t 'docs_access.t533'}}</li>
+<li>{{t 'docs_access.t534'}} <code>{{t 'docs_access.t520'}}</code> {{t 'docs_access.t535'}} <code>{{t 'docs_access.t536'}}</code>, <code>{{t 'docs_access.t537'}}</code>, <code>{{t 'docs_access.t538'}}</code>, <code>{{t 'docs_access.t539'}}</code>{{t 'docs_access.t540'}} <code>{{t 'components.t332'}}</code> {{t 'docs_access.t541'}}</li>
+</ul>
+<p class="next"><a href="/docs/data/">{{t 'docs_access.t542'}}</a></p></article><nav class="toc" aria-label="{{t 'docs_access.t543'}}"><p>{{t 'docs_access.t543'}}</p><ul><li><a href="#rules">{{t 'docs_access.t10'}}</a></li><li><a href="#writes">{{t 'docs_access.t29'}}</a></li><li><a href="#unscoped">{{t 'docs_access.t544'}}</a></li><li><a href="#authority">{{t 'docs_access.t114'}}</a></li><li><a href="#deposit">{{t 'docs_access.t188'}}</a></li><li><a href="#roles">{{t 'docs_access.t230'}}</a></li><li><a href="#derived">{{t 'docs_access.t312'}}</a></li><li><a href="#given">{{t 'docs_access.t362'}}</a></li><li><a href="#accounts">{{t 'docs_access.t399'}}</a></li><li><a href="#passwords">{{t 'docs_access.t422'}}</a></li><li><a href="#tokens">{{t 'docs_access.t436'}}</a></li><li><a href="#sessions">{{t 'docs_access.t452'}}</a></li><li><a href="#oidc">{{t 'docs_access.t465'}}</a></li><li><a href="#review">{{t 'docs_access.t495'}}</a></li></ul></nav></div>{{/if}}

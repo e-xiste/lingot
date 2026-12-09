@@ -12,7 +12,7 @@ enum RawSeg {
     Param(String),
 }
 
-fn parse_path(c: &mut Compiler, path: &str, span: Span, code: &'static str) -> Option<Vec<RawSeg>> {
+fn parse_path(c: &mut Compiler, path: &str, span: Span, code: &'static str, page: bool) -> Option<Vec<RawSeg>> {
     let fix = "write a path such as \"/lists/{list_id}/items\": segments of letters, digits, `-`, `_`, `.`, or a whole-segment `{param}`";
     if !path.starts_with('/') {
         c.err(code, span, format!("path \"{path}\" must start with `/`"), fix);
@@ -22,7 +22,14 @@ fn parse_path(c: &mut Compiler, path: &str, span: Span, code: &'static str) -> O
         return Some(Vec::new());
     }
     let mut segs = Vec::new();
-    for s in path[1..].split('/') {
+    let parts: Vec<&str> = path[1..].split('/').collect();
+    for (k, s) in parts.iter().copied().enumerate() {
+        // Barre finale (9 décembre 2026) : `/docs/` est une autre adresse
+        // que `/docs`, un dernier segment vide ; `/docs` y est redirigé.
+        if page && s.is_empty() && k + 1 == parts.len() && k > 0 {
+            segs.push(RawSeg::Lit(String::new()));
+            continue;
+        }
         if let Some(inner) = s.strip_prefix('{').and_then(|x| x.strip_suffix('}')) {
             if inner.is_empty()
                 || !inner
@@ -263,7 +270,7 @@ pub fn compile_pages(
         }
     }
     for p in pages {
-        let Some(raw) = parse_path(c, &p.path, p.span, "E0508") else {
+        let Some(raw) = parse_path(c, &p.path, p.span, "E0508", true) else {
             continue;
         };
         if let Some(RawSeg::Lit(first)) = raw.first()
@@ -642,7 +649,7 @@ pub fn compile_pages(
     // Téléchargements : des routes `GET`, dans l'espace des pages.
     let mut dls = Vec::new();
     for d in downloads {
-        let Some(raw) = parse_path(c, &d.path, d.span, "E0605") else {
+        let Some(raw) = parse_path(c, &d.path, d.span, "E0605", false) else {
             continue;
         };
         if let Some(RawSeg::Lit(first)) = raw.first()
@@ -836,7 +843,7 @@ pub fn compile_pages(
             );
             continue;
         }
-        let Some(raw) = parse_path(c, &e.path, e.path_span, "E0601") else {
+        let Some(raw) = parse_path(c, &e.path, e.path_span, "E0601", false) else {
             continue;
         };
         let (target, tparams, kind): (usize, &[ParamDef], &str) = if e.is_view {

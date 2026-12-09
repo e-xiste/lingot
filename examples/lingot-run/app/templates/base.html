@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="{{request.lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/static/alfa-slab-one-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fira-sans-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/static/site.css">
+{{#head}}<title>{{t 'site.default.title'}}</title><meta name="description" content="{{t 'site.default.description'}}">{{/head}}
+</head>
+<body>
+<a class="skip" href="#content">{{t 'site.skip'}}</a>
+<header class="rail"><a class="rail-logo" href="/" aria-label="{{t 'site.logo'}}"><svg viewBox="0 0 48 32" width="48" height="32" aria-hidden="true"><path d="M11 4h26l9 24H2z" fill="#ffc832"/><path d="M11 4h26l2.600 7H8.400z" fill="#ffe08a"/></svg></a><nav aria-label="{{t 'site.main_nav'}}">{{#if request.path == '/' or request.path == '/fr/'}}<a href="/" aria-current="page">{{else}}<a href="/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 11 12 3l9 8v10h-6v-6H9v6H3z"/></svg><span>{{t 'site.rail.home'}}</span></a>{{#if request.path == '/docs/access/' or request.path == '/fr/docs/access/' or request.path == '/docs/agents/' or request.path == '/fr/docs/agents/' or request.path == '/docs/commands/' or request.path == '/fr/docs/commands/' or request.path == '/docs/data/' or request.path == '/fr/docs/data/' or request.path == '/docs/interface/' or request.path == '/fr/docs/interface/' or request.path == '/docs/language/' or request.path == '/fr/docs/language/' or request.path == '/docs/runtime/' or request.path == '/fr/docs/runtime/' or request.path == '/docs/' or request.path == '/fr/docs/'}}<a href="/docs/" aria-current="page">{{else}}<a href="/docs/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 3h10l4 4v14H5z"/><path d="M9 11h6M9 15h6"/></svg><span>{{t 'site.rail.docs'}}</span></a>{{#if request.path == '/components/' or request.path == '/fr/components/'}}<a href="/components/" aria-current="page">{{else}}<a href="/components/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4z"/><path d="M16.5 13v7M13 16.5h7"/></svg><span>{{t 'site.rail.components'}}</span></a>{{#if request.path == '/demos/' or request.path == '/fr/demos/'}}<a href="/demos/" aria-current="page">{{else}}<a href="/demos/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 5h18v12H3z"/><path d="M8 21h8M12 17v4"/><path d="m10 8 4 3-4 3z"/></svg><span>{{t 'site.rail.demos'}}</span></a>{{#if request.path == '/poc/' or request.path == '/fr/poc/'}}<a href="/poc/" aria-current="page">{{else}}<a href="/poc/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-8M21 20H3"/></svg><span>{{t 'site.rail.poc'}}</span></a>{{#if request.path == '/progress/' or request.path == '/fr/progress/'}}<a href="/progress/" aria-current="page">{{else}}<a href="/progress/">{{/if}}<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 21V4h12l-2.5 4 2.5 4H5"/></svg><span>{{t 'site.rail.progress'}}</span></a>{{#if request.lang == 'fr'}}<a class="rail-out rail-lang" href="/_lingot/lang/en" hreflang="en" lang="en" aria-label="{{t 'site.lang.name'}}">{{else}}<a class="rail-out rail-lang" href="/_lingot/lang/fr" hreflang="fr" lang="fr" aria-label="{{t 'site.lang.name'}}">{{/if}}<b aria-hidden="true">{{t 'site.lang.short'}}</b><span>{{t 'site.lang.name'}}</span></a><a href="https://github.com/e-xiste/lingot"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M9 19c-4 1.2-4-2-6-2.5M15 21v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1-.3-3.5 1.3a12 12 0 0 0-6.2 0C6.4 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.700 5.500 6-.6.6-.6 1.2-.5 2V21"/></svg><span>{{t 'site.github'}}</span></a></nav></header>
+<main id="content">
+{{> content}}
+</main>
+<footer class="foot"><div class="wrap">
+<p class="foot-name">{{t 'site.name'}}</p>
+<ul>
+<li><a href="/docs/">{{t 'site.foot.docs'}}</a></li>
+<li><a href="/components/">{{t 'site.foot.components'}}</a></li>
+<li><a href="/demos/">{{t 'site.foot.demos'}}</a></li>
+<li><a href="/poc/">{{t 'site.foot.poc'}}</a></li>
+<li><a href="/progress/">{{t 'site.foot.progress'}}</a></li>
+<li><a href="https://github.com/e-xiste/lingot">{{t 'site.foot.source'}}</a></li>
+<li><a href="https://github.com/e-xiste/lingot/blob/main/LICENSE">{{t 'site.foot.license'}}</a></li>
+</ul>
+<p>{{t 'site.foot_note'}}</p>
+</div></footer>
+</body>
+</html>

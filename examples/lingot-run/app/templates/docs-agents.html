@@ -1,0 +1,288 @@
+{{#head}}<title>{{t 'docs_agents.meta.title'}}</title><meta name="description" content="{{t 'docs_agents.meta.description'}}">{{#if request.lang == 'fr'}}<meta property="og:title" content="Brancher un agent IA sur Lingot"><meta property="og:description" content="Le serveur MCP de Lingot donne à un agent IA la spécification du langage, un exemple complet, trente-neuf recettes, le catalogue des composants d&#x27;interface, une fiche par erreur et les outils de vérification."><meta property="og:url" content="https://lingot.run/fr/docs/agents/">{{else}}<meta property="og:title" content="Connect an AI agent to Lingot"><meta property="og:description" content="Lingot&#x27;s MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools."><meta property="og:url" content="https://lingot.run/docs/agents/">{{/if}}{{/head}}
+{{#if request.lang == 'fr'}}<div class="doc"><nav class="docnav" aria-label="{{t 'site.doc_nav'}}"><p>{{t 'site.doc_nav'}}</p><ul><li><a href="/docs/">{{t 'docs_access.t545'}}</a></li><li><a href="/docs/language/">{{t 'docs_access.t546'}}</a></li><li><a href="/docs/interface/">{{t 'docs_access.t547'}}</a></li><li><a href="/docs/access/">{{t 'docs_access.t548'}}</a></li><li><a href="/docs/data/">{{t 'docs_access.t549'}}</a></li><li><a href="/docs/runtime/">{{t 'docs_access.t550'}}</a></li><li><a href="/docs/agents/" aria-current="page">{{t 'docs_access.t551'}}</a></li><li><a href="/docs/commands/">{{t 'docs_access.t552'}}</a></li></ul></nav><article class="prose"><h1>{{t 'docs_access.t551'}}</h1><p class="lede">{{t 'docs_agents.t241'}}</p>
+
+<h2 id="brancher">{{t 'docs_agents.t242'}}</h2>
+<p>{{t 'docs_agents.t243'}} <code>{{t 'docs_agents.t5'}}</code>{{t 'docs_agents.t244'}}</p>
+{{#code sh}}
+claude mcp add lingot -- /chemin/vers/lingot mcp
+{{/code}}
+<p>{{t 'docs_agents.t245'}} <code>{{t 'docs_agents.t8'}}</code> {{t 'docs_agents.t246'}} <code>{{t 'docs_agents.t10'}}</code> :</p>
+{{#code text}}
+{
+  "mcpServers": {
+    "lingot": { "command": "/chemin/vers/lingot", "args": ["mcp"] }
+  }
+}
+{{/code}}
+<p>{{t 'docs_agents.t247'}}</p>
+
+<h2 id="ressources">{{t 'docs_agents.t248'}}</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t249'}}</th><th>{{t 'docs_agents.t250'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t15'}}</code></th><td>{{t 'docs_agents.t251'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t17'}}</code></th><td>{{t 'docs_agents.t252'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t19'}}&lt;{{t 'docs_agents.t253'}}</code></th><td>{{t 'docs_agents.t254'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t22'}}</code></th><td>{{t 'docs_agents.t255'}} <code>{{t 'components.t3'}}</code> {{t 'docs_agents.t256'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t25'}}&lt;{{t 'docs_agents.t257'}}</code></th><td>{{t 'docs_agents.t258'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t28'}}</code></th><td>{{t 'docs_agents.t259'}}<code>&#123;{{t 'docs_agents.t30'}}&#125;-&#123;{{t 'docs_agents.t31'}}&#125;</code>{{t 'docs_agents.t260'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t33'}}&lt;{{t 'docs_agents.t34'}}</code></th><td>{{t 'docs_agents.t261'}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 id="recettes">{{t 'docs_agents.t262'}}</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t263'}}</th><th>{{t 'docs_agents.t250'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t38'}}</code></th><td>{{t 'docs_agents.t264'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t40'}}</code></th><td><code>{{t 'components.t3'}}</code>{{t 'docs_agents.t265'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t42'}}</code></th><td>{{t 'docs_agents.t266'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t44'}}</code></th><td>{{t 'docs_agents.t267'}} <code>{{t 'components.t488'}}</code>{{t 'docs_agents.t268'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t47'}}</code>, <code>{{t 'docs_agents.t48'}}</code></th><td>{{t 'components.t626'}} <code>&lt;{{t 'components.t897'}}</code>{{t 'docs_agents.t269'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t50'}}</code></th><td>{{t 'docs_agents.t270'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t52'}}</code></th><td>{{t 'docs_agents.t271'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t54'}}</code></th><td>{{t 'docs_agents.t272'}} <code>{{t 'docs_agents.t56'}}</code> {{t 'components.t696'}} <code>{{t 'docs_agents.t57'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t58'}}</code></th><td><code>{{t 'docs_agents.t59'}}</code> {{t 'docs_agents.t273'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t61'}}</code></th><td>{{t 'docs_agents.t274'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t63'}}</code></th><td>{{t 'docs_agents.t275'}} <code>{{t 'docs_agents.t65'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t66'}}</code></th><td>{{t 'docs_agents.t276'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t68'}}</code></th><td>{{t 'docs_agents.t277'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t70'}}</code></th><td>{{t 'docs_agents.t278'}} <code>{{t 'docs_agents.t72'}}</code>, <code>{{t 'docs_access.t450'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t73'}}</code></th><td><code>{{t 'docs_agents.t74'}}</code>{{t 'docs_agents.t279'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t76'}}</code></th><td>{{t 'docs_agents.t280'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t78'}}</code></th><td>{{t 'docs_agents.t281'}} <code>{{t 'docs_agents.t80'}}</code> {{t 'docs_agents.t282'}} <code>{{t 'components.t108'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t82'}}</code></th><td>{{t 'docs_agents.t283'}} <code>{{t 'docs_agents.t84'}}</code>{{t 'docs_agents.t284'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t86'}}</code></th><td>{{t 'docs_agents.t285'}} <code>{{t 'docs_agents.t88'}}</code> {{t 'components.t696'}} <code>{{t 'docs_agents.t90'}}</code> {{t 'docs_agents.t286'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t91'}}</code></th><td>{{t 'docs_agents.t287'}} <code>{{t 'docs_agents.t93'}}</code>, <code>{{t 'docs_agents.t94'}}</code>{{t 'docs_agents.t95'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t96'}}</code></th><td>{{t 'docs_agents.t288'}} <code>{{t 'docs_agents.t96'}}</code>{{t 'docs_agents.t289'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t98'}}</code></th><td>{{t 'docs_agents.t290'}} <code>{{t 'docs_access.t157'}}</code>, <code>{{t 'docs_agents.t100'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t101'}}</code></th><td>{{t 'docs_agents.t291'}} <code>{{t 'docs_agents.t103'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t104'}}</code></th><td>{{t 'docs_agents.t292'}} <code>{{t 'components.t177'}}</code>{{t 'docs_agents.t293'}} <code>{{t 'components.t540'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t107'}}</code></th><td>{{t 'docs_agents.t294'}}<code>{{t 'docs_agents.t109'}}</code>{{t 'docs_agents.t295'}} <code>{{t 'docs_agents.t111'}}</code>, <code>&lt;{{t 'docs_agents.t112'}}</code>{{t 'docs_agents.t296'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t114'}}</code></th><td>{{t 'docs_agents.t297'}}<code>{{t 'docs_agents.t116'}}</code>{{t 'docs_agents.t298'}} <code>{{t 'docs_agents.t118'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t120'}}</code></th><td>{{t 'docs_agents.t299'}} <code>{{t 'components.t137'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t122'}}</code></th><td>{{t 'components.t700'}} <code>{{t 'docs_access.t26'}}</code>{{t 'docs_agents.t300'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t124'}}</code></th><td>{{t 'docs_agents.t301'}} <code>{{t 'docs_agents.t126'}}</code>, <code>{{t 'docs_access.t169'}}</code>{{t 'docs_agents.t302'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t128'}}</code></th><td>{{t 'docs_agents.t303'}} <code>{{t 'docs_agents.t130'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t131'}}</code></th><td>{{t 'docs_agents.t304'}} <code>&#123;&#123;{{t 'docs_agents.t305'}}&#125;&#125;</code>{{t 'docs_agents.t306'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t135'}}</code></th><td>{{t 'docs_agents.t307'}} <code>{{t 'docs_agents.t137'}}</code>{{t 'docs_agents.t308'}} <code>{{t 'docs_agents.t138'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t140'}}</code></th><td>{{t 'docs_agents.t309'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t142'}}</code></th><td><code>{{t 'docs_agents.t143'}}</code>, <code>{{t 'docs_agents.t144'}}</code>{{t 'docs_agents.t310'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t146'}}</code></th><td>{{t 'docs_agents.t311'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t148'}}</code></th><td>{{t 'docs_agents.t312'}} <code>{{t 'docs_agents.t150'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t151'}}</code></th><td>{{t 'docs_agents.t313'}} <code>{{t 'docs_agents.t153'}}</code>{{t 'docs_agents.t314'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t155'}}</code></th><td>{{t 'docs_agents.t315'}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="outils">{{t 'docs_agents.t316'}}</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t317'}}</th><th>{{t 'docs_agents.t159'}}</th><th>{{t 'docs_agents.t318'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t161'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code></td><td>{{t 'docs_agents.t319'}} <code>&#123;{{t 'docs_agents.t164'}}&#125;</code> {{t 'docs_agents.t320'}} <code>{{t 'docs_access.t539'}}</code> ; <code>{{t 'docs_agents.t167'}}</code> {{t 'docs_agents.t321'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t169'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code>, <code>{{t 'docs_agents.t170'}}</code></td><td>{{t 'docs_agents.t322'}}<code>{{t 'docs_access.t130'}}</code> {{t 'docs_agents.t323'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t173'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code></td><td>{{t 'docs_agents.t324'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t175'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code>, <code>{{t 'docs_agents.t176'}}</code> (<code>{{t 'docs_agents.t177'}}</code>, <code>{{t 'docs_agents.t178'}}</code>, <code>{{t 'docs_agents.t179'}}</code>)</td><td>{{t 'docs_agents.t325'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t181'}}</code></th><td><code>{{t 'components.t394'}}</code> {{t 'docs_agents.t326'}}<code>{{t 'docs_agents.t183'}}</code>{{t 'docs_agents.t327'}}</td><td>{{t 'docs_agents.t328'}} <code>{{t 'docs_agents.t25'}}&lt;{{t 'docs_agents.t257'}}</code>{{t 'docs_agents.t329'}}<code>{{t 'docs_agents.t187'}}</code> {{t 'components.t650'}} <code>{{t 'components.t334'}}</code>, <code>{{t 'docs_agents.t188'}}</code> {{t 'components.t650'}} <code>{{t 'components.t362'}}</code> {{t 'docs_agents.t330'}} <code>{{t 'components.t108'}}</code>{{t 'docs_agents.t331'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t191'}}</code></th><td><code>{{t 'docs_agents.t192'}}</code> {{t 'docs_agents.t332'}} <code>{{t 'components.t580'}}</code>{{t 'docs_agents.t333'}}</td><td>{{t 'docs_agents.t334'}} <code>{{t 'docs_agents.t161'}}</code> {{t 'docs_agents.t335'}} <code>&#123;{{t 'docs_agents.t197'}}&#125;</code>{{t 'docs_agents.t336'}}</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>{{t 'docs_agents.t169'}}</code>, <code>{{t 'docs_agents.t173'}}</code> {{t 'components.t696'}} <code>{{t 'docs_agents.t175'}}</code> {{t 'docs_agents.t337'}} <code>{{t 'docs_agents.t161'}}</code>.</p>
+
+<h2 id="composants">{{t 'docs_agents.t338'}}</h2>
+<p>{{t 'docs_agents.t339'}} <code>{{t 'components.t3'}}</code> {{t 'docs_agents.t340'}} <code>{{t 'docs_agents.t204'}}</code>{{t 'docs_agents.t341'}} <code>{{t 'components.t332'}}</code>{{t 'docs_agents.t342'}}</p>
+<p>{{t 'docs_agents.t343'}} <code>{{t 'docs_agents.t22'}}</code> {{t 'docs_agents.t344'}} <code>{{t 'docs_agents.t181'}}</code> {{t 'docs_agents.t345'}} <code>{{t 'docs_agents.t191'}}</code> {{t 'components.t819'}} <code>{{t 'docs_agents.t161'}}</code>{{t 'docs_agents.t346'}} <code>{{t 'docs_agents.t38'}}</code> {{t 'docs_agents.t347'}}</p>
+
+<h2 id="consigne">{{t 'docs_agents.t348'}}</h2>
+<p>{{t 'docs_agents.t349'}}</p>
+{{#code text}}
+Écris cette application en Lingot dans le dossier app/.
+Lis d'abord lingot://spec puis lingot://exemples/notes,
+et la recette qui correspond à chaque besoin (lingot://recettes/...).
+Pour l'interface, lis lingot://ui et demande à ui_component la fiche
+de chaque composant que tu emploies.
+Lance lingot_check après chaque modification et corrige d'après le champ fix ;
+lingot://erreurs/<code> détaille une erreur.
+Quand lingot_check ne rend plus d'erreur, sers l'application avec lingot_dev
+et essaie chaque exigence par HTTP.
+{{/code}}
+<p>{{t 'docs_agents.t350'}} <a href="/poc/">{{t 'docs_agents.t215'}}</a>{{t 'docs_agents.t351'}}</p>
+
+<h2 id="agents-md">{{t 'docs_agents.t352'}} <code>{{t 'docs_agents.t217'}}</code> {{t 'docs_agents.t353'}}</h2>
+<p>{{t 'docs_agents.t354'}} <code>{{t 'docs_agents.t220'}}</code> {{t 'docs_agents.t355'}} <code>{{t 'docs_access.t467'}}</code>{{t 'docs_agents.t356'}} <code>{{t 'docs_agents.t217'}}</code> {{t 'docs_agents.t357'}} <code>{{t 'docs_agents.t224'}}</code> {{t 'docs_agents.t358'}}</p>
+{{#code text}}
+# Agents
+
+Application Lingot : source dans app/, compilée par le binaire lingot.
+
+- Brancher le MCP : claude mcp add lingot -- lingot mcp
+  (ailleurs : serveur local, commande lingot, argument mcp).
+- Lire lingot://spec, lingot://exemples/notes, puis lingot://ui pour l'interface.
+- Cycle : lingot check app après chaque modification (suivre chaque fix),
+  puis lingot dev app pour essayer par HTTP.
+
+Règles d'or :
+- Refus par défaut : chaque vue et chaque action a sa policy.
+- Aucun <script> : formulaires lingot-action, liens, lingot-live.
+- Composants par ui="..." (fiche : outil ui_component), classes Tailwind
+  du sous-ensemble (outil ui_class), jamais de classe ui-* écrite.
+{{/code}}
+<p>{{t 'docs_agents.t359'}} <code>{{t 'docs_agents.t224'}}</code>{{t 'docs_agents.t360'}} <code>{{t 'docs_agents.t228'}}</code>.</p>
+
+<h2 id="relire">{{t 'docs_agents.t361'}}</h2>
+<p>{{t 'docs_agents.t362'}}</p>
+<ul>
+<li><strong>{{t 'docs_agents.t363'}}</strong> <code>{{t 'docs_access.t496'}}</code> {{t 'docs_agents.t364'}}<code>{{t 'docs_access.t113'}}</code>{{t 'docs_agents.t365'}} <a href="/docs/access/#relire">{{t 'docs_agents.t366'}}</a>.</li>
+<li><strong>{{t 'docs_agents.t367'}}</strong> <code>{{t 'docs_agents.t236'}} &lt;{{t 'docs_agents.t368'}}</code> {{t 'docs_agents.t369'}}</li>
+</ul>
+<p class="next"><a href="/docs/commands/">{{t 'docs_agents.t370'}}</a></p></article><nav class="toc" aria-label="{{t 'docs_access.t919'}}"><p>{{t 'docs_access.t919'}}</p><ul><li><a href="#brancher">{{t 'docs_agents.t242'}}</a></li><li><a href="#ressources">{{t 'docs_agents.t248'}}</a></li><li><a href="#outils">{{t 'docs_agents.t316'}}</a></li><li><a href="#composants">{{t 'docs_agents.t338'}}</a></li><li><a href="#consigne">{{t 'docs_agents.t348'}}</a></li><li><a href="#agents-md">{{t 'docs_agents.t371'}}</a></li><li><a href="#relire">{{t 'docs_agents.t361'}}</a></li></ul></nav></div>{{else}}<div class="doc"><nav class="docnav" aria-label="{{t 'site.doc_nav'}}"><p>{{t 'site.doc_nav'}}</p><ul><li><a href="/docs/">{{t 'docs_access.t1'}}</a></li><li><a href="/docs/language/">{{t 'docs_access.t2'}}</a></li><li><a href="/docs/interface/">{{t 'docs_access.t3'}}</a></li><li><a href="/docs/access/">{{t 'docs_access.t4'}}</a></li><li><a href="/docs/data/">{{t 'docs_access.t5'}}</a></li><li><a href="/docs/runtime/">{{t 'docs_access.t6'}}</a></li><li><a href="/docs/agents/" aria-current="page">{{t 'docs_access.t7'}}</a></li><li><a href="/docs/commands/">{{t 'docs_access.t8'}}</a></li></ul></nav><article class="prose"><h1>{{t 'docs_access.t7'}}</h1><p class="lede">{{t 'docs_agents.t1'}}</p>
+
+<div class="callout"><p>{{t 'docs_agents.t2'}}</p></div>
+
+<h2 id="connect">{{t 'docs_agents.t3'}}</h2>
+<p>{{t 'docs_agents.t4'}} <code>{{t 'docs_agents.t5'}}</code>{{t 'docs_agents.t6'}}</p>
+{{#code sh}}
+claude mcp add lingot -- /path/to/lingot mcp
+{{/code}}
+<p>{{t 'docs_agents.t7'}} <code>{{t 'docs_agents.t8'}}</code> {{t 'docs_agents.t9'}} <code>{{t 'docs_agents.t10'}}</code>:</p>
+{{#code text}}
+{
+  "mcpServers": {
+    "lingot": { "command": "/path/to/lingot", "args": ["mcp"] }
+  }
+}
+{{/code}}
+<p>{{t 'docs_agents.t11'}}</p>
+
+<h2 id="resources">{{t 'docs_agents.t12'}}</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t13'}}</th><th>{{t 'docs_agents.t14'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t15'}}</code></th><td>{{t 'docs_agents.t16'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t17'}}</code></th><td>{{t 'docs_agents.t18'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t19'}}&lt;{{t 'docs_agents.t20'}}</code></th><td>{{t 'docs_agents.t21'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t22'}}</code></th><td>{{t 'docs_agents.t23'}} <code>{{t 'components.t3'}}</code> {{t 'docs_agents.t24'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t25'}}&lt;{{t 'docs_agents.t26'}}</code></th><td>{{t 'docs_agents.t27'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t28'}}</code></th><td>{{t 'docs_agents.t29'}}<code>&#123;{{t 'docs_agents.t30'}}&#125;-&#123;{{t 'docs_agents.t31'}}&#125;</code>{{t 'docs_agents.t32'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t33'}}&lt;{{t 'docs_agents.t34'}}</code></th><td>{{t 'docs_agents.t35'}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3 id="recipes">{{t 'docs_agents.t36'}}</h3>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t37'}}</th><th>{{t 'docs_agents.t14'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t38'}}</code></th><td>{{t 'docs_agents.t39'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t40'}}</code></th><td><code>{{t 'components.t3'}}</code>{{t 'docs_agents.t41'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t42'}}</code></th><td>{{t 'docs_agents.t43'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t44'}}</code></th><td>{{t 'docs_agents.t45'}} <code>{{t 'components.t488'}}</code>{{t 'docs_agents.t46'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t47'}}</code>, <code>{{t 'docs_agents.t48'}}</code></th><td>{{t 'components.t48'}} <code>&lt;{{t 'components.t524'}}</code>{{t 'docs_agents.t49'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t50'}}</code></th><td>{{t 'docs_agents.t51'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t52'}}</code></th><td>{{t 'docs_agents.t53'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t54'}}</code></th><td>{{t 'docs_agents.t55'}} <code>{{t 'docs_agents.t56'}}</code> {{t 'components.t190'}} <code>{{t 'docs_agents.t57'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t58'}}</code></th><td><code>{{t 'docs_agents.t59'}}</code> {{t 'docs_agents.t60'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t61'}}</code></th><td>{{t 'docs_agents.t62'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t63'}}</code></th><td>{{t 'docs_agents.t64'}} <code>{{t 'docs_agents.t65'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t66'}}</code></th><td>{{t 'docs_agents.t67'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t68'}}</code></th><td>{{t 'docs_agents.t69'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t70'}}</code></th><td>{{t 'docs_agents.t71'}} <code>{{t 'docs_agents.t72'}}</code>, <code>{{t 'docs_access.t450'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t73'}}</code></th><td><code>{{t 'docs_agents.t74'}}</code>{{t 'docs_agents.t75'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t76'}}</code></th><td>{{t 'docs_agents.t77'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t78'}}</code></th><td>{{t 'docs_agents.t79'}} <code>{{t 'docs_agents.t80'}}</code> {{t 'docs_agents.t81'}} <code>{{t 'components.t108'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t82'}}</code></th><td>{{t 'docs_agents.t83'}} <code>{{t 'docs_agents.t84'}}</code>{{t 'docs_agents.t85'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t86'}}</code></th><td>{{t 'docs_agents.t87'}} <code>{{t 'docs_agents.t88'}}</code> {{t 'docs_agents.t89'}} <code>{{t 'docs_agents.t90'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t91'}}</code></th><td>{{t 'docs_agents.t92'}} <code>{{t 'docs_agents.t93'}}</code>, <code>{{t 'docs_agents.t94'}}</code>{{t 'docs_agents.t95'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t96'}}</code></th><td><code>{{t 'docs_agents.t96'}}</code> {{t 'docs_agents.t97'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t98'}}</code></th><td>{{t 'docs_agents.t99'}} <code>{{t 'docs_access.t157'}}</code>, <code>{{t 'docs_agents.t100'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t101'}}</code></th><td>{{t 'docs_agents.t102'}} <code>{{t 'docs_agents.t103'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t104'}}</code></th><td>{{t 'docs_agents.t105'}} <code>{{t 'components.t177'}}</code> {{t 'docs_agents.t106'}} <code>{{t 'components.t540'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t107'}}</code></th><td>{{t 'docs_agents.t108'}}<code>{{t 'docs_agents.t109'}}</code>{{t 'docs_agents.t110'}} <code>{{t 'docs_agents.t111'}}</code>, <code>&lt;{{t 'docs_agents.t112'}}</code>{{t 'docs_agents.t113'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t114'}}</code></th><td>{{t 'docs_agents.t115'}}<code>{{t 'docs_agents.t116'}}</code>{{t 'docs_agents.t117'}} <code>{{t 'docs_agents.t118'}}</code> {{t 'docs_agents.t119'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t120'}}</code></th><td>{{t 'docs_agents.t121'}} <code>{{t 'components.t137'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t122'}}</code></th><td><code>{{t 'docs_access.t26'}}</code> {{t 'docs_agents.t123'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t124'}}</code></th><td>{{t 'docs_agents.t125'}} <code>{{t 'docs_agents.t126'}}</code>, <code>{{t 'docs_access.t169'}}</code>{{t 'docs_agents.t127'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t128'}}</code></th><td>{{t 'docs_agents.t129'}} <code>{{t 'docs_agents.t130'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t131'}}</code></th><td>{{t 'docs_agents.t132'}} <code>&#123;&#123;{{t 'docs_agents.t133'}}&#125;&#125;</code>{{t 'docs_agents.t134'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t135'}}</code></th><td>{{t 'docs_agents.t136'}} <code>{{t 'docs_agents.t137'}}</code>, <code>{{t 'docs_agents.t138'}}</code> {{t 'docs_agents.t139'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t140'}}</code></th><td>{{t 'docs_agents.t141'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t142'}}</code></th><td><code>{{t 'docs_agents.t143'}}</code>, <code>{{t 'docs_agents.t144'}}</code>{{t 'docs_agents.t145'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t146'}}</code></th><td>{{t 'docs_agents.t147'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t148'}}</code></th><td>{{t 'docs_agents.t149'}} <code>{{t 'docs_agents.t150'}}</code>.</td></tr>
+<tr><th><code>{{t 'docs_agents.t151'}}</code></th><td>{{t 'docs_agents.t152'}} <code>{{t 'docs_agents.t153'}}</code>{{t 'docs_agents.t154'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t155'}}</code></th><td>{{t 'docs_agents.t156'}}</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2 id="tools">{{t 'docs_agents.t157'}}</h2>
+<div class="table-scroll">
+<table>
+<thead><tr><th>{{t 'docs_agents.t158'}}</th><th>{{t 'docs_agents.t159'}}</th><th>{{t 'docs_agents.t160'}}</th></tr></thead>
+<tbody>
+<tr><th><code>{{t 'docs_agents.t161'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code></td><td>{{t 'docs_agents.t163'}} <code>&#123;{{t 'docs_agents.t164'}}&#125;</code>{{t 'docs_agents.t165'}} <code>{{t 'docs_access.t539'}}</code> {{t 'docs_agents.t166'}} <code>{{t 'docs_agents.t167'}}</code> {{t 'docs_agents.t168'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t169'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code>, <code>{{t 'docs_agents.t170'}}</code></td><td>{{t 'docs_agents.t171'}}<code>{{t 'docs_access.t130'}}</code> {{t 'docs_agents.t172'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t173'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code></td><td>{{t 'docs_agents.t174'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t175'}}</code></th><td><code>{{t 'docs_agents.t162'}}</code>, <code>{{t 'docs_agents.t176'}}</code> (<code>{{t 'docs_agents.t177'}}</code>, <code>{{t 'docs_agents.t178'}}</code>, <code>{{t 'docs_agents.t179'}}</code>)</td><td>{{t 'docs_agents.t180'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t181'}}</code></th><td><code>{{t 'components.t394'}}</code>{{t 'docs_agents.t182'}}<code>{{t 'docs_agents.t183'}}</code>{{t 'docs_agents.t184'}}</td><td>{{t 'docs_agents.t185'}} <code>{{t 'docs_agents.t25'}}&lt;{{t 'docs_agents.t26'}}</code>{{t 'docs_agents.t186'}}<code>{{t 'docs_agents.t187'}}</code> {{t 'components.t101'}} <code>{{t 'components.t334'}}</code>, <code>{{t 'docs_agents.t188'}}</code> {{t 'components.t101'}} <code>{{t 'components.t362'}}</code> {{t 'docs_agents.t189'}} <code>{{t 'components.t108'}}</code>{{t 'docs_agents.t190'}}</td></tr>
+<tr><th><code>{{t 'docs_agents.t191'}}</code></th><td><code>{{t 'docs_agents.t192'}}</code>{{t 'docs_agents.t193'}} <code>{{t 'components.t580'}}</code>{{t 'docs_agents.t194'}}</td><td>{{t 'docs_agents.t195'}} <code>{{t 'docs_agents.t161'}}</code> {{t 'docs_agents.t196'}} <code>&#123;{{t 'docs_agents.t197'}}&#125;</code>{{t 'docs_agents.t198'}}</td></tr>
+</tbody>
+</table>
+</div>
+<p><code>{{t 'docs_agents.t169'}}</code>, <code>{{t 'docs_agents.t173'}}</code> {{t 'components.t190'}} <code>{{t 'docs_agents.t175'}}</code> {{t 'docs_agents.t199'}} <code>{{t 'docs_agents.t161'}}</code> {{t 'docs_agents.t200'}}</p>
+
+<h2 id="components">{{t 'docs_agents.t201'}}</h2>
+<p>{{t 'docs_agents.t202'}} <code>{{t 'components.t3'}}</code> {{t 'docs_agents.t203'}} <code>{{t 'docs_agents.t204'}}</code>{{t 'docs_agents.t205'}} <code>{{t 'components.t332'}}</code>{{t 'docs_agents.t206'}}</p>
+<p>{{t 'docs_agents.t207'}} <code>{{t 'docs_agents.t22'}}</code> {{t 'docs_agents.t208'}} <code>{{t 'docs_agents.t181'}}</code> {{t 'docs_agents.t209'}} <code>{{t 'docs_agents.t191'}}</code> {{t 'docs_agents.t210'}} <code>{{t 'docs_agents.t161'}}</code>{{t 'docs_access.t245'}} <code>{{t 'docs_agents.t38'}}</code> {{t 'docs_agents.t211'}}</p>
+
+<h2 id="prompt">{{t 'docs_agents.t212'}}</h2>
+<p>{{t 'docs_agents.t213'}}</p>
+{{#code text}}
+Write this application in Lingot in the app/ folder.
+First read lingot://spec, then lingot://exemples/notes,
+and the recipe that matches each need (lingot://recettes/...).
+For the interface, read lingot://ui and ask ui_component for the sheet
+of each component you use.
+Run lingot_check after every change and fix what the fix field says;
+lingot://erreurs/<code> details an error.
+When lingot_check returns no error, serve the application with lingot_dev
+and try every requirement over HTTP.
+{{/code}}
+<p>{{t 'docs_agents.t214'}} <a href="/poc/">{{t 'docs_agents.t215'}}</a>{{t 'docs_agents.t216'}}</p>
+
+<h2 id="agents-md">{{t 'docs_access.t53'}} <code>{{t 'docs_agents.t217'}}</code> {{t 'docs_agents.t218'}}</h2>
+<p>{{t 'docs_agents.t219'}} <code>{{t 'docs_agents.t220'}}</code> {{t 'docs_agents.t221'}} <code>{{t 'docs_access.t467'}}</code>{{t 'docs_agents.t222'}} <code>{{t 'docs_agents.t217'}}</code> {{t 'docs_agents.t223'}} <code>{{t 'docs_agents.t224'}}</code> {{t 'docs_agents.t225'}}</p>
+{{#code text}}
+# Agents
+
+Lingot application: source in app/, compiled by the lingot binary.
+
+- Connect the MCP server: claude mcp add lingot -- lingot mcp
+  (elsewhere: a local server, command lingot, argument mcp).
+- Read lingot://spec, lingot://exemples/notes, then lingot://ui for the interface.
+- Loop: lingot check app after every change (follow each fix),
+  then lingot dev app to try it over HTTP.
+
+Golden rules:
+- Denied by default: every view and every action has its policy.
+- No <script>: lingot-action forms, links, lingot-live.
+- Components through ui="..." (sheet: ui_component tool), Tailwind classes
+  of the subset (ui_class tool), never a hand-written ui-* class.
+{{/code}}
+<p>{{t 'docs_agents.t226'}} <code>{{t 'docs_agents.t224'}}</code>{{t 'docs_agents.t227'}} <code>{{t 'docs_agents.t228'}}</code>.</p>
+
+<h2 id="review">{{t 'docs_agents.t229'}}</h2>
+<p>{{t 'docs_agents.t230'}}</p>
+<ul>
+<li><strong>{{t 'docs_agents.t231'}}</strong> <code>{{t 'docs_access.t496'}}</code> {{t 'docs_agents.t232'}}<code>{{t 'docs_access.t113'}}</code>{{t 'docs_agents.t233'}} <a href="/docs/access/#review">{{t 'docs_agents.t234'}}</a>.</li>
+<li><strong>{{t 'docs_agents.t235'}}</strong> <code>{{t 'docs_agents.t236'}} &lt;{{t 'docs_agents.t237'}}</code> {{t 'docs_agents.t238'}}</li>
+</ul>
+<p class="next"><a href="/docs/commands/">{{t 'docs_agents.t239'}}</a></p></article><nav class="toc" aria-label="{{t 'docs_access.t543'}}"><p>{{t 'docs_access.t543'}}</p><ul><li><a href="#connect">{{t 'docs_agents.t3'}}</a></li><li><a href="#resources">{{t 'docs_agents.t12'}}</a></li><li><a href="#tools">{{t 'docs_agents.t157'}}</a></li><li><a href="#components">{{t 'docs_agents.t201'}}</a></li><li><a href="#prompt">{{t 'docs_agents.t212'}}</a></li><li><a href="#agents-md">{{t 'docs_agents.t240'}}</a></li><li><a href="#review">{{t 'docs_agents.t229'}}</a></li></ul></nav></div>{{/if}}

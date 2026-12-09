@@ -1,0 +1,36 @@
+# Lingot
+
+> Lingot is a fullstack web framework whose source is written by AI agents and compiled into a single Rust binary. An application is SQL for the data (tables, views, actions, access rules) and HTML for the pages; `lingot check` refuses anything outside the language, with an error code, a position and a proposed fix. Version 0.0.1, a first draft: not for production.
+
+The binary serves the application (HTTP, redb storage, no JavaScript written by the application) and also ships an MCP server that teaches the language to an agent. The site is in English at the root and in French under /fr/.
+
+## Docs
+
+- [Get started](https://lingot.run/docs/): Build Lingot, serve the example application, then write a first application: table, view, action, access rule, page.
+- [The language](https://lingot.run/docs/language/): Types, tables, views, expressions, actions, access rules, pages and templates: what the source of a Lingot application may contain.
+- [Interface components](https://lingot.run/docs/interface/): The reference of Lingot's interface components: the [ui] section, every component and its options, the checked rules and their error codes, the JavaScript modules, the themes, sorting and pagination, the icons and the limits.
+- [Access and accounts](https://lingot.run/docs/access/): Access rules, write control, authority tables, inserts, sign-up and login inside an action, passwords, API tokens, login limits and identity providers (OIDC).
+- [Data and API](https://lingot.run/docs/data/): Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search and budgets.
+- [Live, operator, jobs](https://lingot.run/docs/runtime/): Pages updated live with no JavaScript to write, routes reserved for whoever runs the application, an adjustable clock, scheduled actions, outgoing HTTP calls, batched writes and production monitoring.
+- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools.
+- [Commands and production](https://lingot.run/docs/commands/): The commands of the lingot binary, the lingot.toml configuration, schema migrations, CSV data import and export, backups and what to know before serving an application.
+
+## Components
+
+- [Components catalog](https://lingot.run/components/): Lingot's interface components rendered for real: forms, buttons, messages, dialogs, menus, tabs, sortable table, icons and the four themes, with their template, their options and what the compiler checks.
+- [Interface components reference](https://lingot.run/docs/interface/): the `[ui]` section, every component and its options, checked rules and error codes, JavaScript modules, themes, sorting and pagination, icons.
+- [Live showcase](https://ui.lingot.run/): the `examples/ui` application, with its JavaScript modules.
+
+## MCP server
+
+The binary speaks MCP over standard input and output: `lingot mcp`. With Claude Code: `claude mcp add lingot -- /path/to/lingot mcp`. With another client, declare a local server with the command `lingot` and the argument `mcp`. It serves the specification (`lingot://spec`, read first), a complete example (`lingot://exemples/notes`), recipes (`lingot://recettes/<topic>`, `interface`, `interface-riche`, `icones` and `tableau` for the components) and one sheet per error code (`lingot://erreurs/<code>`), and the tools `lingot_check`, `lingot_explain`, `lingot_access` and `lingot_dev`. Resources are written in French; compiler messages are in English.
+
+- [Connect an agent](https://lingot.run/docs/agents/): Lingot's MCP server gives an AI agent the language specification, a complete example, thirty-nine recipes, the catalog of interface components, one sheet per error and the checking tools.
+
+## Optional
+
+- [Live demos](https://lingot.run/demos/): A booking app, a social network, shared notebooks and the POC to-do app, written in Lingot by AI agents and served online. Create an account and try them.
+- [POC](https://lingot.run/poc/): Two AI agents, the same requirements, a hidden suite of 95 tests and a load campaign on one million tasks. Results, protocol and limitations.
+- [Progress](https://lingot.run/progress/): What is done, what is in progress and what remains before a complete framework, updated with every delivery.
+- [Source code](https://github.com/e-xiste/lingot): MIT license.
+- [Documentation in French](https://lingot.run/fr/docs/)

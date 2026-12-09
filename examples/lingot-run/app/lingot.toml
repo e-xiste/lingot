@@ -1,0 +1,25 @@
+name = "lingot-run"
+
+# lingot.run réécrit en Lingot (9 décembre 2026) : les pages de site/pages,
+# converties par tools/import.py. Anglais à la racine, français sous /fr/.
+[server]
+port = 8102
+# Derrière un mandataire (Cloudflare, Caddy, nginx) : un saut.
+proxies = 1
+
+# Aucun compte : la page de connexion exigée est l'accueil.
+[auth]
+login_page = "/"
+
+[data]
+path = "data/lingot-run.redb"
+
+[i18n]
+languages = "en fr"
+path = true
+
+# L'adresse publique : liens canonical, hreflang, sitemap. À changer pour
+# un autre domaine, puis relancer tools/import.py (robots.txt, llms.txt).
+[seo]
+origin = "https://lingot.run"
+sitemap = true
