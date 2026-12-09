@@ -97,13 +97,8 @@ impl PageCache {
 
     /// Nombre d'entrées gardées (tests).
     #[cfg(test)]
-    pub fn len(&self) -> usize {
+    fn count(&self) -> usize {
         self.inner.lock().unwrap_or_else(|p| p.into_inner()).entries.len()
-    }
-
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.len() == 0
     }
 }
 
@@ -142,7 +137,7 @@ mod tests {
                 Entry::new("ab".into(), Bytes::from_static(b"x"), None, 0),
             );
         }
-        assert_eq!(c.len(), MAX_ENTRIES);
+        assert_eq!(c.count(), MAX_ENTRIES);
         // Une écriture rend tout échu : la place revient.
         c.put(
             "new".into(),
@@ -150,7 +145,7 @@ mod tests {
             60,
             Entry::new("ab".into(), Bytes::from_static(b"x"), None, 0),
         );
-        assert_eq!(c.len(), 1);
+        assert_eq!(c.count(), 1);
         let big = Bytes::from(vec![0u8; MAX_BYTES + 1]);
         c.put("big".into(), 2, 60, Entry::new("ab".into(), big, None, 0));
         assert!(c.get("big", 2).is_none());

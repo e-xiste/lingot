@@ -2930,6 +2930,7 @@ Deux lots : les défauts du rapport du testeur n° 52 (`essais/rapport-testeur-5
 **Tests modifiés délibérément (changements de règle).**
 - `crates/lingot-check/tests/secret_fields.rs`, `a_field_type_is_read_as_the_browser_reads_it` : `<button type="submit" type="submit">` était admis ; il est refusé (**E0501**) par la règle Mo1 (tout attribut répété). Le test vérifie maintenant ce refus.
 - `crates/lingot-web/tests/site.rs`, `a_cached_page_is_public_revalidated_and_sets_no_cookie` : `Cache-Control` attendu `public, max-age=3600` → `public, max-age=0, must-revalidate, s-maxage=3600` (point 2).
+- `crates/lingot-web/src/app.rs`, test unitaire `a_response_that_sets_a_cookie_is_never_public` : même `Cache-Control` attendu ; il bâtit la réponse par `keep_page`, `cached_page` prenant maintenant la réponse gardée (sa garde, un cookie ramène à `no-store`, est inchangée).
 - Aucun autre ; `rapport_47.rs` attend toujours « attribute `commandfor` is written twice » : le message garde cette forme, l'élément est dans la correction.
 
 **Tests ajoutés.** `crates/lingot-check/tests/rapport_52.rs` (Mo1, m1, m2, B4, B5, B6), `crates/lingot-web/tests/rapport_52.rs` (m3, m4, B1, B2 et B3 ensemble, B4 à B7 sur un site par langue), `lingot_web::pagecache::tests` (2), `lingot_web::text::tests::dot_segments_are_read_as_the_browser_reads_them`.

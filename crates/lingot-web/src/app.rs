@@ -607,7 +607,8 @@ fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
 /// (`s-maxage`) ; le navigateur la revalide à chaque usage (`max-age=0,
 /// must-revalidate`), 304 tant qu'elle n'a pas changé : un redéploiement
 /// se voit tout de suite, sauf à travers un CDN qui la garde encore.
-fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry, program: &Program) -> Resp {
+/// `Content-Language` est posé par l'appelant, qui connaît le programme.
+fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry) -> Resp {
     let gzip = page.gzip.as_ref().filter(|_| accepts_gzip(headers));
     let etag = if gzip.is_some() {
         format!("\"{}-gz\"", page.hex)
@@ -632,7 +633,6 @@ fn cached_page(headers: &HeaderMap, secs: u32, page: &crate::pagecache::Entry, p
             None => *r.body_mut() = Full::new(page.body.clone()),
         }
     }
-    content_language(program, page.lang, &mut r);
     let h = r.headers_mut();
     h.insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
     if let Ok(v) = HeaderValue::from_str(&format!("public, max-age=0, must-revalidate, s-maxage={secs}")) {
@@ -2713,7 +2713,9 @@ impl App {
         if let (Some(secs), Some(key)) = (page.cache, &cache_key)
             && let Some(kept) = live.page_cache.get(key, generation)
         {
-            return cached_page(headers, secs, &kept, program);
+            let mut resp = cached_page(headers, secs, &kept);
+            content_language(program, kept.lang, &mut resp);
+            return resp;
         }
         let Loaded {
             client,
@@ -2818,7 +2820,8 @@ impl App {
         if let (Some(secs), Some(key)) = (page.cache, cache_key) {
             // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
             let kept = keep_page(body, lang);
-            let resp = cached_page(headers, secs, &kept, program);
+            let mut resp = cached_page(headers, secs, &kept);
+            content_language(program, kept.lang, &mut resp);
             live.page_cache.put(key, generation, secs, kept);
             return resp;
         }
@@ -4644,11 +4647,14 @@ mod tests {
     #[test]
     fn a_response_that_sets_a_cookie_is_never_public() {
         let headers = HeaderMap::new();
-        let mut r = cached_page(&headers, 300, "<p>page</p>".into(), |_| {});
-        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        // Rapport n° 52, B2 : `s-maxage` pour le cache partagé, le
+        // navigateur revalide (règle changée, notée dans les décisions).
+        let mut r = cached_page(&headers, 300, &keep_page("<p>page</p>".into(), 0));
+        let public = "public, max-age=0, must-revalidate, s-maxage=300";
+        assert_eq!(r.headers()[header::CACHE_CONTROL], public);
         assert!(r.headers().contains_key(header::ETAG));
         never_public_with_cookie(&mut r);
-        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        assert_eq!(r.headers()[header::CACHE_CONTROL], public);
         set_cookie(&mut r, SESSION_COOKIE, "token", 3600, true);
         never_public_with_cookie(&mut r);
         assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
