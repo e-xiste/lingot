@@ -48,7 +48,7 @@
 <li><span class="tag tag-done">Done</span>Translations: per-language catalogs checked at compile time, plurals, dates and numbers written for the language.</li>
 <li><span class="tag tag-done">Done</span>Document exports: CSV of a list, printable documents through the browser.</li>
 <li><span class="tag tag-now">In progress</span>Interface components after ExhaustiveUI: theme, forms, icons, dialog, menu, tabs, accordion, tooltip, drawer, toast, filtered list, sortable paged data table, breadcrumb, steps, progress, calendar, Aura, Lara, Material and Nora themes; a Tailwind 4 subset; weight and SEO budgets. Four slices delivered.</li>
-<li><span class="tag tag-done">Done</span>Public sites and SEO: the language in the path with <code>hreflang</code>, one template per language, pages a CDN keeps in cache, compressed once, files served at the root, a sitemap, an application's own 404 page, code block highlighting. Proof: lingot.run rewritten in Lingot runs at <a href="https://site.lingot.run/">site.lingot.run</a>.</li>
+<li><span class="tag tag-done">Done</span>Public sites and SEO: the language in the path with <code>hreflang</code>, one template per language, pages a CDN keeps in cache, compressed once, files served at the root, a sitemap, an application's own 404 page, code block highlighting. Proof: this site, lingot.run, is served by Lingot since December 10, 2026.</li>
 <li><span class="tag tag-now">In progress</span>Rich interface: forms without a reload, autosave, components shipped by Lingot (editable tables, text editor, pickers).</li>
 <li><span class="tag tag-done">Done</span>Defects found by the POC: faulty field readable in a template, 403 page inside the layout.</li>
 </ul>
@@ -95,6 +95,8 @@
 <div class="wrap text">
 <h2 class="bar-purple">Changelog</h2>
 <dl class="log">
+<dt>December 10, 2026</dt>
+<dd><p><strong>lingot.run is served by Lingot.</strong> The pages you are reading now come from the <code>lingot</code> binary: a 13-page application in two languages, with no table and no action, behind Caddy, with Cloudflare in front keeping them cached as long as Lingot says (<code>s-maxage</code>, <code>ETag</code>). Same addresses, same text; <code>www</code> and the former trial address redirect here. The footer says so: “Powered by Lingot”.</p></dd>
 <dt>December 9, 2026</dt>
 <dd><p><strong>Production: TLS and zero-downtime upgrade.</strong> <code>[server] tls_cert</code> and <code>tls_key</code> serve HTTPS directly, with redirect, HSTS and certificate reload without restart; behind Caddy or a CDN remains the recommended case. A new binary or source takes over on <code>SIGUSR2</code> (<code>systemctl reload</code>): the ports pass to the new process without being closed, the old one finishes its requests and closes the database. A wait of 32 to 56 ms, even on a million rows; ten upgrades under continuous load, zero failed requests, zero lost writes. A source that does not compile or a changed schema leaves the old one serving. No dependency added.</p></dd>
 <dd><p><strong>Rich interface counter-test (report no. 54).</strong> The security of the new submission holds: no CSRF bypass, no cross-site reading, no cached fragment. Fixed: autosave no longer overwrites another tab's text (the response carries the page read right after the write); only the network and a 502–504 trigger retries, bounded; an expired session, a deleted row or a text too long each have their message; input is no longer lost; after a conflict, the current version shows and the input stays beside it. 102 browser tests.</p></dd>

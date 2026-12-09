@@ -104,7 +104,7 @@ LANGS = {
         "skip": "Skip to content",
         "switch": ("fr", "Français", "FR"),
         "foot": ["Documentation", "Components", "Live demos", "POC and measurements", "Progress", "Source code", "MIT license"],
-        "foot_note": "Lingot is a first draft, version 0.0.1. This site is HTML and CSS, with no JavaScript.",
+        "foot_note": "Powered by Lingot: this site is a Lingot application, served by the lingot binary as HTML and CSS, with no JavaScript. Lingot is a first draft, version 0.0.1.",
     },
     "fr": {
         "prefix": "/fr",
@@ -127,7 +127,7 @@ LANGS = {
         "skip": "Aller au contenu",
         "switch": ("en", "English", "EN"),
         "foot": ["Documentation", "Composants", "Démos en ligne", "POC et mesures", "Avancement", "Code source", "Licence MIT"],
-        "foot_note": "Lingot est un premier jet, version 0.0.1. Ce site est du HTML et du CSS, sans JavaScript.",
+        "foot_note": "Propulsé par Lingot : ce site est une application Lingot, servie par le binaire lingot en HTML et CSS, sans JavaScript. Lingot est un premier jet, version 0.0.1.",
     },
 }
 

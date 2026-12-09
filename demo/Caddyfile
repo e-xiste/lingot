@@ -109,15 +109,21 @@ ui.lingot.run {
 	}
 }
 
-# lingot.run réécrit en Lingot : ses liens canonical pointent vers https://lingot.run.
-site.lingot.run {
-	encode zstd gzip
-	header X-Robots-Tag "noindex, nofollow"
+# lingot.run, servi par Lingot (examples/lingot-run) depuis le 10 décembre 2026.
+# Cloudflare est devant (enregistrements proxifiés, SSL « Full ») et garde les
+# pages en cache selon le s-maxage que Lingot écrit. Le certificat d'origine est
+# celui de la CA interne de Caddy, que le mode « Full » accepte.
+# L'adresse du visiteur vient de CF-Connecting-IP : une requête qui contourne
+# Cloudflare peut la forger, ce qui ne change rien pour un site sans compte ni
+# action.
+lingot.run {
+	tls internal
 	request_body {
 		max_size 64KB
 	}
 	reverse_proxy 127.0.0.1:8806 {
 		header_up X-Forwarded-Proto https
+		header_up X-Forwarded-For {http.request.header.CF-Connecting-IP}
 	}
 	log {
 		output file /var/log/caddy/lingot-poc-access.log {
@@ -126,4 +132,14 @@ site.lingot.run {
 		}
 		format json
 	}
+}
+
+www.lingot.run {
+	tls internal
+	redir https://lingot.run{uri} 308
+}
+
+# L'ancienne adresse de l'essai mène au site.
+site.lingot.run {
+	redir https://lingot.run{uri} 308
 }

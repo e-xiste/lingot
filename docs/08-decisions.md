@@ -3077,3 +3077,14 @@ Le testeur n° 54 (`essais/rapport-testeur-54.md`) n'a trouvé aucun contourneme
 **Non fait.** Les deux régions `status` qui annoncent une notification (observation du testeur) ; le rythme des annonces de sauvegarde ; la mémoire de session (inutile sans rechargement).
 
 **Dépendances.** Aucune.
+
+## lingot.run servi par Lingot (10 décembre 2026)
+
+À la demande du propriétaire, lingot.run n'est plus servi par le Worker statique : c'est l'application `examples/lingot-run` (pages de `site/pages` converties par `tools/import.py`), dans l'image des démos, service `site` (127.0.0.1:8806 sur mutu-1), derrière Caddy. Le pied de page dit « Propulsé par Lingot » (« Powered by Lingot »).
+
+- **Cloudflare reste devant.** `lingot.run` et `www.lingot.run` sont des enregistrements A proxifiés vers le serveur ; les domaines personnalisés du Worker sont retirés. Une règle de cache (`http_request_cache_settings`, `http.host eq "lingot.run"`, TTL selon l'origine) rend le HTML cacheable : Cloudflare suit le `s-maxage=3600` et l'`ETag` que Lingot écrit, et le navigateur revalide (`max-age=0`). Une page en cache répond en une cinquantaine de millisecondes ; Lingot n'est sollicité qu'à l'expiration. Les 404 restent `no-store`.
+- **Certificat d'origine** : CA interne de Caddy (`tls internal`), accepté par le mode SSL « Full » de la zone. Si la zone passe en « Full (strict) », il faudra un certificat public (Let's Encrypt par HTTP-01, possible car « Always Use HTTPS » est désactivé) ou un certificat d'origine Cloudflare.
+- **Adresse du visiteur** : Caddy remplace `X-Forwarded-For` par `CF-Connecting-IP` (`proxies = 1` côté Lingot). Une requête qui contourne Cloudflare peut forger cette adresse ; sans compte ni action sur ce site, cela ne touche que le compte des limites de débit.
+- **Redirections** : `www.lingot.run` et l'ancienne adresse d'essai `site.lingot.run` mènent à `https://lingot.run` (308).
+- **Secours** : le Worker `lingot-site` garde la version statique sur workers.dev ; `site/wrangler.jsonc` n'a plus de route, pour qu'un `wrangler deploy` ne reprenne pas le domaine. Revenir en arrière : supprimer les deux enregistrements A, remettre les deux routes `custom_domain` et redéployer le Worker.
+- **Publier** une modification du site : `tools/import.py`, `lingot check`, puis reconstruire l'image des démos et relancer le service `site`.

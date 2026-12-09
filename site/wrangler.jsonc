@@ -1,12 +1,12 @@
-// Site statique lingot.run, servi par Cloudflare Workers (fichiers seuls, sans code).
-// Publier : python3 site/build.py && (cd site && npx wrangler deploy)
+// Version statique de lingot.run, gardée en secours sur workers.dev.
+// Depuis le 10 décembre 2026, lingot.run est servi par Lingot (examples/lingot-run,
+// image des démos, service « site ») : ce Worker ne porte plus le domaine.
+// N'ajoutez pas de route « lingot.run » ici : un `wrangler deploy` reprendrait le domaine.
+// Publier le secours : python3 site/build.py && (cd site && npx wrangler deploy)
 {
   "name": "lingot-site",
   "compatibility_date": "2026-12-01",
-  "routes": [
-    { "pattern": "lingot.run", "custom_domain": true },
-    { "pattern": "www.lingot.run", "custom_domain": true }
-  ],
+  "workers_dev": true,
   "assets": {
     "directory": "./dist",
     "html_handling": "auto-trailing-slash",
