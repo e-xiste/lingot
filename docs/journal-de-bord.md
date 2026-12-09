@@ -489,3 +489,21 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - un en-tête triable dans une inclusion (B7) ;
   - pas de numéros ni de total ; pas de page précédente en recherche ;
   - le thème choisi vit dans un cookie, pas dans l'adresse.
+
+## Rapport n° 49 (9 décembre 2026)
+
+- **Fait** :
+  - H1 : le calendrier s'ouvre dans la couche supérieure (`popover="manual"`, ancrage CSS) ; dans un dialogue modal, un tiroir ou des onglets, il passe au-dessus, cliquable et entier, à 1 280, 360 et 320 px, en RTL et au clavier seul ; `inert` de la tranche 4 vérifié dans un dialogue ;
+  - M2 : vitrine sans défilement horizontal à 320 px (bouton icône non rétrécissable, titre tronqué, étapes horizontales contenues) ; M3 : titre et flèches grégoriens en persan et en `-u-ca-…` ;
+  - M4 et B6 : `cursor =>` ne reçoit que `cursor text = null`, `:cursor` et `:sort` ne servent pas de filtre (E0212), `limit` à toutes les vues d'un `or` ou à aucune (E0607) ;
+  - M1 : curseur d'une vue qui lit la session signé sous une clé du lecteur ; l'oracle par ses propres lignes est jugé inhérent et documenté ; pas de chiffrement du curseur (B8), raison notée ;
+  - M5 : inclusion refusée dans un composant jugé par sa structure (E0517), au lieu de déplier les inclusions ;
+  - B1 à B5, B7 : `&nbsp;`, caractères sans largeur, texte caché et `aria-labelledby` vers un élément vide ne nomment rien ; rien de focalisable dans un en-tête triable ou une pagination ; squelette vide et sans attributs d'accessibilité ; dates littérales qui existent ; un champ par `<label>` ; jour actif visible après redimensionnement ; liens de tri qui gardent un `q` de plus de 2 048 octets.
+- **Mesures** :
+  - module du calendrier : 12 506 octets (4 876 en gzip, plafond 5 000) ;
+  - `spec.md` MCP : 19 495 octets, inchangé ; fiches E0212, E0517, E0518 et recette `pagination` sous leur budget ;
+  - 83 tests navigateur (16 nouveaux) ; `cargo test` : 1 469 tests, aucun échec.
+- **Écarts** : aucun test existant modifié.
+- **Questions ouvertes** :
+  - déplier les inclusions statiques avant les règles de structure (analyseur à deux passes) ;
+  - l'oracle du budget de lecture ne disparaît qu'avec un filtre d'accès servi par l'index ; `lingot access` pourrait le signaler.

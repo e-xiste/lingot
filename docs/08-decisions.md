@@ -2593,3 +2593,63 @@ Rapport : `essais/rapport-testeur-48.md`, reproductions dans `essais/testeur-48/
 **Ressources MCP.** Recettes `interface` (thèmes, choix du visiteur), `interface-riche` (Échap, annonce), `tableau` (`prev`, `data-calendar-label`) ; fiches E0130, E0517, E0518, E0522. Toutes sous leur budget ; `spec.md` inchangé (19 495 octets).
 
 **Limites.** Pas de numéros ni de total ; pas de page précédente pour une vue de recherche ou de distance ; un en-tête triable ne vit pas dans une inclusion ; le thème se choisit par cookie, pas par l'adresse (une page partagée s'ouvre dans le thème du destinataire) ; `inert` n'est posé que par le calendrier, les `<dialog>` modaux natifs l'ont déjà du navigateur.
+
+## Rapport n° 49 (9 décembre 2026, binaire 4080edf, testeur sous-agent, composants tranche 3 et curseurs)
+
+Chaque défaut a été rejoué sur le code de la tranche 4 avant d'être corrigé.
+
+**H1. Calendrier dans un dialogue, un tiroir ou des onglets.**
+- Rejoué : dans un `<dialog>` modal, les jours n'étaient pas cliquables (le panneau restait sous le dialogue, hors de la couche supérieure) ; dans un tiroir, le panneau sortait de l'écran ; dans des onglets, il commençait à −47 px, rogné par le panneau.
+- Correction : le panneau est un `popover="manual"`, ouvert par `showPopover()`, donc dans la couche supérieure, au-dessus de tout dialogue modal. Il est placé par l'ancrage CSS (`anchor-name` et `anchor-scope` sur l'enveloppe, `position-area` en mots physiques choisis par `:dir()`, `min-width: anchor-size(width)`).
+- Le module garde son choix entre trois placements (dessous, dessus, fixé dans la fenêtre). Il mesure le panneau sous une classe `ui-datepicker-measure` (`max-content`, sans plafond), sinon la mesure en mode fixé était bornée par `max-width` et faussait le choix en RTL à 330 px.
+- Un navigateur sans `popover` ou sans ancrage garde l'ancien placement absolu : la détection est faite une fois.
+- Le panneau se ferme avec son dialogue (`close`).
+- `inert` de la tranche 4 : le panneau est un descendant de l'enveloppe, jamais rendu `inert` ; dans un dialogue modal, les frères de l'enveloppe le deviennent, le dialogue garde le focus, et Échap ferme le calendrier sans fermer le dialogue (D23, D24).
+- Vérifié dans Chrome sans interface : clair, RTL, 1 280, 360 et 320 px, clavier seul. Captures : `essais/rapport49/`.
+
+**M2. En-tête de la vitrine à 320 px.** Le bouton icône seule rétrécissait (`flex-shrink`), et le titre poussait la page en largeur. `.ui-button-icon-only{flex-shrink:0}` ; dans la vitrine, le titre est tronqué (`min-w-0`, `truncate`) et l'en-tête resserré sous `sm`. La page `/navigation` débordait de 20 px : la largeur minimale des étapes horizontales venait de leurs libellés ; ils ont `contain: inline-size` (annulé pour les étapes verticales). Tests W1 (aucune page de `examples/ui` ne défile en largeur à 320 px) et W2 (boutons de l'en-tête de 24 px au moins, non rognés, titre visible).
+
+**M3. Calendrier persan et langues `-u-ca-…`.** Le titre et le nom des flèches passaient par le calendrier de la langue (persan, hégirien) alors que la grille est grégorienne. `Intl.DateTimeFormat` reçoit `calendar: "gregory"` : la langue donne les noms, le calendrier reste celui du champ `type="date"`. Test D25.
+
+**M4 et B6. `cursor =>`, et `limit` dans un `or`.**
+- `cursor =>` ne reçoit que le paramètre de page nommé `cursor`, `text`, `null` par défaut (E0212), comme `sort` depuis le rapport n° 48.
+- `:cursor` et `:sort` ne vont pas aussi à un autre paramètre de la vue (E0212 : « `:cursor` is passed to `q` as well as to `cursor` ») : le curseur ou le tri deviendrait un filtre que l'appelant écrit.
+- B6 : dans un `or`, `limit` suit la règle de `sort` et `cursor` : toutes les vues ou aucune (E0607).
+- Chaque refus a une correction proposée.
+
+**M1, reste.**
+- *Identité du lecteur dans la signature.* Une vue dont la règle d'accès n'est pas `public`, ou dont la requête, la projection ou les `check` lisent `session.user_id`, signe ses curseurs sous une sous-clé du lecteur : `HMAC(K, "lingot\0reader\0" ‖ 0 | 1‖id)`. Un curseur rejoué par un autre compte rend 400 `invalid_cursor`. Une vue publique garde un curseur partageable. L'opérateur de l'API signe sans lecteur. Tests `rapport_49_m1_*`.
+- *Oracle par ses propres lignes.* Le testeur crée et déplace ses propres lignes pour borner, par le budget de lecture ou par la composition des pages, le nombre de lignes cachées entre deux valeurs de tri. Il est inhérent à toute pagination triée sur une valeur que l'appelant choisit, quand des lignes invisibles s'intercalent et que le coût d'une lecture est borné. La « page courte » proposée par le testeur laisse le même signal dans le nombre de lignes rendues et le nombre de requêtes. Avec la page courte, l'attaquant voit encore si sa ligne à X figure dans la page ou non. Seul un index qui sert le filtre d'accès lui-même (la lecture ne voit jamais de ligne cachée) le supprime. La spécification le dit maintenant, à la section du budget de lecture, avec le conseil de servir le filtre d'accès par l'index. Rien d'autre n'est fait : un bruit ajouté ou un budget aléatoire serait un artifice, contournable par la moyenne. Les fiches MCP E0410 et `lingot access` ne le disent pas : E0410 est à son budget d'octets.
+- *B8, chiffrer la valeur de tri du curseur.* Non. Le curseur ne contient que la clé de la dernière (ou première) ligne montrée à son lecteur, qu'il a déjà vue, et il est maintenant lié à ce lecteur. Chiffrer demanderait une dépendance (AEAD) ou un chiffrement écrit à la main, pour ne rien cacher de plus.
+
+**M5. Règles de structure et inclusions.** Déplier les inclusions statiques avant de juger la structure demanderait un analyseur à deux passes et des positions d'erreur qui changent de fichier ; non fait. Règle stricte retenue : une inclusion `{{> nom}}` dans des étapes, un menu latéral, un fil d'Ariane, une pagination, un squelette, un en-tête triable, ou directement entre les `<details>` d'une rangée d'onglets, est refusée (E0517, « inclusion `{{> part}}` inside `ui="steps"` »). La correction dit d'écrire ce contenu dans le gabarit, ou de mettre le composant entier dans l'inclusion. Une inclusion dans un panneau d'onglets reste admise. B7 du rapport n° 48 (un `<th ui="sort">` dans une inclusion) reste refusé, avec le message de la tranche 4.
+
+**Gravité basse, corrigés.**
+- B1, noms vides :
+  - un texte ou un nom fait seulement de blancs, d'espaces insécables (`&nbsp;`, U+00A0), de caractères sans largeur (U+200B à U+200F, U+2060 à U+206F, U+FEFF...), de marques de direction ou de traits d'union conditionnels est vide, écrit tel quel ou par une référence HTML ;
+  - le texte d'un élément `hidden` ou `aria-hidden="true"` ne nomme pas un lien de tri ni un lien de pagination ;
+  - `aria-labelledby` vers un élément sans texte, sans sortie, sans message et sans élément enfant est refusé (E0518, « `aria-labelledby` names `e`, an element without text »).
+- B2 : dans un en-tête triable ou une pagination (hors ses liens), sont refusés aussi `<summary>`, `<iframe>`, `<object>`, `<embed>`, `<audio>`, `<video>` (avec ou sans `controls` : sans, ils n'ont rien à faire là), et tout élément à `tabindex`, `contenteditable` ou `role`. Un lien de pagination `hidden` ou `aria-hidden` est refusé. E0517.
+- B3 : un squelette n'a ni texte, ni sortie, ni élément ; `tabindex`, `role`, `contenteditable` et tout `aria-*` y sont refusés (E0517).
+- B4 :
+  - `min`, `max` et `value` littéraux d'un calendrier sont des dates qui existent (jour compris dans son mois, années bissextiles grégoriennes), de l'an 0001 à 9999 ;
+  - une `value` littérale hors des bornes est refusée (E0517) ;
+  - B3.7 : un champ sans `ui` (`input` autre que `hidden`, `select`, `textarea`) compte aussi dans un `<label>` ; deux champs : E0518.
+- B5 : le jour actif reste visible après un redimensionnement (`scrollIntoView` en fin de placement). Test D26, vérifié en échec sans la correction.
+- B7 : un `q` de plus de 2 048 octets n'est plus perdu. Les liens de tri et de pagination recopient les paramètres déclarés de la requête de la page elle-même, non plus l'adresse de retour `back`, bornée à 2 048 octets (que garde le retour après une action). Test `rapport_49_b7_*`.
+
+**Gravité basse, laissés.** Aucun.
+
+**Tests existants modifiés.** Aucun.
+
+**Tests ajoutés.**
+- `crates/lingot-check/tests/rapport_49.rs` (3 : M4, B6).
+- `crates/lingot-web/tests/rapport_49.rs` (2 : curseur lié au lecteur, curseur public partagé), `rapport_49_b7.rs` (1), test unitaire `cursor.rs`.
+- `crates/lingot-syntax/tests/rapport_49.rs` (5 : M5, B1, B2, B3, B4).
+- Navigateur : D19 à D21 (dialogue, tiroir, onglets à 1 280, 360 et 320 px), D22 (RTL à 320 px), D23 (clavier seul dans un dialogue modal), D24 (`inert`), D25 (persan, hégirien), D26 (redimensionnement), W1 et W2 (vitrine à 320 px).
+
+**Dépendances.** Aucune.
+
+**Poids.** Module du calendrier : 12 506 octets (4 876 en gzip), sous les plafonds du test (14 000 et 5 000), commentaires raccourcis pour y tenir.
+
+**Ressources MCP.** Fiches E0212 (`cursor`, ni filtre ni deux paramètres, `limit` dans un `or`), E0517 (inclusions, squelette) et E0518 (élément vide, un champ par `<label>`, `ui` ou non) ; recette `pagination` (curseur lié au lecteur). `spec.md` inchangé (19 495 octets).
