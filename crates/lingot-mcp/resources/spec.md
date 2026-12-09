@@ -69,7 +69,7 @@ view note_detail(note_id id) returns one as
   select n.id, n.title from notes n where n.id = :note_id;
 ```
 
-- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : l'appelant choisit la taille par `?limit=` (1 à 100 ; page : `limit int = null`, `limit => :limit`).
+- Toute vue porte `returns one` (un objet), `page n` (curseur ; le tri finit par une colonne unique, souvent `id`) ou `limit n` (n ≤ 1000). `page 20 max 100` : taille par `?limit=` (1 à 100). `sort (a, b)` : tri par `?sort=-a` (`lingot://recettes/tableau`).
 - Avant le `select`, sans `;` : `check <cond> else '<code>' [status 404]`, jugé après la règle, répond le code au lieu d'une liste vide (paramètres, `exists`, prédicats ; `null` échoue). Recette `verifications`.
 - Chaque colonne s'écrit avec son alias de table (`n.title`). Une expression exige `as nom`.
 - `from` : une table avec alias (ou une suite, plus bas), puis `join` / `left join` sur une égalité entre colonnes ou avec un paramètre (`on s.id = :service_id`) ; le `on` d'un `left join` porte ensuite des inégalités.

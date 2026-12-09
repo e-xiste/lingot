@@ -3739,7 +3739,7 @@ impl App {
                     let view = &program.views[api.target];
                     match view.sorted(Some(v.as_str())) {
                         Ok(_) => sort = Some(v.as_str()).filter(|c| !c.is_empty()),
-                        Err(()) => {
+                        Err(_) => {
                             fault = fault.or(Some(BadParam {
                                 param: "sort".into(),
                                 expected: view.sort_expected(),

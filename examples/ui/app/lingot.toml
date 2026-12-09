@@ -10,9 +10,12 @@ login_page = "/settings"
 [data]
 path = "data/ui.redb"
 
-# Vitrine des composants d'interface (tranche 2) : icônes, accordéon,
+# Vitrine des composants d'interface. Tranche 2 : icônes, accordéon,
 # onglets, dialogue, tiroir, menu, panneau, infobulle, notification, liste
-# filtrée.
+# filtrée. Tranche 3 : tableau de données triable et paginé sur les pays
+# d'ISO 3166-1 (`lingot import examples/ui/app --dir examples/ui/seed`), fil
+# d'Ariane, étapes, progression, jauge, squelette, état vide, menu latéral,
+# sélecteur de date.
 [ui]
 theme = "aura"
 primary = "violet"

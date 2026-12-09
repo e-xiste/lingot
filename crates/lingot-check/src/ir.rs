@@ -89,8 +89,8 @@ pub struct UiConfig {
 /// n° 46 (M7) : la feuille de tous les composants avec toutes leurs options
 /// pèse environ 66 000 octets (8 500 compressés) ; le défaut lui laisse la
 /// moitié en plus pour les utilitaires (ceux de Fil en ajoutent 2 600).
-pub const UI_MAX_CSS_BYTES: usize = 120_000;
-pub const UI_MAX_CSS_GZIP_BYTES: usize = 16_000;
+pub const UI_MAX_CSS_BYTES: usize = 140_000;
+pub const UI_MAX_CSS_GZIP_BYTES: usize = 19_000;
 /// Plafonds par défaut du JavaScript d'une page (9 décembre 2026) : la
 /// liste filtrée et `lingot-live` ensemble pèsent moins de la moitié.
 pub const UI_MAX_JS_BYTES: usize = 24_000;
@@ -988,13 +988,17 @@ impl Query {
     }
 }
 
+/// Une clé de tri que la vue ne déclare pas (`?sort=` hors de `sort (...)`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnknownSort;
+
 impl View {
     /// La vue qui sert le tri `key` (`name`, `-name`) ; `None` (tri absent ou
     /// vide) : elle-même. `Err` : une clé qu'elle ne déclare pas.
-    pub fn sorted(&self, key: Option<&str>) -> Result<&View, ()> {
+    pub fn sorted(&self, key: Option<&str>) -> Result<&View, UnknownSort> {
         match key.filter(|k| !k.is_empty()) {
             None => Ok(self),
-            Some(k) => self.sorts.iter().find(|s| s.0 == k).map(|s| &s.1).ok_or(()),
+            Some(k) => self.sorts.iter().find(|s| s.0 == k).map(|s| &s.1).ok_or(UnknownSort),
         }
     }
 

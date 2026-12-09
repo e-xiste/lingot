@@ -33,6 +33,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/interface-riche.md"),
     ),
     (
+        "tableau",
+        "Tableau de données : tri déclaré sort (...), pagination, fil d'Ariane, étapes, progression, sélecteur de date",
+        include_str!("../resources/recettes/tableau.md"),
+    ),
+    (
         "icones",
         "Icônes : <svg ui=\"icon nom\">, options, accessibilité, noms de a à d",
         include_str!("../resources/recettes/icones.md"),

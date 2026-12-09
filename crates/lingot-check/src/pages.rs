@@ -1785,6 +1785,9 @@ fn csv_download(
     })
 }
 
+/// Sources du curseur, de la taille de page et du tri d'un chargement.
+type LoadParams = (Option<usize>, Option<usize>, Option<usize>);
+
 /// Arguments nommés d'une vue, donnés par une page (`load`) ou par un
 /// `download`. `owner` : `page` ou `download`, pour les messages. Rend un
 /// argument par paramètre de la vue, les sources du curseur et de la taille
@@ -1796,7 +1799,7 @@ fn view_args(
     params: &[ParamDef],
     view_span: Span,
     owner: &str,
-) -> (Vec<ArgSrc>, (Option<usize>, Option<usize>, Option<usize>), bool) {
+) -> (Vec<ArgSrc>, LoadParams, bool) {
     let what = if owner == "page" { "load" } else { "download" };
     let mut ok = true;
     let mut args = vec![ArgSrc::Default; view.params.len()];
@@ -2904,9 +2907,7 @@ fn judge_list(c: &mut Compiler, env: &TEnv, u: &lingot_syntax::template::ListUse
         );
         return None;
     };
-    let Some(info) = env.lists.get(i).cloned().flatten() else {
-        return None;
-    };
+    let info = env.lists.get(i).cloned().flatten()?;
     if matches!(env.loads[i].1, LoadTy::One(_)) {
         c.err(
             "E0522",

@@ -1082,6 +1082,28 @@ page "/staff/{staff_id}" (staff_id id, cursor text = null, limit int = null)
 - `lingot explain` écrit `Limit 50 per page, at most 100 (`limit`), cursor on the index key` et borne les lignes lues par la plus grande page. Sans `max`, la ligne est inchangée.
 - Coût : aucun pour une vue sans `max` (la taille reste lue dans le plan).
 
+### Tri choisi par l'appelant : `sort (...)` (9 décembre 2026)
+
+```sql
+view countries_list(q text = null) as
+  select c.id, c.name, c.code, c.region from countries c
+  where (:q is null or contains(lower(c.name), lower(:q)))
+  order by c.name, c.id
+  page 10 max 50 sort (name, code, region)
+  scan (countries);
+
+page "/countries" (q text = null, sort text = null, cursor text = null, limit int = null)
+  load countries = countries_list(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
+  render "countries.html";
+```
+
+- Forme : `sort (c1, c2...)` après `page n [max m]` ou `limit n`, avant `scan (...)` ; ensuite ni `page`, ni `limit`, ni un second `sort` (E0101). Chaque nom est une colonne de la projection (son alias). Clés admises : `c` (croissant) et `-c` (décroissant). La vue reçoit un paramètre implicite `sort`, comme `cursor` et `limit` ; elle ne peut pas le déclarer (E0207).
+- **Aucune requête faite de la donnée.** Chaque clé est compilée à la vérification en un plan à elle ; la requête choisit un plan par son nom, jamais une colonne ni un ordre. Une clé inconnue, vide de sens (`--name`, `name desc`, `id`) : 400 `invalid_param` (`"expected": "one of name, -name, code, ..."`), la page 400 d'un paramètre mal formé. Vide ou absente : l'ordre écrit de la vue.
+- Vue `page n` : chaque clé est une colonne de la première table, autre que `id` ; le plan trie par `c`, puis `id`, dans le même sens, servi par un index déduit (deux index par colonne, un par sens : un coût d'écriture, d'où 8 colonnes au plus). Le curseur porte la position dans ce tri ; un curseur d'un autre tri reste borné par la règle et les filtres de la vue. Vue `limit n` : toute colonne de la projection (hors sous-requête), puis l'ordre écrit ; le tri se fait en mémoire, borné par le budget de lecture.
+- **Refusés (E0410).** `sort` sur une vue `returns one`, une vue de recherche ou géographique ; une colonne absente de la projection (voisine proposée), une sous-requête, deux fois la même colonne, plus de 8 colonnes ; dans une vue `page n`, une colonne d'une autre table ou `id`.
+- Page : elle déclare `sort text = null` et le passe par `sort => :sort` (E0212 sinon) ; un `load` peut l'omettre. API : `?sort=-code`, une fois. `download ... as csv` refuse `sort` (E0605) ; les vues d'un `or` déclarent les mêmes clés (E0607).
+- `lingot explain` écrit un plan par clé (`Sort `-code` (parameter `sort=-code`)`) et borne les lignes lues par le plus coûteux.
+
 ### Conditions d'entrée d'une vue : `check`
 
 Une vue ne savait que filtrer : un paramètre hors domaine rendait une liste vide ou un 404. Elle peut maintenant répondre par un code, comme une action.
@@ -1289,6 +1311,7 @@ Liste complète des codes :
 | E0407 | `generate_series` invalide |
 | E0408 | `json_each` invalide |
 | E0409 | Table lue par une ingestion `json_each` sans lien avec l'utilisateur |
+| E0410 | `sort (...)` invalide : colonne inconnue, en double, d'une autre table ou `id` dans une vue `page n`, plus de 8, vue `returns one` |
 | E0501 | Interpolation ou balise interdite |
 | E0502 | URL non admise |
 | E0503 | Champ de formulaire inconnu |
@@ -1308,7 +1331,8 @@ Liste complète des codes :
 | E0518 | Champ `ui` sans libellé, ou message `ui="error"` mal placé |
 | E0519 | Classe hors du sous-ensemble Tailwind 4, interpolée ou `ui-*` écrite (application `[ui]`) |
 | E0520 | Page sans `<html lang>`, `<title>` ou `<h1>`, ou `<img>` sans `alt`, `width`, `height` (application `[ui]`) |
-| E0521 | Feuille de style au-delà de son budget |
+| E0521 | Feuille de style ou JavaScript d'une page au-delà de son budget |
+| E0522 | Tableau triable ou pagination sans lien avec un chargement de la page : chargement inconnu, colonne que la vue ne trie pas, `sort` ou `cursor` non passés, vue sans `page n` |
 | E0601 | Chemin d'API hors de `/api/` ou mal formé |
 | E0602 | Routes en conflit |
 | E0603 | Exposition invalide |
@@ -2469,8 +2493,8 @@ Une application qui déclare `[ui]` dans `lingot.toml` reçoit une feuille de st
 theme = "aura"       # seul préréglage pour l'instant
 primary = "indigo"   # palette de la couleur primaire ; défaut emerald
 dark = "auto"        # auto (prefers-color-scheme), light ou dark ; défaut auto
-max_css_bytes = 120000       # plafond de la feuille, défaut 120000
-max_css_gzip_bytes = 16000   # plafond compressée, défaut 16000
+max_css_bytes = 140000       # plafond de la feuille, défaut 140000
+max_css_gzip_bytes = 19000   # plafond compressée, défaut 19000
 max_js_bytes = 24000         # JavaScript d'une page, défaut 24000
 max_js_gzip_bytes = 8000     # compressé, défaut 8000
 ```
@@ -2493,7 +2517,7 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 | Composant | Éléments | Options |
 |---|---|---|
 | `button` | `<button>`, `<a>` | gravité `secondary`, `success`, `info`, `warn`, `help`, `danger`, `contrast` ; `outlined`, `text`, `link` ; `small`, `large` ; `rounded` ; `raised` ; `fluid` |
-| `input` | `<input>` texte (`text`, `email`, `password`, `search`, `tel`, `url`, `number`, `date`, `time`...) | `small`, `large` ; `filled` ; `fluid` |
+| `input` | `<input>` texte (`text`, `email`, `password`, `search`, `tel`, `url`, `number`, `date`, `time`...) | `small`, `large` ; `filled` ; `fluid` ; `calendar` (sur `type="date"` seul : le sélecteur de date) |
 | `textarea`, `select` | `<textarea>`, `<select>` natif | `small`, `large` ; `filled` ; `fluid` |
 | `checkbox`, `radio` | `<input type="checkbox">`, `<input type="radio">` | `small`, `large` ; `filled` |
 | `switch` | `<input type="checkbox">` (ajoute `role="switch"`) | |
@@ -2514,10 +2538,20 @@ max_js_gzip_bytes = 8000     # compressé, défaut 8000
 | `popover` | `<div>`, `<section>`, `<aside>` avec `id` littéral | `top` ; `end` |
 | `tooltip` | `<span>` enfant direct d'un `<button>` ou d'un `<a>` | `top` (défaut), `bottom`, `left`, `right` |
 | `toast` | `<div>`, `<p>`, `<section>` ; `sticky` : `<dialog>` avec `id` | gravités de `message` ; `top-left`, `top-center`, `top-right`, `bottom-left`, `bottom-center`, `bottom-right` (défaut) ; `sticky` |
+| `datatable` | `<table>` | `striped` ; `gridlines` ; `hover` ; `small`, `large` ; `sticky` (en-tête collé) |
+| `sort` | `<th>` d'un `datatable`, avec une colonne : `ui="sort name"` | |
+| `paginator` | `<nav>` nommé, avec un chargement : `ui="paginator tasks"` | |
+| `empty` | `<div>`, `<section>`, `<p>`, `<td>`, `<li>` | |
+| `breadcrumb` | `<nav>` nommé d'un `<ol>` | |
+| `steps` | `<ol>` | `vertical` |
+| `progress` | `<progress>` (avec libellé) | `success`, `warn`, `danger` ; `small`, `large` |
+| `meter` | `<meter>` (avec libellé) | `small`, `large` |
+| `skeleton` | `<div>`, `<span>` (`aria-hidden` posé) | `circle`, `text` |
+| `sidenav` | `<nav>` nommé | |
 
 `select` admet aussi `filter` : la liste filtrée (section suivante), sans `multiple` ni `size`.
 
-Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` → `input` avec `type="date"`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast`).
+Les noms d'ExhaustiveUI et de PrimeNG sont compris et redirigés dans le `fix` (`inputtext` → `input`, `toggleswitch` → `switch`, `dropdown` → `select`, `datepicker` et `calendar` → `input calendar`, `table` → `datatable`, `pagination` → `paginator`, `stepper` → `steps`, `progressbar` → `progress`, `knob` → `meter`, `panelmenu` → `sidenav`, `fileupload` → `file`, `autocomplete` → `select filter`, `tabview` → `tabs`, `confirmdialog` → `dialog`, `sidebar` → `drawer`, `overlaypanel` → `popover`, `tieredmenu` → `menu`, `pi` → `icon`, `snackbar` → `toast`).
 
 Rendu : l'attribut `ui` disparaît, ses classes `ui-*` passent en tête de `class` (`class="ui-button ui-button-outlined mt-2"`), et les attributs du composant s'ajoutent s'ils manquent. Échappement, URL, `E05xx` : inchangés.
 
@@ -2603,6 +2637,43 @@ Ils reposent sur des éléments et attributs du navigateur : `<details name>`, `
 - Le module est servi par Lingot, jamais écrit par l'application : `/_lingot/ui/combobox.<empreinte>.js`, `text/javascript`, immuable, gzip, `ETag` ; chargé par `<script type="module">` avant `</body>`, sur les seules pages qui emploient `select filter`. La politique des pages reste `default-src 'self'` : ni script en ligne ni `eval`.
 - Options : celles de la page. Pas de source paginée côté serveur.
 
+### Données et navigation (tranche 3, 9 décembre 2026)
+
+Le tableau, le tri et les pages passent par l'adresse : chaque état a un lien, sans script. Lingot écrit les adresses ; l'auteur écrit les textes (langue de la page).
+
+```html
+<table ui="datatable striped hover">
+  <thead><tr><th ui="sort name">Name</th><th ui="sort code" class="text-right">Code</th><th>Region</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as c}}<tr><td>{{c.name}}</td><td class="text-right">{{c.code}}</td><td>{{c.region}}</td></tr>
+    {{else}}<tr><td colspan="3" ui="empty">No country matches.</td></tr>{{/each}}
+  </tbody>
+</table>
+<nav ui="paginator countries" aria-label="Pages"><a rel="first">First</a><a rel="next">Next</a></nav>
+```
+
+- **Tableau.** `<table ui="datatable">` est rendu dans un `<div class="ui-datatable-wrap">` qui défile en largeur sur un petit écran (la page, elle, ne déborde pas) ; `sticky` borne sa hauteur et colle l'en-tête. Il montre le chargement de son premier `{{#each <load>.rows}}`.
+- **En-tête triable.** `<th ui="sort <colonne>">` reçoit `scope="col"`, `aria-sort` sur la colonne du tri en cours (`ascending`, `descending` ; l'ordre écrit de la vue vaut quand `sort` est absent), un lien qui porte son texte et une icône décorative. Le lien trie par la colonne ; sur la colonne déjà triée, il inverse le sens. Il garde la requête de la page (filtres, `limit`), sans `cursor` : le tri repart de la première page.
+- **Pagination.** `<nav ui="paginator <load>">` nommé, avec `<a rel="next">` et, au choix, `<a rel="first">`, sans `href`, `role` ni `aria-disabled` (Lingot les écrit). `next` mène au `next_cursor` du chargement ; `first` à la première page, tri et filtres gardés. Sans page suivante (ou sur la première), le lien est rendu sans `href`, avec `role="link"` et `aria-disabled="true"` : il n'est plus focalisable, et reste annoncé comme un lien désactivé. Pas de « page précédente » ni de numéros : le curseur n'avance que dans un sens (limite assumée de la pagination par curseur).
+- **E0522** quand le lien manque : chargement inconnu de la page (voisin proposé) ou d'une seule ligne, pagination d'une vue sans `page n` ou à laquelle la page ne passe pas `cursor`, colonne que la vue ne déclare pas dans `sort (...)`, page qui ne passe pas `sort`.
+- **Refusés (E0517)** : `aria-sort` écrit (Lingot le pose), `sort` hors d'un `datatable` ou deux fois la même colonne, un lien de pagination sans `rel="first"` ou `rel="next"`, deux fois le même, avec `href` ou `aria-disabled` ; une pagination sans `rel="next"` ; un `datatable` triable sans `{{#each}}` ; un fil d'Ariane sans `aria-current="page"`, des étapes sans `aria-current="step"`. **E0518** : `paginator`, `breadcrumb`, `sidenav` sans nom (`aria-label`, `aria-labelledby`), un en-tête triable sans texte, `progress` et `meter` sans libellé.
+- **Fil d'Ariane.** `<nav ui="breadcrumb" aria-label="...">` d'un `<ol>` de `<li>` ; le dernier porte la page courante, `<span aria-current="page">`. Séparateurs dessinés en CSS, retournés en RTL.
+- **Étapes.** `<ol ui="steps">` de `<li>` (un lien ou un `<span>`), un `aria-current="step"` : numéros par compteur CSS, étapes d'avant marquées faites, trait jusqu'à la suivante ; `vertical` les empile.
+- **Progression et jauge.** `<progress ui="progress">` et `<meter ui="meter">` natifs, stylés ; sans `value`, la barre de progression est indéterminée (animée, sauf mouvement réduit). La jauge prend la couleur de sa zone (`low`, `high`, `optimum`).
+- **Squelette, état vide, menu latéral.** `ui="skeleton"` (`aria-hidden`, lueur arrêtée sous `prefers-reduced-motion`) ; `ui="empty"` centre une icône, un texte et une action, et garde l'affichage d'une cellule sur un `<td>` ; `<nav ui="sidenav">` : liens, titres de groupe (`<p>`), séparateurs (`<hr>`), page courante par `aria-current="page"`.
+
+### Sélecteur de date : le second module JavaScript
+
+```html
+<label ui="label">Arrival <input ui="input calendar" type="date" name="arrival" min="2026-12-10" max="2027-06-30"></label>
+```
+
+- Sans script, le champ natif reste et porte la valeur. Avec, le module ajoute un bouton et un dialogue (`role="dialog"`, `aria-modal`, nommé par le mois) qui contient une grille (`role="grid"`) : modèle « Date Picker Dialog » de l'APG. Flèches (jour, semaine ; inversées en RTL), Début et Fin (semaine), Page↑ Page↓ (mois), Maj+Page↑ Page↓ (année) ; Entrée ou Espace choisit et écrit `AAAA-MM-JJ` (événements `input` puis `change`) ; Échap ferme sans rien changer ; Tab reste dans le dialogue ; le focus revient au bouton.
+- `min` et `max` sont respectés : les jours hors bornes ne sont ni focalisables ni choisissables, la navigation s'arrête aux bornes.
+- Langue : le `lang` le plus proche du champ (sinon celui de la page). Noms des mois et des jours, premier jour de la semaine (`Intl.Locale` `getWeekInfo`), textes des boutons (`Intl.RelativeTimeFormat`) : tout vient d'`Intl`, aucun texte en dur.
+- Au doigt (`pointer: coarse`), le module ne fait rien : le sélecteur natif du téléphone est meilleur. Le module est servi sur la page quand même (un `<script>` ne se charge pas selon un média) ; il agit aussi sans pointeur (clavier seul).
+- Refusés (**E0517**) : `calendar` sur un autre `type` que `date`, ou dans une zone `lingot-live`. Module servi comme celui de la liste filtrée, sur les seules pages qui l'emploient (`/_lingot/ui/datepicker.<empreinte>.js`) ; politique des pages inchangée.
+
 ### Classes : un sous-ensemble fermé de Tailwind 4 (E0519)
 
 Dans une application `[ui]`, chaque classe d'un `class` littéral est un utilitaire de Tailwind 4, nom et valeur exacts, de la liste de Lingot :
@@ -2626,10 +2697,10 @@ Refusés : une classe hors de la liste (classe voisine proposée), une valeur ar
 
 ### Budget (E0521)
 
-La feuille pèse au plus `max_css_bytes` (120000) et `max_css_gzip_bytes` compressée (16000) : tous les composants et toutes leurs options en emploient 79 000 et 10 400, il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, le script de mise à jour en direct) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
+La feuille pèse au plus `max_css_bytes` (140000) et `max_css_gzip_bytes` compressée (19000) : tous les composants et toutes leurs options en emploient 91 000 et 12 400, il reste la place des utilitaires d'une application. Le JavaScript d'une page (le module de la liste filtrée, 12 800 octets et 4 300 compressés ; celui du calendrier, 9 700 et 3 700 ; le script de mise à jour en direct, 3 000 et 1 400) pèse au plus `max_js_bytes` (24000) et `max_js_gzip_bytes` (8000) : une page qui emploie les trois dépasse ce budget, qui se relève dans `[ui]` ; au-delà, **E0521** nomme la page et ses modules. Au-delà, la vérification échoue, avec le nombre de composants et d'utilitaires employés. Une erreur et pas un avertissement : Lingot n'a pas d'avertissements, et un budget qu'on peut ignorer n'en est pas un ; le plafond se relève dans `[ui]`.
 
 ### Référencement (E0520)
 
 Dans une application `[ui]`, chaque page (son gabarit, sa mise en page et leurs inclusions) a `<html lang="...">` non vide, un `<head>` qui contient le `<title>`, et un `<h1>` (`<h1 class="sr-only">` s'il ne doit pas se voir). Ne compte qu'un `<h1>` toujours rendu : hors `{{#if}}`, `{{#each}}`, `<template>`, sans `hidden`. Chaque `<img>` d'un gabarit a `alt` (`alt=""` si décorative), `width` et `height`, entiers positifs littéraux ou interpolés ; `<input type="image">` a `alt`.
 
-**Limites.** Un seul préréglage (Aura) ; pas de logos de marque ; un seul module JavaScript (liste filtrée, options de la page) : pas de calendrier (`<input type="date">` natif) ; la notification n'est pas annoncée par un lecteur d'écran quand elle est présente au chargement, et l'infobulle ne se ferme pas par Échap (WCAG 1.4.13 demande qu'elle puisse être congédiée : il faudrait un script par page ; elle disparaît quand le pointeur ou le focus quitte le bouton) ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.
+**Limites.** Un seul préréglage (Aura) ; pas de logos de marque ; deux modules JavaScript (liste filtrée, sur les options de la page ; calendrier) ; pagination par curseur sans page précédente ni numéros ; un tableau ne s'empile pas en cartes sur un téléphone (il défile en largeur) ; pas de choix de colonnes, de sélection de lignes ni de filtre par colonne dans le tableau (un formulaire GET de la page filtre) ; la notification n'est pas annoncée par un lecteur d'écran quand elle est présente au chargement, et l'infobulle ne se ferme pas par Échap (WCAG 1.4.13 demande qu'elle puisse être congédiée : il faudrait un script par page ; elle disparaît quand le pointeur ou le focus quitte le bouton) ; pas de brotli (gzip seul) ; pas de classe calculée ; le `<h1>` et le `<title>` sont vérifiés présents, pas leur contenu.

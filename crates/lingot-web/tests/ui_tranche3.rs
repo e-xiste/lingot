@@ -145,7 +145,10 @@ async fn sorting_and_paging_go_through_the_address() {
         r.body
             .contains("<a class=\"ui-datatable-sort\" href=\"/?sort=code\">Code")
     );
-    assert!(r.body.contains("<a rel=\"first\" aria-disabled=\"true\">First</a>"));
+    assert!(
+        r.body
+            .contains("<a rel=\"first\" role=\"link\" aria-disabled=\"true\">First</a>")
+    );
     // Les pages suivent le curseur ; la première revient au début, tri gardé.
     let r = get(s.port, "/?sort=-code").await;
     assert_eq!(names(&r.body), ["Egypt", "Peru", "Japan"]);

@@ -2028,6 +2028,9 @@ fn compile_view(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::Policy
 /// index pour une vue paginée.
 const SORT_MAX: usize = 8;
 
+/// Les variantes triées d'une vue (clé, plan) et la clé de son ordre écrit.
+type ViewSorts = (Vec<(String, View)>, Option<String>);
+
 /// `sort (a, b, ...)` d'une vue (tranche 3, 9 décembre 2026) : une variante
 /// compilée par colonne et par sens, `a` (croissant) et `-a`
 /// (décroissant). Chaque variante est la vue même, son `order by` remplacé :
@@ -2037,12 +2040,7 @@ const SORT_MAX: usize = 8;
 /// donnée : l'appelant choisit une variante parmi celles-ci. Rend aussi la
 /// clé que l'ordre écrit sert déjà (`a` ou `-a`), s'il commence par une
 /// colonne triable.
-fn view_sorts(
-    c: &mut Compiler,
-    v: &ast::ViewDecl,
-    policy: Option<&ast::PolicyDecl>,
-    view: &View,
-) -> Option<(Vec<(String, View)>, Option<String>)> {
+fn view_sorts(c: &mut Compiler, v: &ast::ViewDecl, policy: Option<&ast::PolicyDecl>, view: &View) -> Option<ViewSorts> {
     let vname = &v.name.name;
     let first = v.sort.first().map_or(v.name.span, |i| i.span);
     let fault = |c: &mut Compiler, sp: Span, msg: String, fix: String| {

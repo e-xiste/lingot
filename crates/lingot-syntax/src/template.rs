@@ -2498,7 +2498,10 @@ impl<'a> P<'a> {
                     );
                 }
             };
-            if let Some(a) = ["href", "aria-disabled"].iter().find(|a| seen.iter().any(|s| s == *a)) {
+            if let Some(a) = ["href", "aria-disabled", "role"]
+                .iter()
+                .find(|a| seen.iter().any(|s| s == *a))
+            {
                 return self.fail(
                     "E0517",
                     at,
@@ -2664,7 +2667,7 @@ impl<'a> P<'a> {
                     list: li,
                     test,
                     then: merge_text(then),
-                    els: merge_text(close(" aria-disabled=\"true\"")),
+                    els: merge_text(close(" role=\"link\" aria-disabled=\"true\"")),
                 });
             }
         }

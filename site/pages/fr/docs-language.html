@@ -278,7 +278,7 @@ note.likes.other = "{count} j'aime"
 </ul>
 
 <h2 id="interface">Composants d'interface</h2>
-<p>Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants d'ExhaustiveUI (thème Aura) en HTML natif, ses 278 icônes, et un sous-ensemble fermé des utilitaires de Tailwind 4. Aucun composant n'envoie de JavaScript, sauf la liste filtrée. Sans <code>[ui]</code>, rien ne change.</p>
+<p>Une application qui déclare <code>[ui]</code> reçoit une feuille de style faite par Lingot : les composants d'ExhaustiveUI (thème Aura) en HTML natif, ses 278 icônes, et un sous-ensemble fermé des utilitaires de Tailwind 4. Aucun composant n'envoie de JavaScript, sauf la liste filtrée et le calendrier. Sans <code>[ui]</code>, rien ne change.</p>
 ```toml
 # lingot.toml
 [ui]
@@ -298,14 +298,14 @@ dark = "auto"        # auto (selon le système), light ou dark
 <div ui="message success">Enregistré.</div>
 ```
 <ul>
-<li>Composants : <code>button</code> (gravités <code>secondary</code> à <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (y compris <code>type="date"</code>), <code>textarea</code>, <code>select</code> natif, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>file</code> (<code>&lt;input type="file"&gt;</code>), <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code>. L'attribut <code>ui</code> devient des classes <code>ui-*</code> : le HTML rendu reste du HTML ordinaire.</li>
+<li>Composants : <code>button</code> (gravités <code>secondary</code> à <code>danger</code>, <code>outlined</code>, <code>text</code>, <code>link</code>, <code>small</code>, <code>large</code>, <code>rounded</code>, <code>raised</code>, <code>fluid</code>), <code>input</code> (y compris <code>type="date"</code>, et <code>calendar</code>), <code>textarea</code>, <code>select</code> natif, <code>checkbox</code>, <code>radio</code>, <code>switch</code>, <code>file</code> (<code>&lt;input type="file"&gt;</code>), <code>label</code>, <code>error</code>, <code>message</code>, <code>card</code>, <code>tag</code>, <code>badge</code>, <code>avatar</code> ; tableaux et navigation plus bas. L'attribut <code>ui</code> devient des classes <code>ui-*</code> : le HTML rendu reste du HTML ordinaire.</li>
 <li>Une option inconnue ne compile pas et le compilateur propose la voisine : <code>ui="button outline"</code> donne <code>did you mean `outlined`?</code> (E0517). Valeur littérale, un composant sur un élément qu'il admet.</li>
 <li>Accessibilité vérifiée : chaque champ a un libellé (dans son <code>&lt;label&gt;</code>, par <code>&lt;label for&gt;</code> ou <code>aria-label</code>, E0518). Un <code>ui="error"</code> placé juste après son champ n'apparaît que si l'envoi de <em>ce</em> formulaire a échoué sur ce champ : dans une liste de formulaires semblables, seul celui qui a été envoyé est marqué (Lingot ajoute le champ caché <code>_form</code>). Le champ reçoit alors <code>aria-invalid="true"</code> et <code>aria-describedby</code> vers le message, posés par Lingot.</li>
 <li>Classes : utilitaires de Tailwind 4, noms et valeurs exacts (mise en page, espacements, texte, couleurs des 22 palettes et du thème, bordures, arrondis, ombres), avec <code>sm:</code>, <code>md:</code>, <code>lg:</code>, <code>hover:</code>, <code>focus-visible:</code>, <code>print:</code> et <code>dark:</code>. Une classe hors de la liste, une valeur arbitraire <code>[...]</code> ou une interpolation dans <code>class</code> ne compilent pas (E0519), avec la classe voisine proposée.</li>
 <li>La feuille ne contient que ce que les gabarits emploient. Elle est liée seule avant <code>&lt;/head&gt;</code>, servie sous un nom à empreinte, gardée un an par le navigateur (<code>immutable</code>) et compressée en gzip. La politique de contenu ne change pas : ni <code>&lt;style&gt;</code> ni <code>style=</code>. <code>lingot check</code> affiche son poids.</li>
 <li>Contours des champs et focus relevés au-dessus d'Aura pour atteindre 3:1 (WCAG 1.4.11). Texte atténué : <code>text-surface-500 dark:text-surface-400</code>.</li>
-<li>Budget : 120 000 octets, 16 000 compressés par défaut (tous les composants en emploient 79 000 et 10 400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), et 24 000 octets de JavaScript par page, 8 000 compressés (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>) ; au-delà, la vérification échoue (E0521). Chaque page a <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> et un <code>&lt;h1&gt;</code>, chaque image <code>alt</code>, <code>width</code> et <code>height</code> (E0520).</li>
-<li>Limites : un seul thème, pas de logos de marque, pas de calendrier (<code>&lt;input type="date"&gt;</code> natif), la liste filtrée ne lit que les options de la page.</li>
+<li>Budget : 140 000 octets, 19 000 compressés par défaut (tous les composants en emploient 91 000 et 12 400) (<code>max_css_bytes</code>, <code>max_css_gzip_bytes</code>), et 24 000 octets de JavaScript par page, 8 000 compressés (<code>max_js_bytes</code>, <code>max_js_gzip_bytes</code>) ; au-delà, la vérification échoue (E0521). Chaque page a <code>&lt;html lang&gt;</code>, <code>&lt;title&gt;</code> et un <code>&lt;h1&gt;</code>, chaque image <code>alt</code>, <code>width</code> et <code>height</code> (E0520).</li>
+<li>Limites : un seul thème, pas de logos de marque, la liste filtrée ne lit que les options de la page ; un tableau ne s'empile pas en cartes sur un téléphone, sans sélection de lignes ni filtre par colonne.</li>
 </ul>
 
 <h3 id="interface-riche">Icônes, dialogues, menus, onglets</h3>
@@ -345,8 +345,49 @@ dark = "auto"        # auto (selon le système), light ou dark
 <li>Dialogue et tiroir (<code>ui="drawer right"</code>) : un <code>&lt;dialog&gt;</code> avec un <code>id</code> littéral et un nom, ouvert par <code>commandfor</code> et <code>command="show-modal"</code>, fermé par <code>command="close"</code> ou Échap. Un seul dialogue sert toutes les lignes d'une liste : la ligne passe par un champ caché du formulaire. Menu et popover : <code>popovertarget</code>, sous le bouton ; Échap ou un clic ailleurs ferme. <code>lingot check</code> vérifie que chaque cible existe dans la page et accepte la commande (E0501).</li>
 <li>Onglets : des <code>&lt;details&gt;</code> d'un même <code>name</code>, chacun avec son <code>&lt;summary&gt;</code>, un seul <code>open</code>, seize au plus (E0517) ; la barre défile sur un écran étroit, l'onglet ouvert ne se ferme pas d'un clic. Ou un <code>&lt;nav aria-label&gt;</code> de liens avec <code>aria-current="page"</code>. Accordéon : <code>&lt;details ui="accordion"&gt;</code>. Infobulle : un <code>&lt;span&gt;</code> enfant direct du bouton ou du lien ; le pointeur peut la survoler. Notification : en bas à droite par défaut, effacée après 6 s ; <code>sticky</code> la garde, sur un <code>&lt;dialog&gt;</code> avec un bouton qui la ferme (E0517).</li>
 <li>Rien de tout cela n'exécute de script : ce sont des éléments du navigateur. Les commandes (<code>commandfor</code>) datent de Chrome 135, Firefox 144 et Safari 26.2 ; avant, Lingot ajoute <code>popovertarget</code> et le dialogue s'ouvre sans fond. Avant <code>::details-content</code>, les onglets s'empilent ; avant <code>position-area</code>, le menu s'ouvre au milieu de la fenêtre.</li>
-<li>Liste filtrée : <code>ui="select filter"</code>. Sans script, un <code>&lt;select&gt;</code> ordinaire. Avec, un champ où la frappe filtre les options, au clavier (flèches, Entrée, Échap) et lu par les lecteurs d'écran (<code>combobox</code> du W3C). Tab ou un clic ailleurs valident l'option nommée ou mise en avant, sinon le choix précédent revient ; <code>required</code> tient, le retour arrière et <code>reset</code> resynchronisent le champ ; options <code>disabled</code>, groupes, saisie IME ; 5 000 options restent sous 25 ms par frappe. Ni <code>multiple</code> ni zone <code>lingot-live</code> (E0517). C'est le seul module JavaScript : servi par Lingot, jamais écrit par l'application, 12,8 Ko (4,3 Ko compressés), chargé sur les seules pages qui l'emploient, sans script en ligne ni <code>eval</code>.</li>
+<li>Liste filtrée : <code>ui="select filter"</code>. Sans script, un <code>&lt;select&gt;</code> ordinaire. Avec, un champ où la frappe filtre les options, au clavier (flèches, Entrée, Échap) et lu par les lecteurs d'écran (<code>combobox</code> du W3C). Tab ou un clic ailleurs valident l'option nommée ou mise en avant, sinon le choix précédent revient ; <code>required</code> tient, le retour arrière et <code>reset</code> resynchronisent le champ ; options <code>disabled</code>, groupes, saisie IME ; 5 000 options restent sous 25 ms par frappe. Ni <code>multiple</code> ni zone <code>lingot-live</code> (E0517). Premier module JavaScript (le second est le calendrier) : servi par Lingot, jamais écrit par l'application, 12,8 Ko (4,3 Ko compressés), chargé sur les seules pages qui l'emploient, sans script en ligne ni <code>eval</code>.</li>
 <li>Les pages partent compressées en gzip au navigateur qui l'accepte (une page de 200 icônes différentes : 65 Ko, 6,8 Ko sur le réseau) ; le jeton CSRF change à chaque réponse. Dans une application <code>[ui]</code>, <code>style=</code> et <code>&lt;style&gt;</code> sont refusés (E0501).</li>
+</ul>
+
+<h3 id="tableaux">Tableaux, tri, pages et dates</h3>
+<p>Le tri et les pages passent par l'adresse : chaque état a un lien, sans script. La vue déclare les colonnes que l'appelant peut choisir ; Lingot compile un plan par colonne et par sens, et écrit les liens.</p>
+```lingot
+enum region ('africa', 'america', 'asia', 'europe', 'oceania');
+table countries (id id primary key, name text not null, code int not null, region region);
+
+view countries_list(q text = null) as
+  select c.id, c.name, c.code, c.region from countries c
+  where (:q is null or contains(lower(c.name), lower(:q)))
+  order by c.name, c.id
+  page 10 max 50 sort (name, code, region)
+  scan (countries);
+policy countries_list: public;
+
+page "/countries" (q text = null, sort text = null, cursor text = null, limit int = null)
+  load countries = countries_list(q => :q, sort => :sort, cursor => :cursor, limit => :limit)
+  render "countries.html";
+```
+```html
+<table ui="datatable striped hover">
+  <thead><tr><th ui="sort name">Nom</th><th ui="sort code" class="text-right">Code</th><th ui="sort region">Région</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as c}}<tr><td>{{c.name}}</td><td class="text-right">{{c.code}}</td><td>{{c.region}}</td></tr>
+    {{else}}<tr><td colspan="3" ui="empty">Aucun pays ne correspond.</td></tr>{{/each}}
+  </tbody>
+</table>
+<nav ui="paginator countries" aria-label="Pages"><a rel="first">Début</a><a rel="next">Suivants</a></nav>
+
+<nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Accueil</a></li><li><span aria-current="page">Pays</span></li></ol></nav>
+<ol ui="steps"><li><a href="/cart">Panier</a></li><li aria-current="step"><span>Paiement</span></li><li><span>Vérification</span></li></ol>
+<label ui="label" for="up">Envoi, 62 %</label><progress ui="progress" id="up" max="100" value="62">62 %</progress>
+<label ui="label">Arrivée <input ui="input calendar" type="date" name="arrival" min="2026-12-10" max="2027-06-30"></label>
+```
+<ul>
+<li><code>sort (name, code, region)</code> suit <code>page n</code> ou <code>limit n</code> ; la page passe <code>sort =&gt; :sort</code>. <code>?sort=code</code> trie en croissant, <code>?sort=-code</code> en décroissant ; absent, l'ordre écrit de la vue. La requête choisit un plan compilé par son nom : une clé inconnue (<code>?sort=id</code>, <code>?sort=name;drop</code>) rend 400, jamais une requête faite de la donnée. Dans une vue <code>page n</code>, chaque colonne est de la première table, autre que <code>id</code>, servie par un index (deux par colonne : 8 colonnes au plus). Une colonne absente, en double, une sous-requête, une vue <code>returns one</code> : E0410.</li>
+<li><code>&lt;table ui="datatable"&gt;</code> (options <code>striped</code>, <code>gridlines</code>, <code>hover</code>, <code>small</code>, <code>large</code>, <code>sticky</code>) défile en largeur sur un téléphone, sans élargir la page. <code>&lt;th ui="sort name"&gt;</code> reçoit <code>aria-sort</code>, un lien et une icône : un clic trie, un second inverse, les filtres et la taille de page restent, le curseur repart du début.</li>
+<li><code>&lt;nav ui="paginator countries"&gt;</code> : <code>rel="next"</code> mène à la page suivante, <code>rel="first"</code> au début ; sans page, le lien est désactivé (<code>aria-disabled</code>, hors du parcours au clavier). Pas de page précédente ni de numéros : le curseur n'avance que dans un sens. Un tableau ou une pagination sans lien avec un chargement de la page (colonne que la vue ne trie pas, <code>sort</code> ou <code>cursor</code> non passés, vue sans <code>page n</code>) : E0522.</li>
+<li>Fil d'Ariane, étapes (numérotées, celles d'avant marquées faites, <code>vertical</code>), <code>&lt;progress&gt;</code> et <code>&lt;meter&gt;</code> stylés (avec libellé), <code>ui="skeleton"</code>, <code>ui="empty"</code>, menu latéral <code>&lt;nav ui="sidenav"&gt;</code> : HTML natif, sans script. Un fil d'Ariane sans <code>aria-current="page"</code>, des étapes sans <code>aria-current="step"</code> : E0517 ; une navigation sans nom : E0518.</li>
+<li>Sélecteur de date : <code>ui="input calendar"</code> sur <code>type="date"</code>. Sans script, le champ natif. Avec, un calendrier au clavier (modèle APG : flèches, Page↑ Page↓ pour le mois, Maj pour l'année, Entrée, Échap), qui respecte <code>min</code> et <code>max</code> et suit la langue de la page par <code>Intl</code> (noms, premier jour de la semaine). Au doigt, le sélecteur du téléphone reste. Second module JavaScript : 9,7 Ko (3,7 Ko compressés), sur les seules pages qui l'emploient.</li>
 </ul>
 
 <h2 id="fichiers">Fichiers téléversés</h2>

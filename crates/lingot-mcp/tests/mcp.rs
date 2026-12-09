@@ -39,7 +39,8 @@ fn every_resource_answers_and_fits_its_budget() {
     let Some(Json::Arr(items)) = listed.get("result").and_then(|r| r.get("resources")) else {
         panic!()
     };
-    assert_eq!(items.len(), 39, "spec, example, thirty-seven recipes");
+    // Tranche 3 (9 décembre 2026) : recette `tableau` ajoutée, 38 → 39.
+    assert_eq!(items.len(), 40, "spec, example, thirty-eight recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");
