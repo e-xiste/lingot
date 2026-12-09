@@ -2670,3 +2670,14 @@ Chaque défaut a été rejoué sur le code de la tranche 4 avant d'être corrig�
 **Ports.** 8115 (génération), 8116 (site servi pour les vérifications), arrêts par PID.
 
 **Dépendances.** Aucune.
+
+## Feuille de route : sites publics et référencement (9 décembre 2026)
+
+Question de l'utilisateur : lingot.run pourrait-il être fait en Lingot ? En partie seulement. Quatre manques, inscrits à la feuille de route (section 2) à sa demande :
+
+1. **La langue dans le chemin.** La langue vient du cookie `lingot_lang` puis de `Accept-Language`, et `<html>` porte `lang="{{request.lang}}"` (E0515) : `/fr/docs/` et `/docs/` ne peuvent pas être deux adresses fixes, chacune dans sa langue, reliées par `hreflang`. C'est le blocage principal pour un site bilingue qui vise le référencement.
+2. **Des pages publiques qu'un CDN peut garder en cache.** Les pages sortent en `cache-control: no-store`, et il n'existe pas d'export statique.
+3. **Des fichiers servis à la racine.** `static/` est servi sous `/static/` seulement, sans `xml` ni `html` : ni `robots.txt`, ni `sitemap.xml`, ni `llms.txt`.
+4. **La coloration des blocs de code**, faite aujourd'hui par `site/build.py`. C'est le moins prioritaire.
+
+Ordre retenu : 1, 2, 3, puis 4. La preuve visée est lingot.run réécrit en Lingot. Ces besoins valent aussi pour les pages publiques des applications cibles.
