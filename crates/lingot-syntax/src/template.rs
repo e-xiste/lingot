@@ -3006,7 +3006,7 @@ impl<'a> P<'a> {
                         "E0517",
                         sp,
                         "an empty paginator",
-                        "write its links inside: `<nav ui=\"paginator tasks\" aria-label=\"Pages\"><a rel=\"first\">First</a><a rel=\"next\">Next</a></nav>`",
+                        "write its links inside: `<nav ui=\"paginator notes\" aria-label=\"Pages\"><a rel=\"first\">First</a><a rel=\"next\">Next</a></nav>`",
                     );
                 }
                 let li = self.lists.len();
@@ -3516,7 +3516,7 @@ impl<'a> P<'a> {
         }
         if matches!(e.component, "paginator" | "breadcrumb" | "sidenav") && !named {
             let example = match e.component {
-                "paginator" => "`<nav ui=\"paginator tasks\" aria-label=\"Pages\">`",
+                "paginator" => "`<nav ui=\"paginator notes\" aria-label=\"Pages\">`",
                 "breadcrumb" => "`<nav ui=\"breadcrumb\" aria-label=\"Breadcrumb\">`",
                 _ => "`<nav ui=\"sidenav\" aria-label=\"Sections\">`",
             };
@@ -3628,10 +3628,22 @@ impl<'a> P<'a> {
                     sp,
                     format!("a `ui=\"{}\"` element has no literal `id`", e.component),
                     if matches!(e.component, "dialog" | "drawer") {
-                        "give it a literal `id` and open it with a button that names it: `<dialog ui=\"dialog\" id=\"confirm\">` and `<button commandfor=\"confirm\" command=\"show-modal\">`; one dialog serves every row (pass the row with a hidden field of its form)"
+                        "give it a literal `id` and open it with a button that names it: `<dialog ui=\"dialog\" id=\"confirm\">` and `<button commandfor=\"confirm\" command=\"show-modal\">`"
                     } else {
                         "give it a literal `id` and open it with a button that names it: `<div ui=\"menu\" id=\"account\">` and `<button popovertarget=\"account\">`"
                     },
+                );
+            }
+            // 9 décembre 2026 (catalogue des composants) : dans une boucle,
+            // chaque ligne répéterait le même `id`, et le bouton de chaque
+            // ligne ouvrirait la surcouche de la première (un dialogue de
+            // suppression supprimerait la mauvaise ligne).
+            "dialog" | "drawer" | "menu" | "popover" if self.each_depth > 0 => {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    format!("a `ui=\"{}\"` inside `{{{{#each}}}}`", e.component),
+                    "every row would repeat its `id`, and the button of every row would open the first row's: put it on the page of one row (`page \"/notes/{id}\"`, a hidden field `value=\"{{note.id}}\"` in its form), or confirm inside the row with `<details><summary>Delete</summary><form lingot-action=\"...\">...</form></details>`",
                 );
             }
             "dialog" | "drawer" if !labelled => {
@@ -3710,7 +3722,7 @@ impl<'a> P<'a> {
                 "E0501",
                 *tsp,
                 "`commandfor` holds an interpolation",
-                "name the `id` of the dialog literally, `commandfor=\"confirm\"`: Lingot checks that the page has it; one dialog serves every row (pass the row with a hidden field of its form)",
+                "name the `id` of the dialog literally, `commandfor=\"confirm\"`: Lingot checks that the page has it; a dialog lives outside `{{#each}}`, on the page of one row",
             );
         };
         if id.is_empty() {
