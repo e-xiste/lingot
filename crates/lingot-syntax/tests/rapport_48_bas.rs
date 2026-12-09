@@ -100,3 +100,15 @@ fn b8_a_progress_bar_without_label_is_named_as_such() {
         "meter has no label",
     );
 }
+
+#[test]
+fn b3_a_label_names_one_field() {
+    ok(
+        r#"<label ui="label">From <input ui="input calendar" type="date" name="a"></label><label ui="label">To <input ui="input calendar" type="date" name="b"></label>"#,
+    );
+    refused(
+        r#"<label ui="label">From to <input ui="input calendar" type="date" name="a"> <input ui="input calendar" type="date" name="b"></label>"#,
+        "E0518",
+        "a second field inside the same `<label>`",
+    );
+}

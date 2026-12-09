@@ -3573,8 +3573,24 @@ impl<'a> P<'a> {
                 format!("close it with `</{el}>` in the same block"),
             ));
         }
+        // Rapport n° 48, B3.7 : un `<label>` nomme un seul champ ; le second
+        // recevrait le même nom, ou aucun.
+        for (i, c) in self.controls.iter().enumerate() {
+            if let Some(k) = c.in_label
+                && self.controls[..i].iter().any(|p| p.in_label == Some(k))
+            {
+                self.errs.push(Diagnostic::new(
+                    "E0518",
+                    self.file_name,
+                    c.span,
+                    "a second field inside the same `<label>`",
+                    "give each field its own label: `<label ui=\"label\">From <input ...></label> <label ui=\"label\">To <input ...></label>`, or group them in a `<fieldset>` with a `<legend>`",
+                ));
+                break;
+            }
+        }
         for c in &self.controls {
-            // Après le rapport n° 46 (M2) : un libellé vide ne nomme rien,
+            // Après le rapport n° 46 (M2): un libellé vide ne nomme rien,
             // `aria-label` est non vide, `aria-labelledby` nomme des `id`
             // littéraux du gabarit.
             let named =
