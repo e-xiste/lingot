@@ -237,6 +237,59 @@ impl<'a> Render<'a> {
         }
     }
 
+    /// Langue dans le chemin : `/<code>` de la langue `lang`, rien pour la
+    /// première.
+    fn lang_prefix(&self, lang: usize, out: &mut String) {
+        let cfg = &self.program.config;
+        if cfg.lang_path
+            && lang > 0
+            && let Some(code) = cfg.languages.get(lang)
+        {
+            out.push('/');
+            out.push_str(code);
+        }
+    }
+
+    /// Le chemin de la page sans le préfixe de sa langue (`/en/docs` donne
+    /// `/docs`, `/en/` donne `/`).
+    fn bare_path(&self) -> &'a str {
+        match crate::app::lang_path(self.program, self.path) {
+            crate::app::LangPath::At(_, bare) if !bare.is_empty() => bare,
+            _ => "/",
+        }
+    }
+
+    /// `<link rel="canonical">` et les `<link rel="alternate" hreflang>` de
+    /// la page, `x-default` (la première langue) compris, en adresses
+    /// absolues sur `[seo] origin`. Rien sur une page d'erreur.
+    fn head_links(&self, out: &mut String) {
+        let cfg = &self.program.config;
+        let (Some(seo), true) = (cfg.seo.as_ref(), self.page_params.is_some()) else {
+            return;
+        };
+        let bare = self.bare_path();
+        let link = |rel: &str, lang: Option<(usize, &str)>, out: &mut String| {
+            out.push_str("<link rel=\"");
+            out.push_str(rel);
+            out.push('"');
+            if let Some((_, code)) = lang {
+                out.push_str(" hreflang=\"");
+                out.push_str(code);
+                out.push('"');
+            }
+            out.push_str(" href=\"");
+            out.push_str(&seo.origin);
+            self.lang_prefix(lang.map_or(self.lang, |l| l.0), out);
+            esc_attr(bare, out);
+            out.push_str("\">");
+        };
+        link("canonical", None, out);
+        for (i, code) in cfg.languages.iter().enumerate() {
+            link("alternate", Some((i, code)), out);
+        }
+        link("alternate", Some((0, "x-default")), out);
+    }
+
     fn ops(&self, ops: &'a [Op], vars: &mut Vec<&'a [Value]>, forms: &mut Forms, out: &mut String) {
         for op in ops {
             match op {
@@ -310,6 +363,16 @@ impl<'a> Render<'a> {
                     }
                 }
                 Op::Query { drop, set } => self.query(drop, set, out),
+                Op::LangPrefix => self.lang_prefix(self.lang, out),
+                Op::LangHref(i) => {
+                    self.lang_prefix(*i, out);
+                    esc_attr(self.bare_path(), out);
+                    if !self.query.is_empty() && self.page_params.is_some() {
+                        out.push('?');
+                        esc_attr(self.query, out);
+                    }
+                }
+                Op::HeadLinks => self.head_links(out),
                 Op::Form {
                     action,
                     attrs,

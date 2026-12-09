@@ -98,6 +98,22 @@ pub enum TNode {
         list: usize,
         link: ListLink,
     },
+    /// Langue dans le chemin (`[i18n] path = true`, 9 décembre 2026) :
+    /// place, au début de l'adresse d'un lien local, du préfixe de la
+    /// langue de la requête (`/en`, rien pour la langue par défaut). Les
+    /// segments du chemin lié (`None` : interpolé) : le vérificateur ne
+    /// garde le préfixe que pour l'adresse d'une page.
+    LangPrefix {
+        segs: Vec<Option<String>>,
+    },
+    /// Langue dans le chemin : un lien `/_lingot/lang/<code>` devient
+    /// l'adresse de la page courante dans cette langue.
+    LangHref {
+        code: String,
+    },
+    /// Langue dans le chemin : liens `canonical` et `alternate hreflang`,
+    /// placés par le vérificateur avant `</head>`.
+    HeadLinks,
 }
 
 /// Ce qu'une condition de liste teste.
@@ -391,6 +407,33 @@ fn url_segments(value: &[TNode]) -> Option<Vec<Option<String>>> {
     Some(segs)
 }
 
+/// Le code d'un lien de langue écrit en entier, `/_lingot/lang/<code>`.
+fn lang_link(value: &[TNode]) -> Option<String> {
+    match value {
+        [TNode::Text(t)] => t
+            .strip_prefix("/_lingot/lang/")
+            .filter(|c| !c.is_empty() && c.bytes().all(|b| b.is_ascii_lowercase()))
+            .map(String::from),
+        _ => None,
+    }
+}
+
+/// Les segments d'un lien local qui peut mener à une page : ni
+/// `/_action/`, ni `/_lingot/`, ni `/static/`, ni `/api/`. `/` n'a aucun
+/// segment.
+fn page_link(value: &[TNode]) -> Option<Vec<Option<String>>> {
+    let segs = url_segments(value)?;
+    if let Some(Some(first)) = segs.first()
+        && matches!(first.as_str(), "_action" | "_lingot" | "static" | "api")
+    {
+        return None;
+    }
+    if segs.len() == 1 && segs[0].as_deref() == Some("") {
+        return Some(Vec::new());
+    }
+    Some(segs)
+}
+
 const URL_ATTRS: &[&str] = &[
     "href",
     "src",
@@ -415,6 +458,8 @@ struct Abort;
 type TResult<T> = Result<T, Abort>;
 
 struct P<'a> {
+    /// La langue est dans le chemin (`[i18n] path = true`).
+    lang_path: bool,
     src: &'a str,
     b: &'a [u8],
     i: usize,
@@ -629,6 +674,14 @@ enum Stop {
 
 /// Analyse un gabarit.
 pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<Diagnostic>) {
+    parse_template_with(file, file_name, src, false)
+}
+
+/// Comme [`parse_template`] ; `lang_path` : l'application met la langue
+/// dans le chemin (`[i18n] path = true`). Les liens vers une page
+/// reçoivent alors [`TNode::LangPrefix`], et les liens de langue
+/// deviennent [`TNode::LangHref`]. Sans elle, rien ne change.
+pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: bool) -> (Template, Vec<Diagnostic>) {
     // Rapport n° 46, B4 : un caractère de contrôle n'a rien à faire dans un
     // gabarit (U+0001 sert aussi de marque interne).
     if let Some((at, c)) = src
@@ -714,6 +767,7 @@ pub fn parse_template(file: u32, file_name: &str, src: &str) -> (Template, Vec<D
         id_open: Vec::new(),
         plain_labelled: Vec::new(),
         empty_ids: Vec::new(),
+        lang_path,
     };
     let nodes = match p.nodes() {
         Ok((nodes, Stop::Eof)) => nodes,
@@ -1841,6 +1895,12 @@ impl<'a> P<'a> {
                     continue;
                 }
                 "lingot-then" => {
+                    let mut value = value;
+                    if self.lang_path
+                        && let Some(segs) = page_link(&value)
+                    {
+                        value.insert(0, TNode::LangPrefix { segs });
+                    }
                     lingot_then = Some(value);
                     continue;
                 }
@@ -1935,6 +1995,23 @@ impl<'a> P<'a> {
                 lead.push('=');
                 lead.push(quote);
                 parts.push(TNode::Text(lead));
+                // Langue dans le chemin : un lien vers une page garde la
+                // langue de la requête ; un lien de langue mène à la même
+                // page dans l'autre langue.
+                let link_attr = matches!(
+                    (name.as_str(), attr.as_str()),
+                    ("a" | "area", "href") | ("form", "action") | ("button" | "input", "formaction")
+                );
+                if self.lang_path && link_attr {
+                    if let Some(code) = lang_link(&value) {
+                        parts.push(TNode::LangHref { code });
+                        parts.push(TNode::Text(quote.to_string()));
+                        continue;
+                    }
+                    if let Some(segs) = page_link(&value) {
+                        parts.push(TNode::LangPrefix { segs });
+                    }
+                }
                 parts.extend(value);
                 parts.push(TNode::Text(quote.to_string()));
             } else {
@@ -3949,6 +4026,14 @@ impl<'a> P<'a> {
             // requête peut varier.
             let path_end = rest.find(['?', '#']);
             let code = &rest[..path_end.unwrap_or(rest.len())];
+            if self.lang_path && !code.is_empty() && !code.contains('/') && (dynamic || path_end.is_some()) {
+                return self.fail(
+                    "E0515",
+                    span,
+                    format!("language link in attribute `{attr}` has a query string, but the language is in the path"),
+                    format!("write `{attr}=\"/_lingot/lang/{code}\"` alone: with `[i18n] path = true`, Lingot writes the address of this page in that language"),
+                );
+            }
             if !code.is_empty() && !code.contains('/') && (!dynamic || path_end.is_some()) {
                 self.langs.push((code.to_string(), span));
                 return Ok(());
@@ -4250,7 +4335,11 @@ fn has_content(nodes: &[TNode]) -> bool {
             TNode::Each { body, els, .. } => has_content(body) || has_content(els),
             TNode::Out { .. } | TNode::Msg { .. } | TNode::Include { .. } => true,
             TNode::ListIf { then, els, .. } => has_content(then) || has_content(els),
-            TNode::Form { .. } | TNode::ListHref { .. } => false,
+            TNode::Form { .. }
+            | TNode::ListHref { .. }
+            | TNode::LangPrefix { .. }
+            | TNode::LangHref { .. }
+            | TNode::HeadLinks => false,
         })
 }
 

@@ -141,6 +141,9 @@ struct TEnv<'a> {
     field_refs: std::cell::RefCell<Vec<(String, Span, bool)>>,
     /// Champs des formulaires de la page : (nom, réécrit dans la page).
     form_fields: Vec<(String, bool)>,
+    /// Un gabarit compilé porte une zone `lingot-live` (refusée sous
+    /// `cache`).
+    live_seen: bool,
 }
 
 /// Pourquoi ce qu'une inclusion apporte ne peut pas porter de zone
@@ -268,6 +271,26 @@ pub fn compile_pages(
                 p.span,
                 format!("page path \"{}\" uses the reserved prefix `/{first}`", p.path),
                 "choose another path; `/api/` is for `expose`, `/static/` serves the files of `static/`, `/_action/` and `/_lingot/` belong to Lingot",
+            );
+            continue;
+        }
+        // Langue dans le chemin : `/<code>/...` est l'adresse d'une page
+        // dans une autre langue, jamais une page déclarée.
+        if let Some(cfg) = config.filter(|c| c.lang_path)
+            && let Some(RawSeg::Lit(first)) = raw.first()
+            && cfg.languages.contains(first)
+        {
+            c.err(
+                "E0508",
+                p.span,
+                format!(
+                    "page path \"{}\" starts with the language code `{first}`, and the language is in the path",
+                    p.path
+                ),
+                format!(
+                    "declare the page once, without the code: `page \"/{}\"`; Lingot serves it at the root in the first language and under `/{{code}}/` in the others",
+                    p.path.trim_start_matches('/').split_once('/').map_or("", |x| x.1)
+                ),
             );
             continue;
         }
@@ -519,6 +542,7 @@ pub fn compile_pages(
             error_slot: false,
             field_refs: Default::default(),
             form_fields: Vec::new(),
+            live_seen: false,
         };
         let Some((page_tpl, _)) = find_template(c, templates, &p.render.0, p.render.1) else {
             continue;
@@ -560,7 +584,18 @@ pub fn compile_pages(
             }),
             None => None,
         };
+        let cache = match p.cache {
+            Some((secs, span)) => match cache_refusal(p, secs, &loads, views, &ops, env.live_seen, config) {
+                Some((msg, fix)) => {
+                    c.err("E0523", span, msg, fix);
+                    continue;
+                }
+                None => Some(secs as u32),
+            },
+            None => None,
+        };
         out.push(Page {
+            cache,
             path: p.path.clone(),
             segs,
             params,
@@ -2302,6 +2337,7 @@ fn error_layout(
         error_slot: true,
         field_refs: Default::default(),
         form_fields: Vec::new(),
+        live_seen: false,
     };
     let before = c.errs.len();
     let ops = compile_nodes(c, &mut env, tpl, &tpl.nodes, None);
@@ -3118,6 +3154,112 @@ fn judge_list(c: &mut Compiler, env: &TEnv, u: &lingot_syntax::template::ListUse
     Some(info)
 }
 
+/// Pourquoi une page ne peut pas déclarer `cache` (9 décembre 2026) : elle
+/// doit être la même pour tout visiteur pendant la durée, sans cookie. Ce
+/// qui est vérifiable l'est ici : règle `public`, aucune lecture de la
+/// session ni d'un message d'action, aucun formulaire à jeton CSRF, aucune
+/// zone `lingot-live`, une langue et un thème qui ne viennent pas d'un
+/// cookie. `None` : admise.
+fn cache_refusal(
+    p: &ast::PageDecl,
+    secs: i64,
+    loads: &[Load],
+    views: &[Option<View>],
+    ops: &[Op],
+    live: bool,
+    config: Option<&Config>,
+) -> Option<(String, String)> {
+    let path = &p.path;
+    if !(1..=CACHE_MAX_SECONDS).contains(&secs) {
+        return Some((
+            format!("page \"{path}\" is cached for {secs} seconds"),
+            "write a duration from one second to one day, for example `cache interval '5 minutes'`".into(),
+        ));
+    }
+    if p.authenticated {
+        return Some((
+            format!("page \"{path}\" is `authenticated` and declares `cache`"),
+            "a cached page is the same for every visitor: remove `cache`, or remove `authenticated` if the page is public".into(),
+        ));
+    }
+    for l in loads {
+        for (vi, srcs, ..) in l.calls() {
+            let Some(view) = views.get(vi).and_then(|v| v.as_ref()) else {
+                continue;
+            };
+            let what = if l.optional { "its layout loads" } else { "it loads" };
+            if view.reads_session() || srcs.iter().any(|a| matches!(a, ArgSrc::SessionUser)) {
+                return Some((
+                    format!(
+                        "page \"{path}\" declares `cache`, but {what} view `{}`, which depends on the visitor (policy not `public`, or `session.user_id`)",
+                        view.name
+                    ),
+                    "a cached page is the same for every visitor: load only `public` views that do not read `session.user_id`, or remove `cache`".into(),
+                ));
+            }
+        }
+    }
+    if let Some(what) = ops_vary(ops) {
+        return Some((
+            format!("page \"{path}\" declares `cache`, but its templates {what}"),
+            "a cached page is the same for every visitor and sets no cookie: read neither `session.*` nor `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, and post no `lingot-action` form (its CSRF token is per browser); or remove `cache`".into(),
+        ));
+    }
+    if live {
+        return Some((
+            format!("page \"{path}\" declares `cache` and has a `lingot-live` zone"),
+            "a cached page is kept by caches for its whole duration: remove `lingot-live`, or remove `cache`".into(),
+        ));
+    }
+    if let Some(cfg) = config {
+        if cfg.languages.len() > 1 && !cfg.lang_path {
+            return Some((
+                format!("page \"{path}\" declares `cache`, but its language comes from a cookie or `Accept-Language`"),
+                "put the language in the address: `[i18n] path = true` and `[seo] origin = \"https://...\"` in `lingot.toml`; or remove `cache`".into(),
+            ));
+        }
+        if cfg.ui.as_ref().is_some_and(|u| !u.themes.is_empty()) {
+            return Some((
+                format!("page \"{path}\" declares `cache`, but its theme comes from a cookie (`[ui] themes`)"),
+                "a cache keeps one version of the page: remove `themes` from `[ui]`, or remove `cache`".into(),
+            ));
+        }
+    }
+    None
+}
+
+/// Ce qui, dans un gabarit compilé, change d'un visiteur à l'autre.
+fn ops_vary(ops: &[Op]) -> Option<&'static str> {
+    fn src(s: &Src) -> Option<&'static str> {
+        match s {
+            Src::SessionUser => Some("read `session.user_id`"),
+            Src::RequestError | Src::RequestErrorField => Some("read `request.error`"),
+            Src::RequestInput(_) => Some("read `request.input`"),
+            Src::RequestResult(_) => Some("read `request.result`"),
+            Src::RequestTheme => Some("read `request.theme`"),
+            _ => None,
+        }
+    }
+    fn cond(c: &Cond) -> Option<&'static str> {
+        match c {
+            Cond::Truthy(s) | Cond::Eq(s, _) => src(s),
+            Cond::EqSrc(a, b) => src(a).or_else(|| src(b)),
+            Cond::Const(_) => None,
+            Cond::Not(a) => cond(a),
+            Cond::And(a, b) | Cond::Or(a, b) => cond(a).or_else(|| cond(b)),
+            Cond::FailedForm => Some("mark a failed form"),
+        }
+    }
+    ops.iter().find_map(|op| match op {
+        Op::Out { src: s, .. } => src(s),
+        Op::If { cond: c, then, els } => cond(c).or_else(|| ops_vary(then)).or_else(|| ops_vary(els)),
+        Op::Each { src: s, body, els, .. } => src(s).or_else(|| ops_vary(body)).or_else(|| ops_vary(els)),
+        Op::Msg { args, .. } => args.iter().find_map(|(s, _)| src(s)),
+        Op::Form { .. } => Some("hold a `lingot-action` form"),
+        _ => None,
+    })
+}
+
 /// Compile des nœuds de gabarit. `content` : la page à placer dans une mise
 /// en page.
 fn compile_nodes(
@@ -3129,9 +3271,32 @@ fn compile_nodes(
 ) -> Option<Vec<Op>> {
     let mut out = Vec::new();
     let mut ok = true;
+    env.live_seen |= tpl.live.is_some();
     for n in nodes {
         match n {
             TNode::Text(t) => out.push(Op::Text(t.clone())),
+            // Langue dans le chemin : le préfixe pour un lien qui peut mener
+            // à une page et à aucun téléchargement.
+            TNode::LangPrefix { segs } => {
+                let fits = |route: &[Option<String>]| {
+                    route.len() == segs.len()
+                        && route.iter().zip(segs).all(|(r, s)| match (r, s) {
+                            (Some(r), Some(s)) => r == s,
+                            _ => true,
+                        })
+                };
+                let page = c.link_routes.iter().any(|(r, p)| *p && fits(r));
+                let download = c.link_routes.iter().any(|(r, p)| !*p && fits(r));
+                if page && !download {
+                    out.push(Op::LangPrefix);
+                }
+            }
+            TNode::LangHref { code } => match c.lang_codes.iter().position(|l| l == code) {
+                Some(i) => out.push(Op::LangHref(i)),
+                // Langue non déclarée : E0515, dit par les traductions.
+                None => out.push(Op::Text("/".into())),
+            },
+            TNode::HeadLinks => out.push(Op::HeadLinks),
             TNode::Msg { key, args, ctx, span } => match message(c, env, key, args, *ctx, *span) {
                 Some(Some(op)) => out.push(op),
                 // Catalogues fautifs : leurs erreurs suffisent.

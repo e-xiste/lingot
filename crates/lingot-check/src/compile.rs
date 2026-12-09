@@ -145,6 +145,15 @@ pub struct Planned {
 
 pub struct Compiler<'a> {
     pub files: &'a [String],
+    /// Langue dans le chemin (`[i18n] path = true`) : routes des pages
+    /// (vrai) et des téléchargements (faux), segment `None` pour un
+    /// paramètre. Un lien n'est préfixé de la langue que s'il peut mener à
+    /// une page et à aucun téléchargement. Vide sans la langue dans le
+    /// chemin.
+    pub link_routes: Vec<(Vec<Option<String>>, bool)>,
+    /// Langue dans le chemin : les codes de `[i18n] languages`, dans
+    /// l'ordre. Vide sans elle.
+    pub lang_codes: Vec<String>,
     /// Messages des catalogues, pour juger les `{{t ...}}` des gabarits.
     pub messages: crate::i18n::Keys,
     pub errs: Vec<Diagnostic>,

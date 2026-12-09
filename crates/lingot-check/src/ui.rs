@@ -287,6 +287,35 @@ fn insert_link(nodes: &mut [TNode], link: &str, st: &mut Scan) -> bool {
     false
 }
 
+/// Insère le nœud `node` avant le premier vrai `</head>`, comme
+/// [`link_before_head_end`] (langue dans le chemin, 9 décembre 2026 : les
+/// liens `canonical` et `hreflang` d'une page).
+pub fn node_before_head_end(nodes: &mut Vec<TNode>, node: TNode) -> bool {
+    insert_node(nodes, &node, &mut Scan::default())
+}
+
+fn insert_node(nodes: &mut Vec<TNode>, node: &TNode, st: &mut Scan) -> bool {
+    for i in 0..nodes.len() {
+        match &mut nodes[i] {
+            TNode::Text(t) => {
+                if let Some(at) = head_end_from(t, st) {
+                    let rest = t.split_off(at);
+                    nodes.insert(i + 1, node.clone());
+                    nodes.insert(i + 2, TNode::Text(rest));
+                    return true;
+                }
+            }
+            TNode::If { then, els, .. } => {
+                if insert_node(then, node, st) || insert_node(els, node, st) {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Où en est la lecture du HTML : dans un commentaire, ou dans le texte
 /// brut d'un élément (`title`, `textarea`, `style`).
 #[derive(Default)]

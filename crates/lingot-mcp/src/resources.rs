@@ -53,6 +53,11 @@ const RECIPES: &[(&str, &str, &str)] = &[
         include_str!("../resources/recettes/traductions.md"),
     ),
     (
+        "site",
+        "Site public : langue dans le chemin (/en/...), hreflang, pages cache, fichiers public/ à la racine, sitemap",
+        include_str!("../resources/recettes/site.md"),
+    ),
+    (
         "migrations",
         "Changer le schéma d'une base remplie : lingot migrate, déclarations migrate",
         include_str!("../resources/recettes/migrations.md"),

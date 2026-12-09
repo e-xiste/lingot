@@ -60,9 +60,27 @@ pub struct Config {
     /// `[i18n] languages` : codes des langues servies, la première par
     /// défaut. Vide sans la section : l'application n'a pas de catalogues.
     pub languages: Vec<String>,
+    /// `[i18n] path = true` (9 décembre 2026) : la langue est dans le
+    /// chemin, `/<code>/...` pour une autre langue que la première, la
+    /// racine pour la première.
+    pub lang_path: bool,
     /// `[ui]` : composants d'interface et feuille de style produite par
     /// Lingot. `None` sans la section.
     pub ui: Option<UiConfig>,
+    /// `[seo]` (9 décembre 2026) : origine publique du site et sitemap.
+    /// `None` sans la section.
+    pub seo: Option<SeoConfig>,
+}
+
+/// `[seo]` de `lingot.toml` (9 décembre 2026).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SeoConfig {
+    /// `origin` : `https://hôte[:port]`, sans barre finale. Préfixe des
+    /// liens `canonical`, `alternate` et du sitemap ; jamais l'en-tête
+    /// `Host`, qu'un client choisit.
+    pub origin: String,
+    /// `sitemap = true` : Lingot sert `/sitemap.xml`.
+    pub sitemap: bool,
 }
 
 /// `[ui]` de `lingot.toml` (8 décembre 2026).
@@ -1505,6 +1523,9 @@ pub struct Page {
     /// Mise en page de ses pages d'erreur (rang dans
     /// `Program::error_layouts`).
     pub error_layout: Option<usize>,
+    /// `cache interval '...'` (9 décembre 2026) : secondes de
+    /// `Cache-Control: public, max-age=...`. `None` : `no-store`.
+    pub cache: Option<u32>,
 }
 
 /// La mise en page d'un `layout` préparée pour les pages d'erreur : ses
@@ -1717,6 +1738,17 @@ pub enum Op {
         drop: Vec<String>,
         set: Vec<(String, QueryValue)>,
     },
+    /// Langue dans le chemin (9 décembre 2026) : `/<code>` de la langue de
+    /// la requête, rien pour la langue par défaut. Au début de l'adresse
+    /// d'un lien vers une page.
+    LangPrefix,
+    /// Langue dans le chemin : l'adresse de la page courante, chaîne de
+    /// requête comprise, dans la langue de rang donné.
+    LangHref(usize),
+    /// Langue dans le chemin : `<link rel="canonical">` et un
+    /// `<link rel="alternate" hreflang>` par langue, `x-default` compris,
+    /// écrits avant `</head>`.
+    HeadLinks,
 }
 
 /// Valeur d'un paramètre écrit par [`Op::Query`].
@@ -1743,6 +1775,10 @@ pub struct Program {
     pub apis: Vec<Api>,
     /// Fichiers de `static/`, servis sous `/static/<nom>`.
     pub statics: Vec<StaticFile>,
+    /// Fichiers de `public/`, servis à la racine (`/robots.txt`,
+    /// `/.well-known/<nom>`), et le `sitemap.xml` produit par Lingot
+    /// (9 décembre 2026).
+    pub publics: Vec<StaticFile>,
     /// Feuille de style d'une application `[ui]`.
     pub stylesheet: Option<Stylesheet>,
     /// Travaux planifiés par `schedule`.
@@ -1911,6 +1947,28 @@ pub const STATIC_TYPES: &[(&str, &str)] = &[
 ];
 pub const STATIC_MAX_BYTES: usize = 2 << 20;
 pub const STATIC_MAX_FILES: usize = 200;
+
+/// Extensions admises dans `public/` (9 décembre 2026) : celles de
+/// `static/`, et `xml` (sitemap). Ni HTML ni JavaScript.
+pub const PUBLIC_TYPES: &[(&str, &str)] = &[
+    ("txt", "text/plain; charset=utf-8"),
+    ("xml", "application/xml; charset=utf-8"),
+    ("ico", "image/x-icon"),
+    ("png", "image/png"),
+    ("svg", "image/svg+xml"),
+    ("jpg", "image/jpeg"),
+    ("jpeg", "image/jpeg"),
+    ("gif", "image/gif"),
+    ("webp", "image/webp"),
+    ("avif", "image/avif"),
+    ("css", "text/css; charset=utf-8"),
+    ("woff2", "font/woff2"),
+];
+/// Taille d'un fichier de `public/` : 1 Mio au plus ; 50 fichiers au plus.
+pub const PUBLIC_MAX_BYTES: usize = 1 << 20;
+pub const PUBLIC_MAX_FILES: usize = 50;
+/// Durée de `cache` : d'une seconde à un jour.
+pub const CACHE_MAX_SECONDS: i64 = 86_400;
 
 impl Program {
     pub fn view(&self, name: &str) -> Option<usize> {

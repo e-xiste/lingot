@@ -130,6 +130,8 @@ pub struct Live {
     pub(crate) page_session: Vec<bool>,
     /// Corps des fichiers statiques, partagés sans copie entre les réponses.
     statics: Vec<Bytes>,
+    /// Corps des fichiers de `public/` et du sitemap (9 décembre 2026).
+    publics: Vec<Bytes>,
     /// Feuille de style `[ui]`, brute et compressée (vides sans `[ui]`).
     stylesheet: Bytes,
     stylesheet_gzip: Bytes,
@@ -224,6 +226,11 @@ impl Live {
             .iter()
             .map(|f| Bytes::copy_from_slice(&f.body))
             .collect();
+        let publics = program
+            .publics
+            .iter()
+            .map(|f| Bytes::copy_from_slice(&f.body))
+            .collect();
         let (stylesheet, stylesheet_gzip) = match &program.stylesheet {
             Some(s) => (Bytes::copy_from_slice(&s.css), Bytes::copy_from_slice(&s.gzip)),
             None => (Bytes::new(), Bytes::new()),
@@ -257,6 +264,7 @@ impl Live {
             page_has_form,
             page_session,
             statics,
+            publics,
             gate,
             secrets: secrets.into_iter().collect(),
         }
@@ -548,6 +556,81 @@ fn static_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
     );
     r
+}
+
+/// Fichier de `public/` servi à la racine (9 décembre 2026) : comme un
+/// fichier de `static/`, revalidé par `ETag` ; un cache partagé peut le
+/// garder (`public, no-cache`).
+fn public_file(live: &Live, i: usize, headers: &HeaderMap) -> Resp {
+    let file = &live.program.publics[i];
+    let fresh = etag_matches(headers, &file.etag);
+    let mut r = if fresh {
+        base(StatusCode::NOT_MODIFIED, file.content_type, Bytes::new())
+    } else {
+        base(StatusCode::OK, file.content_type, live.publics[i].clone())
+    };
+    let h = r.headers_mut();
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("public, no-cache"));
+    if let Ok(v) = HeaderValue::from_str(&file.etag) {
+        h.insert(header::ETAG, v);
+    }
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
+    r
+}
+
+/// Une page `cache` (9 décembre 2026) : `Cache-Control: public` avec sa
+/// durée, un `ETag` fort sur le corps envoyé (`-gz` pour la forme
+/// compressée, qui est un autre corps), 304 si le client l'a déjà. Le corps
+/// ne varie pas d'un visiteur à l'autre : ni jeton CSRF, ni session, ni
+/// message d'action (vérifié à la compilation, E0523).
+fn cached_page(headers: &HeaderMap, secs: u32, body: String, extra: impl FnOnce(&mut Resp)) -> Resp {
+    let digest = lingot_exec::auth::sha256(body.as_bytes());
+    let mut hex = String::with_capacity(34);
+    for b in &digest[..10] {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
+    let etag = if gzip {
+        format!("\"{hex}-gz\"")
+    } else {
+        format!("\"{hex}\"")
+    };
+    let mut r = if etag_matches(headers, &etag) {
+        let mut r = html(StatusCode::NOT_MODIFIED, String::new());
+        r.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+        r
+    } else {
+        html_negotiated(headers, StatusCode::OK, body)
+    };
+    extra(&mut r);
+    let h = r.headers_mut();
+    if let Ok(v) = HeaderValue::from_str(&format!("public, max-age={secs}")) {
+        h.insert(header::CACHE_CONTROL, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&etag) {
+        h.insert(header::ETAG, v);
+    }
+    r
+}
+
+/// Garde de dernière main (9 décembre 2026) : une réponse qui pose un
+/// cookie ne sort jamais en `public`. Un cache partagé la servirait, cookie
+/// compris, à d'autres visiteurs.
+pub(crate) fn never_public_with_cookie(resp: &mut Resp) {
+    let public = resp
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().contains("public"));
+    if public && resp.headers().contains_key(header::SET_COOKIE) {
+        resp.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        resp.headers_mut().remove(header::ETAG);
+    }
 }
 
 /// Le client accepte-t-il gzip ? `Accept-Encoding` lu comme le veut la
@@ -1004,6 +1087,50 @@ fn request_lang(program: &Program, headers: &HeaderMap) -> usize {
     }
 }
 
+/// Langue dans le chemin (`[i18n] path = true`, 9 décembre 2026) : la
+/// langue et le chemin sans son préfixe, ou la redirection vers l'adresse
+/// stable. Jamais selon `Accept-Language` ni un cookie : un robot
+/// d'indexation reçoit toujours la même réponse à la même adresse.
+pub(crate) enum LangPath<'a> {
+    /// Rang de la langue, et chemin de la page sans préfixe.
+    At(usize, &'a str),
+    /// `/en` sans barre finale va à `/en/` ; `/<langue par défaut>/x` va à
+    /// `/x`.
+    Moved(String),
+}
+
+pub(crate) fn lang_path<'a>(program: &Program, path: &'a str) -> LangPath<'a> {
+    if !program.config.lang_path {
+        return LangPath::At(0, path);
+    }
+    let rest = &path[1.min(path.len())..];
+    let (first, tail) = match rest.find('/') {
+        Some(i) => (&rest[..i], Some(&rest[i..])),
+        None => (rest, None),
+    };
+    let Some(i) = program.config.languages.iter().position(|c| c == first) else {
+        return LangPath::At(0, path);
+    };
+    match (i, tail) {
+        (0, t) => LangPath::Moved(t.unwrap_or("/").to_string()),
+        (_, None) => LangPath::Moved(format!("{path}/")),
+        (i, Some(t)) => LangPath::At(i, t),
+    }
+}
+
+/// Langue d'une page : celle du chemin quand la langue y est, sinon celle
+/// de la requête (cookie, `Accept-Language`).
+fn lang_of(program: &Program, path: &str, headers: &HeaderMap) -> usize {
+    if program.config.lang_path {
+        match lang_path(program, path) {
+            LangPath::At(i, _) => i,
+            LangPath::Moved(_) => 0,
+        }
+    } else {
+        request_lang(program, headers)
+    }
+}
+
 /// `Content-Language` d'une page d'une application traduite ; et, à deux
 /// langues ou plus, `Vary: Cookie, Accept-Language` : la page dépend de ces
 /// deux en-têtes, un cache ne doit pas servir l'une pour l'autre (après le
@@ -1015,7 +1142,9 @@ fn content_language(program: &Program, lang: usize, resp: &mut Resp) {
     {
         resp.headers_mut().insert(header::CONTENT_LANGUAGE, v);
     }
-    if i18n.langs.len() > 1 {
+    // La langue dans le chemin : la page ne dépend ni du cookie ni de
+    // `Accept-Language`.
+    if i18n.langs.len() > 1 && !program.config.lang_path {
         resp.headers_mut()
             .append(header::VARY, HeaderValue::from_static("Cookie, Accept-Language"));
     }
@@ -1051,6 +1180,20 @@ fn choose_lang(live: &Live, idx: usize, query: &str, headers: &HeaderMap) -> Res
     let then = last(&pairs, "then")
         .and_then(crate::text::local_location)
         .unwrap_or_else(|| "/".into());
+    // Langue dans le chemin : la même page dans cette langue, sans cookie.
+    if live.program.config.lang_path {
+        let (path, query) = then.split_once('?').unwrap_or((&then, ""));
+        let bare = match lang_path(&live.program, path) {
+            LangPath::At(_, bare) => bare.to_string(),
+            LangPath::Moved(to) => to,
+        };
+        let mut to = if idx == 0 { bare } else { format!("/{code}{bare}") };
+        if !query.is_empty() {
+            to.push('?');
+            to.push_str(query);
+        }
+        return redirect(&to);
+    }
     let secure = header_str(headers, header::HeaderName::from_static("x-forwarded-proto")) == "https";
     let mut r = redirect(&then);
     set_cookie(
@@ -1740,7 +1883,7 @@ impl App {
         } else {
             String::new()
         };
-        let lang = request_lang(program, headers);
+        let lang = lang_of(program, path, headers);
         let theme = request_theme(program, headers);
         let body = Render {
             program,
@@ -1829,12 +1972,36 @@ impl App {
         };
         let mut trace = Trace::default();
         let request_id = self.monitor.journal.request_id();
-        let found = live.router.find(&path, verb);
+        // Langue dans le chemin : `/en/docs` est la page `/docs` en anglais ;
+        // seules les pages ont une adresse par langue.
+        let (lang, route_path, moved) = match lang_path(&live.program, &path) {
+            LangPath::At(i, p) => (i, p.to_string(), None),
+            LangPath::Moved(to) => (0, path.clone(), Some(to)),
+        };
+        let found = match live.router.find(&route_path, verb) {
+            Found::Hit(Target::Page(i), segs) => Found::Hit(Target::Page(i), segs),
+            _ if lang > 0 => Found::None,
+            other => other,
+        };
+        let found = match moved {
+            Some(_) if matches!(verb, Some(Verb::Get)) => Found::None,
+            _ => found,
+        };
         let slot = live.routes.slot(match &found {
             Found::Hit(t, _) => Some(*t),
             _ => None,
         });
         let mut resp = match found {
+            Found::None if moved.is_some() && matches!(verb, Some(Verb::Get)) => {
+                let mut to = moved.clone().unwrap_or_default();
+                if let Some(q) = req.uri().query() {
+                    to.push('?');
+                    to.push_str(q);
+                }
+                let mut r = redirect(&to);
+                *r.status_mut() = StatusCode::PERMANENT_REDIRECT;
+                r
+            }
             Found::None => no_route(req.headers()),
             // Le tableau de bord : jamais public. Sans le secret de
             // l'opérateur ni le cookie du tableau de bord, la réponse d'une
@@ -1941,6 +2108,7 @@ impl App {
                 }
             }
             Found::Hit(Target::Static(i), _) => static_file(&live, i, req.headers()),
+            Found::Hit(Target::Public(i), _) => public_file(&live, i, req.headers()),
             Found::Hit(Target::Stylesheet, _) => stylesheet(&live, req.headers()),
             Found::Hit(Target::UiScript(i), _) => ui_script(&live, i, req.headers()),
             Found::Hit(Target::ThemeSheet(i), _) => theme_sheet(&live, i, req.headers()),
@@ -2006,6 +2174,7 @@ impl App {
                 HeaderValue::from_static("stale; see /_lingot/dev/status"),
             );
         }
+        never_public_with_cookie(&mut resp);
         let status = resp.status().as_u16();
         let end = Instant::now();
         let total_us = end.saturating_duration_since(start).as_micros() as u64;
@@ -2381,8 +2550,9 @@ impl App {
         };
 
         // Message de la dernière action, lu une fois.
-        // Une relecture en direct ne consomme pas le message d'une action.
-        let flash_cookie = if headers.contains_key("x-lingot-live") {
+        // Une relecture en direct ne consomme pas le message d'une action ;
+        // une page `cache` ne le lit jamais (elle ne pose aucun cookie).
+        let flash_cookie = if headers.contains_key("x-lingot-live") || page.cache.is_some() {
             None
         } else {
             cookie(cookie_header(headers), FLASH_COOKIE)
@@ -2436,7 +2606,7 @@ impl App {
         } else {
             format!("{path}?{query}")
         };
-        let lang = request_lang(program, headers);
+        let lang = lang_of(program, path, headers);
         let theme = request_theme(program, headers);
         let body = Render {
             program,
@@ -2466,6 +2636,10 @@ impl App {
             body
         };
         let body = with_ui_scripts(program, body);
+        if let Some(secs) = page.cache {
+            // Ni jeton CSRF ni message : aucun cookie à poser (E0523).
+            return cached_page(headers, secs, body, |r| content_language(program, lang, r));
+        }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
         content_language(program, lang, &mut resp);
         vary_theme(program, &mut resp);
@@ -4282,6 +4456,27 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 9 décembre 2026 : une réponse qui pose un cookie, de session ou
+    /// autre, ne sort jamais en `public`, quelle que soit la page.
+    #[test]
+    fn a_response_that_sets_a_cookie_is_never_public() {
+        let headers = HeaderMap::new();
+        let mut r = cached_page(&headers, 300, "<p>page</p>".into(), |_| {});
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        assert!(r.headers().contains_key(header::ETAG));
+        never_public_with_cookie(&mut r);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=300");
+        set_cookie(&mut r, SESSION_COOKIE, "token", 3600, true);
+        never_public_with_cookie(&mut r);
+        assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(!r.headers().contains_key(header::ETAG));
+        // Une réponse privée qui pose un cookie reste telle quelle.
+        let mut p = html(StatusCode::OK, String::new());
+        set_cookie(&mut p, ANON_COOKIE, "a", 60, false);
+        never_public_with_cookie(&mut p);
+        assert_eq!(p.headers()[header::CACHE_CONTROL], "no-store");
+    }
 
     #[test]
     fn client_address_behind_trusted_proxies() {

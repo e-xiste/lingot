@@ -1563,9 +1563,35 @@ impl<'a> Parser<'a> {
         if self.is_kw("authenticated") {
             return self.unexpected("`render`", "write `authenticated` before the first `load`");
         }
+        // `cache interval '<n> <unité>'` (9 décembre 2026) : juste avant
+        // `render`.
+        let cache = if self.is_kw("cache") {
+            let span = self.span();
+            self.bump();
+            let fix =
+                "write `cache interval '<n> <unit>'` just before `render`, for example `cache interval '5 minutes'`";
+            if !self.is_kw("interval") || !matches!(self.peek_at(1), Tok::Str(_)) {
+                return self.unexpected("`interval '<n> <unit>'`", fix);
+            }
+            self.bump();
+            let Tok::Str(text) = self.bump().tok else {
+                return Err(Abort);
+            };
+            let Some(micros) = interval_micros(&text) else {
+                return self.fail(
+                    "E0110",
+                    span,
+                    format!("interval '{text}' is not part of Lingot"),
+                    "write one unsigned whole number and one unit among `second`, `minute`, `hour`, `day` (or their plurals), for example `cache interval '5 minutes'`".into(),
+                );
+            };
+            Some((micros / 1_000_000, span))
+        } else {
+            None
+        };
         self.expect_kw(
             "render",
-            "write `page \"/path\" (params) [authenticated] [load ...] render \"file.html\" [layout \"base.html\"];`",
+            "write `page \"/path\" (params) [authenticated] [load ...] [cache interval '<n> <unit>'] render \"file.html\" [layout \"base.html\"];`",
         )?;
         let render = self.dstring("a template file name")?;
         let layout = if self.eat_kw("layout") {
@@ -1580,6 +1606,7 @@ impl<'a> Parser<'a> {
             params,
             authenticated,
             loads,
+            cache,
             render,
             layout,
         })

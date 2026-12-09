@@ -13,4 +13,4 @@ pub mod template;
 
 pub use diag::{Diagnostic, Span};
 pub use parser::{parse_source, parse_source_full};
-pub use template::parse_template;
+pub use template::{parse_template, parse_template_with};
