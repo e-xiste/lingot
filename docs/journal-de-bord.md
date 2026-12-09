@@ -471,3 +471,21 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
   - pas de lignes en cartes sur mobile ;
   - pas de sélection de lignes ;
   - contre-test du testeur : fait (rapport n° 48, 2 hauts, 6 moyens, 9 bas). Corrigé : curseurs signés par HMAC, calendrier placé selon la place et la direction, vérifications robustes aux blocs, avatar. Laissé : un dépassement `too_costly` de la lecture bornée, antérieur, qui révèle encore approximativement des lignes cachées entre deux lignes visibles (seul un index sur le filtre l'évite).
+
+## Composants d'interface, quatrième tranche (9 décembre 2026)
+
+- **Fait** :
+  - thèmes Lara, Material et Nora importés d'ExhaustiveUI, `[ui] theme` vérifié (E0130) ; contraste AA tenu en clair et en sombre pour 22 palettes, par un test et des surcharges (Material, Nora) ;
+  - thème au choix du visiteur sans script : `[ui] themes`, `/_lingot/theme/<nom>`, cookie `lingot_theme`, `{{request.theme}}`, une feuille par thème, liens vérifiés (E0517) ; vitrine : bouton de thème dans l'en-tête ;
+  - accessibilité : Échap cache l'infobulle (module `tooltip`, 966 octets), la notification présente au chargement est annoncée (module `toast`, 1 346 octets), le bouton du calendrier est nommé par `data-calendar-label` (E0518), le calendrier ouvert rend la page `inert` ;
+  - page précédente des paginations à curseur (`rel="prev"`) : lecture à rebours dans redb, curseur signé « avant », aller-retour sans doublon ni trou, lignes cachées jamais montrées, 400 `invalid_cursor` pour un curseur forgé ; refusée pour une vue de recherche ou de distance (E0522) ;
+  - B7 (rapport n° 48) : message et correction exacts, le jugement à travers l'inclusion n'est pas fait.
+- **Mesures** :
+  - feuille de tous les composants (indigo) : Aura 91 061 o (12 355 gzip), Lara 89 888 (12 264), Material 90 254 (12 435), Nora 87 424 (11 949) ;
+  - vitrine : Aura 61 022 (10 342), Lara 60 980 (10 339), Material 60 998 (10 455), Nora 58 622 (10 103) ; JavaScript au plus 15 134 (5 627) ;
+  - 67 tests navigateur (5 nouveaux).
+- **Écarts** : quatre tests existants changés délibérément (thème `lara` accepté, `data-calendar-label` exigé, module d'infobulle chargé, noms du bouton du calendrier), notés dans `docs/08-decisions.md`.
+- **Questions ouvertes** :
+  - un en-tête triable dans une inclusion (B7) ;
+  - pas de numéros ni de total ; pas de page précédente en recherche ;
+  - le thème choisi vit dans un cookie, pas dans l'adresse.

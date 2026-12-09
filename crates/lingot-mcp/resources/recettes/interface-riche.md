@@ -25,5 +25,5 @@ Sans JavaScript, sauf la liste filtrée (module servi par Lingot).
 - `dialog`, `drawer` (`left` `right` `top` `bottom`) : `<dialog>`, `id` littéral (un pour toutes les lignes), `aria-label`/`aria-labelledby` (E0517, E0518). Commandes : `show-modal`, `close`, `request-close`, `toggle-popover`, `show-popover`, `hide-popover`, avec `commandfor` sur un `<button>` (E0501).
 - `menu`, `popover` (`top`, `end`) : `id`, ouverts par `popovertarget`.
 - `tabs` : `<div>` de `<details>` d'un `name`, un `open`, ou `<nav aria-label>` de liens avec `aria-current="page"`. `accordion` : `<details>`.
-- `tooltip` : `<span>` enfant direct d'un `<button>`/`<a>`. `toast` : gravités, coins (`bottom-right` par défaut).
+- `tooltip` : `<span>` enfant direct d'un `<button>`/`<a>` ; Échap le cache. `toast` : gravités, coins (`bottom-right` par défaut), lu au chargement.
 - `select filter` : hors zone `lingot-live`, sans `multiple` ; module sur ces seules pages.
