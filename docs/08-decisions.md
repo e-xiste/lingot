@@ -2840,3 +2840,17 @@ Chaque reproduction a été rejouée sur 666cd8c avant correction (port 8100, `e
 **Tests ajoutés.** `crates/lingot-check/tests/rapport_51.rs` (10 : chaque position de lecture de la session, mise en page, vue publique sans session admise, liens symboliques et fichiers, conflit avec un `download`, normalisation et `<link rel>`, ancre, `formmethod`, bloc `{{#head}}` et refus de `<meta>`) ; `crates/lingot-web/tests/rapport_51.rs` (5 : rendu anonyme d'une page `cache` sans l'analyse, un test par vecteur de M1, liens de langue de M2, m7, favicon) ; `text::tests::locations_stay_on_the_site`.
 
 **Dépendances.** Aucune.
+
+## Feuille de route : modules Lingot, à étudier (9 décembre 2026)
+
+Remarque de l'utilisateur : un mécanisme pour ajouter des modules Lingot serait un plus, parce que des utilisateurs voudront personnaliser. Il faudra prendre le temps d'y réfléchir le moment venu.
+
+C'est inscrit à la feuille de route (section 2), en « À étudier », sans conception pour l'instant. C'est distinct du point d'extension pour le code métier, qui sert à faire entrer dans une application du code que Lingot ne décrit pas. Un module, au contraire, serait de la source Lingot réutilisable : tables, vues, actions, gabarits, composants.
+
+Questions à trancher le moment venu :
+- l'espace de noms ;
+- la personnalisation d'un module sans le copier : surcharge de gabarits, paramètres ;
+- les règles d'accès, qui doivent rester refusées par défaut à travers un module ;
+- les migrations du schéma d'un module ;
+- les versions et la distribution ;
+- la place des modules dans le MCP, pour qu'un agent sache les trouver et les utiliser.
