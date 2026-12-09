@@ -145,6 +145,11 @@ pub struct Live {
     pub routes: Arc<crate::monitor::Routes>,
 }
 
+/// Curseur donné au moteur quand celui de la requête n'est pas signé pour
+/// la lecture : illisible en base64, il est refusé (`invalid_cursor`) après
+/// la règle d'accès de la vue.
+const BAD_CURSOR: &str = "!";
+
 /// L'en-tête où l'opérateur présente son secret, et le secret attendu.
 struct Gate {
     header: header::HeaderName,
@@ -292,6 +297,8 @@ pub struct App {
     pub base: Arc<RwLock<Arc<Program>>>,
     pub writer: Writer,
     secret: [u8; 32],
+    /// Clé des curseurs signés, tirée de `secret` (rapport n° 48).
+    cursor_key: crate::cursor::CursorKey,
     /// Limite de connexion : échecs et tentatives en cours par couple
     /// (empreinte de l'adresse, client) ; inscriptions tentées par client.
     limiter: Mutex<LoginLimiter>,
@@ -1315,6 +1322,7 @@ impl App {
             live: RwLock::new(live),
             base,
             writer,
+            cursor_key: crate::cursor::CursorKey::new(&secret),
             secret,
             limiter: Mutex::new(LoginLimiter::default()),
             uploads: crate::uploads::Uploads::new(upload_budget),
@@ -1589,7 +1597,12 @@ impl App {
                 Ok(mut res) if prepared[i].0.returns_one && !res.rows.is_empty() => {
                     LoadData::One(res.rows.swap_remove(0))
                 }
-                Ok(res) if !prepared[i].0.returns_one => LoadData::Rows(res.rows, res.next_cursor),
+                Ok(res) if !prepared[i].0.returns_one => {
+                    let next = res
+                        .next_cursor
+                        .and_then(|c| self.cursor_key.seal(&prepared[i].0.name, "", &prepared[i].1, &c));
+                    LoadData::Rows(res.rows, next)
+                }
                 Ok(_) | Err(ExecError::NotFound) => LoadData::Rows(Vec::new(), None),
                 Err(ExecError::Failed(code)) if code == "too_costly" => LoadData::Rows(Vec::new(), None),
                 Err(_) => return resp,
@@ -2094,10 +2107,21 @@ impl App {
                         Ok(args) => args,
                         Err(e) => return Err(view_page(&e, view)),
                     };
-                    let cursor = cursor.and_then(|pi| match &params[pi] {
-                        Value::Text(t) => Some(&**t),
-                        _ => None,
-                    });
+                    // Rapport n° 48 : le curseur n'est admis que signé par ce
+                    // serveur pour cette vue, ce tri et ces arguments. Sinon le
+                    // moteur reçoit un curseur illisible : il le refuse
+                    // (`invalid_cursor`) après la règle d'accès, comme avant.
+                    let sort_key = key.filter(|k| !k.is_empty()).unwrap_or("");
+                    let cursor = cursor
+                        .and_then(|pi| match &params[pi] {
+                            Value::Text(t) => Some(&**t),
+                            _ => None,
+                        })
+                        .map(|t| {
+                            self.cursor_key
+                                .open(&declared.name, sort_key, &args, t)
+                                .unwrap_or_else(|| BAD_CURSOR.to_string())
+                        });
                     // `limit => :limit` d'une vue `page n max m` ; `null` : la
                     // taille déclarée.
                     let limit = match (limit, view.page_max()) {
@@ -2116,15 +2140,25 @@ impl App {
                         },
                         _ => None,
                     };
-                    Ok((view, args, cursor, limit))
+                    Ok(((view, args, cursor, limit), (declared.name.as_str(), sort_key)))
                 };
             let caller = Caller::User(client.user);
             let (view, res) = if load.alts.is_empty() {
                 match prepare(load.view, &load.args, load.cursor, load.limit, load.sort) {
-                    Ok((view, args, cursor, limit)) => (
-                        view,
-                        run_view_sharing(&program.schema, &r, view, &args, caller, cursor, limit, now, &spent),
-                    ),
+                    Ok(((view, args, cursor, limit), (name, sort_key))) => {
+                        let res = run_view_sharing(
+                            &program.schema,
+                            &r,
+                            view,
+                            &args,
+                            caller,
+                            cursor.as_deref(),
+                            limit,
+                            now,
+                            &spent,
+                        );
+                        (view, self.seal_next(res, name, sort_key, &args))
+                    }
                     Err(_) if anon => return Err(self.login_redirect(live)),
                     Err(resp) => return Err(resp),
                 }
@@ -2140,15 +2174,16 @@ impl App {
                 }
                 let calls: Vec<ViewCall> = prepared
                     .iter()
-                    .map(|(view, args, cursor, limit)| ViewCall {
+                    .map(|((view, args, cursor, limit), _)| ViewCall {
                         view,
                         params: args,
-                        cursor: *cursor,
+                        cursor: cursor.as_deref(),
                         limit: *limit,
                     })
                     .collect();
                 let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
-                (prepared[i].0, res)
+                let ((view, args, _, _), (name, sort_key)) = &prepared[i];
+                (*view, self.seal_next(res, name, sort_key, args))
             };
             match res {
                 Ok(mut res) => loads.push(if view.returns_one {
@@ -2173,6 +2208,21 @@ impl App {
             params,
             soft,
             loads,
+        })
+    }
+
+    /// Signe le curseur suivant d'une vue (rapport n° 48) : `view` est le
+    /// nom de la vue déclarée, `sort` la clé de tri (`""` : l'ordre écrit).
+    fn seal_next(
+        &self,
+        res: Result<lingot_exec::ViewResult, ExecError>,
+        view: &str,
+        sort: &str,
+        args: &[Value],
+    ) -> Result<lingot_exec::ViewResult, ExecError> {
+        res.map(|mut r| {
+            r.next_cursor = r.next_cursor.and_then(|c| self.cursor_key.seal(view, sort, args, &c));
+            r
         })
     }
 
@@ -3900,27 +3950,42 @@ impl App {
             } else {
                 Caller::User(user)
             };
+            // Rapport n° 48 : un curseur signé pour cette vue (chaque vue
+            // d'un `or` a la sienne), ce tri et ces arguments, ou illisible.
+            let sort_key = sort.unwrap_or("");
+            let opened = |v: usize| {
+                cursor.map(|t| {
+                    self.cursor_key
+                        .open(&program.views[v].name, sort_key, &args, t)
+                        .unwrap_or_else(|| BAD_CURSOR.to_string())
+                })
+            };
             let res = match self.read(program).map_err(ExecError::from) {
                 Err(e) => Err(e),
                 Ok(r) if api.alts.is_empty() => {
-                    run_view_sized(&program.schema, &r, view, &args, caller, cursor, limit, now)
+                    let c = opened(api.target);
+                    let res = run_view_sized(&program.schema, &r, view, &args, caller, c.as_deref(), limit, now);
+                    self.seal_next(res, &program.views[api.target].name, sort_key, &args)
                 }
                 // `or` : la première vue dont la règle admet l'appelant
                 // répond ; toutes reçoivent les mêmes paramètres.
                 Ok(r) => {
-                    let calls: Vec<ViewCall> = std::iter::once(api.target)
-                        .chain(api.alts.iter().copied())
-                        .map(|v| ViewCall {
+                    let targets: Vec<usize> = std::iter::once(api.target).chain(api.alts.iter().copied()).collect();
+                    let cursors: Vec<Option<String>> = targets.iter().map(|&v| opened(v)).collect();
+                    let calls: Vec<ViewCall> = targets
+                        .iter()
+                        .zip(&cursors)
+                        .map(|(&v, c)| ViewCall {
                             view: pick(v),
                             params: &args,
-                            cursor,
+                            cursor: c.as_deref(),
                             limit,
                         })
                         .collect();
                     let spent = std::cell::Cell::new(0u64);
                     let (i, res) = run_view_first(&program.schema, &r, &calls, caller, now, &spent);
-                    view = calls[i].view;
-                    res
+                    view = pick(targets[i]);
+                    self.seal_next(res, &program.views[targets[i]].name, sort_key, &args)
                 }
             };
             trace.exec_us = started.elapsed().as_micros() as u64;

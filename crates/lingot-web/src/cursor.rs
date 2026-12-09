@@ -1,0 +1,171 @@
+//! Curseurs signés (rapport n° 48, 9 décembre 2026).
+//!
+//! Le moteur rend comme curseur la clé d'index de la dernière ligne émise.
+//! Laissée telle quelle, elle se forge : un curseur placé où l'on veut dans
+//! un index de tri faisait lire les lignes cachées jusqu'à la prochaine
+//! ligne visible, et le budget de lecture (`too_costly`) disait s'il y en
+//! avait plus de N (oracle d'existence). Le serveur signe donc chaque
+//! curseur qu'il rend, et refuse tout curseur qu'il n'a pas signé pour la
+//! même lecture.
+//!
+//! Format : `base64url(clé ‖ étiquette)`, sans remplissage. L'étiquette est
+//! HMAC-SHA-256 tronqué à 16 octets, sous une clé tirée de celle du serveur
+//! (`HMAC(secret, "lingot\0cursor")`), sur : la vue déclarée (son nom), la
+//! clé de tri (`""` pour l'ordre écrit), les arguments de la vue (filtres,
+//! hors `cursor` et `limit`) et la clé d'index. La taille de page n'en fait
+//! pas partie : un curseur reste valable quand `limit` change.
+
+use lingot_check::ir::Value;
+use lingot_exec::auth;
+
+/// Octets de l'étiquette (128 bits).
+pub const TAG: usize = 16;
+
+/// La clé des curseurs, tirée de celle du serveur.
+#[derive(Clone)]
+pub struct CursorKey([u8; 32]);
+
+impl CursorKey {
+    pub fn new(secret: &[u8]) -> CursorKey {
+        CursorKey(auth::hmac_sha256(secret, b"lingot\0cursor"))
+    }
+
+    fn tag(&self, view: &str, sort: &str, args: &[Value], key: &[u8]) -> [u8; 32] {
+        let mut m = Vec::with_capacity(64 + view.len() + key.len());
+        put(&mut m, view.as_bytes());
+        put(&mut m, sort.as_bytes());
+        m.extend_from_slice(&(args.len() as u32).to_be_bytes());
+        for a in args {
+            value(&mut m, a);
+        }
+        put(&mut m, key);
+        auth::hmac_sha256(&self.0, &m)
+    }
+
+    /// Signe le curseur rendu par le moteur (`base64url(clé)`).
+    pub fn seal(&self, view: &str, sort: &str, args: &[Value], raw: &str) -> Option<String> {
+        let mut key = auth::b64_decode_max(raw, auth::CURSOR_MAX)?;
+        let tag = self.tag(view, sort, args, &key);
+        key.extend_from_slice(&tag[..TAG]);
+        Some(auth::b64_encode(&key))
+    }
+
+    /// Le curseur du moteur (`base64url(clé)`) d'un curseur signé pour cette
+    /// lecture ; `None` s'il est mal formé ou signé pour une autre.
+    pub fn open(&self, view: &str, sort: &str, args: &[Value], token: &str) -> Option<String> {
+        let bytes = auth::b64_decode_max(token, auth::CURSOR_MAX)?;
+        if bytes.len() <= TAG {
+            return None;
+        }
+        let (key, tag) = bytes.split_at(bytes.len() - TAG);
+        let want = self.tag(view, sort, args, key);
+        auth::ct_eq(&want[..TAG], tag).then(|| auth::b64_encode(key))
+    }
+}
+
+/// Longueur puis octets : l'encodage reste injectif.
+fn put(m: &mut Vec<u8>, b: &[u8]) {
+    m.extend_from_slice(&(b.len() as u64).to_be_bytes());
+    m.extend_from_slice(b);
+}
+
+/// Une valeur d'argument, étiquetée par son type.
+fn value(m: &mut Vec<u8>, v: &Value) {
+    match v {
+        Value::Null => m.push(0),
+        Value::Id(n) => {
+            m.push(1);
+            m.extend_from_slice(&n.to_be_bytes());
+        }
+        Value::Int(n) => {
+            m.push(2);
+            m.extend_from_slice(&n.to_be_bytes());
+        }
+        Value::Bool(b) => m.extend_from_slice(&[3, *b as u8]),
+        Value::Text(t) => {
+            m.push(4);
+            put(m, t.as_bytes());
+        }
+        Value::Date(d) => {
+            m.push(5);
+            m.extend_from_slice(&d.to_be_bytes());
+        }
+        Value::Ts(t) => {
+            m.push(6);
+            m.extend_from_slice(&t.to_be_bytes());
+        }
+        Value::Enum(e) => m.extend_from_slice(&[7, *e]),
+        // Ni liste ni fichier ne sont des arguments de vue ; par prudence,
+        // leur forme de débogage.
+        other => {
+            m.push(8);
+            put(m, format!("{other:?}").as_bytes());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_sealed_cursor_opens_only_for_its_own_read() {
+        let k = CursorKey::new(&[7; 32]);
+        let raw = auth::b64_encode(b"\x80\0\0\0\0\0\0\x05\0\0\0\0\0\0\0\x09");
+        let args = [Value::Text("abc".into()), Value::Null];
+        let t = k.seal("items", "-score", &args, &raw).unwrap();
+        assert_eq!(k.open("items", "-score", &args, &t).as_deref(), Some(raw.as_str()));
+        // Une autre vue, un autre tri, un autre filtre, une autre clé du
+        // serveur : refusé.
+        assert_eq!(k.open("items2", "-score", &args, &t), None);
+        assert_eq!(k.open("items", "score", &args, &t), None);
+        assert_eq!(k.open("items", "", &args, &t), None);
+        assert_eq!(
+            k.open("items", "-score", &[Value::Text("abd".into()), Value::Null], &t),
+            None
+        );
+        assert_eq!(k.open("items", "-score", &[Value::Text("abc".into())], &t), None);
+        assert_eq!(CursorKey::new(&[8; 32]).open("items", "-score", &args, &t), None);
+        // Le curseur nu (l'ancien format), forgé ou tronqué : refusé.
+        assert_eq!(k.open("items", "-score", &args, &raw), None);
+        assert_eq!(k.open("items", "-score", &args, &t[..t.len() - 1]), None);
+        assert_eq!(k.open("items", "-score", &args, ""), None);
+        assert_eq!(k.open("items", "-score", &args, "!!!"), None);
+        // Une valeur ne se confond pas avec une autre de même texte.
+        assert_ne!(
+            k.seal("v", "", &[Value::Int(1)], &raw),
+            k.seal("v", "", &[Value::Id(1)], &raw)
+        );
+        // 16 octets de clé : 32 octets signés, 43 caractères.
+        assert_eq!(t.len(), 43);
+    }
+
+    /// Mesure (rapport n° 48) : `cargo test --release -p lingot-web --lib
+    /// cursor_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn cursor_cost() {
+        let k = CursorKey::new(&[7; 32]);
+        let args = [Value::Text("abc".into()), Value::Null, Value::Int(3)];
+        for len in [16usize, 64, 256] {
+            let raw = auth::b64_encode(&vec![9u8; len]);
+            let n = 200_000;
+            let t0 = std::time::Instant::now();
+            let mut tok = String::new();
+            for _ in 0..n {
+                tok = k.seal("countries_list", "-name", &args, &raw).unwrap();
+            }
+            let seal = t0.elapsed().as_nanos() / n;
+            let t0 = std::time::Instant::now();
+            for _ in 0..n {
+                assert!(k.open("countries_list", "-name", &args, &tok).is_some());
+            }
+            let open = t0.elapsed().as_nanos() / n;
+            eprintln!(
+                "key {len} B: {} -> {} chars, seal {seal} ns, open {open} ns",
+                raw.len(),
+                tok.len()
+            );
+        }
+    }
+}

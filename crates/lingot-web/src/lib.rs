@@ -7,6 +7,7 @@ mod batches;
 pub mod client;
 pub mod clock;
 pub mod csv;
+mod cursor;
 mod effects;
 mod flash;
 pub mod images;
