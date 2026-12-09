@@ -267,6 +267,9 @@ pub struct Template {
     /// Tranche 3 : tableaux triables et paginations, jugés contre les
     /// chargements de la page (E0522).
     pub lists: Vec<ListUse>,
+    /// Blocs de code coloré (`{{#code lingot}}`, 9 décembre 2026) : leurs
+    /// positions. Une application `[ui]` en reçoit alors le style.
+    pub code: Vec<Span>,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -562,6 +565,16 @@ const URL_ATTRS: &[&str] = &[
     "lingot-then",
 ];
 
+/// Éléments dont le contenu est du texte (phrasé) : un `<pre>` n'y va pas.
+const INLINE_HOSTS: &[&str] = &[
+    "p", "pre", "code", "span", "a", "button", "label", "summary", "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong",
+    "b", "i", "small", "kbd", "samp", "var", "q", "abbr", "cite", "dfn", "mark", "sub", "sup", "time", "u", "s", "dt",
+    "legend", "caption", "svg", "math",
+];
+
+/// Longueur maximale d'un bloc `{{#code}}`.
+const MAX_CODE_BYTES: usize = 64 * 1024;
+
 struct Abort;
 type TResult<T> = Result<T, Abort>;
 
@@ -620,6 +633,11 @@ struct P<'a> {
     in_head: bool,
     /// Dans un bloc `{{#head}}` ; un bloc déjà lu dans ce gabarit.
     in_head_block: bool,
+    /// Éléments ouverts qui n'admettent pas un `<pre>` (`<p>`, `<a>`,
+    /// `<code>`...) : un bloc `{{#code}}` y est refusé.
+    inline_open: usize,
+    /// Blocs `{{#code}}` lus.
+    code: Vec<Span>,
     head_block_seen: bool,
     /// `<meta>` en cours : position d'une interpolation dans son `content`,
     /// permise pour `name="description"` seulement (jugé à la fin de la
@@ -862,6 +880,8 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         plain_field: None,
         in_head: false,
         in_head_block: false,
+        inline_open: 0,
+        code: Vec::new(),
         head_block_seen: false,
         meta_content: None,
         template_depth: 0,
@@ -940,6 +960,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             filters: p.filters,
             styles: p.styles,
             lists: p.lists,
+            code: p.code,
         },
         p.errs,
     )
@@ -1214,6 +1235,35 @@ impl<'a> P<'a> {
                         self.expect_close(stop, "head", span)?;
                         out.push(TNode::Head { body, span });
                     }
+                    Tag::Code(html) => {
+                        flush!();
+                        // Un `<pre>` : là où un bloc peut aller, hors de la
+                        // tête, d'un champ et d'un élément de texte.
+                        let inside = if self.in_head || self.in_head_block {
+                            Some("`<head>`")
+                        } else if self.field.is_some() {
+                            Some("`<title>`, `<textarea>` or `<option>`")
+                        } else if self.inline_open > 0 {
+                            Some(
+                                "an element that holds only text (`<p>`, `<a>`, `<code>`, `<span>`, `<button>`, a heading...)",
+                            )
+                        } else {
+                            None
+                        };
+                        if let Some(what) = inside {
+                            return self.fail(
+                                "E0120",
+                                span,
+                                format!("`{{{{#code}}}}` inside {what}"),
+                                "a code block is a `<pre>`: close the element first, `<p>Run:</p>{{#code sh}}lingot check app{{/code}}`; for a word of code in a sentence, write `<code>lingot check</code>`",
+                            );
+                        }
+                        self.loose_in_tabs(span)?;
+                        self.in_skeleton(span)?;
+                        self.mark_text();
+                        self.code.push(span);
+                        out.push(TNode::Text(html));
+                    }
                     Tag::Else => {
                         flush!();
                         self.zone_closed_here()?;
@@ -1392,6 +1442,9 @@ impl<'a> P<'a> {
             if name == "form" {
                 self.open_form = None;
                 self.last_control = None;
+            }
+            if INLINE_HOSTS.contains(&name.as_str()) {
+                self.inline_open = self.inline_open.saturating_sub(1);
             }
             // Tranche 3 : fins d'un en-tête triable, d'un tableau, d'une
             // pagination, d'un fil d'Ariane ou d'étapes.
@@ -2590,6 +2643,9 @@ impl<'a> P<'a> {
             );
         }
         let self_closing = matches!(parts.last(), Some(TNode::Text(t)) if t == " /");
+        if INLINE_HOSTS.contains(&name.as_str()) && !self_closing {
+            self.inline_open += 1;
+        }
         if matches!(name.as_str(), "textarea" | "option" | "title") && !self_closing {
             self.field = Some(name.clone());
         }
@@ -4409,6 +4465,88 @@ impl<'a> P<'a> {
         )
     }
 
+    /// `{{#code <langue>}}` vient d'être lu : lit le code brut jusqu'à
+    /// `{{/code}}` et le rend coloré, échappé (9 décembre 2026). Le code
+    /// n'est pas un gabarit : ni balise, ni `{{...}}` n'y sont interprétés.
+    fn code_block(&mut self, args: &str, span: Span) -> TResult<Tag> {
+        let langs = crate::highlight::LANGUAGES
+            .iter()
+            .map(|l| format!("`{l}`"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        if args.is_empty() {
+            return self.fail(
+                "E0120",
+                span,
+                "`{{#code}}` without a language",
+                format!("name the language: `{{{{#code lingot}}}} ... {{{{/code}}}}` ({langs}; `text` for none)"),
+            );
+        }
+        if !crate::highlight::LANGUAGES.contains(&args) {
+            let near = crate::highlight::LANGUAGES
+                .iter()
+                .find(|l| lingot_ui::components::distance(l, args) <= 2)
+                .map(|l| format!("did you mean `{l}`? "))
+                .unwrap_or_default();
+            return self.fail(
+                "E0120",
+                span,
+                format!("unknown language `{}` in `{{{{#code}}}}`", args.escape_debug()),
+                format!("{near}the languages are {langs}; write `{{{{#code text}}}}` for code without colors"),
+            );
+        }
+        // Les paires `{{#code ...}}` ... `{{/code}}` du code sont comptées :
+        // un bloc peut montrer un bloc entier (la documentation du bloc).
+        let rest = &self.src[self.i..];
+        let mut depth = 0usize;
+        let mut at = 0;
+        let mut found = None;
+        while let Some(k) = rest[at..].find("{{") {
+            let p = at + k;
+            if rest[p..].starts_with("{{/code}}") {
+                if depth == 0 {
+                    found = Some(p);
+                    break;
+                }
+                depth -= 1;
+            } else if rest[p..].starts_with("{{#code ") || rest[p..].starts_with("{{#code}}") {
+                depth += 1;
+            }
+            at = p + 2;
+        }
+        let Some(end) = found else {
+            return self.fail(
+                "E0120",
+                span,
+                format!("`{{{{#code {args}}}}}` is never closed"),
+                "close the block with `{{/code}}`: everything up to it is shown as code, tags and `{{...}}` included",
+            );
+        };
+        let raw = &self.src[self.i..self.i + end];
+        if raw.len() > MAX_CODE_BYTES {
+            return self.fail(
+                "E0106",
+                span,
+                format!("code block of {} bytes, more than {MAX_CODE_BYTES}", raw.len()),
+                "split the code into several blocks, or link to the file",
+            );
+        }
+        // Le saut de ligne qui suit `{{#code x}}` et la dernière ligne
+        // blanche avant `{{/code}}` ne font pas partie du code.
+        let mut code = raw
+            .strip_prefix("\r\n")
+            .or_else(|| raw.strip_prefix('\n'))
+            .unwrap_or(raw);
+        if let Some(k) = code.rfind('\n')
+            && code[k + 1..].trim().is_empty()
+        {
+            code = code[..k].strip_suffix('\r').unwrap_or(&code[..k]);
+        }
+        let html = crate::highlight::block(code, args);
+        self.skip(end + "{{/code}}".len());
+        Ok(Tag::Code(html))
+    }
+
     /// Lit `{{ ... }}`.
     fn mustache(&mut self) -> TResult<Tag> {
         let span = self.span();
@@ -4496,6 +4634,7 @@ impl<'a> P<'a> {
                     }
                 }
                 "head" if args.is_empty() => Ok(Tag::Head),
+                "code" => self.code_block(args, span),
                 "head" => fail(
                     self,
                     "malformed `{{#head}}`".into(),
@@ -4514,13 +4653,19 @@ impl<'a> P<'a> {
                 _ => fail(
                     self,
                     format!("unknown block `{{{{#{kw}}}}}`"),
-                    "the blocks are `{{#if}}`, `{{#each}}` and `{{#head}}`",
+                    "the blocks are `{{#if}}`, `{{#each}}`, `{{#head}}` and `{{#code <language>}}`",
                 ),
             }
         } else if let Some(rest) = trimmed.strip_prefix('/') {
             let n = rest.trim();
             if n == "if" || n == "each" || n == "head" {
                 Ok(Tag::Close(n.to_string()))
+            } else if n == "code" {
+                fail(
+                    self,
+                    "`{{/code}}` without `{{#code ...}}`".into(),
+                    "open the block first: `{{#code lingot}} ... {{/code}}`",
+                )
             } else {
                 fail(
                     self,
@@ -4930,6 +5075,8 @@ enum Tag {
     Include(String),
     /// `{{#head}}` (rapport n° 51).
     Head,
+    /// `{{#code <langue>}} ... {{/code}}` : le bloc déjà coloré et échappé.
+    Code(String),
     Else,
     Close(String),
 }

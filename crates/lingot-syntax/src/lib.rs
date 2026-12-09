@@ -6,6 +6,7 @@
 
 pub mod ast;
 pub mod diag;
+pub mod highlight;
 pub mod json;
 pub mod lexer;
 pub mod parser;

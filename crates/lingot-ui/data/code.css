@@ -1,0 +1,33 @@
+/* Blocs de code coloré (`{{#code lingot}}`, 9 décembre 2026) : fond sombre
+   dans les deux modes, couleurs de jetons au contraste AA sur ce fond
+   (de 5,7:1 à 12:1). Classes écrites par Lingot, pas par l'application. */
+.code {
+    margin: 1rem 0;
+    padding: 1rem 1.25rem;
+    background: #1e293b;
+    color: #e2e8f0;
+    border-radius: 6px;
+    overflow-x: auto;
+    font: 0.875rem/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    tab-size: 2;
+}
+
+.code code {
+    font: inherit;
+}
+
+.code .t-k {
+    color: #fcd34d;
+}
+
+.code .t-s {
+    color: #86efac;
+}
+
+.code .t-c {
+    color: #94a3b8;
+}
+
+.code .t-p {
+    color: #f9a8d4;
+}

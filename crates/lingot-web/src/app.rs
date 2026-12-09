@@ -2050,6 +2050,28 @@ impl App {
             Some(_) if matches!(verb, Some(Verb::Get)) => Found::None,
             _ => found,
         };
+        // Barre finale (9 décembre 2026) : `/docs` mène à la page `/docs/`
+        // quand seule celle-ci existe, par 308, comme un hébergeur statique.
+        let slash = match &found {
+            Found::None
+                if !malformed
+                    && moved.is_none()
+                    && matches!(verb, Some(Verb::Get))
+                    && !route_path.ends_with('/')
+                    && matches!(
+                        live.router.find(&format!("{route_path}/"), verb),
+                        Found::Hit(Target::Page(_), _)
+                    ) =>
+            {
+                let mut to = format!("{path}/");
+                if let Some(q) = req.uri().query() {
+                    to.push('?');
+                    to.push_str(q);
+                }
+                Some(to)
+            }
+            _ => None,
+        };
         let slot = live.routes.slot(match &found {
             Found::Hit(t, _) => Some(*t),
             _ => None,
@@ -2067,6 +2089,9 @@ impl App {
                 } else {
                     no_route(req.headers())
                 }
+            }
+            Found::None if slash.as_deref().is_some_and(crate::text::location_ok) => {
+                redirect_with(StatusCode::PERMANENT_REDIRECT, slash.as_deref().unwrap_or("/"))
             }
             Found::None if path == "/favicon.ico" && matches!(verb, Some(Verb::Get)) => no_favicon(),
             Found::None => no_route(req.headers()),

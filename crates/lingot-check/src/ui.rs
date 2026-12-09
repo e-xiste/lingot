@@ -88,6 +88,12 @@ pub fn stylesheet(
                 controls = true;
             }
         }
+        // Un bloc `{{#code}}` : son style (classes écrites par Lingot).
+        if !t.code.is_empty() {
+            usage
+                .classes
+                .extend(["code", "t-c", "t-s", "t-p", "t-k"].map(String::from));
+        }
         for sp in &t.dynamic_classes {
             errs.push(Diagnostic::new(
                 "E0519",

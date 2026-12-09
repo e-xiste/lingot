@@ -55,6 +55,8 @@ const RICH: &str = include_str!("../data/rich.css");
 const DATA: &str = include_str!("../data/data.css");
 /// Calendrier du sélecteur de date (module `datepicker`).
 const CALENDAR: &str = include_str!("../data/datepicker.css");
+/// Blocs de code coloré (`{{#code}}`, 9 décembre 2026).
+const CODE: &str = include_str!("../data/code.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -104,6 +106,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(DATA);
     src.push('\n');
     src.push_str(CALENDAR);
+    src.push('\n');
+    src.push_str(CODE);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 
