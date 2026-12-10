@@ -3029,11 +3029,30 @@ impl App {
                 // Rapport n° 54, M3 : le formulaire envoyé, reconnu à ses
                 // champs cachés, même si la page n'en a plus autant.
                 Some(p) => {
-                    let (cut, chosen) = crate::fragment::cut_matching(&body, action, rank, p.sent);
+                    // Rapport n° 57, G2 : les autres champs cachés désignent
+                    // la ligne et doivent tous être égaux.
+                    let versions: Vec<&str> = program
+                        .actions
+                        .iter()
+                        .find(|a| a.name == action)
+                        .map(|a| {
+                            lingot_check::pages::version_params(a)
+                                .into_iter()
+                                .filter_map(|i| a.params.get(i).map(|p| p.name.as_str()))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let (cut, chosen) = crate::fragment::cut_matching(&body, action, rank, p.sent, &versions);
                     // Refusé : les marques vont au formulaire de rang `k`
                     // (`_form`). Si la page a changé, ce n'est plus lui :
-                    // rendue une seconde fois, marquée au bon rang.
-                    if !p.again && error.is_some() && error_action.as_deref() == Some(action) && chosen != error_form {
+                    // rendue une seconde fois, marquée au bon rang. Aucun
+                    // formulaire retenu (0) : rien à marquer.
+                    if !p.again
+                        && chosen != 0
+                        && error.is_some()
+                        && error_action.as_deref() == Some(action)
+                        && chosen != error_form
+                    {
                         let mut flash = p.flash.clone();
                         flash.retain(|(k, _)| k != "k");
                         flash.push(("k".to_string(), chosen.to_string()));

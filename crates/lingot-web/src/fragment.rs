@@ -217,9 +217,22 @@ const OWN: &[&str] = &["_csrf", "_back", "_then", "_form"];
 /// cachés ressemblent le plus aux champs envoyés (`sent`) : le plus de
 /// paires égales, à égalité le plus proche du rang `rank` (rapport n° 54,
 /// M3). Un autre visiteur qui ajoute ou retire une ligne change les rangs,
-/// pas l'identifiant caché d'une ligne. Rend aussi le rang retenu (0 si la
-/// page n'a aucun formulaire de l'action).
-pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String)]) -> (String, u32) {
+/// pas l'identifiant caché d'une ligne.
+///
+/// Rapport n° 57, G2 : seul est retenu un formulaire dont chaque champ
+/// caché envoyé est égal à la valeur envoyée, sauf les paramètres de
+/// version de l'action (`versions`, que l'écriture change) et les champs de
+/// Lingot. Une ligne qui a quitté la page (tri, filtre, page suivante) ne
+/// fait donc jamais rendre le formulaire d'une autre ligne, même de version
+/// égale : le fragment n'a alors aucun formulaire, et le module `form`
+/// recharge la page. Rend aussi le rang retenu (0 : aucun).
+pub fn cut_matching(
+    html: &str,
+    action: &str,
+    rank: u32,
+    sent: &[(String, String)],
+    versions: &[&str],
+) -> (String, u32) {
     let target = format!("/_action/{action}");
     let wanted: Vec<(&str, String)> = sent
         .iter()
@@ -241,6 +254,7 @@ pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String
         count += 1;
         let end = element_end(html, &t);
         let mut score = 0usize;
+        let mut same_row = true;
         let mut i = t.end;
         while let Some(x) = next_tag(html, i) {
             if x.start >= end {
@@ -253,9 +267,19 @@ pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String
             let (Some(n), Some(v)) = (x.attr("name"), x.attr("value")) else {
                 continue;
             };
-            if wanted.iter().any(|(k, w)| *k == n && w == v) {
+            // La dernière valeur envoyée sous ce nom est celle que l'action
+            // a lue.
+            let Some((_, w)) = wanted.iter().rev().find(|(k, _)| *k == n) else {
+                continue;
+            };
+            if w == v {
                 score += 1;
+            } else if !versions.contains(&n) {
+                same_row = false;
             }
+        }
+        if !same_row {
+            continue;
         }
         let distance = count.abs_diff(rank);
         if best.is_none_or(|(s, d, _)| score > s || (score == s && distance < d)) {
@@ -263,7 +287,8 @@ pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String
         }
     }
     let chosen = best.map_or(0, |b| b.2);
-    (cut(html, action, chosen.max(1)), chosen)
+    // Rang 0 : aucun formulaire de la page n'est rendu.
+    (cut(html, action, chosen), chosen)
 }
 
 /// Le formulaire d'un fragment rendu pour un refus (rapport n° 55, m8) :
@@ -385,16 +410,63 @@ mod tests {
         };
         // Rang 1 envoyé, mais la ligne 5 est maintenant la deuxième ; sa
         // version a changé (l'action l'a écrite).
-        let (f, k) = cut_matching(page, "edit", 1, &sent("5", "10"));
+        let v = &["version"];
+        let (f, k) = cut_matching(page, "edit", 1, &sent("5", "10"), v);
         assert_eq!(k, 2);
         assert!(f.contains("value=\"5\""), "{f}");
         assert!(f.starts_with("<template data-part=\"form\" data-count=\"3\">"));
         // Valeur échappée dans la page.
-        assert_eq!(cut_matching(page, "edit", 1, &sent("a&b", "0")).1, 3);
-        // Rien de commun : le rang envoyé, borné par la page.
-        assert_eq!(cut_matching(page, "edit", 2, &sent("99", "0")).1, 2);
-        assert_eq!(cut_matching(page, "edit", 9, &sent("99", "0")).1, 3);
-        assert_eq!(cut_matching(page, "other", 1, &sent("5", "0")).1, 0);
+        assert_eq!(cut_matching(page, "edit", 1, &sent("a&b", "0"), v).1, 3);
+        // Révisé le 10 décembre 2026 (rapport n° 57, G2) : rien de commun,
+        // aucun formulaire, et non plus celui du rang envoyé.
+        let (f, k) = cut_matching(page, "edit", 2, &sent("99", "0"), v);
+        assert_eq!(k, 0);
+        assert_eq!(f.matches("<form").count(), 0, "{f}");
+        assert!(
+            f.starts_with("<template data-part=\"form\" data-count=\"3\"></template>"),
+            "{f}"
+        );
+        assert_eq!(cut_matching(page, "edit", 9, &sent("99", "0"), v).1, 0);
+        assert_eq!(cut_matching(page, "other", 1, &sent("5", "0"), v).1, 0);
+        // Sans paramètre de version connu, la version désigne aussi la
+        // ligne : une version différente n'est pas la même ligne.
+        assert_eq!(cut_matching(page, "edit", 1, &sent("5", "10"), &[]).1, 0);
+        assert_eq!(cut_matching(page, "edit", 1, &sent("5", "9"), &[]).1, 2);
+    }
+
+    /// Rapport n° 57, G2 : la ligne 1, renommée, a quitté la page triée ;
+    /// la ligne 3 a la même version. Son formulaire n'est pas rendu à la
+    /// place, même au rang envoyé.
+    #[test]
+    fn a_row_that_left_the_page_never_gives_the_form_of_another_row() {
+        let row = |id: u32, ver: u32| {
+            format!(
+                "<form method=\"post\" action=\"/_action/rename\"><input type=\"hidden\" name=\"_csrf\" value=\"c\"><input type=\"hidden\" name=\"id\" value=\"{id}\"><input type=\"hidden\" name=\"version\" value=\"{ver}\"><input name=\"title\"></form>"
+            )
+        };
+        let page = format!("<body><table>{}{}{}</table></body>", row(3, 0), row(2, 1), row(4, 0));
+        let sent = vec![
+            ("_csrf".to_string(), "c".to_string()),
+            ("id".to_string(), "1".to_string()),
+            ("version".to_string(), "0".to_string()),
+            ("title".to_string(), "Zulu".to_string()),
+        ];
+        let (f, k) = cut_matching(&page, "rename", 1, &sent, &["version"]);
+        assert_eq!(k, 0);
+        assert!(!f.contains("name=\"id\""), "{f}");
+        // Deux champs cachés d'identité (un jeton et un `id`) : les deux
+        // doivent être égaux.
+        let page = "<form method=\"post\" action=\"/_action/r\"><input type=\"hidden\" name=\"token\" value=\"t\"><input type=\"hidden\" name=\"id\" value=\"2\"><input type=\"hidden\" name=\"version\" value=\"1\"></form>";
+        let sent = |tok: &str, id: &str| {
+            vec![
+                ("token".to_string(), tok.to_string()),
+                ("id".to_string(), id.to_string()),
+                ("version".to_string(), "0".to_string()),
+            ]
+        };
+        assert_eq!(cut_matching(page, "r", 1, &sent("t", "2"), &["version"]).1, 1);
+        assert_eq!(cut_matching(page, "r", 1, &sent("u", "2"), &["version"]).1, 0);
+        assert_eq!(cut_matching(page, "r", 1, &sent("t", "3"), &["version"]).1, 0);
     }
 
     #[test]

@@ -4010,6 +4010,15 @@ fn compile_nodes(
 /// s'applique dans toutes les branches. Une comparaison sous `or` ou `not`,
 /// ou par une sous-requête imbriquée, n'est pas reconnue (refus).
 fn guards_version(action: &Action) -> bool {
+    !version_params(action).is_empty()
+}
+
+/// Rapport n° 57, G2 : les paramètres de l'action que `guards_version`
+/// reconnaît comme une version (comparés par le `check ... status 409` à
+/// une colonne qu'un `update` suivant écrit), par rang, sans doublon. Les
+/// autres champs cachés d'un formulaire de cette action désignent la ligne :
+/// une réponse ne rend que le formulaire de la même ligne.
+pub fn version_params(action: &Action) -> Vec<usize> {
     let n = action.params.len();
     // (rang de l'instruction, table, colonne) de chaque colonne écrite par
     // un `update`.
@@ -4027,18 +4036,24 @@ fn guards_version(action: &Action) -> bool {
             _ => {}
         }
     }
-    action.stmts.iter().enumerate().any(|(i, s)| match s {
-        CStmt::Check { cond, code } if action.status_of(code) == 409 => {
+    let mut params: Vec<usize> = Vec::new();
+    for (i, s) in action.stmts.iter().enumerate() {
+        if let CStmt::Check { cond, code } = s
+            && action.status_of(code) == 409
+        {
             let mut found = Vec::new();
             versioned(cond, n, &lets, &mut found);
             // La colonne 0 est l'`id` : comparée, elle désigne la ligne
             // sans dire sa version.
-            found
-                .iter()
-                .any(|&(t, col)| col != 0 && written.iter().any(|&(j, wt, wc)| j > i && wt == t && wc == col))
+            for &(t, col, p) in &found {
+                if col != 0 && written.iter().any(|&(j, wt, wc)| j > i && wt == t && wc == col) && !params.contains(&p)
+                {
+                    params.push(p);
+                }
+            }
         }
-        _ => false,
-    })
+    }
+    params
 }
 
 /// Table et colonne qu'une requête rend, si elle ne rend qu'une colonne
@@ -4050,10 +4065,13 @@ fn projected_col(q: &Query) -> Option<(usize, usize)> {
     }
 }
 
-/// Paires (table, colonne) qu'une condition compare à un paramètre de
-/// l'action (rang inférieur à `n`), en conjonction seulement.
-fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<(usize, usize)>) {
-    let param = |e: &CExpr| matches!(e, CExpr::Param(p) if *p < n);
+/// Triplets (table, colonne, paramètre) qu'une condition compare à un
+/// paramètre de l'action (rang inférieur à `n`), en conjonction seulement.
+fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<(usize, usize, usize)>) {
+    let param = |e: &CExpr| match e {
+        CExpr::Param(p) if *p < n => Some(*p),
+        _ => None,
+    };
     match e {
         CExpr::And(items) => {
             for x in items {
@@ -4065,8 +4083,8 @@ fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<
             for step in &query.steps {
                 if let Access::Range { eq, eq_cols, .. } = &step.access {
                     for (v, col) in eq.iter().zip(eq_cols) {
-                        if param(v) {
-                            out.push((step.table, *col));
+                        if let Some(p) = param(v) {
+                            out.push((step.table, *col, p));
                         }
                     }
                 }
@@ -4078,10 +4096,10 @@ fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<
                     if let CExpr::Cmp(ast::CmpOp::Eq, a, b) = c {
                         for (x, y) in [(a, b), (b, a)] {
                             if let CExpr::Col { slot, col } = x.as_ref()
-                                && param(y)
+                                && let Some(p) = param(y)
                                 && let Some(t) = table(*slot)
                             {
-                                out.push((t, *col));
+                                out.push((t, *col, p));
                             }
                         }
                     }
@@ -4090,13 +4108,13 @@ fn versioned(e: &CExpr, n: usize, lets: &[(usize, usize, usize)], out: &mut Vec<
         }
         CExpr::Cmp(ast::CmpOp::Eq, a, b) => {
             for (x, y) in [(a, b), (b, a)] {
-                if !param(y) {
+                let Some(p) = param(y) else {
                     continue;
-                }
+                };
                 match x.as_ref() {
-                    CExpr::Scalar(q) => out.extend(projected_col(q)),
+                    CExpr::Scalar(q) => out.extend(projected_col(q).map(|(t, c)| (t, c, p))),
                     CExpr::Param(l) if *l >= n => {
-                        out.extend(lets.iter().filter(|v| v.0 == *l).map(|v| (v.1, v.2)));
+                        out.extend(lets.iter().filter(|v| v.0 == *l).map(|v| (v.1, v.2, p)));
                     }
                     _ => {}
                 }
