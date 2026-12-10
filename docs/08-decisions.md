@@ -3499,3 +3499,19 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 **Face à l'objectif.** Rapidité et coût de développement : un agent à qui il manque un composant ou un calcul l'écrit lui-même en JavaScript ou en Rust, qu'il connaît déjà, au lieu d'attendre une tranche du framework. Performance : inchangée pour une page qui n'emploie rien de plus ; une bibliothèque embarquée ne pèse que sur les pages qui s'en servent, et son poids est affiché. Capacité : c'est le gain principal, plus aucune application n'est exclue par principe. Prix accepté : le périmètre vérifié par le compilateur ne couvre plus tout ; ce qui en sort est déclaré et listé pour le relecteur.
 
 À partir de cette entrée, chaque décision porte ce paragraphe (voir « La boussole » dans `CLAUDE.md`).
+
+## Stockage : les octets ne passent plus par le serveur quand un seau est déclaré (10 décembre 2026)
+
+**Constat.** La tranche « stockage d'objets » faisait relayer par le serveur chaque envoi et chaque téléchargement, même vers un seau S3, pour juger la règle d'accès à chaque requête. Le rapport n° 59 en montre le prix : les trois défauts graves (arrêt par un envoi piégé, quotas contournés, fichiers figés par des lecteurs lents) sont dans ce code de transport d'octets, écrit à la main. Le client S3 l'est aussi, contre la règle du recadrage.
+
+**Décision**, validée dans son principe par le porteur du projet.
+- **Téléchargement avec un seau.** Lingot juge la règle d'accès, puis redirige vers une adresse signée de courte durée (60 s par défaut, réglable). Le type et la disposition sont fixés dans la signature : rien d'autre qu'une image ne s'affiche en ligne. L'hôte du seau entre dans la politique de sécurité de contenu.
+- **Envoi avec un seau.** Un module servi par Lingot envoie le fichier directement au seau (progression, gros fichiers en plusieurs parties), puis le formulaire ne porte qu'une référence. Sans JavaScript, l'envoi passe encore par le serveur, en flux : la réception multipart reste donc à durcir dans tous les cas (G1, G2).
+- **Client de stockage.** Une bibliothèque éprouvée remplace le client S3 et la signature écrits à la main ; à choisir sur pièces (versions, poids, entretien), en regardant celles qui ouvrent aussi GCS et Azure.
+- **Disque local.** Il reste le mode sans configuration, pour le développement et les petites applications. Il est servi sans fil bloquant par client. La documentation recommande un seau en production.
+
+**Prix accepté.** Une adresse signée reste valable quelques secondes après une révocation. La vérification d'empreinte à la lecture est laissée au seau.
+
+**Ordre.** D'abord les corrections urgentes de la réception et des quotas (production), puis cette refonte.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit rien de plus, la déclaration `[storage]` suffit ; côté framework, moins de code de transport à écrire et à durcir. Performance : avec un seau, le serveur ne porte plus les octets ; les téléchargements profitent du réseau du fournisseur, et les gros envois ne tiennent plus un travailleur. Capacité : fichiers au-delà de 4 Gio, vidéo, autres fournisseurs que S3. Défavorable : une fenêtre de quelques secondes après révocation, et un module JavaScript pour l'envoi direct.
