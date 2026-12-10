@@ -417,14 +417,18 @@ impl Spool {
     /// Un fichier d'attente neuf dans `dir` (créé en `0700` s'il manque),
     /// `0600`, jamais par-dessus un autre.
     pub fn create(dir: &Path, limit: u64) -> io::Result<Spool> {
-        boot();
         crate::backup::create_private_dir(dir)?;
         let n = SPOOL_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.subsec_nanos());
         let path = dir.join(format!("{}-{n}-{nanos}.part", std::process::id()));
-        let file = crate::backup::create_private(&path)?;
+        // Inscrit avant d'exister : le nettoyage du démarrage ne le prend
+        // jamais pour un reste.
+        own_spools().insert(path.clone());
+        let file = crate::backup::create_private(&path).inspect_err(|_| {
+            own_spools().remove(&path);
+        })?;
         Ok(Spool {
             file: Some(file),
             path,
@@ -493,6 +497,7 @@ impl Drop for Spool {
         if !self.path.as_os_str().is_empty() {
             self.file = None;
             let _ = std::fs::remove_file(&self.path);
+            own_spools().remove(&self.path);
         }
     }
 }
@@ -532,7 +537,19 @@ impl Spooled {
 impl Drop for Spooled {
     fn drop(&mut self) {
         let _ = std::fs::remove_file(&self.path);
+        own_spools().remove(&self.path);
     }
+}
+
+/// Les fichiers d'attente que ce processus tient en ce moment (rapport
+/// n° 60, m9). Par nom et non par date : l'heure d'un fichier peut
+/// précéder de quelques millisecondes, ou d'une seconde selon le système de
+/// fichiers, l'instant où il a été créé.
+fn own_spools() -> std::sync::MutexGuard<'static, std::collections::HashSet<PathBuf>> {
+    static OWN: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<PathBuf>>> = std::sync::OnceLock::new();
+    OWN.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
 }
 
 // ---------------------------------------------------------------------------
@@ -1114,20 +1131,11 @@ pub fn sweep_spools(dir: &Path) -> u64 {
     removed
 }
 
-/// L'instant avant lequel ce processus n'a créé aucun fichier d'attente :
-/// fixé à son premier fichier d'attente ou à son premier nettoyage.
-fn boot() -> SystemTime {
-    static BOOT: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
-    *BOOT.get_or_init(SystemTime::now)
-}
-
 /// `sweep_spools`, au démarrage du serveur (rapport n° 60, m9). Dans un
 /// conteneur le serveur porte le même numéro de processus à chaque
-/// démarrage : un fichier d'attente à ce numéro, écrit avant que ce
-/// processus n'en crée un seul, est le reste d'un arrêt brutal, et il est
-/// retiré lui aussi.
+/// démarrage : un fichier d'attente à ce numéro que ce processus n'a pas
+/// créé est le reste d'un arrêt brutal, et il est retiré lui aussi.
 pub fn sweep_spools_at_start(dir: &Path) -> u64 {
-    let since = boot();
     let mut removed = sweep_spools(dir);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return removed;
@@ -1138,14 +1146,9 @@ pub fn sweep_spools_at_start(dir: &Path) -> u64 {
         if spool_pid(&name) != Some(me) {
             continue;
         }
-        let old = e
-            .path()
-            .symlink_metadata()
-            .ok()
-            .filter(|m| m.is_file())
-            .and_then(|m| m.modified().ok())
-            .is_some_and(|t| t < since);
-        if old && std::fs::remove_file(e.path()).is_ok() {
+        let path = e.path();
+        let left = path.symlink_metadata().is_ok_and(|m| m.is_file()) && !own_spools().contains(&path);
+        if left && std::fs::remove_file(&path).is_ok() {
             removed += 1;
         }
     }

@@ -4,7 +4,6 @@
 //! conteneur).
 
 use lingot_store::objects::{self, Spool};
-use std::time::{Duration, SystemTime};
 
 #[test]
 fn m9_a_leftover_of_the_same_pid_is_swept_at_start() {
@@ -19,13 +18,10 @@ fn m9_a_leftover_of_the_same_pid_is_swept_at_start() {
     // le serveur d'avant, dans un conteneur.
     let leftover = dir.join(format!("{me}-0-903230595.part"));
     std::fs::write(&leftover, b"left by the server killed before this one").unwrap();
-    let before = SystemTime::now() - Duration::from_secs(3600);
-    std::fs::File::options()
-        .write(true)
-        .open(&leftover)
-        .unwrap()
-        .set_modified(before)
-        .unwrap();
+    // Sa date ne compte pas : écrit à l'instant, il reste un fichier que ce
+    // processus n'a pas créé (la première version comparait des dates, et
+    // retirait parfois l'envoi en cours, daté par l'horloge grossière du
+    // noyau quelques millisecondes avant sa création).
     // Un envoi en cours de ce processus, et un nom que Lingot n'écrit pas.
     let mut mine = Spool::create(&dir, 100).unwrap();
     mine.write(b"abc").unwrap();

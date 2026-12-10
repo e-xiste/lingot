@@ -900,7 +900,7 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 **Fait, rapport n° 60.** G1 (un objet part avec sa dernière référence), G2 (retraits concurrents, verrou inversé), M1 (part des places libres, lectures et vérifications bornées, tampon de connexion à 128 Kio), M2 (tampon d'émission borné pour un envoi en volume, délai doublé), m9 à m13.
 
 **Mesures.**
-- Binaire : 11 738 776 → 12 742 872 octets à la refonte, 12 744 040 avec le rapport n° 60 ; construction à froid 3 min 31 → 3 min 58.
+- Binaire : 11 738 776 → 12 742 872 octets à la refonte, 12 748 192 avec le rapport n° 60 ; construction à froid 3 min 31 → 3 min 58.
 - 500 Mio vers MinIO local, avant → après : processeur du serveur 2,37 s → 0,00 s à l'envoi, 2,45 s → 0,00 s à la lecture ; mémoire inchangée (15 Mio).
 - Outils du testeur rejoués sur le binaire corrigé : voir le tableau de l'entrée « Rapport n° 60 » de `docs/08-decisions.md`.
 
