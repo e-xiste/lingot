@@ -124,6 +124,36 @@ pub const COMPONENTS: &[Component] = &[
         control: true,
         about: "drop-down list (native `<select>`); `filter` adds a search box with a filtered list (a JavaScript module served by Lingot, the `<select>` works without it)",
     },
+    // Interface riche, tranche 3 (10 décembre 2026) : les sélecteurs. Deux
+    // composants plutôt que deux options de `select` : chacun a sa forme
+    // (`multiple`, une vue), ses textes et ce que l'action reçoit. Un seul
+    // module, `picker`, appelé par `ui-picker`.
+    Component {
+        name: "multiselect",
+        elements: &["select"],
+        input_types: &[],
+        base: &["ui-select", "ui-picker", "ui-multiselect"],
+        groups: &[
+            ("size", &[("small", "ui-select-sm"), ("large", "ui-select-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-select-fluid")]),
+        ],
+        control: true,
+        about: "several options of the page (`<select multiple>`) as removable chips over a filter; without JavaScript, the native list",
+    },
+    Component {
+        name: "reference",
+        elements: &["select"],
+        input_types: &[],
+        base: &["ui-select", "ui-picker", "ui-reference"],
+        groups: &[
+            ("size", &[("small", "ui-select-sm"), ("large", "ui-select-lg")]),
+            ("filled", &[("filled", "ui-variant-filled")]),
+            ("fluid", &[("fluid", "ui-select-fluid")]),
+        ],
+        control: true,
+        about: "a row of another table, found as you type by a search view: sends its `id`, shows its label",
+    },
     Component {
         name: "checkbox",
         elements: &["input"],
@@ -583,7 +613,22 @@ pub const ARGUMENT: &[(&str, &str, &str)] = &[
         "a load name",
         "write the name of the paged load after `paginator`: `<nav ui=\"paginator notes\" aria-label=\"Pages\">`",
     ),
+    // Interface riche, tranche 3 (10 décembre 2026).
+    (
+        "reference",
+        "a view name",
+        "write the search view after `reference`: `<select ui=\"reference find_notes\" name=\"note_id\">`; the view takes one `text` parameter read by `matches`, and selects `id` then a `text` label",
+    ),
 ];
+
+/// Textes d'un choix multiple (`data-multiselect-labels`), dans l'ordre :
+/// le bouton qui retire une étiquette (suivi de son texte), puis le nombre
+/// de résultats du filtre, aucun, un, plusieurs (`#` : le nombre). Les
+/// textes de l'exemple ; l'application écrit les siens.
+pub const MULTISELECT_LABELS: &[&str] = &["Remove", "No match", "1 match", "# matches"];
+/// Textes d'une référence (`data-reference-labels`) : aucun résultat, un,
+/// plusieurs (`#`), et la recherche qui a échoué.
+pub const REFERENCE_LABELS: &[&str] = &["No match", "1 match", "# matches", "Search failed"];
 
 /// Noms qu'un agent peut écrire d'après ExhaustiveUI ou PrimeNG, et le nom
 /// de Lingot.
@@ -623,6 +668,16 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("grid", "datatable editable"),
     ("spreadsheet", "datatable editable"),
     ("combobox", "select filter"),
+    // Interface riche, tranche 3 (10 décembre 2026) : les sélecteurs.
+    ("multiple", "multiselect"),
+    ("tags", "multiselect"),
+    ("chips", "multiselect"),
+    ("taginput", "multiselect"),
+    ("tagsinput", "multiselect"),
+    ("lookup", "reference"),
+    ("typeahead", "reference"),
+    ("relation", "reference"),
+    ("foreignkey", "reference"),
     ("tabview", "tabs"),
     ("tab", "tabs"),
     ("modal", "dialog"),
@@ -856,6 +911,23 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             let list: Vec<String> = all.iter().map(|o| format!("`{o}`")).collect();
             let near = closest(word, all.iter().copied());
             let msg = format!("unknown option `{}` for component `{name}`", crate::shown(word));
+            // Interface riche, tranche 3 : les sélecteurs sont leurs propres
+            // composants, qu'un agent cherche d'abord comme options.
+            if comp.name == "select" {
+                let lower = word.to_ascii_lowercase();
+                if matches!(lower.as_str(), "tags" | "multiple" | "multi" | "chips" | "multiselect") {
+                    return Err((
+                        msg,
+                        "a choice of several values is its own component: `<select multiple ui=\"multiselect\" name=\"tags\">`, its parameter a `json` list".into(),
+                    ));
+                }
+                if matches!(lower.as_str(), "reference" | "search" | "remote" | "lookup" | "async") {
+                    return Err((
+                        msg,
+                        "a row found by a search is its own component: `<select ui=\"reference find_notes\" name=\"note_id\">`, `find_notes` a search view".into(),
+                    ));
+                }
+            }
             return Err((
                 msg,
                 match (near, all.is_empty()) {
@@ -1002,6 +1074,10 @@ pub fn ui_for_class(class: &str) -> Option<String> {
     if rest.starts_with("combobox") {
         return Some("select filter".into());
     }
+    // Les éléments du module des sélecteurs (tranche 3).
+    if rest.starts_with("picker") {
+        return Some("multiselect".into());
+    }
     let first = rest.split('-').next().unwrap_or(rest);
     if component(first).is_some() {
         return Some(first.to_string());
@@ -1138,6 +1214,37 @@ mod tests {
         assert!(fix.starts_with("did you mean `steps`?"), "{fix}");
         let (_, fix) = expand("datatable", "div", None).unwrap_err();
         assert!(fix.contains("`<table>`"), "{fix}");
+    }
+
+    /// Interface riche, tranche 3 : deux composants de `<select>`, la vue
+    /// en argument de `reference`, et les options qu'un agent essaie
+    /// d'abord sur `select` qui mènent à eux.
+    #[test]
+    fn pickers() {
+        let m = expand("multiselect fluid", "select", None).unwrap();
+        assert_eq!(
+            m.classes,
+            ["ui-select", "ui-picker", "ui-multiselect", "ui-select-fluid"]
+        );
+        assert!(m.control);
+        let r = expand("reference find_notes small", "select", None).unwrap();
+        assert_eq!(r.arg.as_deref(), Some("find_notes"));
+        assert_eq!(r.classes, ["ui-select", "ui-picker", "ui-reference", "ui-select-sm"]);
+        let (msg, fix) = expand("reference", "select", None).unwrap_err();
+        assert_eq!(msg, "`ui=\"reference\"` needs a view name");
+        assert!(fix.contains("matches"), "{fix}");
+        let (_, fix) = expand("select tags", "select", None).unwrap_err();
+        assert!(
+            fix.contains("ui=\\\"multiselect\\\"") || fix.contains("ui=\"multiselect\""),
+            "{fix}"
+        );
+        let (_, fix) = expand("select search", "select", None).unwrap_err();
+        assert!(fix.contains("ui=\"reference find_notes\""), "{fix}");
+        let (_, fix) = expand("tags", "select", None).unwrap_err();
+        assert!(fix.starts_with("did you mean `multiselect`?"), "{fix}");
+        let (_, fix) = expand("lookup", "select", None).unwrap_err();
+        assert!(fix.starts_with("did you mean `reference`?"), "{fix}");
+        assert_eq!(ui_for_class("ui-picker-chip").as_deref(), Some("multiselect"));
     }
 
     #[test]

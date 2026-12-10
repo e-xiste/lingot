@@ -1,0 +1,205 @@
+/* Sélecteurs (interface riche, tranche 3, 10 décembre 2026) : choix
+   multiple (`ui="multiselect"`) et référence par recherche
+   (`ui="reference <vue>"`). D'après le MultiSelect et l'AutoComplete
+   d'ExhaustiveUI (MIT : e-xiste, OpenNG, PrimeTek) ; mêmes jetons que la
+   liste filtrée. Une règle ne sort que si ses classes sont employées. */
+
+/* Sans module : un `<select multiple>` natif, sans flèche ; les options
+   choisies ont le fond d'une option choisie de la liste. */
+.ui-select.ui-multiselect {
+    min-height: 7rem;
+    padding-inline-end: dt('select.padding.x');
+    background-image: none;
+}
+
+.ui-multiselect option:checked {
+    background: dt('autocomplete.option.selected.background');
+    color: dt('autocomplete.option.selected.color');
+}
+
+/* Avec le module : les étiquettes, puis le champ du filtre et sa liste. */
+.ui-picker-box {
+    position: relative;
+    display: inline-flex;
+    flex-direction: column;
+    gap: 0.375rem;
+    min-width: min(16rem, 100%);
+    max-width: 100%;
+}
+
+.ui-picker-fluid {
+    display: flex;
+    width: 100%;
+}
+
+.ui-picker-input {
+    width: 100%;
+    unicode-bidi: plaintext;
+}
+
+.ui-picker-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ui-picker-chips[hidden] {
+    display: none;
+}
+
+.ui-picker-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+    max-width: 100%;
+    padding-block: 0.125rem;
+    padding-inline: 0.625rem 0.125rem;
+    border-radius: dt('autocomplete.option.border.radius');
+    background: dt('autocomplete.option.selected.background');
+    color: dt('autocomplete.option.selected.color');
+    font-size: 0.875rem;
+    line-height: 1.25rem;
+}
+
+.ui-picker-chip > span {
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+
+/* Le bouton qui retire : 24 px au moins (WCAG 2.5.8), la croix dessinée
+   par deux traits de la couleur du texte. */
+.ui-picker-remove {
+    position: relative;
+    flex: none;
+    width: 1.5rem;
+    height: 1.5rem;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.ui-picker-remove::before,
+.ui-picker-remove::after {
+    content: '';
+    position: absolute;
+    inset: 50% auto auto 50%;
+    width: 0.625rem;
+    height: 2px;
+    margin: -1px 0 0 -0.3125rem;
+    background: currentColor;
+    transform: rotate(45deg);
+}
+
+.ui-picker-remove::after {
+    transform: rotate(-45deg);
+}
+
+.ui-picker-remove:hover:enabled {
+    background: dt('autocomplete.option.selected.focus.background');
+}
+
+.ui-picker-remove:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 0;
+}
+
+.ui-picker-remove:disabled {
+    opacity: dt('disabled.opacity');
+    cursor: default;
+}
+
+.ui-picker-list {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 2px);
+    inset-inline-start: 0;
+    display: flex;
+    flex-direction: column;
+    gap: dt('autocomplete.list.gap');
+    min-width: 100%;
+    max-width: max(100%, min(32rem, 100vw - 2rem));
+    max-height: 15rem;
+    margin: 0;
+    padding: dt('autocomplete.list.padding');
+    overflow: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+    background: dt('autocomplete.overlay.background');
+    color: dt('autocomplete.overlay.color');
+    border: 1px solid dt('autocomplete.overlay.border.color');
+    border-radius: dt('autocomplete.overlay.border.radius');
+    box-shadow: dt('autocomplete.overlay.shadow');
+}
+
+.ui-picker-list[hidden] {
+    display: none;
+}
+
+.ui-picker-option {
+    padding: dt('autocomplete.option.padding');
+    border-radius: dt('autocomplete.option.border.radius');
+    color: dt('autocomplete.option.color');
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+    cursor: pointer;
+}
+
+/* Choix multiple : une option choisie porte une coche avant son texte. */
+.ui-picker-option[aria-selected='true'] {
+    background: dt('autocomplete.option.selected.background');
+    color: dt('autocomplete.option.selected.color');
+}
+
+[aria-multiselectable='true'] > .ui-picker-option::before {
+    content: '';
+    display: inline-block;
+    width: 0.375rem;
+    height: 0.75rem;
+    margin-inline-end: 0.625rem;
+    border: solid transparent;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-0.125rem) rotate(45deg);
+}
+
+[aria-multiselectable='true'] > .ui-picker-option[aria-selected='true']::before {
+    border-color: currentColor;
+}
+
+.ui-picker-option:hover,
+.ui-picker-active {
+    background: dt('autocomplete.option.focus.background');
+    color: dt('autocomplete.option.focus.color');
+}
+
+.ui-picker-active[aria-selected='true'] {
+    background: dt('autocomplete.option.selected.focus.background');
+    color: dt('autocomplete.option.selected.focus.color');
+}
+
+.ui-picker-option[aria-disabled='true'] {
+    background: none;
+    opacity: 0.6;
+    cursor: default;
+}
+
+/* Le nombre de résultats, lu par les lecteurs d'écran seulement. */
+.ui-picker-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (forced-colors: active) {
+    .ui-picker-active {
+        outline: 2px solid Highlight;
+        outline-offset: -2px;
+    }
+}
