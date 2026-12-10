@@ -9,6 +9,7 @@ pub mod filedir;
 pub mod format;
 pub mod geo;
 pub mod import;
+pub mod lock;
 pub mod migrate;
 pub mod rows;
 pub mod schema;

@@ -377,7 +377,11 @@ fn restore_refuses_a_backup_of_another_schema_or_format_and_changes_nothing() {
         // production intégrée ») : le journal et les séries du serveur lancé
         // plus haut vivent à côté de la base ; ce ne sont ni des temporaires
         // ni des copies de côté.
-        .filter(|n| n != ".bk.redb.logs" && n != ".bk.redb.monitor")
+        // Changement délibéré du 10 décembre 2026 (docs/08, « Rapport
+        // n° 55 ») : le verrou de service `.bk.redb.lock` reste aussi, vide ;
+        // il n'est jamais supprimé (le supprimer pendant qu'un autre l'attend
+        // laisserait deux détenteurs).
+        .filter(|n| n != ".bk.redb.logs" && n != ".bk.redb.monitor" && n != ".bk.redb.lock")
         .collect();
     assert_eq!(names, ["bk.redb"], "{names:?}");
 }

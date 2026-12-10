@@ -551,3 +551,85 @@ fn an_autosave_needs_a_conflict_code() {
         "{e}"
     );
 }
+
+/// Rapport n° 55 : m8, un refus rend les champs cachés tels qu'envoyés (pas
+/// la version qu'un autre a écrite depuis) ; m9, `X-Lingot-Location` ne
+/// reprend qu'un `_back` qui mène à une page ; m7, un 401 porte son défi.
+#[tokio::test]
+async fn rapport_55_a_refusal_keeps_the_sent_version_and_back_leads_to_a_page() {
+    let s = start("r55").await;
+    let host = format!("http://localhost:{}", s.port);
+    let mut a = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let mut b = Browser {
+        port: s.port,
+        jar: vec![],
+    };
+    let token = csrf(&a.go("GET", "/", &[], "").await.body);
+    let add = [("x-lingot-form", "add_note 1"), ("origin", host.as_str())];
+    a.go(
+        "POST",
+        "/_action/add_note",
+        &add,
+        &format!("_csrf={token}&_back=%2F&_form=1&title=First"),
+    )
+    .await;
+    let save = [("x-lingot-form", "save_note 1"), ("origin", host.as_str())];
+    let body =
+        |t: &str, v: &str, title: &str| format!("_csrf={t}&_back=%2Fnotes%2F1&_form=1&id=1&version={v}&title={title}");
+    let ta = csrf(&a.go("GET", "/notes/1", &[], "").await.body);
+    let tb = csrf(&b.go("GET", "/notes/1", &[], "").await.body);
+    // B écrit la version 1 ; A, resté à la version 0, envoie un titre trop
+    // court : 400, et la réponse garde la version 0 qu'il a envoyée.
+    let r = b
+        .go("POST", "/_action/save_note", &save, &body(&tb, "0", "B wrote"))
+        .await;
+    assert_eq!(r.status, 200);
+    let r = a.go("POST", "/_action/save_note", &save, &body(&ta, "0", "x")).await;
+    assert_eq!((r.status, r.header("x-lingot-error")), (400, Some("title_length")));
+    assert!(r.body.contains("name=\"version\" value=\"0\""), "{}", r.body);
+    assert!(!r.body.contains("name=\"version\" value=\"1\""), "{}", r.body);
+    // Un succès, lui, rend la version écrite.
+    let r = b
+        .go("POST", "/_action/save_note", &save, &body(&tb, "1", "B again"))
+        .await;
+    assert!(r.body.contains("name=\"version\" value=\"2\""), "{}", r.body);
+
+    // m9 : un `_back` qui n'est pas une page.
+    for back in ["%2F_lingot%2Flive%3Fpage%3D%2F", "%2F_action%2Fadd_note", "%2Fnowhere"] {
+        let r = a
+            .go(
+                "POST",
+                "/_action/add_note",
+                &add,
+                &format!("_csrf={ta}&_back={back}&_form=1&title=Fine"),
+            )
+            .await;
+        assert_eq!(r.status, 200, "{back}");
+        assert_eq!(r.header("x-lingot-location"), Some("/"), "{back}");
+    }
+    let r = a
+        .go(
+            "POST",
+            "/_action/add_note",
+            &add,
+            &format!("_csrf={ta}&_back=%2Fnotes%2F1%3Fx%3D1&_form=1&title=Fine"),
+        )
+        .await;
+    assert_eq!(r.header("x-lingot-location"), Some("/notes/1?x=1"));
+
+    // m7 : le 401 du module porte `WWW-Authenticate`.
+    let send = [("x-lingot-form", "private_note 1"), ("origin", host.as_str())];
+    let r = a
+        .go(
+            "POST",
+            "/_action/private_note",
+            &send,
+            &format!("_csrf={ta}&_back=%2Feach&_form=1&title=Hidden"),
+        )
+        .await;
+    assert_eq!(r.status, 401);
+    assert_eq!(r.header("www-authenticate"), Some("Lingot-Session"));
+}

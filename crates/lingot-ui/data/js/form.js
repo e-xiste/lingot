@@ -1,8 +1,5 @@
-// Lingot, `ui="form"` et `ui="form autosave"` (9 décembre 2026). Sans ce
-// module, le formulaire se poste (303). Avec lui, `fetch` et l'en-tête
-// `X-Lingot-Form` : la réponse dit où aller (`X-Lingot-Location`) et porte
-// le formulaire, les zones `lingot-live` et les notifications, lus juste
-// après l'action (rapport n° 54). Textes : `data-form-*` de l'application.
+// Lingot, `ui="form"` (9 décembre 2026) : `fetch` et `X-Lingot-Form` ; la
+// réponse dit où aller et porte formulaire, zones et notifications (n° 54).
 const H = "X-Lingot-Form";
 const here = () => location.pathname + location.search;
 const kin = (f) => [...document.querySelectorAll("form")].filter((g) => g.getAttribute("action") === f.getAttribute("action"));
@@ -39,7 +36,7 @@ function kept(f, values) {
     const d = el("div", "ui-form-kept");
     const p = el("p", "");
     const t = el("textarea", "ui-textarea ui-textarea-fluid");
-    p.textContent = f.dataset.formKept;
+    p.textContent = f.dataset.formKept || "";
     p.id = "ui-form-kept-" + ++n;
     t.readOnly = true;
     t.value = v;
@@ -147,9 +144,8 @@ function toasts(list) {
   }, 300);
 }
 
-// Envoi ordinaire. Réussi : le formulaire vidé, plus ce qui a été tapé
-// pendant l'envoi (m4) ; son dialogue se ferme (m7). Refusé : le formulaire
-// marqué, avec la saisie et les champs cachés d'origine (M1).
+// Envoi ordinaire : réussi, vidé, dialogue fermé (m4, m7) ; refusé, marqué,
+// saisie et champs cachés d'origine gardés (M1).
 function swap(f, doc, code, sent) {
   const p = parts(doc);
   const g = p.form;
@@ -185,8 +181,7 @@ function swap(f, doc, code, sent) {
   to?.focus();
 }
 
-// Sauvegarde automatique : la saisie reste ; les champs cachés (la version
-// écrite) après un succès seulement, les marques d'erreur toujours.
+// Sauvegarde automatique : la saisie reste ; la version après un succès.
 function merge(f, doc, code) {
   const s = st(f);
   const p = parts(doc);
@@ -208,8 +203,7 @@ function merge(f, doc, code) {
   if (code < 400 && !s.dirty) status(f).textContent = f.dataset.formSaved;
 }
 
-// Conflit (409) : la version actuelle dans le formulaire, la saisie à côté
-// (m10) ; rien n'est écrit avant une nouvelle frappe.
+// Conflit (409) : la version actuelle, la saisie à côté (m10).
 async function conflict(f, t) {
   const s = st(f);
   const mine = {};
@@ -228,8 +222,7 @@ async function conflict(f, t) {
   } catch {}
 }
 
-// Refus définitif sans champ en cause : la saisie reste, la sauvegarde
-// automatique s'arrête (M2).
+// Refus sans champ en cause : la saisie reste, l'autosave s'arrête (M2).
 function stop(f, r) {
   const d = f.dataset;
   const e = r ? r.headers.get("X-Lingot-Error") || "" : "";
@@ -316,15 +309,31 @@ function later(f, ms = 1000) {
   s.timer = setTimeout(() => send(f), ms);
 }
 
-for (const f of document.querySelectorAll("form.ui-form")) init(f);
+// Retour arrière (rapport n° 55, M5) : la saisie restaurée par le
+// navigateur va à côté ; le champ reprend la valeur du serveur.
+function restored(f) {
+  if (!auto(f) && !f.dataset.formKept) return;
+  const mine = {};
+  for (const x of f.elements)
+    if (x.type === "checkbox" || x.type === "radio") x.checked = x.defaultChecked;
+    else if (x.options) for (const o of x.options) o.selected = o.defaultSelected;
+    else if (typed(x) && x.value !== x.defaultValue) (mine[x.name] = x.value), (x.value = x.defaultValue);
+  if (Object.keys(mine).length) kept(f, mine), (alarm(f).textContent = f.dataset.formConflict || "");
+}
+const all = () => document.querySelectorAll("form.ui-form");
+for (const f of all()) init(f), restored(f);
+// Cache avant-arrière : version périmée, la page est relue.
+addEventListener("pageshow", (e) => {
+  if (!e.persisted) for (const f of all()) st(f).dirty || st(f).busy || restored(f);
+  else if (!unsaved().length) location.reload();
+});
 document.addEventListener("submit", (e) => {
   const f = e.target;
   if (!ours(f) || e.defaultPrevented) return;
   e.preventDefault();
   if (!st(f).busy) send(f, e.submitter);
 });
-// Un champ quitté par un clic est jugé au relâchement : le message poussait
-// le bouton hors du pointeur.
+// Un champ quitté par un clic est jugé au relâchement.
 let down = false;
 const held = new Set();
 document.addEventListener("pointerdown", () => (down = true), true);

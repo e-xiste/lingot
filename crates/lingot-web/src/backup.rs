@@ -74,6 +74,16 @@ impl Drop for Busy {
     }
 }
 
+/// Attend la fin des sauvegardes à chaud en cours, `limit` au plus : la
+/// base n'est fermée qu'après (rapport n° 55 : fermée pendant une copie, la
+/// sauvegarde échouait).
+pub(crate) async fn wait_idle(limit: Duration) {
+    let until = tokio::time::Instant::now() + limit;
+    while !BUSY.lock().unwrap_or_else(|p| p.into_inner()).is_empty() && tokio::time::Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
 /// Fait la sauvegarde ; rend le nom du fichier écrit dans `dir`, ou le code
 /// de l'échec.
 fn run(store: &Store, dir: &Path, name: &str) -> Result<String, &'static str> {
@@ -203,8 +213,9 @@ pub(crate) fn listen(_app: &Arc<App>, _takeover: Option<Takeover>) -> Result<Soc
     Ok(Socket { path: PathBuf::new() })
 }
 
-/// Où remettre la connexion d'un processus qui demande la passation.
-pub(crate) type Takeover = tokio::sync::mpsc::Sender<tokio::net::UnixStream>;
+/// Où remettre la connexion d'un processus qui demande la passation, avec le
+/// reste de sa ligne (`2 <jeton>`).
+pub(crate) type Takeover = tokio::sync::mpsc::Sender<(tokio::net::UnixStream, String)>;
 
 /// Lit une demande, fait la sauvegarde, répond.
 #[cfg(unix)]
@@ -235,13 +246,18 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream, takeover: Option<
     // Mise à jour sans coupure : la connexion est remise au serveur, qui
     // passe ses ports et attend le `go` (module `upgrade`).
     #[cfg(target_os = "linux")]
-    if ok && asked == Some(crate::upgrade::REQUEST.as_bytes()) {
+    if ok
+        && let Some(rest) = asked
+            .and_then(|a| a.strip_prefix(crate::upgrade::REQUEST.as_bytes()))
+            .and_then(|r| r.strip_prefix(b" "))
+    {
         let Some(tx) = takeover else {
             crate::upgrade::refuse(&stream, "unsupported").await;
             return;
         };
-        if let Err(e) = tx.try_send(stream) {
-            let stream = match e {
+        let rest = String::from_utf8_lossy(rest).into_owned();
+        if let Err(e) = tx.try_send((stream, rest)) {
+            let (stream, _) = match e {
                 tokio::sync::mpsc::error::TrySendError::Full(s) | tokio::sync::mpsc::error::TrySendError::Closed(s) => {
                     s
                 }

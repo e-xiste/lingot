@@ -447,13 +447,19 @@ pub(crate) const FORM_HEADER: header::HeaderName = header::HeaderName::from_stat
 /// dans `X-Lingot-Location`, avec le statut du code d'échec (`check ...
 /// status 409` : un conflit) ou 200. Une autre réponse (refus du protocole,
 /// page 403) reste telle quelle : le module se replie sur l'envoi ordinaire.
-fn for_module(action: &Action, mut r: Resp) -> Resp {
+fn for_module(live: &Live, action: &Action, mut r: Resp) -> Resp {
     if r.status() != StatusCode::SEE_OTHER {
         return r;
     }
-    let Some(to) = r.headers_mut().remove(header::LOCATION) else {
+    let Some(mut to) = r.headers_mut().remove(header::LOCATION) else {
         return r;
     };
+    // Rapport n° 55, m9 : le module va où dit cet en-tête ; une adresse qui
+    // n'est ni une page ni un téléchargement (un `_back` écrit à la main :
+    // le flux du direct, une route d'API) devient `/`.
+    if !to.to_str().is_ok_and(|t| leads_to_a_page(live, t)) {
+        to = HeaderValue::from_static("/");
+    }
     // Rapport n° 54, m8 : sans session, la même adresse (la connexion) que
     // le 303 de l'envoi ordinaire, mais un refus, que le module distingue.
     let status = if r.extensions().get::<LoginNeeded>().is_some() {
@@ -474,6 +480,21 @@ fn for_module(action: &Action, mut r: Resp) -> Resp {
     h.insert(header::HeaderName::from_static("x-lingot-location"), to);
     h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     r
+}
+
+/// Vrai si `to` (un chemin local, chaîne de requête comprise) mène à une
+/// page ou à un téléchargement de l'application, préfixe de langue compris.
+fn leads_to_a_page(live: &Live, to: &str) -> bool {
+    let path = to.split(['?', '#']).next().unwrap_or("/");
+    let bare = match lang_path(&live.program, path) {
+        LangPath::At(_, bare) => bare.to_string(),
+        // `/en` va à `/en/`, `/<première langue>/x` à `/x` : une page.
+        LangPath::Moved(_) => return true,
+    };
+    matches!(
+        live.router.find(&bare, Some(Verb::Get)),
+        Found::Hit(Target::Page(_) | Target::Download(_), _)
+    )
 }
 
 /// Marque d'un renvoi à la connexion par un envoi de formulaire (rapport
@@ -2392,7 +2413,7 @@ impl App {
                 let module = req.headers().contains_key(FORM_HEADER);
                 let resp = self.form(&live, i, req, peer, &mut trace).await;
                 if module {
-                    for_module(&live.program.actions[i], resp)
+                    for_module(&live, &live.program.actions[i], resp)
                 } else {
                     resp
                 }
@@ -2961,7 +2982,13 @@ impl App {
                         };
                         return self.page(live, idx, path, segs, query, headers, trace, Some(&again));
                     }
-                    cut
+                    // Un refus : rien n'est écrit, les champs cachés tels
+                    // qu'envoyés (rapport n° 55, m8).
+                    if p.read.is_none() {
+                        crate::fragment::keep_sent_hidden(&cut, p.sent)
+                    } else {
+                        cut
+                    }
                 }
                 None => crate::fragment::cut(&body, action, rank),
             };

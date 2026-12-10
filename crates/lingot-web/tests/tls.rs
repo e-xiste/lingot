@@ -237,3 +237,46 @@ async fn the_redirect_port_sends_every_request_to_https() {
     .await;
     assert!(got.starts_with("HTTP/1.1 404"), "{got}");
 }
+
+/// Rapport n° 55 : un certificat expiré ne remplace pas le certificat
+/// servi (m1) ; une clé remplacée par une FIFO ou un fichier énorme est
+/// refusée sans bloquer le serveur (M1) ; du HTTP en clair sur le port TLS
+/// reçoit un 400 lisible (m6).
+#[tokio::test]
+async fn rapport_55_an_expired_or_unreadable_pair_leaves_the_served_one() {
+    let s = start("r55", "").await;
+    std::fs::copy(fixture("test-only-expired.crt"), s.dir.join("cert.pem")).unwrap();
+    std::fs::copy(fixture("test-only-expired.key"), s.dir.join("key.pem")).unwrap();
+    let e = s.tls.reload().unwrap_err();
+    assert!(e.contains("expired on 2020-02-01"), "{e}");
+    assert_eq!(get_tls(s.port, "/login").await.1, der("test-only-a.crt"));
+
+    // Une FIFO à la place de la clé : refusée aussitôt, sans l'ouvrir.
+    std::fs::copy(fixture("test-only-b.crt"), s.dir.join("cert.pem")).unwrap();
+    std::fs::remove_file(s.dir.join("key.pem")).unwrap();
+    let made = std::process::Command::new("mkfifo")
+        .arg(s.dir.join("key.pem"))
+        .status()
+        .is_ok_and(|st| st.success());
+    if made {
+        let started = std::time::Instant::now();
+        s.tls.reload_off_thread("SIGHUP").await;
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let e = s.tls.reload().unwrap_err();
+        assert!(e.contains("is not a regular file"), "{e}");
+        assert_eq!(get_tls(s.port, "/login").await.1, der("test-only-a.crt"));
+        std::fs::remove_file(s.dir.join("key.pem")).unwrap();
+    }
+    // Un fichier énorme : refusé sans être lu en entier.
+    let big = std::fs::File::create(s.dir.join("key.pem")).unwrap();
+    big.set_len(64 << 20).unwrap();
+    let e = s.tls.reload().unwrap_err();
+    assert!(e.contains("larger than 1024 KiB"), "{e}");
+    assert_eq!(get_tls(s.port, "/login").await.1, der("test-only-a.crt"));
+
+    let got = get_plain(s.port, "GET /login HTTP/1.1\r\nhost: localhost\r\n\r\n").await;
+    assert!(got.starts_with("HTTP/1.1 400 Bad Request\r\n"), "{got}");
+    assert!(got.contains("plain HTTP request"), "{got}");
+    let (head, _) = get_tls(s.port, "/login").await;
+    assert!(head.starts_with("http/1.1 200"), "{head}");
+}

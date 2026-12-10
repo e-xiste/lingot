@@ -13,17 +13,22 @@
 //! 2. Le nouveau vérifie la source, les secrets et le certificat, sans rien
 //!    ouvrir : un échec, il sort, l'ancien continue, rien n'est coupé.
 //! 3. Il se connecte à la socket Unix du serveur (celle de `lingot backup`,
-//!    `0600`) et envoie `lingot-takeover 1` ; l'ancien lui passe ses ports
+//!    `0600`) et envoie `lingot-takeover 2 <jeton>`. L'ancien n'admet que le
+//!    processus qu'il a lancé lui-même (rapport n° 55, M3) : le jeton reçu
+//!    par son environnement, et le pid du pair (`SO_PEERCRED`) égal à celui
+//!    de cet enfant. Il lui passe alors son verrou de service et ses ports
 //!    (`SCM_RIGHTS`) avec la ligne `ok <pid> <n>`.
 //! 4. Le nouveau vérifie les ports (un `port` changé demande un
 //!    redémarrage) et répond `go`.
-//! 5. L'ancien cesse d'accepter, finit les requêtes en cours, ferme la base,
-//!    écrit la supervision, puis `closed <instant>` (microsecondes Unix de
-//!    l'arrêt des acceptations).
+//! 5. L'ancien laisse finir les téléversements en cours en servant encore,
+//!    cesse d'accepter, finit les requêtes en cours, ferme la base, écrit la
+//!    supervision, puis `closed <instant>` (microsecondes Unix de l'arrêt
+//!    des acceptations).
 //! 6. Le nouveau ouvre la base. Échec (schéma différent : `lingot migrate`
 //!    d'abord) : `failed`, et l'ancien rouvre la base et reprend. Sinon il
 //!    prévient systemd (`MAINPID`, `READY=1`), envoie `ready`, et accepte ;
-//!    l'ancien sort avec le code 0.
+//!    l'ancien sort avec le code 0. Sans verdict en `VERDICT` (rapport
+//!    n° 55, M2), l'ancien tue le nouveau (SIGKILL) et reprend.
 //!
 //! Aucun `unsafe` : les descripteurs passent par `rustix::net::sendmsg` et
 //! `recvmsg`, qui rendent des `OwnedFd`.
@@ -39,11 +44,87 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// La ligne que le nouveau processus envoie.
-pub const REQUEST: &str = "lingot-takeover 1";
+/// Le début de la ligne que le nouveau processus envoie :
+/// `lingot-takeover 2 <jeton>`.
+pub const REQUEST: &str = "lingot-takeover";
 
-/// Ports passés au plus : le port du serveur et celui de la redirection.
-const MAX_FDS: usize = 2;
+/// Version du protocole (2 depuis le rapport n° 55 : jeton, verrou).
+const VERSION: &str = "2";
+
+/// La variable d'environnement qui porte le jeton au processus lancé.
+pub const TOKEN_ENV: &str = "LINGOT_TAKEOVER_TOKEN";
+
+/// Descripteurs passés au plus : le verrou de service, le port du serveur
+/// et celui de la redirection.
+const MAX_FDS: usize = 3;
+
+/// Délai laissé au nouveau processus, après `closed`, pour ouvrir la base et
+/// dire `ready` ou `failed` (rapport n° 55, M2) ; `LINGOT_TAKEOVER_SECONDS`
+/// le change. Ouvrir une base d'un million de lignes prend moins de 100 ms.
+pub const VERDICT: Duration = Duration::from_secs(10);
+
+/// `LINGOT_TAKEOVER_SECONDS`, sinon `VERDICT`.
+pub fn verdict_limit() -> Duration {
+    std::env::var("LINGOT_TAKEOVER_SECONDS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| (1..=600).contains(s))
+        .map_or(VERDICT, Duration::from_secs)
+}
+
+/// Un jeton neuf : 16 octets aléatoires en hexadécimal.
+pub fn new_token() -> String {
+    lingot_exec::auth::random_bytes::<16>()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Le processus que ce serveur a lancé pour prendre la main : son jeton et
+/// son pid. Vide hors d'une mise à jour.
+#[derive(Default)]
+pub struct Expected(std::sync::Mutex<Option<(String, u32)>>);
+
+impl Expected {
+    /// Le mutex, tenu pendant le lancement : l'enfant ne peut pas être jugé
+    /// avant que son pid soit noté.
+    pub fn hold(&self) -> std::sync::MutexGuard<'_, Option<(String, u32)>> {
+        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Oublie l'enfant `pid` (il est sorti).
+    pub fn clear(&self, pid: u32) {
+        let mut e = self.hold();
+        if e.as_ref().is_some_and(|(_, p)| *p == pid) {
+            *e = None;
+        }
+    }
+
+    /// Vrai si `token` et `pid` sont ceux de l'enfant lancé ; le jeton ne
+    /// sert qu'une fois.
+    fn admit(&self, token: &str, pid: u32) -> bool {
+        let mut e = self.hold();
+        let ok = e
+            .as_ref()
+            .is_some_and(|(t, p)| *p == pid && same(t.as_bytes(), token.as_bytes()));
+        if ok {
+            *e = None;
+        }
+        ok
+    }
+}
+
+/// Comparaison en temps constant.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// Tue le processus `pid` (un successeur muet) ; une erreur est ignorée.
+pub fn kill(pid: u32) {
+    if let Some(p) = i32::try_from(pid).ok().and_then(rustix::process::Pid::from_raw) {
+        let _ = rustix::process::kill_process(p, rustix::process::Signal::KILL);
+    }
+}
 
 /// Longueur maximale d'une ligne du protocole.
 const LINE_MAX: usize = 64;
@@ -145,15 +226,38 @@ async fn send(stream: &tokio::net::UnixStream, bytes: &[u8]) -> bool {
     true
 }
 
-/// Offre les ports `fds` au processus qui les demande, et attend son `go`.
-/// Seul un processus du compte du serveur est admis (la socket est déjà
-/// `0600`).
-pub async fn offer(stream: tokio::net::UnixStream, fds: &[OwnedFd]) -> Result<Successor, String> {
+/// Offre le verrou et les ports `fds` au processus qui les demande avec
+/// `asked` (le reste de sa ligne : `2 <jeton>`), et attend son `go`. Seul est
+/// admis l'enfant que ce serveur a lancé (`expected`) : même compte, même
+/// pid, même jeton.
+pub async fn offer(
+    stream: tokio::net::UnixStream,
+    asked: &str,
+    expected: &Expected,
+    fds: &[OwnedFd],
+) -> Result<Successor, String> {
     let cred = rustix::net::sockopt::socket_peercred(&stream).map_err(|e| format!("cannot read the peer: {e}"))?;
     if cred.uid != rustix::process::getuid() {
+        refuse(&stream, "denied").await;
         return Err("the process that asked runs under another account".into());
     }
     let pid = cred.pid.as_raw_nonzero().get() as u32;
+    let token = match asked.split_once(' ') {
+        Some((VERSION, token)) => token,
+        _ => {
+            refuse(&stream, "version").await;
+            return Err(format!(
+                "process {pid} speaks another version of the takeover protocol (`{}`)",
+                asked.escape_debug()
+            ));
+        }
+    };
+    if !expected.admit(token, pid) {
+        refuse(&stream, "denied").await;
+        return Err(format!(
+            "process {pid} was not started by this server for an update (SIGUSR2)"
+        ));
+    }
     let line = format!("ok {} {}\n", std::process::id(), fds.len());
     let borrowed: Vec<BorrowedFd<'_>> = fds.iter().take(MAX_FDS).map(|f| f.as_fd()).collect();
     let mut space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
@@ -195,11 +299,25 @@ impl Successor {
         send(&self.stream, format!("closed {stopped_at}\n").as_bytes()).await
     }
 
-    /// Attend le verdict : vrai si le successeur sert (`ready`), faux s'il a
-    /// échoué (`failed`, ou disparu).
-    pub async fn verdict(self) -> bool {
-        read_line(&self.stream, None).await.as_deref() == Some("ready")
+    /// Attend le verdict, `limit` au plus.
+    pub async fn verdict(self, limit: Duration) -> Verdict {
+        match tokio::time::timeout(limit, read_line(&self.stream, None)).await {
+            Ok(Some(line)) if line == "ready" => Verdict::Ready,
+            Ok(_) => Verdict::Failed,
+            Err(_) => Verdict::Silent,
+        }
     }
+}
+
+/// Ce qu'a dit le successeur après `closed`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Il sert.
+    Ready,
+    /// Il a échoué (`failed`, ou il est parti).
+    Failed,
+    /// Rien dans le délai : il est tué, l'ancien reprend.
+    Silent,
 }
 
 // ---------------------------------------------------------------------------
@@ -211,9 +329,11 @@ pub struct Predecessor {
     pub pid: u32,
 }
 
-/// Les ports reçus : celui du serveur, et celui de la redirection s'il y en
-/// avait un.
+/// Ce qui est reçu : le verrou de service, le port du serveur, et celui de
+/// la redirection s'il y en avait un.
 pub struct Received {
+    /// Pris par `run_with` ; `None` ensuite.
+    pub lock: Option<std::fs::File>,
     pub main: TcpListener,
     pub redirect: Option<TcpListener>,
 }
@@ -242,18 +362,37 @@ fn fail(msg: impl std::fmt::Display, fix: &str) -> String {
 
 /// Demande ses ports au serveur qui sert la base de `socket`. `port` et
 /// `redirect` : ceux de la nouvelle configuration ; un port différent de
-/// celui du serveur en marche est refusé avant toute passation.
-pub fn take_over(socket: &Path, port: u16, redirect: Option<u16>) -> Result<(Predecessor, Received), String> {
+/// celui du serveur en marche est refusé avant toute passation. `token` :
+/// celui que le serveur a donné à ce processus en le lançant ; sans lui,
+/// rien n'est demandé.
+pub fn take_over(
+    socket: &Path,
+    port: u16,
+    redirect: Option<u16>,
+    token: Option<&str>,
+) -> Result<(Predecessor, Received), String> {
     let mut stream = UnixStream::connect(socket).map_err(|e| {
         fail(
             format!("no running server to take over: cannot connect to `{}`: {e}", socket.display()),
             "start the server with `lingot serve <app>`, without `--takeover`; or check that `[data] path` is the one of the running server",
         )
     })?;
+    let token = token.filter(|t| !t.is_empty() && t.len() <= 64 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+    let Some(token) = token else {
+        let pid = rustix::net::sockopt::socket_peercred(&stream)
+            .map(|c| c.pid.as_raw_nonzero().get().to_string())
+            .unwrap_or_else(|_| "<pid>".into());
+        return Err(fail(
+            "`--takeover` is started by the running server itself, on SIGUSR2; the server hands its ports to no other process",
+            &format!(
+                "send SIGUSR2 to the running server: `kill -USR2 {pid}`, or `systemctl reload <unit>` under systemd"
+            ),
+        ));
+    };
     let _ = stream.set_read_timeout(Some(SHORT));
     let _ = stream.set_write_timeout(Some(SHORT));
     stream
-        .write_all(format!("{REQUEST}\n").as_bytes())
+        .write_all(format!("{REQUEST} {VERSION} {token}\n").as_bytes())
         .map_err(|e| fail(format!("cannot ask the running server: {e}"), "retry"))?;
     let mut buf = [0u8; LINE_MAX];
     let mut space = [MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(MAX_FDS))];
@@ -279,6 +418,10 @@ pub fn take_over(socket: &Path, port: u16, redirect: Option<u16>) -> Result<(Pre
             let fix = match code {
                 "unsupported" => "a `lingot dev` server reloads its source by itself; only `lingot serve` hands over",
                 "busy" => "another process is already taking over; wait for it to finish",
+                "denied" => "only the process that the running server starts on SIGUSR2 may take over: send it SIGUSR2",
+                "version" | "bad_request" => {
+                    "the running server is an older version that cannot hand over to this one: stop it (SIGTERM), then start this one"
+                }
                 _ => "retry",
             };
             return Err(fail(format!("the running server refused: {code}"), fix));
@@ -291,10 +434,18 @@ pub fn take_over(socket: &Path, port: u16, redirect: Option<u16>) -> Result<(Pre
             "retry",
         ));
     };
-    if count != fds.len() || count == 0 {
-        return Err(fail("the running server did not pass its listening sockets", "retry"));
+    if count != fds.len() || count < 2 {
+        return Err(fail(
+            "the running server did not pass its lock and listening sockets",
+            "retry",
+        ));
     }
-    let mut listeners = fds.into_iter().map(TcpListener::from);
+    let mut fds = fds.into_iter();
+    let lock = fds
+        .next()
+        .map(std::fs::File::from)
+        .ok_or_else(|| fail("no lock", "retry"))?;
+    let mut listeners = fds.map(TcpListener::from);
     let main = listeners.next().ok_or_else(|| fail("no listening socket", "retry"))?;
     let old_redirect = listeners.next();
     let local = |l: &TcpListener| l.local_addr().map(|a| a.port()).ok();
@@ -323,7 +474,14 @@ pub fn take_over(socket: &Path, port: u16, redirect: Option<u16>) -> Result<(Pre
         }
         _ => None,
     };
-    Ok((Predecessor { stream, pid }, Received { main, redirect }))
+    Ok((
+        Predecessor { stream, pid },
+        Received {
+            lock: Some(lock),
+            main,
+            redirect,
+        },
+    ))
 }
 
 impl Predecessor {
@@ -364,39 +522,63 @@ impl Predecessor {
 mod tests {
     use super::*;
 
-    /// Les ports passent d'un côté à l'autre et restent les mêmes sockets :
-    /// une connexion faite avant la passation est acceptée après, par le
-    /// côté qui les a reçus.
-    #[test]
-    fn the_listening_sockets_cross_and_keep_their_waiting_connections() {
-        let dir = std::env::temp_dir().join(format!("lingot-upgrade-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("s.sock");
-        let _ = std::fs::remove_file(&path);
-        let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
-        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = tcp.local_addr().unwrap().port();
+    /// Un faux serveur sur `path` : il lit la demande, puis `offer` avec
+    /// `expected` ; rend l'issue de l'offre et, si elle aboutit, le verdict.
+    fn old_side(
+        path: &Path,
+        expected: Expected,
+        fds: Vec<OwnedFd>,
+        verdict: Duration,
+    ) -> std::thread::JoinHandle<Result<(u32, Verdict), String>> {
+        let server = std::os::unix::net::UnixListener::bind(path).unwrap();
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
-        let old = std::thread::spawn(move || {
+        std::thread::spawn(move || {
             rt.block_on(async move {
                 server.set_nonblocking(true).unwrap();
                 let server = tokio::net::UnixListener::from_std(server).unwrap();
                 let (stream, _) = server.accept().await.unwrap();
-                assert_eq!(read_line(&stream, Some(SHORT)).await.as_deref(), Some(REQUEST));
-                let fds = vec![OwnedFd::from(tcp)];
-                let successor = offer(stream, &fds).await.unwrap();
-                assert_eq!(successor.pid, std::process::id());
+                let line = read_line(&stream, Some(SHORT)).await.unwrap();
+                let asked = line.strip_prefix("lingot-takeover ").unwrap().to_string();
+                let successor = offer(stream, &asked, &expected, &fds).await?;
+                let pid = successor.pid;
                 drop(fds);
                 assert!(successor.closed(42).await);
-                successor.verdict().await
+                Ok((pid, successor.verdict(verdict).await))
             })
-        });
+        })
+    }
+
+    fn scratch(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lingot-upgrade-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("s.sock");
+        (dir, path)
+    }
+
+    fn lock_fd(dir: &Path) -> OwnedFd {
+        OwnedFd::from(std::fs::File::create(dir.join("l")).unwrap())
+    }
+
+    /// Le verrou et les ports passent d'un côté à l'autre et restent les
+    /// mêmes : une connexion faite avant la passation est acceptée après,
+    /// par le côté qui les a reçus.
+    #[test]
+    fn the_listening_sockets_cross_and_keep_their_waiting_connections() {
+        let (dir, path) = scratch("cross");
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        let expected = Expected::default();
+        let token = new_token();
+        *expected.hold() = Some((token.clone(), std::process::id()));
+        let fds = vec![lock_fd(&dir), OwnedFd::from(tcp)];
+        let old = old_side(&path, expected, fds, SHORT);
         // Une connexion qui attend dans la file pendant la passation.
         let waiting = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-        let (mut before, got) = take_over(&path, port, None).unwrap();
+        let (mut before, got) = take_over(&path, port, None, Some(&token)).unwrap();
         assert!(got.redirect.is_none());
         before.go().unwrap();
         assert_eq!(before.wait_closed(SHORT).unwrap(), 42);
@@ -404,46 +586,101 @@ mod tests {
         assert_eq!(peer, waiting.local_addr().unwrap());
         drop(accepted);
         before.ready();
-        assert!(old.join().unwrap(), "the old side reads `ready`");
+        let (pid, verdict) = old.join().unwrap().unwrap();
+        assert_eq!(pid, std::process::id());
+        assert_eq!(verdict, Verdict::Ready, "the old side reads `ready`");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn a_changed_port_is_refused_before_anything_stops() {
-        let dir = std::env::temp_dir().join(format!("lingot-upgrade-port-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let path = dir.join("s.sock");
-        let _ = std::fs::remove_file(&path);
-        let server = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let (dir, path) = scratch("port");
         let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = tcp.local_addr().unwrap().port();
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
+        let expected = Expected::default();
+        let token = new_token();
+        *expected.hold() = Some((token.clone(), std::process::id()));
+        let old = old_side(&path, expected, vec![lock_fd(&dir), OwnedFd::from(tcp)], SHORT);
+        let e = take_over(&path, port.wrapping_add(1).max(1), None, Some(&token))
+            .err()
             .unwrap();
-        let old = std::thread::spawn(move || {
-            rt.block_on(async move {
-                server.set_nonblocking(true).unwrap();
-                let server = tokio::net::UnixListener::from_std(server).unwrap();
-                let (stream, _) = server.accept().await.unwrap();
-                let _ = read_line(&stream, Some(SHORT)).await;
-                offer(stream, &[OwnedFd::from(tcp)]).await.err()
-            })
-        });
-        let e = take_over(&path, port.wrapping_add(1).max(1), None).err().unwrap();
         assert!(
             e.starts_with("error[takeover]: the running server listens on port"),
             "{e}"
         );
         assert!(e.contains("fix:"), "{e}");
-        let refused = old.join().unwrap().unwrap();
+        let refused = old.join().unwrap().unwrap_err();
         assert!(refused.contains("gave up: ports"), "{refused}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rapport n° 55, M3 : un processus du même compte que le serveur n'a
+    /// pas lancé (mauvais jeton, ou pas le pid de l'enfant) ne reçoit rien.
+    #[test]
+    fn only_the_child_the_server_started_receives_the_ports() {
+        for (case, token, pid) in [
+            ("token", "00".repeat(16), std::process::id()),
+            ("pid", String::new(), std::process::id() + 1),
+        ] {
+            let (dir, path) = scratch(case);
+            let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = tcp.local_addr().unwrap().port();
+            let expected = Expected::default();
+            let real = new_token();
+            *expected.hold() = Some((real.clone(), pid));
+            let old = old_side(&path, expected, vec![lock_fd(&dir), OwnedFd::from(tcp)], SHORT);
+            let sent = if token.is_empty() { real } else { token };
+            let e = take_over(&path, port, None, Some(&sent)).err().unwrap();
+            assert!(e.contains("the running server refused: denied"), "{case}: {e}");
+            assert!(e.contains("send it SIGUSR2"), "{case}: {e}");
+            let refused = old.join().unwrap().unwrap_err();
+            assert!(refused.contains("was not started by this server"), "{case}: {refused}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Lancé à la main, sans jeton : rien n'est demandé, la correction dit
+    /// d'envoyer SIGUSR2 au serveur, dont le pid est donné.
+    #[test]
+    fn by_hand_the_takeover_says_to_send_sigusr2() {
+        let (dir, path) = scratch("hand");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let e = take_over(&path, 8080, None, None).err().unwrap();
+        assert!(e.contains("started by the running server itself"), "{e}");
+        assert!(e.contains(&format!("kill -USR2 {}", std::process::id())), "{e}");
+        // Rien n'a été écrit sur la socket.
+        let (mut s, _) = listener.accept().unwrap();
+        s.set_read_timeout(Some(Duration::from_millis(50))).unwrap();
+        assert!(matches!(s.read(&mut [0u8; 8]), Ok(0) | Err(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Rapport n° 55, M2 : un successeur muet après `closed` ne retient
+    /// l'ancien que le délai du verdict.
+    #[test]
+    fn a_silent_successor_gets_no_more_than_the_verdict_delay() {
+        let (dir, path) = scratch("silent");
+        let tcp = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = tcp.local_addr().unwrap().port();
+        let expected = Expected::default();
+        let token = new_token();
+        *expected.hold() = Some((token.clone(), std::process::id()));
+        let limit = Duration::from_millis(300);
+        let old = old_side(&path, expected, vec![lock_fd(&dir), OwnedFd::from(tcp)], limit);
+        let (mut before, _got) = take_over(&path, port, None, Some(&token)).unwrap();
+        before.go().unwrap();
+        before.wait_closed(SHORT).unwrap();
+        let started = std::time::Instant::now();
+        let (_, verdict) = old.join().unwrap().unwrap();
+        assert_eq!(verdict, Verdict::Silent);
+        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
+        drop(before);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn without_a_server_the_takeover_says_how_to_start() {
-        let e = take_over(Path::new("/nonexistent/.x.redb.sock"), 8080, None)
+        let e = take_over(Path::new("/nonexistent/.x.redb.sock"), 8080, None, Some("ab"))
             .err()
             .unwrap();
         assert!(e.contains("no running server to take over"), "{e}");

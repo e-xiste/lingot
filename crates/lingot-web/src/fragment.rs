@@ -266,6 +266,53 @@ pub fn cut_matching(html: &str, action: &str, rank: u32, sent: &[(String, String
     (cut(html, action, chosen.max(1)), chosen)
 }
 
+/// Le formulaire d'un fragment rendu pour un refus (rapport n° 55, m8) :
+/// rien n'a été écrit, ses champs cachés reprennent les valeurs envoyées
+/// (`sent`) au lieu de celles de la lecture neuve, où un autre visiteur a pu
+/// changer la version. Seuls les champs cachés envoyés changent ; les
+/// champs de Lingot (`_csrf`...) restent.
+pub fn keep_sent_hidden(fragment: &str, sent: &[(String, String)]) -> String {
+    let Some(start) = fragment.find("<template data-part=\"form\"") else {
+        return fragment.to_string();
+    };
+    let end = fragment[start..]
+        .find("</template>")
+        .map_or(fragment.len(), |e| start + e);
+    let mut out = String::with_capacity(fragment.len());
+    let mut copied = 0;
+    let mut at = start;
+    while let Some(t) = next_tag(fragment, at) {
+        if t.start >= end {
+            break;
+        }
+        at = t.end;
+        if t.closing || t.name != "input" || t.attr("type") != Some("hidden") {
+            continue;
+        }
+        let (Some(name), Some(value)) = (t.attr("name"), t.attr("value")) else {
+            continue;
+        };
+        if OWN.contains(&name) {
+            continue;
+        }
+        let Some((_, v)) = sent.iter().rev().find(|(k, _)| k == name) else {
+            continue;
+        };
+        let mut escaped = String::with_capacity(v.len());
+        crate::text::esc_attr(v, &mut escaped);
+        if escaped == value {
+            continue;
+        }
+        // La valeur est une tranche de `fragment` : sa place s'en déduit.
+        let from = value.as_ptr() as usize - fragment.as_ptr() as usize;
+        out.push_str(&fragment[copied..from]);
+        out.push_str(&escaped);
+        copied = from + value.len();
+    }
+    out.push_str(&fragment[copied..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,6 +325,27 @@ mod tests {
 <table><tbody lingot-live><tr><td>1</td></tr></tbody></table>\
 <div class=\"ui-toast ui-toast-success\" role=\"status\"><p>Saved.</p></div><img src=\"/x\" alt=\"\">\
 </body></html>";
+
+    #[test]
+    fn a_refusal_gives_back_the_hidden_fields_as_sent() {
+        let f = "<template data-part=\"form\" data-count=\"1\"><form action=\"/_action/save\"><input type=\"hidden\" name=\"_csrf\" value=\"new\"><input type=\"hidden\" name=\"id\" value=\"2\"><input type=\"hidden\" name=\"version\" value=\"3\"><textarea name=\"body\">B</textarea></form></template><template data-part=\"live\"><ul lingot-live><li><input type=\"hidden\" name=\"version\" value=\"3\"></li></ul></template>";
+        let sent = vec![
+            ("_csrf".to_string(), "old".to_string()),
+            ("id".to_string(), "2".to_string()),
+            ("version".to_string(), "1\"<".to_string()),
+            ("body".to_string(), "A".to_string()),
+        ];
+        let g = keep_sent_hidden(f, &sent);
+        assert!(g.contains("name=\"version\" value=\"1&quot;&lt;\""), "{g}");
+        assert!(g.contains("name=\"_csrf\" value=\"new\""), "{g}");
+        assert!(g.contains("name=\"id\" value=\"2\""), "{g}");
+        // Hors du formulaire (une zone), rien ne change.
+        assert!(
+            g.ends_with("<li><input type=\"hidden\" name=\"version\" value=\"3\"></li></ul></template>"),
+            "{g}"
+        );
+        assert_eq!(keep_sent_hidden("<p>x</p>", &sent), "<p>x</p>");
+    }
 
     #[test]
     fn the_sent_form_the_zones_and_the_toasts_outside_it() {

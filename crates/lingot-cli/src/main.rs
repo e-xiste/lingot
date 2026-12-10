@@ -217,6 +217,16 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
             return ExitCode::from(1);
         }
     };
+    // Le verrou de service d'abord (rapport n° 55, G1) : tenu par un serveur
+    // ou une passation, la commande refuse sans ouvrir la base.
+    // Déclaré avant la base : lâché après sa fermeture.
+    let _lock = match lingot_web::data_lock(&program) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            return ExitCode::from(1);
+        }
+    };
     let store = match lingot_web::open_store(&program) {
         Ok(s) => s,
         Err(e) => {
@@ -277,6 +287,9 @@ fn import(app: &str, dir: &str) -> ExitCode {
     let started = std::time::Instant::now();
     let run = || -> Result<Vec<(String, u64)>, String> {
         let program = lingot_web::load_program(Path::new(app))?;
+        // Le verrou de service (rapport n° 55, G1) : jamais d'import dans
+        // une base servie, même pendant une passation.
+        let _lock = lingot_web::data_lock(&program)?;
         let store = lingot_web::open_store(&program)?;
         lingot_web::sync_schema(&store, &program, false)?;
         lingot_store::import::import_dir_limited(

@@ -8,6 +8,11 @@
 //! `[data] backup_dir` et en rend le nom ; la commande vérifie que ce nom
 //! est bien celui d'une sauvegarde, dans ce dossier, avant de la déplacer
 //! sous le nom demandé.
+//!
+//! Rapport n° 55, G1 : la commande prend d'abord le verrou de service de la
+//! base (`lingot_store::lock`). Tenu, un serveur sert la base, ou la passe à
+//! un nouveau processus : la sauvegarde passe par sa socket, sans jamais
+//! ouvrir le fichier, et attend la fin d'une passation (`HANDOVER_WAIT`).
 
 use lingot_store::backup::{self, BackupError, Summary};
 use std::path::{Path, PathBuf};
@@ -59,6 +64,79 @@ fn check_dest(dest: &Path) -> Result<(), BackupError> {
     Ok(())
 }
 
+/// Temps laissé à un serveur qui démarre ou passe la main (mise à jour sans
+/// coupure) pour rouvrir sa socket : la passation attend les téléversements
+/// et les requêtes en cours (`LINGOT_STOP_SECONDS`, 10 s chacun par défaut).
+const HANDOVER_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// La base lue seule (`closed`) si aucun serveur ne la tient, sinon par la
+/// socket du serveur (`hot`). Le verrou de service est pris d'abord, et
+/// gardé pendant `closed` : aucun serveur ne démarre entre-temps. Tenu, et la
+/// socket muette (une passation en cours), la commande réessaie
+/// `HANDOVER_WAIT` au plus. `in_use` : l'erreur de `closed` qui dit que redb
+/// est tenu sans verrou (un binaire plus ancien) ; on passe alors par la
+/// socket. Rend aussi vrai si la socket a servi.
+fn closed_or_hot<T>(
+    program: &lingot_check::ir::Program,
+    closed: impl Fn() -> Result<T, BackupError>,
+    in_use: impl Fn(&BackupError) -> bool,
+    hot: impl Fn() -> Result<T, BackupError>,
+) -> Result<(T, bool), BackupError> {
+    let data = Path::new(&program.config.data_path);
+    let until = Instant::now() + HANDOVER_WAIT;
+    let mut said = false;
+    loop {
+        let lock = lingot_store::lock::take(data, false).map_err(|e| {
+            BackupError::new(
+                "data_lock",
+                format!("cannot lock `{}`: {e}", lingot_store::lock::lock_path(data).display()),
+                "check that the folder of `[data] path` is readable and writable by this account",
+            )
+        })?;
+        let Some(lock) = lock else {
+            match hot() {
+                Err(e) if e.code == "server_unreachable" => {
+                    if Instant::now() >= until {
+                        let busy = lingot_store::lock::busy(data, false);
+                        return Err(BackupError::new(
+                            "server_unreachable",
+                            format!(
+                                "{}, and its socket did not answer for {} s",
+                                busy.message,
+                                HANDOVER_WAIT.as_secs()
+                            ),
+                            busy.fix,
+                        ));
+                    }
+                    if !said {
+                        eprintln!(
+                            "lingot: the server is starting or handing over to a new process (upgrade in progress); waiting up to {} s for its socket",
+                            HANDOVER_WAIT.as_secs()
+                        );
+                        said = true;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    continue;
+                }
+                other => return other.map(|v| (v, true)),
+            }
+        };
+        let done = match closed() {
+            Err(e) if in_use(&e) => hot().map(|v| (v, true)),
+            other => other.map(|v| (v, false)),
+        };
+        drop(lock);
+        return done;
+    }
+}
+
+fn hot_how(program: &lingot_check::ir::Program, what: &str) -> String {
+    format!(
+        "hot, {what} the server's socket `{}`",
+        lingot_web::backup_socket_path(&program.config.data_path).display()
+    )
+}
+
 pub fn backup(app: &str, file: &str) -> ExitCode {
     let program = match load(app) {
         Ok(p) => p,
@@ -74,18 +152,15 @@ pub fn backup(app: &str, file: &str) -> ExitCode {
     for name in backup::sweep_orphans(Path::new(backup_dir)) {
         eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
     }
-    let (s, how) = match backup::backup_closed(data, dest) {
-        Ok(s) => (s, "server stopped".to_string()),
-        Err(e) if e.code == backup::IN_USE => match through_server(&program, dest) {
-            Ok(s) => (
-                s,
-                format!(
-                    "hot, through the server's socket `{}`",
-                    lingot_web::backup_socket_path(&program.config.data_path).display()
-                ),
-            ),
-            Err(e) => return fail(&e),
-        },
+    let done = closed_or_hot(
+        &program,
+        || backup::backup_closed(data, dest),
+        |e| e.code == backup::IN_USE,
+        || through_server(&program, dest),
+    );
+    let (s, how) = match done {
+        Ok((s, false)) => (s, "server stopped".to_string()),
+        Ok((s, true)) => (s, hot_how(&program, "through")),
         Err(e) => return fail(&e),
     };
     println!(
@@ -131,6 +206,11 @@ fn through_server(program: &lingot_check::ir::Program, dest: &Path) -> Result<Su
     }
     let conn = std::os::unix::net::UnixStream::connect(&socket).map_err(|e| unreachable(&e))?;
     let line = exchange(conn, &socket, SILENCE)?;
+    // Fermée sans un mot : le serveur s'arrête ou passe la main (rapport
+    // n° 55) ; la commande réessaie tant que le verrou est tenu.
+    if line.is_empty() {
+        return Err(unreachable(&"the socket closed without an answer"));
+    }
     let line = line.as_str();
     let file = match line.split_once(' ') {
         Some(("ok", file)) => file,
@@ -306,29 +386,24 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
     for name in backup::sweep_orphans(Path::new(backup_dir)) {
         eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
     }
-    let (done, how) = match export::export_closed(data, &program.schema, out) {
-        Ok(d) => (d, "server stopped".to_string()),
-        Err(e) if export::is_in_use(&e) => {
-            let snap = Snapshot(Path::new(backup_dir).join(format!(
-                ".{}-export.redb.backup-{}-{}",
-                program.config.name,
-                std::process::id(),
-                lingot_store::value::now_micros()
-            )));
-            let hot =
-                through_server(&program, &snap.0).and_then(|_| export::export_closed(&snap.0, &program.schema, out));
-            drop(snap);
-            match hot {
-                Ok(d) => (
-                    d,
-                    format!(
-                        "hot, from a snapshot taken through the server's socket `{}`",
-                        lingot_web::backup_socket_path(&program.config.data_path).display()
-                    ),
-                ),
-                Err(e) => return fail(&e),
-            }
-        }
+    let hot = || {
+        let snap = Snapshot(Path::new(backup_dir).join(format!(
+            ".{}-export.redb.backup-{}-{}",
+            program.config.name,
+            std::process::id(),
+            lingot_store::value::now_micros()
+        )));
+        through_server(&program, &snap.0).and_then(|_| export::export_closed(&snap.0, &program.schema, out))
+    };
+    let done = closed_or_hot(
+        &program,
+        || export::export_closed(data, &program.schema, out),
+        export::is_in_use,
+        hot,
+    );
+    let (done, how) = match done {
+        Ok((d, false)) => (d, "server stopped".to_string()),
+        Ok((d, true)) => (d, hot_how(&program, "from a snapshot taken through")),
         Err(e) => return fail(&e),
     };
     let rows: u64 = done.tables.iter().map(|t| t.1).sum();
@@ -366,7 +441,29 @@ pub fn restore(app: &str, file: &str) -> ExitCode {
         Err(code) => return code,
     };
     let data = Path::new(&program.config.data_path);
-    match backup::restore(Path::new(file), data, &program.schema) {
+    // Le verrou de service, tenu pendant la restauration : ni un serveur ni
+    // une passation ne l'ouvrent entre-temps (rapport n° 55, G1).
+    let lock = match lingot_store::lock::take(data, false) {
+        Ok(Some(l)) => l,
+        Ok(None) => {
+            let socket = lingot_web::backup_socket_path(&program.config.data_path);
+            #[cfg(unix)]
+            let answering = std::os::unix::net::UnixStream::connect(&socket).is_ok();
+            #[cfg(not(unix))]
+            let answering = socket.exists();
+            return fail(&lingot_store::lock::busy(data, answering));
+        }
+        Err(e) => {
+            return fail(&BackupError::new(
+                "data_lock",
+                format!("cannot lock `{}`: {e}", lingot_store::lock::lock_path(data).display()),
+                "check that the folder of `[data] path` is readable and writable by this account",
+            ));
+        }
+    };
+    let restored = backup::restore(Path::new(file), data, &program.schema);
+    drop(lock);
+    match restored {
         Ok(done) => {
             println!(
                 "restored `{file}` into `{}`: data format {}, {} bytes",
