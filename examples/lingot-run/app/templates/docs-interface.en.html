@@ -340,10 +340,17 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
     <option value="">Search a client</option>
   </select></label>
 {{/code}}
+{{#code lingot}}
+action set_client(deal id, client_id id) as
+begin
+  check exists (select 1 from clients c where c.id = :client_id and c.owner = session.user_id) else 'not_found';
+  update deals set client_id = :client_id where id = :deal and owner = session.user_id;
+end;
+{{/code}}
 <ul>
-<li><strong>Several values.</strong> A <code>&lt;select multiple name="p"&gt;</code> fills a <code>p json = null</code> parameter of the action: the list of the chosen identifiers, <code>[3,8]</code>, read with <code>json_each</code> and <code>json_id</code> under the ingestion check (each table read has its owner). A value that is not an identifier is refused (<code>invalid_param</code>); no value gives <code>null</code>. Another type, an action that receives a file: E0507. MCP recipe <code>lingot://recettes/selecteurs</code>.</li>
+<li><strong>Several values.</strong> A <code>&lt;select multiple name="p"&gt;</code> fills a <code>p json = null</code> parameter of the action: the list of the chosen identifiers, <code>[3,8]</code>, without duplicates (removed, order kept) and 1,000 at most, read with <code>json_each</code> and <code>json_id</code> under the ingestion check (each table read has its owner). A value that is not an identifier is refused (<code>invalid_param</code>); no value gives <code>null</code>. Another type, an action that receives a file: E0507. MCP recipe <code>lingot://recettes/selecteurs</code>.</li>
 <li><strong>Multiple choice</strong>, <code>ui="multiselect"</code> (requires <code>multiple</code>): the choices as chips, a field that filters the options (APG <em>Combobox</em> pattern, multi-selectable list). Enter adds or removes the active option; Backspace in the empty field removes the last chip; Left arrow moves to the chips, Delete removes them. The number of results is announced to screen readers. Without script: the native multiple list.</li>
-<li><strong>Reference</strong>, <code>ui="reference &lt;view&gt;"</code>: typing queries the view (two characters at least, 200 ms after the last key, outdated request cancelled); the chosen option sends its <code>id</code> and shows its label. The view takes one <code>text</code> parameter read by <code>matches</code>, selects <code>id</code> then <code>label</code>, ends with <code>limit n</code> (50 at most); the action receives an <code>id</code> (E0524). Lingot serves <code>GET /_lingot/ui/reference/&lt;view&gt;?q=</code> for that view only, under its access rule and the visitor's session, reserved to the module by a header. Without script, the <code>&lt;select&gt;</code> keeps the options the page writes (the current choice): nothing made up is sent.</li>
+<li><strong>Reference</strong>, <code>ui="reference &lt;view&gt;"</code>: typing queries the view (two characters at least, 200 ms after the last key, outdated request cancelled); the chosen option sends its <code>id</code> and shows its label. The view takes one <code>text</code> parameter read by <code>matches</code>, selects <code>id</code> then <code>label</code>, ends with <code>limit n</code> (50 at most), and its label is never <code>null</code>; the action receives an <code>id</code>. That <code>id</code> can be forged: the action reads the view again for it, with a <code>check exists</code> on the view's tables and its conditions other than the search (above); otherwise E0524 gives the exact <code>check</code>. Lingot serves <code>GET /_lingot/ui/reference/&lt;view&gt;?q=</code> for that view only, under its access rule and the visitor's session, reserved to the module by a header, 600 searches per minute and per account at most (1,200 per address). Without script, the <code>&lt;select&gt;</code> keeps the options the page writes (the current choice): nothing made up is sent.</li>
 <li><strong>Texts.</strong> <code>data-multiselect-labels</code> (remove, none, one, <code>#</code> results) and <code>data-reference-labels</code> (none, one, <code>#</code> results, failure), in the language of the page (E0518). A picker inside a <code>lingot-live</code> zone: E0517.</li>
 </ul>
 <p>The showcase shows them on the "Places" page of a draft, <code>/drafts/&#123;token&#125;/places</code>: a country among 250 by search, and visited countries as chips.</p>
@@ -371,7 +378,7 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <tr><th><code>form</code></th><td><code>form</code></td><td class="n">13,909</td><td class="n">4,800</td><td>ordinary sending, page reloaded</td></tr>
 <tr><th><code>datatable</code></th><td><code>datatable editable</code></td><td class="n">6,980</td><td class="n">2,566</td><td>one form and its button per cell</td></tr>
 <tr><th><code>markdown</code></th><td><code>textarea markdown</code></td><td class="n">6,962</td><td class="n">2,936</td><td>ordinary <code>&lt;textarea&gt;</code>, without toolbar or preview</td></tr>
-<tr><th><code>picker</code></th><td><code>multiselect</code>, <code>reference</code></td><td class="n">13,724</td><td class="n">4,412</td><td>native <code>&lt;select&gt;</code>, multiple or with the options of the page</td></tr>
+<tr><th><code>picker</code></th><td><code>multiselect</code>, <code>reference</code></td><td class="n">13,829</td><td class="n">4,434</td><td>native <code>&lt;select&gt;</code>, multiple or with the options of the page</td></tr>
 </tbody>
 </table>
 </div>
@@ -421,7 +428,7 @@ page "/countries" (q text = null, region region = null else 'bad_region', sort t
 <tr><th>E0519</th><td>A class outside the Tailwind 4 subset, an arbitrary value, an interpolation in <code>class</code>, a <code>ui-*</code> class written by hand, <code>dark:</code> without <code>dark = "auto"</code>.</td></tr>
 <tr><th>E0520</th><td>A page without <code>&lt;html lang&gt;</code>, a <code>&lt;title&gt;</code> in <code>&lt;head&gt;</code> or an <code>&lt;h1&gt;</code> outside any block; an image without integer <code>alt</code>, <code>width</code> or <code>height</code>.</td></tr>
 <tr><th>E0521</th><td>A stylesheet (per theme) or the JavaScript of a page over its budget.</td></tr>
-<tr><th>E0524</th><td>A <code>ui="reference &lt;view&gt;"</code> field whose view does not exist, does not search by <code>matches</code> with one <code>text</code>, does not select <code>id</code> then <code>label</code>, has no <code>limit</code> (50 at most) or is <code>operator</code>; an action parameter that is not an <code>id</code>.</td></tr>
+<tr><th>E0524</th><td>A <code>ui="reference &lt;view&gt;"</code> field whose view does not exist, does not search by <code>matches</code> with one <code>text</code>, does not select <code>id</code> then <code>label</code> (never <code>null</code>), has no <code>limit</code> (50 at most) or is <code>operator</code>; an action parameter that is not an <code>id</code>; an action that does not read the view again for the <code>id</code> it receives.</td></tr>
 <tr><th>E0522</th><td>A table, sortable header or paginator not tied to a load of the page that allows it.</td></tr>
 </tbody>
 </table>

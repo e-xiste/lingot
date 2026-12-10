@@ -17,6 +17,7 @@
 <tr><th><code>lingot backup &lt;app&gt; &lt;fichier&gt;</code></th><td>Écrit une copie cohérente de la base, même serveur en marche.</td></tr>
 <tr><th><code>lingot restore &lt;app&gt; &lt;fichier&gt;</code></th><td>Remet une sauvegarde en place, serveur arrêté, et garde l'ancienne base.</td></tr>
 <tr><th><code>lingot verify-backup &lt;fichier&gt;</code></th><td>Contrôle une sauvegarde et compte ses lignes par table.</td></tr>
+<tr><th><code>lingot storage &lt;app&gt; [gc|verify] [--deep]</code></th><td>Magasin des fichiers, serveur arrêté : usage et quotas ; <code>gc</code> retire les objets sans ligne ; <code>verify</code> contrôle chaque objet (<code>--deep</code> : empreinte recalculée).</td></tr>
 <tr><th><code>lingot monitor &lt;app&gt; [--json]</code></th><td>Résume les mesures du serveur en marche et donne l'adresse du <a href="/docs/runtime/#supervision">tableau de bord</a>, valable une fois pendant une minute.</td></tr>
 <tr><th><code>lingot logs &lt;app&gt; [--follow]</code></th><td>Lit le journal du serveur, filtré par niveau, route, statut, période, identifiant de requête ou texte.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Lance le serveur MCP pour un <a href="/docs/agents/">agent</a>.</td></tr>

@@ -1,4 +1,4 @@
-{{#head}}<title>Données et API JSON avec Lingot</title><meta name="description" content="Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte, recherche géographique et budgets."><meta property="og:title" content="Données et API JSON avec Lingot"><meta property="og:description" content="Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte, recherche géographique et budgets."><meta property="og:url" content="{{request.url}}">{{/head}}
+{{#head}}<title>Données et API JSON avec Lingot</title><meta name="description" content="Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte, recherche géographique, stockage des fichiers et budgets."><meta property="og:title" content="Données et API JSON avec Lingot"><meta property="og:description" content="Requêtes avancées (tri par expression, suites, parcours déclarés), API JSON et forme de ses réponses, décimaux exacts, documents JSON, ingestion de flux, mise à jour sur conflit, historique des lignes, recherche plein texte, recherche géographique, stockage des fichiers et budgets."><meta property="og:url" content="{{request.url}}">{{/head}}
 <div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Démarrer</a></li><li><a href="/docs/language/">Le langage</a></li><li><a href="/docs/interface/">Composants d'interface</a></li><li><a href="/docs/access/">Accès et comptes</a></li><li><a href="/docs/data/" aria-current="page">Données et API</a></li><li><a href="/docs/runtime/">Direct, opérateur, tâches</a></li><li><a href="/docs/agents/">Brancher un agent</a></li><li><a href="/docs/commands/">Commandes et production</a></li></ul></nav><article class="prose"><h1>Données et API</h1><p class="lede">Ce qui va au-delà d'une liste paginée : catalogues et listes d'administration, créneaux calculés, contrat JSON écrit d'avance, prix exacts, documents reçus d'un partenaire.</p>
 
 <h2 id="requetes">Requêtes avancées</h2>
@@ -348,6 +348,33 @@ policy my_ads_near: authenticated;
 <li>Coût : par distance, la page ne lit que le voisinage du point (moins de 0,1 ms au p50 sur un million de lieux, en ville comme en campagne). Par récence, et pour un rectangle, toute la zone est lue : une grande zone dans une ville dense compte dans le <a href="#budgets">budget</a> et peut répondre <code>too_costly</code>.</li>
 </ul>
 
+<h2 id="stockage">Stockage des fichiers</h2>
+<p>Depuis le 10 décembre 2026, le contenu d'un <code>file</code> va dans un magasin d'objets, sous son empreinte SHA-256 ; le fichier de données ne garde que la référence, le nom, la taille et le type. Rien ne change dans la source.</p>
+{{#code toml}}
+[uploads]
+max_file_bytes = 524288000      # jusqu'à 4 Gio, reçu en flux sur le disque
+max_request_bytes = 525336576
+
+[storage]
+max_bytes = 10737418240         # octets distincts de l'application
+max_account_bytes = 104857600   # octets des fichiers d'un compte
+backend = "s3"                  # "local" par défaut
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "mon-app-fichiers"
+access_key = "S3_ACCESS"        # noms de secrets : LINGOT_SECRET_S3_ACCESS
+secret_key = "S3_SECRET"
+{{/code}}
+<ul>
+<li><strong>Local</strong> par défaut : le dossier <code>.&lt;base&gt;.objects/</code> à côté du fichier de données. Le chemin d'un objet ne dérive que de son empreinte ; deux envois du même contenu n'en rangent qu'un.</li>
+<li><strong>S3</strong> (Scaleway Object Storage, Cloudflare R2, MinIO) : un seau privé. Les clés sont des noms de secrets, lus dans l'environnement. Le serveur relaie chaque lecture : aucune adresse du seau ne part vers le navigateur.</li>
+<li><strong>Réception en flux.</strong> Le contenu d'un champ fichier est écrit sur le disque au fil des octets, empreinte calculée au passage, borne appliquée ; seule la partie texte du formulaire reste en mémoire. Mesuré : 200 Mio envoyés à 166 Mio/s et servis à 199 Mio/s, la mémoire du serveur restant à 31 Mio.</li>
+<li><strong>Service.</strong> <code>ETag</code> = l'empreinte, 304 si le navigateur l'a déjà ; <code>Range</code> donne 206, une plage hors du fichier 416. L'empreinte est vérifiée à la lecture : un objet altéré coupe la réponse. La règle de la vue est jugée à chaque requête, plage comprise.</li>
+<li><strong>Quotas.</strong> Dépassés, l'action est défaite avec <code>quota_exceeded</code> : <code>request.error</code> le dit dans le formulaire.</li>
+<li><strong>Ramasse-miettes.</strong> Toutes les heures, les objets qu'aucune ligne ne référence depuis une heure sont retirés, jamais celui d'un envoi en cours. <code>lingot storage &lt;app&gt;</code> donne l'usage, <code>gc</code> ramasse, <code>verify --deep</code> recalcule chaque empreinte.</li>
+<li><strong>Sauvegarde.</strong> <code>lingot backup</code> embarque les objets locaux, vérifiés, et <code>restore</code> les remet. Un seau S3 se sauvegarde par sa gestion des versions. Une base d'avant le magasin : <a href="/docs/commands/"><code>lingot migrate</code></a> déplace ses fichiers et compacte la base (30 fichiers de 20 Mio : base de 1 040 Mo ramenée à 53 Ko, en 6,9 s).</li>
+</ul>
+
 <h2 id="budgets">Budgets</h2>
 <p>Les règles de compilation disent comment une requête lit ; ces bornes disent combien. Un dépassement arrête la vue ou l'action avec 400 <code>too_costly</code>, et une action est annulée.</p>
 <ul>
@@ -357,4 +384,4 @@ policy my_ads_near: authenticated;
 <li><strong>Suites</strong> : 1 000 valeurs ; <strong>flux</strong> : 10 000 éléments ; <strong>calculs</strong> : <code>overflow</code> au-delà de 64 bits, et pour un texte produit de plus de 64 Kio.</li>
 <li>Les unités <code>operator</code> n'ont pas de budget de lignes. Pour écrire beaucoup de lignes sans tout retenir, voir <a href="/docs/runtime/#lots"><code>in batches</code></a>.</li>
 </ul>
-<p class="next"><a href="/docs/runtime/">Page suivante : Direct, opérateur, tâches</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#requetes">Requêtes avancées</a></li><li><a href="#api">Exposer une API</a></li><li><a href="#forme">Forme des réponses</a></li><li><a href="#decimaux">Nombres décimaux</a></li><li><a href="#json">Documents JSON</a></li><li><a href="#flux">Ingérer un flux : json_each</a></li><li><a href="#upsert">Mettre à jour sur conflit</a></li><li><a href="#historique">Historique d'une ligne</a></li><li><a href="#recherche">Recherche plein texte</a></li><li><a href="#geo">Recherche géographique</a></li><li><a href="#budgets">Budgets</a></li></ul></nav></div>
+<p class="next"><a href="/docs/runtime/">Page suivante : Direct, opérateur, tâches</a></p></article><nav class="toc" aria-label="Sur cette page"><p>Sur cette page</p><ul><li><a href="#requetes">Requêtes avancées</a></li><li><a href="#api">Exposer une API</a></li><li><a href="#forme">Forme des réponses</a></li><li><a href="#decimaux">Nombres décimaux</a></li><li><a href="#json">Documents JSON</a></li><li><a href="#flux">Ingérer un flux : json_each</a></li><li><a href="#upsert">Mettre à jour sur conflit</a></li><li><a href="#historique">Historique d'une ligne</a></li><li><a href="#recherche">Recherche plein texte</a></li><li><a href="#geo">Recherche géographique</a></li><li><a href="#stockage">Stockage des fichiers</a></li><li><a href="#budgets">Budgets</a></li></ul></nav></div>

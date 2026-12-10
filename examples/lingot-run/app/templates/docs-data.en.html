@@ -1,4 +1,4 @@
-{{#head}}<title>Data and JSON APIs with Lingot</title><meta name="description" content="Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search and budgets."><meta property="og:title" content="Data and JSON APIs with Lingot"><meta property="og:description" content="Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search and budgets."><meta property="og:url" content="{{request.url}}">{{/head}}
+{{#head}}<title>Data and JSON APIs with Lingot</title><meta name="description" content="Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search, file storage and budgets."><meta property="og:title" content="Data and JSON APIs with Lingot"><meta property="og:description" content="Advanced queries (ordering by expression, series, declared scans), the JSON API and the shape of its responses, exact decimals, JSON documents, feed ingestion, update on conflict, row history, full-text search, geographic search, file storage and budgets."><meta property="og:url" content="{{request.url}}">{{/head}}
 <div class="doc"><nav class="docnav" aria-label="Documentation"><p>Documentation</p><ul><li><a href="/docs/">Get started</a></li><li><a href="/docs/language/">The language</a></li><li><a href="/docs/interface/">Interface components</a></li><li><a href="/docs/access/">Access and accounts</a></li><li><a href="/docs/data/" aria-current="page">Data and API</a></li><li><a href="/docs/runtime/">Live, operator, jobs</a></li><li><a href="/docs/agents/">Connect an agent</a></li><li><a href="/docs/commands/">Commands and production</a></li></ul></nav><article class="prose"><h1>Data and API</h1><p class="lede">What goes beyond a paginated list: catalogs and admin lists, computed time slots, a JSON contract written in advance, exact prices, documents received from a partner.</p>
 
 <h2 id="queries">Advanced queries</h2>
@@ -348,6 +348,33 @@ policy my_ads_near: authenticated;
 <li>Cost: by distance, the page only reads the point's neighbourhood (under 0.1 ms at p50 over a million places, in a city as in the countryside). Newest first, and for a rectangle, the whole area is read: a large area in a dense city counts against the <a href="#budgets">budget</a> and may answer <code>too_costly</code>.</li>
 </ul>
 
+<h2 id="storage">File storage</h2>
+<p>Since 10 December 2026, the content of a <code>file</code> goes to an object store, under its SHA-256 fingerprint; the data file keeps only the reference, the name, the size and the type. Nothing changes in the source.</p>
+{{#code toml}}
+[uploads]
+max_file_bytes = 524288000      # up to 4 GiB, streamed to disk
+max_request_bytes = 525336576
+
+[storage]
+max_bytes = 10737418240         # distinct bytes of the application
+max_account_bytes = 104857600   # bytes of the files of one account
+backend = "s3"                  # "local" by default
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "my-app-files"
+access_key = "S3_ACCESS"        # secret names: LINGOT_SECRET_S3_ACCESS
+secret_key = "S3_SECRET"
+{{/code}}
+<ul>
+<li><strong>Local</strong> by default: the <code>.&lt;data file&gt;.objects/</code> folder beside the data file. An object's path derives from its fingerprint only; two uploads of the same content store one object.</li>
+<li><strong>S3</strong> (Scaleway Object Storage, Cloudflare R2, MinIO): a private bucket. The keys are secret names, read from the environment. The server relays every read: no bucket address ever reaches the browser.</li>
+<li><strong>Streamed upload.</strong> The content of a file field is written to disk as the bytes arrive, fingerprint computed on the way, bound enforced; only the text part of the form stays in memory. Measured: 200 MiB uploaded at 166 MiB/s and served at 199 MiB/s, the server's memory staying at 31 MiB.</li>
+<li><strong>Serving.</strong> <code>ETag</code> = the fingerprint, 304 when the browser already has it; <code>Range</code> gives 206, a range outside the file 416. The fingerprint is checked on read: a damaged object cuts the response. The view's rule is judged on every request, ranges included.</li>
+<li><strong>Quotas.</strong> Exceeded, the action is undone with <code>quota_exceeded</code>: <code>request.error</code> says so in the form.</li>
+<li><strong>Garbage collection.</strong> Every hour, objects no row has referenced for an hour are removed, never the one of an upload in progress. <code>lingot storage &lt;app&gt;</code> shows the usage, <code>gc</code> collects, <code>verify --deep</code> recomputes every fingerprint.</li>
+<li><strong>Backup.</strong> <code>lingot backup</code> embeds the local objects, checked, and <code>restore</code> puts them back. An S3 bucket is backed up by its own versioning. A data file from before the store: <a href="/docs/commands/"><code>lingot migrate</code></a> moves its files and compacts it (30 files of 20 MiB: a 1,040 MB data file down to 53 KB, in 6.9 s).</li>
+</ul>
+
 <h2 id="budgets">Budgets</h2>
 <p>Compile-time rules say how a query reads; these bounds say how much. Going over stops the view or the action with 400 <code>too_costly</code>, and an action is rolled back.</p>
 <ul>
@@ -357,4 +384,4 @@ policy my_ads_near: authenticated;
 <li><strong>Series</strong>: 1,000 values; <strong>feeds</strong>: 10,000 elements; <strong>computations</strong>: <code>overflow</code> beyond 64 bits, and for a produced text over 64 KiB.</li>
 <li><code>operator</code> units have no row budget. To write many rows without holding everything, see <a href="/docs/runtime/#batches"><code>in batches</code></a>.</li>
 </ul>
-<p class="next"><a href="/docs/runtime/">Next page: Live, operator, jobs</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#queries">Advanced queries</a></li><li><a href="#api">Exposing an API</a></li><li><a href="#shape">Response shape</a></li><li><a href="#decimals">Decimal numbers</a></li><li><a href="#json">JSON documents</a></li><li><a href="#ingest">Ingesting a feed: json_each</a></li><li><a href="#upsert">Update on conflict</a></li><li><a href="#history">Row history</a></li><li><a href="#search">Full-text search</a></li><li><a href="#geo">Geographic search</a></li><li><a href="#budgets">Budgets</a></li></ul></nav></div>
+<p class="next"><a href="/docs/runtime/">Next page: Live, operator, jobs</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#queries">Advanced queries</a></li><li><a href="#api">Exposing an API</a></li><li><a href="#shape">Response shape</a></li><li><a href="#decimals">Decimal numbers</a></li><li><a href="#json">JSON documents</a></li><li><a href="#ingest">Ingesting a feed: json_each</a></li><li><a href="#upsert">Update on conflict</a></li><li><a href="#history">Row history</a></li><li><a href="#search">Full-text search</a></li><li><a href="#geo">Geographic search</a></li><li><a href="#storage">File storage</a></li><li><a href="#budgets">Budgets</a></li></ul></nav></div>
