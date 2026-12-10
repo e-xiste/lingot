@@ -344,7 +344,7 @@ pub const GUIDES: &[Guide] = &[
             ("E0522", "tri : `<th ui=\"sort col\">` ; pages : `ui=\"paginator\"`"),
             (
                 "E0517",
-                "`editable` : `<td><form ui=\"form\">` à un champ `ui` (`lingot://recettes/tableau-editable`)",
+                "`editable` : nommé ; `<td><form ui=\"form\">` (`lingot://recettes/tableau-editable`)",
             ),
             ("", "date lisible : `{{t 'cle' d=n.due}}`"),
         ],
