@@ -124,3 +124,37 @@ page "/memos" ()
 page "/memos/{id}" (id id)
   load memo = memo(id => :id)
   render "memo.html" layout "base.html";
+
+-- Rapport n° 57 : tableau éditable trié par une colonne éditable, toutes
+-- les versions à 0 (G2) ; deux cellules d'une ligne envoyées coup sur coup
+-- (M1). Lignes importées de seed/cells.csv.
+table cells (id id primary key, title text not null, qty int not null default 1, version int not null default 0);
+
+view cell_list() as
+  select c.id, c.title, c.qty, c.version from cells c
+  order by c.id
+  page 3 sort (title, qty)
+  scan (cells);
+policy cell_list: public;
+
+action rename_cell(id id, version int, title text) as
+begin
+  check length(:title) between 1 and 60 else 'title_length';
+  check exists (select 1 from cells c where c.id = :id and c.version = :version)
+    else 'stale' status 409;
+  update cells set title = :title, version = :version + 1 where id = :id;
+end;
+policy rename_cell: public unscoped (cells);
+
+action size_cell(id id, version int, qty int) as
+begin
+  check :qty between 0 and 999 else 'qty_range';
+  check exists (select 1 from cells c where c.id = :id and c.version = :version)
+    else 'stale' status 409;
+  update cells set qty = :qty, version = :version + 1 where id = :id;
+end;
+policy size_cell: public unscoped (cells);
+
+page "/grid" (sort text = null, cursor text = null)
+  load cells = cell_list(sort => :sort, cursor => :cursor)
+  render "grid.html" layout "base.html";
