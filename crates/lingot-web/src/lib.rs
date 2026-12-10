@@ -229,6 +229,8 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     visit(&app_dir.join("templates"));
     visit(&app_dir.join("static"));
     visit(&app_dir.join("messages"));
+    // Modules client (10 décembre 2026) : `lingot dev` recharge à leur écriture.
+    visit(&app_dir.join("client"));
     visit(&app_dir.join("public"));
     visit(&app_dir.join("public").join(".well-known"));
     Some((newest, count))
