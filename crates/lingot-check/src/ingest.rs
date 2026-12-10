@@ -155,9 +155,20 @@ pub fn fix(schema: &Schema, f: &FixCtx) -> String {
         ),
     };
     let tie_txt = match tie(schema, f.table, a) {
-        Some(cond) => format!(
+        // `auth_user` ne se déclare pas partagé : ses lignes sont des
+        // adresses.
+        Some(cond) if f.table == TABLE_AUTH_USER => format!(
             "keep only the user's rows of `{tn}` through `{a}`: {} (a feed trusted to name any row is read by an `operator` action: `policy {}: operator;`)",
             place(&cond),
+            f.action
+        ),
+        // Banc n° 1 : les lignes d'autrui voulues (notifier les comptes
+        // nommés) se déclarent, comme pour une table sans compte.
+        Some(cond) => format!(
+            "to keep only the user's rows of `{tn}` through `{a}`, {}; if the feed is meant to name rows of other accounts (notify the accounts it names), say so: `policy {}: {};` (listed first by `lingot access`, under `review first`: you then answer yourself for what the action does with these rows); a feed trusted to name any row is read by an `operator` action (`policy {}: operator;`)",
+            place(&cond),
+            f.action,
+            unscoped_with(schema, rule, f.unscoped, f.table),
             f.action
         ),
         None => format!(

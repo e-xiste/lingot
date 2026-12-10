@@ -27,17 +27,9 @@ fn checked(app: &str, json: bool) -> Result<lingot_check::ir::Program, ExitCode>
         Some(p) => Ok(p),
         None => {
             if json {
-                let errs: Vec<String> = res.errors.iter().map(|e| e.to_json()).collect();
-                println!(
-                    "{{\"ok\":false,\"total\":{},\"errors\":[{}]}}",
-                    errs.len(),
-                    errs.join(",")
-                );
+                println!("{}", lingot_syntax::diag::errors_json(&res.errors, usize::MAX));
             } else {
-                for e in &res.errors {
-                    eprintln!("{}\n", e.to_text());
-                }
-                eprintln!("{} error(s)", res.errors.len());
+                eprintln!("{}", lingot_syntax::diag::errors_text(&res.errors));
             }
             Err(ExitCode::from(1))
         }

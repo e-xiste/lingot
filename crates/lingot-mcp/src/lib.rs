@@ -147,16 +147,7 @@ impl Server {
         }
         let codes: Vec<String> = res.errors.iter().map(|e| json_str(e.code)).collect();
         self.log("tool", "lingot_check", &format!(",\"codes\":[{}]", codes.join(",")));
-        let shown: Vec<String> = res.errors.iter().take(MAX_ERRORS).map(|e| e.to_json()).collect();
-        tool_result(
-            &format!(
-                "{{\"ok\":{},\"total\":{},\"errors\":[{}]}}",
-                res.errors.is_empty(),
-                res.errors.len(),
-                shown.join(",")
-            ),
-            false,
-        )
+        tool_result(&lingot_syntax::diag::errors_json(&res.errors, MAX_ERRORS), false)
     }
 
     /// Vérifie l'application pour un outil qui a besoin du programme.

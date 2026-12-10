@@ -327,7 +327,7 @@ pub fn type_name(schema: &Schema, ty: ColType) -> String {
 pub const JSON_FIX: &str = "a `json` value is stored, passed and returned as is; read a part of it with a literal JSON Pointer (RFC 6901): `json_text(j, '/a/0/b')` (a `text`), `json_int(j, '/n')` (an `int`), `json_decimal(j, '/price', 2)` (a `decimal(2)`), `json_bool(j, '/ok')` (a `bool`), `json_get(j, '/items')` (a `json`); each gives `null` when the path is absent, holds JSON `null` or a value of another type, and the value it gives is compared, sorted or grouped like any other";
 
 /// Ce qu'on fait d'un fichier, et rien d'autre.
-pub const FILE_FIX: &str = "a `file` is read only by `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
+pub const FILE_FIX: &str = "a `file` is read only by `f is [not] null` (is there a file?), `file_name(f)`, `file_size(f)` and `file_type(f)` (`'pdf'`, `'png'`, `'jpeg'`, `'gif'`, `'webp'` or null); it is stored as is from an action parameter (`insert into t (doc) values (:doc)`, `update t set doc = :doc`), and served by `view v(id id) returns one as select x.doc from t x where x.id = :id;` with `download \"/files/{id}\" (id id) from v(id => :id);`";
 
 /// Correction proposée quand une durée arrive là où une valeur se stocke, se
 /// rend ou se compare à un nombre.
@@ -1185,7 +1185,20 @@ impl<'a> Compiler<'a> {
                 })
             }
             ExprKind::IsNull { expr, negated } => {
-                let t = self.expr(unit, scopes, penv, expr, None, aggs)?;
+                // « Ce fichier existe-t-il ? » (banc n° 1) : `f is [not]
+                // null` sur une colonne ou un paramètre `file` se lit comme
+                // `file_size(f) is [not] null`.
+                self.file_ok = matches!(expr.kind, ExprKind::Param(_) | ExprKind::Column { .. });
+                let t = self.expr(unit, scopes, penv, expr, None, aggs);
+                self.file_ok = false;
+                let mut t = t?;
+                if t.ty == Some(ColType::File) {
+                    t = Typed {
+                        e: CExpr::Unary(UnOp::FileSize, Box::new(t.e)),
+                        ty: Some(ColType::Int),
+                        nullable: t.nullable,
+                    };
+                }
                 // Dans un `where`, un `json` ne se lit qu'à travers une
                 // fonction `json_*` : `json_get(x.data, '/a') is null`.
                 if self.in_where > 0 && t.ty == Some(ColType::Json) && !matches!(t.e, CExpr::Json(..)) {

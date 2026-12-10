@@ -3425,15 +3425,18 @@ fn check_writes(
         for (k, query) in ingests.enumerate() {
             let sel = sources.get(k).copied();
             for u in ingest::untied(&c.schema, query, public, trust) {
-                // Une table partagée, déclarée par `unscoped (t)` : l'auteur
-                // répond lui-même du contrôle (rapport n° 33, H1). La
-                // dérogation ne couvre qu'une table sans colonne de compte
-                // (sinon la correction est de la comparer), et jamais une
-                // action `public`, qui n'a pas d'utilisateur ; elle compte
-                // alors comme employée, l'E0409 dit quoi faire.
+                // Une table que le flux a le droit de nommer chez autrui,
+                // déclarée par `unscoped (t)` : l'auteur répond lui-même du
+                // contrôle (rapport n° 33, H1). Depuis le banc n° 1 (10
+                // décembre 2026) la dérogation couvre aussi une table qui a
+                // une colonne de compte (un annuaire de profils : notifier
+                // les comptes qu'un message nomme), mais jamais `auth_user`
+                // (adresses), ni une action `public`, qui n'a pas
+                // d'utilisateur ; elle compte alors comme employée, l'E0409
+                // dit quoi faire.
                 if let Some(i) = unscoped.iter().position(|t| *t == u.table) {
                     used[i] = true;
-                    if !public && ingest::tie(&c.schema, u.table, "x").is_none() {
+                    if !public && u.table != TABLE_AUTH_USER {
                         continue;
                     }
                 }

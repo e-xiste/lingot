@@ -82,13 +82,7 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
             Ok(p)
         }
         None => {
-            let mut out = String::new();
-            for e in &res.errors {
-                out.push_str(&e.to_text());
-                out.push_str("\n\n");
-            }
-            out.push_str(&format!("{} error(s)", res.errors.len()));
-            Err(out)
+            Err(lingot_syntax::diag::errors_text(&res.errors))
         }
     }
 }

@@ -67,6 +67,127 @@ impl Diagnostic {
     }
 }
 
+/// Une cause : la première erreur, et les autres positions où la même
+/// erreur (même code, même message, même correction) se répète. Banc n° 1
+/// (10 décembre 2026) : une faute recopiée dans 19 colonnes rendait 19
+/// fois la même correction, 9 ko de sortie.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Cause<'a> {
+    pub first: &'a Diagnostic,
+    /// (fichier, ligne, colonne) des répétitions, dans l'ordre.
+    pub also: Vec<(&'a str, u32, u32)>,
+}
+
+/// Positions citées au plus par cause ; le reste est compté (`more`).
+pub const ALSO_MAX: usize = 50;
+
+/// Regroupe les erreurs identiques : une cause par (code, message,
+/// correction), dans l'ordre de la première occurrence.
+pub fn causes(errors: &[Diagnostic]) -> Vec<Cause<'_>> {
+    let mut out: Vec<Cause> = Vec::new();
+    let mut index: std::collections::HashMap<(&str, &str, &str), usize> = std::collections::HashMap::new();
+    for e in errors {
+        match index.get(&(e.code, e.message.as_str(), e.fix.as_str())) {
+            Some(&i) => out[i].also.push((e.file.as_str(), e.line, e.column)),
+            None => {
+                index.insert((e.code, e.message.as_str(), e.fix.as_str()), out.len());
+                out.push(Cause {
+                    first: e,
+                    also: Vec::new(),
+                });
+            }
+        }
+    }
+    out
+}
+
+impl Cause<'_> {
+    /// La forme JSON de l'erreur, suivie de `"also"` (les autres positions,
+    /// [`ALSO_MAX`] au plus) et de `"more"` (celles qui ne sont pas citées)
+    /// quand la cause se répète. Une cause seule a la forme de la
+    /// spécification, sans champ de plus.
+    pub fn to_json(&self) -> String {
+        let mut out = self.first.to_json();
+        if self.also.is_empty() {
+            return out;
+        }
+        out.pop();
+        let shown: Vec<String> = self
+            .also
+            .iter()
+            .take(ALSO_MAX)
+            .map(|(f, l, c)| format!("{{\"file\":{},\"line\":{l},\"column\":{c}}}", json_str(f)))
+            .collect();
+        out.push_str(&format!(",\"also\":[{}]", shown.join(",")));
+        if self.also.len() > ALSO_MAX {
+            out.push_str(&format!(",\"more\":{}", self.also.len() - ALSO_MAX));
+        }
+        out.push('}');
+        out
+    }
+
+    /// Forme lisible : l'erreur, une ligne `also at:` pour les répétitions,
+    /// la correction une fois.
+    pub fn to_text(&self) -> String {
+        let d = self.first;
+        let mut out = format!(
+            "{}:{}:{}: error[{}]: {}\n",
+            printable(&d.file),
+            d.line,
+            d.column,
+            d.code,
+            printable(&d.message)
+        );
+        if !self.also.is_empty() {
+            let shown: Vec<String> = self
+                .also
+                .iter()
+                .take(ALSO_MAX)
+                .map(|(f, l, c)| format!("{}:{l}:{c}", printable(f)))
+                .collect();
+            out.push_str(&format!("  also at: {}", shown.join(", ")));
+            if self.also.len() > ALSO_MAX {
+                out.push_str(&format!(", and {} more", self.also.len() - ALSO_MAX));
+            }
+            out.push('\n');
+        }
+        out.push_str(&format!("  fix: {}", printable(&d.fix)));
+        out
+    }
+}
+
+/// Toutes les erreurs en texte : une cause par paragraphe, puis le compte
+/// (`20 error(s)`, ou `20 error(s), 2 cause(s)` quand des erreurs se
+/// répètent).
+pub fn errors_text(errors: &[Diagnostic]) -> String {
+    let causes = causes(errors);
+    let mut out = String::new();
+    for c in &causes {
+        out.push_str(&c.to_text());
+        out.push_str("\n\n");
+    }
+    out.push_str(&format!("{} error(s)", errors.len()));
+    if causes.len() != errors.len() {
+        out.push_str(&format!(", {} cause(s)", causes.len()));
+    }
+    out
+}
+
+/// Toutes les erreurs en JSON : `{"ok":false,"total":N,"causes":C,
+/// "errors":[...]}`. `total` compte les positions, `causes` les entrées de
+/// `errors` avant la coupe à `max`.
+pub fn errors_json(errors: &[Diagnostic], max: usize) -> String {
+    let causes = causes(errors);
+    let shown: Vec<String> = causes.iter().take(max).map(Cause::to_json).collect();
+    format!(
+        "{{\"ok\":{},\"total\":{},\"causes\":{},\"errors\":[{}]}}",
+        errors.is_empty(),
+        errors.len(),
+        causes.len(),
+        shown.join(",")
+    )
+}
+
 /// Le texte, caractères de contrôle échappés (`\u{1b}`), sauf le saut de
 /// ligne et la tabulation.
 pub fn printable(s: &str) -> String {
@@ -133,6 +254,39 @@ mod tests {
         let text = d.to_text();
         assert!(!text.chars().any(|c| c.is_control() && c != '\n'), "{text:?}");
         assert!(text.contains("\\u{1b}]0;pwned\\u{7}\\u{0}"), "{text}");
+    }
+
+    #[test]
+    fn identical_errors_are_one_cause() {
+        let d = |line: u32, msg: &str| Diagnostic::new("E0219", "v.lingot", Span::new(0, line, 3), msg, "do this");
+        let errs = vec![d(1, "a"), d(2, "b"), d(5, "a"), d(9, "a")];
+        let cs = causes(&errs);
+        assert_eq!(cs.len(), 2);
+        assert_eq!(cs[0].also, vec![("v.lingot", 5, 3), ("v.lingot", 9, 3)]);
+        assert!(cs[1].also.is_empty());
+        // Une cause seule garde la forme de la spécification.
+        assert_eq!(cs[1].to_json(), errs[1].to_json());
+        assert_eq!(cs[1].to_text(), errs[1].to_text());
+        assert_eq!(
+            cs[0].to_text(),
+            "v.lingot:1:3: error[E0219]: a\n  also at: v.lingot:5:3, v.lingot:9:3\n  fix: do this"
+        );
+        assert!(cs[0].to_json().ends_with(
+            ",\"fix\":\"do this\",\"also\":[{\"file\":\"v.lingot\",\"line\":5,\"column\":3},{\"file\":\"v.lingot\",\"line\":9,\"column\":3}]}"
+        ));
+        let text = errors_text(&errs);
+        assert_eq!(text.matches("fix: do this").count(), 2);
+        assert!(text.ends_with("4 error(s), 2 cause(s)"), "{text}");
+        assert!(errors_json(&errs, 1).starts_with("{\"ok\":false,\"total\":4,\"causes\":2,\"errors\":[{"));
+        assert_eq!(
+            errors_json(&[], 20),
+            "{\"ok\":true,\"total\":0,\"causes\":0,\"errors\":[]}"
+        );
+        // Au-delà de ALSO_MAX positions : comptées.
+        let many: Vec<Diagnostic> = (0..ALSO_MAX as u32 + 4).map(|i| d(i, "a")).collect();
+        let c = &causes(&many)[0];
+        assert!(c.to_json().ends_with(",\"more\":3}"), "{}", c.to_json());
+        assert!(c.to_text().contains(", and 3 more\n"));
     }
 
     #[test]
