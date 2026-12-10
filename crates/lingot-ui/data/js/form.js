@@ -1,5 +1,5 @@
-// Lingot, `ui="form"` (9 décembre 2026) : `fetch` et `X-Lingot-Form` ; la
-// réponse dit où aller et porte formulaire, zones et notifications (n° 54).
+// Lingot, `ui="form"` : `fetch`, `X-Lingot-Form` ; la réponse porte
+// l'adresse, le formulaire, les zones et les notifications.
 const H = "X-Lingot-Form";
 const here = () => location.pathname + location.search;
 const kin = (f) => [...document.querySelectorAll("form")].filter((g) => g.getAttribute("action") === f.getAttribute("action"));
@@ -27,8 +27,7 @@ function init(f) {
   for (const x of f.querySelectorAll("[aria-invalid=true]")) seen.set(x, x.value);
 }
 
-// Après un conflit : la saisie à côté du champ, en lecture seule, jamais
-// dans le champ (la sauvegarde suivante écraserait l'autre version).
+// Conflit : la saisie à côté du champ, en lecture seule, jamais dedans.
 function kept(f, values) {
   for (const x of f.elements) {
     const v = values[x.name];
@@ -46,8 +45,7 @@ function kept(f, values) {
   }
 }
 
-// Le message `ui="error"` d'un champ : nommé par `aria-describedby`, sinon
-// le premier qui le suit, avant tout autre champ.
+// Le `ui="error"` d'un champ : `aria-describedby`, sinon le suivant.
 function msg(x, root) {
   const id = x.getAttribute("aria-describedby");
   if (id) return root.querySelector(`[id="${id}"]`);
@@ -76,8 +74,7 @@ function mark(x, on, src) {
   } else x.removeAttribute("aria-describedby");
 }
 
-// Règles de l'action : `e` requis, `p` forme, `min`/`max` caractères,
-// `lo`/`hi` bornes, `o` caractères admis. N'empêche jamais l'envoi.
+// Règles : `e` requis, `p` forme, `min`/`max`, `lo`/`hi`, `o` admis.
 function bad(x) {
   const f = x.form;
   const s = st(f);
@@ -144,8 +141,7 @@ function toasts(list) {
   }, 300);
 }
 
-// Envoi ordinaire : réussi, vidé, dialogue fermé (m4, m7) ; refusé, marqué,
-// saisie et champs cachés d'origine gardés (M1).
+// Envoi : réussi, vidé, dialogue fermé ; refusé, marqué, saisie gardée.
 function swap(f, doc, code, sent) {
   const p = parts(doc);
   const g = p.form;
@@ -309,22 +305,25 @@ function later(f, ms = 1000) {
   s.timer = setTimeout(() => send(f), ms);
 }
 
-// Retour arrière (rapport n° 55, M5) : la saisie restaurée par le
-// navigateur va à côté ; le champ reprend la valeur du serveur.
+// Retour arrière (n° 55-56) : saisie restaurée à côté, choix remis, annoncés.
 function restored(f) {
-  if (!auto(f) && !f.dataset.formKept) return;
+  const s = st(f);
+  if ((!auto(f) && !f.dataset.formKept) || s.judged || s.typed) return;
   const mine = {};
+  let m = 0;
   for (const x of f.elements)
-    if (x.type === "checkbox" || x.type === "radio") x.checked = x.defaultChecked;
-    else if (x.options) for (const o of x.options) o.selected = o.defaultSelected;
-    else if (typed(x) && x.value !== x.defaultValue) (mine[x.name] = x.value), (x.value = x.defaultValue);
-  if (Object.keys(mine).length) kept(f, mine), (alarm(f).textContent = f.dataset.formConflict || "");
+    if (x.type === "checkbox" || x.type === "radio") (m |= x.checked !== x.defaultChecked), (x.checked = x.defaultChecked);
+    else if (x.options) for (const o of x.options) (m |= o.selected !== o.defaultSelected), (o.selected = o.defaultSelected);
+    else if (typed(x) && x.value !== x.defaultValue) (mine[x.name] = x.value), (x.value = x.defaultValue), (m = 1);
+  if (m) kept(f, mine), (s.judged = 1), (alarm(f).textContent = f.dataset.formConflict || "");
 }
 const all = () => document.querySelectorAll("form.ui-form");
-for (const f of all()) init(f), restored(f);
+// Jugé après l'historique ou un rechargement seulement (n° 56, m1).
+const back = /^(back_forward|reload)$/.test(performance.getEntriesByType?.("navigation")[0]?.type);
+for (const f of all()) init(f), back && restored(f);
 // Cache avant-arrière : version périmée, la page est relue.
 addEventListener("pageshow", (e) => {
-  if (!e.persisted) for (const f of all()) st(f).dirty || st(f).busy || restored(f);
+  if (!e.persisted) for (const f of all()) back && !st(f).dirty && !st(f).busy && restored(f);
   else if (!unsaved().length) location.reload();
 });
 document.addEventListener("submit", (e) => {
@@ -357,6 +356,7 @@ document.addEventListener("input", (e) => {
   const x = e.target;
   const f = x.form;
   if (!ours(f) || !x.name) return;
+  st(f).typed = 1;
   if (x.getAttribute("aria-invalid") === "true" && !bad(x) && x.value !== seen.get(x)) mark(x, false);
   if (auto(f)) {
     st(f).dirty = true;

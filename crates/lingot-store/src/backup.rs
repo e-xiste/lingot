@@ -435,6 +435,30 @@ fn publish(tmp: &Path, dest: &Path) -> Result<(), BackupError> {
 /// Recopie l'instantané `src` dans une base neuve, au chemin `dest`, qui ne
 /// doit pas exister.
 pub fn copy_snapshot(src: &ReadTransaction, dest: &Path) -> Result<Summary, BackupError> {
+    copy_snapshot_until(src, dest, &|| false)
+}
+
+/// Code d'une sauvegarde interrompue par `cancel`.
+pub const INTERRUPTED: &str = "backup_interrupted";
+
+/// Lignes copiées entre deux consultations de `cancel`.
+const CANCEL_EVERY: u64 = 4096;
+
+/// `copy_snapshot`, interrompue dès que `cancel` rend vrai (rapport n° 56,
+/// m2 et m8 : une passation, ou un client parti) : le fichier temporaire est
+/// retiré, rien n'est publié, l'erreur est `INTERRUPTED`.
+pub fn copy_snapshot_until(
+    src: &ReadTransaction,
+    dest: &Path,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Summary, BackupError> {
+    let interrupted = || {
+        BackupError::new(
+            INTERRUPTED,
+            "the backup was interrupted: the server hands over to a new process, or the client left",
+            "retry: `lingot backup` asks the running server again",
+        )
+    };
     if dest.exists() {
         return Err(exists_refusal(dest));
     }
@@ -467,6 +491,9 @@ pub fn copy_snapshot(src: &ReadTransaction, dest: &Path) -> Result<Summary, Back
                     let (k, v) = item?;
                     to.insert(k.value(), v.value())?;
                     copied += 1;
+                    if copied % CANCEL_EVERY == 0 && cancel() {
+                        return Err(interrupted());
+                    }
                     if copied == CHUNK {
                         after = Some(k.value().to_vec());
                         break;
@@ -474,6 +501,9 @@ pub fn copy_snapshot(src: &ReadTransaction, dest: &Path) -> Result<Summary, Back
                 }
             }
             txn.commit()?;
+            if cancel() {
+                return Err(interrupted());
+            }
             if copied < CHUNK {
                 break;
             }
@@ -496,8 +526,13 @@ impl Store {
     /// redb ne réutilise pas les pages libérées après l'instantané (le
     /// fichier de données peut grandir).
     pub fn backup(&self, dest: &Path) -> Result<Summary, BackupError> {
+        self.backup_until(dest, &|| false)
+    }
+
+    /// `backup`, interrompue dès que `cancel` rend vrai.
+    pub fn backup_until(&self, dest: &Path, cancel: &dyn Fn() -> bool) -> Result<Summary, BackupError> {
         let txn = self.begin_raw_read()?;
-        copy_snapshot(&txn, dest)
+        copy_snapshot_until(&txn, dest, cancel)
     }
 }
 

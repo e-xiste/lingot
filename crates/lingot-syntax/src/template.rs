@@ -192,6 +192,11 @@ pub struct FormInfo {
     pub enhanced: bool,
     /// `ui="form autosave"` : enregistré seul après une pause de saisie.
     pub autosave: bool,
+    /// Le formulaire porte `data-form-kept` et `data-form-conflict` : les
+    /// textes d'un conflit de version (rapport n° 56, M3). Le vérificateur
+    /// les exige quand l'action vérifie une version, et les refuse sinon.
+    pub kept: bool,
+    pub conflict: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Default)]
@@ -2949,6 +2954,7 @@ impl<'a> P<'a> {
                     enhanced = true;
                     autosave = e.classes.contains(&"ui-form-autosave");
                 }
+                let has = |attr: &str| form_texts.iter().any(|t| t.0 == attr);
                 self.forms.push(FormInfo {
                     action,
                     span: aspan,
@@ -2956,6 +2962,8 @@ impl<'a> P<'a> {
                     keyed: enhanced,
                     enhanced,
                     autosave,
+                    kept: enhanced && has("data-form-kept"),
+                    conflict: enhanced && has("data-form-conflict"),
                 });
                 let idx = self.forms.len() - 1;
                 self.open_form = Some(idx);
@@ -4274,7 +4282,10 @@ impl<'a> P<'a> {
             }
         }
         // Facultatifs : le module retombe sur `data-form-failed` ; écrits,
-        // ils ne sont pas vides. `data-form-kept` est admis sans `autosave`.
+        // ils ne sont pas vides. `data-form-kept` et `data-form-conflict`
+        // sont admis sans `autosave` : le vérificateur les exige quand
+        // l'action vérifie une version, et les refuse sinon (rapport n° 56,
+        // M3).
         let optional: &[(&str, &str)] = &[
             (
                 "data-form-gone",
@@ -4282,6 +4293,7 @@ impl<'a> P<'a> {
             ),
             ("data-form-too-large", "Too long to be saved. Shorten the text."),
             ("data-form-kept", "Your text, not saved:"),
+            ("data-form-conflict", "Changed elsewhere: the latest version is shown."),
         ];
         for (attr, example) in optional {
             if texts.iter().any(|t| t.0 == *attr && !t.1) {
@@ -4294,12 +4306,9 @@ impl<'a> P<'a> {
             }
         }
         if !autosave
-            && let Some((attr, _)) = texts.iter().find(|t| {
-                matches!(
-                    t.0.as_str(),
-                    "data-form-saving" | "data-form-saved" | "data-form-conflict"
-                )
-            })
+            && let Some((attr, _)) = texts
+                .iter()
+                .find(|t| matches!(t.0.as_str(), "data-form-saving" | "data-form-saved"))
         {
             return self.fail(
                 "E0517",
