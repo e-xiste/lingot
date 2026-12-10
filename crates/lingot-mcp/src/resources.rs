@@ -252,6 +252,16 @@ const RECIPES: &[(&str, &str, &str)] = &[
         "Carte ui=\"map\" (Leaflet embarqué) : [map] tiles et attribution, lieux <a data-lat data-lon>, search relié à inside(...)",
         include_str!("../resources/recettes/carte.md"),
     ),
+    (
+        "extensions",
+        "Code métier en Rust : extern function ... from \"m.wasm\", appel let v = f(args) dans une action, bornes, où l'appel s'exécute",
+        include_str!("../resources/recettes/extensions.md"),
+    ),
+    (
+        "extensions-module",
+        "Écrire un module d'extension : Cargo.toml, fonction exportée, colle text/json, construire pour wasm32-unknown-unknown",
+        include_str!("../resources/recettes/extensions-module.md"),
+    ),
 ];
 
 macro_rules! example_files {

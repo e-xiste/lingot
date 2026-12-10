@@ -28,6 +28,7 @@ const DECL_KEYWORDS: &[&str] = &[
     "download",
     "migrate",
     "effect",
+    "extern",
     "create",
 ];
 
@@ -399,6 +400,7 @@ impl<'a> Parser<'a> {
             "download" => self.download_decl().map(Decl::Download),
             "migrate" => self.migrate_decl().map(Decl::Migrate),
             "effect" => self.effect_decl().map(Decl::Effect),
+            "extern" => self.extern_decl().map(Decl::Extern),
             "create" => {
                 let span = self.span();
                 let next = match self.peek_at(1) {
@@ -1515,6 +1517,32 @@ impl<'a> Parser<'a> {
     }
 
     /// `layout "<gabarit>" load <nom> = <vue>(...) [load ...];`
+    /// `extern function nom(params) returns <type> from "module.wasm";`
+    fn extern_decl(&mut self) -> PResult<ExternDecl> {
+        self.bump();
+        let fix = "write `extern function name(params) returns <type> from \"module.wasm\";`, the module being a file of `ext/`";
+        self.expect_kw("function", fix)?;
+        let name = self.ident("an extension function name")?;
+        let params = self.params()?;
+        if self.is_kw("as") {
+            return self.unexpected(
+                "`returns`",
+                "an `extern function` has no body in the source: its code is in the module; write `returns <type> from \"module.wasm\";`, or drop `extern` to write `function name(params) as <expression>;`",
+            );
+        }
+        self.expect_kw("returns", fix)?;
+        let returns = self.type_name("a result type")?;
+        self.expect_kw("from", fix)?;
+        let module = self.dstring("a module file name")?;
+        self.end_decl("extern function")?;
+        Ok(ExternDecl {
+            name,
+            params,
+            returns,
+            module,
+        })
+    }
+
     fn layout_decl(&mut self) -> PResult<LayoutDecl> {
         self.bump();
         let fix = "write `layout \"base.html\" load me = current_user();`";

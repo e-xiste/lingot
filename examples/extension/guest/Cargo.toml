@@ -1,0 +1,25 @@
+# Module d'extension de l'exemple `examples/extension/` : le code métier que
+# la source Lingot ne décrit pas. Compilé en WebAssembly, sans dépendance :
+#
+#   cargo build --release --target wasm32-unknown-unknown \
+#     --manifest-path examples/extension/guest/Cargo.toml
+#   cp examples/extension/guest/target/wasm32-unknown-unknown/release/tarifs.wasm \
+#     examples/extension/app/ext/tarifs.wasm
+[package]
+name = "tarifs"
+version = "0.0.1"
+edition = "2024"
+publish = false
+
+# Hors de l'espace de travail de Lingot : cible et profil différents.
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

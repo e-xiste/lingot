@@ -32,6 +32,9 @@ pub struct AuthInput {
     pub login: Option<(u64, String)>,
     /// `auth_set_password` : hachage du nouveau mot de passe.
     pub new_hash: Option<String>,
+    /// Appels d'extension faits avant la transaction (`ext::prepare`) : un
+    /// module lent ne retient pas le fil d'écriture.
+    pub ext: crate::ext::Prepared,
 }
 
 /// Résultat d'une action réussie.
@@ -475,6 +478,8 @@ fn run_body(
     // Exécution à laquelle appartiennent les travaux par lots de l'action :
     // l'identifiant du premier.
     let mut run = None;
+    // Carburant des appels d'extension : [dans la transaction, `early`].
+    let mut ext_fuel = [crate::ext::ACTION_FUEL; 2];
     for (si, stmt) in action.stmts.iter().enumerate() {
         let ex = Exec::new(schema, w, params, user, now)
             .as_operator(operator)
@@ -595,6 +600,29 @@ fn run_body(
                 params[*param] = v;
             }
             CStmt::LetToken { param } => params[*param] = Value::text(&crate::auth::random_token()),
+            CStmt::LetExtern {
+                param,
+                func,
+                args,
+                early,
+            } => {
+                let mut vals = Vec::with_capacity(args.len());
+                for a in args {
+                    vals.push(ex.eval(a, &mut s)?);
+                }
+                // Deux comptes de carburant par action : les appels `early`,
+                // et ceux qui se font ici. Tenus de la même façon que l'appel
+                // ait été préparé ou non : l'issue n'en dépend pas.
+                let fuel = &mut ext_fuel[usize::from(*early)];
+                let out = match auth.ext.get(si, &vals) {
+                    // Fait avant la transaction, pour ces arguments-là.
+                    Some(out) => out,
+                    None => crate::ext::call(func, &vals, *fuel),
+                };
+                let (v, used) = out.map_err(|f| f.into_error(&action.name, func))?;
+                *fuel = fuel.saturating_sub(used);
+                params[*param] = v;
+            }
             CStmt::Signup { param } => {
                 let (email, hash) = auth.signup.as_ref().ok_or_else(|| unprepared("auth_signup"))?;
                 // `created_at` se lit depuis la source : horloge de la source.

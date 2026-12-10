@@ -3928,3 +3928,106 @@ Les quatre thèmes restent comparés entre eux : aucun ne pèse plus d'un quart 
 Le jour où la vitrine dépasse le plafond, elle le relève dans son `lingot.toml`, comme toute application, et le test le dira : c'est la voie prévue, pas un échec. Le poids du bouton est à revoir (ne générer que les croisements employés) avant d'ajouter des variantes.
 
 **Face à l'objectif.** Rapidité et coût : un agent qui ajoute un composant n'est plus arrêté par une somme artificielle, il voit le coût de son composant seul, en une ligne. Performance : la garde porte sur ce que l'utilisateur télécharge vraiment (la feuille d'une application ne contient que ce qu'elle emploie), et un composant qui enfle est nommé. Capacité : rien n'est retiré, le budget reste une valeur par défaut relevable. Défavorable : le plafond par composant est un chiffre choisi, pas démontré, et le bouton, à 3 Ko, pèse sur presque toutes les pages.
+
+## Point d'extension serveur : étude et prototype (10 décembre 2026)
+
+**Demande.** Première des décisions validées au recadrage : du code métier que la déclaration ne décrit pas (calcul, transformation de flux, génération de documents), sans perdre l'accès refusé par défaut, la vérification à la compilation, les transactions, le budget ni le journal rejouable. Étude et comparaison : `docs/09-point-d-extension.md`.
+
+**Recommandation.** Des fonctions typées en WebAssembly, exécutées en bac à sable, déclarées par `extern function` et appelées depuis une action. Écartés : le Rust natif lié au binaire (ni bac à sable, ni binaire unique), le service externe par les effets (pas de réponse dans la transaction, pas de rejeu), un langage embarqué (types vérifiés à l'exécution seulement, pas de bibliothèques).
+
+**Face à l'objectif.**
+- Rapidité de développement pour l'agent : favorable. Boucle mesurée de moins d'une seconde (tests natifs du code métier 0,25 s, module reconstruit en 0,6 s, `lingot check` en 10 à 30 ms). Défavorable tant que le kit n'existe pas : une dizaine de lignes de colle `unsafe` par fonction, écrites par l'agent.
+- Coût de développement : favorable pour le langage (Rust et ses crates, déjà connus). Défavorable pour l'outillage : la chaîne Rust et la cible `wasm32-unknown-unknown` sont requises sur le poste de l'agent, et une application a désormais deux sources à tenir d'accord, vérifiées l'une contre l'autre par `lingot check`.
+- Performance de l'application : neutre pour un calcul court (9 à 12 µs par appel, contre 6 ms de `fsync` pour une écriture isolée). Défavorable pour un calcul long : l'interpréteur est 25 à 30 fois plus lent que le même code natif, et l'appel se fait sur le fil d'écriture. Binaire : +1,5 Mo.
+- Capacité : un agent n'est plus bloqué pour un calcul pur ni pour un flux de moins de 64 Kio. Il le reste pour un fichier en entrée ou en sortie, un document plus gros et un appel dans une vue, jusqu'aux tranches 3 et 4 du plan.
+
+**Prototype livré.**
+- Crate `lingot-ext` : charge un module, refuse tout import et toute fonction de démarrage, contrôle les exports, exécute un appel dans une instance neuve sous trois bornes (carburant, mémoire, taille du résultat).
+- Syntaxe : `extern function nom(params) returns <type> from "module.wasm";`, le module étant un fichier de `ext/`. Types à la frontière : `int`, `decimal(s)`, `bool`, `text`, `json`.
+- Appel : `let v = f(args);` dans une action, seule place admise. Option la plus stricte : un appel par instruction, jamais par ligne.
+- Codes E0550 (module absent, invalide ou non isolé), E0551 (export absent ou mal typé), E0552 (déclaration invalide), E0553 (appel mal placé ou mal typé), chacun avec sa correction.
+- Exécution : dépassement d'une borne, `too_costly` (400) ; piège ou résultat mal typé, `extension_failed` (500), cause sur la sortie d'erreur. L'action est défaite dans les deux cas.
+- `lingot access` : liste des modules en tête (empreinte SHA-256, taille, fonctions, bornes, actions appelantes), ligne `extension:` par action, entrées `"kind":"extension"` en JSON. `lingot explain` montre l'appel.
+- Exemple `examples/extension/` : tarification à règles et import d'un flux CSV. `lingot dev` recharge quand `ext/` change.
+
+**Choix du moteur.** `wasmi` 2.0.5, avec la fonctionnalité `portable-dispatch`. Sans elle, une boucle sans fin d'un module a débordé la pile du processus en profil `dev` : la boucle d'interprétation par appels terminaux repose sur une optimisation que LLVM ne garantit pas. `wasmtime` 47.0.4 mesuré et non retenu : dix fois plus rapide que `wasmi` sur un flux (0,6 à 0,9 ms contre 8 à 10 ms pour `wasmi`, 0,3 ms en natif), mais +10,3 Mo de binaire contre +1,5 Mo, 3 min 41 s de compilation à froid contre 37 s, 55 à 120 ms pour charger le module contre 1 ms, et un appel court plus lent (25 à 43 µs contre 9 à 12 µs).
+
+**Dépendances ajoutées.**
+
+| Crate | Version | Utilisé par | Raison |
+|---|---|---|---|
+| wasmi | 2.0.5 (sans défauts ; `std`, `validate`, `deterministic`, `portable-dispatch`) | lingot-ext | Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions d'extension. Carburant déterministe, plafond de mémoire, NaN canoniques. Seize entrées nouvelles dans `Cargo.lock` (`wasmi_core`, `wasmi_ir`, `wasmi_collections`, `wasmparser` et leurs dépendances). Contient de l'`unsafe` ; version relevée sur crates.io le 10 décembre 2026 |
+| sha2 (lingot-ext en plus) | 0.11 | lingot-ext | Empreinte d'un module, affichée par `lingot access`. Déjà compilée, même version : aucune crate nouvelle |
+
+**Tests.** 13 dans `lingot-ext` (dont un de mesure, ignoré), 14 dans `lingot-check/tests/extern.rs`, 6 dans `lingot-exec/tests/extension.rs` (dont un de mesure, ignoré).
+
+Tests existants modifiés, délibérément :
+- `crates/lingot-check/tests/errors.rs` : E0550 à E0553 ajoutés à la liste des codes couverts par un autre fichier de tests, comme E0228. Leur déclenchement demande un module dans `ext/`, que ce test ne sait pas fournir.
+- `crates/lingot-mcp/resources/erreurs.txt` : quatre fiches, exigées par `every_error_code_has_a_true_sheet`. Sans exemple fautif pour la même raison.
+
+**Écarts et questions.** Les limites du prototype, ce qu'il ne prouve pas, le plan en cinq tranches et cinq questions pour le porteur du projet sont dans `docs/09-point-d-extension.md`. La première tranche comprend la documentation MCP et une épreuve par un agent neuf : c'est elle, pas ce prototype, qui dira si la forme tient.
+
+## Point d'extension serveur : livraison (10 décembre 2026)
+
+**Décisions du porteur du projet, consignées.** Il a laissé trancher les questions de `docs/09-point-d-extension.md` ; elles ne se rouvrent pas sans lui.
+
+1. **Forme.** Rust, ou tout langage compilé en WebAssembly, exécuté en bac à sable : ni réseau, ni disque, ni base.
+2. **Moteur.** `wasmi` d'abord : +1,5 Mo de binaire, appel court en 9 à 12 µs. Voie de sortie notée : `wasmtime` (+10,3 Mo, 3 min 41 s de compilation à froid) si une application bute sur le calcul lourd. La mesure qui la justifierait : un flux CSV de 500 lignes prend 7,7 à 10 ms sous `wasmi` contre 0,3 ms en natif, soit 25 à 30 fois plus.
+3. **Chaîne de construction.** Rust et la cible `wasm32-unknown-unknown` vivent sur la machine de l'agent qui écrit l'application. Le `.wasm` est un artefact de l'application ; `lingot check` enregistre son empreinte, `lingot serve` la vérifie.
+4. **Pas d'appel depuis une vue** dans cette tranche.
+
+**Défaut du prototype corrigé : l'appel sur le fil d'écriture.** L'appel s'exécutait dans la transaction ; un module lent retenait toutes les écritures.
+
+- *Correction retenue.* Un appel dont les arguments ne dépendent que de l'entrée de l'action (paramètres déclarés, constantes, `session.user_id`, calculs sur eux, résultat d'un appel lui-même fait avant) est fait avant la transaction, hors du fil d'écriture, un par cœur au plus. `lingot check` le décide (`early` dans le programme compilé) et `lingot explain` l'affiche.
+- *Pourquoi elle est sûre.* Dans la transaction, l'instruction réévalue ses arguments et ne prend le résultat préparé que s'ils sont identiques ; sinon elle appelle sur place. Le module est une fonction pure (aucun import, instance neuve, carburant déterministe) : le résultat est celui qu'un appel sur place aurait rendu. Un échec préparé n'est rendu que si l'action atteint l'instruction : les `check` qui la précèdent gardent la priorité.
+- *Ce qui reste dans la transaction.* Un appel dont un argument vient d'une lecture, de `now()` ou d'un appel fait dans la transaction ; les actions planifiées et les suites d'effet (leurs paramètres naissent sur le fil d'écriture). Option la plus stricte pour le classement : toute expression qui n'est pas reconnue comme pure reste dans la transaction.
+- *Borne stricte.* Le carburant se compte désormais par action, plus par appel : 100 000 000 d'unités pour les appels faits avant la transaction, autant pour ceux faits dedans. Une action préparée retient le fil d'écriture au plus un budget, quel que soit le nombre de ses appels (75 à 80 ms mesurés dans une boucle serrée, 20 à 90 ms selon le code d'après l'étude) ; une action non préparée, deux. Le compte est tenu de la même façon avec ou sans préparation : l'issue d'une action n'en dépend pas.
+- *Écartés.* Une borne de temps réel : elle rendrait l'issue d'une action dépendante de la charge, contre le rejeu. Exécuter tout appel hors transaction en relisant ensuite les données : c'est une transaction optimiste, trop pour cette tranche.
+
+**Mesures.** Binaire optimisé, 8 cœurs, machine chargée par d'autres travaux. Quatre clients appellent en boucle un module lent (65 à 75 ms par appel), quatre autres font une insertion durable, pendant 10 s. « Avant » : le même binaire, préparation désactivée (le comportement du prototype).
+
+| Écritures simples | Débit | Médiane | 99e centile |
+|---|---|---|---|
+| Sans module lent | 484 à 550 /s | 6,8 à 7,6 ms | 14 à 16 ms |
+| Avant : module lent sur le fil d'écriture | 16 /s | 260 ms | 280 ms |
+| Après : module lent avant la transaction | 472 à 473 /s | 7,7 à 7,8 ms | 16 à 17,7 ms |
+| Témoin : argument lu dans une table, appel dans la transaction | 15 /s | 264 ms | 292 à 375 ms |
+
+Les appels lents eux-mêmes passent de 15,6 à 49,5 par seconde. Binaire `lingot` optimisé : 13 368 176 octets (le prototype mesurait +1,5 Mo pour `wasmi`, de 11 231 840 à 12 787 264 octets, sur une base antérieure).
+
+**Empreinte : `ext/modules.lock` et E0554.** `lingot check` et l'outil `lingot_check` écrivent, après une vérification réussie, une ligne par module au format de `sha256sum`. `lingot serve` refuse de démarrer, avant d'ouvrir la base, si un module n'a pas l'empreinte notée ou si le fichier manque. `lingot dev` ne contrôle pas : il recharge à chaque construction.
+
+- Pourquoi un fichier écrit par `check` plutôt qu'une empreinte dans la source : l'agent reconstruit son module des dizaines de fois ; recopier une empreinte à chaque fois serait un aller-retour par construction. Le fichier se commite : le relecteur voit dans le diff qu'un module a changé.
+- Spécification ambiguë (« enregistre et vérifie ») : option la plus stricte, un fichier absent vaut un module changé.
+
+**Bornes éprouvées.** Module d'essai `crates/lingot-ext/fixtures/bornes.wasm` (source à côté). Boucle sans fin, mémoire qui gonfle, récursion sans fin, résultat d'un octet de trop : `too_costly`. Panique, lecture hors mémoire, division par zéro, `json` invalide ou trop long : `extension_failed`. Module absent, tronqué, signature qui ne correspond pas : E0550, E0551 à la vérification. Module altéré après `check` : E0554 au démarrage. Dans chaque cas d'exécution l'action est défaite (base identique octet pour octet) et le serveur répond à la requête suivante.
+
+**Dépendance.**
+
+| Crate | Version | Utilisé par | Raison |
+|---|---|---|---|
+| wasmi | 2.0.5 (sans défauts ; `std`, `validate`, `deterministic`, `portable-dispatch`) | lingot-ext | Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions d'extension. Version courante sur crates.io, relevée de nouveau le 10 décembre 2026 (publiée le 2 décembre 2026). `portable-dispatch` : sans elle, une boucle du module débordait la pile du serveur en profil `dev` |
+
+Aucune dépendance nouvelle depuis le prototype.
+
+**Limites.**
+
+- Un appel nourri par une lecture retient le fil d'écriture, au plus un budget par action.
+- Pas de limite de débit par client sur les appels faits avant la transaction ; une action à règle calculée prépare ses appels avant que sa règle soit jugée (un compte est exigé).
+- Bornes fixes. Pas de kit : la colle du module est recopiée de la recette.
+- 65 536 octets par résultat `json`, 1 Mio par `text` ; ni `file` ni octets ; pas d'appel dans une vue.
+- Cause d'une panique muette ; empreinte non consignée au journal des actions.
+- Non éprouvé : un agent neuf avec la seule documentation MCP, une attaque du testeur, le déterminisme entre architectures. La durée d'un budget de carburant n'est mesurée que sur une machine.
+
+**Tests modifiés, délibérément.**
+
+- `crates/lingot-check/tests/extern.rs` : l'assertion sur la ligne de `lingot explain` attendait « in the transaction » pour un appel nourri par les paramètres. C'est le défaut corrigé : elle attend désormais « before the transaction (arguments from the input only) ».
+- `crates/lingot-check/tests/errors.rs` : E0554 ajouté à la liste des codes couverts par `tests/extern.rs`, comme E0550 à E0553.
+- `crates/lingot-mcp/tests/mcp.rs` : 52 → 54 ressources (deux recettes), comme à chaque recette ajoutée.
+
+**Face à l'objectif.**
+
+- Rapidité de développement : favorable. Un agent à qui il manque un calcul l'écrit en Rust, le teste en natif, et `lingot check` lui dit en 10 à 30 ms si le module et la source s'accordent, signature Rust attendue comprise. Défavorable : la colle (`lingot_alloc`, lecture d'un `text`) se recopie de la recette, une quinzaine de lignes par module, tant qu'il n'y a pas de kit.
+- Coût de développement : favorable pour le langage, que l'agent connaît. Défavorable pour l'outillage : `cargo` et la cible WebAssembly sont requis sur son poste, l'application a deux sources à tenir d'accord, et il doit relancer `lingot check` après chaque construction avant `lingot serve` (E0554 le lui rappelle).
+- Performance de l'application : favorable après la correction pour un calcul nourri par les paramètres, qui ne coûte plus rien aux autres écritures (473 contre 16 par seconde, mesuré). Neutre pour un appel court (9 à 12 µs). Défavorable pour un calcul lourd, 25 à 30 fois plus lent qu'en natif, et pour un calcul nourri par une lecture, qui retient encore les écritures jusqu'à 75 ms environ par action. Binaire : +1,5 Mo.
+- Capacité : un agent n'est plus bloqué pour un calcul pur ni pour un flux de moins de 64 Kio. Il le reste pour un fichier en entrée ou en sortie, un document plus gros, un calcul de plus d'un budget de carburant et un appel dans une vue. Le carburant par action retire une capacité que le prototype donnait (dix appels de 90 ms dans une action) : c'est le prix de la borne sur le fil d'écriture ; la voie de sortie est de découper en plusieurs actions, et à terme une borne réglable par déclaration.

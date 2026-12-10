@@ -1337,6 +1337,18 @@ pub enum CStmt {
         param: usize,
         expr: CExpr,
     },
+    /// `let nom = f(args);`, `f` étant une `extern function` : l'appel d'un
+    /// module d'extension. Un argument `null` donne `null` sans appel.
+    LetExtern {
+        param: usize,
+        func: std::sync::Arc<ExtFn>,
+        args: Vec<CExpr>,
+        /// Les arguments ne dépendent que de l'entrée de l'action (ses
+        /// paramètres, des constantes, le résultat d'un appel lui-même
+        /// `early`) : le serveur fait l'appel avant d'ouvrir la transaction,
+        /// hors du fil d'écriture. Sinon l'appel a lieu dans la transaction.
+        early: bool,
+    },
     /// `let nom = random_token();` : 32 octets d'aléa, en base64 d'URL.
     LetToken {
         param: usize,
@@ -1922,6 +1934,25 @@ pub enum QueryValue {
     Before(usize),
 }
 
+/// Une fonction d'extension : `extern function nom(params) returns <type>
+/// from "module.wasm";`. Le module est chargé et ses exports contrôlés à la
+/// vérification ; l'exécution l'appelle tel quel.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtFn {
+    pub name: String,
+    /// Nom du fichier dans `ext/`.
+    pub module_name: String,
+    pub module: std::sync::Arc<lingot_ext::Module>,
+    pub params: Vec<(String, ColType)>,
+    pub ret: ColType,
+    /// La signature à la frontière, déduite des types déclarés.
+    pub sig: lingot_ext::Sig,
+    /// Bornes d'un appel.
+    pub limits: lingot_ext::Limits,
+    /// Où la déclaration nomme le module : fichier, ligne, colonne.
+    pub at: (String, u32, u32),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
     /// Un gabarit porte `lingot-live` : le serveur sert le flux et le
@@ -1962,6 +1993,9 @@ pub struct Program {
     pub predicates: Vec<PredicateText>,
     /// Appels sortants déclarés par `effect`.
     pub effects: Vec<Effect>,
+    /// Fonctions d'extension déclarées par `extern function`, dans l'ordre
+    /// de la source.
+    pub externs: Vec<std::sync::Arc<ExtFn>>,
     /// Colonnes qui désignent une ligne (clés étrangères et colonnes de
     /// compte), de confiance ou non (`authority.rs`), pour `lingot access`.
     pub authority: Vec<AuthorityCol>,

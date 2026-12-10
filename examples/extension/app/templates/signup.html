@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="fr">
+<head><meta charset="utf-8"><title>Créer un compte</title></head>
+<body>
+<h1>Créer un compte</h1>
+{{#if request.error}}<p>{{request.error}}</p>{{/if}}
+<form lingot-action="auth_signup" lingot-then="/">
+  <label>E-mail <input type="email" name="email"></label>
+  <label>Mot de passe <input type="password" name="password"></label>
+  <button>Créer</button>
+</form>
+</body>
+</html>

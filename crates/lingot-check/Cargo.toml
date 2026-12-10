@@ -12,3 +12,4 @@ workspace = true
 lingot-syntax = { path = "../lingot-syntax" }
 lingot-store = { path = "../lingot-store" }
 lingot-ui = { path = "../lingot-ui" }
+lingot-ext = { path = "../lingot-ext" }

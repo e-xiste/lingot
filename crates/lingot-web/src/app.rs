@@ -419,6 +419,8 @@ pub struct App {
     /// Une place est tenue jusqu'à la fin du hachage, même si la requête est
     /// abandonnée entre-temps.
     hash_slots: Arc<tokio::sync::Semaphore>,
+    /// Appels d'extension faits avant la transaction : un par cœur.
+    ext_slots: Arc<tokio::sync::Semaphore>,
     /// Hachages admis (en attente ou en cours), bornés en tout et par
     /// client : un client au-delà de ses places est refusé tout de suite
     /// (`rate_limited`) ; une file pleine fait attendre au plus
@@ -1903,6 +1905,9 @@ fn exec_status(e: &ExecError) -> StatusCode {
         ExecError::Unauthenticated => StatusCode::UNAUTHORIZED,
         ExecError::Forbidden => StatusCode::FORBIDDEN,
         ExecError::NotFound => StatusCode::NOT_FOUND,
+        // Un module d'extension qui piège : une faute du serveur, pas de
+        // l'appelant. Compté comme tel par la supervision.
+        ExecError::Failed(code) if code == "extension_failed" => StatusCode::INTERNAL_SERVER_ERROR,
         ExecError::BadCursor | ExecError::Failed(_) => StatusCode::BAD_REQUEST,
         ExecError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
     }
@@ -2221,6 +2226,7 @@ impl App {
             dev,
             dev_error: RwLock::new(None),
             hash_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
+            ext_slots: Arc::new(tokio::sync::Semaphore::new(cores)),
             hash_queue: HashQueue::new(
                 hash_queue_bound(cores),
                 HASH_PLACES_PER_CLIENT,
@@ -4248,6 +4254,21 @@ impl App {
                 input.new_hash = Some(self.hash(ticket, move || auth::hash_password(&password)).await?);
             }
         }
+        // Appels d'extension dont les arguments ne dépendent que de l'entrée :
+        // faits ici, hors du fil d'écriture, un par cœur au plus. La place
+        // part avec le travail : une requête abandonnée ne la rend qu'à la
+        // fin de l'appel, borné par son carburant.
+        if lingot_exec::ext::has_early(action) {
+            let internal = || ExecError::Store(lingot_store::StoreError("extension call failed".into()));
+            let slot = self.ext_slots.clone().acquire_owned().await.map_err(|_| internal())?;
+            let (program, params) = (program.clone(), params.clone());
+            input.ext = tokio::task::spawn_blocking(move || {
+                let _held = slot;
+                lingot_exec::ext::prepare(&program.schema, &program.actions[idx], &params, user, operator)
+            })
+            .await
+            .map_err(|_| internal())?;
+        }
         let write = Write::Action {
             action: idx,
             params,
@@ -5818,6 +5839,16 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 10 décembre 2026 : un module d'extension qui piège est une faute du
+    /// serveur (500) ; une borne dépassée reste une requête trop coûteuse.
+    #[test]
+    fn a_trapped_extension_is_a_server_error() {
+        let status = |code: &str| exec_status(&ExecError::Failed(code.into()));
+        assert_eq!(status("extension_failed"), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(status("too_costly"), StatusCode::BAD_REQUEST);
+        assert_eq!(status("unique_violation"), StatusCode::BAD_REQUEST);
+    }
 
     /// 9 décembre 2026 : une réponse qui pose un cookie, de session ou
     /// autre, ne sort jamais en `public`, quelle que soit la page.

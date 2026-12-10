@@ -14,6 +14,7 @@ pub mod compile;
 pub mod config;
 mod derived;
 pub(crate) mod effects;
+pub mod ext;
 mod formrules;
 mod history;
 pub mod i18n;
@@ -69,6 +70,9 @@ pub struct SourceSet {
     /// Mo1 et m5) : (dossier, `true` pour un lien symbolique, `false` pour
     /// un fichier ou un fichier spécial). Refusé (E0108), jamais lu.
     pub bad_dirs: Vec<(&'static str, bool)>,
+    /// Modules d'extension, `ext/*.wasm` : (nom sans dossier, contenu),
+    /// triés par nom. Un lien ou un fichier spécial n'est pas lu.
+    pub exts: Vec<(String, Vec<u8>)>,
 }
 
 impl SourceSet {
@@ -209,6 +213,31 @@ impl SourceSet {
             read_public(&dir.join("public"), "", &mut set);
         }
         set.publics.sort();
+        if let Ok(rd) = std::fs::read_dir(dir.join("ext")) {
+            for entry in rd {
+                let path = entry?.path();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                // Comme `static/` : ni lien suivi, ni fichier spécial lu ;
+                // lecture bornée.
+                if path.extension().is_some_and(|e| e == "wasm")
+                    && std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+                {
+                    let mut body = Vec::new();
+                    let read = std::fs::File::open(&path).and_then(|f| {
+                        use std::io::Read;
+                        f.take(lingot_ext::MODULE_MAX_BYTES as u64 + 1).read_to_end(&mut body)
+                    });
+                    match read {
+                        Ok(_) => set.exts.push((name, body)),
+                        Err(e) => set.unreadable.push((format!("ext/{name}"), e.to_string())),
+                    }
+                }
+            }
+        }
+        set.exts.sort();
         Ok(set)
     }
 }
@@ -388,6 +417,7 @@ struct Decls<'a> {
     layouts: Vec<&'a ast::LayoutDecl>,
     migrations: Vec<&'a ast::MigrateDecl>,
     effects: Vec<&'a ast::EffectDecl>,
+    externs: Vec<&'a ast::ExternDecl>,
 }
 
 /// Empreinte FNV-1a 64 bits : l'`ETag` d'un fichier statique.
@@ -925,6 +955,7 @@ pub fn check(src: &SourceSet) -> Checked {
         layouts: Vec::new(),
         migrations: Vec::new(),
         effects: Vec::new(),
+        externs: Vec::new(),
     };
     for decl in &decls {
         match decl {
@@ -941,6 +972,7 @@ pub fn check(src: &SourceSet) -> Checked {
             Decl::Layout(x) => d.layouts.push(x),
             Decl::Migrate(x) => d.migrations.push(x),
             Decl::Effect(x) => d.effects.push(x),
+            Decl::Extern(x) => d.externs.push(x),
         }
     }
 
@@ -971,6 +1003,7 @@ pub fn check(src: &SourceSet) -> Checked {
         view_scan: compile::ViewScan::No,
         paged_view: false,
         effects: Vec::new(),
+        externs: HashMap::new(),
         json_id_at: Vec::new(),
         insert_target: None,
         authority: Vec::new(),
@@ -985,6 +1018,10 @@ pub fn check(src: &SourceSet) -> Checked {
     declare_names(&mut c, &d);
     // Les signatures des effets précèdent les actions, qui les lancent.
     c.effects = effects::signatures(&mut c, &d.effects);
+    // Les fonctions d'extension aussi : chaque module est chargé et ses
+    // exports contrôlés avant qu'une action ne les appelle.
+    let externs = ext::signatures(&mut c, &d.externs, &src.exts);
+    c.externs = externs.iter().map(|f| (f.name.clone(), f.clone())).collect();
 
     // Première passe : relève les index nécessaires.
     let (views, actions) = compile_units(&mut c, &d);
@@ -1102,6 +1139,7 @@ pub fn check(src: &SourceSet) -> Checked {
         ("action", &["E0303", "E0211"]),
         ("policy", &["E0301"]),
         ("effect", &["E0802"]),
+        ("extern", &["E0204"]),
     ];
     for (kind, codes) in consequences {
         if broken_kind(kind) {
@@ -1150,6 +1188,7 @@ pub fn check(src: &SourceSet) -> Checked {
             schedules,
             migrations,
             effects,
+            externs,
             authority,
             downloads,
             i18n,

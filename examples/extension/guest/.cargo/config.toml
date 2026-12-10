@@ -1,0 +1,4 @@
+# Pile de 64 Kio au lieu de 1 Mio : chaque appel reçoit une mémoire neuve,
+# et la mettre à zéro est le premier coût d'un appel court.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=65536"]

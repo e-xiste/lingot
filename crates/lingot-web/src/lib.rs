@@ -93,6 +93,28 @@ pub fn load_program(app_dir: &Path) -> Result<Program, String> {
     }
 }
 
+/// `lingot serve` ne sert un module d'extension que si son empreinte est
+/// celle que `lingot check` a enregistrée dans `ext/modules.lock` (E0554) :
+/// un module remplacé après la vérification arrête le démarrage. `lingot
+/// dev` ne contrôle pas : il recharge à chaque construction.
+pub fn extension_lock(app_dir: &Path, program: &Program) -> Result<(), String> {
+    if program.externs.is_empty() {
+        return Ok(());
+    }
+    let lock = std::fs::read_to_string(app_dir.join(lingot_check::ext::LOCK_FILE)).ok();
+    let errors = lingot_check::ext::lock_errors(program, lock.as_deref());
+    if errors.is_empty() {
+        return Ok(());
+    }
+    let mut out = String::new();
+    for e in &errors {
+        out.push_str(&e.to_text());
+        out.push_str("\n\n");
+    }
+    out.push_str(&format!("{} error(s)", errors.len()));
+    Err(out)
+}
+
 /// Met la base au schéma du programme, selon `mode` : comparer, refuser
 /// (`lingot serve`), appliquer (`lingot migrate`, `lingot dev`) ou dérouler
 /// sans écrire (`--dry-run`). Les déclarations `migrate` de la source disent
@@ -239,6 +261,8 @@ fn stamp(app_dir: &Path) -> Option<(std::time::SystemTime, usize)> {
     visit(&app_dir.join("messages"));
     // Modules client (10 décembre 2026) : `lingot dev` recharge à leur écriture.
     visit(&app_dir.join("client"));
+    // Un module d'extension reconstruit recharge l'application en `dev`.
+    visit(&app_dir.join("ext"));
     visit(&app_dir.join("public"));
     visit(&app_dir.join("public").join(".well-known"));
     Some((newest, count))
@@ -1374,6 +1398,9 @@ pub fn run_with(app_dir: &Path, mode: Mode, takeover: bool) -> Result<(), String
         eprintln!("lingot: warning: cannot make the server unreadable by other processes of its user: {e}");
     }
     let program = load_program(app_dir)?;
+    if mode == Mode::Serve {
+        extension_lock(app_dir, &program)?;
+    }
     // Le certificat est lu avant d'ouvrir la base (et avant une passation).
     let tls = match &program.config.tls {
         Some(t) => Some(tls::Tls::new(t)?),
