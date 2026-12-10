@@ -3195,3 +3195,7 @@ Demande : le point 3 laissé par la tranche 2. (1) Un choix multiple filtrable, 
 **Tests ajoutés.** `lingot_ui::components::tests::pickers`, borne du module ; `crates/lingot-check/tests/interface_riche_3.rs` (4 : liste `json`, forme et textes du choix multiple, vue et paramètre de la référence, forme et textes de la référence) ; `crates/lingot-web/tests/interface_riche_3.rs` (2 : liste d'identifiants reçue, valeurs refusées, comptes séparés ; route de recherche, règle de la vue, en-tête, paramètres, route absente) ; navigateur S1 à S8 (structure et noms, filtre et annonce, étiquettes au clavier, envoi, recherche et choix, texte qui ne nomme rien, sans JavaScript, contrastes, anneau et cibles dans les quatre thèmes, clair et sombre). Captures : `essais/interface-riche-3/`.
 
 **Dépendances.** Aucune.
+
+## Successeur refusé : une seconde pour dire pourquoi (10 décembre 2026)
+
+Depuis le rapport n° 56 (M1), l'ancien processus tue aussitôt un successeur qui n'a pas dit `ready`. Or un successeur qui répond `err` (schéma changé, base illisible) écrit ensuite la raison de son refus, avec sa correction (« run `lingot migrate` first »), puis sort. Tué tout de suite, il perdait parfois ce message : `a_new_schema_is_refused_and_the_running_server_serves_again` a échoué une fois dans la suite complète, et l'exploitant n'aurait pas su quoi faire. Correction : après un verdict `err`, l'ancien attend jusqu'à une seconde que l'enfant sorte de lui-même, puis le tue s'il vit encore. Un successeur muet ou un arrêt demandé restent tués sans délai.

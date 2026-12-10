@@ -152,8 +152,25 @@ impl Expected {
     /// garde ni le verrou ni les ports. Un `pid` qui n'est pas l'enfant de
     /// ce serveur (essais) n'est jamais visé. Faux si l'enfant vit encore.
     pub async fn kill_and_reap(&self, pid: u32) -> bool {
+        self.kill_and_reap_after(pid, Duration::ZERO).await
+    }
+
+    /// Comme `kill_and_reap`, mais laisse d'abord à l'enfant `grace` pour
+    /// sortir de lui-même. Un successeur qui a dit `err` écrit ensuite la
+    /// raison de son refus (« run `lingot migrate` first ») puis sort : le
+    /// tuer aussitôt perdait parfois ce message (10 décembre 2026).
+    pub async fn kill_and_reap_after(&self, pid: u32, grace: Duration) -> bool {
         if *self.child.borrow() != Some(pid) {
             return true;
+        }
+        if !grace.is_zero() {
+            let mut rx = self.child.subscribe();
+            if tokio::time::timeout(grace, rx.wait_for(|c| *c != Some(pid)))
+                .await
+                .is_ok()
+            {
+                return true;
+            }
         }
         kill(pid);
         let mut rx = self.child.subscribe();

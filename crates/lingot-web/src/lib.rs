@@ -1923,7 +1923,14 @@ async fn serve_all(
                 // Rapport n° 56, M1 : quelle que soit l'issue, un successeur
                 // qui n'a pas dit `ready` est tué et récolté avant de
                 // reprendre : il ne garde ni le verrou ni les ports.
-                if !expected.kill_and_reap(pid).await {
+                // Un successeur qui a répondu `err` sort de lui-même après
+                // avoir écrit pourquoi : une seconde lui est laissée.
+                let grace = if matches!(verdict, Some(upgrade::Verdict::Failed)) {
+                    Duration::from_secs(1)
+                } else {
+                    Duration::ZERO
+                };
+                if !expected.kill_and_reap_after(pid, grace).await {
                     eprintln!(
                         "lingot: process {pid} is still alive {} s after SIGKILL",
                         upgrade::REAP.as_secs()
