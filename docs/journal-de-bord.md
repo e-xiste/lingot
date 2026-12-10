@@ -815,3 +815,18 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
   - Mémoire de la migration : 1,1 Gio de pic, dû au cache et à la compaction redb.
   - Ramasse-miettes d'un seau de plusieurs millions d'objets.
   - Quota par compte après un transfert de propriété.
+
+## Démos harmonisées (10 décembre 2026)
+
+- **Fait** :
+  - Copies de démonstration `demo/reservations/app` et `demo/notes/app` ; `demo/Dockerfile` les sert à la place des références gelées.
+  - Fil, Atelier et Notes refaits sur les composants, dans une famille commune (Aura, titres en serif, un accent par démo, une page un panneau). Voir `docs/08-decisions.md`.
+- **Mesures** (`lingot check`, feuille puis JavaScript de la page la plus lourde) :
+  - Fil : 35 965 → 42 737 octets (6 476 → 7 676 compressés) ; JavaScript inchangé, 18 295 (6 908).
+  - Atelier : `static/app.css` de 1 587 octets → feuille Lingot de 59 137 (9 984) ; JavaScript 12 651 (4 927) sur la page des créneaux.
+  - Notes : `static/app.css` de 249 octets → 49 316 (8 824) ; JavaScript 20 871 (7 734) sur la page d'une note.
+  - Vitrine, pour repère : 75 671 (12 246) ; JavaScript 26 223 (10 409).
+  - Lighthouse mobile (connexion de Fil et de Notes, accueil de l'Atelier, fil connecté, page d'une note) : accessibilité, bonnes pratiques et référencement à 100. LCP local de 53 ms sur l'accueil de l'Atelier, CLS 0.
+- **Vérifications** : `lingot check` des trois démos ; navigateur 125 sur 125 ; captures bureau (1 440 px), mobile (390 px) et sombre dans `essais/demos-design/`.
+- **Écarts** : vue de page `slots_page` de la copie Réservations, qui écrit l'heure des créneaux.
+- **Questions ouvertes** : étapes, place d'`aria-current` (voir les décisions) ; pas de sélecteur d'heure ni de vue d'agenda pour le planning.

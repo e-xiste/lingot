@@ -3441,3 +3441,19 @@ Demande : sortir le contenu des fichiers téléversés de la base, vers un magas
 - Le ramasse-miettes d'un seau liste tout le préfixe à chaque passage : à revoir au-delà du million d'objets.
 - Un quota par compte ne suit pas le transfert de propriété d'une ligne : il compte l'auteur de l'action qui a rangé le fichier.
 - `demo/fil` n'a pas d'exemple nouveau : ses avatars et ses photos passent déjà par `as image(n)` et vont au magasin sans changer une ligne de la source.
+
+## Démos harmonisées : copies de démonstration et identité commune (10 décembre 2026)
+
+**Demande.** « Que les applications de démo soient visuellement sexy, harmonisées et utilisent les composants. »
+
+**Copies de démonstration.** `reference/reservations/` (spécification par l'exemple) et `examples/notes/` (exemple de la documentation MCP) restent gelés. Les démos en ligne servent des copies, `demo/reservations/app` et `demo/notes/app`, branchées dans `demo/Dockerfile`. Même schéma, mêmes vues, mêmes actions, mêmes règles et mêmes routes : les jeux `demo/seed/*` s'importent tels quels. Seuls changent `lingot.toml` (`[ui]`, `[i18n] languages = "fr"` pour écrire les dates en toutes lettres, `static/` retiré), les gabarits et un catalogue `messages/fr.toml`. Un seul écart hors gabarit : la vue de page `slots_page` de la copie Réservations rend aussi l'heure de chaque créneau écrite `09:15` (`label`), pour la grille de créneaux ; cette vue n'est pas exposée à l'API.
+
+**Identité retenue.** Une famille, un accent par sujet.
+- Socle : thème Aura, `dark = "auto"`, fond `surface-50` (sombre `surface-950`), panneaux blancs à `rounded-2xl` et filet `surface-200`.
+- Accent : indigo pour Fil (social), sarcelle (`teal`) pour l'Atelier (agenda et réservation), ambre pour Notes (le surligneur).
+- Typographie : titres en `font-serif` (pile système, Georgia) `font-semibold tracking-tight`, texte en sans-serif système ; le corps d'une note et la citation d'un message de Fil passent en serif, comme un texte à lire. Aucune police téléchargée.
+- Repères communs : un trait de 4 px de la couleur d'accent en haut de page, le poinçon (carré à l'initiale en serif) devant le nom, la même barre d'en-tête, le même pied de page.
+- Principe : une page, un panneau ; les lignes d'une liste (messages, comptes, notes, prestations, rappels, notifications) sont séparées par des filets dans ce panneau, plutôt qu'une pile de cartes.
+- Composants employés : menu de compte, tiroir de navigation sur mobile, dialogues de création et de suppression, onglets entre pages, fil d'Ariane, étapes, tableau de données avec tri et pagination, notifications, formulaires sans rechargement, champ Markdown, calendrier, liste filtrée, infobulle, état vide, avatars, étiquettes, jauge de progression, icônes.
+
+**Défaut relevé, non corrigé.** `ui="steps"` : la vérification admet `aria-current="step"` sur le `<span>` d'un `<li>`, mais la feuille ne marque l'étape que sur `li[aria-current='step']`. Les démos l'écrivent sur le `<li>`. À trancher : refuser l'autre place (E0517) ou l'accepter dans la feuille.
