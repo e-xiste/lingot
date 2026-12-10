@@ -52,7 +52,7 @@
       {{#if session.user_id}}
       <aside class="hidden w-72 shrink-0 flex-col gap-4 lg:flex print:hidden">
         <section class="overflow-hidden rounded-2xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
-          <div class="h-16 bg-primary-600 dark:bg-primary-900" aria-hidden="true"></div>
+          <div class="h-10 bg-primary-600 dark:bg-primary-900" aria-hidden="true"></div>
           <div class="flex flex-col gap-3 p-5">
             <a class="flex items-center gap-3 no-underline" href="/u/{{me.handle}}">{{#if me.has_avatar}}<img ui="avatar large circle" src="/u/{{me.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{me.handle}}</span>{{/if}}<span class="flex min-w-0 flex-col"><strong class="truncate font-serif text-lg text-surface-900 dark:text-surface-0">{{me.name}}</strong><span class="truncate text-sm text-surface-600 dark:text-surface-300">@{{me.handle}}</span></span></a>
           </div>

@@ -4,12 +4,13 @@
   <p class="text-surface-600 dark:text-surface-300">Qui lit et qui écrit dans « {{notebook.name}} ».</p>
 </div>
 <div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
-  <table ui="datatable" class="min-w-0 lg:col-span-2" aria-label="Membres du carnet">
+  <div class="min-w-0 lg:col-span-2">
+  <table ui="datatable" aria-label="Membres du carnet">
     <thead><tr><th>Adresse</th><th>Rôle</th><th><span class="sr-only">Action</span></th></tr></thead>
     <tbody>
       {{#each members.rows as m}}
       <tr>
-        <td><span class="flex items-center gap-3"><span ui="avatar circle" aria-hidden="true">{{m.email}}</span> <span class="break-all">{{m.email}}</span></span></td>
+        <td><span class="flex items-center gap-3"><span ui="avatar circle" aria-hidden="true">{{m.email}}</span> <span class="break-words">{{m.email}}</span></span></td>
         <td>{{#if m.role == 'owner'}}<span ui="tag contrast">Propriétaire</span>{{/if}}{{#if m.role == 'editor'}}<span ui="tag info">Écriture</span>{{/if}}{{#if m.role == 'reader'}}<span ui="tag secondary">Lecture</span>{{/if}}</td>
         <td class="text-right">
           {{#if m.role != 'owner'}}
@@ -25,6 +26,7 @@
       {{/each}}
     </tbody>
   </table>
+  </div>
   <section ui="card" aria-labelledby="invite-title">
     <h2 id="invite-title" class="font-serif text-lg font-semibold">Inviter</h2>
     <form lingot-action="invite_member" class="flex flex-col gap-4">

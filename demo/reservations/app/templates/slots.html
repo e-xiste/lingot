@@ -28,7 +28,7 @@
       <button ui="button outlined" data-testid="slots-submit"><svg ui="icon search"></svg> Voir les créneaux</button>
     </form>
   </section>
-  <section class="flex flex-col gap-4 lg:col-span-2" aria-labelledby="slots-title">
+  <section class="flex min-w-0 flex-col gap-4 lg:col-span-2" aria-labelledby="slots-title">
     <h2 id="slots-title" class="flex flex-wrap items-baseline gap-x-3 font-serif text-xl font-semibold">{{t 'date' d=r.day}} <span class="font-sans text-base font-normal text-surface-600 dark:text-surface-300">avec {{r.staff_name}}</span></h2>
     {{#if request.error}}
     <p ui="message error" data-testid="form-error">Jour ou mécanicien mal écrit.</p>
