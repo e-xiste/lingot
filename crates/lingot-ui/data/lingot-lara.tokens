@@ -1,3 +1,10 @@
 # Écarts de Lingot au préréglage Lara d'ExhaustiveUI (tranche 4, 9 décembre 2026).
 # Lus après lara.tokens et lingot.tokens, même format. Chaque écart est noté
 # dans docs/08-decisions.md (« Composants d'interface, tranche 4 »).
+# Focus des onglets et de l'accordéon (rapport n° 60, M7) : Lara le dessine
+# par un halo (`box-shadow`), que l'onglet courant recouvre de sa barre.
+# Lingot garde le contour intérieur de 2 px (rapport n° 47, B10), visible.
+c accordion.header.focus.ring.style solid
+c accordion.header.focus.ring.color {primary.color}
+c tabs.tab.focus.ring.style solid
+c tabs.tab.focus.ring.color {primary.color}

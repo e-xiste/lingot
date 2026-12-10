@@ -1165,7 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F E R S L MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 K1 K2 F E R S L MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1212,6 +1212,93 @@ await test("W2 at 320 px the header buttons are at least 24 px and clip nothing"
     eq(r, [], "small, clipped or outside buttons");
     const title = await page.eval(`(() => { const a = document.querySelector("header a[href='/']:not(.ui-button)"); return a.getBoundingClientRect().width > 24; })()`);
     eq(title, true, "the title keeps its icon in view");
+  });
+});
+
+// ---- K : rapport n° 60, M6, M7, M9 (10 décembre 2026) ----
+// Le focus clavier se voit sur tout élément focalisable de la vitrine, dans
+// les quatre thèmes, en clair et en sombre : un contour d'au moins 1 px
+// d'une couleur non transparente, ou une ombre que le focus fait naître, sur
+// l'élément, son `<label>` ou son parent (une case cachée dans un bouton à
+// choix), ou un enfant (l'épingle d'un marqueur de carte). Les transitions sont menées à leur fin avant la lecture.
+const focusProbe = `(async () => {
+  const alpha = (c) => { const m = /rgba?\\(([^)]+)\\)/.exec(c); if (!m) return c === "transparent" ? 0 : 1; const p = m[1].split(/[ ,\\/]+/); return p.length > 3 ? Number(p[3]) : 1; };
+  const settle = () => { for (const a of document.getAnimations()) { try { if (a.constructor.name === "CSSTransition") a.finish(); } catch {} } };
+  const ring = (x, off) => { const c = getComputedStyle(x); if (Number(c.opacity) === 0) return false; if (c.outlineStyle === "auto") return true; if (c.outlineStyle !== "none" && parseFloat(c.outlineWidth) >= 1 && alpha(c.outlineColor) > 0) return true; return c.boxShadow !== "none" && c.boxShadow !== off; };
+  const d = (e) => { const cls = (x) => (typeof x.className === "string" ? x.className : "").trim().split(/\\s+/).filter((c) => c.startsWith("ui-")).map((c) => "." + c).join(""); const p = e.parentElement; return (p && cls(p) ? p.tagName.toLowerCase() + cls(p) + " > " : "") + e.tagName.toLowerCase() + (e.tagName === "INPUT" ? "[" + e.type + "]" : "") + cls(e); };
+  const bad = new Set(); let n = 0;
+  if (document.activeElement) document.activeElement.blur();
+  settle();
+  for (const e of document.querySelectorAll('a[href],button,input:not([type=hidden]),select,textarea,summary,[tabindex="0"],[contenteditable]')) {
+    if (e.disabled || e.closest("[inert]") || !e.checkVisibility({ visibilityProperty: true })) continue;
+    const chain = [e, e.closest("label"), e.parentElement, ...e.children].filter(Boolean);
+    const off = chain.map((x) => getComputedStyle(x).boxShadow);
+    e.focus({ preventScroll: true });
+    if (document.activeElement !== e || !e.matches(":focus-visible")) continue;
+    settle();
+    n++;
+    if (!chain.some((x, i) => ring(x, off[i]))) bad.add(d(e));
+    e.blur();
+    settle();
+  }
+  return { n, bad: [...bad] };
+})()`;
+const pagesOfFocus = [...pagesOfShowcase, "/map"];
+await test("K1 the keyboard focus shows on every focusable element, four themes, light and dark", async () => {
+  ok(shown, "showcase served");
+  const sc0 = `http://127.0.0.1:${showcase.port}`;
+  const faults = [];
+  let total = 0;
+  try {
+    for (const theme of ["aura", "lara", "material", "nora"]) {
+      await page.goto(`${sc0}/_lingot/theme/${theme}?then=/`);
+      for (const dark of [false, true]) {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+        for (const p of pagesOfFocus) {
+          await page.goto(sc0 + p);
+          // Le focus posé par script n'est « visible » qu'après une touche.
+          await page.key("Tab");
+          const r = await page.eval(focusProbe);
+          total += r.n;
+          for (const b of r.bad) faults.push(`${theme} ${dark ? "dark" : "light"} ${p}: ${b}`);
+        }
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(`${sc0}/_lingot/theme/aura?then=/`);
+  }
+  eq(faults, [], "elements without a visible focus");
+  ok(total > 800, `only ${total} elements probed`);
+});
+// M9 : des données longues, sans espace, ne font pas défiler la page à
+// 360 px. Le texte de chaque composant qui en porte un est remplacé par un
+// mot de 600 lettres, et un groupe de boutons reçoit deux longs libellés.
+await test("K2 at 360 px a 600-letter word in any component does not widen the page", async () => {
+  ok(shown, "showcase served");
+  await edge(360, 800, async () => {
+    const wide = [];
+    for (const p of ["/layout", "/", "/countries/1"]) {
+      await page.goto(`http://127.0.0.1:${showcase.port}${p}`);
+      const before = await page.eval(`document.documentElement.scrollWidth`);
+      const r = await page.eval(`(() => {
+        const long = "W".repeat(600);
+        const sel = ".ui-chip, .ui-badge, legend, .ui-selectbutton > label, .ui-togglebutton, .ui-panel > header > *, .ui-toolbar .ui-button, .ui-inputgroup > span, .ui-inputgroup > .ui-button, .ui-buttongroup .ui-button, .ui-divider, .ui-floatlabel > span, .ui-iftalabel > span, .ui-tree summary, .ui-tree a, .ui-timeline > li, .ui-label, .ui-datatable-stack td, .ui-card p, .ui-tag, .ui-message p";
+        let n = 0;
+        for (const e of document.querySelectorAll(sel)) {
+          const w = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+          const texts = [];
+          while (w.nextNode()) if (w.currentNode.nodeValue.trim()) texts.push(w.currentNode);
+          if (texts.length) { texts[0].nodeValue = long; n++; }
+        }
+        for (const td of document.querySelectorAll(".ui-datatable-stack td[data-label]")) td.dataset.label = "Unbreakablecolumnlabel";
+        for (const b of document.querySelectorAll(".ui-buttongroup .ui-button")) if (!b.classList.contains("ui-button-icon-only")) b.append(" with a rather long label");
+        return [n, document.documentElement.scrollWidth, document.documentElement.clientWidth];
+      })()`);
+      if (before > 360 || r[1] > r[2]) wide.push(`${p}: ${before} then ${r[1]} > ${r[2]} (${r[0]} texts)`);
+      if (p === "/layout") ok(r[0] > 20, `only ${r[0]} texts replaced on /layout`);
+    }
+    eq(wide, [], "pages wider than the window");
   });
 });
 
