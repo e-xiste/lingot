@@ -95,6 +95,47 @@ pub fn parse_hex(s: &str) -> Option<Sha> {
 /// Lecture d'un objet, ou d'une partie.
 pub type ObjectRead = Box<dyn Read + Send>;
 
+/// La marque d'un objet d'un magasin local : elle change dès que le fichier
+/// est modifié ou remplacé (rapport n° 59, M1). Une vérification
+/// d'empreinte retenue avec une marque ne vaut que tant que l'objet la
+/// porte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub len: u64,
+    /// Dernière écriture du contenu, en nanosecondes Unix.
+    pub modified: i128,
+    /// Dernier changement de l'inode (contenu ou attributs) : `utimes` ne
+    /// le remet pas en arrière. 0 hors d'Unix.
+    pub changed: i128,
+    /// Numéro d'inode : un fichier renommé par-dessus en a un autre. 0 hors
+    /// d'Unix.
+    pub inode: u64,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Option<Stamp> {
+        let m = std::fs::metadata(path).ok()?;
+        let modified = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as i128);
+        #[cfg(unix)]
+        let (changed, inode) = {
+            use std::os::unix::fs::MetadataExt;
+            (m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128, m.ino())
+        };
+        #[cfg(not(unix))]
+        let (changed, inode) = (0, 0);
+        Some(Stamp {
+            len: m.len(),
+            modified,
+            changed,
+            inode,
+        })
+    }
+}
+
 /// Un magasin d'objets. Toutes les opérations sont bloquantes : le serveur
 /// les appelle hors de ses fils asynchrones.
 pub trait ObjectStore: Send + Sync {
@@ -123,6 +164,11 @@ pub trait ObjectStore: Send + Sync {
     fn list(&self, f: &mut dyn FnMut(Sha, i64) -> bool) -> io::Result<()>;
     /// Racine d'un magasin local (sauvegarde par liens) ; `None` ailleurs.
     fn local_root(&self) -> Option<&Path> {
+        None
+    }
+    /// La marque de l'objet (magasin local) ; `None` s'il manque, ou si le
+    /// magasin n'en a pas.
+    fn stamp(&self, _sha: &Sha) -> Option<Stamp> {
         None
     }
 }
@@ -275,6 +321,10 @@ impl ObjectStore for LocalObjects {
 
     fn local_root(&self) -> Option<&Path> {
         Some(&self.root)
+    }
+
+    fn stamp(&self, sha: &Sha) -> Option<Stamp> {
+        Stamp::of(&self.path_of(sha))
     }
 }
 
@@ -1015,6 +1065,74 @@ pub fn verify(r: &impl Reader, objects: &dyn ObjectStore, deep: bool) -> Result<
         }
     }
     Ok((all.len() as u64, damaged))
+}
+
+/// Une ligne qui porte un objet : sa table, son identifiant, la colonne
+/// `file` et le nom du fichier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub table: String,
+    pub id: u64,
+    pub column: String,
+    pub name: String,
+}
+
+/// Les lignes qui portent chacun des objets `shas` (rapport n° 59, M2 :
+/// `storage verify` ne nommait que l'empreinte). Un historique ne porte pas
+/// de contenu : il n'est pas parcouru.
+pub fn holders(
+    r: &impl Reader,
+    schema: &crate::schema::Schema,
+    shas: &[Sha],
+) -> Result<HashMap<Sha, Vec<Holder>>, StoreError> {
+    let mut out: HashMap<Sha, Vec<Holder>> = HashMap::new();
+    if shas.is_empty() {
+        return Ok(out);
+    }
+    // Les références qui mènent à l'un de ces objets.
+    let mut refs: HashMap<u64, Sha> = HashMap::new();
+    r.scan(TREE_FILE_REFS, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+        if let (Ok(id), Some(f)) = (<[u8; 8]>::try_from(k), FileRef::decode(v))
+            && shas.contains(&f.sha)
+        {
+            refs.insert(u64::from_be_bytes(id), f.sha);
+        }
+        Ok(true)
+    })?;
+    for t in &schema.tables {
+        if crate::schema::history_base(&t.name).is_some() {
+            continue;
+        }
+        let cols: Vec<usize> = (0..t.cols.len())
+            .filter(|c| t.cols[*c].ty == crate::value::ColType::File)
+            .collect();
+        if cols.is_empty() {
+            continue;
+        }
+        r.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, row| {
+            let Ok(key) = <[u8; 8]>::try_from(k) else {
+                return Ok(true);
+            };
+            let id = u64::from_be_bytes(key);
+            if !t.layout.is_well_formed(row) {
+                return Ok(true);
+            }
+            for &c in &cols {
+                if let crate::value::Value::File(f) = t.layout.get(row, id, c)
+                    && let Some(sha) = refs.get(&f.blob)
+                {
+                    out.entry(*sha).or_default().push(Holder {
+                        table: t.name.clone(),
+                        id,
+                        column: t.cols[c].name.to_string(),
+                        name: f.name.to_string(),
+                    });
+                }
+            }
+            Ok(true)
+        })?;
+    }
+    Ok(out)
 }
 
 /// Ce que la migration a déplacé.

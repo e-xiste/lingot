@@ -106,7 +106,7 @@ fn multipart(parts: &[Part]) -> Vec<u8> {
     out
 }
 
-const TOML: &str = "name = \"obj\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/o.redb\"\n[uploads]\nmax_file_bytes = 4000000\n";
+const TOML: &str = "name = \"obj\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/o.redb\"\n[uploads]\nmax_file_bytes = ";
 
 const SOURCE: &str = "
 table docs (
@@ -163,10 +163,15 @@ impl Drop for Served {
 }
 
 async fn start(name: &str, quota: Quota) -> Served {
+    start_app(name, quota, 4_000_000).await
+}
+
+/// `max_file` : `[uploads] max_file_bytes`.
+async fn start_app(name: &str, quota: Quota, max_file: usize) -> Served {
     let dir = std::env::temp_dir().join(format!("lingot-web-r59-app-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("templates")).unwrap();
-    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("lingot.toml"), format!("{TOML}{max_file}\n")).unwrap();
     std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
     for (file, html) in TEMPLATES {
         std::fs::write(dir.join("templates").join(file), html).unwrap();
@@ -634,4 +639,162 @@ async fn m3_replacing_a_file_near_the_quota_is_accepted() {
     // Le quota vaut toujours : un second fichier ne tient pas.
     let done = add(s.port, &ana, "c.bin", &content(MIB, 3)).await;
     assert_eq!(done.error(), Some("quota_exceeded"), "{}", done.head);
+}
+
+/// Ouvre un téléchargement et n'en lit que la ligne de statut : le tampon
+/// de réception est petit, le serveur ne peut bientôt plus rien écrire.
+async fn stall(port: u16, path: &str, cookie: &str) -> (u16, tokio::net::TcpStream) {
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_recv_buffer_size(4096).unwrap();
+    let mut s = socket.connect(([127, 0, 0, 1], port).into()).await.unwrap();
+    let req = format!("GET {path} HTTP/1.1\r\nhost: localhost:{port}\r\ncookie: {cookie}\r\n\r\n");
+    s.write_all(req.as_bytes()).await.unwrap();
+    let mut line = [0u8; 12];
+    s.read_exact(&mut line).await.unwrap();
+    let status = std::str::from_utf8(&line[9..12]).unwrap().parse().unwrap();
+    (status, s)
+}
+
+/// G3 : des lecteurs qui ne lisent pas ne tiennent aucun fil du serveur, et
+/// leur nombre est borné par client. Avant : un fil bloquant par
+/// téléchargement, tenu tant que le client ne lisait pas ; le réservoir
+/// épuisé, plus aucun envoi ni téléchargement n'aboutissait. Ici le
+/// réservoir n'a que quatre fils.
+#[test]
+fn g3_slow_readers_hold_no_thread_and_are_bounded_per_client() {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(4)
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(async {
+        let s = start_app("g3", Quota::default(), 40_000_000).await;
+        let ana = signup(s.port, "ana@example.org").await;
+        let big = content(24 * MIB, 7);
+        let done = add(s.port, &ana, "big.bin", &big).await;
+        assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+        let mut stalled = Vec::new();
+        for i in 0..lingot_web::serve::PER_CLIENT {
+            let (status, conn) = stall(s.port, "/docs/1", &ana).await;
+            assert_eq!(status, 200, "reader {i}");
+            stalled.push(conn);
+        }
+        // Le suivant est refusé tout de suite, sans rien lire du magasin.
+        let over = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+        assert_eq!(over.status, 503, "{}", over.head);
+        assert_eq!(over.header("retry-after"), Some("5"));
+        assert!(over.text().contains("busy"), "{}", over.text());
+        // `HEAD` et 304 ne prennent pas de place.
+        let head = send(s.port, "HEAD", "/docs/1", &[("cookie", &ana)], b"").await;
+        assert_eq!(head.status, 200, "{}", head.head);
+        let etag = head.header("etag").unwrap().to_string();
+        let fresh = send(
+            s.port,
+            "GET",
+            "/docs/1",
+            &[("cookie", &ana), ("if-none-match", &etag)],
+            b"",
+        )
+        .await;
+        assert_eq!(fresh.status, 304, "{}", fresh.head);
+        // Un envoi, qui a besoin d'un fil bloquant pour ranger son fichier,
+        // aboutit pendant que tous ces lecteurs attendent.
+        let small = content(100_000, 8);
+        let done = tokio::time::timeout(Duration::from_secs(20), add(s.port, &ana, "small.bin", &small))
+            .await
+            .expect("an upload is stuck behind slow readers");
+        assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+        // Les lecteurs partis, leurs places sont rendues.
+        drop(stalled);
+        let mut got = None;
+        for _ in 0..500 {
+            let r = send(s.port, "GET", "/docs/2", &[("cookie", &ana)], b"").await;
+            if r.status == 200 {
+                got = Some(r);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(got.expect("the slots were not given back").body == small);
+        let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+        assert!(whole.status == 200 && whole.body == big, "{}", whole.head);
+    });
+}
+
+fn alter(s: &Served, bytes: &[u8], at: u64) -> u8 {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let path = LocalObjects::beside(&s.dir.join("db.redb")).path_of(&sha256(bytes));
+    let mut f = std::fs::OpenOptions::new().read(true).write(true).open(path).unwrap();
+    let mut old = [0u8; 1];
+    f.seek(SeekFrom::Start(at)).unwrap();
+    f.read_exact(&mut old).unwrap();
+    f.seek(SeekFrom::Start(at)).unwrap();
+    f.write_all(&[old[0] ^ 0xff]).unwrap();
+    f.sync_all().unwrap();
+    old[0]
+}
+
+/// M1 : une plage d'un objet altéré après sa vérification n'est plus
+/// servie. Avant : l'empreinte vérifiée une fois était retenue pour
+/// toujours, et la plage servait les octets faux (206), même après une
+/// lecture entière qui avait vu le défaut.
+#[tokio::test(flavor = "multi_thread")]
+async fn m1_a_range_of_an_object_altered_after_its_check_is_cut() {
+    let s = start_app("m1", Quota::default(), 40_000_000).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    // Plus grand que `VERIFY_FIRST` : vérifié au passage quand il est lu en
+    // entier.
+    let big = content(5 * MIB, 3);
+    let done = add(s.port, &ana, "big.bin", &big).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let range = |r: &'static str| {
+        let (port, ana) = (s.port, ana.clone());
+        async move { send(port, "GET", "/docs/1", &[("cookie", &ana), ("range", r)], b"").await }
+    };
+    let first = range("bytes=0-9").await;
+    assert_eq!((first.status, first.body.as_slice()), (206, &big[..10]));
+    // Un octet changé sur le disque, après la vérification.
+    alter(&s, &big, 500_000);
+    let part = range("bytes=499990-500009").await;
+    assert!(part.body.is_empty(), "altered bytes were served: {:?}", part.body);
+    // La lecture entière est coupée avant sa fin, et la plage reste coupée.
+    let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert!(whole.body.len() < big.len(), "{}", whole.body.len());
+    let part = range("bytes=499990-500009").await;
+    assert!(part.body.is_empty(), "{:?}", part.body);
+    let clean = range("bytes=0-9").await;
+    assert!(clean.body.is_empty(), "a range of a damaged object was served");
+    // L'objet remis en état est servi de nouveau.
+    alter(&s, &big, 500_000);
+    let part = range("bytes=499990-500009").await;
+    assert_eq!((part.status, part.body.as_slice()), (206, &big[499_990..500_010]));
+    let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert!(whole.status == 200 && whole.body == big);
+}
+
+/// m1 : rien d'un petit objet altéré ne part. Avant : 92 % d'un fichier de
+/// 3 Mio, octet altéré compris, étaient livrés avant la coupure.
+#[tokio::test(flavor = "multi_thread")]
+async fn m1_nothing_of_a_small_damaged_object_is_sent() {
+    let s = start("m1-small", Quota::default()).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let doc = content(3 * MIB, 5);
+    let done = add(s.port, &ana, "a.bin", &doc).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    alter(&s, &doc, 1000);
+    let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert!(
+        whole.body.is_empty(),
+        "{} bytes of a damaged object were sent",
+        whole.body.len()
+    );
+    alter(&s, &doc, 1000);
+    let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert!(whole.status == 200 && whole.body == doc);
+    // Vérifié, puis altéré : la lecture entière suivante ne livre rien non
+    // plus.
+    alter(&s, &doc, 2 * MIB as u64);
+    let whole = send(s.port, "GET", "/docs/1", &[("cookie", &ana)], b"").await;
+    assert!(whole.body.is_empty(), "{}", whole.body.len());
 }

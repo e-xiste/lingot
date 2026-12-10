@@ -391,6 +391,8 @@ pub struct App {
     /// Budget de mémoire des envois de fichiers en cours
     /// (`upload_budget_kib`), par envoyeur (compte, sinon client).
     uploads: crate::uploads::Uploads,
+    /// Téléchargements de fichiers en cours (rapport n° 59, G3).
+    downloads: Arc<crate::serve::Downloads>,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -1161,6 +1163,7 @@ fn object_response(
     image: bool,
     shared: bool,
     head: bool,
+    slot: impl FnOnce() -> Option<crate::serve::Slot>,
 ) -> Resp {
     let etag = format!("\"{}\"", lingot_store::objects::hex(&sha));
     let fresh = etag_matches(headers, &etag);
@@ -1229,9 +1232,31 @@ fn object_response(
     if head || len == 0 {
         return r;
     }
-    let rx = crate::serve::stream(source, sha, size, start, len);
+    // Un corps va partir : une place parmi les téléchargements en cours de
+    // ce client et de ce compte (rapport n° 59, G3), tenue jusqu'à sa fin.
+    let slot = match &source {
+        crate::serve::Source::Store(_) => match slot() {
+            Some(s) => Some(s),
+            None => return downloads_busy(),
+        },
+        crate::serve::Source::Memory(_) => None,
+    };
+    let rx = crate::serve::stream(source, sha, size, start, len, slot);
     r.extensions_mut().insert(crate::csv::Streamed::new(rx));
     r
+}
+
+/// Trop de téléchargements en cours pour ce client, ce compte ou ce
+/// serveur : 503 `busy`.
+fn downloads_busy() -> Resp {
+    let mut resp = error_why(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "busy",
+        "too many files are being downloaded at once by this client or this account: retry in a few seconds",
+    );
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+    resp
 }
 
 /// Paramètres d'une route `GET` : segments du chemin, puis chaîne de requête.
@@ -1991,6 +2016,7 @@ impl App {
             limiter: Mutex::new(LoginLimiter::default()),
             ref_limiter: Mutex::new(ReferenceLimiter::default()),
             uploads: crate::uploads::Uploads::new(upload_budget),
+            downloads: crate::serve::Downloads::new(),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -3430,7 +3456,9 @@ impl App {
             }
             Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
-        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head)
+        let downloads = &self.downloads;
+        let slot = || downloads.start(client.user, peer);
+        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head, slot)
     }
 
     /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la
