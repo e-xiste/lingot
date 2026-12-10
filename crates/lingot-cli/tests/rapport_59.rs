@@ -96,6 +96,16 @@ fn m4_an_import_over_the_application_quota_is_refused() {
         said.contains("0 file reference(s), 0 distinct object(s), 0 bytes"),
         "{said}"
     );
+    // Rapport n° 60, m12 : l'import refusé ne laisse aucun objet dans le
+    // magasin (avant : 4 objets et 8,7 Mo restaient).
+    let left: usize = std::fs::read_dir(app.0.join("data/.p.redb.objects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|d| d.file_name().len() == 2)
+        .map(|d| std::fs::read_dir(d.path()).map_or(0, |f| f.count()))
+        .sum();
+    assert_eq!(left, 0);
     // Sous le quota : le même contenu deux fois ne compte qu'une fois.
     let app = write_app("m4-ok", "[storage]\nmax_bytes = 100\n");
     seed(&app, &[PNG, PNG]);
@@ -179,8 +189,14 @@ fn m2_a_damaged_object_is_named_skipped_on_demand_and_restored() {
         "{said}"
     );
     assert!(app.0.join("partial.redb").exists());
+    // Rapport n° 60, m10 (règle changée le 10 décembre 2026) : une
+    // sauvegarde partielle n'est plus dite intacte.
     let out = lingot(&app, &["verify-backup", "partial.redb"]);
-    assert!(out.status.success(), "{}", text(&out));
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("is readable but partial"), "{said}");
+    assert!(said.contains("error[backup_partial]"), "{said}");
+    assert!(!said.contains("is intact"), "{said}");
     // Rien à laisser de côté : la même commande sort en 0.
     let fine = write_app("m2-fine", "");
     seed(&fine, &[PNG]);
@@ -199,9 +215,22 @@ fn m2_a_damaged_object_is_named_skipped_on_demand_and_restored() {
 
     // La sauvegarde partielle se restaure ; l'objet qu'elle n'a pas reste
     // nommé par `verify`.
+    // Rapport n° 60, m10 (règle changée le 10 décembre 2026) : la
+    // restauration le dit et sort en 2, au lieu de 0 sans un mot.
     std::fs::remove_file(&object).unwrap();
     let out = lingot(&app, &["restore", "app", "partial.redb"]);
-    assert!(out.status.success(), "{}", text(&out));
+    let said = text(&out);
+    assert_eq!(out.status.code(), Some(2), "{said}");
+    assert!(said.contains("error[backup_partial]"), "{said}");
+    assert!(
+        said.contains("is NOT in this backup and not in the object store (table `profiles`, row 1"),
+        "{said}"
+    );
+    // Par-dessus un magasin qui a l'objet : rien ne manque, code 0.
+    std::fs::write(&object, PNG).unwrap();
+    let out = lingot(&app, &["restore", "app", "partial.redb"]);
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out));
+    std::fs::remove_file(&object).unwrap();
     let out = lingot(&app, &["storage", "app", "verify"]);
     let said = text(&out);
     assert_eq!(out.status.code(), Some(1), "{said}");

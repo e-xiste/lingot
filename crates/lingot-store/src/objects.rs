@@ -417,6 +417,7 @@ impl Spool {
     /// Un fichier d'attente neuf dans `dir` (créé en `0700` s'il manque),
     /// `0600`, jamais par-dessus un autre.
     pub fn create(dir: &Path, limit: u64) -> io::Result<Spool> {
+        boot();
         crate::backup::create_private_dir(dir)?;
         let n = SPOOL_SEQ.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
@@ -665,8 +666,8 @@ pub fn link(w: &WriteTx, reference: u64, f: FileRef, quota: &Quota, raw: bool) -
 }
 
 /// Retire la référence `reference` : une référence de moins pour son objet
-/// (l'objet sans référence attend le ramasse-miettes), sa taille rendue au
-/// compte. Un contenu d'avant le magasin (arbre `files`) est supprimé.
+/// (l'objet sans référence est retiré du magasin dès que la transaction est
+/// validée durablement, `reap`), sa taille rendue au compte. Un contenu d'avant le magasin (arbre `files`) est supprimé.
 pub fn unlink(w: &WriteTx, reference: u64) -> Result<(), StoreError> {
     let key = id_key(reference);
     let mut buf = Vec::new();
@@ -682,6 +683,9 @@ pub fn unlink(w: &WriteTx, reference: u64) -> Result<(), StoreError> {
         let refs = u64_at(&buf, 0);
         let size = u64_at(&buf, 8);
         if refs <= 1 {
+            // Dernière référence : l'objet part dès la validation (rapport
+            // n° 60, G1), pas au ramasse-miettes.
+            w.orphaned(f.sha);
             w.del(TREE_OBJECTS, &f.sha)?;
             let total = read_u64(w, TREE_META, KEY_TOTAL)?.saturating_sub(size);
             w.put(TREE_META, KEY_TOTAL, &total.to_le_bytes())?;
@@ -825,9 +829,27 @@ enum Slot {
 #[derive(Default)]
 pub struct Inflight {
     map: Mutex<HashMap<Sha, Slot>>,
-    /// Tenu en lecture par une sauvegarde qui recopie les objets, en
-    /// écriture par le ramasse-miettes : jamais les deux à la fois.
+    /// Tenu **en écriture** par une sauvegarde qui recopie les objets, **en
+    /// lecture** par tout ce qui retire un objet (ramasse-miettes, retrait
+    /// immédiat) : jamais une sauvegarde et un retrait à la fois, mais
+    /// autant de retraits ensemble qu'il en vient (rapport n° 60, G2 : un
+    /// verrou exclusif entre retraits en faisait abandonner un sur trois).
     pause: RwLock<()>,
+    /// Objets qui ont perdu leur dernière référence, à retirer (`reap`).
+    orphans: Mutex<Orphans>,
+    /// Appelé quand `orphans` reçoit de quoi retirer : le serveur y lance
+    /// `reap` hors du fil d'écriture.
+    wake: RwLock<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+#[derive(Default)]
+struct Orphans {
+    /// À retirer maintenant.
+    ready: std::collections::HashSet<Sha>,
+    /// Déréférencés par une transaction validée sans `fsync` : après une
+    /// panne, la base peut revenir à l'état où elle les référence encore.
+    /// Ils attendent la validation durable suivante.
+    parked: Vec<Sha>,
 }
 
 /// Place d'un envoi en cours : rendue en la lâchant.
@@ -901,9 +923,133 @@ impl Inflight {
         }
     }
 
-    /// Une sauvegarde recopie les objets : le ramasse-miettes attend.
-    pub fn pause(&self) -> std::sync::RwLockReadGuard<'_, ()> {
-        self.pause.read().unwrap_or_else(|p| p.into_inner())
+    /// Une sauvegarde recopie les objets : aucun objet n'est retiré tant
+    /// que la garde vit.
+    pub fn pause(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
+        self.pause.write().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Des objets ont perdu leur dernière référence dans une transaction
+    /// validée. `durable` : validée avec `fsync` ; sinon ils attendent la
+    /// validation durable suivante.
+    pub(crate) fn orphaned(&self, shas: Vec<Sha>, durable: bool) {
+        let wake = {
+            let mut o = self.orphans.lock().unwrap_or_else(|p| p.into_inner());
+            if durable {
+                let parked = std::mem::take(&mut o.parked);
+                o.ready.extend(parked);
+                o.ready.extend(shas);
+            } else {
+                o.parked.extend(shas);
+            }
+            durable && !o.ready.is_empty()
+        };
+        if wake && let Some(f) = &*self.wake.read().unwrap_or_else(|p| p.into_inner()) {
+            f();
+        }
+    }
+
+    /// Un objet à réexaminer au prochain `reap` (place rendue sans que
+    /// l'objet ait été référencé, retrait remis pendant une sauvegarde).
+    pub fn orphan(&self, sha: Sha) {
+        self.orphans.lock().unwrap_or_else(|p| p.into_inner()).ready.insert(sha);
+    }
+
+    /// Ce que le serveur lance quand des objets sont à retirer.
+    pub fn on_orphans(&self, wake: Box<dyn Fn() + Send + Sync>) {
+        *self.wake.write().unwrap_or_else(|p| p.into_inner()) = Some(wake);
+    }
+
+    /// Objets en attente de retrait.
+    pub fn orphans(&self) -> usize {
+        let o = self.orphans.lock().unwrap_or_else(|p| p.into_inner());
+        o.ready.len() + o.parked.len()
+    }
+}
+
+/// Retire du magasin les objets qui ont perdu leur dernière référence
+/// (rapport n° 60, G1) : une ligne supprimée ou un fichier remplacé rend
+/// ses octets tout de suite, et un compte sous son quota ne remplit plus le
+/// disque en envoyant puis en supprimant. Même protocole que `collect` :
+/// l'objet est marqué, la base relue, puis il est retiré ; un envoi du même
+/// contenu qui le trouve marqué attend et le range de nouveau. Un objet
+/// qu'un envoi tient, ou tout objet pendant une sauvegarde qui recopie le
+/// magasin, reste dans la file : il est repris à l'appel suivant, et par le
+/// ramasse-miettes en dernier recours. Rend le nombre d'objets retirés.
+pub fn reap(store: &Store, objects: &dyn ObjectStore) -> Result<u64, StoreError> {
+    let inflight = store.inflight();
+    let Ok(_shared) = inflight.pause.try_read() else {
+        return Ok(0);
+    };
+    let todo: Vec<Sha> = {
+        let mut o = inflight.orphans.lock().unwrap_or_else(|p| p.into_inner());
+        o.ready.drain().collect()
+    };
+    let mut removed = 0;
+    let mut failure = None;
+    for sha in todo {
+        if failure.is_some() {
+            inflight.orphan(sha);
+            continue;
+        }
+        match reap_one(store, objects, &inflight, &sha) {
+            Ok(Reaped::Removed) => removed += 1,
+            Ok(Reaped::Referenced) => {}
+            // Tenu par un envoi : celui-ci le référencera, ou rendra sa
+            // place et le remettra dans la file.
+            Ok(Reaped::Held) => {}
+            Err(e) => {
+                inflight.orphan(sha);
+                failure = Some(e);
+            }
+        }
+    }
+    match failure {
+        Some(e) => Err(e),
+        None => Ok(removed),
+    }
+}
+
+enum Reaped {
+    Removed,
+    Referenced,
+    Held,
+}
+
+fn reap_one(store: &Store, objects: &dyn ObjectStore, inflight: &Inflight, sha: &Sha) -> Result<Reaped, StoreError> {
+    if !inflight.begin_delete(sha) {
+        return Ok(Reaped::Held);
+    }
+    // Relue après la marque : une action validée entre-temps a rendu sa
+    // place, mais sa référence est dans la base.
+    let referenced = store.read().and_then(|r| r.contains(TREE_OBJECTS, sha));
+    let outcome = match referenced {
+        Ok(false) => objects.delete(sha).map(|_| Reaped::Removed).map_err(StoreError::from),
+        Ok(true) => Ok(Reaped::Referenced),
+        Err(e) => Err(e),
+    };
+    inflight.end_delete(sha);
+    outcome
+}
+
+/// Rend la place `hold` et retire son objet si plus rien ne le référence ni
+/// ne le tient : la sortie de tout envoi, que son action ait écrit ou non.
+/// Pendant une sauvegarde, le retrait est remis (`reap`).
+pub fn release(store: &Store, objects: &dyn ObjectStore, hold: Hold) -> Result<bool, StoreError> {
+    let inflight = hold.owner.clone();
+    let sha = hold.sha;
+    drop(hold);
+    let Ok(_shared) = inflight.pause.try_read() else {
+        inflight.orphan(sha);
+        return Ok(false);
+    };
+    match reap_one(store, objects, &inflight, &sha) {
+        Ok(Reaped::Removed) => Ok(true),
+        Ok(_) => Ok(false),
+        Err(e) => {
+            inflight.orphan(sha);
+            Err(e)
+        }
     }
 }
 
@@ -911,37 +1057,13 @@ impl Inflight {
 /// référence et qu'aucun autre envoi ne le tient (rapport n° 59, G2) :
 /// l'objet d'une action refusée, ou d'une action qui n'a rien écrit, ne
 /// reste pas sur le disque jusqu'au ramasse-miettes. La place est rendue
-/// dans tous les cas. Même protocole que `collect` : l'objet est marqué, la
-/// base relue, puis il est retiré ; un envoi du même contenu qui le trouve
-/// marqué attend et le range de nouveau. Pendant une sauvegarde qui recopie
-/// les objets, rien n'est retiré (le ramasse-miettes s'en chargera). Rend
-/// vrai si l'objet a été retiré.
-///
-/// À n'appeler que pour un objet que cet envoi a lui-même créé : un objet
-/// déjà là peut être celui d'un envoi d'un autre processus (passation).
+/// dans tous les cas. Même protocole que `collect` (voir `release`, que
+/// ceci appelle). Rapport n° 60, G2 : le retrait n'est plus abandonné quand
+/// un autre retrait est en cours (ils se font ensemble) ; pendant une
+/// sauvegarde qui recopie les objets, il est remis dans la file de `reap`.
+/// Rend vrai si l'objet a été retiré.
 pub fn discard(store: &Store, objects: &dyn ObjectStore, hold: Hold) -> Result<bool, StoreError> {
-    let inflight = hold.owner.clone();
-    let sha = hold.sha;
-    let Ok(_paused) = inflight.pause.try_write() else {
-        return Ok(false);
-    };
-    {
-        let mut m = inflight.lock();
-        if m.get(&sha) != Some(&Slot::Uses(1)) {
-            return Ok(false);
-        }
-        m.insert(sha, Slot::Deleting);
-    }
-    // La place n'est plus comptée : la marque la remplace.
-    drop(hold);
-    let referenced = store.read().and_then(|r| r.contains(TREE_OBJECTS, &sha));
-    let outcome = match referenced {
-        Ok(false) => objects.delete(&sha).map(|_| true).map_err(StoreError::from),
-        Ok(true) => Ok(false),
-        Err(e) => Err(e),
-    };
-    inflight.end_delete(&sha);
-    outcome
+    release(store, objects, hold)
 }
 
 /// Délai avant qu'un objet sans référence soit retiré : un envoi en cours
@@ -992,6 +1114,44 @@ pub fn sweep_spools(dir: &Path) -> u64 {
     removed
 }
 
+/// L'instant avant lequel ce processus n'a créé aucun fichier d'attente :
+/// fixé à son premier fichier d'attente ou à son premier nettoyage.
+fn boot() -> SystemTime {
+    static BOOT: std::sync::OnceLock<SystemTime> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(SystemTime::now)
+}
+
+/// `sweep_spools`, au démarrage du serveur (rapport n° 60, m9). Dans un
+/// conteneur le serveur porte le même numéro de processus à chaque
+/// démarrage : un fichier d'attente à ce numéro, écrit avant que ce
+/// processus n'en crée un seul, est le reste d'un arrêt brutal, et il est
+/// retiré lui aussi.
+pub fn sweep_spools_at_start(dir: &Path) -> u64 {
+    let since = boot();
+    let mut removed = sweep_spools(dir);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return removed;
+    };
+    let me = std::process::id();
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if spool_pid(&name) != Some(me) {
+            continue;
+        }
+        let old = e
+            .path()
+            .symlink_metadata()
+            .ok()
+            .filter(|m| m.is_file())
+            .and_then(|m| m.modified().ok())
+            .is_some_and(|t| t < since);
+        if old && std::fs::remove_file(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
 /// Ce que le ramasse-miettes a fait.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Collected {
@@ -1019,7 +1179,7 @@ pub fn collect(
     grace: Duration,
     now: SystemTime,
 ) -> Result<Collected, StoreError> {
-    let _paused = inflight.pause.write().unwrap_or_else(|p| p.into_inner());
+    let _shared = inflight.pause.read().unwrap_or_else(|p| p.into_inner());
     let mut done = Collected::default();
     let limit = micros(now) - grace.as_micros() as i64;
     let mut old: Vec<Sha> = Vec::new();

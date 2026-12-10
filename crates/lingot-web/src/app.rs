@@ -109,11 +109,10 @@ struct Placed {
 impl Placed {
     fn clear(store: &Store, items: Vec<(lingot_store::objects::Hold, bool)>) {
         let objects = store.objects();
-        for (hold, fresh) in items {
-            if !fresh {
-                continue;
-            }
-            if let Err(e) = lingot_store::objects::discard(store, &*objects, hold) {
+        // Un objet déjà là quand cet envoi l'a pris (`fresh` faux) peut
+        // avoir perdu sa dernière référence entre-temps : même examen.
+        for (hold, _fresh) in items {
+            if let Err(e) = lingot_store::objects::release(store, &*objects, hold) {
                 eprintln!("lingot: cannot remove an unreferenced object: {e}");
             }
         }
@@ -123,7 +122,7 @@ impl Placed {
     /// référence.
     async fn settle(mut self) {
         let items = std::mem::take(&mut self.items);
-        if items.iter().any(|(_, fresh)| *fresh) {
+        if !items.is_empty() {
             let store = self.store.clone();
             let _ = tokio::task::spawn_blocking(move || Placed::clear(&store, items)).await;
         }
@@ -135,7 +134,7 @@ impl Drop for Placed {
     /// sans l'attendre.
     fn drop(&mut self) {
         let items = std::mem::take(&mut self.items);
-        if items.iter().any(|(_, fresh)| *fresh)
+        if !items.is_empty()
             && let Ok(rt) = tokio::runtime::Handle::try_current()
         {
             let store = self.store.clone();
@@ -1559,6 +1558,28 @@ fn storage_down(e: &dyn std::fmt::Display) -> Resp {
     resp.headers_mut()
         .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
     internal(resp, e)
+}
+
+/// Le fichier d'une ligne ne peut pas être servi (rapport n° 60, m11) :
+/// 500 `storage`, sans corps (pas un octet ne part, pas même une page), et
+/// la cause au journal avec ce qu'il faut pour retrouver la ligne.
+fn object_fault(sha: &lingot_store::objects::Sha, reference: u64, what: &str) -> Resp {
+    let mut r = base(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "text/plain; charset=utf-8",
+        Bytes::new(),
+    );
+    r.headers_mut()
+        .insert("x-lingot-error", HeaderValue::from_static("storage"));
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    internal(
+        r,
+        &format!(
+            "error[object_unreadable]: object {} (file reference {reference}) {what}; nothing was served\n  fix: stop the server, run `lingot storage <app> verify --deep` to find the row, then `lingot restore <app> <backup>` puts the object back",
+            lingot_store::objects::hex(sha)
+        ),
+    )
 }
 
 /// Les objets d'attente des envois directs que cette requête a retirés de
@@ -3029,6 +3050,7 @@ impl App {
                 let query = req.uri().query().unwrap_or("");
                 let head = req.method() == Method::HEAD;
                 self.download(&live, i, &segs, query, req.headers(), peer, head, &mut trace)
+                    .await
             }
             Found::Hit(Target::Form(i), _) => {
                 // Interface riche : un envoi du module `form` reçoit où aller
@@ -3748,7 +3770,7 @@ impl App {
     /// règle, avec les réponses d'une page (connexion, 403, 404). Une route
     /// `as csv` sert les lignes de la vue (`csv_export`).
     #[allow(clippy::too_many_arguments)]
-    fn download(
+    async fn download(
         self: &Arc<App>,
         live: &Arc<Live>,
         idx: usize,
@@ -3857,6 +3879,23 @@ impl App {
             }
             Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
+        // Rapport n° 60, m11 : un objet que le magasin n'a plus, ou qui ne
+        // correspond plus à son empreinte, reçoit une erreur avant le
+        // premier en-tête, pas un 200 au corps vide. Avec un seau, le
+        // serveur ne lit rien : le seau répondra lui-même.
+        if direct.is_none() && matches!(source, crate::serve::Source::Store(_)) {
+            let verify = !head && (headers.contains_key(header::RANGE) || size <= crate::serve::VERIFY_FIRST);
+            match crate::serve::precheck(objects.clone(), sha, size, verify).await {
+                Ok(crate::serve::Ready::Good) => {}
+                Ok(crate::serve::Ready::Missing) => {
+                    return object_fault(&sha, file.blob, "is missing from the object store");
+                }
+                Ok(crate::serve::Ready::Damaged) => {
+                    return object_fault(&sha, file.blob, "does not match its SHA-256 fingerprint");
+                }
+                Err(e) => return object_fault(&sha, file.blob, &format!("cannot be read: {e}")),
+            }
+        }
         let downloads = &self.downloads;
         let slot = || downloads.start(client.user, peer);
         object_response(
