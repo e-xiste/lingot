@@ -10,6 +10,19 @@ table languages (
   unique (name)
 );
 
+-- Interface riche, tranches 2 et 3 (10 décembre 2026) : ce que reçoivent le
+-- tableau éditable, le champ Markdown et les sélecteurs.
+table notes (
+  id   id primary key,
+  body text not null default ''
+);
+
+table picks (
+  id          id primary key,
+  languages   json,
+  language_id id references languages(id) on delete cascade
+);
+
 -- Une inscription, pour montrer un champ refusé et son message.
 table signups (
   id    id primary key,

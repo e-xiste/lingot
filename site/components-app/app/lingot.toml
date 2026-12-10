@@ -18,6 +18,9 @@ path = "data/components.redb"
 theme = "aura"
 primary = "indigo"
 dark = "light"
-# Les quatre modules sur une page : plus que le budget par défaut (24 000).
-max_js_bytes = 32000
-max_js_gzip_bytes = 12000
+# Tous les modules sur une page : plus que le budget par défaut (24 000).
+# Interface riche, tranches 2 et 3 (10 décembre 2026) : tableau éditable,
+# champ Markdown et sélecteurs en plus. Le site n'envoie aucun de ces modules
+# (il montre le HTML rendu) ; aucune page d'application ne les a tous.
+max_js_bytes = 72000
+max_js_gzip_bytes = 26000

@@ -28,6 +28,38 @@
 </label>
 </section>
 
+<section id="demo-textarea-markdown">
+<form lingot-action="add_note" class="flex flex-col gap-3">
+  <label ui="label">Note
+    <textarea ui="textarea markdown fluid" name="body" rows="5" data-markdown-labels="Mise en forme|Gras|Italique|Lien|Titre|Liste à puces|Liste numérotée|Citation|Code|Aperçu">## Réunion
+**Jeudi**, salle *B* : voir [l'ordre du jour](https://lingot.run).</textarea>
+  </label>
+  <div><button ui="button">Enregistrer</button></div>
+</form>
+</section>
+
+<section id="demo-multiselect">
+<form lingot-action="pick_languages" class="flex flex-col gap-3">
+  <label ui="label">Langages
+    <select multiple ui="multiselect fluid" name="languages" data-multiselect-labels="Retirer|Aucun langage|1 langage|# langages">
+      <option value="1">C</option><option value="2">Erlang</option><option value="3" selected>Go</option><option value="4">Haskell</option><option value="7" selected>Python</option><option value="9">Rust</option>
+    </select>
+  </label>
+  <div><button ui="button">Enregistrer</button></div>
+</form>
+</section>
+
+<section id="demo-reference">
+<form lingot-action="pick_language" class="flex flex-col gap-3">
+  <label ui="label">Langage préféré
+    <select ui="reference find_language fluid" name="language_id" required data-reference-labels="Aucun langage trouvé|1 langage|# langages|La recherche a échoué : réessayez">
+      <option value="9" selected>Rust</option>
+    </select>
+  </label>
+  <div><button ui="button">Enregistrer</button></div>
+</form>
+</section>
+
 <section id="demo-calendar">
 <label ui="label">Arrivée <input ui="input calendar fluid" type="date" name="arrival" min="2026-12-10" max="2027-06-30" value="2026-12-18" data-calendar-label="Choisir la date d’arrivée"></label>
 </section>
@@ -312,6 +344,27 @@
   <a rel="next">Suivants <svg ui="icon angle-right"></svg></a>
 </nav>
 </div>
+</section>
+
+<section id="demo-datatable-editable">
+<table ui="datatable editable gridlines" aria-labelledby="langages-titre">
+  <caption id="langages-titre">Langages : modifiez un nom, Entrée enregistre</caption>
+  <thead><tr><th id="col-nom">Langage</th><th class="text-right">Année</th><th>Auteur</th></tr></thead>
+  <tbody>
+    {{#each languages.rows as l}}
+    <tr>
+      <td><form ui="form" lingot-action="rename_language" data-form-offline="Non enregistré : vous semblez hors ligne." data-form-failed="Non enregistré : le serveur l'a refusé." data-form-expired="Votre session a expiré : rechargez la page.">
+        <input type="hidden" name="id" value="{{l.id}}">
+        <input ui="input small" name="name" value="{{l.name}}" aria-labelledby="col-nom" required maxlength="40">
+        <small ui="error">Entre 1 et 40 caractères.</small>
+        <button ui="button small outlined">Enregistrer</button>
+      </form></td>
+      <td class="text-right">{{l.year}}</td>
+      <td>{{l.creator}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
 </section>
 
 <section id="demo-empty">
