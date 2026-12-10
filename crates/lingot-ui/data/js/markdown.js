@@ -1,7 +1,8 @@
 // Lingot, `ui="textarea markdown"` : barre d'outils (APG Toolbar) ; aperçu
 // rendu par le serveur (`{{markdown x}}`). Sans script, le champ.
 const P = "/_lingot/ui/markdown";
-// Outil, tracé (24 × 24, trait), raccourci.
+const NS = "http://www.w3.org/2000/svg";
+// Outil, tracé, raccourci.
 const TOOLS = [
   ["bold", "M7 5h6a3.5 3.5 0 0 1 0 7H7zm0 7h7a3.5 3.5 0 0 1 0 7H7z", "b"],
   ["italic", "M10 5h8M6 19h8M14 5l-4 14", "i"],
@@ -37,7 +38,7 @@ function wrap(t, m) {
   put(t, m + s + m, a, b, m.length, m.length + s.length);
 }
 
-// Début de ligne : titre (## → ### → rien), puces, numéros, citation.
+// Début de ligne : titre, puces, numéros, citation.
 function prefix(t, k) {
   const v = t.value;
   const a = v.lastIndexOf("\n", t.selectionStart - 1) + 1;
@@ -90,10 +91,10 @@ async function show(t, on, view, btn, bar) {
     if (!r.ok) throw r;
     view.replaceChildren(...new DOMParser().parseFromString(await r.text(), "text/html").body.childNodes);
   } catch (r) {
-    // Refus (413 au-delà de 64 Kio) ou réseau : les textes du formulaire.
+    // Refus (413) ou réseau : textes du formulaire.
     const d = t.form?.dataset || {};
     const p = document.createElement("p");
-    p.setAttribute("role", "alert");
+    p.role = "alert";
     p.textContent = (r.status === 413 ? d.formTooLarge : r.status ? "" : d.formOffline) || d.formFailed || "";
     view.append(p);
   }
@@ -107,13 +108,13 @@ function init(t) {
   t.id ||= "ui-markdown-" + ++n;
   const bar = document.createElement("div");
   bar.className = "ui-markdown-toolbar";
-  bar.setAttribute("role", "toolbar");
-  bar.setAttribute("aria-label", labels[0]);
+  bar.role = "toolbar";
+  bar.ariaLabel = labels[0];
   bar.setAttribute("aria-controls", t.id);
   const view = document.createElement("div");
   view.className = "ui-markdown-preview markdown";
-  view.setAttribute("role", "region");
-  view.setAttribute("aria-label", labels[TOOLS.length]);
+  view.role = "region";
+  view.ariaLabel = labels[TOOLS.length];
   view.tabIndex = 0;
   view.hidden = true;
   TOOLS.forEach(([k, d, key], i) => {
@@ -121,12 +122,16 @@ function init(t) {
     b.type = "button";
     b.className = "ui-markdown-tool" + (k === "preview" ? " ui-markdown-preview-tool" : "");
     b.tabIndex = i ? -1 : 0;
-    b.setAttribute("aria-label", labels[i + 1]);
+    b.ariaLabel = labels[i + 1];
     b.title = labels[i + 1] + (key ? " (Ctrl+" + key.toUpperCase() + ")" : "");
     if (key) b.setAttribute("aria-keyshortcuts", "Control+" + key.toUpperCase());
     if (k === "preview") b.setAttribute("aria-pressed", "false");
-    // Tracé constant de `TOOLS`, jamais une valeur de la page.
-    b.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true" class="ui-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+    const s = document.createElementNS(NS, "svg");
+    const p = document.createElementNS(NS, "path");
+    for (const a of "viewBox=0 0 24 24|aria-hidden=true|class=ui-icon|fill=none|stroke=currentColor|stroke-width=2|stroke-linecap=round|stroke-linejoin=round".split("|")) s.setAttribute(...a.split("="));
+    p.setAttribute("d", d);
+    s.append(p);
+    b.append(s);
     b.addEventListener("click", () => (k === "preview" ? show(t, b.getAttribute("aria-pressed") !== "true", view, b, bar) : act(t, k)));
     bar.append(b);
   });
