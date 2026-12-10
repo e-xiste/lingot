@@ -909,6 +909,8 @@ struct P<'a> {
     /// éléments (groupes, libellés flottants...), du plus extérieur au plus
     /// intérieur.
     boxes: Vec<UiBox>,
+    /// Rapport n° 60, m22 : un `ui="scrolltop"` déjà lu dans le gabarit.
+    scrolltop: bool,
     /// Tranche 5 : tableaux `datatable stack` ouverts, par leur rang dans
     /// `tables`.
     stack_tables: Vec<usize>,
@@ -935,6 +937,27 @@ struct UiBox {
     badge: bool,
     text_after: bool,
     span: Span,
+    /// Rapport n° 60 : profondeur des blocs à son ouverture ; un enfant
+    /// compté dans un `{{#if}}` ou un `{{#each}}` rend les comptes
+    /// incertains (`loose`).
+    depth: usize,
+    loose: bool,
+    /// Un contenu (texte ou élément) ; un texte écrit directement dedans.
+    content: bool,
+    stray: bool,
+    /// Son élément est un `<a>` (pastille lien).
+    link: bool,
+    /// `selectbutton` : libellés, nature des champs (bouton radio ou
+    /// case), `name` littéral des boutons radio, boutons `checked`.
+    labels: usize,
+    radio: Option<bool>,
+    radio_name: Option<String>,
+    checked: usize,
+    /// `<span>` d'un libellé flottant, pastilles d'un `overlaybadge`.
+    spans: usize,
+    badges: usize,
+    /// `timeline` : éléments lus dans l'événement courant, `<time>` vu.
+    li_children: usize,
 }
 
 /// Un composant qui marque l'élément courant (`breadcrumb`, `steps`,
@@ -1017,6 +1040,10 @@ struct Interactive {
     /// Sous un élément `hidden` ou `aria-hidden` : `inner` à son ouverture.
     /// Son texte ne nomme pas le bouton (rapport n° 47, B6).
     mute: Option<usize>,
+    /// Rapport n° 60, M8 : un élément qui doit porter un nom sans être un
+    /// bouton ni un lien (libellé d'un choix, légende, en-tête d'un
+    /// panneau), ou le lien `scrolltop` : (ce qu'il est, son composant).
+    need: Option<(&'static str, &'static str)>,
 }
 
 /// Commandes d'invocation qu'un bouton peut porter (`command`) : celles du
@@ -1148,6 +1175,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         pager: None,
         currents: Vec::new(),
         boxes: Vec::new(),
+        scrolltop: false,
         stack_tables: Vec::new(),
         placeholder_due: false,
         each_depth: 0,
@@ -1855,10 +1883,17 @@ impl<'a> P<'a> {
                     i.mute = None;
                 }
             }
-            if matches!(name.as_str(), "button" | "a" | "summary")
-                && self.interactive.last().is_some_and(|i| i.name == name)
-                && let Some(i) = self.interactive.pop()
+            if self.interactive.last().is_some_and(|i| {
+                i.name == name && (i.need.is_some() || matches!(name.as_str(), "button" | "a" | "summary"))
+            }) && let Some(i) = self.interactive.pop()
             {
+                // Rapport n° 60, M8 : un nom, pas seulement une icône.
+                // (Le lien `scrolltop` à icône seule garde le message des
+                // boutons à icône, tenu par un essai de la tranche 5.)
+                let own = i.need.is_some_and(|n| n.0 != "scrolltop" || !i.icon) || name == "summary" && !i.icon;
+                if !i.text && !i.labelled && own {
+                    return self.unnamed(i.need, &name, i.icon, i.span);
+                }
                 // Un bouton qui ne montre qu'une icône est carré.
                 if i.icon
                     && i.icons == 1
@@ -3757,14 +3792,22 @@ impl<'a> P<'a> {
                 current: false,
             });
         }
-        if matches!(name.as_str(), "button" | "a" | "summary") && !closed_here {
-            if !aria_label_seen && let Some(v) = &labelledby_value {
+        let native = matches!(name.as_str(), "button" | "a" | "summary");
+        let need = self.named_part(&name, ui_component);
+        if (native || need.is_some()) && !closed_here {
+            if native
+                && !aria_label_seen
+                && let Some(v) = &labelledby_value
+            {
                 self.labelledby_refs.push((v.clone(), tag_span));
             }
             self.interactive.push(Interactive {
                 name: name.clone(),
                 span: tag_span,
-                labelled: aria_label_seen || labelledby_seen,
+                // `aria-label` sur une légende, un en-tête ou un libellé ne
+                // nomme ni le groupe ni le champ.
+                labelled: native && (aria_label_seen || labelledby_seen),
+                need,
                 text: false,
                 icon: false,
                 icons: 0,
@@ -3776,6 +3819,24 @@ impl<'a> P<'a> {
                 inner: 0,
                 mute: None,
             });
+        } else if need.is_some() {
+            // `<legend />`, `<header />` : fermés sur place, donc vides.
+            return self.unnamed(need, &name, false, tag_span);
+        }
+        if ui_component == Some("scrolltop") {
+            if self.each_depth > 0 || self.scrolltop {
+                return self.fail(
+                    "E0517",
+                    tag_span,
+                    if self.scrolltop {
+                        "a second `ui=\"scrolltop\"` in the template"
+                    } else {
+                        "a `ui=\"scrolltop\"` inside `{{#each}}`"
+                    },
+                    "write the link once, outside any list, at the end of the page or of the layout: every copy sits on the same corner of the window",
+                );
+            }
+            self.scrolltop = true;
         }
         // Carte et module client (10 décembre 2026).
         self.place_rules(&name, place, seen_attrs.iter().any(|a| a == "href"), tag_span)?;
@@ -4597,6 +4658,15 @@ impl<'a> P<'a> {
         for e in &mut self.id_open {
             e.3 = true;
         }
+        let open = self.open_elems.len();
+        for b in &mut self.boxes {
+            b.content = true;
+            b.stray |= b.level == open;
+            // Un texte avant le `<time>` d'un événement : il n'est plus en tête.
+            if b.comp == "timeline" && b.level + 1 == open {
+                b.li_children += 1;
+            }
+        }
         if let Some(i) = self.interactive.last_mut() {
             if i.mute.is_some() {
                 return;
@@ -4962,8 +5032,14 @@ impl<'a> P<'a> {
                 match *a {
                     "open" => "remove `open`: a dialog opens modal, from a button `commandfor=\"...\" command=\"show-modal\"`; for a message shown with the page, use `ui=\"message\"` or `ui=\"toast\"`".to_string(),
                     "popover" => "remove `popover`: Lingot makes the element a light-dismiss popover (`popover=\"auto\"`), closed by Escape or a click elsewhere".to_string(),
-                    _ => format!(
+                    _ if matches!(e.component, "toast" | "message") => format!(
                         "remove `{a}`: the component sets the role and the announcement that fit it (`ui=\"toast error\"` and `ui=\"message warn\"` are alerts, the others are status)"
+                    ),
+                    // Rapport n° 60, m20 : la correction nomme le composant.
+                    _ => format!(
+                        "remove `{a}`: Lingot writes the role of a `ui=\"{}\"` (`{}`)",
+                        e.component,
+                        e.attrs.iter().find(|x| x.0 == "role").map_or("", |x| x.1)
                     ),
                 },
             );
@@ -5042,6 +5118,35 @@ impl<'a> P<'a> {
                 "remove `aria-sort`: Lingot marks the column the list is sorted by, from the `sort` parameter of the page",
             );
         }
+        // Rapport n° 60, m19 : pas de rôle sans son clavier. Ces composants
+        // sont des éléments natifs ; un rôle écrit promettrait les flèches
+        // d'une barre d'outils, d'un arbre ou d'un carrousel.
+        if matches!(
+            e.component,
+            "toolbar" | "tree" | "carousel" | "timeline" | "togglebutton" | "selectbutton"
+        ) && let Some(a) = ["role", "aria-pressed", "aria-roledescription"]
+            .into_iter()
+            .find(|a| has(a))
+        {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{a}` on a `ui=\"{}\"`", e.component),
+                format!(
+                    "remove `{a}`: a `ui=\"{}\"` is native HTML that Tab, Enter and the arrows of the browser already drive; a role such as `toolbar`, `tree` or `button` promises a keyboard that no script provides here. For that widget, write a client module on an element without `ui`",
+                    e.component
+                ),
+            );
+        }
+        // Rapport n° 60, m22 : une pastille lien mène quelque part.
+        if e.component == "chip" && element == "a" && !has("href") {
+            return self.fail(
+                "E0517",
+                sp,
+                "a `<a ui=\"chip\">` without `href`",
+                "write where the chip leads, `<a ui=\"chip\" href=\"/tags/design\">Design</a>`, or make it a `<span ui=\"chip\">`: a link without `href` is not reached by the keyboard",
+            );
+        }
         // Tranche 5 (10 décembre 2026).
         if matches!(e.component, "buttongroup" | "scrollpanel" | "carousel") && !named {
             let example = match e.component {
@@ -5065,6 +5170,8 @@ impl<'a> P<'a> {
         let lingot_sets: &[&str] = match e.component {
             "scrolltop" => &["href"],
             "scrollpanel" | "carousel" => &["tabindex"],
+            // Rapport n° 60, m21 : la chronologie horizontale défile.
+            "timeline" if e.classes.contains(&"ui-timeline-horizontal") => &["tabindex"],
             _ => &[],
         };
         if let Some(a) = lingot_sets.iter().find(|a| has(a)) {
@@ -5077,7 +5184,7 @@ impl<'a> P<'a> {
                 } else {
                     format!(
                         "remove `tabindex`: Lingot writes `tabindex=\"0\"`, so that the keyboard reaches the {} and scrolls it",
-                        if e.component == "carousel" { "list" } else { "region" }
+                        if e.component == "scrollpanel" { "region" } else { "list" }
                     )
                 },
             );
@@ -5091,6 +5198,65 @@ impl<'a> P<'a> {
             );
         }
         Ok(())
+    }
+
+    /// Rapport n° 60, M8 : l'élément qui s'ouvre doit porter un nom : le
+    /// libellé d'un choix, la légende d'un groupe, l'en-tête d'un panneau,
+    /// le lien de retour en haut.
+    fn named_part(&self, name: &str, comp: Option<&str>) -> Option<(&'static str, &'static str)> {
+        match (name, comp) {
+            ("a", Some("scrolltop")) => return Some(("scrolltop", "scrolltop")),
+            ("label", Some("togglebutton")) => return Some(("choice", "togglebutton")),
+            _ => {}
+        }
+        let b = self.boxes.last()?;
+        if self.open_elems.len() != b.level + 1 {
+            return None;
+        }
+        match (b.comp, name) {
+            ("selectbutton", "label") => Some(("choice", "selectbutton")),
+            ("fieldset" | "selectbutton", "legend") => Some(("legend", b.comp)),
+            ("panel", "header") => Some(("header", "panel")),
+            _ => None,
+        }
+    }
+
+    /// Rapport n° 60, M8 : un élément sans nom accessible (E0518).
+    fn unnamed<T>(
+        &mut self,
+        need: Option<(&'static str, &'static str)>,
+        name: &str,
+        icon: bool,
+        at: Span,
+    ) -> TResult<T> {
+        let only = if icon { " holds only an icon" } else { " is empty" };
+        let (msg, fix) = match need {
+            Some(("choice", "togglebutton")) => (
+                format!("a `ui=\"togglebutton\"`{only}: it has no name"),
+                "write its text after the check box, `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`; beside an icon alone, add hidden text (`<span class=\"sr-only\">Bold</span>`) or `aria-label=\"Bold\"` on the `<input>`: the label is what a screen reader says for the button".to_string(),
+            ),
+            Some(("choice", _)) => (
+                format!("a choice of a `ui=\"selectbutton\"`{only}: it has no name"),
+                "write its text after the field, `<label><input type=\"radio\" name=\"view\" value=\"list\"> List</label>`; beside an icon alone, add hidden text (`<span class=\"sr-only\">List</span>`) or `aria-label=\"List\"` on the `<input>`: the label is what a screen reader says for the choice".to_string(),
+            ),
+            Some(("legend", comp)) => (
+                format!("the `<legend>` of a `ui=\"{comp}\"`{only}: the group has no name"),
+                "write the name of the group in it, `<legend>Contact</legend>`: a screen reader says it with each field; an icon names nothing, add text beside it, hidden with `class=\"sr-only\"` if the page shows the name otherwise".to_string(),
+            ),
+            Some(("header", _)) => (
+                format!("the `<header>` of a `ui=\"panel\"`{only}: the panel has no title"),
+                "write the title of the panel in it, `<header><h2>Notes</h2></header>` (hidden text, `class=\"sr-only\"`, beside an icon alone); for a surface without a title, use `ui=\"card\"`".to_string(),
+            ),
+            Some(_) => (
+                format!("a `ui=\"scrolltop\"` link{only}: it has no name"),
+                "name it for people who do not see the icon: `<a ui=\"scrolltop\"><svg ui=\"icon arrow-up\"></svg><span class=\"sr-only\">Back to top</span></a>`, or `aria-label=\"Back to top\"` on the link".to_string(),
+            ),
+            None => (
+                format!("a `<{name}>` is empty: nothing says what it opens"),
+                "write the title that opens and closes the `<details>`, `<summary>Shipping</summary>`: an empty summary shows an arrow alone and has no name for a screen reader".to_string(),
+            ),
+        };
+        self.fail("E0518", at, msg, fix)
     }
 
     /// Tranche 5 (10 décembre 2026) : un élément qui s'ouvre, jugé par les
@@ -5111,9 +5277,32 @@ impl<'a> P<'a> {
         let field = matches!(name, "input" | "select" | "textarea") && input_type != Some("hidden");
         let level = self.open_elems.len() + usize::from(void);
         let n = self.boxes.len();
+        let classes: &[&'static str] = ui.map_or(&[], |(e, _)| e.classes.as_slice());
+        let own_box = classes.contains(&"ui-datepicker") || classes.contains(&"ui-select-filter");
         for k in 0..n {
             let b = self.boxes[k].clone();
             let direct = level == b.level + 1;
+            self.boxes[k].content = true;
+            // Rapport n° 60, m19 : pas de rôle sans son clavier.
+            let fake_role = match b.comp {
+                "tree" => get("role").map(|_| "role"),
+                "selectbutton" | "togglebutton" => ["role", "aria-pressed", "aria-checked"]
+                    .into_iter()
+                    .find(|a| get(a).is_some()),
+                _ => None,
+            };
+            if let Some(a) = fake_role {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`{a}` on a `<{name}>` inside a `ui=\"{}\"`", b.comp),
+                    if b.comp == "tree" {
+                        "remove `role`: a `ui=\"tree\"` is made of native lists and `<details>`, which Tab and Enter walk; `role=\"tree\"` and `treeitem` promise arrow keys that nothing provides here".to_string()
+                    } else {
+                        format!("remove `{a}`: the native field already says its role and its state (a radio button, a check box, checked or not), and keeps its keyboard")
+                    },
+                );
+            }
             if direct && let Some(due) = b.first_due {
                 if name != due {
                     let (code, msg, fix) = if due == "legend" {
@@ -5154,7 +5343,67 @@ impl<'a> P<'a> {
                             },
                         );
                     }
+                    // Rapport n° 60, m18 : un groupe d'une seule nature, des
+                    // boutons radio de même `name`, un seul coché.
+                    if b.comp == "selectbutton" {
+                        let radio = input_type == Some("radio");
+                        let sure = self.depth == b.depth;
+                        let fault = if b.radio.is_some_and(|r| r != radio) {
+                            Some((
+                                "radio buttons and check boxes mixed in a `ui=\"selectbutton\"`".to_string(),
+                                "a group chooses one value (radio buttons of the same `name`) or several (check boxes): write two `ui=\"selectbutton\"` groups, each with its legend",
+                            ))
+                        } else if radio && get("name").is_none() {
+                            Some((
+                                "a radio button without `name` in a `ui=\"selectbutton\"`".to_string(),
+                                "give every radio button of the group the same `name`, the parameter the form sends: `<label><input type=\"radio\" name=\"view\" value=\"list\"> List</label>`; without it each button is a group of its own, and the arrows do not move between them",
+                            ))
+                        } else if radio
+                            && let Some(now) = lit_name(attrs)
+                            && let Some(before) = &b.radio_name
+                            && *before != now
+                        {
+                            Some((
+                                format!(
+                                    "radio buttons named `{}` and `{}` in one `ui=\"selectbutton\"`",
+                                    lingot_ui::shown(before),
+                                    lingot_ui::shown(&now)
+                                ),
+                                "give every radio button of the group the same `name`: one group chooses one value; two parameters need two groups, each with its legend",
+                            ))
+                        } else if radio && sure && get("checked").is_some() && b.checked > 0 {
+                            Some((
+                                "two radio buttons `checked` in a `ui=\"selectbutton\"`".to_string(),
+                                "keep `checked` on one radio button: the browser would keep the last one only",
+                            ))
+                        } else {
+                            None
+                        };
+                        if let Some((msg, fix)) = fault {
+                            return self.fail("E0517", at, msg, fix);
+                        }
+                        let bx = &mut self.boxes[k];
+                        bx.radio = Some(radio);
+                        if radio && let Some(now) = lit_name(attrs) {
+                            bx.radio_name = Some(now);
+                        }
+                        if radio && sure && get("checked").is_some() {
+                            bx.checked += 1;
+                        }
+                        bx.loose |= !sure;
+                    }
+                    // Le nom du choix peut venir de `aria-label` sur le champ.
+                    if get("aria-label").is_some_and(|x| x.2)
+                        && let Some(i) = self.interactive.last_mut()
+                        && i.need.is_some_and(|n| n.0 == "choice")
+                    {
+                        i.labelled = true;
+                    }
                     self.boxes[k].fields += 1;
+                }
+                "selectbutton" if direct && name == "label" => {
+                    self.boxes[k].labels += 1;
+                    self.boxes[k].loose |= self.depth != b.depth;
                 }
                 "selectbutton" if direct && name != "label" => {
                     return self.fail(
@@ -5170,6 +5419,59 @@ impl<'a> P<'a> {
                         at,
                         format!("a `<{name}>` in a `ui=\"{}\"`", b.comp),
                         format!("a `ui=\"{}\"` is a list: put each item in an `<li>`", b.comp),
+                    );
+                }
+                "timeline" if direct => self.boxes[k].li_children = 0,
+                "timeline" if level == b.level + 2 => {
+                    if name == "time" && b.li_children > 0 {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            "a `<time>` that is not the first element of its event in a `ui=\"timeline\"`",
+                            "write one `<time>` per event, first in its `<li>`, then the text: `<li><time datetime=\"2026-12-10\">10 Dec</time>Shipped</li>`; the sheet shows it above the text of the event",
+                        );
+                    }
+                    self.boxes[k].li_children += 1;
+                }
+                // Rapport n° 60, m15 : formes que la feuille ne sait pas joindre.
+                "inputgroup" | "buttongroup" if comp == Some(b.comp) => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `ui=\"{0}\"` inside a `ui=\"{0}\"`", b.comp),
+                        format!("write one `ui=\"{}\"` with all its items, or two groups side by side: a group joins the borders of its direct children only", b.comp),
+                    );
+                }
+                "inputgroup" if matches!(comp, Some("floatlabel" | "iftalabel" | "iconfield")) => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `ui=\"{}\"` inside a `ui=\"inputgroup\"`", comp.unwrap_or_default()),
+                        "the group joins a plain `ui=\"input\"` or `ui=\"select\"` with its addons: write the field right inside it, named by a `<label ui=\"label\">` around the group or by `aria-label`; an addon can hold an icon (`<span><svg ui=\"icon search\"></svg></span>`)",
+                    );
+                }
+                "inputgroup" | "iconfield" if field && own_box => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!(
+                            "a {} inside a `ui=\"{}\"`",
+                            if name == "select" { "`select filter`" } else { "`input calendar`" },
+                            b.comp
+                        ),
+                        format!(
+                            "a filtered list and a calendar field draw a box and a button of their own, which a `ui=\"{}\"` cannot join: write the field beside it, or remove `{}`",
+                            b.comp,
+                            if name == "select" { "filter" } else { "calendar" }
+                        ),
+                    );
+                }
+                "chip" if b.link && matches!(name, "form" | "button" | "a") => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `<{name}>` inside a link chip"),
+                        "a chip is a link, or it holds a remove button, not both: write `<span ui=\"chip\"><a href=\"/tags/1\">Design</a><form ...><button>...</button></form></span>`",
                     );
                 }
                 "inputgroup" if field => {
@@ -5213,6 +5515,17 @@ impl<'a> P<'a> {
                             ),
                         );
                     }
+                    if b.comp == "floatlabel"
+                        && let Some(t) =
+                            input_type.filter(|t| matches!(*t, "date" | "time" | "datetime-local" | "month" | "week"))
+                    {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a `type=\"{t}\"` field in a `ui=\"floatlabel\"`"),
+                            "an empty date or time field shows the format of the browser, and the floating text would cover it: use `ui=\"iftalabel\"`, whose text stays above the value",
+                        );
+                    }
                     if b.comp == "floatlabel" {
                         if get("placeholder").is_some() {
                             return self.fail(
@@ -5227,9 +5540,31 @@ impl<'a> P<'a> {
                     self.boxes[k].fields += 1;
                 }
                 "floatlabel" | "iftalabel" if direct && name == "span" && b.fields > 0 => {
+                    if b.spans > 0 {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a second `<span>` in a `ui=\"{}\"`", b.comp),
+                            format!("write the text of the label in one `<span>` after the field: `<label ui=\"{}\"><input ui=\"input\" name=\"email\"><span>Email</span></label>`; a help text goes below the label, in a `<small>`", b.comp),
+                        );
+                    }
+                    self.boxes[k].spans += 1;
                     self.boxes[k].text_after = true;
                 }
-                "overlaybadge" if comp == Some("badge") => self.boxes[k].badge = true,
+                "overlaybadge" if comp == Some("badge") => {
+                    if b.badges > 0 {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            "a second `ui=\"badge\"` in a `ui=\"overlaybadge\"`",
+                            "keep one badge: both would sit on the same corner; two counts need two `ui=\"overlaybadge\"`",
+                        );
+                    }
+                    self.boxes[k].badges += 1;
+                    self.boxes[k].badge = true;
+                }
+                // Ce que la pastille recouvre : une icône, un avatar.
+                "overlaybadge" => self.boxes[k].icon = true,
                 _ => {}
             }
         }
@@ -5245,6 +5580,17 @@ impl<'a> P<'a> {
                     "show several options at once: `<select ui=\"listbox\" size=\"5\" name=\"color\">` (or `multiple` to choose several); a `<select>` of one line is a drop-down, `ui=\"select\"`",
                 );
             }
+        }
+        if comp == Some("listbox")
+            && let Some(v) = lit("size")
+            && v.trim().parse::<u32>().is_ok_and(|n| n > 50)
+        {
+            return self.fail(
+                "E0517",
+                at,
+                format!("`size=\"{}\"` on a `ui=\"listbox\"`", lingot_ui::shown(v.trim())),
+                "show 2 to 50 lines, `size=\"8\"`: the list scrolls by itself beyond them",
+            );
         }
         if comp == Some("slider") {
             let mut nums: Vec<(&str, f64)> = Vec::new();
@@ -5270,7 +5616,14 @@ impl<'a> P<'a> {
                     }
                 }
             }
-            let v = |a: &str| nums.iter().find(|x| x.0 == a).map(|x| x.1);
+            // Rapport n° 60, m16 : `min` et `max` non écrits valent 0 et 100.
+            let v = |a: &str| {
+                nums.iter().find(|x| x.0 == a).map(|x| x.1).or(match a {
+                    "min" if get("min").is_none() => Some(0.0),
+                    "max" if get("max").is_none() => Some(100.0),
+                    _ => None,
+                })
+            };
             if let (Some(lo), Some(hi)) = (v("min"), v("max"))
                 && lo >= hi
             {
@@ -5278,7 +5631,7 @@ impl<'a> P<'a> {
                     "E0517",
                     at,
                     format!("`min` is not below `max` on a slider ({lo} and {hi})"),
-                    "write `min` below `max`: the slider would have one value, or none",
+                    "write `min` below `max`: the slider would have one value, or none; a bound that is not written is the one of the browser, `min=\"0\"` and `max=\"100\"`",
                 );
             }
             if let Some(x) = v("value")
@@ -5288,7 +5641,7 @@ impl<'a> P<'a> {
                     "E0517",
                     at,
                     format!("`value=\"{x}\"` is outside `min` and `max` on a slider"),
-                    "write a value between `min` and `max`: the browser would move it to the nearest bound",
+                    "write a value between `min` and `max`: the browser would move it to the nearest bound; a bound that is not written is the one of the browser, `min=\"0\"` and `max=\"100\"`",
                 );
             }
         }
@@ -5303,6 +5656,24 @@ impl<'a> P<'a> {
                         at,
                         format!("`{a}=\"{}\"` on a time field is not a time", lingot_ui::shown(&v)),
                         format!("write a time as `HH:MM` (or `HH:MM:SS`), from `00:00` to `23:59`: `{a}=\"09:00\"`, or interpolate it from the page"),
+                    );
+                }
+            }
+            // Rapport n° 60, m17 : la valeur est dans la plage ; `min` après
+            // `max` est une plage qui passe minuit.
+            if let (Some(lo), Some(hi), Some(x)) = (lit("min"), lit("max"), lit("value").filter(|v| !v.is_empty())) {
+                let (lo, hi, t) = (time_ms(&lo), time_ms(&hi), time_ms(&x));
+                let inside = if lo <= hi {
+                    lo <= t && t <= hi
+                } else {
+                    t >= lo || t <= hi
+                };
+                if !inside {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("`value=\"{}\"` is outside `min` and `max` on a time field", lingot_ui::shown(&x)),
+                        "write a time between `min` and `max` (when `min` is after `max`, the range goes through midnight): the browser would show the field invalid from the start",
                     );
                 }
             }
@@ -5361,6 +5732,8 @@ impl<'a> P<'a> {
                         | "iftalabel"
                         | "overlaybadge"
                         | "tree"
+                        | "chip"
+                        | "buttongroup"
                 );
             if boxed && !void {
                 self.boxes.push(UiBox {
@@ -5372,6 +5745,18 @@ impl<'a> P<'a> {
                     badge: false,
                     text_after: false,
                     span: sp,
+                    depth: self.depth,
+                    loose: false,
+                    content: false,
+                    stray: false,
+                    link: name == "a",
+                    labels: 0,
+                    radio: None,
+                    radio_name: None,
+                    checked: 0,
+                    spans: 0,
+                    badges: 0,
+                    li_children: 0,
                 });
             } else if boxed {
                 return self.fail(
@@ -5405,6 +5790,31 @@ impl<'a> P<'a> {
                 "E0517",
                 "a `ui=\"selectbutton\"` without choices".to_string(),
                 "write a `<label>` per choice, each holding an `<input type=\"radio\">` of the same `name`: `<label><input type=\"radio\" name=\"view\" value=\"list\" checked> List</label>`".to_string(),
+            )),
+            "selectbutton" if !b.loose && b.labels != b.fields => Some((
+                "E0517",
+                format!("a `ui=\"selectbutton\"` with {} `<label>`s for {} fields", b.labels, b.fields),
+                "each `<label>` of the group is one choice and holds one field: `<label><input type=\"radio\" name=\"view\" value=\"list\"> List</label>`; a text that is not a choice goes in the `<legend>`".to_string(),
+            )),
+            "timeline" | "carousel" if b.stray => Some((
+                "E0517",
+                format!("a text outside the `<li>`s of a `ui=\"{}\"`", b.comp),
+                format!("a `ui=\"{}\"` is a list: put each item in an `<li>`, and a title before the list", b.comp),
+            )),
+            "chip" if !b.content => Some((
+                "E0517",
+                "an empty `ui=\"chip\"`".to_string(),
+                "write its text, `<span ui=\"chip\">Design</span>`, after an image or an icon if wanted".to_string(),
+            )),
+            "overlaybadge" if b.badge && !b.icon && !b.stray => Some((
+                "E0517",
+                "a `ui=\"overlaybadge\"` that holds only its badge".to_string(),
+                "write what the badge sits on, an icon or an avatar, then the badge: `<span ui=\"overlaybadge\"><svg ui=\"icon bell\"></svg><span ui=\"badge danger\">3</span></span>`; a count alone is a `ui=\"badge\"`".to_string(),
+            )),
+            "togglebutton" if b.fields > 1 => Some((
+                "E0517",
+                format!("a `ui=\"togglebutton\"` with {} check boxes", b.fields),
+                "a toggle button is one check box in its label, `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`; several choices are a `ui=\"selectbutton\"`".to_string(),
             )),
             "togglebutton" if b.fields != 1 => Some((
                 "E0517",
@@ -5754,6 +6164,7 @@ impl<'a> P<'a> {
         let tip_parent = self
             .interactive
             .last()
+            .filter(|i| matches!(i.name.as_str(), "button" | "a" | "summary"))
             .map(|i| (i.name == "button" || i.name == "a") && i.inner == 0);
         match e.component {
             "tooltip" if tip_parent != Some(true) => {
@@ -6757,9 +7168,25 @@ pub fn html_time(v: &str) -> bool {
     match b.len() {
         5 => true,
         8 => b[5] == b':' && two(6, 59),
-        9..=12 => b[5] == b':' && two(6, 59) && b[8] == b'.' && b[9..].iter().all(u8::is_ascii_digit),
+        10..=12 => b[5] == b':' && two(6, 59) && b[8] == b'.' && b[9..].iter().all(u8::is_ascii_digit),
         _ => false,
     }
+}
+
+/// Millisecondes depuis minuit d'une heure admise par `html_time`.
+fn time_ms(v: &str) -> u32 {
+    let n = |r: std::ops::Range<usize>| v.get(r).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let frac = v.get(9..).map_or(0, |f| format!("{f:0<3}").parse::<u32>().unwrap_or(0));
+    ((n(0..2) * 60 + n(3..5)) * 60 + n(6..8)) * 1000 + frac
+}
+
+/// `name` littéral d'un champ (tranche 5 : attributs lus par `box_child`).
+fn lit_name(attrs: &[(String, Option<String>, bool)]) -> Option<String> {
+    attrs
+        .iter()
+        .find(|x| x.0 == "name")
+        .and_then(|x| x.1.as_deref())
+        .map(|n| n.trim().to_string())
 }
 
 pub fn html_date(v: &str) -> bool {
