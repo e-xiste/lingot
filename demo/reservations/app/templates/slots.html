@@ -1,7 +1,7 @@
 <nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Prestations</a></li><li><span aria-current="page">{{service.name}}</span></li></ol></nav>
 <ol ui="steps" aria-label="Étapes de la réservation">
   <li><a href="/">Prestation</a></li>
-  <li><span aria-current="step">Créneau</span></li>
+  <li aria-current="step"><span>Créneau</span></li>
   <li><span>Confirmation</span></li>
 </ol>
 <div class="flex flex-col gap-2">
@@ -9,7 +9,7 @@
   <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-surface-600 dark:text-surface-300"><span class="flex items-center gap-1.5"><svg ui="icon clock"></svg> {{t 'minutes' n=service.duration_min}}</span></p>
 </div>
 {{#each slots.rows as r}}
-<div class="grid items-start gap-6 lg:grid-cols-3">
+<div class="grid grid-cols-1 items-start gap-6 lg:grid-cols-3">
   <section ui="card" aria-labelledby="pick-title">
     <h2 id="pick-title" class="font-serif text-lg font-semibold">Jour et mécanicien</h2>
     <form method="get" action="/services/{{service.id}}/slots" class="flex flex-col gap-4">
