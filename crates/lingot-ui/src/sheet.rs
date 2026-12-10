@@ -63,6 +63,11 @@ const EDITOR: &str = include_str!("../data/editor.css");
 /// Interface riche, tranche 3 (10 décembre 2026) : choix multiple et
 /// référence par recherche.
 const PICKER: &str = include_str!("../data/picker.css");
+/// Tranche 5 (10 décembre 2026) : séparateur, groupe de champs, panneau,
+/// pastille, champs composés, libellés flottants, curseur, boutons à choix,
+/// liste, chronologie, groupe de boutons, retour en haut, zone défilante,
+/// barre d'outils, carrousel, arbre, tableau empilé, champ d'heure.
+const COMPOSITION: &str = include_str!("../data/composition.css");
 const BASE: &str = include_str!("../data/base.css");
 
 /// Empreinte FNV-1a 64 bits.
@@ -118,6 +123,8 @@ pub fn build(cfg: &Config, usage: &Usage) -> Result<Sheet, TokenError> {
     src.push_str(EDITOR);
     src.push('\n');
     src.push_str(PICKER);
+    src.push('\n');
+    src.push_str(COMPOSITION);
     let components = css::prune(css::parse(&src), &usage.classes);
     let components = resolve_dt(components, &r, cfg.mode, &mut vars)?;
 

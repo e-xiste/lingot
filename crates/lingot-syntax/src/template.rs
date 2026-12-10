@@ -869,6 +869,36 @@ struct P<'a> {
     /// Composants qui marquent l'élément courant (`breadcrumb`, `steps`) :
     /// (composant, élément, ouverts dedans, `aria-current` vu, position).
     currents: Vec<Current>,
+    /// Tranche 5 (10 décembre 2026) : composants qui contiennent d'autres
+    /// éléments (groupes, libellés flottants...), du plus extérieur au plus
+    /// intérieur.
+    boxes: Vec<UiBox>,
+    /// Tranche 5 : tableaux `datatable stack` ouverts, par leur rang dans
+    /// `tables`.
+    stack_tables: Vec<usize>,
+    /// Tranche 5 : le champ qui s'ouvre est celui d'un `floatlabel`, Lingot
+    /// lui pose `placeholder=" "`.
+    placeholder_due: bool,
+}
+
+/// Un composant de la tranche 5 qui contient d'autres éléments, jugé à sa
+/// fermeture.
+#[derive(Clone, Debug)]
+struct UiBox {
+    comp: &'static str,
+    /// `open_elems.len()` à son ouverture, lui compris : un enfant direct
+    /// s'ouvre au rang suivant.
+    level: usize,
+    /// Premier enfant attendu (`legend`, `header`).
+    first_due: Option<&'static str>,
+    /// Champs lus dedans.
+    fields: usize,
+    /// Une icône (`iconfield`), une pastille (`overlaybadge`), le texte
+    /// d'un libellé flottant après son champ.
+    icon: bool,
+    badge: bool,
+    text_after: bool,
+    span: Span,
 }
 
 /// Un composant qui marque l'élément courant (`breadcrumb`, `steps`,
@@ -1079,6 +1109,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         sort_th: None,
         pager: None,
         currents: Vec::new(),
+        boxes: Vec::new(),
+        stack_tables: Vec::new(),
+        placeholder_due: false,
         each_depth: 0,
         in_each_body: false,
         empty_cells: Vec::new(),
@@ -1694,6 +1727,11 @@ impl<'a> P<'a> {
             if let Some(k) = self.open_elems.iter().rposition(|e| *e == name) {
                 self.open_elems.truncate(k);
             }
+            while self.boxes.last().is_some_and(|b| b.level > self.open_elems.len()) {
+                if let Some(b) = self.boxes.pop() {
+                    self.box_closed(b)?;
+                }
+            }
             if let Some(e) = self.id_open.last_mut()
                 && e.1 == name
             {
@@ -1946,6 +1984,8 @@ impl<'a> P<'a> {
         let mut date_value: Option<Option<String>> = None;
         // `data-calendar-label` (tranche 4) : présent, et son texte non vide.
         let mut calendar_label: Option<bool> = None;
+        // Tranche 5 : chaque attribut, sa valeur littérale et s'il est rempli.
+        let mut attr_vals: Vec<(String, Option<String>, bool)> = Vec::new();
         // `data-markdown-labels` (interface riche, tranche 2) : (non vide,
         // valeur littérale décodée).
         let mut markdown_labels: Option<(bool, Option<String>)> = None;
@@ -2362,6 +2402,12 @@ impl<'a> P<'a> {
                 Some(v) => !blank_text(v),
                 None => true,
             };
+            // Tranche 5 : (nom, valeur littérale décodée, texte non vide).
+            attr_vals.push((
+                attr.clone(),
+                literal_value.as_deref().and_then(decode_attr),
+                has_value && filled(),
+            ));
             if attr == "aria-label" {
                 aria_label = has_value && filled();
             }
@@ -2851,6 +2897,7 @@ impl<'a> P<'a> {
             self.mark_text();
         }
         let field_for_ui = field_name.as_ref().map(|f| f.0.clone());
+        let t5_void = VOID.contains(&name.as_str()) || self_closed;
         // Composant : vérifié ici, rendu après le cas du formulaire.
         let ui = match ui_attr {
             Some((v, sp)) => match lingot_ui::components::expand(&v, &name, input_type.as_deref()) {
@@ -2895,7 +2942,20 @@ impl<'a> P<'a> {
         if tab_child {
             self.tab_child(&name, details_name, &seen_attrs, tag_span)?;
         }
-        if name == "details" && (tab_child || ui.as_ref().is_some_and(|(e, _)| e.component == "accordion")) && !void {
+        // Tranche 5 : enfants des composants qui en contiennent.
+        self.box_child(
+            ui.as_ref().map(|(e, sp)| (e, *sp)),
+            &name,
+            input_type.as_deref(),
+            &attr_vals,
+            t5_void,
+            tag_span,
+        )?;
+        let in_tree = self.boxes.iter().any(|b| b.comp == "tree");
+        if name == "details"
+            && (tab_child || in_tree || ui.as_ref().is_some_and(|(e, _)| e.component == "accordion"))
+            && !void
+        {
             self.summary_due = Some(tag_span);
         }
         if let Some((e, sp)) = &ui {
@@ -2923,6 +2983,12 @@ impl<'a> P<'a> {
                 );
             }
             self.component_rules(e, *sp, &name, &seen_attrs, id_value.as_deref(), named)?;
+            if !aria_label
+                && let Some(v) = &labelledby
+                && matches!(e.component, "buttongroup" | "scrollpanel" | "carousel")
+            {
+                self.labelledby_refs.push((v.clone(), *sp));
+            }
             if e.component == "form" {
                 self.form_rules(e, *sp, lingot_action.is_some(), &form_texts)?;
             }
@@ -3686,6 +3752,10 @@ impl<'a> P<'a> {
             if !t.seen.iter().any(|s| s == k) {
                 tail.push_str(&format!(" {k}=\"{v}\""));
             }
+        }
+        // Tranche 5 : un champ vide se reconnaît à `:placeholder-shown`.
+        if e.control && std::mem::take(&mut self.placeholder_due) {
+            tail.push_str(" placeholder=\" \"");
         }
         // Interface riche, tranche 3 : la vue d'une référence, que le module
         // interroge (un nom de vue : lettres, chiffres et `_`).
@@ -4826,6 +4896,46 @@ impl<'a> P<'a> {
                 "remove `aria-sort`: Lingot marks the column the list is sorted by, from the `sort` parameter of the page",
             );
         }
+        // Tranche 5 (10 décembre 2026).
+        if matches!(e.component, "buttongroup" | "scrollpanel" | "carousel") && !named {
+            let example = match e.component {
+                "buttongroup" => {
+                    "`<div ui=\"buttongroup\" aria-label=\"Text style\">`: a screen reader says it when the focus enters the group"
+                }
+                "scrollpanel" => {
+                    "`<div ui=\"scrollpanel\" aria-label=\"Activity\">`: it takes the focus, so that the keyboard can scroll it, and the region is announced by its name"
+                }
+                _ => {
+                    "`<ul ui=\"carousel\" aria-label=\"Featured\">`: it takes the focus, so that the arrows can scroll it, and the list is announced by its name"
+                }
+            };
+            return self.fail(
+                "E0518",
+                sp,
+                format!("a `ui=\"{}\"` has no name", e.component),
+                format!("name it with `aria-label` or `aria-labelledby`, {example}"),
+            );
+        }
+        let lingot_sets: &[&str] = match e.component {
+            "scrolltop" => &["href"],
+            "scrollpanel" | "carousel" => &["tabindex"],
+            _ => &[],
+        };
+        if let Some(a) = lingot_sets.iter().find(|a| has(a)) {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("`{a}` on a `ui=\"{}\"`: Lingot sets it", e.component),
+                if *a == "href" {
+                    "remove `href`: Lingot writes `href=\"#top\"`, which goes back to the top of the page".to_string()
+                } else {
+                    format!(
+                        "remove `tabindex`: Lingot writes `tabindex=\"0\"`, so that the keyboard reaches the {} and scrolls it",
+                        if e.component == "carousel" { "list" } else { "region" }
+                    )
+                },
+            );
+        }
         if e.component == "tabs" && element == "nav" && !named {
             return self.fail(
                 "E0518",
@@ -4835,6 +4945,361 @@ impl<'a> P<'a> {
             );
         }
         Ok(())
+    }
+
+    /// Tranche 5 (10 décembre 2026) : un élément qui s'ouvre, jugé par les
+    /// composants qui le contiennent ; un composant qui contient d'autres
+    /// éléments est empilé. Valeurs littérales des champs (`listbox`,
+    /// `slider`, heure) et cellules d'un tableau empilé.
+    fn box_child(
+        &mut self,
+        ui: Option<(&lingot_ui::components::Expanded, Span)>,
+        name: &str,
+        input_type: Option<&str>,
+        attrs: &[(String, Option<String>, bool)],
+        void: bool,
+        at: Span,
+    ) -> TResult<()> {
+        let get = |a: &str| attrs.iter().find(|x| x.0 == a);
+        let comp = ui.map(|(e, _)| e.component);
+        let field = matches!(name, "input" | "select" | "textarea") && input_type != Some("hidden");
+        let level = self.open_elems.len() + usize::from(void);
+        let n = self.boxes.len();
+        for k in 0..n {
+            let b = self.boxes[k].clone();
+            let direct = level == b.level + 1;
+            if direct && let Some(due) = b.first_due {
+                if name != due {
+                    let (code, msg, fix) = if due == "legend" {
+                        (
+                            "E0518",
+                            format!("a `<fieldset ui=\"{}\">` whose first element is `<{name}>`, not `<legend>`", b.comp),
+                            "write its name first, `<fieldset ui=\"fieldset\"><legend>Contact</legend>...</fieldset>`: a screen reader says the legend with each field of the group; hide it with `class=\"sr-only\"` if the page shows the name otherwise".to_string(),
+                        )
+                    } else {
+                        (
+                            "E0517",
+                            format!("a `ui=\"panel\"` whose first element is `<{name}>`, not `<header>`"),
+                            "write its header first, `<section ui=\"panel\"><header><h2>Notes</h2></header>...</section>`; the actions of the panel go in the header, after its title".to_string(),
+                        )
+                    };
+                    return self.fail(code, at, msg, fix);
+                }
+                self.boxes[k].first_due = None;
+                continue;
+            }
+            match b.comp {
+                "selectbutton" | "togglebutton" if field => {
+                    let ok_type = matches!(input_type, Some("radio" | "checkbox"));
+                    let want = if b.comp == "togglebutton" {
+                        Some("checkbox")
+                    } else {
+                        None
+                    };
+                    if comp.is_some() || name != "input" || !ok_type || want.is_some_and(|w| input_type != Some(w)) {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a `<{name}>` that is not {} in a `ui=\"{}\"`", if b.comp == "togglebutton" { "a plain check box" } else { "a plain radio button or check box" }, b.comp),
+                            if b.comp == "togglebutton" {
+                                "write one check box without `ui` in the label, `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`: the label draws the button, the box keeps its state and its keyboard".to_string()
+                            } else {
+                                "write a `<label>` per choice, each holding an `<input type=\"radio\">` (or `checkbox`) without `ui`, then its text: the labels draw the buttons, the fields keep their keyboard".to_string()
+                            },
+                        );
+                    }
+                    self.boxes[k].fields += 1;
+                }
+                "selectbutton" if direct && name != "label" => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `<{name}>` in a `ui=\"selectbutton\"`"),
+                        "after the `<legend>`, write only `<label>`s, one per choice: `<label><input type=\"radio\" name=\"view\" value=\"list\"> List</label>`",
+                    );
+                }
+                "timeline" | "carousel" if direct && name != "li" => {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("a `<{name}>` in a `ui=\"{}\"`", b.comp),
+                        format!("a `ui=\"{}\"` is a list: put each item in an `<li>`", b.comp),
+                    );
+                }
+                "inputgroup" if field => {
+                    if !matches!(comp, Some("input" | "select")) {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a `<{name}>` in a `ui=\"inputgroup\"` without `ui=\"input\"` or `ui=\"select\"`"),
+                            "the group joins one field with its addons: `<span ui=\"inputgroup\"><span>€</span><input ui=\"input\" name=\"price\"></span>`",
+                        );
+                    }
+                    self.boxes[k].fields += 1;
+                }
+                "iconfield" if direct && field => {
+                    if comp != Some("input") {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a `<{name}>` in a `ui=\"iconfield\"` without `ui=\"input\"`"),
+                            "an icon field holds a `ui=\"input\"` and an icon: `<span ui=\"iconfield\"><svg ui=\"icon search\"></svg><input ui=\"input\" type=\"search\" name=\"q\" aria-label=\"Search\"></span>`",
+                        );
+                    }
+                    self.boxes[k].fields += 1;
+                }
+                "iconfield" if direct && comp == Some("icon") => self.boxes[k].icon = true,
+                "floatlabel" | "iftalabel" if field => {
+                    let kinds: &[&str] = if b.comp == "floatlabel" {
+                        &["input", "textarea"]
+                    } else {
+                        &["input", "textarea", "select"]
+                    };
+                    if !direct || comp.is_none_or(|c| !kinds.contains(&c)) {
+                        return self.fail(
+                            "E0517",
+                            at,
+                            format!("a `<{name}>` in a `ui=\"{}\"` that is not a direct `ui` field", b.comp),
+                            format!(
+                                "write the field right inside the label, with its component ({}), then its text in a `<span>`: `<label ui=\"{}\"><input ui=\"input\" name=\"email\"><span>Email</span></label>`",
+                                kinds.iter().map(|k| format!("`ui=\"{k}\"`")).collect::<Vec<_>>().join(", "),
+                                b.comp
+                            ),
+                        );
+                    }
+                    if b.comp == "floatlabel" {
+                        if get("placeholder").is_some() {
+                            return self.fail(
+                                "E0517",
+                                at,
+                                "`placeholder` on the field of a `ui=\"floatlabel\"`: Lingot sets it",
+                                "remove `placeholder`: the text of the label stands in the empty field, and Lingot writes `placeholder=\" \"` to know when the field is empty; for an example value, use `ui=\"iftalabel\"`",
+                            );
+                        }
+                        self.placeholder_due = true;
+                    }
+                    self.boxes[k].fields += 1;
+                }
+                "floatlabel" | "iftalabel" if direct && name == "span" && b.fields > 0 => {
+                    self.boxes[k].text_after = true;
+                }
+                "overlaybadge" if comp == Some("badge") => self.boxes[k].badge = true,
+                _ => {}
+            }
+        }
+        // Valeurs littérales des champs.
+        let lit = |a: &str| get(a).and_then(|x| x.1.clone());
+        if comp == Some("listbox") {
+            let size = lit("size").and_then(|v| v.trim().parse::<u32>().ok());
+            if get("multiple").is_none() && size.is_none_or(|n| n < 2) && get("size").is_none_or(|x| x.1.is_some()) {
+                return self.fail(
+                    "E0517",
+                    at,
+                    "a `ui=\"listbox\"` without `size` of 2 or more, nor `multiple`",
+                    "show several options at once: `<select ui=\"listbox\" size=\"5\" name=\"color\">` (or `multiple` to choose several); a `<select>` of one line is a drop-down, `ui=\"select\"`",
+                );
+            }
+        }
+        if comp == Some("slider") {
+            let mut nums: Vec<(&str, f64)> = Vec::new();
+            for a in ["min", "max", "step", "value"] {
+                if let Some(v) = lit(a) {
+                    let t = v.trim();
+                    if a == "step" && t.eq_ignore_ascii_case("any") {
+                        continue;
+                    }
+                    match t.parse::<f64>() {
+                        Ok(x) if x.is_finite() && !(a == "step" && x <= 0.0) => nums.push((a, x)),
+                        _ => {
+                            return self.fail(
+                                "E0517",
+                                at,
+                                format!("`{a}=\"{}\"` on a slider is not a number", lingot_ui::shown(t)),
+                                format!(
+                                    "write a number{}: `min=\"0\" max=\"100\" step=\"5\"`",
+                                    if a == "step" { " above zero, or `any`" } else { "" }
+                                ),
+                            );
+                        }
+                    }
+                }
+            }
+            let v = |a: &str| nums.iter().find(|x| x.0 == a).map(|x| x.1);
+            if let (Some(lo), Some(hi)) = (v("min"), v("max"))
+                && lo >= hi
+            {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`min` is not below `max` on a slider ({lo} and {hi})"),
+                    "write `min` below `max`: the slider would have one value, or none",
+                );
+            }
+            if let Some(x) = v("value")
+                && (v("min").is_some_and(|lo| x < lo) || v("max").is_some_and(|hi| x > hi))
+            {
+                return self.fail(
+                    "E0517",
+                    at,
+                    format!("`value=\"{x}\"` is outside `min` and `max` on a slider"),
+                    "write a value between `min` and `max`: the browser would move it to the nearest bound",
+                );
+            }
+        }
+        if comp == Some("input") && input_type == Some("time") {
+            for a in ["min", "max", "value"] {
+                if let Some(v) = lit(a)
+                    && !(a == "value" && v.is_empty())
+                    && !html_time(&v)
+                {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("`{a}=\"{}\"` on a time field is not a time", lingot_ui::shown(&v)),
+                        format!("write a time as `HH:MM` (or `HH:MM:SS`), from `00:00` to `23:59`: `{a}=\"09:00\"`, or interpolate it from the page"),
+                    );
+                }
+            }
+            if let Some(v) = lit("step") {
+                let t = v.trim();
+                let ok = t.eq_ignore_ascii_case("any") || t.parse::<f64>().is_ok_and(|x| x.is_finite() && x > 0.0);
+                if !ok {
+                    return self.fail(
+                        "E0517",
+                        at,
+                        format!("`step=\"{}\"` on a time field", lingot_ui::shown(t)),
+                        "write a step in seconds above zero, `step=\"900\"` for quarters of an hour, or `any`",
+                    );
+                }
+            }
+        }
+        // Tableau empilé : chaque cellule dit sa colonne.
+        if name == "td" && comp != Some("empty") {
+            let len = self.tables.len();
+            self.stack_tables.retain(|&r| r < len);
+            if let (Some(&r), Some(t)) = (self.stack_tables.last(), self.tables.last())
+                && r + 1 == len
+                && t.1 == 0
+                && get("data-label").is_none_or(|x| !x.2)
+            {
+                return self.fail(
+                    "E0518",
+                    at,
+                    "a cell of a `datatable stack` without `data-label`",
+                    "write the name of its column on each `<td>`, as in the header: `<td data-label=\"Region\">{{c.region}}</td>` (or a message, `data-label=\"{{t 'col.region'}}\"`); on a phone, each row becomes a card where the cell shows it",
+                );
+            }
+        }
+        if let Some((e, sp)) = ui {
+            if e.component == "datatable" {
+                let len = self.tables.len();
+                self.stack_tables.retain(|&r| r < len);
+                if e.classes.contains(&"ui-datatable-stack") {
+                    self.stack_tables.push(len);
+                }
+            }
+            let first_due = match e.component {
+                "fieldset" | "selectbutton" => Some("legend"),
+                "panel" => Some("header"),
+                _ => None,
+            };
+            let boxed = first_due.is_some()
+                || matches!(
+                    e.component,
+                    "togglebutton"
+                        | "timeline"
+                        | "carousel"
+                        | "inputgroup"
+                        | "iconfield"
+                        | "floatlabel"
+                        | "iftalabel"
+                        | "overlaybadge"
+                        | "tree"
+                );
+            if boxed && !void {
+                self.boxes.push(UiBox {
+                    comp: e.component,
+                    level,
+                    first_due,
+                    fields: 0,
+                    icon: false,
+                    badge: false,
+                    text_after: false,
+                    span: sp,
+                });
+            } else if boxed {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    format!("an empty `ui=\"{}\"`", e.component),
+                    format!(
+                        "write the `ui=\"{}\"` with its content and its closing tag",
+                        e.component
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// Tranche 5 : un composant qui contient d'autres éléments se ferme.
+    fn box_closed(&mut self, b: UiBox) -> TResult<()> {
+        let fault: Option<(&str, String, String)> = match b.comp {
+            "fieldset" | "selectbutton" if b.first_due.is_some() => Some((
+                "E0518",
+                format!("a `<fieldset ui=\"{}\">` has no `<legend>`", b.comp),
+                "write its name first, `<legend>Contact</legend>`: a screen reader says it with each field of the group; `class=\"sr-only\"` hides it from the eye".to_string(),
+            )),
+            "panel" if b.first_due.is_some() => Some((
+                "E0517",
+                "a `ui=\"panel\"` has no `<header>`".to_string(),
+                "write its header first, `<header><h2>Notes</h2></header>`, then its content; for a plain surface, use `ui=\"card\"`".to_string(),
+            )),
+            "selectbutton" if b.fields == 0 => Some((
+                "E0517",
+                "a `ui=\"selectbutton\"` without choices".to_string(),
+                "write a `<label>` per choice, each holding an `<input type=\"radio\">` of the same `name`: `<label><input type=\"radio\" name=\"view\" value=\"list\" checked> List</label>`".to_string(),
+            )),
+            "togglebutton" if b.fields != 1 => Some((
+                "E0517",
+                "a `ui=\"togglebutton\"` without its check box".to_string(),
+                "write one check box in the label, `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`".to_string(),
+            )),
+            "inputgroup" if b.fields != 1 => Some((
+                "E0517",
+                format!("a `ui=\"inputgroup\"` with {} fields", b.fields),
+                "join one `ui=\"input\"` or `ui=\"select\"` with its addons: `<span ui=\"inputgroup\"><span>€</span><input ui=\"input\" name=\"price\"></span>`; two fields need two groups".to_string(),
+            )),
+            "iconfield" if b.fields != 1 || !b.icon => Some((
+                "E0517",
+                if b.icon {
+                    format!("a `ui=\"iconfield\"` with {} fields", b.fields)
+                } else {
+                    "a `ui=\"iconfield\"` without an icon".to_string()
+                },
+                "write one icon and one `ui=\"input\"`, the icon first to put it at the start: `<span ui=\"iconfield\"><svg ui=\"icon search\"></svg><input ui=\"input\" type=\"search\" name=\"q\" aria-label=\"Search\"></span>`".to_string(),
+            )),
+            "floatlabel" | "iftalabel" if b.fields != 1 => Some((
+                "E0517",
+                format!("a `ui=\"{}\"` with {} fields", b.comp, b.fields),
+                format!("a `ui=\"{}\"` names one field: `<label ui=\"{}\"><input ui=\"input\" name=\"email\"><span>Email</span></label>`", b.comp, b.comp),
+            )),
+            "floatlabel" | "iftalabel" if !b.text_after => Some((
+                "E0517",
+                format!("the text of a `ui=\"{}\"` is not in a `<span>` after its field", b.comp),
+                format!("write the field, then its text in a `<span>`: `<label ui=\"{}\"><input ui=\"input\" name=\"email\"><span>Email</span></label>`; the span is what moves into the field", b.comp),
+            )),
+            "overlaybadge" if !b.badge => Some((
+                "E0517",
+                "a `ui=\"overlaybadge\"` without a `ui=\"badge\"`".to_string(),
+                "write the icon or the avatar, then the badge: `<span ui=\"overlaybadge\"><svg ui=\"icon bell\"></svg><span ui=\"badge danger\">3</span></span>`".to_string(),
+            )),
+            _ => None,
+        };
+        match fault {
+            Some((code, msg, fix)) => self.fail(code, b.span, msg, fix),
+            None => Ok(()),
+        }
     }
 
     /// Interface riche, tranche 3 : la forme d'un sélecteur et ses textes.
@@ -5951,6 +6416,26 @@ fn tag_hides(tag: &str) -> bool {
 
 /// Une date HTML valide, `YYYY-MM-DD` : année 0001 à 9999, mois 01 à 12,
 /// jour qui existe dans ce mois (rapport n° 49, B4).
+/// Tranche 5 : une heure HTML, `HH:MM`, `HH:MM:SS` ou `HH:MM:SS.sss`.
+pub fn html_time(v: &str) -> bool {
+    let b = v.as_bytes();
+    let two = |i: usize, max: u8| -> bool {
+        b.len() > i + 1
+            && b[i].is_ascii_digit()
+            && b[i + 1].is_ascii_digit()
+            && (b[i] - b'0') * 10 + (b[i + 1] - b'0') <= max
+    };
+    if !(two(0, 23) && b.get(2) == Some(&b':') && two(3, 59)) {
+        return false;
+    }
+    match b.len() {
+        5 => true,
+        8 => b[5] == b':' && two(6, 59),
+        9..=12 => b[5] == b':' && two(6, 59) && b[8] == b'.' && b[9..].iter().all(u8::is_ascii_digit),
+        _ => false,
+    }
+}
+
 pub fn html_date(v: &str) -> bool {
     let b = v.as_bytes();
     if !(b.len() == 10

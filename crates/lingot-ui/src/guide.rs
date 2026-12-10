@@ -380,9 +380,9 @@ pub const GUIDES: &[Guide] = &[
             ("E0522", "tri : `<th ui=\"sort col\">` ; pages : `ui=\"paginator\"`"),
             (
                 "E0517",
-                "`editable` : nommé ; `<td><form ui=\"form\">` (`lingot://recettes/tableau-editable`)",
+                "`editable` : nommé ; `<td><form ui=\"form\">` (recette `tableau-editable`)",
             ),
-            ("", "date lisible : `{{t 'cle' d=n.due}}`"),
+            ("E0518", "`stack` : `data-label` sur chaque `<td>`"),
         ],
         example: "<table ui=\"datatable striped\">\n  <thead><tr><th ui=\"sort title\">Title</th><th>Due</th></tr></thead>\n  <tbody>{{#each notes.rows as n}}<tr><td>{{n.title}}</td><td>{{n.due}}</td></tr>\n  {{else}}<tr><td colspan=\"2\" ui=\"empty\">None.</td></tr>{{/each}}</tbody>\n</table>",
     },
@@ -487,6 +487,183 @@ pub const GUIDES: &[Guide] = &[
             "des liens (l'actif `aria-current=\"page\"`), des `<p>` titres, des `<hr>` ; pas d'inclusion",
         )],
         example: "<nav ui=\"sidenav\" aria-label=\"Sections\">\n  <p>Notes</p>\n  <a href=\"/\" aria-current=\"page\">All</a>\n  <a href=\"/?q=pinned\">Pinned</a>\n  <hr>\n  <a href=\"/login\">Account</a>\n</nav>",
+    },
+    // Tranche 5 (10 décembre 2026).
+    Guide {
+        name: "divider",
+        required: &[],
+        rules: &[(
+            "E0517",
+            "`<hr>` : sans `start` ni `end` ; `<div>` (un texte court) : sans `vertical`",
+        )],
+        example: "<p>Notes</p>\n<hr ui=\"divider\">\n<div ui=\"divider\">Or</div>\n<div class=\"flex items-center\"><a href=\"/\">All</a><hr ui=\"divider vertical dashed\"><a href=\"/?q=pinned\">Pinned</a></div>",
+    },
+    Guide {
+        name: "fieldset",
+        required: &[req("une `<legend>` en premier", "E0518", "<legend>Note</legend>")],
+        rules: &[("", "`<legend class=\"sr-only\">` si la page montre déjà le nom")],
+        example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-3\">\n  <fieldset ui=\"fieldset\" class=\"flex flex-col gap-3\">\n    <legend>Note</legend>\n    <label ui=\"label\">Title <input ui=\"input\" name=\"title\"></label>\n  </fieldset>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "panel",
+        required: &[req(
+            "un `<header>` en premier (titre, actions)",
+            "E0517",
+            "<header><h2>Pinned</h2><a ui=\"button text small\" href=\"/?q=pinned\">All</a></header>",
+        )],
+        rules: &[(
+            "",
+            "puis le contenu et un `<footer>` facultatif ; surface sans en-tête : `card`",
+        )],
+        example: "<section ui=\"panel\">\n  <header><h2>Pinned</h2><a ui=\"button text small\" href=\"/?q=pinned\">All</a></header>\n  <p>Three notes.</p>\n  <footer><a ui=\"button small\" href=\"/\">Open</a></footer>\n</section>",
+    },
+    Guide {
+        name: "chip",
+        required: &[req(
+            "bouton de retrait : un nom",
+            "E0518",
+            "<span class=\"sr-only\">Remove</span>",
+        )],
+        rules: &[(
+            "",
+            "retrait : un `<form lingot-action>` et son `<button>` dans la pastille",
+        )],
+        example: "<ul class=\"flex gap-2\">\n  <li ui=\"chip\"><svg ui=\"icon tag\"></svg> Work</li>\n  <li ui=\"chip\"><img src=\"/static/ada.png\" alt=\"\" width=\"32\" height=\"32\"> Ada\n    <form lingot-action=\"delete_note\"><input type=\"hidden\" name=\"id\" value=\"1\"><button><svg ui=\"icon times small\"></svg><span class=\"sr-only\">Remove</span></button></form></li>\n</ul>",
+    },
+    Guide {
+        name: "inputgroup",
+        required: &[req(
+            "un champ `ui=\"input\"` ou `select`",
+            "E0517",
+            "<input ui=\"input\" id=\"t\" name=\"title\">",
+        )],
+        rules: &[(
+            "E0517",
+            "un seul champ, des `<span>` (texte, icône) et des boutons ; `<span>` dans un `<label>`",
+        )],
+        example: "<form lingot-action=\"add_note\">\n  <label ui=\"label\" for=\"t\">Title</label>\n  <div ui=\"inputgroup\"><span>#</span><input ui=\"input\" id=\"t\" name=\"title\"><button ui=\"button\">Add</button></div>\n</form>",
+    },
+    Guide {
+        name: "iconfield",
+        required: &[req("une icône", "E0517", "<svg ui=\"icon search\"></svg>")],
+        rules: &[(
+            "E0517",
+            "une icône et un `ui=\"input\"` ; l'icône en premier : au début, en dernier : à la fin",
+        )],
+        example: "<form>\n  <span ui=\"iconfield\"><svg ui=\"icon search\"></svg><input ui=\"input\" type=\"search\" name=\"q\" aria-label=\"Search\"></span>\n</form>",
+    },
+    Guide {
+        name: "floatlabel",
+        required: &[req(
+            "le texte dans un `<span>` après le champ",
+            "E0517",
+            "<span>Title</span>",
+        )],
+        rules: &[(
+            "E0517",
+            "un seul champ `input` ou `textarea`, enfant direct ; pas de `placeholder` (Lingot pose `\" \"`)",
+        )],
+        example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-4\">\n  <label ui=\"floatlabel\"><input ui=\"input\" name=\"title\"><span>Title</span></label>\n  <label ui=\"floatlabel in\"><textarea ui=\"textarea\" name=\"body\"></textarea><span>Body</span></label>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "iftalabel",
+        required: &[req(
+            "le texte dans un `<span>` après le champ",
+            "E0517",
+            "<span>Title</span>",
+        )],
+        rules: &[("E0517", "un seul champ `input`, `textarea` ou `select`, enfant direct")],
+        example: "<form lingot-action=\"add_note\">\n  <label ui=\"iftalabel\"><input ui=\"input\" name=\"title\" placeholder=\"Groceries\"><span>Title</span></label>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "slider",
+        required: &[req("un libellé", "E0518", "Size ")],
+        rules: &[(
+            "E0517",
+            "`min`, `max`, `step`, `value` littéraux : des nombres, `min` < `max`, `step` > 0",
+        )],
+        example: "<label ui=\"label\">Size <input ui=\"slider\" type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"40\"></label>",
+    },
+    Guide {
+        name: "selectbutton",
+        required: &[req("une `<legend>` en premier", "E0518", "<legend>Color</legend>")],
+        rules: &[(
+            "E0517",
+            "puis des `<label>`, chacun un `<input type=\"radio\">` (ou `checkbox`) sans `ui` et son texte",
+        )],
+        example: "<form lingot-action=\"add_note\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <fieldset ui=\"selectbutton\">\n    <legend>Color</legend>\n    <label><input type=\"radio\" name=\"color\" value=\"gray\" checked> Gray</label>\n    <label><input type=\"radio\" name=\"color\" value=\"red\"> Red</label>\n  </fieldset>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "togglebutton",
+        required: &[req("sa case", "E0517", "<input type=\"checkbox\" name=\"pinned\">")],
+        rules: &[("E0503", "une case sans `ui` : un paramètre `bool`, `false` relâchée")],
+        example: "<form lingot-action=\"add_note\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <label ui=\"togglebutton\"><input type=\"checkbox\" name=\"pinned\"><svg ui=\"icon star\"></svg> Pinned</label>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "listbox",
+        required: &[req("`size` de 2 au moins (ou `multiple`)", "E0517", " size=\"3\"")],
+        rules: &[("", "une ligne : `select` ; plusieurs avec filtre : `multiselect`")],
+        example: "<form lingot-action=\"add_note\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <label ui=\"label\">Color <select ui=\"listbox\" name=\"color\" size=\"3\"><option value=\"gray\" selected>Gray</option><option value=\"red\">Red</option><option value=\"blue\">Blue</option></select></label>\n  <button ui=\"button\">Add</button>\n</form>",
+    },
+    Guide {
+        name: "timeline",
+        required: &[],
+        rules: &[(
+            "E0517",
+            "des `<li>` seulement ; un `<time>` en tête de chacun, si voulu",
+        )],
+        example: "<ol ui=\"timeline\">\n  {{#each notes.rows as n}}<li><time>{{n.due}}</time>{{n.title}}</li>{{/each}}\n</ol>",
+    },
+    Guide {
+        name: "buttongroup",
+        required: &[req("un nom : `aria-label`", "E0518", " aria-label=\"View\"")],
+        rules: &[(
+            "",
+            "bouton partagé : un bouton `popovertarget`, son `ui=\"menu\"` après le groupe",
+        )],
+        example: "<div ui=\"buttongroup\" aria-label=\"View\">\n  <a ui=\"button outlined\" href=\"/\">All</a>\n  <button ui=\"button outlined\" popovertarget=\"more\"><svg ui=\"icon chevron-down\"></svg><span class=\"sr-only\">More</span></button>\n</div>\n<div ui=\"menu end\" id=\"more\"><a href=\"/?q=old\">Old</a></div>",
+    },
+    Guide {
+        name: "overlaybadge",
+        required: &[req("un `ui=\"badge\"`", "E0517", "<span ui=\"badge danger\">3</span>")],
+        rules: &[("", "le lien qui l'entoure dit ce que compte la pastille (`sr-only`)")],
+        example: "<a href=\"/\" class=\"inline-flex p-2\"><span ui=\"overlaybadge\"><svg ui=\"icon bell large\"></svg><span ui=\"badge danger\">3</span></span><span class=\"sr-only\">notes due</span></a>",
+    },
+    Guide {
+        name: "scrolltop",
+        required: &[req("un nom", "E0518", "<span class=\"sr-only\">Back to top</span>")],
+        rules: &[("E0517", "sans `href` : Lingot écrit `href=\"#top\"`")],
+        example: "<a ui=\"scrolltop\"><svg ui=\"icon arrow-up\"></svg><span class=\"sr-only\">Back to top</span></a>",
+    },
+    Guide {
+        name: "scrollpanel",
+        required: &[req("un nom : `aria-label`", "E0518", " aria-label=\"Notes\"")],
+        rules: &[(
+            "E0517",
+            "sans `tabindex` ni `role` : Lingot les pose ; hauteur par `max-h-*`",
+        )],
+        example: "<div ui=\"scrollpanel\" class=\"max-h-48\" aria-label=\"Notes\">\n  <ul>{{#each notes.rows as n}}<li>{{n.title}}</li>{{/each}}</ul>\n</div>",
+    },
+    Guide {
+        name: "toolbar",
+        required: &[],
+        rules: &[("", "deux `<div>` : le début et la fin ; Tab parcourt les commandes")],
+        example: "<div ui=\"toolbar\">\n  <div><a ui=\"button\" href=\"/\"><svg ui=\"icon plus\"></svg> New</a></div>\n  <div><form><input ui=\"input small\" type=\"search\" name=\"q\" aria-label=\"Search\"></form></div>\n</div>",
+    },
+    Guide {
+        name: "carousel",
+        required: &[req("un nom : `aria-label`", "E0518", " aria-label=\"Notes\"")],
+        rules: &[("E0517", "des `<li>` seulement ; sans `tabindex` (Lingot le pose)")],
+        example: "<ul ui=\"carousel\" aria-label=\"Notes\">\n  {{#each notes.rows as n}}<li ui=\"card\">{{n.title}}</li>{{/each}}\n</ul>",
+    },
+    Guide {
+        name: "tree",
+        required: &[req("le `<summary>` d'une branche", "E0517", "<summary>Work</summary>")],
+        rules: &[(
+            "",
+            "branche : `<details>` ; feuille : `<a>` ou `<span>` ; l'actuelle `aria-current=\"page\"`",
+        )],
+        example: "<nav aria-label=\"Folders\">\n  <ul ui=\"tree\">\n    <li><details open><summary>Work</summary>\n      <ul><li><a href=\"/\" aria-current=\"page\">All</a></li><li><a href=\"/?q=pinned\">Pinned</a></li></ul>\n    </details></li>\n    <li><span>Archive</span></li>\n  </ul>\n</nav>",
     },
 ];
 
