@@ -19,14 +19,34 @@
 //!   adresse laisse le texte tel qu'écrit, échappé. `rel="nofollow ugc"`.
 //!
 //! Ni HTML brut (`<b>` reste `&lt;b&gt;`), ni image, ni tableau, ni lien
-//! automatique : le plus strict. Temps linéaire : une recherche de fermeture
-//! qui échoue n'est jamais refaite (`Memo`), l'imbrication s'arrête à
-//! `MAX_DEPTH`.
+//! automatique : le plus strict.
+//!
+//! Temps linéaire en la taille du texte, pour tout texte (rapport n° 57,
+//! G1) :
+//! - une recherche de fermeture d'emphase ou de code qui échoue n'est
+//!   jamais refaite (`Memo`), l'imbrication s'arrête à `MAX_DEPTH` ;
+//! - un lien se juge en temps constant : fermeture `]`, fin d'adresse,
+//!   caractère refusé, longueur en octets et schéma sont lus dans des
+//!   tables calculées une fois par texte, sans copier l'adresse ; un `]`
+//!   dont le lien a été refusé l'est pour tous les `[` qui le partagent ;
+//! - un compteur d'opérations borne le travail à `FUEL_PER_CHAR` par
+//!   caractère : au-delà, plus aucune marque n'est cherchée et le reste
+//!   s'écrit en texte échappé. Les tests vérifient que ce budget n'est
+//!   jamais atteint sur les entrées pathologiques connues : il ne sert que
+//!   de garantie contre une entrée qu'on n'aurait pas imaginée.
+//!
+//! Caractères invisibles et de direction (rapport n° 57, m7) : refusés dans
+//! une adresse (le lien reste du texte) ; dans le texte, les forçages de
+//! direction (U+202A à U+202E, U+2066 à U+2069) sont retirés, les marques
+//! LRM, RLM et les liants sans largeur restent (écritures, émojis).
 
 /// Imbrication au plus des éléments en ligne (gras dans un lien...).
 const MAX_DEPTH: usize = 4;
 /// Longueur au plus d'une adresse de lien.
 const MAX_URL: usize = 2048;
+/// Opérations au plus par caractère du texte, au-delà d'une base fixe.
+const FUEL_PER_CHAR: usize = 64;
+const FUEL_BASE: usize = 4096;
 
 /// Ce que nomme `data-markdown-labels`, dans l'ordre : la barre d'outils,
 /// ses boutons, l'aperçu. Les textes sont ceux de l'application ; ces mots
@@ -62,28 +82,42 @@ pub const TAGS: &[&str] = &[
 
 /// Rend `src` en HTML sûr, ajouté à `out`.
 pub fn render(src: &str, out: &mut String) {
+    render_counted(src, out, FUEL_PER_CHAR);
+}
+
+/// Ce qu'a coûté un rendu : opérations comptées, et budget épuisé ou non.
+#[derive(Default, Debug, Clone, Copy)]
+struct Stats {
+    ops: usize,
+    exhausted: bool,
+}
+
+fn render_counted(src: &str, out: &mut String, per_char: usize) -> Stats {
+    let mut stats = Stats::default();
+    let st = &mut stats;
     let lines: Vec<&str> = src.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l)).collect();
     let mut i = 0;
     let mut para: Vec<&str> = Vec::new();
-    let flush = |para: &mut Vec<&str>, out: &mut String| {
+    let flush = |para: &mut Vec<&str>, out: &mut String, st: &mut Stats| {
         if !para.is_empty() {
             out.push_str("<p>");
-            inline(&para.join("\n"), out);
+            inline(&para.join("\n"), out, st, per_char);
             out.push_str("</p>\n");
             para.clear();
         }
     };
     while i < lines.len() {
+        st.ops += 1;
         let line = lines[i];
         let t = line.trim_start_matches(' ');
         let indent = line.len() - t.len();
         if t.trim().is_empty() {
-            flush(&mut para, out);
+            flush(&mut para, out, st);
             i += 1;
             continue;
         }
         if indent < 4 && t.starts_with("```") {
-            flush(&mut para, out);
+            flush(&mut para, out, st);
             i += 1;
             let start = i;
             while i < lines.len() && !lines[i].trim_start_matches(' ').starts_with("```") {
@@ -103,15 +137,15 @@ pub fn render(src: &str, out: &mut String) {
         if indent < 4
             && let Some((level, text)) = heading(t)
         {
-            flush(&mut para, out);
+            flush(&mut para, out, st);
             out.push_str(if level == 2 { "<h2>" } else { "<h3>" });
-            inline(text, out);
+            inline(text, out, st, per_char);
             out.push_str(if level == 2 { "</h2>\n" } else { "</h3>\n" });
             i += 1;
             continue;
         }
         if indent < 4 && t.starts_with('>') {
-            flush(&mut para, out);
+            flush(&mut para, out, st);
             out.push_str("<blockquote>");
             let mut inner: Vec<&str> = Vec::new();
             while i < lines.len() {
@@ -119,20 +153,20 @@ pub fn render(src: &str, out: &mut String) {
                 let Some(rest) = q.strip_prefix('>') else { break };
                 let rest = rest.strip_prefix(' ').unwrap_or(rest);
                 if rest.trim().is_empty() {
-                    flush(&mut inner, out);
+                    flush(&mut inner, out, st);
                 } else {
                     inner.push(rest);
                 }
                 i += 1;
             }
-            flush(&mut inner, out);
+            flush(&mut inner, out, st);
             out.push_str("</blockquote>\n");
             continue;
         }
         if indent < 4
             && let Some((ordered, start, _)) = item(t)
         {
-            flush(&mut para, out);
+            flush(&mut para, out, st);
             if ordered {
                 if start == 1 {
                     out.push_str("<ol>");
@@ -162,7 +196,7 @@ pub fn render(src: &str, out: &mut String) {
                     }
                 }
                 out.push_str("<li>");
-                inline(&body.join("\n"), out);
+                inline(&body.join("\n"), out, st, per_char);
                 out.push_str("</li>");
             }
             out.push_str(if ordered { "</ol>\n" } else { "</ul>\n" });
@@ -171,7 +205,8 @@ pub fn render(src: &str, out: &mut String) {
         para.push(t);
         i += 1;
     }
-    flush(&mut para, out);
+    flush(&mut para, out, st);
+    stats
 }
 
 /// `## titre` ou `### titre` : (niveau, texte).
@@ -228,9 +263,34 @@ pub fn escape(s: &str, out: &mut String) {
             // Un caractère de contrôle (hors saut de ligne et tabulation)
             // n'a rien à faire dans une page : remplacé.
             c if c.is_control() && c != '\n' && c != '\t' => out.push('\u{fffd}'),
+            // Un forçage de direction retourne l'affichage du texte qui
+            // suit (`U+202E gpj.exe` se lit « exe.jpg ») : retiré (m7).
+            c if bidi_override(c) => {}
             c => out.push(c),
         }
     }
+}
+
+/// Forçages et isolats de direction (U+202A à U+202E, U+2066 à U+2069).
+fn bidi_override(c: char) -> bool {
+    matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// Caractères sans rendu, ou qui changent le sens de l'affichage : aucun
+/// n'a sa place dans une adresse (rapport n° 57, m7).
+fn invisible(c: char) -> bool {
+    bidi_override(c)
+        || matches!(
+            c,
+            '\u{00ad}' | '\u{034f}' | '\u{061c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}' | '\u{180e}'
+                | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}' | '\u{3164}' | '\u{fe00}'..='\u{fe0f}'
+                | '\u{feff}' | '\u{ffa0}'
+        )
+}
+
+/// Un caractère qui refuse une adresse où qu'il soit.
+fn url_bad_char(c: char) -> bool {
+    c.is_control() || c.is_whitespace() || invisible(c) || matches!(c, '\\' | '<' | '>' | '"' | '\'' | '`')
 }
 
 /// L'adresse d'un lien est-elle admise ?
@@ -238,9 +298,7 @@ pub fn safe_url(u: &str) -> bool {
     if u.is_empty() || u.len() > MAX_URL {
         return false;
     }
-    if u.chars()
-        .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '<' | '>' | '"' | '\'' | '`'))
-    {
+    if u.chars().any(url_bad_char) {
         return false;
     }
     if let Some(rest) = u.strip_prefix("https://") {
@@ -273,33 +331,51 @@ impl Memo {
     }
 }
 
-fn inline(s: &str, out: &mut String) {
-    let chars: Vec<char> = s.chars().collect();
-    // Le `]` suivant chaque position (non échappé) : un lien se lit en temps
-    // constant, même après mille `[` sans fermeture.
-    let mut next_close = vec![usize::MAX; chars.len() + 1];
-    for i in (0..chars.len()).rev() {
-        next_close[i] = if chars[i] == ']' && (i == 0 || chars[i - 1] != '\\') {
-            i
-        } else {
-            next_close[i + 1]
-        };
+/// La position suivante (à partir de chaque position) où `pick` est vrai,
+/// ou `usize::MAX`.
+fn next_where(c: &[char], pick: impl Fn(usize) -> bool) -> Vec<usize> {
+    let mut next = vec![usize::MAX; c.len() + 1];
+    for i in (0..c.len()).rev() {
+        next[i] = if pick(i) { i } else { next[i + 1] };
     }
+    next
+}
+
+fn inline(s: &str, out: &mut String, stats: &mut Stats, per_char: usize) {
+    let chars: Vec<char> = s.chars().collect();
+    let c = &chars;
+    // Tables d'un texte, calculées une fois : un lien se juge ensuite en
+    // temps constant, même après mille `[` qui partagent le même `]`.
+    // Le `]` suivant (non échappé).
+    let next_close = next_where(c, |i| c[i] == ']' && (i == 0 || c[i - 1] != '\\'));
     // La fin d'une adresse : le premier `)` ou blanc suivant.
-    let mut next_stop = vec![usize::MAX; chars.len() + 1];
-    for i in (0..chars.len()).rev() {
-        next_stop[i] = if chars[i] == ')' || chars[i].is_whitespace() {
-            i
-        } else {
-            next_stop[i + 1]
-        };
+    let next_stop = next_where(c, |i| c[i] == ')' || c[i].is_whitespace());
+    // Le premier caractère refusé dans une adresse.
+    let next_bad = next_where(c, |i| url_bad_char(c[i]));
+    // Le premier `:`, `/`, `?` ou `#` : la tête d'une adresse relative.
+    let next_head = next_where(c, |i| matches!(c[i], ':' | '/' | '?' | '#'));
+    // Position en octets de chaque caractère.
+    let mut bytes = Vec::with_capacity(c.len() + 1);
+    let mut b = 0;
+    bytes.push(0);
+    for ch in c {
+        b += ch.len_utf8();
+        bytes.push(b);
     }
     let mut ctx = Ctx {
-        c: &chars,
+        c,
         next_close: &next_close,
         next_stop: &next_stop,
+        next_bad: &next_bad,
+        next_head: &next_head,
+        bytes: &bytes,
+        ops: 0,
+        fuel: FUEL_BASE + per_char * c.len(),
+        exhausted: false,
     };
-    spans(&mut ctx, 0, chars.len(), 0, false, out);
+    spans(&mut ctx, 0, c.len(), 0, false, out);
+    stats.ops += ctx.ops;
+    stats.exhausted |= ctx.exhausted;
 }
 
 /// Ce que partagent les appels de `spans` d'un même texte.
@@ -307,34 +383,85 @@ struct Ctx<'a> {
     c: &'a [char],
     next_close: &'a [usize],
     next_stop: &'a [usize],
+    next_bad: &'a [usize],
+    next_head: &'a [usize],
+    bytes: &'a [usize],
+    /// Opérations faites, et au plus.
+    ops: usize,
+    fuel: usize,
+    exhausted: bool,
+}
+
+impl Ctx<'_> {
+    /// Compte `n` opérations ; faux quand le budget est épuisé : plus
+    /// aucune marque n'est alors cherchée.
+    fn tick(&mut self, n: usize) -> bool {
+        self.ops += n;
+        if self.ops > self.fuel {
+            self.exhausted = true;
+        }
+        !self.exhausted
+    }
+
+    /// `c[s..e]` est-elle une adresse admise ? Le même jugement que
+    /// [`safe_url`], en temps constant, sans copie.
+    fn url_ok(&self, s: usize, e: usize) -> bool {
+        let c = self.c;
+        if s >= e || self.bytes[e] - self.bytes[s] > MAX_URL || self.next_bad[s] < e {
+            return false;
+        }
+        let has = |p: &str| e - s >= p.len() && p.chars().enumerate().all(|(i, x)| c[s + i] == x);
+        if has("https://") {
+            return e - s > 8 && (c[s + 8].is_alphanumeric() || c[s + 8] == '[');
+        }
+        if has("//") {
+            return false;
+        }
+        let h = self.next_head[s];
+        !(h < e && c[h] == ':')
+    }
 }
 
 fn is_punct(c: char) -> bool {
     c.is_ascii_punctuation()
 }
 
+/// La longueur de la suite d'accents graves en `k`, bornée à `end`.
+fn run_at(ctx: &mut Ctx, k: usize, end: usize) -> usize {
+    let run = ctx.c[k..end].iter().take_while(|&&x| x == '`').count();
+    ctx.ops += run;
+    run
+}
+
 /// La fermeture d'une marque d'emphase (`**`, `*`, `__`, `_`) après `from`,
 /// avant `end`.
-fn closer(c: &[char], from: usize, end: usize, mark: &str) -> Option<usize> {
+fn closer(ctx: &mut Ctx, memo: &mut Memo, from: usize, end: usize, mark: &str) -> Option<usize> {
     let m: Vec<char> = mark.chars().collect();
     let n = m.len();
     let mut k = from;
-    // Une longueur de code sans fermeture n'est cherchée qu'une fois.
-    let mut no_code = [false; 4];
     while k + n <= end {
+        if !ctx.tick(1) {
+            return None;
+        }
+        let c = ctx.c;
         if c[k] == '\\' {
             k += 2;
             continue;
         }
         if c[k] == '`' {
             // Un code en ligne ne contient pas de marque.
-            let run = c[k..end].iter().take_while(|&&x| x == '`').count();
-            if run <= 3 && !no_code[run] {
-                if let Some(close) = code_end(c, k + run, end, run) {
+            // Un code sans fermeture n'est cherché qu'une fois par
+            // intervalle, pour toutes les recherches (rapport n° 57 : un
+            // `\` qui coupe une suite d'accents graves en laissait un seul,
+            // sans fermeture, à chaque appel).
+            let run = run_at(ctx, k, end);
+            let cm = code_mark(run);
+            if run <= 3 && !memo.known_bad(cm, k + run) {
+                if let Some(close) = code_end(ctx, k + run, end, run) {
                     k = close + run;
                     continue;
                 }
-                no_code[run] = true;
+                memo.fail(cm, k + run);
             }
             k += run;
             continue;
@@ -359,12 +486,25 @@ fn closer(c: &[char], from: usize, end: usize, mark: &str) -> Option<usize> {
     None
 }
 
+/// La marque d'un code ouvert par `run` accents graves (au-delà de trois,
+/// pas de code).
+fn code_mark(run: usize) -> &'static str {
+    match run {
+        1 => "`",
+        2 => "``",
+        _ => "```",
+    }
+}
+
 /// Fin d'un code en ligne ouvert par `run` accents graves.
-fn code_end(c: &[char], from: usize, end: usize, run: usize) -> Option<usize> {
+fn code_end(ctx: &mut Ctx, from: usize, end: usize, run: usize) -> Option<usize> {
     let mut k = from;
     while k < end {
-        if c[k] == '`' {
-            let r = c[k..end].iter().take_while(|&&x| x == '`').count();
+        if !ctx.tick(1) {
+            return None;
+        }
+        if ctx.c[k] == '`' {
+            let r = run_at(ctx, k, end);
             if r == run {
                 return Some(k);
             }
@@ -382,6 +522,9 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
     // Une recherche de fermeture vaut pour cet intervalle seulement.
     let mut memo = Memo::default();
     let memo = &mut memo;
+    // Le dernier `]` dont le lien a été refusé : `k` croît, donc le `]`
+    // suivant aussi ; un `[` qui le partage est refusé sans rien relire.
+    let mut bad_close = usize::MAX;
     let mut k = from;
     let mut text = String::new();
     let flush = |text: &mut String, out: &mut String| {
@@ -389,6 +532,7 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
         text.clear();
     };
     while k < end {
+        ctx.ops += 1;
         let ch = c[k];
         if ch == '\\' && k + 1 < end && is_punct(c[k + 1]) {
             text.push(c[k + 1]);
@@ -396,14 +540,10 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
             continue;
         }
         if ch == '`' {
-            let run = c[k..end].iter().take_while(|&&x| x == '`').count();
-            let mark: &'static str = match run {
-                1 => "`",
-                2 => "``",
-                _ => "```",
-            };
+            let run = run_at(ctx, k, end);
+            let mark = code_mark(run);
             if run <= 3 && !memo.known_bad(mark, k + run) {
-                if let Some(close) = code_end(c, k + run, end, run) {
+                if let Some(close) = code_end(ctx, k + run, end, run) {
                     flush(&mut text, out);
                     let inner: String = c[k + run..close].iter().collect();
                     let inner = inner.replace('\n', " ");
@@ -438,7 +578,7 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
             let opens =
                 next.is_some_and(|x| !x.is_whitespace()) && (ch != '_' || prev.is_none_or(|p| !p.is_alphanumeric()));
             if opens && !memo.known_bad(mark, k + n) {
-                if let Some(close) = closer(c, k + n, end, mark) {
+                if let Some(close) = closer(ctx, memo, k + n, end, mark) {
                     flush(&mut text, out);
                     let (open_tag, close_tag) = if n == 2 {
                         ("<strong>", "</strong>")
@@ -457,23 +597,29 @@ fn spans(ctx: &mut Ctx, from: usize, end: usize, depth: usize, in_link: bool, ou
             k += n;
             continue;
         }
-        if ch == '[' && !in_link && depth < MAX_DEPTH {
+        if ch == '[' && !in_link && depth < MAX_DEPTH && !ctx.exhausted {
             let j = ctx.next_close[k + 1];
-            if j < end && j > k + 1 && c.get(j + 1) == Some(&'(') {
-                let e = ctx.next_stop[j + 2];
-                let url_end = (e < end && c[e] == ')').then_some(e);
-                if let Some(url_end) = url_end {
-                    let url: String = c[j + 2..url_end].iter().collect();
-                    if safe_url(&url) {
+            if j != bad_close && j < end && j > k + 1 {
+                let url_end = if c.get(j + 1) == Some(&'(') {
+                    let e = ctx.next_stop[j + 2];
+                    (e < end && c[e] == ')').then_some(e)
+                } else {
+                    None
+                };
+                match url_end {
+                    Some(e) if ctx.url_ok(j + 2, e) => {
                         flush(&mut text, out);
                         out.push_str("<a href=\"");
+                        let url: String = c[j + 2..e].iter().collect();
                         escape(&url, out);
                         out.push_str("\" rel=\"nofollow ugc\">");
                         spans(ctx, k + 1, j, depth + 1, true, out);
                         out.push_str("</a>");
-                        k = url_end + 1;
+                        k = e + 1;
                         continue;
                     }
+                    // Refusé pour ce `]` : refusé pour tous les `[` avant.
+                    _ => bad_close = j,
                 }
             }
         }
@@ -697,5 +843,270 @@ mod tests {
             assert!(html.len() >= s.len());
             assert!(t.elapsed().as_millis() < 2000, "{unit}: {:?}", t.elapsed());
         }
+    }
+
+    fn counted(s: &str) -> (String, Stats) {
+        let mut out = String::new();
+        let st = render_counted(s, &mut out, FUEL_PER_CHAR);
+        (out, st)
+    }
+
+    /// Opérations par caractère au plus, sans que le budget serve : la
+    /// borne que vérifient les tests ci-dessous.
+    const OPS_PER_CHAR: usize = 24;
+
+    /// Les charges du rapport n° 57 (G1) et d'autres motifs pathologiques,
+    /// à la taille `n` en caractères.
+    fn pathological(n: usize) -> Vec<(&'static str, String)> {
+        let rep = |u: &str| u.repeat(n / u.chars().count() + 1).chars().take(n).collect::<String>();
+        vec![
+            (
+                "G1 [ ]( a )",
+                format!("{}]({})", "[".repeat(n / 2), "a".repeat(n / 2 - 3)) + ")",
+            ),
+            (
+                "G1 [ ](a: 2000)",
+                format!("{}](a:{})", "[".repeat(n - 2010), "a".repeat(2000)),
+            ),
+            ("overlapping urls x:", rep("[y](x:") + ")"),
+            ("overlapping urls", rep("[y](x")),
+            (
+                "long url refused",
+                format!("[{}](/{})", "[".repeat(n / 4), "b".repeat(3 * n / 4)),
+            ),
+            ("bidi in urls", rep("[a](/x\u{202e}")),
+            (
+                "nested strong emph",
+                format!("{}b{}", "*a **a ".repeat(n / 16), " a** a*".repeat(n / 16)),
+            ),
+            ("emph openers", rep("_a ")),
+            ("emph closers", rep("a_ ")),
+            ("mixed openers", rep("*a_ ")),
+            ("emph + code", rep("*a`")),
+            ("star code", rep("*`")),
+            ("code runs", rep("`a``b```c")),
+            ("nested emph code", rep("*a **b `c ")),
+            ("nested links", rep("[a [b [c [d") + "](/x)"),
+            (
+                "nested brackets",
+                format!("{}a{}", "[".repeat(n / 2), "]".repeat(n / 2)),
+            ),
+            ("many ]( one (", rep("[a](b](")),
+            ("link emph", rep("[*a*](")),
+            ("link openers emph closers", rep("[ a_")),
+            ("stars", format!("{}a{}", "*".repeat(n / 2), "*".repeat(n / 2))),
+            ("interleave", rep("**[`_")),
+            ("escapes", rep("\\[\\*\\`")),
+            ("quotes", rep("> ")),
+            ("lines", rep("- a\n")),
+            ("fences", rep("```\n")),
+        ]
+    }
+
+    /// Rapport n° 57, G1 : temps linéaire. Le coût en opérations de 64 Kio
+    /// est au plus 4,5 fois celui de 16 Kio, sous `OPS_PER_CHAR` par
+    /// caractère, sans que le budget serve ; et le temps mesuré (le
+    /// meilleur de trois) au plus 8 fois (quadratique : 16).
+    #[test]
+    fn rendering_time_is_linear_from_16_to_64_kib() {
+        let best = |s: &str| {
+            (0..3)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    std::hint::black_box(md(s));
+                    t.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min)
+        };
+        let small = pathological(16 * 1024);
+        let large = pathological(64 * 1024);
+        for ((name, a), (_, b)) in small.iter().zip(&large) {
+            let (_, sa) = counted(a);
+            let (_, sb) = counted(b);
+            assert!(!sa.exhausted && !sb.exhausted, "{name}: budget reached");
+            assert!(
+                sb.ops <= OPS_PER_CHAR * b.len(),
+                "{name}: {} ops for {} chars",
+                sb.ops,
+                b.len()
+            );
+            let ops = sb.ops as f64 / sa.ops as f64;
+            assert!(ops < 4.5, "{name}: ops x{ops:.1}");
+            let (ta, tb) = (best(a), best(b));
+            // En dessous d'une milliseconde, le bruit domine.
+            assert!(tb < 0.001 || tb / ta < 8.0, "{name}: {ta:.4}s -> {tb:.4}s");
+        }
+    }
+
+    /// Un fuzz rapide : des motifs courts tirés d'un alphabet hostile,
+    /// répétés jusqu'à 2 Kio puis 8 Kio. Le nombre d'opérations, pas le
+    /// temps, est borné : au plus `OPS_PER_CHAR` par caractère, quatre fois
+    /// plus de texte au plus 4,5 fois plus d'opérations, budget jamais
+    /// atteint, et la sortie reste dans la liste fermée.
+    #[test]
+    fn fuzzed_repetitions_cost_a_bounded_number_of_operations() {
+        let alphabet: Vec<char> = "*_`[]()\\ \n>-1.:/#?ax\u{202e}h".chars().collect();
+        let mut x: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for _ in 0..600 {
+            let len = 1 + (next() % 8) as usize;
+            let unit: String = (0..len)
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                .collect();
+            let prefix: String = (0..(next() % 4))
+                .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                .collect();
+            let make = |n: usize| format!("{prefix}{}", unit.repeat(n / unit.chars().count()));
+            let (a, b) = (make(2048), make(8192));
+            let (ha, sa) = counted(&a);
+            let (_, sb) = counted(&b);
+            assert!(!sa.exhausted && !sb.exhausted, "{unit:?}: budget reached");
+            assert!(
+                sb.ops <= OPS_PER_CHAR * (b.chars().count() + 1),
+                "{unit:?}: {} ops",
+                sb.ops
+            );
+            assert!(
+                (sb.ops as f64) < 4.5 * sa.ops as f64 + 64.0,
+                "{unit:?}: {} -> {}",
+                sa.ops,
+                sb.ops
+            );
+            check_closed(&ha, &a);
+        }
+    }
+
+    /// Le même fuzz, plus long (motifs jusqu'à 16 caractères, deux motifs
+    /// alternés) : `cargo test -p lingot-ui deep_fuzz -- --ignored`.
+    #[test]
+    #[ignore]
+    fn deep_fuzz_of_operations() {
+        let alphabet: Vec<char> = "*_`[]()\\ \n>-1.:/#?ax\u{202e}h!".chars().collect();
+        let mut x: u64 = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(7, |d| d.as_nanos() as u64)
+            | 1;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut worst = (0.0f64, String::new());
+        for _ in 0..30_000 {
+            let (l1, l2) = (1 + (next() % 16) as usize, (next() % 5) as usize);
+            let mut pick = |len: usize| -> String {
+                (0..len)
+                    .map(|_| alphabet[(next() % alphabet.len() as u64) as usize])
+                    .collect()
+            };
+            let u1 = pick(l1);
+            let u2 = pick(l2);
+            let make = |n: usize| {
+                let mut s = String::new();
+                while s.len() < n {
+                    s.push_str(&u1);
+                    s.push_str(&u2);
+                }
+                s
+            };
+            let (a, b) = (make(1024), make(8192));
+            let (_, sa) = counted(&a);
+            let (_, sb) = counted(&b);
+            assert!(!sb.exhausted, "{u1:?} {u2:?}");
+            let per = sb.ops as f64 / b.chars().count() as f64;
+            let growth = sb.ops as f64 / (sa.ops as f64 * b.chars().count() as f64 / a.chars().count() as f64);
+            assert!(growth < 1.6, "{u1:?} {u2:?}: growth {growth:.2}");
+            if per > worst.0 {
+                worst = (per, format!("{u1:?} {u2:?}"));
+            }
+        }
+        eprintln!("worst ops per char: {:.1} for {}", worst.0, worst.1);
+        assert!(worst.0 <= OPS_PER_CHAR as f64);
+    }
+
+    /// Le budget borne tout texte : épuisé, le reste s'écrit en texte
+    /// échappé, dans la liste fermée.
+    #[test]
+    fn an_exhausted_budget_leaves_escaped_text() {
+        let s = "**a** [x](/y) `c` <b> ".repeat(2000);
+        let mut out = String::new();
+        let st = render_counted(&s, &mut out, 0);
+        assert!(st.exhausted);
+        assert!(st.ops <= FUEL_BASE + (MAX_DEPTH + 2) * s.len());
+        check_closed(&out, &s);
+        assert!(out.contains("&lt;b&gt;"));
+        assert!(out.contains("**a**"), "no mark is looked for once the budget is spent");
+    }
+
+    /// L'imbrication reste bornée : au-delà de `MAX_DEPTH`, les marques
+    /// sont du texte.
+    #[test]
+    fn nesting_is_bounded() {
+        let html = md("*a **b *c **d *e **f** e* d** c* b** a*");
+        assert!(html.matches("<em>").count() + html.matches("<strong>").count() <= MAX_DEPTH);
+        check_closed(&html, "nesting");
+    }
+
+    /// Le jugement en temps constant d'une adresse est celui de
+    /// `safe_url`.
+    #[test]
+    fn links_are_judged_as_safe_url_does() {
+        let alphabet: Vec<char> = "ahts:/?#.[]-\\\"'`<>%é\u{200b}\u{202e}\u{feff}\u{0}x1"
+            .chars()
+            .collect();
+        let mut x: u64 = 0x1234_5678_9abc_def1;
+        for i in 0..20_000 {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let len = (x % 14) as usize;
+            let mut u: String = if i % 3 == 0 { "https://".into() } else { String::new() };
+            let mut y = x;
+            for _ in 0..len {
+                y = y.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                u.push(alphabet[((y >> 33) % alphabet.len() as u64) as usize]);
+            }
+            let html = md(&format!("[t]({u})"));
+            let linked = html.contains("<a href=");
+            assert_eq!(linked, safe_url(&u), "{u:?} -> {html}");
+        }
+        let long = format!("/{}", "é".repeat(1024));
+        assert!(!safe_url(&long));
+        assert!(!md(&format!("[t]({long})")).contains("<a"));
+        let fits = format!("/{}", "é".repeat(1023));
+        assert!(md(&format!("[t]({fits})")).contains("<a"));
+    }
+
+    /// Rapport n° 57, m7 : aucun caractère invisible ou de direction dans
+    /// une adresse ; les forçages de direction retirés du texte.
+    #[test]
+    fn invisible_and_direction_characters() {
+        for u in [
+            "/x\u{202e}",
+            "\u{200b}//evil.example",
+            "/a\u{feff}",
+            "\u{2066}/a",
+            "/\u{00ad}a",
+            "/a\u{200e}",
+        ] {
+            assert!(!safe_url(u), "{u:?}");
+            assert!(!md(&format!("[t]({u})")).contains("<a"), "{u:?}");
+        }
+        assert_eq!(
+            md("[\u{202e}gpj.exe](/x)"),
+            "<p><a href=\"/x\" rel=\"nofollow ugc\">gpj.exe</a></p>\n"
+        );
+        assert_eq!(md("a\u{2066}b\u{2069}c"), "<p>abc</p>\n");
+        // Liant sans largeur (émoji) et marques de direction : gardés.
+        assert_eq!(
+            md("\u{1f469}\u{200d}\u{1f4bb} \u{200f}"),
+            "<p>\u{1f469}\u{200d}\u{1f4bb} \u{200f}</p>\n"
+        );
     }
 }
