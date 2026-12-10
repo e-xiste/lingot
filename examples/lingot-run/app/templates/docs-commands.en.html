@@ -14,10 +14,10 @@
 <tr><th><code>lingot migrate &lt;app&gt; [--dry-run]</code></th><td>Brings the database to the schema of the source, or only shows the plan.</td></tr>
 <tr><th><code>lingot import &lt;app&gt; --dir &lt;folder&gt;</code></th><td>Loads CSV files into the database, and the uploaded files they name.</td></tr>
 <tr><th><code>lingot export &lt;app&gt; &lt;folder&gt;</code></th><td>Writes the rows of the database as CSV, in the format of <code>import</code>, without any secret.</td></tr>
-<tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs.</td></tr>
-<tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database.</td></tr>
+<tr><th><code>lingot backup &lt;app&gt; &lt;file&gt;</code></th><td>Writes a consistent copy of the database, even while the server runs. A damaged file stops the backup; <code>--skip-damaged</code> writes it without that file, names it with its row and exits with code 2.</td></tr>
+<tr><th><code>lingot restore &lt;app&gt; &lt;file&gt;</code></th><td>Puts a backup back in place, server stopped, and keeps the old database. A damaged file of the store is replaced by the one in the backup.</td></tr>
 <tr><th><code>lingot verify-backup &lt;file&gt;</code></th><td>Checks a backup and counts its rows per table.</td></tr>
-<tr><th><code>lingot storage &lt;app&gt; [gc|verify] [--deep]</code></th><td>File store, server stopped: usage and quotas; <code>gc</code> removes objects no row references; <code>verify</code> checks every object (<code>--deep</code>: fingerprint recomputed).</td></tr>
+<tr><th><code>lingot storage &lt;app&gt; [gc|verify] [--deep]</code></th><td>File store, server stopped: usage and quotas; <code>gc</code> removes objects no row references; <code>verify</code> checks every object (<code>--deep</code>: fingerprint recomputed) and names the table and the row of each missing or damaged object.</td></tr>
 <tr><th><code>lingot monitor &lt;app&gt; [--json]</code></th><td>Sums up the measures of the running server and gives the address of the <a href="/docs/runtime/#monitoring">dashboard</a>, valid once for one minute.</td></tr>
 <tr><th><code>lingot logs &lt;app&gt; [--follow]</code></th><td>Reads the server log, filtered by level, route, status, period, request id or text.</td></tr>
 <tr><th><code>lingot mcp</code></th><td>Starts the MCP server for an <a href="/docs/agents/">agent</a>.</td></tr>

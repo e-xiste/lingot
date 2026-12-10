@@ -13,6 +13,10 @@ COPY demo/reservations/app /apps/reservations/app
 COPY demo/fil/app /apps/fil/app
 COPY demo/notes/app /apps/notes/app
 COPY examples/ui/app /apps/ui/app
+# La vitrine en ligne montre un vrai fond de carte : les tuiles d'OpenStreetMap,
+# admises pour une démonstration à faible trafic, avec leur attribution. Une
+# application en production déclare son propre fournisseur dans `[map]`.
+RUN sed -i 's#^tiles = .*#tiles = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"#' /apps/ui/app/lingot.toml
 COPY examples/lingot-run/app /apps/site/app
 COPY demo/seed/reservations /seed/reservations
 COPY demo/seed/fil /seed/fil

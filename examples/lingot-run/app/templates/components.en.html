@@ -1,4 +1,4 @@
-{{#head}}<title>Lingot interface components: catalog</title><meta name="description" content="Lingot&#x27;s interface components rendered for real: forms, buttons, messages, dialogs, menus, tabs, sortable table, icons and the four themes, with their template, their options and what the compiler checks."><meta property="og:title" content="Lingot interface components: catalog"><meta property="og:description" content="Lingot&#x27;s interface components rendered for real: forms, buttons, messages, dialogs, menus, tabs, sortable table, icons and the four themes, with their template, their options and what the compiler checks."><meta property="og:url" content="{{request.url}}"><link rel="stylesheet" href="/static/components.4fb50a4a2a.css">{{/head}}
+{{#head}}<title>Lingot interface components: catalog</title><meta name="description" content="Lingot&#x27;s interface components rendered for real: forms, buttons, messages, dialogs, menus, tabs, sortable table, icons and the four themes, with their template, their options and what the compiler checks."><meta property="og:title" content="Lingot interface components: catalog"><meta property="og:description" content="Lingot&#x27;s interface components rendered for real: forms, buttons, messages, dialogs, menus, tabs, sortable table, icons and the four themes, with their template, their options and what the compiler checks."><meta property="og:url" content="{{request.url}}"><link rel="stylesheet" href="/static/components.bb446df5e0.css">{{/head}}
 <section class="band band-purple page-head">
 <div class="wrap">
 <h1>Components</h1>
@@ -16,6 +16,7 @@
 <li><a href="#overlays">Overlays</a><ul><li><a href="#dialog">Dialog</a></li><li><a href="#drawer">Drawer</a></li><li><a href="#menu">Menu</a></li><li><a href="#popover">Popover</a></li><li><a href="#tooltip">Tooltip</a></li></ul></li>
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Tabs</a></li><li><a href="#tabs-nav">Link tabs</a></li><li><a href="#accordion">Accordion</a></li><li><a href="#breadcrumb">Breadcrumb</a></li><li><a href="#steps">Steps</a></li><li><a href="#sidenav">Side navigation</a></li></ul></li>
 <li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#datatable-editable">Editable table</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
+<li><a href="#layout">Layout and choices</a><ul><li><a href="#divider">Divider</a></li><li><a href="#fieldset">Fieldset</a></li><li><a href="#panel">Panel</a></li><li><a href="#chip">Chip</a></li><li><a href="#inputgroup">Input group</a></li><li><a href="#floatlabel">Floating label</a></li><li><a href="#slider">Slider, time</a></li><li><a href="#selectbutton">Choice buttons</a></li><li><a href="#listbox">Listbox</a></li><li><a href="#timeline">Timeline</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#scrollpanel">Scroll panel</a></li><li><a href="#carousel">Carousel</a></li><li><a href="#tree">Tree</a></li><li><a href="#datatable-stack">Stacked table</a></li></ul></li>
 <li><a href="#icons">Icons</a></li>
 <li><a href="#themes">Themes</a></li>
 <li><a href="#weight">Weight</a></li>
@@ -1018,6 +1019,361 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 <li><b>Element</b> <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>, <code>&lt;li&gt;</code>. Tailwind 4 utilities win over the component (<code>class="p-3"</code>).</li>
 </ul>
 
+<h2 id="layout">Layout and choices</h2>
+<p>Twenty components in native HTML, with no script at all: <code>lingot check</code> verifies their shape, and their CSS, taken from ExhaustiveUI, enters the sheet only when they are used. All together they add about 15 KB to the sheet (2.7 KB compressed).</p>
+
+<h3 id="divider">Divider <code>divider</code></h3>
+<div class="lui demo" id="c-divider"><div class="flex flex-col gap-2">
+<p>Notes</p>
+<hr class="ui-divider">
+<div class="ui-divider">or</div>
+<div class="ui-divider ui-divider-start ui-divider-dashed">Archive</div>
+<div class="flex items-center"><a href="#demo-divider">All</a><hr class="ui-divider ui-divider-vertical" aria-orientation="vertical"><a href="#demo-divider">Pinned</a><hr class="ui-divider ui-divider-vertical ui-divider-dotted" aria-orientation="vertical"><a href="#demo-divider">Archive</a></div>
+</div></div>
+{{#code html}}
+<div class="flex flex-col gap-2">
+<p>Notes</p>
+<hr ui="divider">
+<div ui="divider">or</div>
+<div ui="divider start dashed">Archive</div>
+<div class="flex items-center"><a href="#demo-divider">All</a><hr ui="divider vertical"><a href="#demo-divider">Pinned</a><hr ui="divider vertical dotted"><a href="#demo-divider">Archive</a></div>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;hr&gt;</code>, or <code>&lt;div&gt;</code> for a short text between two lines.</li>
+<li><b>Options</b> <code>vertical</code> (on <code>&lt;hr&gt;</code>, sets <code>aria-orientation</code>); <code>dashed</code> or <code>dotted</code>; <code>start</code> or <code>end</code> (on <code>&lt;div&gt;</code>).</li>
+<li><b>Checked</b> an option on the wrong element: E0517.</li>
+</ul>
+
+<h3 id="fieldset">Fieldset <code>fieldset</code></h3>
+<div class="lui demo" id="c-fieldset"><form class="flex flex-col gap-4">
+<fieldset class="ui-fieldset flex flex-col gap-3">
+  <legend>Contact</legend>
+  <label class="ui-label">Name <input name="name" class="ui-inputtext ui-inputtext-fluid"></label>
+  <label class="ui-label">Email <input type="email" name="email" class="ui-inputtext ui-inputtext-fluid"></label>
+</fieldset>
+</form></div>
+{{#code html}}
+<form class="flex flex-col gap-4">
+<fieldset ui="fieldset" class="flex flex-col gap-3">
+  <legend>Contact</legend>
+  <label ui="label">Name <input ui="input fluid" name="name"></label>
+  <label ui="label">Email <input ui="input fluid" type="email" name="email"></label>
+</fieldset>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code> first: a screen reader says it with each field. The names <code>checkboxgroup</code> and <code>radiobuttongroup</code> lead here.</li>
+<li><b>Checked</b> missing legend, or not first: E0518.</li>
+</ul>
+
+<h3 id="panel">Panel <code>panel</code></h3>
+<div class="lui demo" id="c-panel"><article class="ui-panel">
+  <header><h4 class="font-semibold">Pinned</h4><a href="#demo-panel" class="ui-button ui-button-text ui-button-sm">All</a></header>
+  <p>Three pinned notes.</p>
+  <footer><a href="#demo-panel" class="ui-button ui-button-sm">Open</a></footer>
+</article></div>
+{{#code html}}
+<article ui="panel">
+  <header><h4 class="font-semibold">Pinned</h4><a ui="button text small" href="#demo-panel">All</a></header>
+  <p>Three pinned notes.</p>
+  <footer><a ui="button small" href="#demo-panel">Open</a></footer>
+</article>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;section&gt;</code>, <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code> or <code>&lt;aside&gt;</code>: a <code>&lt;header&gt;</code> first (title and actions), the content, an optional <code>&lt;footer&gt;</code>.</li>
+<li><b>Checked</b> missing header: E0517; a surface without a header is a <code>card</code>.</li>
+</ul>
+
+<h3 id="chip">Chip <code>chip</code></h3>
+<div class="lui demo" id="c-chip"><ul class="flex flex-wrap gap-2">
+  <li class="ui-chip"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M3.5 10.88a1.5 1.5 0 0 0 .44 1.06l7.5 7.5a1.5 1.5 0 0 0 2.12 0l5.88-5.88a1.5 1.5 0 0 0 0-2.12l-7.5-7.5a1.5 1.5 0 0 0-1.06-.44H5A1.5 1.5 0 0 0 3.5 5Zm4.25-3.13h.01"/></svg> Travel</li>
+  <li class="ui-chip"><span aria-hidden="true" class="ui-avatar ui-avatar-circle ui-avatar-letter">A</span> Ada Lovelace</li>
+  <li class="ui-chip">Europe <form><button><svg class="ui-icon ui-icon-sm" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m6 6 12 12m0-12L6 18"/></svg><span class="sr-only">Remove Europe</span></button></form></li>
+</ul></div>
+{{#code html}}
+<ul class="flex flex-wrap gap-2">
+  <li ui="chip"><svg ui="icon tag"></svg> Travel</li>
+  <li ui="chip"><span ui="avatar circle" aria-hidden="true">A</span> Ada Lovelace</li>
+  <li ui="chip">Europe <form><button><svg ui="icon times small"></svg><span class="sr-only">Remove Europe</span></button></form></li>
+</ul>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;span&gt;</code>, <code>&lt;a&gt;</code> or <code>&lt;li&gt;</code>: icon or avatar, text, and a remove button inside an action form.</li>
+<li><b>Checked</b> icon button without a name: E0518.</li>
+</ul>
+
+<h3 id="inputgroup">Input group <code>inputgroup</code>, icon field <code>iconfield</code></h3>
+<div class="lui demo" id="c-inputgroup"><form class="flex flex-col gap-4">
+  <label for="t5-price" class="ui-label">Price</label>
+  <div class="ui-inputgroup"><span>€</span><input id="t5-price" type="number" name="price" min="0" class="ui-inputtext"><span>,00</span></div>
+  <span class="ui-iconfield"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0Zm-1.75 4.75L20 20"/></svg><input type="search" name="q" aria-label="Search" class="ui-inputtext"></span>
+</form></div>
+{{#code html}}
+<form class="flex flex-col gap-4">
+  <label ui="label" for="t5-price">Price</label>
+  <div ui="inputgroup"><span>€</span><input ui="input" id="t5-price" type="number" name="price" min="0"><span>,00</span></div>
+  <span ui="iconfield"><svg ui="icon search"></svg><input ui="input" type="search" name="q" aria-label="Search"></span>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>inputgroup</code>: one <code>input</code> or <code>select</code> field, with joined <code>&lt;span&gt;</code>s and buttons. <code>iconfield</code>: an icon and an <code>input</code>, the icon first to put it at the start.</li>
+<li><b>Checked</b> zero or two fields, missing icon: E0517.</li>
+</ul>
+
+<h3 id="floatlabel">Floating label <code>floatlabel</code>, <code>iftalabel</code></h3>
+<div class="lui demo" id="c-floatlabel"><form class="grid gap-5 sm:grid-cols-3">
+  <label class="ui-floatlabel"><input name="fullname" class="ui-inputtext ui-inputtext-fluid" placeholder=" "><span>Full name</span></label>
+  <label class="ui-floatlabel ui-floatlabel-in"><input type="email" name="email2" class="ui-inputtext ui-inputtext-fluid" placeholder=" "><span>Email</span></label>
+  <label class="ui-iftalabel"><select name="region" class="ui-select ui-select-fluid"><option>Europe</option><option>Asia</option></select><span>Region</span></label>
+</form></div>
+{{#code html}}
+<form class="grid gap-5 sm:grid-cols-3">
+  <label ui="floatlabel"><input ui="input fluid" name="fullname"><span>Full name</span></label>
+  <label ui="floatlabel in"><input ui="input fluid" type="email" name="email2"><span>Email</span></label>
+  <label ui="iftalabel"><select ui="select fluid" name="region"><option>Europe</option><option>Asia</option></select><span>Region</span></label>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;label&gt;</code>: the field, then its text in a <code>&lt;span&gt;</code>. The text sits in the empty field and rises on focus or input, in CSS only: Lingot sets <code>placeholder=" "</code>. <code>iftalabel</code> keeps the text at the top of the field, and accepts a select and a <code>placeholder</code>.</li>
+<li><b>Options</b> <code>in</code> or <code>on</code> (<code>floatlabel</code>).</li>
+<li><b>Checked</b> text before the field, a written <code>placeholder</code>, two fields: E0517.</li>
+</ul>
+
+<h3 id="slider">Slider <code>slider</code> and time field</h3>
+<div class="lui demo" id="c-slider"><form class="flex flex-col gap-4">
+  <label class="ui-label">Size <input type="range" name="size" min="0" max="100" step="5" value="40" class="ui-slider ui-slider-fluid"></label>
+  <div class="flex gap-4">
+    <label class="ui-label">Opens <input type="time" name="opens" min="06:00" max="22:00" step="900" value="09:00" class="ui-inputtext"></label>
+    <label class="ui-label">Closes <input type="time" name="closes" value="18:30" class="ui-inputtext"></label>
+  </div>
+</form></div>
+{{#code html}}
+<form class="flex flex-col gap-4">
+  <label ui="label">Size <input ui="slider fluid" type="range" name="size" min="0" max="100" step="5" value="40"></label>
+  <div class="flex gap-4">
+    <label ui="label">Opens <input ui="input" type="time" name="opens" min="06:00" max="22:00" step="900" value="09:00"></label>
+    <label ui="label">Closes <input ui="input" type="time" name="closes" value="18:30"></label>
+  </div>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;input type="range"&gt;</code>, with a label. A time is the native field <code>&lt;input ui="input" type="time"&gt;</code>, <code>step</code> in seconds; <code>timepicker</code> leads there.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Checked</b> literal bounds that are not numbers or <code>HH:MM</code> times, <code>min</code> above <code>max</code> (slider), a value out of bounds, a zero step: E0517.</li>
+</ul>
+
+<h3 id="selectbutton">Choice buttons <code>selectbutton</code>, <code>togglebutton</code></h3>
+<div class="lui demo" id="c-selectbutton"><form class="flex flex-col gap-4">
+  <fieldset class="ui-selectbutton">
+    <legend>View</legend>
+    <label><input type="radio" name="view" value="list" checked><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.25 6h.5m-.25-.25v.5M4.25 12h.5m-.25-.25v.5M4.25 18h.5m-.25-.25v.5"/></svg> List</label>
+    <label><input type="radio" name="view" value="grid"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5.5 4H9a1.5 1.5 0 0 1 1.5 1.5V9A1.5 1.5 0 0 1 9 10.5H5.5A1.5 1.5 0 0 1 4 9V5.5A1.5 1.5 0 0 1 5.5 4zM15 4h3.5A1.5 1.5 0 0 1 20 5.5V9a1.5 1.5 0 0 1-1.5 1.5H15A1.5 1.5 0 0 1 13.5 9V5.5A1.5 1.5 0 0 1 15 4zm-9.5 9.5H9a1.5 1.5 0 0 1 1.5 1.5v3.5A1.5 1.5 0 0 1 9 20H5.5A1.5 1.5 0 0 1 4 18.5V15a1.5 1.5 0 0 1 1.5-1.5zm9.5 0h3.5A1.5 1.5 0 0 1 20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15a1.5 1.5 0 0 1-1.5-1.5V15a1.5 1.5 0 0 1 1.5-1.5z"/></svg> Grid</label>
+  </fieldset>
+  <div class="flex gap-2">
+    <label class="ui-togglebutton"><input type="checkbox" name="bold" checked> Bold</label>
+    <label class="ui-togglebutton"><input type="checkbox" name="italic"> Italic</label>
+  </div>
+</form></div>
+{{#code html}}
+<form class="flex flex-col gap-4">
+  <fieldset ui="selectbutton">
+    <legend>View</legend>
+    <label><input type="radio" name="view" value="list" checked><svg ui="icon list"></svg> List</label>
+    <label><input type="radio" name="view" value="grid"><svg ui="icon th-large"></svg> Grid</label>
+  </fieldset>
+  <div class="flex gap-2">
+    <label ui="togglebutton"><input type="checkbox" name="bold" checked> Bold</label>
+    <label ui="togglebutton"><input type="checkbox" name="italic"> Italic</label>
+  </div>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>selectbutton</code>: a <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code>, then one <code>&lt;label&gt;</code> per choice, each holding a radio button (or a check box) without <code>ui</code>. <code>togglebutton</code>: a <code>&lt;label&gt;</code> and its check box. The native fields keep their keyboard: arrows, Space.</li>
+<li><b>Options</b> <code>fluid</code>; <code>small</code> or <code>large</code> (<code>togglebutton</code>).</li>
+<li><b>Checked</b> legend: E0518; anything but <code>&lt;label&gt;</code>s, a field of another type: E0517.</li>
+</ul>
+
+<h3 id="listbox">Listbox <code>listbox</code></h3>
+<div class="lui demo" id="c-listbox"><form>
+  <label class="ui-label">Languages
+    <select name="langs" multiple class="ui-listbox ui-listbox-fluid"><option selected>C</option><option>Erlang</option><option selected>Go</option><option>Haskell</option><option>Rust</option></select>
+  </label>
+</form></div>
+{{#code html}}
+<form>
+  <label ui="label">Languages
+    <select ui="listbox fluid" name="langs" multiple><option selected>C</option><option>Erlang</option><option selected>Go</option><option>Haskell</option><option>Rust</option></select>
+  </label>
+</form>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;select size&gt;</code> or <code>multiple</code>, with a label.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Checked</b> neither a <code>size</code> of 2 or more nor <code>multiple</code>: E0517 (a one-line list is <code>select</code>).</li>
+</ul>
+
+<h3 id="timeline">Timeline <code>timeline</code></h3>
+<div class="lui demo" id="c-timeline"><div class="grid gap-6 sm:grid-cols-2">
+<ol class="ui-timeline">
+  <li><time datetime="2026-12-01">1 December</time>Order placed</li>
+  <li><time datetime="2026-12-02">2 December</time>Shipped from Lyon</li>
+  <li><time datetime="2026-12-04">4 December</time>Delivered</li>
+</ol>
+<ol class="ui-timeline ui-timeline-horizontal">
+  <li><time>9:00</time>Order placed</li>
+  <li><time>12:30</time>Shipped from Lyon</li>
+  <li><time>18:00</time>Delivered</li>
+</ol>
+</div></div>
+{{#code html}}
+<div class="grid gap-6 sm:grid-cols-2">
+<ol ui="timeline">
+  <li><time datetime="2026-12-01">1 December</time>Order placed</li>
+  <li><time datetime="2026-12-02">2 December</time>Shipped from Lyon</li>
+  <li><time datetime="2026-12-04">4 December</time>Delivered</li>
+</ol>
+<ol ui="timeline horizontal">
+  <li><time>9:00</time>Order placed</li>
+  <li><time>12:30</time>Shipped from Lyon</li>
+  <li><time>18:00</time>Delivered</li>
+</ol>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;ol&gt;</code> or <code>&lt;ul&gt;</code> of <code>&lt;li&gt;</code>, a <code>&lt;time&gt;</code> at the head of each.</li>
+<li><b>Options</b> <code>horizontal</code> (scrolls sideways when space runs out).</li>
+<li><b>Checked</b> anything but an <code>&lt;li&gt;</code>: E0517.</li>
+</ul>
+
+<h3 id="toolbar">Toolbar <code>toolbar</code>, button group <code>buttongroup</code>, overlay badge <code>overlaybadge</code></h3>
+<div class="lui demo" id="c-toolbar"><div class="ui-toolbar">
+  <div>
+    <a href="#demo-toolbar" class="ui-button"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M12 5v14m-7-7h14"/></svg> New</a>
+    <div aria-label="Export" class="ui-buttongroup" role="group">
+      <a href="#demo-toolbar" class="ui-button ui-button-outlined"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3M12 4v11m-4.5-4.5L12 15l4.5-4.5"/></svg> Export</a>
+      <button popovertarget="t5-more" class="ui-button ui-button-icon-only ui-button-outlined"><svg class="ui-icon" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg><span class="sr-only">More formats</span></button>
+    </div>
+    <div id="t5-more" class="ui-menu" popover="auto"><a href="#demo-toolbar">CSV</a><a href="#demo-toolbar">JSON</a></div>
+  </div>
+  <div>
+    <a href="#demo-toolbar" class="inline-flex p-2"><span class="ui-overlaybadge"><svg class="ui-icon ui-icon-xl" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" focusable="false" aria-hidden="true"><path d="M5 17.5h14L18 16v-5a6 6 0 0 0-12 0v5zm5 3h4"/></svg><span class="ui-badge ui-badge-danger ui-badge-sm">3</span></span><span class="sr-only">3 notifications</span></a>
+  </div>
+</div></div>
+{{#code html}}
+<div ui="toolbar">
+  <div>
+    <a ui="button" href="#demo-toolbar"><svg ui="icon plus"></svg> New</a>
+    <div ui="buttongroup" aria-label="Export">
+      <a ui="button outlined" href="#demo-toolbar"><svg ui="icon download"></svg> Export</a>
+      <button ui="button outlined" popovertarget="t5-more"><svg ui="icon chevron-down"></svg><span class="sr-only">More formats</span></button>
+    </div>
+    <div ui="menu" id="t5-more"><a href="#demo-toolbar">CSV</a><a href="#demo-toolbar">JSON</a></div>
+  </div>
+  <div>
+    <a href="#demo-toolbar" class="inline-flex p-2"><span ui="overlaybadge"><svg ui="icon bell xlarge"></svg><span ui="badge danger small">3</span></span><span class="sr-only">3 notifications</span></a>
+  </div>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>toolbar</code>: two <code>&lt;div&gt;</code>s, start and end; Tab moves through its commands (no <code>role="toolbar"</code>, which would promise arrow keys). <code>buttongroup</code>: a named <code>&lt;div&gt;</code>, <code>role="group"</code> set; a split button opens a <code>ui="menu"</code> placed after the group. <code>overlaybadge</code>: an icon or an avatar, then a <code>ui="badge"</code>.</li>
+<li><b>Checked</b> unnamed group: E0518; written <code>role</code>, missing badge: E0517.</li>
+</ul>
+
+<h3 id="scrollpanel">Scroll panel <code>scrollpanel</code>, back to top <code>scrolltop</code></h3>
+<div class="lui demo" id="c-scrollpanel"><div class="ui-scrollpanel max-h-32" aria-label="Activity" tabindex="0" role="region">
+  <ul class="flex flex-col gap-2"><li>Ada renamed the project.</li><li>Grace added three languages.</li><li>Alan exported the table.</li><li>Ada invited Linus.</li><li>Linus opened a draft.</li><li>Grace closed the draft.</li></ul>
+</div></div>
+{{#code html}}
+<div ui="scrollpanel" class="max-h-32" aria-label="Activity">
+  <ul class="flex flex-col gap-2"><li>Ada renamed the project.</li><li>Grace added three languages.</li><li>Alan exported the table.</li><li>Ada invited Linus.</li><li>Linus opened a draft.</li><li>Grace closed the draft.</li></ul>
+</div>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>scrollpanel</code>: a named <code>&lt;div&gt;</code> or <code>&lt;section&gt;</code>; Lingot sets <code>tabindex="0"</code> and <code>role="region"</code>, so the keyboard can scroll it. Height by <code>max-h-*</code>. <code>scrolltop</code>: a named <code>&lt;a&gt;</code>, fixed at the bottom of the window, <code>href="#top"</code> set; it appears after scrolling where the browser knows <code>animation-timeline</code>.</li>
+<li><b>Checked</b> no name: E0518; written <code>tabindex</code> or <code>href</code>: E0517.</li>
+</ul>
+
+<h3 id="carousel">Carousel <code>carousel</code></h3>
+<div class="lui demo" id="c-carousel"><ul aria-label="Featured languages" class="ui-carousel" tabindex="0">
+  <li class="ui-card"><b>C</b><span>1972</span></li><li class="ui-card"><b>Erlang</b><span>1986</span></li><li class="ui-card"><b>Go</b><span>2009</span></li><li class="ui-card"><b>Haskell</b><span>1990</span></li>
+</ul></div>
+{{#code html}}
+<ul ui="carousel" aria-label="Featured languages">
+  {{#each languages.rows as l}}<li ui="card"><b>{{l.name}}</b><span>{{l.year}}</span></li>{{/each}}
+</ul>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> a named <code>&lt;ul&gt;</code> or <code>&lt;ol&gt;</code> of <code>&lt;li&gt;</code>; snap scrolling (<code>scroll-snap</code>) by finger, wheel, and arrows once the list has the focus. No buttons, no autoplay.</li>
+<li><b>Options</b> <code>wide</code> (one slide per width).</li>
+<li><b>Checked</b> no name: E0518; anything but an <code>&lt;li&gt;</code>, written <code>tabindex</code>: E0517.</li>
+</ul>
+
+<h3 id="tree">Tree <code>tree</code></h3>
+<div class="lui demo" id="c-tree"><nav aria-label="Folders">
+  <ul class="ui-tree">
+    <li><details open><summary>Documents</summary>
+      <ul>
+        <li><a href="#demo-tree" aria-current="page">Invoices</a></li>
+        <li><details><summary>Projects</summary><ul><li><a href="#demo-tree">Lingot</a></li><li><a href="#demo-tree">Atlas</a></li></ul></details></li>
+      </ul>
+    </details></li>
+    <li><span>Archive</span></li>
+  </ul>
+</nav></div>
+{{#code html}}
+<nav aria-label="Folders">
+  <ul ui="tree">
+    <li><details open><summary>Documents</summary>
+      <ul>
+        <li><a href="#demo-tree" aria-current="page">Invoices</a></li>
+        <li><details><summary>Projects</summary><ul><li><a href="#demo-tree">Lingot</a></li><li><a href="#demo-tree">Atlas</a></li></ul></details></li>
+      </ul>
+    </details></li>
+    <li><span>Archive</span></li>
+  </ul>
+</nav>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;ul&gt;</code>; a branch is a <code>&lt;details&gt;</code>, its <code>&lt;summary&gt;</code> first, opened with Enter; a leaf is a link or a <code>&lt;span&gt;</code>, the current one <code>aria-current="page"</code>.</li>
+<li><b>Checked</b> a branch without its <code>&lt;summary&gt;</code> first: E0517.</li>
+</ul>
+
+<h3 id="datatable-stack">Stacked table <code>datatable stack</code></h3>
+<p>Under 40rem wide, each row becomes a card where each cell shows its column name. Narrow the window to see it.</p>
+<div class="lui demo" id="c-datatable-stack"><div class="ui-datatable-wrap"><table class="ui-datatable ui-datatable-stack ui-datatable-striped">
+  <caption class="sr-only">Languages; on a narrow screen each row becomes a card</caption>
+  <thead><tr><th>Language</th><th class="text-right">Year</th><th>Author</th></tr></thead>
+  <tbody>
+    
+    <tr><td data-label="Language" class="font-medium">C</td><td data-label="Year" class="text-right">1972</td><td data-label="Author">Dennis Ritchie</td></tr>
+    
+    <tr><td data-label="Language" class="font-medium">Erlang</td><td data-label="Year" class="text-right">1986</td><td data-label="Author">Joe Armstrong</td></tr>
+    
+    <tr><td data-label="Language" class="font-medium">Go</td><td data-label="Year" class="text-right">2009</td><td data-label="Author">Robert Griesemer</td></tr>
+    
+    <tr><td data-label="Language" class="font-medium">Haskell</td><td data-label="Year" class="text-right">1990</td><td data-label="Author">Simon Peyton Jones</td></tr>
+    
+  </tbody>
+</table></div></div>
+{{#code html}}
+<table ui="datatable stack striped">
+  <caption class="sr-only">Languages; on a narrow screen each row becomes a card</caption>
+  <thead><tr><th>Language</th><th class="text-right">Year</th><th>Author</th></tr></thead>
+  <tbody>
+    {{#each languages.rows as l}}
+    <tr><td data-label="Language" class="font-medium">{{l.name}}</td><td data-label="Year" class="text-right">{{l.year}}</td><td data-label="Author">{{l.creator}}</td></tr>
+    {{else}}
+    <tr><td colspan="3" ui="empty">No language.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+{{/code}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;table ui="datatable stack"&gt;</code>; each <code>&lt;td&gt;</code> carries <code>data-label</code>, a text or a message (<code>&#123;&#123;t 'key'&#125;&#125;</code>).</li>
+<li><b>Checked</b> a cell without <code>data-label</code>: E0518; <code>stack</code> with <code>editable</code>: E0517.</li>
+</ul>
+
 <h3 id="map">Map <code>map</code> <span class="js">JS module</span></h3>
 {{#code html}}
 <div ui="map search" aria-label="Spots" data-map-labels="Zoom in|Zoom out|Close|# spots">
@@ -1361,7 +1717,7 @@ dark = "auto"        # auto (follows the system), light or dark
 <h2 id="weight">Weight</h2>
 <p>The stylesheet holds only the components, options and utilities the templates use. It is served under a hashed name, kept a year by the browser and compressed. For the application that produces this page (every component, four modules on one page), <code>lingot check</code> prints:</p>
 {{#code text}}
-ok: 4 tables, 2 views, 5 actions, 4 pages, 0 API routes, stylesheet 71263 B (11587 B gzip), JavaScript at most 68806 B (25091 B gzip) on "/fr"
+ok: 4 tables, 2 views, 5 actions, 4 pages, 0 API routes, stylesheet 87044 B (13985 B gzip), JavaScript at most 69609 B (25352 B gzip) on "/fr"
 {{/code}}
 <p>The default budget is 140,000 bytes of CSS (20,000 compressed) and 24,000 bytes of JavaScript per page (8,000 compressed); beyond it, the check fails (E0521). This application, which puts the four modules on one page, raises <code>max_js_bytes</code>. Next: the <a href="/docs/interface/">components documentation</a>.</p>
 </div>

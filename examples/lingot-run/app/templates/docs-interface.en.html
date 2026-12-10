@@ -257,6 +257,44 @@ dark = "auto"
 <li><strong>Progress and meter</strong>: native <code>&lt;progress&gt;</code> and <code>&lt;meter&gt;</code>, with a label (E0518). Without <code>value</code>, the bar is animated. <strong>Skeleton</strong>: empty, without <code>tabindex</code>, <code>role</code> or <code>aria-*</code> (E0517), hidden from screen readers by Lingot. <strong>Empty state</strong>: <code>ui="empty"</code>, in the <code>&#123;&#123;else&#125;&#125;</code> of an <code>&#123;&#123;#each&#125;&#125;</code> or outside a loop, never in its body, where it would repeat on every row (E0517).</li>
 </ul>
 
+<h2 id="layout">Layout and choices</h2>
+<p>Tranche 5 (10 December 2026): twenty components in native HTML, with no script. Example taken from the showcase's <code>/layout</code> page:</p>
+{{#code html}}
+<section ui="panel">
+  <header><h2>Filters</h2><a ui="button text small" href="/layout">Reset</a></header>
+  <form method="get" action="/layout" class="flex flex-col gap-5">
+    <fieldset ui="selectbutton fluid">
+      <legend>View</legend>
+      <label><input type="radio" name="view" value="list" checked> List</label>
+      <label><input type="radio" name="view" value="grid"> Grid</label>
+    </fieldset>
+    <label ui="label">Population <input ui="slider fluid" type="range" name="size" min="0" max="100" step="5"></label>
+    <label ui="label">Opens at <input ui="input" type="time" name="start" min="06:00" max="22:00" step="900"></label>
+    <label ui="togglebutton"><input type="checkbox" name="eu"> EU only</label>
+    <label ui="floatlabel"><input ui="input fluid" name="name"><span>Full name</span></label>
+    <button ui="button">Apply</button>
+  </form>
+</section>
+{{/code}}
+{{#code html}}
+<table ui="datatable stack striped">
+  <thead><tr><th>Name</th><th>Region</th></tr></thead>
+  <tbody>
+    {{#each countries.rows as c}}
+    <tr><td data-label="Name">{{c.name}}</td><td data-label="Region">{{c.region}}</td></tr>
+    {{else}}
+    <tr><td colspan="2" ui="empty">No country matches.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+{{/code}}
+<ul>
+<li><strong>Layout</strong>: <code>divider</code> (<code>&lt;hr&gt;</code>, or a <code>&lt;div&gt;</code> with text), <code>panel</code> (a <code>&lt;header&gt;</code> first, E0517), <code>fieldset</code> (a <code>&lt;legend&gt;</code> first, E0518), <code>toolbar</code>, <code>scrollpanel</code> (named, E0518; <code>tabindex</code> and <code>role="region"</code> set), <code>carousel</code> (named, of <code>&lt;li&gt;</code>), <code>timeline</code> (of <code>&lt;li&gt;</code>, option <code>horizontal</code>), <code>tree</code> (branches as <code>&lt;details&gt;</code>), <code>scrolltop</code> (<code>href="#top"</code> set).</li>
+<li><strong>Fields</strong>: <code>inputgroup</code> (one field only, E0517), <code>iconfield</code> (an icon and an <code>input</code>), <code>floatlabel</code> and <code>iftalabel</code> (the field, then its text in a <code>&lt;span&gt;</code>; Lingot sets <code>placeholder=" "</code> on the field of a <code>floatlabel</code>, and writing one is refused), <code>slider</code> (literal bounds numeric and in order), <code>listbox</code> (<code>size</code> of 2 or more, or <code>multiple</code>). A time is the native <code>type="time"</code> field: literal <code>min</code>, <code>max</code> and <code>value</code> as <code>HH:MM</code> (E0517).</li>
+<li><strong>Choices</strong>: <code>selectbutton</code> (a <code>&lt;fieldset&gt;</code> of <code>&lt;label&gt;</code>s, each a radio button or a check box without <code>ui</code>) and <code>togglebutton</code> (a <code>&lt;label&gt;</code> and its check box): the native fields keep their keyboard and their submission. <code>buttongroup</code> joins buttons under a name (E0518), <code>role="group"</code> set; <code>chip</code> and <code>overlaybadge</code> complete <code>tag</code> and <code>badge</code>.</li>
+<li><strong>Stacked table</strong>: the <code>stack</code> option of <code>datatable</code> turns each row into a card under 40rem; each <code>&lt;td&gt;</code> carries <code>data-label</code> (E0518), read by the CSS (<code>content: attr(data-label) / ''</code>, with no extra text for screen readers, which keep the table). <code>stack</code> and <code>editable</code> exclude each other (E0517).</li>
+</ul>
+
 <h2 id="datatable">Table, sorting and pagination</h2>
 <p>Sorting and pages go through the address: every state has a link, without script. The view declares the columns the caller may choose; Lingot compiles two plans per column (one per direction) and writes the links.</p>
 {{#code lingot}}
@@ -509,7 +547,7 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <h2 id="limits">Known limits</h2>
 <ul>
 <li>No page numbers and no total; no previous page for a view read by search or by distance.</li>
-<li>A table does not stack into cards on a phone; no row selection, no hideable columns, no per-column filter; sorting on one column at a time; a <code>page n</code> view sorts only by the columns of its first table.</li>
+<li>A table stacks into cards on a phone only with <code>stack</code>; no row selection, no hideable columns, no per-column filter; sorting on one column at a time; a <code>page n</code> view sorts only by the columns of its first table.</li>
 <li>A sortable header cannot live in an include.</li>
 <li>Editable table: a cell edits one column and is saved alone (no validation of a whole row); a value typed in a row while the previous one is being saved is lost if that row leaves the page; no adding or deleting rows inside the grid (a form next to it); no copy and paste of several cells; the page of a grid carries the <code>form</code> and <code>datatable</code> modules, 20,889 bytes.</li>
 <li>Markdown: no table, no image, no HTML, no level-1 heading (the page has it); the text of a link ends at the first <code>]</code>; the preview needs the network.</li>
@@ -519,4 +557,4 @@ page "/map" (south decimal(6) = 41.0, west decimal(6) = -5.0, north decimal(6) =
 <li>The theme a visitor chooses goes through a cookie, not the address: a shared page opens in the recipient's theme.</li>
 <li>No brand logos among the icons; no computed class; gzip only, no Brotli.</li>
 </ul>
-<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#client-modules">Client modules: the application's JavaScript</a></li><li><a href="#map">Map</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>
+<p class="next"><a href="/docs/access/">Next page: Access and accounts</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#ui">The [ui] section</a></li><li><a href="#components">The components</a></li><li><a href="#forms">Fields and messages</a></li><li><a href="#live-forms">Forms without reloading</a></li><li><a href="#editable-table">Editable table</a></li><li><a href="#markdown">Formatted text: restricted Markdown</a></li><li><a href="#classes">Classes: Tailwind 4</a></li><li><a href="#overlays">Dialogs, menus, tabs, tooltips</a></li><li><a href="#navigation">Navigation and progress</a></li><li><a href="#layout">Layout and choices</a></li><li><a href="#datatable">Table, sorting and pagination</a></li><li><a href="#pickers">Pickers: multiple choice and reference</a></li><li><a href="#calendar">Filtered list and calendar</a></li><li><a href="#modules">JavaScript modules</a></li><li><a href="#client-modules">Client modules: the application's JavaScript</a></li><li><a href="#map">Map</a></li><li><a href="#icons">Icons</a></li><li><a href="#themes">Themes</a></li><li><a href="#checks">What Lingot checks</a></li><li><a href="#stylesheet">The stylesheet</a></li><li><a href="#limits">Known limits</a></li></ul></nav></div>

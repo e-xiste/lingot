@@ -1165,8 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F E R S L".split(" ").some((n) => n.includes(only) || only.includes(n))) {
-if (!only || "W1 W2 F E R S MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F E R S L MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -2251,6 +2250,7 @@ await test("L5 in the four themes, light and dark, the new components stay reada
   }
   eq(low, [], "contrasts under 4.5");
 });
+
 // ---- M, C : carte et modules client (10 décembre 2026) ----
 // La page `/map` de la vitrine : une carte Leaflet au-dessus de la liste des
 // villes, et un module de l'application (`client/poll.js`).
