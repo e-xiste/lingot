@@ -12,7 +12,6 @@ use lingot_exec::run_action_operator;
 use lingot_store::export::export_closed;
 use lingot_store::import::import_dir_limited;
 use lingot_store::migrate::{Mode, sync};
-use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{FileKind, FileValue};
 use lingot_store::{Reader, Store};
 use std::ops::Bound;
@@ -73,16 +72,11 @@ fn file(name: &str, content: &[u8]) -> Value {
     Value::File(Box::new(FileValue::received(name, content)))
 }
 
-/// Contenus rangés : (référence, octets).
+/// Contenus rangés : (référence, octets). Lus par le magasin d'objets depuis
+/// le 10 décembre 2026 (changement délibéré : les contenus ne sont plus dans
+/// l'arbre `files`).
 fn blobs(store: &Store) -> Vec<(u64, Vec<u8>)> {
-    let r = store.read().unwrap();
-    let mut out = Vec::new();
-    r.scan(TREE_FILES, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
-        out.push((u64::from_be_bytes(k.try_into().unwrap()), v.to_vec()));
-        Ok(true)
-    })
-    .unwrap();
-    out
+    lingot_store::objects::all_contents(store).unwrap()
 }
 
 /// La colonne `col` de chaque ligne de `table` : (id, fichier ou rien).

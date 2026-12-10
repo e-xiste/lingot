@@ -159,9 +159,16 @@ pub fn backup(app: &str, file: &str) -> ExitCode {
     for name in backup::sweep_orphans(Path::new(backup_dir)) {
         eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
     }
+    let objects = match lingot_web::object_store(&program) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let done = closed_or_hot(
         &program,
-        || backup::backup_closed(data, dest),
+        || backup::backup_closed_with(data, dest, &*objects),
         |e| e.code == backup::IN_USE,
         || through_server(&program, dest),
     );
@@ -393,6 +400,13 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
     for name in backup::sweep_orphans(Path::new(backup_dir)) {
         eprintln!("lingot: removed `{name}` from `{backup_dir}`, left by an interrupted backup");
     }
+    let objects = match lingot_web::object_store(&program) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
     let hot = || {
         let snap = Snapshot(Path::new(backup_dir).join(format!(
             ".{}-export.redb.backup-{}-{}",
@@ -400,11 +414,12 @@ pub fn export(app: &str, folder: &str) -> ExitCode {
             std::process::id(),
             lingot_store::value::now_micros()
         )));
-        through_server(&program, &snap.0).and_then(|_| export::export_closed(&snap.0, &program.schema, out))
+        through_server(&program, &snap.0)
+            .and_then(|_| export::export_closed_with(&snap.0, &program.schema, &*objects, out))
     };
     let done = closed_or_hot(
         &program,
-        || export::export_closed(data, &program.schema, out),
+        || export::export_closed_with(data, &program.schema, &*objects, out),
         export::is_in_use,
         hot,
     );
@@ -462,7 +477,14 @@ pub fn restore(app: &str, file: &str) -> ExitCode {
         }
         Err(e) => return fail(&e),
     };
-    let restored = backup::restore(Path::new(file), data, &program.schema);
+    let objects = match lingot_web::object_store(&program) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let restored = backup::restore_into(Path::new(file), data, &program.schema, &*objects);
     drop(lock);
     match restored {
         Ok(done) => {

@@ -62,7 +62,7 @@ Seuls `{{chemin}}`, `{{#if}}`, `{{#each x as y}}`, `{{else}}`, `{{> nom}}`, `{{#
 --- good home
 {{#if notes.rows}}a{{else}}b{{/if}}
 # E0130 `lingot.toml` invalide
-Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 33554432), `max_request_bytes`, `[operator] token_env` et `header` (les deux ou aucune, en-tête `X-`), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
+Clé inconnue, valeur hors bornes. Clés :`name`, `[server] port`, `timezone`, `proxies`, `max_rows_read` (1000 à 100000000), `[auth] login_page`, `password_min_length`, `login_attempts_per_minute`, `signups_per_minute` (1 à 1000), `[data] path`, `backup_dir` (pas `/`, `path` ni son dossier), `[uploads] max_file_bytes` (1 à 4294967296), `max_request_bytes`, `[storage]`, `[operator] token_env` et `header` (les deux ou aucune), `[oidc.<nom>]`, `[i18n]`, `[ui] theme`, `themes` (`aura` `lara` `material` `nora`). `[api.errors]` : `code = "nom"` (`lingot://recettes/api-contrat`).
 --- bad toml
 name = "notes"
 colour = "red"

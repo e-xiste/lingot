@@ -13,6 +13,11 @@
 //!   retire ou change `keep` vaut dès la tranche suivante ;
 //! - un échec est écrit sur la sortie d'erreur et n'arrête rien ; le passage
 //!   suivant reprend.
+//!
+//! La même tâche range le magasin d'objets (10 décembre 2026) : toutes les
+//! `COLLECT_EVERY`, hors des fils du serveur, le ramasse-miettes retire les
+//! objets qu'aucune ligne ne référence depuis plus de `GC_GRACE`
+//! (`objects::collect`, sûr face aux envois en cours).
 
 use crate::app::App;
 use crate::writer::Write;
@@ -22,17 +27,58 @@ use std::time::Duration;
 /// Intervalle entre deux passages.
 pub const PURGE_EVERY: Duration = Duration::from_secs(600);
 
+/// Intervalle entre deux passages du ramasse-miettes du magasin d'objets ;
+/// le premier vient après cet intervalle aussi (un démarrage n'en déclenche
+/// pas, ni une passation).
+pub const COLLECT_EVERY: Duration = Duration::from_secs(3600);
+
 /// Arrête la purge quand `serve_on` se termine ou est abandonné.
-pub(crate) struct Guard(tokio::task::AbortHandle);
+pub(crate) struct Guard(tokio::task::AbortHandle, tokio::task::AbortHandle);
 
 impl Drop for Guard {
     fn drop(&mut self) {
         self.0.abort();
+        self.1.abort();
     }
 }
 
 pub(crate) fn start(app: Arc<App>) -> Guard {
-    Guard(tokio::spawn(run(app)).abort_handle())
+    Guard(
+        tokio::spawn(run(app.clone())).abort_handle(),
+        tokio::spawn(collect_loop(app)).abort_handle(),
+    )
+}
+
+async fn collect_loop(app: Arc<App>) {
+    loop {
+        tokio::time::sleep(COLLECT_EVERY).await;
+        collect(&app).await;
+    }
+}
+
+/// Un passage du ramasse-miettes du magasin d'objets.
+pub async fn collect(app: &App) -> Option<lingot_store::objects::Collected> {
+    let store = app.store.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let objects = store.objects();
+        let inflight = store.inflight();
+        lingot_store::objects::collect(
+            &store,
+            &*objects,
+            &inflight,
+            lingot_store::objects::GC_GRACE,
+            std::time::SystemTime::now(),
+        )
+    })
+    .await;
+    match done {
+        Ok(Ok(c)) => Some(c),
+        Ok(Err(e)) => {
+            eprintln!("lingot: object store collection failed: {e}");
+            None
+        }
+        Err(_) => None,
+    }
 }
 
 async fn run(app: Arc<App>) {

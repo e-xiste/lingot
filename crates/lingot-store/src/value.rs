@@ -213,8 +213,12 @@ pub struct FileValue {
     /// Taille du contenu, en octets.
     pub size: u64,
     pub kind: FileKind,
-    /// Le contenu, pour un fichier reçu et pas encore rangé.
+    /// Le contenu, pour un fichier reçu en mémoire et pas encore rangé :
+    /// l'écriture de la ligne le range dans le magasin d'objets.
     pub content: Option<Arc<[u8]>>,
+    /// L'empreinte d'un fichier reçu déjà rangé dans le magasin (reçu en
+    /// flux par le serveur), pas encore référencé par une ligne.
+    pub object: Option<crate::objects::Sha>,
 }
 
 impl FileValue {
@@ -226,6 +230,19 @@ impl FileValue {
             size: content.len() as u64,
             kind: FileKind::sniff(content),
             content: Some(content.into()),
+            object: None,
+        }
+    }
+
+    /// Un fichier reçu en flux, déjà rangé dans le magasin sous `sha`.
+    pub fn placed(raw_name: &str, sha: crate::objects::Sha, size: u64, kind: FileKind) -> FileValue {
+        FileValue {
+            blob: 0,
+            name: clean_file_name(raw_name).into(),
+            size,
+            kind,
+            content: None,
+            object: Some(sha),
         }
     }
 }

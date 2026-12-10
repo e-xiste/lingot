@@ -239,6 +239,202 @@ fn walk<'a>(body: &'a [u8], boundary: &str, max_parts: usize, prefix: bool) -> R
     }
 }
 
+/// Un champ fichier reçu en flux par `Splitter` : écrit sur le disque, jamais
+/// gardé en mémoire.
+#[derive(Debug)]
+pub struct SpoolPart {
+    pub name: String,
+    /// Octets reçus, au-delà de la borne compris.
+    pub size: u64,
+    /// Plus grand que sa borne : rien n'est gardé.
+    pub over: bool,
+    /// Le contenu entier, s'il tient dans sa borne et que la partie est
+    /// complète.
+    pub done: Option<lingot_store::objects::Spooled>,
+}
+
+enum State {
+    /// Avant la première ligne de frontière.
+    Start,
+    /// Hors du contenu d'un fichier : tout va au squelette.
+    Outside,
+    /// Dans le contenu d'un fichier : tout va à son fichier d'attente, sauf
+    /// ce qui peut être le début du délimiteur suivant (`tail`).
+    File(Box<(String, lingot_store::objects::Spool)>),
+    /// La forme n'est plus suivie (fin du corps, partie mal formée) : tout va
+    /// au squelette, que `parse` jugera.
+    Opaque,
+}
+
+/// Découpe un corps `multipart/form-data` au fil des octets reçus. Le
+/// contenu des champs fichier (ceux pour lesquels `limit_of` rend une
+/// borne) va sur le disque, dans un fichier d'attente du magasin d'objets ;
+/// tout le reste (frontières, en-têtes, champs texte) forme le **squelette**,
+/// gardé en mémoire : le même corps, chaque contenu de fichier retiré. Le
+/// squelette s'analyse avec `parse` et `parse_prefix`, aussi strictement
+/// qu'un corps entier ; un fichier y a un contenu vide, et sa partie reçue
+/// est dans `files`, dans l'ordre.
+pub struct Splitter<F: Fn(&str) -> Option<u64>> {
+    delim: Vec<u8>,
+    spool_dir: std::path::PathBuf,
+    limit_of: F,
+    pub skeleton: Vec<u8>,
+    /// Position du squelette juste après le dernier délimiteur lu.
+    cursor: usize,
+    /// Partie texte en cours : position de son contenu, et d'où reprendre la
+    /// recherche du délimiteur.
+    text: Option<(usize, usize)>,
+    state: State,
+    tail: Vec<u8>,
+    pub files: Vec<SpoolPart>,
+}
+
+impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
+    pub fn new(boundary: &str, spool_dir: &std::path::Path, limit_of: F) -> Self {
+        let mut delim = Vec::with_capacity(boundary.len() + 4);
+        delim.extend_from_slice(b"\r\n--");
+        delim.extend_from_slice(boundary.as_bytes());
+        Splitter {
+            delim,
+            spool_dir: spool_dir.to_path_buf(),
+            limit_of,
+            skeleton: Vec::new(),
+            cursor: 0,
+            text: None,
+            state: State::Start,
+            tail: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
+    /// Le contenu d'un fichier est en cours de réception.
+    pub fn in_file(&self) -> bool {
+        matches!(self.state, State::File(_))
+    }
+
+    /// Ajoute des octets reçus. Une erreur d'écriture du disque est rendue.
+    pub fn feed(&mut self, data: &[u8]) -> std::io::Result<()> {
+        if let State::File(_) = self.state {
+            return self.file_bytes(data);
+        }
+        self.skeleton.extend_from_slice(data);
+        self.walk()
+    }
+
+    /// Contenu d'un fichier : jusqu'au délimiteur, sur le disque.
+    fn file_bytes(&mut self, data: &[u8]) -> std::io::Result<()> {
+        let mut buf = std::mem::take(&mut self.tail);
+        buf.extend_from_slice(data);
+        let State::File(cur) = &mut self.state else {
+            return Ok(());
+        };
+        match find(&buf, &self.delim, 0) {
+            Some(p) => {
+                cur.1.write(&buf[..p])?;
+                let State::File(cur) = std::mem::replace(&mut self.state, State::Outside) else {
+                    return Ok(());
+                };
+                let (name, spool) = *cur;
+                let size = spool.size();
+                let over = spool.over();
+                let done = if over { None } else { Some(spool.finish()?) };
+                self.files.push(SpoolPart { name, size, over, done });
+                let at = self.skeleton.len();
+                self.skeleton.extend_from_slice(&buf[p..]);
+                self.cursor = at + self.delim.len();
+                self.walk()
+            }
+            None => {
+                let keep = buf.len().min(self.delim.len() - 1);
+                cur.1.write(&buf[..buf.len() - keep])?;
+                self.tail = buf[buf.len() - keep..].to_vec();
+                Ok(())
+            }
+        }
+    }
+
+    /// Suit les parties du squelette ; entre dans le contenu d'un fichier
+    /// dès que ses en-têtes sont lus.
+    fn walk(&mut self) -> std::io::Result<()> {
+        loop {
+            match self.state {
+                State::Opaque | State::File(_) => return Ok(()),
+                State::Start => {
+                    let first = &self.delim[2..];
+                    if self.skeleton.len() < first.len() {
+                        if !first.starts_with(&self.skeleton) {
+                            self.state = State::Opaque;
+                        }
+                        return Ok(());
+                    }
+                    if !self.skeleton.starts_with(first) {
+                        self.state = State::Opaque;
+                        return Ok(());
+                    }
+                    self.cursor = first.len();
+                    self.state = State::Outside;
+                }
+                State::Outside => {
+                    if let Some((_, from)) = self.text {
+                        match find(&self.skeleton, &self.delim, from) {
+                            Some(e) => {
+                                self.text = None;
+                                self.cursor = e + self.delim.len();
+                            }
+                            None => {
+                                let from = self.skeleton.len().saturating_sub(self.delim.len() - 1).max(from);
+                                if let Some(t) = self.text.as_mut() {
+                                    t.1 = from;
+                                }
+                                return Ok(());
+                            }
+                        }
+                    }
+                    let at = self.cursor;
+                    match self.skeleton.get(at..at + 2) {
+                        None => return Ok(()),
+                        Some(b"\r\n") => {}
+                        Some(_) => {
+                            // `--` (la fin) ou une forme fautive : le reste
+                            // n'est plus qu'au squelette.
+                            self.state = State::Opaque;
+                            return Ok(());
+                        }
+                    }
+                    let start = at + 2;
+                    let end = self.skeleton.len().min(start + MAX_PART_HEAD + 4);
+                    let Some(head_len) = find(&self.skeleton[start..end], b"\r\n\r\n", 0) else {
+                        if end - start >= MAX_PART_HEAD + 4 {
+                            self.state = State::Opaque;
+                        }
+                        return Ok(());
+                    };
+                    let data = start + head_len + 4;
+                    let file = match part_head(&self.skeleton[start..start + head_len]) {
+                        Ok((name, Some(_))) => (self.limit_of)(&name).map(|l| (name, l)),
+                        Ok(_) => None,
+                        Err(_) => {
+                            self.state = State::Opaque;
+                            return Ok(());
+                        }
+                    };
+                    match file {
+                        Some((name, limit)) => {
+                            let spool = lingot_store::objects::Spool::create(&self.spool_dir, limit)?;
+                            let rest = self.skeleton.split_off(data);
+                            self.state = State::File(Box::new((name, spool)));
+                            return self.file_bytes(&rest);
+                        }
+                        None => {
+                            self.text = Some((data, data));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -455,5 +651,58 @@ mod tests {
             parse_prefix(whole, "b", 8).unwrap(),
             (parse(whole, "b", 8).unwrap(), None)
         );
+    }
+    /// Le squelette d'un corps reçu en morceaux de toute taille : les mêmes
+    /// parties que `parse`, chaque contenu de fichier sur le disque, octet
+    /// pour octet, et vide dans le squelette.
+    #[test]
+    fn a_body_split_on_the_fly_keeps_the_files_out_of_memory() {
+        let dir = std::env::temp_dir().join(format!("lingot-splitter-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let content: &[u8] = b"a\r\nb\r\n\r\n--X\r\n--XY\0\r\n-\r\n-\r--XYZ\n--XYZ";
+        let mut body = b"--XYZ\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\ntok\r\n--XYZ\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"x.bin\"\r\n\r\n".to_vec();
+        body.extend_from_slice(content);
+        body.extend_from_slice(
+            b"\r\n--XYZ\r\nContent-Disposition: form-data; name=\"empty\"; filename=\"\"\r\n\r\n\r\n--XYZ--\r\n",
+        );
+        for step in [1, 2, 3, 7, 64, body.len()] {
+            let mut s = Splitter::new("XYZ", &dir, |n: &str| (n != "_csrf").then_some(1000));
+            for chunk in body.chunks(step) {
+                s.feed(chunk).unwrap();
+            }
+            let parts = parse(&s.skeleton, "XYZ", 8).unwrap();
+            assert_eq!(
+                parts,
+                vec![
+                    part("_csrf", None, b"tok"),
+                    part("doc", Some("x.bin"), b""),
+                    part("empty", Some(""), b"")
+                ],
+                "{step}"
+            );
+            assert_eq!(s.files.len(), 2, "{step}");
+            let doc = s.files[0].done.as_ref().unwrap();
+            assert_eq!(std::fs::read(doc.path()).unwrap(), content, "{step}");
+            assert_eq!(doc.sha, lingot_store::objects::sha256(content));
+            assert_eq!((s.files[1].size, s.files[1].over), (0, false));
+        }
+        // Au-delà de sa borne : la taille est comptée, rien n'est gardé.
+        let mut s = Splitter::new("XYZ", &dir, |_: &str| Some(4));
+        s.feed(&body).unwrap();
+        assert!(s.files[0].over && s.files[0].done.is_none());
+        assert_eq!(s.files[0].size, content.len() as u64);
+        drop(s);
+        // Coupé dans le fichier : le début se juge comme un corps coupé.
+        let mut s = Splitter::new("XYZ", &dir, |n: &str| (n == "doc").then_some(1000));
+        s.feed(&body[..body.len() - 80]).unwrap();
+        assert!(s.in_file());
+        let (parts, cut) = parse_prefix(&s.skeleton, "XYZ", 8).unwrap();
+        assert_eq!(parts, vec![part("_csrf", None, b"tok")]);
+        assert_eq!(cut.map(|c| (c.name, c.file)), Some(("doc".to_string(), true)));
+        drop(s);
+        // Rien ne reste dans le dossier d'attente.
+        let left: Vec<_> = std::fs::read_dir(&dir).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

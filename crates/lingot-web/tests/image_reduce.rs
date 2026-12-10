@@ -7,11 +7,9 @@
 //! de binaire `lingot` dans un essai de crate) ; le processus à part est
 //! essayé sur le vrai binaire (`lingot-cli/tests/image_reduce.rs`).
 
-use lingot_store::schema::TREE_FILES;
-use lingot_store::{Reader, Store};
+use lingot_store::Store;
 use lingot_web::app::App;
 use std::io::Cursor;
-use std::ops::Bound;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -221,15 +219,13 @@ async fn start(name: &str) -> Served {
     }
 }
 
+/// Fichiers rangés. Comptés par le magasin d'objets depuis le 10 décembre
+/// 2026 (changement délibéré : les contenus ne sont plus dans l'arbre
+/// `files`, seules leurs références sont dans la base).
 fn blobs(store: &Store) -> usize {
     let r = store.read().unwrap();
-    let mut n = 0;
-    r.scan(TREE_FILES, Bound::Unbounded, Bound::Unbounded, &mut |_, _| {
-        n += 1;
-        Ok(true)
-    })
-    .unwrap();
-    n
+    let u = lingot_store::objects::usage(&r).unwrap();
+    (u.refs + u.legacy) as usize
 }
 
 async fn signup(port: u16, email: &str) -> String {

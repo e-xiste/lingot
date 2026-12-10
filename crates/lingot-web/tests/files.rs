@@ -2,10 +2,9 @@
 //! `multipart/form-data`, liste, téléchargement, accès, limites, suppression
 //! avec la ligne, redémarrage.
 
-use lingot_store::schema::TREE_FILES;
-use lingot_store::{Reader, Store};
+use lingot_store::Store;
 use lingot_web::app::App;
-use std::ops::Bound;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -284,15 +283,10 @@ async fn start(name: &str) -> Served {
 }
 
 /// Les contenus rangés : (référence, octets), dans l'ordre des références.
+/// Lus par le magasin d'objets depuis le 10 décembre 2026 (changement
+/// délibéré : les contenus ne sont plus dans l'arbre `files`).
 fn blobs(store: &Store) -> Vec<(u64, Vec<u8>)> {
-    let r = store.read().unwrap();
-    let mut out = Vec::new();
-    r.scan(TREE_FILES, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
-        out.push((u64::from_be_bytes(k.try_into().unwrap()), v.to_vec()));
-        Ok(true)
-    })
-    .unwrap();
-    out
+    lingot_store::objects::all_contents(store).unwrap()
 }
 
 /// Inscrit un utilisateur et rend son cookie de session.

@@ -19,8 +19,9 @@
 use crate::backup::{BackupError, IN_USE, Summary, hold, storage, summarize, sync_dir};
 use crate::filedir::{FALLBACK_NAME, FILES_DIR, MANIFEST_FILES, export_segment};
 use crate::format::DATA_FORMAT;
+use crate::objects::ObjectStore;
 use crate::rows::{FILE_COUNTER, counter_key, id_key};
-use crate::schema::{SYS_TREES, Schema, TREE_FILES, TREE_META, TableDef, history_base};
+use crate::schema::{SYS_TREES, Schema, TREE_FILE_REFS, TREE_FILES, TREE_META, TableDef, history_base};
 use crate::value::{ColType, Value, write_text};
 use redb::{ReadTransaction, ReadableTable, TableDefinition};
 use std::io::Write;
@@ -104,8 +105,19 @@ fn parent_of(p: &Path) -> &Path {
 
 /// Exporte la base `data`, qu'aucun autre processus ne tient, dans `out`.
 /// `IN_USE` si un serveur la tient : l'export passe alors par une
-/// sauvegarde à chaud.
+/// sauvegarde à chaud. Les fichiers se lisent dans le magasin local, à côté
+/// de `data`.
 pub fn export_closed(data: &Path, schema: &Schema, out: &Path) -> Result<Exported, BackupError> {
+    export_closed_with(data, schema, &crate::objects::LocalObjects::beside(data), out)
+}
+
+/// `export_closed`, les fichiers lus dans le magasin `objects`.
+pub fn export_closed_with(
+    data: &Path,
+    schema: &Schema,
+    objects: &dyn ObjectStore,
+    out: &Path,
+) -> Result<Exported, BackupError> {
     if !data.exists() {
         return Err(BackupError::new(
             "data_file_missing",
@@ -117,7 +129,7 @@ pub fn export_closed(data: &Path, schema: &Schema, out: &Path) -> Result<Exporte
     let db = hold(data)?;
     let done = {
         let txn = db.begin_read()?;
-        export_snapshot(&txn, schema, out)
+        export_snapshot(&txn, schema, objects, out)
     };
     db.close().map_err(storage)?;
     done
@@ -165,7 +177,12 @@ fn staging_beside(out: &Path) -> Result<Staging, BackupError> {
 
 /// Exporte l'instantané `txn` dans `out`. Le schéma enregistré dans la base
 /// doit être celui de la source.
-pub fn export_snapshot(txn: &ReadTransaction, schema: &Schema, out: &Path) -> Result<Exported, BackupError> {
+pub fn export_snapshot(
+    txn: &ReadTransaction,
+    schema: &Schema,
+    objects: &dyn ObjectStore,
+    out: &Path,
+) -> Result<Exported, BackupError> {
     let summary: Summary = summarize(txn)?;
     if summary.format > DATA_FORMAT {
         return Err(BackupError::new(
@@ -194,7 +211,7 @@ pub fn export_snapshot(txn: &ReadTransaction, schema: &Schema, out: &Path) -> Re
         ..Exported::default()
     };
     for t in &schema.tables {
-        let rows = write_table(txn, schema, t, &enums, &dir, &mut done)?;
+        let rows = write_table(txn, schema, objects, t, &enums, &dir, &mut done)?;
         let next = match meta.get(counter_key(t).as_slice())? {
             Some(v) => <[u8; 8]>::try_from(v.value()).map_or(1, u64::from_le_bytes),
             None => 1,
@@ -287,7 +304,13 @@ fn private_dir(path: &Path) -> Result<(), BackupError> {
 
 /// Écrit le contenu d'un fichier sous `files/<référence>/<nom>` ; rend le
 /// chemin relatif que porte le CSV.
-fn write_file(dir: &Path, blob: u64, name: &str, content: &[u8], done: &mut Exported) -> Result<String, BackupError> {
+fn write_file(
+    dir: &Path,
+    blob: u64,
+    name: &str,
+    content: Content<'_>,
+    done: &mut Exported,
+) -> Result<String, BackupError> {
     let seg = export_segment(name).unwrap_or_else(|| {
         done.renamed += 1;
         FALLBACK_NAME
@@ -299,7 +322,36 @@ fn write_file(dir: &Path, blob: u64, name: &str, content: &[u8], done: &mut Expo
     let holder = files.join(blob.to_string());
     private_dir(&holder)?;
     let mut f = crate::backup::create_private(&holder.join(seg))?;
-    f.write_all(content)?;
+    match content {
+        Content::Bytes(b) => f.write_all(b)?,
+        // Copié en flux depuis le magasin, empreinte vérifiée : un objet
+        // abîmé arrête l'export.
+        Content::Object(objects, r) => {
+            let mut src = objects.read(&r.sha, 0, r.size)?;
+            let mut h = crate::objects::Hasher::new();
+            let mut buf = vec![0u8; 1 << 16];
+            let mut n_total = 0u64;
+            loop {
+                let n = src.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+                f.write_all(&buf[..n])?;
+                n_total += n as u64;
+            }
+            if n_total != r.size || h.finish() != r.sha {
+                return Err(BackupError::new(
+                    "export_unreadable",
+                    format!(
+                        "object {} does not match its SHA-256 fingerprint; nothing was written",
+                        crate::objects::hex(&r.sha)
+                    ),
+                    "the object store is damaged: restore it from a backup",
+                ));
+            }
+        }
+    }
     f.sync_all()?;
     drop(f);
     std::fs::File::open(&holder)?.sync_all()?;
@@ -307,10 +359,17 @@ fn write_file(dir: &Path, blob: u64, name: &str, content: &[u8], done: &mut Expo
     Ok(format!("{FILES_DIR}/{blob}/{seg}"))
 }
 
+/// Contenu d'un fichier exporté : encore dans la base, ou dans le magasin.
+enum Content<'a> {
+    Bytes(&'a [u8]),
+    Object(&'a dyn ObjectStore, crate::objects::FileRef),
+}
+
 /// Écrit une table ; rend son nombre de lignes.
 fn write_table(
     txn: &ReadTransaction,
     schema: &Schema,
+    objects: &dyn ObjectStore,
     t: &TableDef,
     enums: &[Vec<String>],
     dir: &Path,
@@ -322,6 +381,11 @@ fn write_table(
         .collect();
     // L'arbre des fichiers naît avec le premier fichier rangé.
     let blobs = match txn.open_table(TableDefinition::<Bytes, Bytes>::new(SYS_TREES[TREE_FILES])) {
+        Ok(b) => Some(b),
+        Err(redb::TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(e.into()),
+    };
+    let refs = match txn.open_table(TableDefinition::<Bytes, Bytes>::new(SYS_TREES[TREE_FILE_REFS])) {
         Ok(b) => Some(b),
         Err(redb::TableError::TableDoesNotExist(_)) => None,
         Err(e) => return Err(e.into()),
@@ -374,8 +438,20 @@ fn write_table(
                 continue;
             }
             if let Value::File(f) = &v {
+                let key = id_key(f.blob);
+                let in_store = match &refs {
+                    Some(r) => r
+                        .get(key.as_slice())?
+                        .and_then(|v| crate::objects::FileRef::decode(v.value())),
+                    None => None,
+                };
+                if let Some(r) = in_store {
+                    let rel = write_file(dir, f.blob, &f.name, Content::Object(objects, r), done)?;
+                    push_field(&mut line, &rel);
+                    continue;
+                }
                 let found = match &blobs {
-                    Some(b) => b.get(id_key(f.blob).as_slice())?,
+                    Some(b) => b.get(key.as_slice())?,
                     None => None,
                 };
                 let Some(content) = found else {
@@ -388,7 +464,7 @@ fn write_table(
                         "check the data file with `lingot backup` then `lingot verify-backup`, or restore a backup",
                     ));
                 };
-                let rel = write_file(dir, f.blob, &f.name, content.value(), done)?;
+                let rel = write_file(dir, f.blob, &f.name, Content::Bytes(content.value()), done)?;
                 push_field(&mut line, &rel);
                 continue;
             }

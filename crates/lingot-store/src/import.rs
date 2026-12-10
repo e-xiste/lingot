@@ -632,10 +632,15 @@ fn load_file(
     let at = |code: &str, why: &str, fix: &str| {
         ImportError(format!("{file}:{line}: {code}: column `{col}`, `{path}`: {why}; {fix}"))
     };
-    let loaded = filedir::load(&files.dir, path, files.exact, files.max).map_err(|f| at(f.code, &f.why, &f.fix))?;
+    let objects = w.objects();
+    let loaded = filedir::load(&files.dir, path, files.exact, files.max, objects.spool_dir())
+        .map_err(|f| at(f.code, &f.why, &f.fix))?;
     let reference = match loaded.reference {
         Some(r) => {
-            if files.used.contains(&r) || w.contains(TREE_FILES, &id_key(r))? {
+            if files.used.contains(&r)
+                || w.contains(TREE_FILES, &id_key(r))?
+                || w.contains(crate::schema::TREE_FILE_REFS, &id_key(r))?
+            {
                 return Err(at(
                     "import_file_ref",
                     &format!("the reference {r} is named twice, or is already in the data file"),
@@ -649,14 +654,37 @@ fn load_file(
     files.next = files.next.max(reference.saturating_add(1));
     files.used.insert(reference);
     files.loaded += 1;
-    w.put_raw(TREE_FILES, &id_key(reference), &loaded.content)?;
+    // Le contenu va au magasin d'objets, puis sa référence dans la
+    // transaction de l'import : un import refusé laisse un objet que
+    // personne ne référence, que le ramasse-miettes retire.
+    let spooled = &loaded.spooled;
+    spooled.place(objects).map_err(|e| {
+        at(
+            "import_file_store",
+            &format!(
+                "cannot store the file in the object store ({}): {e}",
+                objects.describe()
+            ),
+            "check that the object store is writable and not full",
+        )
+    })?;
+    let f = crate::objects::FileRef {
+        sha: spooled.sha,
+        size: spooled.size,
+        owner: 0,
+    };
+    crate::objects::link(w, reference, f, &crate::objects::Quota::default(), true).map_err(|e| match e {
+        crate::objects::LinkError::Store(e) => ImportError(e.0),
+        _ => ImportError("quota".into()),
+    })?;
     w.put_raw(TREE_META, FILE_COUNTER, &files.next.to_le_bytes())?;
     Ok(Value::File(Box::new(FileValue {
         blob: reference,
         name: loaded.name.into(),
-        size: loaded.content.len() as u64,
+        size: spooled.size,
         kind: loaded.kind,
         content: None,
+        object: None,
     })))
 }
 

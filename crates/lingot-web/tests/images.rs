@@ -346,7 +346,10 @@ async fn an_uploaded_image_is_shown_in_the_page() {
     assert_eq!(file.status, 200);
     assert!(file.header("content-disposition").unwrap().starts_with("attachment; "));
     assert_eq!(file.header("cache-control"), Some("private, no-store"));
-    assert_eq!(file.header("etag"), None);
+    // Depuis le magasin d'objets (10 décembre 2026, changement délibéré) :
+    // la pièce jointe porte aussi l'`ETag` du contenu, son empreinte
+    // SHA-256, pour reprendre un téléchargement (`If-Range`).
+    assert_eq!(file.header("etag"), img.header("etag"));
 }
 
 /// Seuls png, jpeg, gif et webp, reconnus au contenu, s'affichent. Un

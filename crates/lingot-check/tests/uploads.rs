@@ -73,7 +73,9 @@ fn the_hard_bound_of_a_form_body_is_a_setting() {
     }
     for bad in [
         "max_request_bytes = 1048575",
-        "max_request_bytes = 268435457",
+        // Plafond relevé de 256 Mio à 4 Gio + 1 Mio le 10 décembre 2026
+        // (magasin d'objets) : changement de règle délibéré.
+        "max_request_bytes = 4296015873",
         "max_request_bytes = \"32MB\"",
         "max_request_bytes = -1",
         "max_request_bytes = 0",

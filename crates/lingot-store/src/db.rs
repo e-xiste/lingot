@@ -14,6 +14,8 @@ use std::ops::Bound;
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
+use crate::objects::{Inflight, LocalObjects, ObjectStore, Quota};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoreError(pub String);
 
@@ -83,6 +85,12 @@ struct Shared {
 
 pub struct Store {
     shared: RwLock<Shared>,
+    /// Magasin des contenus de fichiers et quotas (10 décembre 2026) : le
+    /// magasin local à côté de la base, sauf si le serveur en pose un autre
+    /// (`set_objects`).
+    objects: RwLock<(Arc<dyn ObjectStore>, Quota)>,
+    /// Envois en cours et pause du ramasse-miettes (`crate::objects`).
+    inflight: Arc<Inflight>,
 }
 
 /// Erreur rendue par toute ouverture de transaction après `Store::close`.
@@ -140,6 +148,8 @@ impl Store {
                 db: Some(db),
                 trees: Arc::from(Vec::new()),
             }),
+            objects: RwLock::new((Arc::new(LocalObjects::beside(path)), Quota::default())),
+            inflight: Inflight::new(),
         };
         store.set_trees(trees)?;
         // Base neuve : elle naît au format de ce binaire.
@@ -148,6 +158,54 @@ impl Store {
             store.write(true, |w| crate::format::raise(w).map(|_| ()))?;
         }
         Ok(store)
+    }
+
+    /// Remplace le magasin d'objets et les quotas (`[storage]`).
+    pub fn set_objects(&self, objects: Arc<dyn ObjectStore>, quota: Quota) {
+        match self.objects.write() {
+            Ok(mut o) => *o = (objects, quota),
+            Err(p) => *p.into_inner() = (objects, quota),
+        }
+    }
+
+    /// Le magasin d'objets.
+    pub fn objects(&self) -> Arc<dyn ObjectStore> {
+        match self.objects.read() {
+            Ok(o) => o.0.clone(),
+            Err(p) => p.into_inner().0.clone(),
+        }
+    }
+
+    /// Les envois en cours, que le ramasse-miettes épargne.
+    pub fn inflight(&self) -> Arc<Inflight> {
+        self.inflight.clone()
+    }
+
+    /// Les quotas du magasin.
+    pub fn quota(&self) -> Quota {
+        match self.objects.read() {
+            Ok(o) => o.1,
+            Err(p) => p.into_inner().1,
+        }
+    }
+
+    /// Compacte le fichier (après `objects::migrate_legacy`, qui en vide
+    /// l'arbre des contenus) : redb rend au système la place libre de la
+    /// fin du fichier. Aucune transaction ne doit être ouverte.
+    pub fn compact(&self) -> Result<bool, StoreError> {
+        let mut s = match self.shared.write() {
+            Ok(s) => s,
+            Err(p) => p.into_inner(),
+        };
+        let db = s.db.as_mut().ok_or_else(closed)?;
+        let mut any = false;
+        while db
+            .compact(redb::CompactionMode::Maximum)
+            .map_err(|e| StoreError(e.to_string()))?
+        {
+            any = true;
+        }
+        Ok(any)
     }
 
     fn shared(&self) -> std::sync::RwLockReadGuard<'_, Shared> {
@@ -230,8 +288,17 @@ impl Store {
         if !durable {
             txn.set_durability(Durability::None).map_err(StoreError::from)?;
         }
+        let (objects, quota) = match self.objects.read() {
+            Ok(o) => (o.0.clone(), o.1),
+            Err(p) => {
+                let o = p.into_inner();
+                (o.0.clone(), o.1)
+            }
+        };
         let result = {
             let w = WriteTx {
+                objects,
+                quota,
                 txn: &txn,
                 tables: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
                 trees: &trees,
@@ -361,6 +428,9 @@ struct Undo {
 }
 
 pub struct WriteTx<'t> {
+    /// Magasin où ranger le contenu d'un fichier reçu en mémoire, et quotas.
+    objects: Arc<dyn ObjectStore>,
+    quota: Quota,
     txn: &'t WriteTransaction,
     tables: Vec<RefCell<Option<Table<'t, Bytes, Bytes>>>>,
     trees: &'t [String],
@@ -397,6 +467,16 @@ pub struct Author {
 }
 
 impl<'t> WriteTx<'t> {
+    /// Le magasin d'objets de la base.
+    pub fn objects(&self) -> &dyn ObjectStore {
+        &*self.objects
+    }
+
+    /// Les quotas du magasin.
+    pub fn quota(&self) -> Quota {
+        self.quota
+    }
+
     /// L'auteur des écritures qui suivent, jusqu'au prochain appel.
     pub fn set_author(&self, author: Option<Author>) {
         *self.author.borrow_mut() = author;

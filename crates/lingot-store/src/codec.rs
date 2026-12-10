@@ -176,6 +176,7 @@ impl RowLayout {
             kind: FileKind::from_code(b[16]),
             name: std::str::from_utf8(&b[FILE_HEAD..]).ok()?.into(),
             content: None,
+            object: None,
         })
     }
 
@@ -436,6 +437,7 @@ mod tests {
                 size: rng.next(),
                 kind: FileKind::from_code((rng.next() % 6) as u8),
                 content: None,
+                object: None,
             })),
             // Le codec ne lit pas le document : un `json` se range comme un texte.
             ColType::Text | ColType::Json => {

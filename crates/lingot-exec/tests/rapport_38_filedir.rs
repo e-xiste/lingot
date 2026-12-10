@@ -11,7 +11,6 @@ use lingot_exec::run_action_operator;
 use lingot_store::export::export_closed;
 use lingot_store::import::import_dir_limited;
 use lingot_store::migrate::{Mode, sync};
-use lingot_store::schema::TREE_FILES;
 use lingot_store::value::FileValue;
 use lingot_store::{Reader, Store};
 use std::ops::Bound;
@@ -58,15 +57,12 @@ fn hash(pw: &[String]) -> Vec<String> {
     pw.to_vec()
 }
 
+/// Fichiers rangés. Comptés par le magasin d'objets depuis le 10 décembre
+/// 2026 (changement délibéré : seules les références sont dans la base).
 fn blobs(store: &Store) -> usize {
     let r = store.read().unwrap();
-    let mut n = 0;
-    r.scan(TREE_FILES, Bound::Unbounded, Bound::Unbounded, &mut |_, _| {
-        n += 1;
-        Ok(true)
-    })
-    .unwrap();
-    n
+    let u = lingot_store::objects::usage(&r).unwrap();
+    (u.refs + u.legacy) as usize
 }
 
 fn rows(store: &Store, p: &Program) -> usize {

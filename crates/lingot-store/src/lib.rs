@@ -11,6 +11,7 @@ pub mod geo;
 pub mod import;
 pub mod lock;
 pub mod migrate;
+pub mod objects;
 pub mod rows;
 pub mod schema;
 pub mod search;
