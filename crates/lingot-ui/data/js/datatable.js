@@ -76,7 +76,7 @@ function save(c, after) {
   const f = form(c);
   const x = field(c);
   if (!x || !f.isConnected || !changed(x)) return false;
-  if (busy(c.parentElement)) return wait.set(c, after), true;
+  if (busy(c.parentElement)) return f.ariaBusy || wait.set(c, after), true;
   const h = {};
   for (const i of f.querySelectorAll("[type=hidden][name]")) h[i.name] = i.value;
   sent.set(c, { h, after, v: tick(x) ? x.checked : x.value.trim() });
