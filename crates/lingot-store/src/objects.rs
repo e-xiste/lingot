@@ -105,9 +105,10 @@ pub trait ObjectStore: Send + Sync {
     fn describe(&self) -> String;
     /// Dossier des fichiers en cours de réception : toujours local.
     fn spool_dir(&self) -> &Path;
-    /// Range sous `sha` le contenu du fichier d'attente `spool` (écrit et
-    /// synchronisé, `size` octets). Le fichier peut être consommé (renommé) ;
-    /// l'appelant retire ce qui en reste. Durable au retour.
+    /// Range sous `sha` le contenu du fichier d'attente `spool` (écrit,
+    /// `size` octets ; le magasin le synchronise s'il le garde). Le fichier
+    /// peut être consommé (renommé) ; l'appelant retire ce qui en reste.
+    /// Durable au retour.
     fn put_spooled(&self, sha: &Sha, size: u64, spool: &Path) -> io::Result<()>;
     /// Range `bytes` sous `sha` (son empreinte). Durable au retour.
     fn put_bytes(&self, sha: &Sha, bytes: &[u8]) -> io::Result<()>;
@@ -199,6 +200,9 @@ impl ObjectStore for LocalObjects {
         let dest = self.path_of(sha);
         let dir = dest.parent().unwrap_or(&self.root);
         crate::backup::create_private_dir(dir)?;
+        // Synchronisé ici, hors des fils du serveur, et non à la fin de la
+        // réception (rapport n° 59, G1).
+        std::fs::File::open(spool)?.sync_all()?;
         // Par-dessus un objet de même empreinte : même contenu, et l'objet
         // reçoit une date neuve (le ramasse-miettes l'épargne).
         std::fs::rename(spool, &dest)?;
@@ -349,12 +353,12 @@ impl Spool {
         self.size > self.limit
     }
 
-    /// Le contenu reçu en entier : synchronisé, son empreinte et son type.
+    /// Le contenu reçu en entier, son empreinte et son type. Pas encore
+    /// synchronisé : `put_spooled` s'en charge, hors des fils du serveur.
     pub fn finish(mut self) -> io::Result<Spooled> {
         let Some(file) = self.file.take() else {
             return Err(io::Error::other("the file is larger than its bound"));
         };
-        file.sync_all()?;
         drop(file);
         let hasher = std::mem::take(&mut self.hasher);
         let path = std::mem::take(&mut self.path);
@@ -794,6 +798,46 @@ pub const GC_GRACE: Duration = Duration::from_secs(3600);
 
 /// Un fichier d'attente plus vieux que ceci est un reste d'arrêt brutal.
 pub const SPOOL_GRACE: Duration = Duration::from_secs(24 * 3600);
+
+/// Le processus qui a créé le fichier d'attente `name`
+/// (`<pid>-<n>-<nanos>.part`, voir `Spool::create`).
+fn spool_pid(name: &str) -> Option<u32> {
+    let stem = name.strip_suffix(".part")?;
+    let mut it = stem.split('-');
+    let pid = it.next()?.parse().ok()?;
+    let rest: Vec<&str> = it.collect();
+    (rest.len() == 2
+        && rest
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    .then_some(pid)
+}
+
+/// Retire de `dir` les fichiers d'attente d'un processus qui n'existe plus
+/// (arrêt brutal pendant un envoi ; rapport n° 59, m5) : au démarrage du
+/// serveur, sans attendre `SPOOL_GRACE`. Seuls les noms qu'écrit Lingot ;
+/// ceux de ce processus et d'un processus vivant (passation en cours)
+/// restent. Sans `/proc`, rien n'est retiré : le ramasse-miettes s'en
+/// charge après `SPOOL_GRACE`. Rend le nombre de fichiers retirés.
+pub fn sweep_spools(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let me = std::process::id();
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(pid) = spool_pid(&name) else { continue };
+        if pid == me || crate::backup::process_alive(pid) != Some(false) {
+            continue;
+        }
+        let is_file = e.path().symlink_metadata().is_ok_and(|m| m.is_file());
+        if is_file && std::fs::remove_file(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
 
 /// Ce que le ramasse-miettes a fait.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

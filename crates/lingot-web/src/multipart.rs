@@ -208,7 +208,7 @@ fn walk<'a>(body: &'a [u8], boundary: &str, max_parts: usize, prefix: bool) -> R
             None => return Err(truncated),
         }
         if parts.len() == max_parts {
-            return Err("the body has more parts than the form has fields");
+            return Err(TOO_MANY_PARTS);
         }
         let window = &body[at..body.len().min(at + MAX_PART_HEAD + 4)];
         let Some(head_len) = find(window, b"\r\n\r\n", 0) else {
@@ -219,7 +219,7 @@ fn walk<'a>(body: &'a [u8], boundary: &str, max_parts: usize, prefix: bool) -> R
         };
         let (name, filename) = part_head(&body[at..at + head_len])?;
         if parts.iter().any(|p| p.name == name) {
-            return Err("two parts have the same `name`");
+            return Err(SAME_NAME);
         }
         let start = at + head_len + 4;
         let Some(end) = find(body, &delim, start) else {
@@ -253,6 +253,14 @@ pub struct SpoolPart {
     pub done: Option<lingot_store::objects::Spooled>,
 }
 
+/// Un champ fichier en cours de réception. Son fichier d'attente n'est créé
+/// qu'au premier octet : une partie vide n'écrit rien (rapport n° 59, G1).
+struct Receiving {
+    name: String,
+    limit: u64,
+    spool: Option<lingot_store::objects::Spool>,
+}
+
 enum State {
     /// Avant la première ligne de frontière.
     Start,
@@ -260,11 +268,43 @@ enum State {
     Outside,
     /// Dans le contenu d'un fichier : tout va à son fichier d'attente, sauf
     /// ce qui peut être le début du délimiteur suivant (`tail`).
-    File(Box<(String, lingot_store::objects::Spool)>),
+    File(Box<Receiving>),
     /// La forme n'est plus suivie (fin du corps, partie mal formée) : tout va
     /// au squelette, que `parse` jugera.
     Opaque,
 }
+
+/// Pourquoi `Splitter::feed` s'arrête : le corps n'est pas lu plus loin.
+#[derive(Debug)]
+pub enum Refusal {
+    /// Le disque refuse le fichier d'attente.
+    Io(std::io::Error),
+    /// Corps mal formé, vu dès le découpage : la raison, pour `bad_body`.
+    Malformed(&'static str),
+    /// Le contrôle posé par `gate` refuse le corps avant un fichier (jeton
+    /// CSRF faux).
+    Denied,
+}
+
+impl From<std::io::Error> for Refusal {
+    fn from(e: std::io::Error) -> Self {
+        Refusal::Io(e)
+    }
+}
+
+/// Parties admises par défaut dans un corps découpé au fil de l'eau.
+pub const MAX_PARTS: usize = 64;
+/// Octets passés au squelette d'un coup, hors d'un fichier : le coût d'une
+/// partie ne dépend pas de la taille du paquet reçu.
+const STEP: usize = 2048;
+
+pub const TOO_MANY_PARTS: &str = "the body has more parts than the form has fields";
+pub const SAME_NAME: &str = "two parts have the same `name`";
+
+/// Contrôle avant un fichier : le début du squelette (les parties déjà
+/// reçues). `Some(true)` : admis, plus rien à contrôler ; `Some(false)` :
+/// refusé ; `None` : on ne sait pas encore.
+pub type Gate<'a> = Box<dyn Fn(&[u8]) -> Option<bool> + Send + Sync + 'a>;
 
 /// Découpe un corps `multipart/form-data` au fil des octets reçus. Le
 /// contenu des champs fichier (ceux pour lesquels `limit_of` rend une
@@ -274,10 +314,19 @@ enum State {
 /// squelette s'analyse avec `parse` et `parse_prefix`, aussi strictement
 /// qu'un corps entier ; un fichier y a un contenu vide, et sa partie reçue
 /// est dans `files`, dans l'ordre.
-pub struct Splitter<F: Fn(&str) -> Option<u64>> {
+///
+/// Une seule boucle, sans récursion ni copie du reste du paquet (rapport
+/// n° 59, G1) : le nombre de parties est borné dès le découpage, un second
+/// fichier du même champ est refusé avant d'ouvrir son fichier d'attente,
+/// et une partie vide n'écrit rien.
+pub struct Splitter<'a, F: Fn(&str) -> Option<u64>> {
     delim: Vec<u8>,
     spool_dir: std::path::PathBuf,
     limit_of: F,
+    max_parts: usize,
+    gate: Option<Gate<'a>>,
+    /// Parties dont les en-têtes ont été lus.
+    parts: usize,
     pub skeleton: Vec<u8>,
     /// Position du squelette juste après le dernier délimiteur lu.
     cursor: usize,
@@ -289,7 +338,7 @@ pub struct Splitter<F: Fn(&str) -> Option<u64>> {
     pub files: Vec<SpoolPart>,
 }
 
-impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
+impl<'a, F: Fn(&str) -> Option<u64>> Splitter<'a, F> {
     pub fn new(boundary: &str, spool_dir: &std::path::Path, limit_of: F) -> Self {
         let mut delim = Vec::with_capacity(boundary.len() + 4);
         delim.extend_from_slice(b"\r\n--");
@@ -298,6 +347,9 @@ impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
             delim,
             spool_dir: spool_dir.to_path_buf(),
             limit_of,
+            max_parts: MAX_PARTS,
+            gate: None,
+            parts: 0,
             skeleton: Vec::new(),
             cursor: 0,
             text: None,
@@ -307,69 +359,176 @@ impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
         }
     }
 
+    /// Borne du nombre de parties : au-delà, `feed` refuse le corps.
+    pub fn max_parts(mut self, n: usize) -> Self {
+        self.max_parts = n;
+        self
+    }
+
+    /// Contrôle appelé avant d'ouvrir chaque fichier, tant qu'il n'a pas
+    /// répondu.
+    pub fn gate(mut self, gate: Gate<'a>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
     /// Le contenu d'un fichier est en cours de réception.
     pub fn in_file(&self) -> bool {
         matches!(self.state, State::File(_))
     }
 
-    /// Ajoute des octets reçus. Une erreur d'écriture du disque est rendue.
-    pub fn feed(&mut self, data: &[u8]) -> std::io::Result<()> {
-        if let State::File(_) = self.state {
-            return self.file_bytes(data);
-        }
-        self.skeleton.extend_from_slice(data);
-        self.walk()
+    /// Octets de fichier reçus jusqu'ici, toutes parties confondues (au-delà
+    /// d'une borne compris).
+    pub fn file_bytes(&self) -> u64 {
+        let open = match &self.state {
+            State::File(cur) => cur.spool.as_ref().map_or(0, |s| s.size()),
+            _ => 0,
+        };
+        self.files.iter().map(|f| f.size).sum::<u64>() + open
     }
 
-    /// Contenu d'un fichier : jusqu'au délimiteur, sur le disque.
-    fn file_bytes(&mut self, data: &[u8]) -> std::io::Result<()> {
-        let mut buf = std::mem::take(&mut self.tail);
-        buf.extend_from_slice(data);
+    /// Ajoute des octets reçus. Après un refus, le corps n'est plus à lire.
+    pub fn feed(&mut self, data: &[u8]) -> Result<(), Refusal> {
+        let mut rest = data;
+        while !rest.is_empty() {
+            match self.state {
+                State::File(_) => {
+                    let used = self.file_data(rest)?;
+                    rest = &rest[used..];
+                }
+                State::Opaque => {
+                    self.skeleton.extend_from_slice(rest);
+                    return Ok(());
+                }
+                State::Start | State::Outside => {
+                    let take = rest.len().min(STEP);
+                    self.skeleton.extend_from_slice(&rest[..take]);
+                    match self.walk()? {
+                        // Entré dans un fichier : ce qui suit ses en-têtes
+                        // n'est pas du squelette.
+                        Some(data_at) => {
+                            let unread = self.skeleton.len().saturating_sub(data_at).min(take);
+                            self.skeleton.truncate(data_at);
+                            rest = &rest[take - unread..];
+                        }
+                        None => rest = &rest[take..],
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Écrit des octets du fichier en cours.
+    fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
         let State::File(cur) = &mut self.state else {
             return Ok(());
         };
-        match find(&buf, &self.delim, 0) {
-            Some(p) => {
-                cur.1.write(&buf[..p])?;
-                let State::File(cur) = std::mem::replace(&mut self.state, State::Outside) else {
-                    return Ok(());
-                };
-                let (name, spool) = *cur;
-                let size = spool.size();
-                let over = spool.over();
+        if data.is_empty() {
+            return Ok(());
+        }
+        if cur.spool.is_none() {
+            cur.spool = Some(lingot_store::objects::Spool::create(&self.spool_dir, cur.limit)?);
+        }
+        match cur.spool.as_mut() {
+            Some(s) => s.write(data),
+            None => Ok(()),
+        }
+    }
+
+    /// Le délimiteur suit : la partie fichier est finie.
+    fn close(&mut self) -> std::io::Result<()> {
+        let State::File(cur) = std::mem::replace(&mut self.state, State::Outside) else {
+            return Ok(());
+        };
+        let Receiving { name, spool, .. } = *cur;
+        let part = match spool {
+            None => SpoolPart {
+                name,
+                size: 0,
+                over: false,
+                done: None,
+            },
+            Some(spool) => {
+                let (size, over) = (spool.size(), spool.over());
                 let done = if over { None } else { Some(spool.finish()?) };
-                self.files.push(SpoolPart { name, size, over, done });
-                let at = self.skeleton.len();
-                self.skeleton.extend_from_slice(&buf[p..]);
-                self.cursor = at + self.delim.len();
-                self.walk()
+                SpoolPart { name, size, over, done }
+            }
+        };
+        self.files.push(part);
+        self.skeleton.extend_from_slice(&self.delim);
+        self.cursor = self.skeleton.len();
+        Ok(())
+    }
+
+    /// Contenu d'un fichier : jusqu'au délimiteur, sur le disque. Rend le
+    /// nombre d'octets de `data` consommés (tous, sauf si le délimiteur est
+    /// trouvé : ce qui le suit retourne au squelette).
+    fn file_data(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        let dl = self.delim.len();
+        let tail = std::mem::take(&mut self.tail);
+        if data.len() < dl {
+            // Petit paquet : recollé à ce qui était retenu.
+            let mut buf = tail;
+            buf.extend_from_slice(data);
+            return match find(&buf, &self.delim, 0) {
+                Some(p) => {
+                    self.write(&buf[..p])?;
+                    self.close()?;
+                    Ok(p + dl - (buf.len() - data.len()))
+                }
+                None => {
+                    let keep = buf.len().min(dl - 1);
+                    self.write(&buf[..buf.len() - keep])?;
+                    self.tail = buf[buf.len() - keep..].to_vec();
+                    Ok(data.len())
+                }
+            };
+        }
+        // Un délimiteur à cheval sur ce qui était retenu et ce paquet.
+        if !tail.is_empty() {
+            let mut joint = tail.clone();
+            joint.extend_from_slice(&data[..dl - 1]);
+            if let Some(p) = find(&joint, &self.delim, 0) {
+                self.write(&tail[..p])?;
+                self.close()?;
+                return Ok(p + dl - tail.len());
+            }
+            self.write(&tail)?;
+        }
+        match find(data, &self.delim, 0) {
+            Some(p) => {
+                self.write(&data[..p])?;
+                self.close()?;
+                Ok(p + dl)
             }
             None => {
-                let keep = buf.len().min(self.delim.len() - 1);
-                cur.1.write(&buf[..buf.len() - keep])?;
-                self.tail = buf[buf.len() - keep..].to_vec();
-                Ok(())
+                let keep = dl - 1;
+                self.write(&data[..data.len() - keep])?;
+                self.tail = data[data.len() - keep..].to_vec();
+                Ok(data.len())
             }
         }
     }
 
-    /// Suit les parties du squelette ; entre dans le contenu d'un fichier
-    /// dès que ses en-têtes sont lus.
-    fn walk(&mut self) -> std::io::Result<()> {
+    /// Suit les parties du squelette. Rend la position du contenu d'un
+    /// fichier dès que ses en-têtes sont lus (l'état passe à `File`), sinon
+    /// `None` : il faut d'autres octets.
+    fn walk(&mut self) -> Result<Option<usize>, Refusal> {
         loop {
             match self.state {
-                State::Opaque | State::File(_) => return Ok(()),
+                State::Opaque | State::File(_) => return Ok(None),
                 State::Start => {
                     let first = &self.delim[2..];
                     if self.skeleton.len() < first.len() {
                         if !first.starts_with(&self.skeleton) {
                             self.state = State::Opaque;
                         }
-                        return Ok(());
+                        return Ok(None);
                     }
                     if !self.skeleton.starts_with(first) {
                         self.state = State::Opaque;
-                        return Ok(());
+                        return Ok(None);
                     }
                     self.cursor = first.len();
                     self.state = State::Outside;
@@ -386,19 +545,19 @@ impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
                                 if let Some(t) = self.text.as_mut() {
                                     t.1 = from;
                                 }
-                                return Ok(());
+                                return Ok(None);
                             }
                         }
                     }
                     let at = self.cursor;
                     match self.skeleton.get(at..at + 2) {
-                        None => return Ok(()),
+                        None => return Ok(None),
                         Some(b"\r\n") => {}
                         Some(_) => {
                             // `--` (la fin) ou une forme fautive : le reste
                             // n'est plus qu'au squelette.
                             self.state = State::Opaque;
-                            return Ok(());
+                            return Ok(None);
                         }
                     }
                     let start = at + 2;
@@ -407,7 +566,7 @@ impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
                         if end - start >= MAX_PART_HEAD + 4 {
                             self.state = State::Opaque;
                         }
-                        return Ok(());
+                        return Ok(None);
                     };
                     let data = start + head_len + 4;
                     let file = match part_head(&self.skeleton[start..start + head_len]) {
@@ -415,15 +574,37 @@ impl<F: Fn(&str) -> Option<u64>> Splitter<F> {
                         Ok(_) => None,
                         Err(_) => {
                             self.state = State::Opaque;
-                            return Ok(());
+                            return Ok(None);
                         }
                     };
+                    // Borné ici, pas à la fin du corps.
+                    self.parts += 1;
+                    if self.parts > self.max_parts {
+                        self.state = State::Opaque;
+                        return Err(Refusal::Malformed(TOO_MANY_PARTS));
+                    }
                     match file {
                         Some((name, limit)) => {
-                            let spool = lingot_store::objects::Spool::create(&self.spool_dir, limit)?;
-                            let rest = self.skeleton.split_off(data);
-                            self.state = State::File(Box::new((name, spool)));
-                            return self.file_bytes(&rest);
+                            if self.files.iter().any(|f| f.name == name) {
+                                self.state = State::Opaque;
+                                return Err(Refusal::Malformed(SAME_NAME));
+                            }
+                            if let Some(gate) = &self.gate {
+                                match gate(&self.skeleton[..start]) {
+                                    Some(true) => self.gate = None,
+                                    Some(false) => {
+                                        self.state = State::Opaque;
+                                        return Err(Refusal::Denied);
+                                    }
+                                    None => {}
+                                }
+                            }
+                            self.state = State::File(Box::new(Receiving {
+                                name,
+                                limit,
+                                spool: None,
+                            }));
+                            return Ok(Some(data));
                         }
                         None => {
                             self.text = Some((data, data));

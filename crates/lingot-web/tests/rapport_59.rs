@@ -1,0 +1,469 @@
+//! Rapport n° 59 (10 décembre 2026) : réception `multipart` bornée et sans
+//! récursion (G1), quotas jugés avant et pendant la réception (G2), service
+//! d'un fichier sans fil par client (G3), marque de vérification liée à
+//! l'objet (M1).
+
+use lingot_store::Store;
+use lingot_store::objects::{LocalObjects, ObjectStore, Quota, sha256};
+use lingot_web::app::App;
+use lingot_web::multipart::{self, Refusal, Splitter};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+struct Resp {
+    status: u16,
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Resp {
+    fn header(&self, name: &str) -> Option<&str> {
+        self.head.lines().find_map(|l| l.strip_prefix(name)?.strip_prefix(": "))
+    }
+    fn cookie(&self, name: &str) -> Option<String> {
+        self.head.lines().find_map(|l| {
+            let v = l.strip_prefix("set-cookie: ")?.strip_prefix(name)?.strip_prefix('=')?;
+            Some(v.split(';').next().unwrap_or("").to_string())
+        })
+    }
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).to_string()
+    }
+    fn hidden(&self, name: &str) -> String {
+        let text = self.text();
+        let key = format!("name=\"{name}\" value=\"");
+        let at = text.find(&key).unwrap_or_else(|| panic!("no field {name}")) + key.len();
+        text[at..].split('"').next().unwrap().to_string()
+    }
+    /// Code d'erreur d'une action, sans le détail.
+    fn error(&self) -> Option<&str> {
+        self.header("x-lingot-error").map(|e| e.split(';').next().unwrap())
+    }
+}
+
+fn parse(raw: &[u8]) -> Resp {
+    let at = raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap_or(raw.len());
+    let head = String::from_utf8_lossy(&raw[..at]).to_string();
+    let lowered: Vec<String> = head
+        .lines()
+        .map(|l| match l.split_once(": ") {
+            Some((k, v)) => format!("{}: {v}", k.to_lowercase()),
+            None => l.to_string(),
+        })
+        .collect();
+    Resp {
+        status: head.get(9..12).and_then(|s| s.parse().ok()).unwrap_or(0),
+        head: lowered.join("\n"),
+        body: raw.get(at + 4..).unwrap_or(&[]).to_vec(),
+    }
+}
+
+async fn send(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Resp {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n");
+    if !body.is_empty() {
+        req.push_str(&format!("content-length: {}\r\n", body.len()));
+    }
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    let mut bytes = req.into_bytes();
+    bytes.extend_from_slice(body);
+    s.write_all(&bytes).await.unwrap();
+    let mut raw = Vec::new();
+    s.read_to_end(&mut raw).await.unwrap();
+    parse(&raw)
+}
+
+const BOUNDARY: &str = "----LingotTestBoundary7f3a9c";
+const MULTIPART: (&str, &str) = (
+    "content-type",
+    "multipart/form-data; boundary=----LingotTestBoundary7f3a9c",
+);
+const FORM: (&str, &str) = ("content-type", "application/x-www-form-urlencoded");
+
+/// Une partie : nom du champ, nom de fichier (pour un champ fichier), octets.
+type Part<'a> = (&'a str, Option<&'a str>, &'a [u8]);
+
+/// Le corps qu'envoie un navigateur.
+fn multipart(parts: &[Part]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, filename, data) in parts {
+        out.extend_from_slice(format!("--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"{name}\"").as_bytes());
+        if let Some(f) = filename {
+            out.extend_from_slice(b"; filename=\"");
+            out.extend_from_slice(f.as_bytes());
+            out.extend_from_slice(b"\"\r\nContent-Type: application/octet-stream");
+        }
+        out.extend_from_slice(b"\r\n\r\n");
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\r\n");
+    }
+    out.extend_from_slice(format!("--{BOUNDARY}--\r\n").as_bytes());
+    out
+}
+
+const TOML: &str = "name = \"obj\"\n[server]\nport = 8080\n[auth]\nlogin_page = \"/login\"\npassword_min_length = 8\n[data]\npath = \"data/o.redb\"\n[uploads]\nmax_file_bytes = 4000000\n";
+
+const SOURCE: &str = "
+table docs (
+  id id primary key,
+  owner id not null references auth_user(id) on delete cascade,
+  doc file not null
+);
+action add(doc file) as begin insert into docs (owner, doc) values (session.user_id, :doc); end;
+policy add: authenticated;
+action remove(id id) as begin delete from docs where id = :id and owner = session.user_id; end;
+policy remove: authenticated;
+view doc_file(id id) returns one as select d.doc from docs d where d.id = :id;
+policy doc_file: exists (select 1 from docs d where d.id = :id and d.owner = session.user_id);
+download \"/docs/{id}\" (id id) from doc_file(id => :id);
+download \"/pics/{id}\" (id id) from doc_file(id => :id) as image;
+page \"/login\" () render \"login.html\";
+page \"/signup\" () render \"signup.html\";
+page \"/\" () authenticated render \"home.html\";
+";
+
+const TEMPLATES: [(&str, &str); 3] = [
+    (
+        "login.html",
+        "<form lingot-action=\"auth_login\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>",
+    ),
+    (
+        "signup.html",
+        "<form lingot-action=\"auth_signup\"><input name=\"email\"><input name=\"password\"><button>ok</button></form>",
+    ),
+    (
+        "home.html",
+        "<p>e={{request.error}}</p><form lingot-action=\"add\"><input type=\"file\" name=\"doc\"></form><form lingot-action=\"remove\"><input name=\"id\"></form>",
+    ),
+];
+
+struct Served {
+    port: u16,
+    dir: PathBuf,
+    store: Arc<Store>,
+    server: tokio::task::JoinHandle<std::io::Result<()>>,
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        self.server.abort();
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn start(name: &str, quota: Quota) -> Served {
+    let dir = std::env::temp_dir().join(format!("lingot-web-r59-app-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("templates")).unwrap();
+    std::fs::write(dir.join("lingot.toml"), TOML).unwrap();
+    std::fs::write(dir.join("app.lingot"), SOURCE).unwrap();
+    for (file, html) in TEMPLATES {
+        std::fs::write(dir.join("templates").join(file), html).unwrap();
+    }
+    let program = lingot_web::load_program(&dir).unwrap();
+    let data = dir.join("db.redb");
+    let store = Arc::new(Store::open(&data, &program.schema.trees, 16 << 20).unwrap());
+    store.set_objects(Arc::new(LocalObjects::beside(&data)), quota);
+    lingot_web::sync_schema(&store, &program, false).unwrap();
+    let app = App::with_operator(store.clone(), program, None, true, None).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let server = tokio::spawn(lingot_web::serve_on(app, listener));
+    Served {
+        port,
+        dir,
+        store,
+        server,
+    }
+}
+
+/// Inscrit un utilisateur et rend son cookie de session.
+async fn signup(port: u16, email: &str) -> String {
+    let shown = send(port, "GET", "/signup", &[], b"").await;
+    let anon = format!("lingot_anon={}", shown.cookie("lingot_anon").unwrap());
+    let body = format!(
+        "_csrf={}&_back=%2Fsignup&email={}&password=motdepasse",
+        shown.hidden("_csrf"),
+        email.replace('@', "%40")
+    );
+    let done = send(
+        port,
+        "POST",
+        "/_action/auth_signup",
+        &[FORM, ("cookie", &anon)],
+        body.as_bytes(),
+    )
+    .await;
+    assert_eq!(done.status, 303, "{}", done.head);
+    format!("lingot_session={}", done.cookie("lingot_session").expect("session"))
+}
+
+/// Jeton CSRF de la session, lu dans une page qu'elle peut afficher.
+async fn csrf(port: u16, cookie: &str) -> String {
+    let shown = send(port, "GET", "/", &[("cookie", cookie)], b"").await;
+    assert_eq!(shown.status, 200, "{}", shown.head);
+    shown.hidden("_csrf")
+}
+
+/// Poste un formulaire `multipart` vers `action`, avec le jeton de la session.
+async fn post(port: u16, cookie: &str, action: &str, parts: &[Part<'_>]) -> Resp {
+    let token = csrf(port, cookie).await;
+    let mut all: Vec<Part> = vec![("_csrf", None, token.as_bytes()), ("_back", None, b"/")];
+    all.extend_from_slice(parts);
+    send(
+        port,
+        "POST",
+        &format!("/_action/{action}"),
+        &[MULTIPART, ("cookie", cookie)],
+        &multipart(&all),
+    )
+    .await
+}
+
+async fn add(port: u16, cookie: &str, name: &str, bytes: &[u8]) -> Resp {
+    post(port, cookie, "add", &[("doc", Some(name), bytes)]).await
+}
+
+fn content(n: usize, seed: u8) -> Vec<u8> {
+    (0..n).map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed)).collect()
+}
+
+/// Comme `send`, mais le serveur peut répondre et fermer avant d'avoir lu
+/// tout le corps : une écriture ou une lecture coupée n'est pas une erreur.
+async fn send_cut(port: u16, path: &str, headers: &[(&str, &str)], body: &[u8]) -> Resp {
+    let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let mut req = format!(
+        "POST {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\ncontent-length: {}\r\n",
+        body.len()
+    );
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str("\r\n");
+    let (mut rd, mut wr) = s.split();
+    let write = async {
+        let _ = wr.write_all(req.as_bytes()).await;
+        let _ = wr.write_all(body).await;
+    };
+    let read = async {
+        let mut raw = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            match rd.read(&mut buf).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => raw.extend_from_slice(&buf[..n]),
+            }
+        }
+        raw
+    };
+    let (_, raw) = tokio::join!(write, read);
+    parse(&raw)
+}
+
+fn spool_files(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |d| d.flatten().count())
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("lingot-web-r59-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+/// G1 : dix mille parties fichier dans un seul paquet. Avant : deux cadres
+/// de pile et une copie du reste du paquet par partie (débordement de pile
+/// vers 5 000), un fichier d'attente et un `fsync` par partie. Après : une
+/// boucle, et rien d'écrit pour une partie vide.
+#[test]
+fn g1_ten_thousand_parts_in_one_packet_neither_recurse_nor_write() {
+    let dir = tmp("g1-many");
+    let mut body = Vec::new();
+    for i in 0..10_000 {
+        body.extend_from_slice(
+            format!("--x\r\nContent-Disposition: form-data; name=\"f{i}\"; filename=\"f\"\r\n\r\n\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(b"--x--\r\n");
+    let mut s = Splitter::new("x", &dir, |_: &str| Some(1000)).max_parts(20_000);
+    s.feed(&body).unwrap();
+    assert_eq!(s.files.len(), 10_000);
+    assert!(s.files.iter().all(|f| f.size == 0 && f.done.is_none() && !f.over));
+    assert_eq!(spool_files(&dir), 0, "an empty part wrote a file");
+    assert_eq!(multipart::parse(&s.skeleton, "x", 20_000).unwrap().len(), 10_000);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G1 : le nombre de parties est borné pendant le découpage, pas à la fin
+/// du corps, et un second fichier du même champ est refusé avant d'ouvrir
+/// son fichier d'attente.
+#[test]
+fn g1_parts_are_bounded_while_the_body_is_split() {
+    let dir = tmp("g1-bound");
+    // La reproduction du testeur : 6 000 fois le même champ, un octet.
+    let part = b"--x\r\nContent-Disposition: form-data; name=\"avatar\"; filename=\"f\"\r\n\r\nX\r\n";
+    let mut body = part.repeat(6000);
+    body.extend_from_slice(b"--x--\r\n");
+    let mut s = Splitter::new("x", &dir, |_: &str| Some(1000));
+    match s.feed(&body) {
+        Err(Refusal::Malformed(why)) => assert_eq!(why, multipart::SAME_NAME),
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(s.files.len(), 1);
+    assert!(spool_files(&dir) <= 1);
+    drop(s);
+    // Des champs tous différents : arrêt à la borne.
+    let mut body = Vec::new();
+    for i in 0..6000 {
+        body.extend_from_slice(
+            format!("--x\r\nContent-Disposition: form-data; name=\"f{i}\"; filename=\"f\"\r\n\r\nX\r\n").as_bytes(),
+        );
+    }
+    body.extend_from_slice(b"--x--\r\n");
+    for step in [1usize, 77, 4096, body.len()] {
+        let mut s = Splitter::new("x", &dir, |_: &str| Some(1000)).max_parts(5);
+        let refused = body.chunks(step).find_map(|c| s.feed(c).err());
+        match refused {
+            Some(Refusal::Malformed(why)) => assert_eq!(why, multipart::TOO_MANY_PARTS, "{step}"),
+            other => panic!("{step}: {other:?}"),
+        }
+        assert!(s.files.len() <= 5, "{step}");
+        assert!(spool_files(&dir) <= 5, "{step}");
+    }
+    // Les champs texte comptent aussi.
+    let mut body = Vec::new();
+    for i in 0..100 {
+        body.extend_from_slice(format!("--x\r\nContent-Disposition: form-data; name=\"t{i}\"\r\n\r\nv\r\n").as_bytes());
+    }
+    let mut s = Splitter::new("x", &dir, |_: &str| Some(1000)).max_parts(8);
+    assert!(matches!(s.feed(&body), Err(Refusal::Malformed(_))));
+    drop(s);
+    assert_eq!(spool_files(&dir), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G1 : la boucle rend les mêmes fichiers et le même squelette quelle que
+/// soit la taille des paquets, délimiteur à cheval compris.
+#[test]
+fn g1_the_split_does_not_depend_on_packet_sizes() {
+    let dir = tmp("g1-steps");
+    // Des débuts de délimiteur partout, jamais le délimiteur entier.
+    let a: Vec<u8> = b"\r\n--XY\r-\r\n-\r\n--X".iter().copied().cycle().take(700).collect();
+    let b = content(5000, 9);
+    let mut body = Vec::new();
+    body.extend_from_slice(b"--XYZ\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\ntok\r\n");
+    body.extend_from_slice(b"--XYZ\r\nContent-Disposition: form-data; name=\"a\"; filename=\"a.bin\"\r\n\r\n");
+    body.extend_from_slice(&a);
+    body.extend_from_slice(b"\r\n--XYZ\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n-\r\n");
+    body.extend_from_slice(b"\r\n--XYZ\r\nContent-Disposition: form-data; name=\"e\"; filename=\"\"\r\n\r\n");
+    body.extend_from_slice(b"\r\n--XYZ\r\nContent-Disposition: form-data; name=\"b\"; filename=\"b.bin\"\r\n\r\n");
+    body.extend_from_slice(&b);
+    body.extend_from_slice(b"\r\n--XYZ--\r\n");
+    let mut whole: Option<Vec<u8>> = None;
+    for step in (1..=40).chain([63, 64, 100, 2047, 2048, 2049, 4096, body.len()]) {
+        let mut s = Splitter::new("XYZ", &dir, |n: &str| ["a", "b", "e"].contains(&n).then_some(100_000));
+        for chunk in body.chunks(step) {
+            s.feed(chunk).unwrap();
+        }
+        assert_eq!(s.files.len(), 3, "{step}");
+        let read = |i: usize| std::fs::read(s.files[i].done.as_ref().unwrap().path()).unwrap();
+        assert_eq!(read(0), a, "{step}");
+        assert_eq!(s.files[0].done.as_ref().unwrap().sha, sha256(&a), "{step}");
+        assert_eq!((s.files[1].size, s.files[1].done.is_none()), (0, true), "{step}");
+        assert_eq!(read(2), b, "{step}");
+        let parts = multipart::parse(&s.skeleton, "XYZ", 8).unwrap();
+        let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["_csrf", "a", "note", "e", "b"], "{step}");
+        assert_eq!(parts[2].data, b"hello\r\n-\r\n", "{step}");
+        match &whole {
+            None => whole = Some(s.skeleton.clone()),
+            Some(w) => assert_eq!(&s.skeleton, w, "{step}"),
+        }
+    }
+    assert_eq!(spool_files(&dir), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G1 : un contrôle posé avant le premier fichier (le jeton CSRF) arrête
+/// le corps sans rien écrire.
+#[test]
+fn g1_a_refused_gate_stops_before_the_file_is_written() {
+    let dir = tmp("g1-gate");
+    let body = b"--x\r\nContent-Disposition: form-data; name=\"_csrf\"\r\n\r\nbad\r\n--x\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"f\"\r\n\r\nDATA\r\n--x--\r\n";
+    for (token, refused) in [("bad", false), ("good", true)] {
+        let gate: multipart::Gate = Box::new(move |start: &[u8]| {
+            let (parts, _) = multipart::parse_prefix(start, "x", 8).ok()?;
+            let t = parts.iter().find(|p| p.name == "_csrf")?;
+            Some(t.data == token.as_bytes())
+        });
+        let mut s = Splitter::new("x", &dir, |n: &str| (n == "doc").then_some(100)).gate(gate);
+        let got = s.feed(body);
+        assert_eq!(matches!(got, Err(Refusal::Denied)), refused, "{token}");
+        if refused {
+            assert_eq!(spool_files(&dir), 0);
+            assert!(s.files.is_empty());
+        } else {
+            assert_eq!(s.files[0].size, 4);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// G1, par HTTP : la reproduction du testeur (6 000 parties `doc`, 400 Ko,
+/// jeton faux) reçoit un refus, n'écrit rien, et le serveur répond encore.
+#[tokio::test(flavor = "multi_thread")]
+async fn g1_a_body_of_thousands_of_parts_is_refused_and_the_server_lives() {
+    let s = start("g1", Quota::default()).await;
+    let ana = signup(s.port, "ana@example.org").await;
+    let spool = LocalObjects::beside(&s.dir.join("db.redb")).spool_dir().to_path_buf();
+    let ct = ("content-type", "multipart/form-data; boundary=x");
+    let part = b"--x\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"f\"\r\n\r\nX\r\n";
+    for n in [3000usize, 6000, 20_000] {
+        let mut body = part.repeat(n);
+        body.extend_from_slice(b"--x--\r\n");
+        let started = std::time::Instant::now();
+        let got = send_cut(s.port, "/_action/add", &[ct, ("cookie", &ana)], &body).await;
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{n}: {:?}",
+            started.elapsed()
+        );
+        // La réponse peut être perdue si le serveur ferme pendant l'envoi.
+        assert!(matches!(got.status, 400 | 0), "{n}: {}", got.head);
+        if got.status == 400 {
+            assert!(got.text().contains("bad_body"), "{n}: {}", got.text());
+        }
+        assert_eq!(spool_files(&spool), 0, "{n}");
+    }
+    // Des champs tous différents : la borne du formulaire (un paramètre,
+    // quatre champs de Lingot).
+    let mut body = Vec::new();
+    for i in 0..6000 {
+        body.extend_from_slice(format!("--x\r\nContent-Disposition: form-data; name=\"t{i}\"\r\n\r\nv\r\n").as_bytes());
+    }
+    body.extend_from_slice(b"--x--\r\n");
+    let got = send_cut(s.port, "/_action/add", &[ct, ("cookie", &ana)], &body).await;
+    assert!(matches!(got.status, 400 | 0), "{}", got.head);
+    // Un jeton faux placé avant le fichier : refusé avant d'écrire.
+    let token_then_file = multipart(&[("_csrf", None, b"wrong"), ("doc", Some("a.bin"), &content(300_000, 1))]);
+    let got = send_cut(s.port, "/_action/add", &[MULTIPART, ("cookie", &ana)], &token_then_file).await;
+    assert!(matches!(got.status, 403 | 0), "{}", got.head);
+    assert_eq!(spool_files(&spool), 0);
+    assert!(lingot_store::objects::all_contents(&s.store).unwrap().is_empty());
+    // Le serveur vit, et un envoi ordinaire passe (jeton après le fichier
+    // compris).
+    let done = add(s.port, &ana, "a.bin", &content(10_000, 2)).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    let token = csrf(s.port, &ana).await;
+    let late = multipart(&[
+        ("doc", Some("b.bin"), &content(10_000, 3)),
+        ("_csrf", None, token.as_bytes()),
+    ]);
+    let done = send(s.port, "POST", "/_action/add", &[MULTIPART, ("cookie", &ana)], &late).await;
+    assert_eq!((done.status, done.error()), (303, None), "{}", done.head);
+    assert_eq!(spool_files(&spool), 0);
+}

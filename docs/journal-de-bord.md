@@ -830,3 +830,9 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **Vérifications** : `lingot check` des trois démos ; navigateur 125 sur 125 ; captures bureau (1 440 px), mobile (390 px) et sombre dans `essais/demos-design/`.
 - **Écarts** : vue de page `slots_page` de la copie Réservations, qui écrit l'heure des créneaux.
 - **Questions ouvertes** : étapes, place d'`aria-current` (voir les décisions) ; pas de sélecteur d'heure ni de vue d'agenda pour le planning.
+
+## Rapport n° 59 : stockage d'objets, après l'attaque du testeur (10 décembre 2026)
+
+- **G1, fait** : découpeur `multipart` en une boucle, parties bornées au découpage, rien d'écrit pour une partie vide, jeton CSRF jugé avant le premier fichier, `fsync` déplacé au rangement, fichiers d'attente d'un processus disparu retirés au démarrage (m5). Bibliothèque `multer` 3.1.0 pesée et écartée pour cette urgence (voir `docs/08-decisions.md`).
+  - Mesures, avant → après : 3 000 parties, 39,2 s et 3 000 fichiers d'attente → 1 ms et 0 ; 5 000 parties, arrêt du serveur → `403 csrf` en 1 ms ; 6 000 parties sans jeton, arrêt → `400 bad_body`. Mémoire maximale : 32 Mio. 4 518 fichiers laissés par l'arrêt retirés au redémarrage.
+  - Écart : un test changé délibérément (`uploads.rs`, 413 → 403 pour un jeton faux placé avant le fichier).

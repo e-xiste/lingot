@@ -442,6 +442,11 @@ async fn beyond_the_hard_bound_the_answer_is_413() {
 /// Sans jeton CSRF juste, rien n'est lu au-delà de la borne du formulaire :
 /// 413, jamais de message ni de retour. De même quand la partie coupée
 /// n'est pas un fichier de l'action.
+///
+/// Changement délibéré du 10 décembre 2026 (rapport n° 59, G1) : un jeton
+/// faux placé **avant** le fichier est refusé dès les en-têtes du fichier,
+/// 403 `csrf`, avant d'écrire un octet et sans lire jusqu'à la borne. Les
+/// deux cas concernés attendaient 413 ; ils attendent 403.
 #[tokio::test(flavor = "multi_thread")]
 async fn without_a_valid_token_nothing_is_read_past_the_form_bound() {
     let s = start("csrf").await;
@@ -482,7 +487,8 @@ async fn without_a_valid_token_nothing_is_read_past_the_form_bound() {
     ];
     for (what, body) in cases {
         let done = send(port, "POST", "/_action/publish", &[MULTIPART, ("cookie", &ana)], &body).await;
-        assert_eq!(done.status, 413, "{what}: {}", done.head);
+        let want = if what == "wrong token" { 403 } else { 413 };
+        assert_eq!(done.status, want, "{what}: {}", done.head);
         assert!(done.cookie("lingot_flash").is_none(), "{what}");
         assert!(done.header("location").is_none(), "{what}");
     }
@@ -497,7 +503,7 @@ async fn without_a_valid_token_nothing_is_read_past_the_form_bound() {
         &multipart(&[("_csrf", None, other.as_bytes()), ("photo", Some("a.jpg"), &big)]),
     )
     .await;
-    assert_eq!(done.status, 413, "{}", done.head);
+    assert_eq!(done.status, 403, "{}", done.head);
     assert_eq!(blobs(&s.store), 0);
 }
 

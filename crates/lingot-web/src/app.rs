@@ -89,6 +89,14 @@ const BODY_GRACE: Duration = Duration::from_secs(30);
 const BODY_MIN_RATE: u64 = 64 * 1024;
 
 /// Un fichier reçu à ranger dans le magasin d'objets.
+/// Pourquoi la réception d'un formulaire à fichier s'arrête.
+enum Spooling {
+    /// 408, 413, 503 : bornes et délais du corps.
+    Status(StatusCode),
+    /// Le découpeur refuse le corps (disque, forme, jeton).
+    Refused(multipart::Refusal),
+}
+
 enum Placing {
     /// Reçu en flux sur le disque.
     Spooled(lingot_store::objects::Spooled),
@@ -3644,8 +3652,8 @@ impl App {
         hard: usize,
         admit: impl FnOnce(&[u8]) -> bool,
         upload: &mut crate::uploads::Upload<'_>,
-        splitter: &mut multipart::Splitter<F>,
-    ) -> Result<bool, StatusCode> {
+        splitter: &mut multipart::Splitter<'_, F>,
+    ) -> Result<bool, Spooling> {
         let keep = keep.min(hard);
         let announced = req
             .headers()
@@ -3653,7 +3661,7 @@ impl App {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         if announced.is_some_and(|n| n > hard as u64) {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE));
         }
         let started = tokio::time::Instant::now();
         let allowed = |n: u64| BODY_GRACE + Duration::from_secs(n / BODY_MIN_RATE);
@@ -3663,39 +3671,39 @@ impl App {
         let mut total = 0usize;
         let mut admit = Some(admit);
         if upload.grow(0).await.is_err() {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
+            return Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
         loop {
             let now = tokio::time::Instant::now();
             let until = deadline.min(crate::uploads::too_slow_after(started, total));
             let wait = BODY_IDLE.min(until.saturating_duration_since(now));
             match tokio::time::timeout(wait, body.frame()).await {
-                Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
+                Err(_) => return Err(Spooling::Status(StatusCode::REQUEST_TIMEOUT)),
                 Ok(None) => {
                     if let Some(phase) = phase {
                         phase.received();
                     }
                     return Ok(total > keep);
                 }
-                Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(Err(_))) => return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE)),
                 Ok(Some(Ok(frame))) => {
                     let Ok(data) = frame.into_data() else { continue };
                     let before = total;
                     total += data.len();
                     if before < keep {
                         let kept = (keep - before).min(data.len());
-                        if splitter.feed(&data[..kept]).is_err() {
-                            return Err(StatusCode::INSUFFICIENT_STORAGE);
-                        }
+                        // Un refus arrête la lecture : rien de plus n'est
+                        // reçu ni écrit (rapport n° 59, G1).
+                        splitter.feed(&data[..kept]).map_err(Spooling::Refused)?;
                         if upload.grow(splitter.skeleton.len()).await.is_err() {
-                            return Err(StatusCode::SERVICE_UNAVAILABLE);
+                            return Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE));
                         }
                     }
                     if total > keep
                         && let Some(admit) = admit.take()
                     {
                         if !admit(&splitter.skeleton) {
-                            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+                            return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE));
                         }
                         deadline = started + allowed(announced.unwrap_or(hard as u64));
                     }
@@ -4413,7 +4421,17 @@ impl App {
                     .position(|p| p.ty == ColType::File && p.name == name)
                     .map(|i| file_bound(i) as u64)
             };
-            let mut splitter = multipart::Splitter::new(b, objects.spool_dir(), limit_of);
+            // Le jeton CSRF, quand il précède le fichier (ce qu'envoie le
+            // formulaire d'une page) : jugé avant d'écrire un octet sur le
+            // disque. Placé après, il est jugé à la fin, comme avant.
+            let gate: multipart::Gate = Box::new(|start: &[u8]| {
+                let (parts, _) = multipart::parse_prefix(start, b, max_parts).ok()?;
+                let csrf = parts.iter().find(|p| p.name == "_csrf" && p.filename.is_none())?;
+                Some(self.csrf_ok(binding, csrf.data))
+            });
+            let mut splitter = multipart::Splitter::new(b, objects.spool_dir(), limit_of)
+                .max_parts(max_parts)
+                .gate(gate);
             match Self::body_spooled(
                 req,
                 keep,
@@ -4429,15 +4447,21 @@ impl App {
                     spooled = std::mem::take(&mut splitter.files);
                     Bytes::from(std::mem::take(&mut splitter.skeleton))
                 }
-                Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
-                Err(StatusCode::INSUFFICIENT_STORAGE) => {
+                Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE)) => return uploads_busy(),
+                Err(Spooling::Refused(multipart::Refusal::Io(_))) => {
                     return error_why(
                         StatusCode::SERVICE_UNAVAILABLE,
                         "storage",
                         "the server cannot write the file it receives (disk full or not writable): retry later",
                     );
                 }
-                Err(s) => {
+                Err(Spooling::Refused(multipart::Refusal::Malformed(why))) => {
+                    return error_why(StatusCode::BAD_REQUEST, "bad_body", why);
+                }
+                Err(Spooling::Refused(multipart::Refusal::Denied)) => {
+                    return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
+                }
+                Err(Spooling::Status(s)) => {
                     return error_why(
                         s,
                         body_code(s),

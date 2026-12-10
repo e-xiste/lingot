@@ -168,6 +168,11 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
         }
     })?;
     store.set_objects(objects, storage_quota(program));
+    // Restes d'un arrêt brutal pendant un envoi (rapport n° 59, m5).
+    let swept = lingot_store::objects::sweep_spools(store.objects().spool_dir());
+    if swept > 0 {
+        eprintln!("lingot: removed {swept} upload file(s) left by a stopped process");
+    }
     Ok(store)
 }
 

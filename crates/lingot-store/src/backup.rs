@@ -302,7 +302,7 @@ const ORPHAN_AGE: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Le processus `pid` existe-t-il ? `None` si on ne peut pas le savoir
 /// (pas de `/proc`).
-fn process_alive(pid: u32) -> Option<bool> {
+pub(crate) fn process_alive(pid: u32) -> Option<bool> {
     let proc = Path::new("/proc");
     if !proc.join("self").exists() {
         return None;

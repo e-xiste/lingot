@@ -3515,3 +3515,52 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 **Ordre.** D'abord les corrections urgentes de la réception et des quotas (production), puis cette refonte.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit rien de plus, la déclaration `[storage]` suffit ; côté framework, moins de code de transport à écrire et à durcir. Performance : avec un seau, le serveur ne porte plus les octets ; les téléchargements profitent du réseau du fournisseur, et les gros envois ne tiennent plus un travailleur. Capacité : fichiers au-delà de 4 Gio, vidéo, autres fournisseurs que S3. Défavorable : une fenêtre de quelques secondes après révocation, et un module JavaScript pour l'envoi direct.
+
+## Rapport n° 59 : stockage d'objets, après l'attaque du testeur (10 décembre 2026)
+
+Rapport : `essais/rapport-testeur-59.md`. Trois défauts graves, deux moyens, neuf mineurs. Périmètre fixé par l'entrée précédente : seules les urgences qui valent pour tous les modes sont corrigées ici. Ce que la refonte remplace (client et relais S3) est reporté : voir « Reportés » en fin d'entrée.
+
+### G1 : la réception `multipart` (un corps de 400 Ko arrêtait le serveur)
+
+**Cause.** `multipart::Splitter` suivait les parties par deux fonctions qui s'appelaient l'une l'autre : deux cadres de pile et une copie du reste du paquet par partie. Rien ne bornait le nombre de parties avant la fin du corps ; chaque partie créait un fichier d'attente et le synchronisait (`fsync`) sur un fil du serveur ; le tout avant le jeton CSRF.
+
+**Deux voies pesées.**
+
+- *(a) Corriger le découpeur écrit à la main.* Le défaut tient dans la machine d'états du découpage en flux (environ 150 lignes), pas dans la lecture du format : les vingt formes de corps mal formé du rapport (2.1) sont toutes refusées comme il faut.
+- *(b) Le remplacer par une bibliothèque éprouvée.* Vérifié sur crates.io le 10 décembre 2026 :
+  - `multer` 3.1.0 (24 novembre 2026, 151 millions de téléchargements, `forbid(unsafe_code)`) : la seule entretenue et répandue. Asynchrone, elle tire un flux d'octets : compatible avec hyper.
+  - `multipart` 0.18.0 (synchrone) : sans version depuis mai 2021. `formdata` 0.13.0 : 2020. `mime_multipart` 0.6.1 : 2023. `multiparty` 0.1.0 : 2021. `multipart-rs` 0.2.4 et `form-data` 0.6.0 : peu répandues.
+  - Ce que `multer` apporterait : le suivi du délimiteur à travers les paquets, écrit et éprouvé ailleurs.
+  - Ce qu'elle n'apporte pas (lu dans sa source) : aucune borne sur le nombre de parties (`Constraints` ne porte que des tailles et une liste de noms admis), aucun refus d'un nom répété, jusqu'à 32 en-têtes quelconques par partie, un préambule admis. Les quatre exigences de G1 (borne des parties, rien d'écrit pour une partie vide, jeton avant le fichier, fichiers d'attente) restent à écrire autour d'elle.
+  - Ce qu'elle coûterait : cinq dépendances nouvelles (`multer`, `encoding_rs`, `mime`, `spin`, `futures-util`) ; la réécriture de la réception (`form`, la réponse `file_too_large` d'un corps coupé, qui relit le début du corps) ; et un analyseur plus tolérant que l'actuel, donc des refus stricts à réécrire par-dessus ou à abandonner, et leurs tests à changer.
+
+**Retenu : (a), pour cette urgence.** La règle du recadrage (« pour un protocole ou un format courant, une bibliothèque éprouvée ») pousse vers (b), et ce choix s'en écarte : il se justifie par le délai (la production est exposée) et par le fait que la bibliothèque ne retire aucune des bornes à écrire. Voie de sortie : la refonte annoncée (envoi direct au seau) réduit cette réception au cas sans JavaScript ; c'est le moment de reposer la question avec `multer`, à périmètre réduit. Le porteur du projet peut renverser ce choix : le découpeur n'est appelé que par `App::body_spooled`.
+
+**Ce qui change.**
+
+1. *Une seule boucle.* `Splitter::feed` avance dans le paquet sans récursion ni copie du reste. Hors d'un fichier, le squelette reçoit au plus 2 048 octets à la fois : le coût d'une partie ne dépend plus de la taille du paquet.
+2. *Parties bornées pendant le découpage.* Au-delà de `paramètres de l'action + 4` parties (les champs de Lingot : `_csrf`, `_back`, `_then`, `_form`), le corps est refusé (`400 bad_body`) et n'est plus lu. Un second fichier pour le même champ est refusé avant d'ouvrir son fichier d'attente.
+3. *Rien d'écrit pour une partie vide.* Le fichier d'attente n'est créé qu'au premier octet.
+4. *Le jeton avant le fichier.* La session est déjà jugée avant de lire le corps. Le jeton CSRF l'est maintenant dès les en-têtes du premier fichier, quand il le précède, ce que fait le formulaire d'une page : faux, `403 csrf`, rien n'est écrit et le corps n'est plus lu. Placé après le fichier (envoi écrit à la main), il reste jugé à la fin : le refuser serait plus strict, mais ne protégerait de rien, puisque celui qui envoie avec sa session a son propre jeton ; la borne des parties et celle des octets en attente (G2) valent dans les deux cas.
+5. *`fsync` hors des fils du serveur.* Le fichier d'attente n'est plus synchronisé à la fin de sa réception, mais quand il est rangé (`LocalObjects::put_spooled`, déjà hors des fils asynchrones). Les écritures elles-mêmes restent sur le fil de la requête (mesuré par le testeur : 205 Mio/s, `GET /login` à 1,2 ms pendant quatre envois).
+6. *m5 : fichiers d'attente d'un arrêt brutal.* Au démarrage, le serveur retire ceux dont le processus (le numéro en tête du nom) n'existe plus ; ceux d'un processus vivant restent (passation en cours). Sans `/proc`, le ramasse-miettes les prend après 24 heures, comme avant.
+
+**Mesures** (application `vault` du testeur, `/tmp`, jeton faux) :
+
+| Parties | Corps | Avant (`lingot-5df534c`) | Après |
+|---|---|---|---|
+| 2 000 | 154 Ko | `400` en 29,0 s, 2 000 fichiers d'attente | `403 csrf` en 3 ms, 0 fichier |
+| 3 000 | 231 Ko | `400` en 39,2 s, 3 000 fichiers | `403 csrf` en 1 ms, 0 |
+| 5 000 | 385 Ko | arrêt du serveur, 4 518 fichiers laissés | `403 csrf` en 1 ms, 0 |
+| 20 000 | 1,5 Mo | arrêt | `403 csrf` en 2 ms, 0 |
+| 6 000, sans jeton (`g1_min.py`) | 426 Ko | arrêt | `400 bad_body`, serveur en service |
+
+Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le dossier laissé par l'arrêt : « removed 4518 upload file(s) left by a stopped process ».
+
+**Tests.** `crates/lingot-web/tests/rapport_59.rs` (cinq pour G1 : 10 000 parties dans un paquet ; bornes ; même découpage quelle que soit la taille des paquets ; contrôle avant le fichier ; par HTTP) ; `crates/lingot-store/tests/rapport_59.rs` (m5).
+
+**Test modifié délibérément.** `crates/lingot-web/tests/uploads.rs`, `without_a_valid_token_nothing_is_read_past_the_form_bound` : un jeton faux placé avant un fichier trop gros recevait 413 à la borne du formulaire ; il reçoit 403 `csrf` dès les en-têtes du fichier (point 4). Deux cas sur neuf, commentaire daté.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent qui écrit une application ; un envoi forgé à la main dont le jeton est faux reçoit plus tôt un code plus juste (`csrf` au lieu de `body_too_large`). Performance : un corps piégé coûte 1 ms au lieu de 39 s ou d'un arrêt ; un envoi ordinaire fait un `fsync` de moins sur un fil du serveur. Capacité : inchangée, aucun formulaire légitime n'a plus de parties que de champs. Défavorable : le découpeur reste écrit à la main, contre la préférence du recadrage pour une bibliothèque ; le prix et la voie de sortie sont dits plus haut.
