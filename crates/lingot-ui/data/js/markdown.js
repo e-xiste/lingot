@@ -128,16 +128,13 @@ function init(t) {
     b.addEventListener("click", () => (k === "preview" ? show(t, b.getAttribute("aria-pressed") !== "true", view, b, bar) : act(t, k)));
     bar.append(b);
   });
-  // Un `<label>` qui entoure le champ nommerait aussi les boutons : le champ
-  // en sort, nommé par `for`.
+  // Le champ sort de son `<label>` (nommé par `for`), qui nommerait aussi
+  // les boutons ; barre, champ, aperçu : un bloc.
   const l = t.closest("label");
-  if (l) {
-    l.htmlFor = t.id;
-    l.after(bar, t, view);
-  } else {
-    t.before(bar);
-    t.after(view);
-  }
+  const w = document.createElement("div");
+  if (l) l.htmlFor = t.id;
+  (l || t).after(w);
+  w.append(bar, t, view);
   // Clavier de la barre : flèches, Début, Fin (APG Toolbar).
   bar.addEventListener("keydown", (e) => {
     const bs = [...bar.querySelectorAll("button:not(:disabled)")];

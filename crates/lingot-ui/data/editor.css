@@ -128,6 +128,7 @@
 .ui-markdown-tool:focus-visible {
     outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
     outline-offset: -2px;
+    box-shadow: dt('focus.ring.shadow');
 }
 
 .ui-markdown-tool:disabled {
@@ -163,17 +164,20 @@
 .ui-markdown-preview:focus-visible {
     outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
     outline-offset: 2px;
+    box-shadow: dt('focus.ring.shadow');
 }
 
 .ui-markdown-preview[aria-busy='true'] {
     opacity: 0.6;
 }
 
-/* Tableau éditable : la cellule active porte l'anneau de focus ; son champ
-   se lit comme le texte de la cellule jusqu'à l'édition. */
+/* Tableau éditable : la cellule active porte un cadre de la couleur
+   primaire, dans tous les thèmes (Lara n'a pas d'anneau `outline`, et une
+   ombre extérieure serait cachée par les cellules voisines) ; son champ se
+   lit comme le texte de la cellule jusqu'à l'édition. */
 .ui-datatable-editable td:focus-visible,
 .ui-datatable-editable th:focus-visible {
-    outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
+    outline: 2px solid dt('primary.color');
     outline-offset: -2px;
 }
 

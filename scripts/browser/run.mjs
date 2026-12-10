@@ -1163,7 +1163,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F E R".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1653,6 +1653,236 @@ await test("F19 m7: a form in a modal dialog closes it on success; the toast is 
   await page.clickOn("#new form button");
   await until(`document.querySelector("#new textarea").getAttribute("aria-invalid") === "true"`, "the error in the dialog");
   eq(await page.eval(`document.getElementById("new").open`), true, "still open on a refusal");
+});
+
+// ---- E : interface riche, tranche 2 (10 décembre 2026), tableau éditable ----
+// `ui="datatable editable"` : le plan d'un brouillon de la vitrine
+// (`/drafts/{token}/outline`), une cellule = un `ui="form"`.
+async function newDraft(title) {
+  await page.goto(sc("/drafts"));
+  await page.focus("form.ui-form input[name=title]");
+  await page.type(title);
+  const nav = page.once("Page.loadEventFired");
+  await page.clickOn("form.ui-form button");
+  await nav;
+  return page.eval("location.pathname");
+}
+let outline = null;
+const active = `(() => { const a = document.activeElement; const c = a.closest("td,th"); return { tag: a.tagName, name: a.name || null, col: c ? c.cellIndex : -1, row: c ? c.parentElement.rowIndex : -1, editing: !!c?.classList.contains("ui-datatable-editing") }; })()`;
+const rowValues = (r = 1) =>
+  `[...document.querySelector("table").rows[${r}].querySelectorAll("input:not([type=hidden])")].map((i) => (i.type === "checkbox" ? i.checked : i.value))`;
+const rowVersions = (r = 1) => `[...document.querySelector("table").rows[${r}].querySelectorAll("input[name=version]")].map((i) => i.value)`;
+await test("E1 an editable table is a grid with one tab stop, named cells and read-only ones", async () => {
+  ok(shown, "showcase served");
+  outline = (await newDraft("Grid draft")) + "/outline";
+  await page.goto(sc(outline));
+  const r = await page.eval(`(() => { const g = document.querySelector("table.ui-datatable-editable");
+    return { role: g.getAttribute("role"), stops: [...g.querySelectorAll("[tabindex='0']")].length,
+      buttons: [...g.querySelectorAll("td form button")].every((b) => b.hidden),
+      readonly: [...g.querySelectorAll("td[aria-readonly=true]")].length,
+      first: g.querySelector("[tabindex='0']").cellIndex, posts: document.querySelectorAll("table form[action^='/_action/']").length }; })()`);
+  eq(r, { role: "grid", stops: 1, buttons: true, readonly: 0, first: 1, posts: 9 }, "grid");
+  eq(await page.name("table"), { role: "grid", name: "Sections" }, "the grid and its name");
+  eq((await page.name("tbody tr td")).role, "gridcell", "a cell");
+  eq(await page.name("tbody tr td input[name=heading]"), { role: "textbox", name: "Heading" }, "a field named by its column");
+  eq((await page.name("tbody tr td input[name=done]")).name, "Done", "a checkbox named by its column");
+});
+await test("E2 the arrow, Home, End and Ctrl keys move from cell to cell", async () => {
+  ok(outline, "an outline");
+  await page.goto(sc(outline));
+  await page.eval(`document.querySelector("table [tabindex='0']").focus()`);
+  const seen = [];
+  for (const k of ["ArrowRight", "ArrowRight", "ArrowDown", "ArrowLeft", "Home", "End"]) {
+    await page.key(k);
+    const a = await page.eval(active);
+    seen.push([a.row, a.col]);
+  }
+  eq(seen, [[1, 2], [1, 3], [2, 3], [2, 2], [2, 0], [2, 3]], "moves");
+  await page.key("Home", { modifiers: 2 });
+  const a = await page.eval(active);
+  eq([a.row, a.col, a.tag], [0, 0, "TH"], "Ctrl+Home: the first cell");
+  await page.key("End", { modifiers: 2 });
+  const b = await page.eval(active);
+  eq([b.row, b.col], [3, 3], "Ctrl+End: the last cell");
+  eq(await page.eval(`document.querySelectorAll("table [tabindex='0']").length`), 1, "still one tab stop");
+});
+await test("E3 Enter edits, Enter saves without reloading, the row takes the new version", async () => {
+  ok(outline, "an outline");
+  await page.goto(sc(outline));
+  await page.eval(sent);
+  await page.eval(`document.querySelector("tbody td").focus()`);
+  await page.key("Enter");
+  eq(await page.eval(active), { tag: "INPUT", name: "heading", col: 1, row: 1, editing: true }, "editing");
+  await page.eval(`document.activeElement.select()`);
+  await page.type("Opening");
+  await page.key("Enter");
+  await until(`${rowVersions()}.every((v) => v === "1")`, "the version of the row");
+  const r = await page.eval(`(() => ({ mark: window.__mark, posts: window.__posts, values: ${rowValues()} }))()`);
+  eq(r, { mark: 1, posts: 1, values: ["Opening", "150", false] }, "saved");
+  eq(await page.eval(active), { tag: "TD", name: null, col: 1, row: 1, editing: false }, "back on the cell");
+  // Une lettre tapée édite en remplaçant ; Tab enregistre et passe à la suivante.
+  await page.key("ArrowRight");
+  await page.type("42");
+  await page.key("Tab");
+  await until(`${rowVersions()}.every((v) => v === "2")`, "the second save");
+  eq(await page.eval(active), { tag: "TD", name: null, col: 3, row: 1, editing: false }, "on the next cell");
+  // Espace coche et enregistre.
+  await page.key(" ");
+  await until(`${rowVersions()}.every((v) => v === "3")`, "the third save");
+  eq(await page.eval(`window.__posts`), 3, "one sending per change");
+  await page.goto(sc(outline));
+  eq(await page.eval(rowValues()), ["Opening", "42", true], "after a reload");
+});
+await test("E4 Escape cancels; an unchanged cell is not sent", async () => {
+  ok(outline, "an outline");
+  await page.goto(sc(outline));
+  await page.eval(sent);
+  await page.eval(`document.querySelector("tbody tr:nth-child(2) td").focus()`);
+  await page.key("Enter");
+  await page.type(" more");
+  await page.key("Escape");
+  eq(await page.eval(rowValues(2)), ["The idea", "300", false], "restored");
+  eq(await page.eval(active), { tag: "TD", name: null, col: 1, row: 2, editing: false }, "back on the cell");
+  await page.key("Enter");
+  await page.key("Enter");
+  await new Promise((r) => setTimeout(r, 300));
+  eq(await page.eval(`window.__posts`), 0, "nothing sent");
+});
+await test("E5 a refusal stays in its cell: the message, the field invalid, the text kept", async () => {
+  ok(outline, "an outline");
+  await page.goto(sc(outline));
+  await page.eval(`document.querySelector("tbody tr:nth-child(2) td:nth-child(3)").focus()`);
+  await page.type("x");
+  await page.key("Enter");
+  await until(`document.querySelector("tbody tr:nth-child(2) input[name=words]").getAttribute("aria-invalid") === "true"`, "the error");
+  const r = await page.eval(`(() => { const i = document.querySelector("tbody tr:nth-child(2) input[name=words]"); const m = document.getElementById(i.getAttribute("aria-describedby")); return { value: i.value, focus: document.activeElement === i, message: m?.textContent, hidden: m?.hidden, inCell: i.closest("td").contains(m) }; })()`);
+  eq(r, { value: "x", focus: true, message: "A whole number from 0 to 5,000.", hidden: false, inCell: true }, "in the cell");
+  await page.key("Escape");
+  const e = await page.eval(`(() => { const i = document.querySelector("tbody tr:nth-child(2) input[name=words]"); return [i.value, i.getAttribute("aria-invalid")]; })()`);
+  eq(e, ["300", null], "Escape clears the refusal");
+});
+await test("E6 a cell saved elsewhere meanwhile says so and keeps the text", async () => {
+  ok(outline, "an outline");
+  await page.goto(sc(outline));
+  // Une version périmée : une autre fenêtre a écrit la ligne.
+  await page.eval(`document.querySelector("tbody tr:nth-child(3) td:nth-child(2) input[name=version]").value = "7"`);
+  await page.eval(`document.querySelector("tbody tr:nth-child(3) td").focus()`);
+  await page.key("Enter");
+  await page.type("!");
+  await page.key("Enter");
+  await until(`document.querySelector("tbody tr:nth-child(3) .ui-form-alert")?.textContent`, "the conflict");
+  const r = await page.eval(`(() => { const c = document.querySelector("tbody tr:nth-child(3) td:nth-child(2)"); return { alert: c.querySelector(".ui-form-alert").textContent, editing: c.classList.contains("ui-datatable-editing") }; })()`);
+  eq(r, { alert: "Changed in another window: reload the page.", editing: true }, "conflict in the cell");
+});
+await test("E7 without JavaScript each cell is a small form with its button", async () => {
+  ok(outline, "an outline");
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  try {
+    await page.goto(sc(outline));
+    const shown = await page.eval(`[...document.querySelectorAll("tbody td form button")].filter((b) => b.offsetParent).length`);
+    eq(shown, 9, "visible buttons");
+    await page.eval(`document.querySelector("tbody tr:nth-child(2) input[name=heading]").value = "Plain post"`);
+    const nav = page.once("Page.loadEventFired");
+    await page.clickOn("tbody tr:nth-child(2) td form button");
+    await nav;
+    eq(await page.eval(`[location.pathname, document.querySelector("tbody tr:nth-child(2) input[name=heading]").value]`), [outline, "Plain post"], "posted and back");
+  } finally {
+    await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  }
+});
+
+// ---- R : interface riche, tranche 2, champ Markdown ----
+// `ui="textarea markdown"` sur la page d'un brouillon ; `{{markdown}}`
+// dans une zone `lingot-live`.
+let mdDraft = null;
+const body = `document.querySelector("textarea[name=body]")`;
+await test("R1 the toolbar is named, reachable by one tab stop, moved by the arrows", async () => {
+  ok(shown, "showcase served");
+  mdDraft = await newDraft("Rich draft");
+  await page.goto(sc(mdDraft));
+  eq(await page.name(".ui-markdown-toolbar"), { role: "toolbar", name: "Formatting" }, "the toolbar");
+  eq(await page.name("textarea[name=body]"), { role: "textbox", name: "Text" }, "the field keeps its own name");
+  const names = await page.eval(`[...document.querySelectorAll(".ui-markdown-tool")].map((b) => b.getAttribute("aria-label") + (b.tabIndex === 0 ? "*" : ""))`);
+  eq(names, ["Bold*", "Italic", "Link", "Heading", "Bulleted list", "Numbered list", "Quote", "Code", "Preview"], "tools");
+  eq(await page.eval(`document.querySelector(".ui-markdown-tool").getAttribute("aria-keyshortcuts")`), "Control+B", "shortcut");
+  await page.focus(".ui-markdown-tool");
+  await page.key("ArrowRight");
+  await page.key("ArrowRight");
+  eq(await page.eval(`document.activeElement.getAttribute("aria-label")`), "Link", "arrows");
+  await page.key("End");
+  eq(await page.eval(`document.activeElement.getAttribute("aria-label")`), "Preview", "End");
+  eq(await page.eval(`document.querySelectorAll(".ui-markdown-tool[tabindex='0']").length`), 1, "one tab stop");
+  eq((await page.name(".ui-markdown-preview-tool")).role, "button", "a toggle button");
+});
+await test("R2 the tools and Ctrl+B write the syntax around the selection", async () => {
+  ok(mdDraft, "a draft");
+  await page.goto(sc(mdDraft));
+  await page.focus("textarea[name=body]");
+  await page.type("Hello world");
+  await page.eval(`${body}.setSelectionRange(6, 11)`);
+  await page.key("b", { modifiers: 2, code: "KeyB", windowsVirtualKeyCode: 66 });
+  eq(await page.eval(`${body}.value`), "Hello **world**", "Ctrl+B");
+  await page.eval(`${body}.setSelectionRange(0, 5)`);
+  await page.clickOn(".ui-markdown-tool:nth-child(2)");
+  eq(await page.eval(`${body}.value`), "*Hello* **world**", "Italic");
+  eq(await page.eval(`document.activeElement === ${body}`), true, "the focus stays in the field");
+  await page.clickOn(".ui-markdown-tool:nth-child(5)");
+  eq(await page.eval(`${body}.value`), "- *Hello* **world**", "a list item");
+});
+await test("R3 the preview is rendered by the server, escaped, and gives the field back", async () => {
+  ok(mdDraft, "a draft");
+  await page.goto(sc(mdDraft));
+  await page.eval(`${body}.value = "## Plan\\n\\n**bold** <img src=x onerror=alert(1)> [x](javascript:alert(1))"`);
+  await page.clickOn(".ui-markdown-preview-tool");
+  await until(`document.querySelector(".ui-markdown-preview h2")`, "the preview");
+  const r = await page.eval(`(() => { const v = document.querySelector(".ui-markdown-preview"); return { pressed: document.querySelector(".ui-markdown-preview-tool").getAttribute("aria-pressed"), field: ${body}.hidden, h2: v.querySelector("h2").textContent, img: v.querySelectorAll("img,script,[onerror]").length, links: v.querySelectorAll("a").length, text: v.textContent.includes("<img") }; })()`);
+  eq(r, { pressed: "true", field: true, h2: "Plan", img: 0, links: 0, text: true }, "preview");
+  eq(await page.name(".ui-markdown-preview"), { role: "region", name: "Preview" }, "the region");
+  eq(await page.eval(`[...document.querySelectorAll(".ui-markdown-tool")].filter((b) => b.disabled).length`), 8, "the other tools wait");
+  await page.clickOn(".ui-markdown-preview-tool");
+  eq(await page.eval(`[${body}.hidden, document.activeElement === ${body}]`), [false, true], "back to the field");
+});
+await test("R4 the saved text is shown as readers see it, in the live zone", async () => {
+  ok(mdDraft, "a draft");
+  await page.goto(sc(mdDraft));
+  await page.focus("textarea[name=body]");
+  await page.eval(`${body}.select()`);
+  await page.type("**Strong** start");
+  await until(`document.querySelector("article[lingot-live] .markdown strong")?.textContent === "Strong"`, "rendered after the autosave", 8000);
+});
+
+// Thèmes et mode sombre : la barre, l'aperçu et la cellule active lisibles.
+const lum = `((c) => { const m = c.match(/[\\d.]+/g).map(Number); const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(m[0]) + 0.7152 * f(m[1]) + 0.0722 * f(m[2]); })`;
+const ratio = (fg, bgSel) => `(() => { const L = ${lum}; const bg = (e) => { for (; e; e = e.parentElement) { const c = getComputedStyle(e).backgroundColor; if (!/rgba\\(.*, 0\\)|transparent/.test(c)) return c; } return "rgb(255,255,255)"; };
+  const a = L(getComputedStyle(${fg}).color), b = L(bg(${bgSel})); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10; })()`;
+await test("R5 E8 in the four themes, light and dark, the tools and the grid stay readable", async () => {
+  ok(mdDraft, "a draft");
+  outline ||= (await newDraft("Theme draft")) + "/outline";
+  const low = [];
+  try {
+    for (const dark of [false, true]) {
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+      for (const theme of ["aura", "lara", "material", "nora"]) {
+        await page.goto(sc(`/_lingot/theme/${theme}?then=${encodeURIComponent(mdDraft)}`));
+        const tool = await page.eval(ratio(`document.querySelector(".ui-markdown-tool")`, `document.querySelector(".ui-markdown-tool")`));
+        if (tool < 4.5) low.push(`${theme}${dark ? " dark" : ""} tool ${tool}`);
+        await page.clickOn(".ui-markdown-preview-tool");
+        await new Promise((r) => setTimeout(r, 300)); // la transition du fond
+        const pressed = await page.eval(ratio(`document.querySelector(".ui-markdown-preview-tool")`, `document.querySelector(".ui-markdown-preview-tool")`));
+        if (pressed < 4.5) low.push(`${theme}${dark ? " dark" : ""} pressed ${pressed}`);
+        await page.goto(sc(outline));
+        await page.eval(`document.querySelector("tbody td").focus()`);
+        const ring = await page.eval(`getComputedStyle(document.querySelector("tbody td")).outlineStyle`);
+        if (ring === "none") low.push(`${theme}${dark ? " dark" : ""} no focus ring`);
+        const cell = await page.eval(ratio(`document.querySelector("tbody input[name=heading]")`, `document.querySelector("tbody input[name=heading]")`));
+        if (cell < 4.5) low.push(`${theme}${dark ? " dark" : ""} cell ${cell}`);
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "contrasts under 4.5 or missing ring");
 });
 
 if (shown) {
