@@ -8,6 +8,7 @@ pub mod client;
 pub mod clock;
 pub mod csv;
 mod cursor;
+pub mod direct;
 mod effects;
 mod flash;
 pub mod fragment;
@@ -143,6 +144,18 @@ pub fn sync_schema(store: &Store, program: &Program, migrate: bool) -> Result<()
 /// Ouvre la base d'une application selon son `lingot.toml`. Le chemin des
 /// données est relatif au répertoire courant.
 pub fn open_store(program: &Program) -> Result<Store, String> {
+    open_store_as(program, false)
+}
+
+/// `open_store` pour lire la base seulement (`lingot storage <app>`, l'usage
+/// du magasin) : un seau dont les clés ne sont pas dans l'environnement
+/// n'empêche pas d'ouvrir (rapport n° 59, m8). Le magasin rendu ne peut
+/// alors rien lire ni écrire dans le seau : chaque appel serait refusé.
+pub fn open_store_unkeyed(program: &Program) -> Result<Store, String> {
+    open_store_as(program, true)
+}
+
+fn open_store_as(program: &Program, unkeyed: bool) -> Result<Store, String> {
     let path = PathBuf::from(&program.config.data_path);
     // Un fichier que le processus précédent n'a pas fermé (coupure, `kill -9`)
     // est relu en entier avant de servir : l'opérateur sait pourquoi il attend.
@@ -158,7 +171,16 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
             path.display()
         );
     }
-    let objects = object_store(program)?;
+    let objects = match (object_store(program), &program.config.storage.s3) {
+        (Ok(o), _) => o,
+        (Err(_), Some(s3)) if unkeyed => Arc::new(s3::S3Objects::new(
+            s3.clone(),
+            String::new(),
+            String::new(),
+            lingot_store::objects::spool_of(&path),
+        )),
+        (Err(e), _) => return Err(e),
+    };
     let store = Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
         if lingot_store::backup::already_open(&e) {
             format!(
@@ -192,12 +214,10 @@ pub fn object_store(program: &Program) -> Result<Arc<dyn lingot_store::objects::
         std::env::var(&var).ok().filter(|v| !v.is_empty())
     };
     match (read(&s3.access_key), read(&s3.secret_key)) {
-        (Some(access), Some(secret)) => Ok(Arc::new(s3::S3Objects::new(
-            s3.clone(),
-            access,
-            secret,
-            lingot_store::objects::spool_of(&path),
-        ))),
+        (Some(access), Some(secret)) => Ok(Arc::new(
+            s3::S3Objects::new(s3.clone(), access, secret, lingot_store::objects::spool_of(&path))
+                .with_ttl(program.config.storage.signed_url_seconds),
+        )),
         _ => Err(format!(
             "error[storage_secret]: `[storage] backend = \"s3\"` needs its keys\n  fix: set `{p}{}` and `{p}{}` in the environment (one line each)",
             s3.access_key,

@@ -16,6 +16,13 @@ pub const LIVE: &str = include_str!("../data/js/live.js");
 /// l'application et lui passe l'hôte, les données et l'interface `lingot`.
 pub const CLIENT: &str = include_str!("../data/js/client.js");
 
+/// Envoi direct d'un fichier au seau (refonte du stockage, 10 décembre
+/// 2026) : servi aux pages qui portent un formulaire à fichier, quand
+/// `[storage]` déclare un seau. Le fichier part vers le seau par une
+/// adresse signée ; le formulaire ne porte plus qu'un jeton. Sans ce
+/// module, ou si l'envoi direct échoue, le formulaire part comme avant.
+pub const UPLOAD: &str = include_str!("../data/js/upload.js");
+
 /// Une bibliothèque éprouvée embarquée telle que publiée (10 décembre
 /// 2026), servie avant le module qui l'emploie, aux seules pages qui ont ce
 /// composant.
@@ -337,6 +344,34 @@ mod tests {
         assert!(l.js.contains("version=\"1.9.4\""));
         assert!(!l.js.contains("eval(") && !l.js.contains("new Function"));
         assert!(library_of("form").is_none());
+    }
+
+    /// Envoi direct au seau (refonte du stockage) : le module reste petit,
+    /// n'évalue rien, n'écrit ni HTML ni style, et rend la main au
+    /// formulaire ordinaire dans tous les cas.
+    #[test]
+    fn the_upload_module_is_small_and_safe() {
+        for bad in [
+            "eval(",
+            "new Function",
+            "innerHTML",
+            ".style.",
+            "setAttribute(\"style\"",
+        ] {
+            assert!(!UPLOAD.contains(bad), "{bad}");
+        }
+        assert!(UPLOAD.len() < 3_000, "{} bytes", UPLOAD.len());
+        assert!(crate::gzip::gzip(UPLOAD.as_bytes()).len() < 1_300);
+        for part in [
+            "X-Lingot-Upload",
+            "_upload_size",
+            "application/octet-stream",
+            "requestSubmit",
+            "<progress>",
+        ] {
+            let needle = if part == "<progress>" { "\"progress\"" } else { part };
+            assert!(UPLOAD.contains(needle), "{part}");
+        }
     }
 
     #[test]

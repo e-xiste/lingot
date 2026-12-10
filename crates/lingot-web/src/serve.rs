@@ -253,7 +253,10 @@ fn open(
     // La marque d'avant la lecture : un objet modifié pendant qu'on le lit
     // sera relu la prochaine fois.
     let stamp = objects.stamp(sha);
-    if (!whole || size <= VERIFY_FIRST) && !is_verified(sha, &stamp) {
+    // Un objet envoyé directement à un seau n'a pas d'empreinte (son nom
+    // est tiré au hasard) : rien à comparer s'il se retrouve sur un disque.
+    let opaque = lingot_store::objects::is_opaque(sha);
+    if (!whole || size <= VERIFY_FIRST) && !opaque && !is_verified(sha, &stamp) {
         match check(objects, sha, size) {
             Ok(true) => mark_verified(sha, stamp),
             Ok(false) => return Err(Fault::Damaged),
@@ -352,7 +355,7 @@ async fn serve_object(
             return;
         }
     }
-    let good = sent == len && (!whole || hasher.finish() == sha);
+    let good = sent == len && (!whole || lingot_store::objects::is_opaque(&sha) || hasher.finish() == sha);
     if !good {
         damaged(&sha);
         let _ = tx.send(Err(Cut)).await;

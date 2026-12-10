@@ -171,6 +171,72 @@ pub trait ObjectStore: Send + Sync {
     fn stamp(&self, _sha: &Sha) -> Option<Stamp> {
         None
     }
+    /// Lecture et envoi directs par adresses signées (un seau) ; `None`
+    /// pour un magasin dont le serveur porte lui-même les octets.
+    fn direct(&self) -> Option<&dyn Direct> {
+        None
+    }
+}
+
+/// Le nom d'un objet en attente de confirmation : 128 bits tirés au hasard
+/// par le serveur, jamais par le client.
+pub type PendingId = [u8; 16];
+
+/// Un objet envoyé directement au seau, confirmé : sa taille réelle et ses
+/// premiers octets (assez pour reconnaître son type).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Adopted {
+    pub size: u64,
+    pub head: Vec<u8>,
+}
+
+/// Octets de tête lus à la confirmation d'un envoi direct.
+pub const ADOPT_HEAD: u64 = 16;
+
+/// Un seau qui signe des adresses de courte durée (refonte du stockage, 10
+/// décembre 2026) : le navigateur y lit et y envoie les octets sans passer
+/// par le serveur. Signer ne demande aucun appel au seau ; `adopt`,
+/// `drop_pending` et `sweep_pending` sont bloquants.
+pub trait Direct: Send + Sync {
+    /// Origine du seau (`https://hôte[:port]`), pour la politique de
+    /// contenu des pages.
+    fn origin(&self) -> &str;
+    /// Durée de validité d'une adresse signée, en secondes.
+    fn ttl(&self) -> u64;
+    /// Adresse signée de lecture de l'objet `sha`. Le type, la disposition
+    /// et la règle de cache de la réponse sont fixés dans la signature. `now`
+    /// (secondes Unix) est ramené à la demi-durée : deux demandes proches
+    /// reçoivent la même adresse, que le cache du navigateur reconnaît.
+    fn get_url(&self, sha: &Sha, content_type: &str, disposition: &str, cache: &str, now: i64) -> String;
+    /// Adresse signée d'envoi (`PUT`) vers l'objet d'attente `id`, pour
+    /// exactement `size` octets (`Content-Length` est signé).
+    fn put_url(&self, id: &PendingId, size: u64) -> String;
+    /// Confirme l'objet d'attente `id` : le copie dans le seau sous `sha`
+    /// (une clé qu'aucune adresse signée d'envoi n'a jamais nommée), relit
+    /// la taille et la tête de la copie, retire l'attente. `None` : rien
+    /// n'a été envoyé sous `id`.
+    fn adopt(&self, id: &PendingId, sha: &Sha) -> io::Result<Option<Adopted>>;
+    /// Retire l'objet d'attente `id` ; sans erreur s'il manque.
+    fn drop_pending(&self, id: &PendingId) -> io::Result<()>;
+    /// Retire les objets d'attente écrits avant `before` (microsecondes
+    /// Unix) ; rend leur nombre.
+    fn sweep_pending(&self, before: i64) -> io::Result<u64>;
+}
+
+/// L'identifiant d'un objet envoyé directement au seau : le serveur n'en a
+/// pas vu les octets, donc pas d'empreinte. Seize octets tirés au hasard,
+/// puis seize octets nuls : une empreinte SHA-256 ne finit par 128 bits
+/// nuls qu'avec une probabilité de 2⁻¹²⁸. Un tel objet n'est jamais comparé
+/// à une empreinte (`verify --deep`, service local).
+pub fn opaque_id(random: PendingId) -> Sha {
+    let mut id = [0u8; 32];
+    id[..16].copy_from_slice(&random);
+    id
+}
+
+/// `sha` nomme un objet envoyé directement au seau (`opaque_id`).
+pub fn is_opaque(sha: &Sha) -> bool {
+    sha[16..].iter().all(|b| *b == 0)
 }
 
 /// Le dossier du magasin local d'une base : `<dossier>/.<fichier>.objects`,
@@ -998,6 +1064,10 @@ pub fn collect(
     }
     // Fichiers d'attente laissés par un arrêt brutal.
     let spool_limit = micros(now) - SPOOL_GRACE.as_micros() as i64;
+    // Objets envoyés directement au seau et jamais confirmés.
+    if let Some(direct) = objects.direct() {
+        done.spools += direct.sweep_pending(spool_limit)?;
+    }
     if let Ok(dir) = std::fs::read_dir(objects.spool_dir()) {
         for e in dir.flatten() {
             let stale = e
@@ -1045,7 +1115,9 @@ pub fn verify(r: &impl Reader, objects: &dyn ObjectStore, deep: bool) -> Result<
             });
             continue;
         }
-        if deep {
+        // Un objet envoyé directement au seau n'a pas d'empreinte : sa
+        // présence et sa taille sont tout ce qui se contrôle.
+        if deep && !is_opaque(sha) {
             let mut h = Hasher::new();
             let mut rd = objects.read(sha, 0, *size)?;
             let mut buf = vec![0u8; 1 << 16];

@@ -1268,6 +1268,20 @@ pub fn settings(p: &Program) -> Vec<Setting> {
             default: "null".to_string(),
         });
     }
+    // Un seau (refonte du stockage, 10 décembre 2026) : les fichiers se
+    // lisent et s'envoient par des adresses signées, hors du serveur.
+    if let Some(s3) = &c.storage.s3 {
+        out.push(Setting {
+            name: "[storage] bucket",
+            value: json_str(&format!(
+                "{}/{}, signed addresses valid {} s",
+                s3.origin(),
+                s3.bucket,
+                c.storage.signed_url_seconds
+            )),
+            default: "null".to_string(),
+        });
+    }
     if let Some(cl) = c.client.as_ref().filter(|cl| !cl.hosts.is_empty()) {
         out.push(Setting {
             name: "[client] hosts",
@@ -2184,6 +2198,10 @@ pub fn access_text(p: &Program) -> String {
                     .collect(),
                 ("[map] tiles", _) => format!(
                     "  [map] tiles = {} (default: no map; its host is allowed in `img-src` of the pages that hold a map)\n",
+                    s.value
+                ),
+                ("[storage] bucket", _) => format!(
+                    "  [storage] bucket = {} (default: files on the local disk, served by Lingot; with a bucket, a download is a redirect to a signed address once its rule is judged, a file of a form goes straight to the bucket, and the host of the bucket is allowed in `img-src` and `media-src` of every page and in `connect-src` of the pages that hold a file form)\n",
                     s.value
                 ),
                 ("[client] hosts", _) => format!(
