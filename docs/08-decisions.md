@@ -3913,3 +3913,304 @@ Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le
 
 - **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
 - **m1** : fait pour les objets d'au plus 4 Mio (voir M1).
+
+## Poids de la feuille de style : mesuré par composant et sur les vraies applications (10 décembre 2026)
+
+Deux tests jugeaient la feuille de « tous les composants avec toutes leurs options » contre une fraction du plafond par défaut : deux tiers, puis cinq sixièmes à la tranche 5, avec un plafond compressé relevé de 19 000 à 20 000 octets. Cette page n'existe dans aucune application, et le test cassait à chaque tranche : deux agents ont buté dessus le même jour. Changement délibéré de règle, donc de tests (`rapport_46.rs` M7 et `ui_tranche4.rs` ne jugent plus un poids absolu).
+
+`crates/lingot-check/tests/ui_weights.rs` les remplace par deux mesures :
+
+- **Chaque composant seul**, toutes options comprises, ajoute au plus 1 200 octets compressés à la feuille vide. Les exceptions sont nommées une à une : `button`, 3 400 (mesuré 3 119, pour 31 898 octets bruts : sept sévérités croisées avec trois variantes). Mesures du jour : 55 composants sur 58 sous 700 octets, `datatable` 812, `message` 1 010, `toast` 1 033.
+- **Les vraies applications du dépôt** passent `lingot check` sans relever le budget : Fil 7 696 octets compressés, Notes 8 846, Réservations 10 007, la vitrine (tous les composants, sur de vraies pages) 16 367, pour un plafond de 20 000.
+
+Les quatre thèmes restent comparés entre eux : aucun ne pèse plus d'un quart de plus qu'Aura (15 014 à 15 659 octets compressés pour tout le catalogue).
+
+Le jour où la vitrine dépasse le plafond, elle le relève dans son `lingot.toml`, comme toute application, et le test le dira : c'est la voie prévue, pas un échec. Le poids du bouton est à revoir (ne générer que les croisements employés) avant d'ajouter des variantes.
+
+**Face à l'objectif.** Rapidité et coût : un agent qui ajoute un composant n'est plus arrêté par une somme artificielle, il voit le coût de son composant seul, en une ligne. Performance : la garde porte sur ce que l'utilisateur télécharge vraiment (la feuille d'une application ne contient que ce qu'elle emploie), et un composant qui enfle est nommé. Capacité : rien n'est retiré, le budget reste une valeur par défaut relevable. Défavorable : le plafond par composant est un chiffre choisi, pas démontré, et le bouton, à 3 Ko, pèse sur presque toutes les pages.
+
+## Point d'extension serveur : étude et prototype (10 décembre 2026)
+
+**Demande.** Première des décisions validées au recadrage : du code métier que la déclaration ne décrit pas (calcul, transformation de flux, génération de documents), sans perdre l'accès refusé par défaut, la vérification à la compilation, les transactions, le budget ni le journal rejouable. Étude et comparaison : `docs/09-point-d-extension.md`.
+
+**Recommandation.** Des fonctions typées en WebAssembly, exécutées en bac à sable, déclarées par `extern function` et appelées depuis une action. Écartés : le Rust natif lié au binaire (ni bac à sable, ni binaire unique), le service externe par les effets (pas de réponse dans la transaction, pas de rejeu), un langage embarqué (types vérifiés à l'exécution seulement, pas de bibliothèques).
+
+**Face à l'objectif.**
+- Rapidité de développement pour l'agent : favorable. Boucle mesurée de moins d'une seconde (tests natifs du code métier 0,25 s, module reconstruit en 0,6 s, `lingot check` en 10 à 30 ms). Défavorable tant que le kit n'existe pas : une dizaine de lignes de colle `unsafe` par fonction, écrites par l'agent.
+- Coût de développement : favorable pour le langage (Rust et ses crates, déjà connus). Défavorable pour l'outillage : la chaîne Rust et la cible `wasm32-unknown-unknown` sont requises sur le poste de l'agent, et une application a désormais deux sources à tenir d'accord, vérifiées l'une contre l'autre par `lingot check`.
+- Performance de l'application : neutre pour un calcul court (9 à 12 µs par appel, contre 6 ms de `fsync` pour une écriture isolée). Défavorable pour un calcul long : l'interpréteur est 25 à 30 fois plus lent que le même code natif, et l'appel se fait sur le fil d'écriture. Binaire : +1,5 Mo.
+- Capacité : un agent n'est plus bloqué pour un calcul pur ni pour un flux de moins de 64 Kio. Il le reste pour un fichier en entrée ou en sortie, un document plus gros et un appel dans une vue, jusqu'aux tranches 3 et 4 du plan.
+
+**Prototype livré.**
+- Crate `lingot-ext` : charge un module, refuse tout import et toute fonction de démarrage, contrôle les exports, exécute un appel dans une instance neuve sous trois bornes (carburant, mémoire, taille du résultat).
+- Syntaxe : `extern function nom(params) returns <type> from "module.wasm";`, le module étant un fichier de `ext/`. Types à la frontière : `int`, `decimal(s)`, `bool`, `text`, `json`.
+- Appel : `let v = f(args);` dans une action, seule place admise. Option la plus stricte : un appel par instruction, jamais par ligne.
+- Codes E0550 (module absent, invalide ou non isolé), E0551 (export absent ou mal typé), E0552 (déclaration invalide), E0553 (appel mal placé ou mal typé), chacun avec sa correction.
+- Exécution : dépassement d'une borne, `too_costly` (400) ; piège ou résultat mal typé, `extension_failed` (500), cause sur la sortie d'erreur. L'action est défaite dans les deux cas.
+- `lingot access` : liste des modules en tête (empreinte SHA-256, taille, fonctions, bornes, actions appelantes), ligne `extension:` par action, entrées `"kind":"extension"` en JSON. `lingot explain` montre l'appel.
+- Exemple `examples/extension/` : tarification à règles et import d'un flux CSV. `lingot dev` recharge quand `ext/` change.
+
+**Choix du moteur.** `wasmi` 2.0.5, avec la fonctionnalité `portable-dispatch`. Sans elle, une boucle sans fin d'un module a débordé la pile du processus en profil `dev` : la boucle d'interprétation par appels terminaux repose sur une optimisation que LLVM ne garantit pas. `wasmtime` 47.0.4 mesuré et non retenu : dix fois plus rapide que `wasmi` sur un flux (0,6 à 0,9 ms contre 8 à 10 ms pour `wasmi`, 0,3 ms en natif), mais +10,3 Mo de binaire contre +1,5 Mo, 3 min 41 s de compilation à froid contre 37 s, 55 à 120 ms pour charger le module contre 1 ms, et un appel court plus lent (25 à 43 µs contre 9 à 12 µs).
+
+**Dépendances ajoutées.**
+
+| Crate | Version | Utilisé par | Raison |
+|---|---|---|---|
+| wasmi | 2.0.5 (sans défauts ; `std`, `validate`, `deterministic`, `portable-dispatch`) | lingot-ext | Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions d'extension. Carburant déterministe, plafond de mémoire, NaN canoniques. Seize entrées nouvelles dans `Cargo.lock` (`wasmi_core`, `wasmi_ir`, `wasmi_collections`, `wasmparser` et leurs dépendances). Contient de l'`unsafe` ; version relevée sur crates.io le 10 décembre 2026 |
+| sha2 (lingot-ext en plus) | 0.11 | lingot-ext | Empreinte d'un module, affichée par `lingot access`. Déjà compilée, même version : aucune crate nouvelle |
+
+**Tests.** 13 dans `lingot-ext` (dont un de mesure, ignoré), 14 dans `lingot-check/tests/extern.rs`, 6 dans `lingot-exec/tests/extension.rs` (dont un de mesure, ignoré).
+
+Tests existants modifiés, délibérément :
+- `crates/lingot-check/tests/errors.rs` : E0550 à E0553 ajoutés à la liste des codes couverts par un autre fichier de tests, comme E0228. Leur déclenchement demande un module dans `ext/`, que ce test ne sait pas fournir.
+- `crates/lingot-mcp/resources/erreurs.txt` : quatre fiches, exigées par `every_error_code_has_a_true_sheet`. Sans exemple fautif pour la même raison.
+
+**Écarts et questions.** Les limites du prototype, ce qu'il ne prouve pas, le plan en cinq tranches et cinq questions pour le porteur du projet sont dans `docs/09-point-d-extension.md`. La première tranche comprend la documentation MCP et une épreuve par un agent neuf : c'est elle, pas ce prototype, qui dira si la forme tient.
+
+## Point d'extension serveur : livraison (10 décembre 2026)
+
+**Décisions du porteur du projet, consignées.** Il a laissé trancher les questions de `docs/09-point-d-extension.md` ; elles ne se rouvrent pas sans lui.
+
+1. **Forme.** Rust, ou tout langage compilé en WebAssembly, exécuté en bac à sable : ni réseau, ni disque, ni base.
+2. **Moteur.** `wasmi` d'abord : +1,5 Mo de binaire, appel court en 9 à 12 µs. Voie de sortie notée : `wasmtime` (+10,3 Mo, 3 min 41 s de compilation à froid) si une application bute sur le calcul lourd. La mesure qui la justifierait : un flux CSV de 500 lignes prend 7,7 à 10 ms sous `wasmi` contre 0,3 ms en natif, soit 25 à 30 fois plus.
+3. **Chaîne de construction.** Rust et la cible `wasm32-unknown-unknown` vivent sur la machine de l'agent qui écrit l'application. Le `.wasm` est un artefact de l'application ; `lingot check` enregistre son empreinte, `lingot serve` la vérifie.
+4. **Pas d'appel depuis une vue** dans cette tranche.
+
+**Défaut du prototype corrigé : l'appel sur le fil d'écriture.** L'appel s'exécutait dans la transaction ; un module lent retenait toutes les écritures.
+
+- *Correction retenue.* Un appel dont les arguments ne dépendent que de l'entrée de l'action (paramètres déclarés, constantes, `session.user_id`, calculs sur eux, résultat d'un appel lui-même fait avant) est fait avant la transaction, hors du fil d'écriture, un par cœur au plus. `lingot check` le décide (`early` dans le programme compilé) et `lingot explain` l'affiche.
+- *Pourquoi elle est sûre.* Dans la transaction, l'instruction réévalue ses arguments et ne prend le résultat préparé que s'ils sont identiques ; sinon elle appelle sur place. Le module est une fonction pure (aucun import, instance neuve, carburant déterministe) : le résultat est celui qu'un appel sur place aurait rendu. Un échec préparé n'est rendu que si l'action atteint l'instruction : les `check` qui la précèdent gardent la priorité.
+- *Ce qui reste dans la transaction.* Un appel dont un argument vient d'une lecture, de `now()` ou d'un appel fait dans la transaction ; les actions planifiées et les suites d'effet (leurs paramètres naissent sur le fil d'écriture). Option la plus stricte pour le classement : toute expression qui n'est pas reconnue comme pure reste dans la transaction.
+- *Borne stricte.* Le carburant se compte désormais par action, plus par appel : 100 000 000 d'unités pour les appels faits avant la transaction, autant pour ceux faits dedans. Une action préparée retient le fil d'écriture au plus un budget, quel que soit le nombre de ses appels (75 à 80 ms mesurés dans une boucle serrée, 20 à 90 ms selon le code d'après l'étude) ; une action non préparée, deux. Le compte est tenu de la même façon avec ou sans préparation : l'issue d'une action n'en dépend pas.
+- *Écartés.* Une borne de temps réel : elle rendrait l'issue d'une action dépendante de la charge, contre le rejeu. Exécuter tout appel hors transaction en relisant ensuite les données : c'est une transaction optimiste, trop pour cette tranche.
+
+**Mesures.** Binaire optimisé, 8 cœurs, machine chargée par d'autres travaux. Quatre clients appellent en boucle un module lent (65 à 75 ms par appel), quatre autres font une insertion durable, pendant 10 s. « Avant » : le même binaire, préparation désactivée (le comportement du prototype).
+
+| Écritures simples | Débit | Médiane | 99e centile |
+|---|---|---|---|
+| Sans module lent | 484 à 550 /s | 6,8 à 7,6 ms | 14 à 16 ms |
+| Avant : module lent sur le fil d'écriture | 16 /s | 260 ms | 280 ms |
+| Après : module lent avant la transaction | 472 à 473 /s | 7,7 à 7,8 ms | 16 à 17,7 ms |
+| Témoin : argument lu dans une table, appel dans la transaction | 15 /s | 264 ms | 292 à 375 ms |
+
+Les appels lents eux-mêmes passent de 15,6 à 49,5 par seconde. Binaire `lingot` optimisé : 13 368 176 octets (le prototype mesurait +1,5 Mo pour `wasmi`, de 11 231 840 à 12 787 264 octets, sur une base antérieure).
+
+**Empreinte : `ext/modules.lock` et E0554.** `lingot check` et l'outil `lingot_check` écrivent, après une vérification réussie, une ligne par module au format de `sha256sum`. `lingot serve` refuse de démarrer, avant d'ouvrir la base, si un module n'a pas l'empreinte notée ou si le fichier manque. `lingot dev` ne contrôle pas : il recharge à chaque construction.
+
+- Pourquoi un fichier écrit par `check` plutôt qu'une empreinte dans la source : l'agent reconstruit son module des dizaines de fois ; recopier une empreinte à chaque fois serait un aller-retour par construction. Le fichier se commite : le relecteur voit dans le diff qu'un module a changé.
+- Spécification ambiguë (« enregistre et vérifie ») : option la plus stricte, un fichier absent vaut un module changé.
+
+**Bornes éprouvées.** Module d'essai `crates/lingot-ext/fixtures/bornes.wasm` (source à côté). Boucle sans fin, mémoire qui gonfle, récursion sans fin, résultat d'un octet de trop : `too_costly`. Panique, lecture hors mémoire, division par zéro, `json` invalide ou trop long : `extension_failed`. Module absent, tronqué, signature qui ne correspond pas : E0550, E0551 à la vérification. Module altéré après `check` : E0554 au démarrage. Dans chaque cas d'exécution l'action est défaite (base identique octet pour octet) et le serveur répond à la requête suivante.
+
+**Dépendance.**
+
+| Crate | Version | Utilisé par | Raison |
+|---|---|---|---|
+| wasmi | 2.0.5 (sans défauts ; `std`, `validate`, `deterministic`, `portable-dispatch`) | lingot-ext | Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions d'extension. Version courante sur crates.io, relevée de nouveau le 10 décembre 2026 (publiée le 2 décembre 2026). `portable-dispatch` : sans elle, une boucle du module débordait la pile du serveur en profil `dev` |
+
+Aucune dépendance nouvelle depuis le prototype.
+
+**Limites.**
+
+- Un appel nourri par une lecture retient le fil d'écriture, au plus un budget par action.
+- Pas de limite de débit par client sur les appels faits avant la transaction ; une action à règle calculée prépare ses appels avant que sa règle soit jugée (un compte est exigé).
+- Bornes fixes. Pas de kit : la colle du module est recopiée de la recette.
+- 65 536 octets par résultat `json`, 1 Mio par `text` ; ni `file` ni octets ; pas d'appel dans une vue.
+- Cause d'une panique muette ; empreinte non consignée au journal des actions.
+- Non éprouvé : un agent neuf avec la seule documentation MCP, une attaque du testeur, le déterminisme entre architectures. La durée d'un budget de carburant n'est mesurée que sur une machine.
+
+**Tests modifiés, délibérément.**
+
+- `crates/lingot-check/tests/extern.rs` : l'assertion sur la ligne de `lingot explain` attendait « in the transaction » pour un appel nourri par les paramètres. C'est le défaut corrigé : elle attend désormais « before the transaction (arguments from the input only) ».
+- `crates/lingot-check/tests/errors.rs` : E0554 ajouté à la liste des codes couverts par `tests/extern.rs`, comme E0550 à E0553.
+- `crates/lingot-mcp/tests/mcp.rs` : 52 → 54 ressources (deux recettes), comme à chaque recette ajoutée.
+
+**Face à l'objectif.**
+
+- Rapidité de développement : favorable. Un agent à qui il manque un calcul l'écrit en Rust, le teste en natif, et `lingot check` lui dit en 10 à 30 ms si le module et la source s'accordent, signature Rust attendue comprise. Défavorable : la colle (`lingot_alloc`, lecture d'un `text`) se recopie de la recette, une quinzaine de lignes par module, tant qu'il n'y a pas de kit.
+- Coût de développement : favorable pour le langage, que l'agent connaît. Défavorable pour l'outillage : `cargo` et la cible WebAssembly sont requis sur son poste, l'application a deux sources à tenir d'accord, et il doit relancer `lingot check` après chaque construction avant `lingot serve` (E0554 le lui rappelle).
+- Performance de l'application : favorable après la correction pour un calcul nourri par les paramètres, qui ne coûte plus rien aux autres écritures (473 contre 16 par seconde, mesuré). Neutre pour un appel court (9 à 12 µs). Défavorable pour un calcul lourd, 25 à 30 fois plus lent qu'en natif, et pour un calcul nourri par une lecture, qui retient encore les écritures jusqu'à 75 ms environ par action. Binaire : +1,5 Mo.
+- Capacité : un agent n'est plus bloqué pour un calcul pur ni pour un flux de moins de 64 Kio. Il le reste pour un fichier en entrée ou en sortie, un document plus gros, un calcul de plus d'un budget de carburant et un appel dans une vue. Le carburant par action retire une capacité que le prototype donnait (dix appels de 90 ms dans une action) : c'est le prix de la borne sur le fil d'écriture ; la voie de sortie est de découper en plusieurs actions, et à terme une borne réglable par déclaration.
+
+## Refonte du stockage : adresses signées, envoi direct, client S3 sur `rusty-s3` (10 décembre 2026)
+
+Mise en œuvre de la décision « Stockage : les octets ne passent plus par le serveur quand un seau est déclaré ». Le disque local reste le mode sans configuration et ne change pas de forme.
+
+**Bibliothèque retenue : `rusty-s3` 0.12.0** (`default-features = false`, `rustcrypto`, `xml`), sur le transport déjà présent (hyper 1, rustls, ring). Elle signe les requêtes et les adresses (SigV4) et lit les réponses XML ; elle ne fait aucune entrée-sortie. Le client écrit à la main (signature, canonisation, XML) disparaît de `crates/lingot-web/src/s3.rs` ; ce qui reste est l'envoi d'une requête par hyper, les délais et les reprises. `jiff` 1.1 devient une dépendance directe de `lingot-web` (déjà dans l'arbre par `rusty-s3`) : l'instant de signature s'y exprime.
+
+Versions relevées sur crates.io le 10 décembre 2026, API lues dans les sources des crates (Context7 n'avait presque rien) :
+
+| Crate | Version | Publiée | Téléchargements | Notes |
+|---|---|---|---|---|
+| `object_store` | 0.14.2 | 2026-09-15 | 123 M | S3, GCS, Azure ; tire `reqwest`, `h2`, `aws-lc-rs`, `chrono`, `quick-xml` |
+| `rusty-s3` | 0.12.0 | 2026-11-18 | 2,7 M | S3 seul, sans entrée-sortie, BSD-2 |
+| `rust-s3` | 0.39.0 | | | non mesurée |
+| `aws-sdk-s3` | 1.165.0 | | | non mesurée (arbre AWS entier) |
+| `opendal` | 0.60.0 | | | non mesurée |
+
+Mesures, même profil que le binaire (opt 3, LTO, une unité, `panic = abort`), constructions à froid d'un prototype qui fait les mêmes opérations (envoi en flux, HEAD, lecture d'une plage, copie, liste, adresses signées de lecture et d'envoi, suppression), rejoué contre MinIO :
+
+| Prototype | Binaire | Écart | Construction | Crates compilées |
+|---|---|---|---|---|
+| Transport seul (hyper, rustls, ring) | 2 371 936 o | | 29,0 s | 42 |
+| `rusty-s3` + ce transport | 3 087 264 o | **+ 715 Ko** | 39,1 s (+ 10 s) | 86 |
+| `object_store` (`aws`, `ring`) | 7 403 520 o | **+ 5,03 Mo** | 179,3 s (+ 150 s) | 148 |
+
+Le binaire `lingot` entier : 11 738 776 octets avant, **12 742 872 après** la refonte, 12 748 192 avec les corrections du rapport n° 60 (+ 1,00 Mo, + 8,6 %, dont les quelque 0,7 Mo de la bibliothèque et de ce qu'elle tire, le reste étant le code neuf de cette tranche) ; construction à froid 3 min 31 → 3 min 58 (temps utilisateur 218 → 253 s, machine occupée par d'autres travaux pendant la seconde mesure).
+
+Pourquoi pas `object_store`, qui ouvrait GCS et Azure : 5 Mo de plus (43 % du binaire) et deux minutes et demie de construction pour un second client HTTP et une seconde pile de chiffrement ; et deux manques relevés à l'essai, tous deux au cœur de ce modèle de menaces : elle **refuse de signer `content-length`** dans une adresse d'envoi (« is controlled by the signer »), donc le seau ne peut pas tenir la taille admise, et elle ne laisse pas choisir l'instant de signature, donc pas d'adresse stable pour le cache du navigateur. Troisième voie non mesurée : `object_store` en `aws-base` avec notre propre connecteur HTTP.
+
+**Téléchargement.** Avec un seau, une route `download` juge la règle de sa vue comme avant, puis répond `302`. L'adresse est signée pour `[storage] signed_url_seconds` (60 par défaut, 10 à 604 800) ; `response-content-type` (le type reconnu au contenu), `response-content-disposition` (`attachment` et le nom nettoyé, ou `inline` pour une route `as image`) et `response-cache-control` font partie de la signature. L'instant de signature est arrondi à la moitié de la durée : deux demandes proches reçoivent la même adresse, que le navigateur reconnaît dans son cache (image : `private, max-age` de cette moitié ; document : `private, no-store`). La redirection est `private, no-store`, `Referrer-Policy: no-referrer`. `HEAD`, 304 et 416 se répondent sans le seau. Un contenu resté dans la base (avant `lingot migrate`) est toujours servi par le serveur. Politique de contenu : l'origine du seau dans `img-src` et `media-src` de toute page, dans `connect-src` des pages à formulaire de fichier ; `lingot access` l'écrit.
+
+**Envoi.** Le module `upload` (2 481 octets, servi sous `/_lingot/upload.<empreinte>.js`, compté dans le budget JavaScript de la page) intercepte l'envoi d'un formulaire à fichier :
+1. **Admission** : `POST /_action/<action>` avec `X-Lingot-Upload: 1`, les champs texte du formulaire, le nom du champ, la taille et le nom du fichier. Le serveur juge l'origine, la session, le jeton CSRF, la règle de l'action (avec les champs reçus), `max_file_bytes`, les quotas, puis les octets déjà en attente pour cet envoyeur (un formulaire au plus ; un nouvel envoi du même champ remplace le précédent). Il tire un nom d'attente de 128 bits et rend un jeton et une adresse d'envoi signée pour `content-length` exact et `content-type: application/octet-stream`.
+2. **Envoi** au seau par `PUT`, avec une barre `<progress>`.
+3. **Confirmation** : le formulaire part avec le jeton à la place du fichier. Le serveur retire le jeton de sa table (usage unique, lié au compte ou à l'adresse, à l'action et au champ), juge la règle, **copie** l'objet d'attente sous un nom définitif qu'il tire (16 octets au hasard, 16 à zéro : pas une empreinte), relit la taille et les seize premiers octets **sur la copie**, reconnaît le type, attache la référence dans la transaction de l'action, retire l'objet d'attente.
+
+Sans JavaScript, si l'admission échoue, ou si le `PUT` échoue (CORS), le formulaire part comme avant et le serveur relaie en flux. Un paramètre `as image(n)` passe toujours par le serveur (404 `no_direct_upload` à l'admission) : il doit décoder l'image.
+
+**Modèle de menaces.**
+
+| Menace | Réponse | Essai |
+|---|---|---|
+| Adresse de lecture qui fuit (journal, historique, copie) | Un seul objet, `GET` seul, `signed_url_seconds` au plus ; pas de `Referer` vers le seau ; la redirection n'est gardée par aucun cache | adresse d'une heure refusée (403), adresse retouchée refusée, sans signature refusée |
+| Accès retiré pendant la validité | **Accepté** : la fenêtre est `signed_url_seconds` ; la règle est rejugée à chaque demande au serveur | un autre compte, un anonyme : aucun `Location` |
+| Fichier servi comme une page (XSS depuis le seau) | Type et disposition signés ; jamais `text/html` ; le seau est une autre origine que l'application | HTML nommé `.png` : `application/octet-stream`, `attachment`, route d'image 404 |
+| Adresse d'envoi qui fuit | Elle ne nomme qu'un objet d'attente, pour une taille exacte ; elle ne lit rien ; l'objet attaché est une copie sous un autre nom | `GET` sur l'adresse d'envoi refusé ; réécriture après confirmation : l'objet attaché ne change pas |
+| Taille mentie | `content-length` signé (le seau refuse autre chose), puis taille relue sur la copie | 1 000 octets et taille + 4 : 403 |
+| Type menti | Le type du navigateur n'est jamais lu : `application/octet-stream` à l'envoi, type reconnu aux premiers octets de la copie | voir XSS |
+| Objet envoyé, jamais confirmé (orphelins, quota) | Octets en attente bornés par envoyeur à un formulaire, 4 096 attentes au plus, jeton de 24 h ; les objets d'attente de plus de 24 h sont ramassés (`sweep_pending`) ; un objet d'attente ne compte dans aucun quota et ne se lit par aucune route | attente recréée puis ramassée ; rien dans le magasin avant confirmation |
+| Quota contourné | Jugé à l'admission (taille annoncée contre le plafond) puis dans la transaction (`link`) sur la taille relue ; l'objet copié d'une action refusée est retiré aussitôt | fichier hors quota : pas d'adresse, `quota_exceeded` au champ ; second fichier : action défaite, objet retiré |
+| Remplacement d'un objet existant | Aucune adresse d'envoi ne nomme un objet définitif ; les noms définitifs sont tirés par le serveur après l'envoi | voir « adresse d'envoi » |
+| Course entre deux confirmations | Le jeton est retiré de la table sous verrou avant toute copie | second envoi du même jeton : `invalid_param`, une seule ligne |
+| Jeton volé par un autre compte | Lié à l'envoyeur, à l'action et au champ | un autre compte : `invalid_param`, le jeton reste valable pour son propriétaire |
+| CORS du seau | L'envoi direct demande `PUT` et `Content-Type` depuis l'origine de l'application ; sans règle, le navigateur refuse et le repli relaie ; une règle large n'ouvre rien (toute requête au seau porte une signature) | Chrome réel contre MinIO, dont le CORS est ouvert par défaut (`scripts/browser/upload.mjs`, 11 contrôles) ; le refus par une règle stricte et le repli qui suit ne sont **pas essayés** |
+| Politique de contenu | Après une redirection le navigateur ne compare que l'origine : tout le point d'accès S3 est admis dans `img-src`, `media-src` (et `connect-src` des pages à formulaire de fichier), pas le seul seau | politique exacte des pages vérifiée |
+| Horloge du serveur fausse | Les adresses naissent expirées ou pas encore valables : le seau refuse (échec fermé) | non essayé |
+| Seau public par erreur | Hors de portée de Lingot : la documentation exige un seau privé | non vérifiable ici |
+
+L'identifiant de la clé d'accès (pas le secret) est visible dans toute adresse signée : c'est le protocole.
+
+**Points reportés du rapport n° 59, côté seau.**
+- **M1 (S3)** et **G3 (S3)** disparaissent : le serveur ne sert plus les octets d'un seau. Essais : `a_download_is_a_redirect…` (302 sans corps), `many_downloads_at_once_hold_nothing_of_the_server` (cent connexions ouvertes ensemble reçoivent chacune leur redirection ; le relais en admettait 32 par adresse). La vérification d'empreinte à la lecture est laissée au seau (prix accepté par la décision).
+- **m2** (un objet abîmé dans le seau n'était jamais réparé, l'envoi étant sauté quand l'objet existait) : corrigé, le relais envoie toujours. Essai : objet altéré dans MinIO, réparé par un nouvel envoi du même contenu.
+- **m6** (une clé écrite à la place du nom du secret) : E0130 pour une valeur en forme de clé (`AKIA`/`ASIA` et 16 caractères, `SCW` et 17, 32 ou 40 chiffres hexadécimaux), correction qui dit de la révoquer, sans la recopier. Essai dans `crates/lingot-check/tests/storage.rs`.
+- **m8** (seau injoignable : erreur muette) : chaque erreur nomme l'opération, le seau et le point d'accès, jamais une clé (`S3 PUT failed on bucket … at …`), délais de 10 s à la connexion et 30 s sans octet, trois essais sur 5xx ; l'envoi relayé répond `503 storage` avec `Retry-After` ; `lingot storage <app>` (l'usage) s'ouvre sans les clés du seau. Essai : `a_bucket_that_does_not_answer_is_named`.
+- **m9** (analyse HTTP à la main) : disparaît, hyper lit les réponses ; une lecture de plage exige 206 et le `Content-Range` demandé.
+
+**Limites, dites.**
+- Pas d'envoi en plusieurs parties : un `PUT` par fichier, 4 Gio au plus (la décision de principe parlait de parties ; à faire quand un cas le demande, la signature de `UploadPart` est dans la bibliothèque).
+- S3 et compatibles seulement (GCS par son interface compatible, non essayé ; Azure non).
+- Un fichier envoyé directement n'est pas dédoublonné et n'a pas d'empreinte : `storage verify --deep` contrôle présence et taille.
+- La table des envois admis est en mémoire : un redémarrage ou une passation entre l'envoi et la confirmation fait renvoyer le fichier (« send the file again »).
+- Une image de plus de la moitié de `signed_url_seconds` est redemandée au seau (pas de 304 du seau à travers une adresse qui a changé).
+- Le relais n'envoie pas d'empreinte de contenu au seau (`UNSIGNED-PAYLOAD`), comme avant.
+- Non essayé : un vrai fournisseur (Scaleway, R2), une règle CORS restrictive, Firefox et Safari, IPv6.
+
+**Mesures, 500 Mio vers MinIO local** (même machine, client Python ; `scratchpad/m500`), binaire d'avant → d'après :
+
+| | Avant (relais) | Après (seau direct) | Après, sans JavaScript (relais) |
+|---|---|---|---|
+| Envoi, temps | 6,3 s | 4,9 s | 7,8 s |
+| Envoi, processeur du serveur | 2,37 s | 0,00 s | 2,63 s |
+| Lecture, temps | 7,0 s | 2,2 à 3,3 s | comme « après » |
+| Lecture, processeur du serveur | 2,45 s | 0,00 s | 0,00 s |
+| Mémoire résidente du serveur | 14 à 16 Mio | 15 Mio | 16 Mio |
+
+La mémoire ne bouge pas (le relais était déjà en flux) ; ce qui disparaît est le travail du serveur : 2,4 s de processeur par 500 Mio dans chaque sens, et sa bande passante. Les temps sont ceux d'une machine occupée par la suite de tests ; les secondes de processeur, elles, sont fiables.
+
+**Tests.** `crates/lingot-web/tests/storage_direct.rs` (six essais ; ceux qui demandent un seau sont sautés sans `LINGOT_TEST_S3` ; le sixième montre qu'un objet quitte le seau avec sa dernière référence, G1 du rapport n° 60 côté seau), `crates/lingot-web/tests/s3.rs` (inchangé, passe sur le nouveau client), `crates/lingot-web/src/s3.rs` et `direct.rs` (unitaires), `crates/lingot-check/tests/storage.rs` (trois essais ajoutés), `scripts/browser/upload.mjs` (Chrome réel et MinIO : envoi direct, puis JavaScript coupé).
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit rien, ni module ni route ; `[storage]` suffit, et `lingot access` dit ce que le seau ouvre. Pour qui entretient Lingot, la signature SigV4, la canonisation et l'analyse du XML ne sont plus à nous ; le fichier `s3.rs` grossit pourtant (603 → 951 lignes), parce qu'il porte maintenant les adresses signées, l'attente, la copie, un transport asynchrone et ses essais. Performance : le serveur ne dépense plus de processeur ni de bande passante pour les fichiers d'un seau (2,4 s par 500 Mio dans chaque sens, mesuré) ; un téléchargement ne prend plus de place parmi les 512. Capacité : rien n'est retiré, le relais reste pour un navigateur sans JavaScript. Défavorable : 1,0 Mo de plus dans le binaire et 27 s de construction ; 2,5 Ko de JavaScript sur les pages à formulaire de fichier d'une application à seau ; une fenêtre de `signed_url_seconds` après un retrait d'accès ; l'exploitant doit poser une règle CORS sur son seau ; pas d'autre fournisseur que S3.
+
+## Rapport n° 60 : stockage, après le second contre-test (10 décembre 2026)
+
+Le testeur a rejoué les corrections du rapport n° 59 sur le disque local. Deux défauts graves restaient dans la correction des quotas, deux moyens dans le service des fichiers, cinq mineurs. Chaque constat a son essai, et l'outil du testeur a été rejoué sur le binaire corrigé (copie de `essais/testeur-60/stockage/` hors du dépôt, port 8103).
+
+**G1. Un objet part avec sa dernière référence.** Avant : l'objet d'une ligne supprimée ou d'un fichier remplacé attendait le ramasse-miettes, une à deux heures ; un compte sous un quota de 2 Mio écrivait 118 Mo en 2,2 s.
+- `objects::unlink` note dans la transaction l'objet dont la dernière référence tombe ; à la validation, `Store::write` le remet à `Inflight`, et le serveur le retire aussitôt sur un fil bloquant (`objects::reap`), par le protocole du ramasse-miettes : marque, relecture de la base, retrait. Un envoi du même contenu qui trouve la marque attend et range l'objet de nouveau.
+- Une validation sans `fsync` (les lots) ne libère rien avant la validation durable suivante : après une panne, la base peut revenir à l'état où elle référence encore l'objet.
+- Choix écarté : compter les octets orphelins dans le quota. Il fallait un second compteur par compte, tenu hors transaction, pour un état qui ne dure plus que quelques millisecondes.
+- Vaut pour le disque et pour un seau (le même `delete`).
+
+**G2. Les retraits ne s'excluent plus.** `discard` prenait le verrou `pause` en écriture par `try_write` et abandonnait s'il était pris : un objet refusé sur trois restait dès que plusieurs comptes envoyaient ensemble. Le verrou est inversé : une sauvegarde qui recopie les objets le prend en écriture, tout retrait en lecture, autant ensemble qu'il en vient. Pendant une sauvegarde, le retrait est remis dans la file de `reap`, repris au retrait suivant et au passage horaire. `Placed` examine aussi l'objet qui existait déjà quand l'envoi l'a pris : il a pu perdre sa dernière référence entre-temps.
+
+**M1. Seize adresses ne prennent plus toutes les places.** Une adresse ou un compte ne tient jamais plus d'un huitième des places **encore libres** (`serve::share`) : 32 tant que la moitié des 512 est libre, puis de moins en moins. Dix-sept adresses qui prennent tout ce qu'on leur donne en obtiennent 410 et en laissent une centaine. Les lectures de morceaux sont bornées à 32 ensemble et les vérifications d'objet entier à 4 : le nombre de fils ne suit plus le nombre de téléchargements. Le tampon d'une connexion passe de 400 à 128 Kio (`CONN_BUFFER`) : un téléchargement muet tenait 0,65 Mio, pas les 256 Kio annoncés par la décision du rapport n° 59. **Limite** : avec assez d'adresses (48 au calcul, contre 16 ; en IPv6, autant de préfixes /64), les places s'épuisent toujours ; la borne recule d'un facteur trois, elle ne disparaît pas. Avec un seau, il n'y a plus de places à prendre.
+
+**M2. Le délai d'écriture vise l'absence de progrès.** Une écriture en attente ne reprend que lorsque le client a vidé environ un tiers du tampon d'émission du noyau, que Linux laisse grossir à plusieurs Mio : un lecteur régulier à 10 ou 30 Kio/s passait plus de 30 s sans écriture aboutie. Dès qu'une réponse dépasse 128 Kio, `IdleWrite` borne le tampon d'émission de la connexion à 128 Kio (`SO_SNDBUF`, par `rustix`, sans `unsafe`). Une écriture ne reprend alors qu'après un tiers de ce tampon lu, plus un segment : un lecteur par à-coups (94 Ko toutes les 20 s, `g3b.py`) restait coupé avec 30 s (au rejeu, entre 40 et 60 s). Le délai d'un envoi en volume est donc doublé (60 s) ; il ne touche plus qu'un lecteur sous 2 Kio/s environ (calcul, non mesuré), et un client muet tient sa place 60 s au lieu de 30. Choix écarté : lire la file d'émission (`SIOCOUTQ`, `TCP_INFO`), que `rustix` n'expose pas sans `unsafe`. **Prix** : sur une liaison longue, le débit d'un gros téléchargement depuis le disque local est borné à environ ce tampon par aller-retour (de l'ordre de 1 à 2 Mio/s à 100 ms ; calcul, non mesuré : les essais sont en boucle locale) ; un seau n'a pas cette borne.
+
+**m9.** Au démarrage, `sweep_spools_at_start` retire aussi les fichiers d'attente au numéro de ce processus que ce processus n'a pas créés (il tient la liste des siens) : dans un conteneur, le serveur est toujours le processus 1. Une première version comparait la date du fichier à celle du démarrage ; son essai a échoué une fois dans la suite complète, l'horloge des fichiers pouvant précéder de quelques millisecondes celle du programme : un envoi en cours aurait pu être retiré.
+
+**m10.** `verify-backup` ne dit plus « intact » d'une sauvegarde écrite avec `--skip-damaged` : « readable but partial », les objets nommés, `error[backup_partial]`, code 2. `restore` nomme les lignes dont l'objet n'est ni dans la sauvegarde ni dans le magasin, et sort en 2 (0 si le magasin les a). **Essai modifié, règle changée délibérément** : `crates/lingot-cli/tests/rapport_59.rs` attendait le code 0 de ces deux commandes sur une sauvegarde partielle ; il attend maintenant 2 et le message. De même `crates/lingot-web/tests/objects.rs`, `the_collector_removes_only_unreferenced_objects` (G1) : il attendait l'objet d'une ligne supprimée encore sur le disque jusqu'au ramasse-miettes ; il vérifie maintenant que l'objet est parti, puis le remet sans ligne, comme le reste d'un envoi abandonné, et la suite de l'essai est inchangée.
+
+**m11.** Un objet manquant ou altéré est jugé avant le premier en-tête (`serve::precheck`) : `500`, `X-Lingot-Error: storage`, corps vide, la cause au journal (`error[object_unreadable]`, avec la référence du fichier). `lingot export` nomme l'objet, la référence et le nom du fichier (`export_unreadable`).
+
+**m12.** Un import refusé retire les objets qu'il a rangés (`WriteTx::placed`, puis `reap` à la sortie). **Non fait** : les messages de l'import gardent leur forme (`fichier:ligne: code: …`), commune à toutes ses erreurs ; la passer à `error[...]` puis `fix:` touche tous leurs essais et se décide à part.
+
+**m13.** Le seuil de vérification avant le premier octet passe de 4 à 64 Mio (quelques dixièmes de seconde, une fois par objet tant que sa marque ne change pas). Au-delà, la première lecture entière d'un objet altéré est toujours coupée avant sa fin, mais l'objet est retenu comme altéré avec sa marque : les demandes suivantes reçoivent `500` sans le relire. Une plage vérifie toujours l'objet entier d'abord. **Reste** : un objet altéré de plus de 64 Mio part une fois, presque entier.
+
+**Avec un seau.** G1 et G2 passent par le même retrait (`reap`, `release`) : essayé sur MinIO. M1, M2 et m13 n'ont plus d'objet : le serveur répond `302` et ne sert aucun octet (essai `many_downloads_at_once_hold_nothing_of_the_server`, cent connexions ouvertes ensemble). m11 : le serveur redirige sans regarder le seau, qui répondra 404 pour un objet absent ; **non essayé**. m9, m10 et m12 ne dépendent pas du magasin, sauf que `backup` n'embarque pas les objets d'un seau.
+
+**Prix de ces corrections.**
+- Un export ou un téléchargement qui lit un objet au moment où sa ligne est supprimée échoue (erreur nommée) : l'heure de grâce du ramasse-miettes le cachait.
+- Les en-têtes d'une requête tiennent dans 128 Kio (400 avant).
+- Débit des gros téléchargements locaux borné sur liaison longue (M2).
+
+**Rejeu des outils du testeur** (binaire corrigé, mêmes commandes, port 8103) :
+
+| Constat | Outil du testeur | Rapport n° 60 | Binaire corrigé |
+|---|---|---|---|
+| G1 | `g2churn.py` | 30 ajouts et suppressions : 58 368 000 octets, 30 objets ; 30 remplacements : 118 681 600 octets, 61 objets | 0 octet, 0 objet ; puis 1 945 600 octets, 1 objet (celui de la ligne) |
+| G2 | `g2leak.py 4 20`, puis `8 20` | de 65 à 94 objets, 56 Mo de plus | 3 objets et 3 891 300 octets avant comme après les douze rondes ; `lingot storage` : 3 références, 3 objets |
+| M1 | `g3.py`, partie 3 | 512 admis sur 544, adresse neuve et propriétaire : `503 busy` ; 523 fils | 421 admis, 123 refusés ; adresse neuve et propriétaire servis ; 133 fils, 195 Mio |
+| M1 | `g3hold.py 100` | 146 sondes refusées sur 200 ; 523 fils, 361 Mio | 0 refusée sur 196 ; 83 fils, 228 Mio |
+| M2 | `g3rate.py 280 10 30 60 120 250` | 10 Kio/s fermé à 259 s, 30 Kio/s à 118 s | 10 et 30 Kio/s encore ouverts à 280 s, à leur rythme (2 868 144 et 8 603 525 octets reçus) ; 120 et 250 Kio/s complets |
+| M2 | `g3b.py 20 131072 90` | 32 lecteurs par à-coups coupés à 40 s | aucun coupé, sonde de la même adresse refusée jusqu'au bout (les 32 places sont tenues), 32 fichiers complets sur 32 |
+| m9 | `m5ns.sh` | le fichier d'attente de 22 Mo reste, aucun retrait | un retrait annoncé, rien ne reste |
+| m10 | `bkfill.py`, objet altéré, `backup --skip-damaged` | `verify-backup` : « intact », code 0 ; `restore` : code 0 | code 2 et `error[backup_partial]` pour les deux ; `restore` nomme l'objet absent |
+| m11 | lecture de la ligne dont l'objet manque | `200`, corps vide | `500 storage`, 0 octet (`GET`, plage, `HEAD`) ; la ligne saine : 200 ; `export` : `error[export_unreadable]` qui nomme l'objet, la référence et le fichier |
+| m12 | `import --dir` dans une application au quota trop petit | objets laissés | `import_quota`, code 1, magasin vide |
+| m13 | `m1.py` | 4 Mio + 1 : 4 194 304 octets livrés ; 20 Mio : 20 905 984 | `500`, 0 octet dans les deux cas, plages comprises ; 20 Mio vérifié puis altéré : `500`, 0 octet |
+
+Non rejoué : aucun objet altéré de plus de 64 Mio (la limite dite de m13), ni l'attaque de M1 avec 48 adresses.
+
+**Tests.** `crates/lingot-web/tests/rapport_60.rs` (G1, G2, G2 pendant une sauvegarde, m11 et m13), `crates/lingot-web/tests/storage_direct.rs` (`an_object_leaves_the_bucket_with_its_last_reference` : G1 et G2 sur un seau, relais et envoi direct), `crates/lingot-web/src/serve.rs` (`a_few_addresses_cannot_take_every_place`), `crates/lingot-web/src/lib.rs` (`r60_tests` : un lecteur à 200 Kio/s sous un délai de 1,5 s n'est pas coupé, et l'essai échoue sans la borne du tampon ; un client muet est toujours coupé), `crates/lingot-store/tests/rapport_60.rs` (m9), `crates/lingot-cli/tests/rapport_59.rs` (m10, m12).
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent qui écrit une application ; l'exploitant lit dans le message quelle ligne a perdu son fichier. Performance : le disque d'une application reste sous ses quotas sans attendre une heure ; un fichier supprimé coûte un `unlink` de plus, hors de la requête ; la première lecture d'un objet de 4 à 64 Mio attend sa vérification. Capacité : rien n'est retiré. Défavorable : le débit des gros téléchargements depuis le disque local est borné sur une liaison longue, la borne des téléchargements reste épuisable avec beaucoup d'adresses, et un objet altéré de plus de 64 Mio part encore une fois ; la réponse de fond à ces trois points est le seau.
+
+## Rapport n° 60 : modules client, carte et composants, après l'attaque du testeur (10 décembre 2026)
+
+**Constat.** `essais/rapport-testeur-60.md` : hors stockage (traité à part), sept défauts moyens et dix-huit mineurs sur les modules client, la carte et les composants de la tranche 5. Aucune fuite de données ; les défauts sont de capacité (une bibliothèque refusée à tort), de vérité (une déclaration qui ne bornait rien) et d'accessibilité.
+
+### Modules client et carte
+
+- **M3, page `cache` et relecture à la même adresse.** Trois mesures : `Vary: X-Lingot-Data` sur toute page dont un hôte porte `lingot-data` et sur la réponse de données ; le chargeur relit sous une adresse à lui (`?_data=1`, que la page ignore : les noms en `_` sont réservés, E0207) ; la réponse de données reste `no-store`. La seconde mesure existe parce qu'un CDN courant (Cloudflare, devant lingot.run) ne suit pas `Vary` hors `Accept-Encoding`. *Faut-il garder une réponse de données en cache partagé ?* Non : un module relit pour voir ce qu'une action ou le direct vient de changer, une copie d'une heure irait contre ; la lecture coûte une vue, bornée par le budget de lecture et la limite de débit. Option écartée : un chemin réservé (`/_lingot/data/...`), qui aurait refait hors de la page le lien entre une vue et ses arguments.
+- **M4, E0547.** Le contrôle était textuel : il refusait `d3.min.js` (un `new Function` dans le lecteur CSV, jamais exécuté par un graphique), un nom de fonction (`retrieval(`), un commentaire, et laissait passer six écritures. Il ne protégeait de rien : la politique des pages bloque `eval`, `Function` et tout code tiers à l'exécution, ce que le testeur a vérifié dans Chrome. Tranché : `client/*.js` est lu comme du JavaScript par un lecteur écrit à la main (commentaires, chaînes, gabarits imbriqués, expressions régulières). **Refusé** (E0547, à la ligne et à la colonne) : un `import ... from`, `import "x"` ou `export ... from`, le seul cas où le module ne se charge pas du tout, à coup sûr (adresse à empreinte, politique `script-src 'self'`). **Noté, sans refus** : `eval(...)`, `Function(...)`, `import()`, un minuteur donné en chaîne ; `lingot check` écrit une ligne `note:` (et `notes` en JSON) avec la position et ce que fera le navigateur, `lingot access` la reprend sous le module. Si le lecteur se perd (chaîne jamais fermée), rien n'est refusé sur sa foi et une note le dit. Onze bibliothèques réelles collées telles quelles passent, lues jusqu'au bout : d3 7.8.5 et 7.9, lodash, jQuery, moment, Vue (build global), Chart.js (deux builds), DOMPurify, Quill, un analyseur UMD. Option écartée : un avertissement seul pour l'`import` ; un agent sans navigateur (celui du POC) livrerait un module qui ne se charge pas.
+- **m7.** `export default` est cherché dans le code, plus dans le texte : `export { f as default }` est admis, un commentaire ne suffit plus ; la correction nomme les deux formes. Une marque d'ordre des octets en tête de fichier n'empêche plus de le lire.
+- **M5, `<meta name="viewport">`.** Lingot le pose, avant `</head>`, dans tout gabarit qui ferme un `<head>` sans l'écrire, avec ou sans `[ui]`. Option écartée : l'exiger par E0520. `examples/notes/`, l'exemple que le MCP montre, n'a pas `[ui]` et ne se modifie pas ; une exigence aurait laissé cet exemple, et toute application sans `[ui]`, illisibles sur téléphone, et coûté un aller-retour à chaque agent. Une page qui écrit le sien (dans la mise en page ou son `{{#head}}`) garde le sien seul. Fait à la vérification : rien au rendu. Posé en dernier dans `<head>`, après le lien de la feuille, et non après `<head>` : trois essais existants comparent le début du document, et `<meta charset>` reste premier.
+- **m1, `lingot-actions`.** Une borne réelle est impossible : le code d'un module tourne dans la page, avec la session du visiteur, et peut poster comme un formulaire. Deux choses sont faites pour que la déclaration dise vrai. Le serveur refuse (`403 not_declared`) un appel `lingot.act` vers une action qu'aucun hôte ne nomme, avant toute lecture du corps ; `lingot access` ouvre la section `client` par une phrase qui dit que la liste est une déclaration, pas un confinement. Conséquence voulue : une action intégrée (`auth_login`), que `lingot-actions` refuse déjà (E0543), est refusée de même à `lingot.act` ; le 401 après une connexion réussie relevé en m5 disparaît, la session n'est plus ouverte par cette voie. Option écartée : vérifier la liste dans le chargeur, par hôte ; elle coûtait 60 octets compressés à chaque page pour une précision que le serveur ne peut pas tenir (il ne sait pas de quelle page vient l'appel).
+- **m2, politique de contenu.** Une page qui charge un module de l'application reçoit `form-action 'self'` et `base-uri 'none'`. Les cibles littérales hors de l'application qu'un gabarit donne à un formulaire (`action`, `formaction` : un moteur de recherche, `mailto:`) sont relevées à la compilation et ajoutées ; si un gabarit écrit `<base>`, `base-uri` est omis. Rien ne change pour une page sans module : c'est là seulement que du HTML non lu par le compilateur peut apparaître. Option écartée : l'étendre à toutes les pages ; aucun gain (leurs gabarits sont échappés), et trois essais d'en-têtes à changer.
+- **m3, E0521.** Les deux budgets sont jugés ensemble : une seule erreur, qui donne les deux valeurs à écrire (poids mesuré plus un dixième, arrondi au millier). Les valeurs proposées, écrites telles quelles, font passer l'application (essai).
+- **m4, coordonnées.** `data-lat` et `data-lon` littéraux : un nombre décimal dans les bornes, sinon E0546 ; une interpolation : une seule valeur, `int` ou `decimal`, sinon E0546 (jugé avec la page, où le type est connu). Une valeur de la base hors bornes garde son lien dans la liste, sans marqueur, et la console du navigateur le dit.
+- **m5, refus sans code.** Toute réponse d'erreur à une requête qui porte `X-Lingot-Module` ou `X-Lingot-Data` est du JSON `{"error": {"code": ...}}`, y compris la route inconnue (`no_route`).
+- **m6.** Le chargement `returns one` d'une mise en page, sans ligne, vaut `null` pour le module.
+- **m8.** Une chaîne TOML entre apostrophes a son propre message, avec la ligne à écrire. `lingot access` liste, par vue lue, les colonnes qui partent au navigateur, affichées ou non. La recette dit comment lire la page suivante. Les poids de la spécification sont ceux du binaire.
+- **Au passage.** Un hôte `lingot-module` dans un gabarit par langue (`x.fr.html`) n'était pas joint aux versions fusionnées ; il l'est.
+
+### Composants (commit `8da28c0`)
+
+- **M6, M7, focus.** Material ne dessine son focus que par du CSS libre de préréglage, que l'import ne reprend pas : ses jetons sont surchargés dans `lingot-material.tokens` (contour de 2 px, couleur primaire, comme pour les champs au rapport n° 46). Écart assumé à ExhaustiveUI en Material. Lara garde son halo, posé sur la règle générale `:focus-visible` ; `scrolltop` porte son ombre par `filter` pour laisser `box-shadow` au halo. Essai durable : K1 de la suite navigateur (8 pages de la vitrine, 4 thèmes, clair et sombre, aucun élément focalisable sans repère).
+- **M8, noms accessibles.** E0518, avec correction, pour un choix de `selectbutton` ou `togglebutton`, une `<legend>`, l'en-tête d'un `panel`, un `<summary>` (tout `<details>`) et un lien `scrolltop`, vides ou à icône seule.
+- **M9, données longues.** `overflow-wrap: break-word` sur `body`, `anywhere` sur les seuls composants à texte libre (en global, il écraserait les colonnes des tableaux). Limite : un `ui="button"` isolé garde `min-width: min-content` (rapport n° 48) ; un mot de 600 lettres dans un bouton hors groupe déborde encore. Essai K2.
+- **m14 à m23, formes refusées plutôt que stylées.** Repère de chronologie en Material ; `iconfield` ou `inputgroup` avec calendrier ou liste filtrée, `floatlabel` sur date ou heure, groupes imbriqués : E0517 avec la forme à écrire (ExhaustiveUI admet un `FloatLabel` dans un `InputGroup`, notre feuille non : limite notée) ; bornes par défaut du curseur ; heure hors `min`/`max` ; structure d'un `selectbutton` ; `role` et `aria-pressed` écrits refusés ; chronologie horizontale focalisable ; flèche d'un `select` de droite à gauche. **m21** n'était que soupçonné : corrigé, non vérifié sous Safari.
+- **Laissés.** « Un seul choix » dans un `selectbutton` (un essai de la tranche 5 l'affirme valide) ; message de `step="0"` (tenu par un essai) ; `divider` vide (HTML valide) ; `id="top"` déjà pris ; doublon `scrolltop` entre mise en page et page (invisible depuis un gabarit) ; fiches `input` et `datatable` non complétées (995 et 990 octets sur 1 000).
+- **Poids.** Vitrine, Aura : 102 587 → 103 456 octets (16 367 → 16 489 compressés) ; catalogue du site : 87 044 → 87 905 (13 985 → 14 120).
+
+**Tests changés, délibérément (10 décembre 2026).**
+- `crates/lingot-check/tests/client_modules.rs`, `a_module_stays_inside_the_page_policy` : `eval`, `new Function` et `import()` y étaient attendus en E0547 ; ils sont maintenant attendus en notes. Le cas `import` reste un refus, même message.
+- `crates/lingot-web/tests/client_modules.rs` : la politique attendue d'une page à module porte `form-action 'self'; base-uri 'none'`.
+- `crates/lingot-web/tests/ui_stylesheet.rs`, `the_stylesheet_is_linked_hashed_cached_and_compressed` : le lien de la feuille y était attendu collé à `</head>` ; la balise `viewport` posée par Lingot le suit maintenant. Ce que l'essai garde : le lien est avant le vrai `</head>`, pas dans le commentaire.
+
+**Mesures.** Chargeur : 2 264 octets (1 093 compressés), 17 de plus. Module de la carte : 8 088 octets (3 325 compressés), 223 de plus pour le message de console.
+
+**Face à l'objectif.** Rapidité : un agent colle une bibliothèque éprouvée dans `client/` sans la réécrire ni chercher quel mot la fait refuser ; les fautes d'accessibilité et de rendu, visibles seulement dans un navigateur, arrivent à `lingot check` avec leur correction ; le `viewport` n'est plus à écrire. Coût : moins d'allers-retours (E0521 donne les deux plafonds, E0546 juge une coordonnée avant le navigateur, un refus rendu à un module porte toujours son code). Défavorable : quelques refus de plus sur les composants, et des notes à lire. Performance : rien au rendu ; 17 octets de plus au chargeur, 105 à 1 325 à la feuille selon le thème, une ligne d'en-tête sur les pages à module ; la relecture d'un module ne profite pas du cache partagé, par choix. Capacité : elle augmente (d3, Vue, Chart.js passent) ; ce qui est retiré, `lingot.act` vers une action non déclarée ou intégrée, a sa voie : la nommer dans `lingot-actions`, ou un formulaire. Le confinement d'un module reste hors de portée, et `lingot access` le dit au relecteur au lieu de le laisser croire.

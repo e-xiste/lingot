@@ -142,6 +142,33 @@ policy clear_done: owns_list(:list_id);
 <li>Provided actions: <code>auth_signup</code>, <code>auth_login</code>, <code>auth_logout</code>, <code>auth_create_token</code>, <code>auth_revoke_tokens</code> (see <a href="/docs/access/">Access and accounts</a>).</li>
 </ul>
 
+<h2 id="extensions">Extension functions: business code in Rust</h2>
+<p>When the source cannot write a computation (a pricing table, reading a CSV or XML feed, an algorithm), the application ships a WebAssembly module in <code>ext/</code>, written in Rust or in any language that compiles to <code>wasm32-unknown-unknown</code>. The source declares its functions and calls them from an action.</p>
+{{#code lingot}}
+extern function quote(base_cents int, nights int, guests int, season text) returns int
+  from "tarifs.wasm";
+
+action quote_stay(listing_id id, nights int, guests int) as
+begin
+  let base = select l.base_cents from listings l
+             where l.id = :listing_id and l.owner = session.user_id;
+  check :base is not null else 'not_found' status 404;
+  let total = quote(coalesce(:base, 0), :nights, :guests, 'high');
+  check :total >= 0 else 'out_of_range';
+  insert into quotes (listing_id, total_cents) values (:listing_id, :total);
+  return :total as total_cents;
+end;
+{{/code}}
+<ul>
+<li><strong>Sandbox.</strong> The module imports nothing: no network, no disk, no database, no clock, no randomness, and nothing survives from one call to the next. Everything that reads or writes stays in the source, under its access rules. A module that imports anything is refused by <code>lingot check</code> (E0550).</li>
+<li><strong>Types at the boundary</strong>: <code>int</code>, <code>decimal(s)</code>, <code>bool</code>, <code>text</code>, <code>json</code>. <code>lingot check</code> compares each declaration with the module's exports (E0551) and gives the expected Rust signature.</li>
+<li><strong>A single call site</strong>: <code>let v = f(args);</code> in an action (E0553). No call from a view in this version. A <code>null</code> argument gives <code>null</code> without a call.</li>
+<li><strong>Where the call runs.</strong> If its arguments come only from the action's parameters, the call runs before the transaction, off the write thread: a slow module delays no other write. If an argument comes from a read of the action, the call runs inside the transaction. <code>lingot explain &lt;app&gt; &lt;action&gt;</code> says which.</li>
+<li><strong>Bounds</strong>, per action: 100 million units of fuel for the calls made before the transaction, as much for those made inside (about 75 ms on our measurement machine), 32 MiB of memory, a 1 MiB result. Beyond that, the action is undone and returns <code>too_costly</code> (400); a panic in the module returns <code>extension_failed</code> (500). The server keeps running.</li>
+<li><strong>Fingerprint.</strong> <code>lingot check</code> records the SHA-256 fingerprint of each module in <code>ext/modules.lock</code>; <code>lingot serve</code> refuses a module changed since (E0554). <code>lingot access</code> lists the modules, their functions and the actions that call them.</li>
+</ul>
+<p>The engine is the <code>wasmi</code> interpreter: a short call costs 9 to 12 µs, a heavy computation is 25 to 30 times slower than the same native code. The full example, module included, is in <a href="https://github.com/e-xiste/lingot/tree/main/examples/extension">examples/extension</a>.</p>
+
 <h2 id="access">Access rules</h2>
 {{#code lingot}}
 predicate can_read(notebook_id id) as
@@ -433,10 +460,10 @@ download "/exports/entries.csv" (q text = null) from my_entries(q => :q) as csv;
 <tr><th>E02xx</th><td>Names and types</td></tr>
 <tr><th>E03xx</th><td>Access: missing or duplicate rule, rule independent of the user, uncovered write, <code>operator</code></td></tr>
 <tr><th>E04xx</th><td>Performance: full scan, unbounded view, ordering, <code>scan</code>, <code>generate_series</code>, <code>json_each</code></td></tr>
-<tr><th>E05xx</th><td>Pages, templates, forms, components, classes and cache (E0517 to E0523)</td></tr>
+<tr><th>E05xx</th><td>Pages, templates, forms, components, classes and cache (E0517 to E0523), client modules (E0540 to E0547), extension functions (E0550 to E0554)</td></tr>
 <tr><th>E06xx</th><td>Routes: <code>expose</code>, <code>schedule</code>, <code>download</code>, <code>returns</code>, <code>or</code></td></tr>
 <tr><th>E07xx to E09xx</th><td>Migrations, external effects, batched writes</td></tr>
 </tbody>
 </table>
 </div>
-<p class="next"><a href="/docs/interface/">Next page: Interface components</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#types">Lexicon and types</a></li><li><a href="#tables">Tables</a></li><li><a href="#views">Views</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#access">Access rules</a></li><li><a href="#pages">Pages and API</a></li><li><a href="#templates">Templates</a></li><li><a href="#translations">Translations</a></li><li><a href="#static">Static files</a></li><li><a href="#site">Public site: language in the path, cache, root files</a></li><li><a href="#interface">Interface components</a></li><li><a href="#files">Uploaded files</a></li><li><a href="#errors">Compiler errors</a></li></ul></nav></div>
+<p class="next"><a href="/docs/interface/">Next page: Interface components</a></p></article><nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#types">Lexicon and types</a></li><li><a href="#tables">Tables</a></li><li><a href="#views">Views</a></li><li><a href="#expressions">Expressions</a></li><li><a href="#actions">Actions</a></li><li><a href="#extensions">Extension functions: business code in Rust</a></li><li><a href="#access">Access rules</a></li><li><a href="#pages">Pages and API</a></li><li><a href="#templates">Templates</a></li><li><a href="#translations">Translations</a></li><li><a href="#static">Static files</a></li><li><a href="#site">Public site: language in the path, cache, root files</a></li><li><a href="#interface">Interface components</a></li><li><a href="#files">Uploaded files</a></li><li><a href="#errors">Compiler errors</a></li></ul></nav></div>

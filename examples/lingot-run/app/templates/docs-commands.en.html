@@ -6,7 +6,7 @@
 <table>
 <thead><tr><th>Command</th><th>Role</th></tr></thead>
 <tbody>
-<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix.</td></tr>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix. Records the fingerprint of the <a href="/docs/language/#extensions">extension modules</a> in <code>ext/modules.lock</code>, which <code>lingot serve</code> verifies.</td></tr>
 <tr><th><code>lingot explain &lt;app&gt; &lt;view|action&gt; [--json]</code></th><td>Shows the plan of a view or an action: indexes used, worst-case rows read.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Returns the <a href="/docs/access/#review">review report</a>: rules, tables read and written, routes, exemptions, security settings, and the <a href="/docs/access/#guessed">views read by a guessed id</a> (<code>guessable</code>), each with its fix.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>

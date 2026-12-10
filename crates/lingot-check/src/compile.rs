@@ -196,6 +196,8 @@ pub struct Compiler<'a> {
     /// Signatures des effets déclarés : l'indice est celui que `perform`
     /// désigne.
     pub effects: Vec<crate::effects::Sig>,
+    /// Fonctions d'extension déclarées (`extern function`), par nom.
+    pub externs: HashMap<String, std::sync::Arc<crate::ir::ExtFn>>,
     /// Positions des appels `json_id` admis : chacun est le membre d'une
     /// égalité `x.id = json_id(e.value, '/p')` de la condition `on` d'une
     /// table jointe sous `json_each` (voir `json_id_joins`). Tout autre appel
@@ -2373,6 +2375,17 @@ impl<'a> Compiler<'a> {
             }
             _ if name.starts_with("auth_") => {
                 self.err("E0217", e.span, format!("`{name}` is not a function"), AUTH_FORMS);
+                None
+            }
+            _ if self.externs.contains_key(name) => {
+                self.err(
+                    "E0553",
+                    e.span,
+                    format!("extension function `{name}` is only called as the whole value of a `let` in an action"),
+                    format!(
+                        "write `let v = {name}(...);` as a statement of an action, then use `:v`; an extension call runs once per statement, never once per row, and is refused in views, conditions, `values` and inside other expressions"
+                    ),
+                );
                 None
             }
             _ => {
@@ -4940,6 +4953,9 @@ impl<'a> Compiler<'a> {
                 let param = self.declare_let(unit, name, ColType::Text, false)?;
                 return Some(CStmt::LetToken { param });
             }
+            if let Some(func) = self.externs.get(f).cloned() {
+                return self.let_extern(unit, name, expr, &func, args, *star || filter.is_some(), codes);
+            }
             if f == "auth_signup" || f == "auth_login" {
                 if args.len() != 2 {
                     self.err(
@@ -5025,6 +5041,101 @@ impl<'a> Compiler<'a> {
             unit.text_lets.push((param, lits));
         }
         Some(CStmt::Let { param, expr: t.e })
+    }
+
+    /// `let nom = f(args);`, `f` étant une `extern function` : types des
+    /// arguments contre la déclaration, aucun argument ne lit une table.
+    #[allow(clippy::too_many_arguments)]
+    fn let_extern(
+        &mut self,
+        unit: &mut Unit,
+        name: &Ident,
+        call: &Expr,
+        func: &std::sync::Arc<crate::ir::ExtFn>,
+        args: &[Expr],
+        odd: bool,
+        codes: &mut Vec<String>,
+    ) -> Option<CStmt> {
+        let shape = format!(
+            "write `let {} = {}({});`",
+            name.name,
+            func.name,
+            func.params
+                .iter()
+                .map(|p| format!("<{} {}>", p.0, self.tname(p.1)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        if odd || args.len() != func.params.len() {
+            self.err(
+                "E0553",
+                call.span,
+                format!(
+                    "extension function `{}` takes {} argument{}, found {}",
+                    func.name,
+                    func.params.len(),
+                    if func.params.len() == 1 { "" } else { "s" },
+                    args.len()
+                ),
+                shape,
+            );
+            return None;
+        }
+        let mut out = Vec::with_capacity(args.len());
+        let mut nullable = false;
+        let mut ok = true;
+        for (arg, (pname, pty)) in args.iter().zip(&func.params) {
+            let mut scopes = Vec::new();
+            let Some(t) = self.expr(unit, &mut scopes, &PEnv::Unit, arg, Some(*pty), &mut None) else {
+                ok = false;
+                continue;
+            };
+            let mut tables = BTreeSet::new();
+            expr_tables(&t.e, &mut tables);
+            if !tables.is_empty() {
+                self.err(
+                    "E0553",
+                    arg.span,
+                    format!("argument `{pname}` of `{}` reads a table", func.name),
+                    "read the value first, `let v = select x.col from t x where x.id = :id;`, then pass `:v`",
+                );
+                ok = false;
+                continue;
+            }
+            if t.ty.is_some_and(|ty| ty != *pty) {
+                let found = t.ty.map(|ty| self.tname(ty)).unwrap_or_default();
+                self.err(
+                    "E0553",
+                    arg.span,
+                    format!(
+                        "argument `{pname}` of `{}` is a `{}`, found a `{found}`",
+                        func.name,
+                        self.tname(*pty)
+                    ),
+                    format!("{shape}; change the argument or the type declared by the `extern function`"),
+                );
+                ok = false;
+                continue;
+            }
+            nullable |= t.nullable || t.ty.is_none();
+            out.push(t.e);
+        }
+        if !ok {
+            unit.failed_lets.push(name.name.clone());
+            return None;
+        }
+        // Un `text` ou un `json` peut revenir `null` ; un nombre ou un
+        // booléen ne l'est que si un argument l'est (pas d'appel alors).
+        let nullable = nullable || matches!(func.ret, ColType::Text | ColType::Json);
+        let param = self.declare_let(unit, name, func.ret, nullable)?;
+        Self::add_codes(codes, &["too_costly", "extension_failed"]);
+        Some(CStmt::LetExtern {
+            param,
+            func: func.clone(),
+            args: out,
+            // Posé par `mark_early_externs`, une fois le corps compilé.
+            early: false,
+        })
     }
 
     /// Appel `auth_*` écrit comme instruction : `auth_set_password` et
@@ -6308,6 +6419,7 @@ impl<'a> Compiler<'a> {
                 }
             }
         }
+        mark_early_externs(nparams, &mut out);
         ok.then_some((out, returns, codes))
     }
 }
@@ -6579,6 +6691,58 @@ pub(crate) fn visit_expr_ref<'a>(e: &'a CExpr, f: &mut dyn FnMut(&'a CExpr)) {
         }
         // Les sous-requêtes sont rendues au visiteur, qui y descend lui-même.
         _ => {}
+    }
+}
+
+/// Vrai si `e` ne dépend que de l'entrée d'une action : des constantes, ses
+/// paramètres déclarés (les `nparams` premiers), `session.user_id`, et les
+/// variables de `known`. Ni table, ni horloge (`now()` est fixé à l'ouverture
+/// de la transaction).
+pub fn input_only(e: &CExpr, nparams: usize, known: &[usize]) -> bool {
+    let mut ok = true;
+    visit_expr(e, &mut |x| match x {
+        CExpr::Param(i) => ok &= *i < nparams || known.contains(i),
+        CExpr::Const(_)
+        | CExpr::SessionUser
+        | CExpr::Interval(_)
+        | CExpr::Decimal(..)
+        | CExpr::Lower(_)
+        | CExpr::Length(_)
+        | CExpr::Contains(..)
+        | CExpr::StartsWith(..)
+        | CExpr::Only(..)
+        | CExpr::Coalesce(..)
+        | CExpr::Case(..)
+        | CExpr::Arith(..)
+        | CExpr::Round(..)
+        | CExpr::Concat(_)
+        | CExpr::Not(_)
+        | CExpr::And(_)
+        | CExpr::Or(_)
+        | CExpr::Cmp(..)
+        | CExpr::IsNull(..)
+        | CExpr::InList(..)
+        | CExpr::Unary(..)
+        | CExpr::Json(..) => {}
+        // Tout le reste (colonne, horloge, sous-requête...) : dans la
+        // transaction, l'option la plus stricte.
+        _ => ok = false,
+    });
+    ok
+}
+
+/// Pose `early` sur les appels d'extension d'une action dont les arguments
+/// ne dépendent que de son entrée (voir `input_only`). Le résultat d'un
+/// appel `early` est lui-même connu avant la transaction.
+pub fn mark_early_externs(nparams: usize, stmts: &mut [CStmt]) {
+    let mut known = Vec::new();
+    for s in stmts {
+        if let CStmt::LetExtern { param, args, early, .. } = s {
+            *early = args.iter().all(|a| input_only(a, nparams, &known));
+            if *early {
+                known.push(*param);
+            }
+        }
     }
 }
 

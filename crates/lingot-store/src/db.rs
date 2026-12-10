@@ -307,21 +307,38 @@ impl Store {
                 counted: Cell::new(0),
                 author: RefCell::new(None),
                 deferred: (0..trees.len()).map(|_| RefCell::new(None)).collect(),
+                orphans: RefCell::new(Vec::new()),
             };
             // Les écritures différées entrent dans l'arbre avant la
             // validation.
-            f(&w).and_then(|r| {
+            let out = f(&w).and_then(|r| {
                 w.flush_all()?;
                 Ok(r)
-            })
+            });
+            let orphans = w.orphans.take();
+            match out {
+                Ok(r) => Ok((r, orphans)),
+                Err(e) => Err((e, orphans)),
+            }
         };
         match result {
-            Ok(r) => {
+            Ok((r, orphans)) => {
                 txn.commit().map_err(StoreError::from)?;
+                // Une validation durable libère aussi ce qu'attendaient les
+                // validations sans `fsync` d'avant.
+                if durable || !orphans.is_empty() {
+                    self.inflight.orphaned(orphans, durable);
+                }
                 Ok(r)
             }
-            Err(e) => {
+            Err((e, orphans)) => {
                 txn.abort().map_err(StoreError::from)?;
+                // Les objets que la transaction défaite a rangés
+                // (`WriteTx::placed`) sont à réexaminer : `reap` relit la
+                // base et ne retire que ce que rien ne référence.
+                for sha in orphans {
+                    self.inflight.orphan(sha);
+                }
                 Err(e)
             }
         }
@@ -448,6 +465,10 @@ pub struct WriteTx<'t> {
     /// valeur (`None` : supprimée). `Some` dès le premier usage : l'arbre
     /// reste alors différé jusqu'à la fin de la transaction.
     deferred: Vec<RefCell<Option<Pending>>>,
+    /// Objets dont la dernière référence est tombée dans cette transaction
+    /// (`objects::unlink`). Une écriture défaite ensuite y reste : `reap`
+    /// relit la base avant de retirer quoi que ce soit.
+    orphans: RefCell<Vec<crate::objects::Sha>>,
 }
 
 /// Écritures différées d'un arbre, rangées par clé.
@@ -467,6 +488,18 @@ pub struct Author {
 }
 
 impl<'t> WriteTx<'t> {
+    /// L'objet `sha` vient de perdre sa dernière référence.
+    pub(crate) fn orphaned(&self, sha: crate::objects::Sha) {
+        self.orphans.borrow_mut().push(sha);
+    }
+
+    /// L'objet `sha` vient d'être rangé pour cette transaction (import) :
+    /// si elle est défaite, il sera retiré par `objects::reap` (rapport
+    /// n° 60, m12).
+    pub(crate) fn placed(&self, sha: crate::objects::Sha) {
+        self.orphans.borrow_mut().push(sha);
+    }
+
     /// Le magasin d'objets de la base.
     pub fn objects(&self) -> &dyn ObjectStore {
         &*self.objects

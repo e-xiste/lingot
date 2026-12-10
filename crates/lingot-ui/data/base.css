@@ -5,6 +5,10 @@
 body {
     color: dt('text.color');
     background: dt('content.background');
+    /* Rapport n° 60, M9 : un mot plus long que sa ligne se coupe au lieu
+       d'élargir la page. Sans effet sur la largeur des colonnes d'un
+       tableau (contrairement à `anywhere`). */
+    overflow-wrap: break-word;
 }
 
 ::placeholder {
@@ -15,6 +19,9 @@ body {
 :focus-visible {
     outline: dt('focus.ring.width') dt('focus.ring.style') dt('focus.ring.color');
     outline-offset: dt('focus.ring.offset');
+    /* Rapport n° 60, M7 : Lara dessine le focus par un halo, pas par un
+       contour ; sans lui, un lien ou un bouton nu n'avait aucun repère. */
+    box-shadow: dt('focus.ring.shadow');
 }
 
 a {

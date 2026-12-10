@@ -318,6 +318,15 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 
 <h2 id="layout">Mise en page et choix</h2>
 <p>Vingt composants en HTML natif, sans aucun script : leur forme est vérifiée par <code>lingot check</code>, et leur CSS, reprise d'ExhaustiveUI, n'entre dans la feuille que s'ils sont employés. Tous ensemble, ils ajoutent environ 15 Ko à la feuille (2,7 Ko compressés).</p>
+<p><strong>Depuis le contre-test n° 60.</strong> Le focus au clavier se voit sur chaque composant interactif, dans les quatre thèmes, en clair et en sombre : un essai dans Chrome le vérifie. Formes vérifiées, chacune avec sa correction :</p>
+<ul>
+<li><code>selectbutton</code> : des boutons radio de même <code>name</code> (ou des cases), un texte par choix, un seul <code>checked</code>.</li>
+<li><code>floatlabel</code> : pas sur une date ni une heure (<code>iftalabel</code> à la place), un seul <code>&lt;span&gt;</code>.</li>
+<li><code>inputgroup</code> et <code>iconfield</code> : un champ simple, sans calendrier, liste filtrée ni libellé flottant.</li>
+<li><code>timeline</code> : un <code>&lt;time&gt;</code> en tête de chaque étape ; <code>horizontal</code> reçoit le focus pour défiler au clavier.</li>
+<li><code>scrolltop</code> : un par gabarit, avec un nom. <code>listbox</code> : <code>size</code> de 50 au plus. <code>chip</code> en lien : <code>href</code> obligatoire. <code>slider</code> : bornes par défaut 0 et 100.</li>
+<li>Pas de <code>role</code> ni d'<code>aria-pressed</code> écrits sur ces composants : l'élément natif porte déjà le sien.</li>
+</ul>
 
 <h3 id="divider">Séparateur <code>divider</code></h3>
 {{demo divider}}

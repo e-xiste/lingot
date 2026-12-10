@@ -582,6 +582,27 @@ Une carte contient au moins un lieu, `<a href="..." data-lat="..." data-lon="...
 Un module est un seul fichier autonome : aucun `import ... from` ni `export ... from` d'un autre fichier (son adresse porte une empreinte qu'un chemin relatif ne suit pas, et la politique des pages bloque un autre hôte). L'erreur donne la ligne : colle dans le fichier le code importé (bibliothèque minifiée comprise), puis retire l'`import`. `eval`, `Function(...)` et `import()` ne sont pas refusés : le navigateur les bloque si le code y passe, et `lingot check` les signale par une `note` avec leur position.
 --- bad none
 --- good none
+# E0550 Module d'extension absent, invalide ou non isolé
+`extern function f(...) returns <type> from "m.wasm";` nomme un fichier de `ext/`, à côté de `lingot.toml` : un nom simple (minuscules, chiffres, `_`, `-`, puis `.wasm`), jamais un chemin. Le fichier est un module WebAssembly valide, de 16 Mio au plus, qui exporte sa mémoire sous le nom `memory`, n'importe rien (ni horloge, ni aléa, ni fichier, ni réseau : cible `wasm32-unknown-unknown`, sans `wasm-bindgen` ni WASI) et n'a pas de fonction de démarrage. Le construire et le copier dans `ext/` : `lingot://recettes/extensions-module`.
+--- bad lingot
+extern function quote(base int) returns int from "tarifs.wasm";
+--- good none
+# E0551 Fonction d'extension non exportée avec les types déclarés
+Le module exporte la fonction sous le nom déclaré, avec les types que la déclaration donne : `int` et `decimal(s)` sont un `i64`, `bool` un `i32` (0 ou 1), `text` et `json` deux `i32` (adresse, longueur) ; un résultat `text` ou `json` est un `i64` (adresse << 32 | longueur, adresse 0 pour `null`). Une fonction qui reçoit un `text` ou un `json` demande l'export `lingot_alloc(i32) -> i32`. Le message donne la signature Rust attendue et les fonctions que le module exporte. Après correction, reconstruis le module et recopie-le dans `ext/`. `lingot://recettes/extensions-module`.
+--- bad none
+--- good none
+# E0552 Déclaration `extern function` invalide
+Seuls `int`, `decimal(s)`, `bool`, `text` et `json` passent la frontière d'un module, en paramètre comme en résultat. Un `id` n'y passe pas : un module ne nomme jamais une ligne. Ni `file`, ni `date`, ni `timestamp`, ni énumération (passer un `int` ou un `text`). Un paramètre n'a pas de valeur par défaut. `lingot://recettes/extensions`.
+--- bad none
+--- good none
+# E0553 Appel d'une fonction d'extension mal placé ou mal typé
+Une fonction d'extension ne s'appelle qu'à une place : toute la valeur d'un `let` d'une action, `let v = f(:a, :b);`. L'appel a lieu une fois par instruction, jamais une fois par ligne : il est refusé dans une vue, une condition, un `values` et à l'intérieur d'une autre expression. Les arguments ont le nombre et les types déclarés et ne lisent aucune table (lire d'abord par `let x = select ...`). Un argument `null` donne `null` sans appel. `lingot://recettes/extensions`.
+--- bad none
+--- good none
+# E0554 Module d'extension changé depuis `lingot check`
+`lingot serve` ne sert un module de `ext/` que si son empreinte SHA-256 est celle que la dernière vérification a notée dans `ext/modules.lock` (une ligne par module, au format de `sha256sum`). Le module a été reconstruit ou remplacé depuis, ou le fichier manque. Relance `lingot check <app>` (ou l'outil `lingot_check`) après chaque construction du module : il contrôle le module et récrit le fichier ; livre les deux ensemble. `lingot dev` ne fait pas ce contrôle : il recharge à chaque construction.
+--- bad none
+--- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé
 Un `expose` vit sous `/api/`, sans segment `.` ni `..`. Une vue ou une action `operator` s'expose ailleurs aussi, hors de `/_action/`, `/_lingot/` et `/static/`.
 --- bad lingot

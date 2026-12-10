@@ -568,7 +568,7 @@ pub const GUIDES: &[Guide] = &[
         )],
         rules: &[(
             "E0517",
-            "un seul champ, des `<span>` (texte, icône) et des boutons ; `<span>` dans un `<label>`",
+            "un seul champ simple (ni `filter`, ni `calendar`, ni libellé flottant), des `<span>` (texte, icône) et des boutons ; `<span>` dans un `<label>`",
         )],
         example: "<form lingot-action=\"add_note\">\n  <label ui=\"label\" for=\"t\">Title</label>\n  <div ui=\"inputgroup\"><span>#</span><input ui=\"input\" id=\"t\" name=\"title\"><button ui=\"button\">Add</button></div>\n</form>",
     },
@@ -590,7 +590,7 @@ pub const GUIDES: &[Guide] = &[
         )],
         rules: &[(
             "E0517",
-            "un seul champ `input` ou `textarea`, enfant direct ; pas de `placeholder` (Lingot pose `\" \"`)",
+            "un seul champ `input` ou `textarea`, enfant direct ; pas de `placeholder` (Lingot pose `\" \"`) ; date ou heure : `iftalabel`",
         )],
         example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-4\">\n  <label ui=\"floatlabel\"><input ui=\"input\" name=\"title\"><span>Title</span></label>\n  <label ui=\"floatlabel in\"><textarea ui=\"textarea\" name=\"body\"></textarea><span>Body</span></label>\n  <button ui=\"button\">Add</button>\n</form>",
     },
@@ -606,10 +606,12 @@ pub const GUIDES: &[Guide] = &[
     },
     Guide {
         name: "slider",
-        required: &[req("un libellé", "E0518", "Size ")],
+        // Rapport n° 60, m20 : le libellé est déjà dit par « Obligatoire »
+        // (un champ) ; la fiche le répétait.
+        required: &[],
         rules: &[(
             "E0517",
-            "`min`, `max`, `step`, `value` littéraux : des nombres, `min` < `max`, `step` > 0",
+            "`min`, `max`, `step`, `value` littéraux : des nombres, `min` < `max` (0 et 100 non écrits), `step` > 0, `value` entre les deux",
         )],
         example: "<label ui=\"label\">Size <input ui=\"slider\" type=\"range\" min=\"0\" max=\"100\" step=\"5\" value=\"40\"></label>",
     },
@@ -618,14 +620,20 @@ pub const GUIDES: &[Guide] = &[
         required: &[req("une `<legend>` en premier", "E0518", "<legend>Color</legend>")],
         rules: &[(
             "E0517",
-            "puis des `<label>`, chacun un `<input type=\"radio\">` (ou `checkbox`) sans `ui` et son texte",
+            "puis des `<label>`, chacun un `<input type=\"radio\">` de même `name` (ou des `checkbox`) sans `ui`, et son texte (E0518)",
         )],
         example: "<form lingot-action=\"add_note\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <fieldset ui=\"selectbutton\">\n    <legend>Color</legend>\n    <label><input type=\"radio\" name=\"color\" value=\"gray\" checked> Gray</label>\n    <label><input type=\"radio\" name=\"color\" value=\"red\"> Red</label>\n  </fieldset>\n  <button ui=\"button\">Add</button>\n</form>",
     },
     Guide {
         name: "togglebutton",
         required: &[req("sa case", "E0517", "<input type=\"checkbox\" name=\"pinned\">")],
-        rules: &[("E0503", "une case sans `ui` : un paramètre `bool`, `false` relâchée")],
+        rules: &[
+            (
+                "E0518",
+                "un texte, ou `aria-label` sur la case à côté d'une icône seule",
+            ),
+            ("", "une case sans `ui` ; liée à un paramètre `bool`, `false` relâchée"),
+        ],
         example: "<form lingot-action=\"add_note\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <label ui=\"togglebutton\"><input type=\"checkbox\" name=\"pinned\"><svg ui=\"icon star\"></svg> Pinned</label>\n  <button ui=\"button\">Add</button>\n</form>",
     },
     Guide {
@@ -639,7 +647,7 @@ pub const GUIDES: &[Guide] = &[
         required: &[],
         rules: &[(
             "E0517",
-            "des `<li>` seulement ; un `<time>` en tête de chacun, si voulu",
+            "des `<li>` seulement ; un seul `<time>`, en tête de chacun, si voulu ; `horizontal` défile et prend le focus",
         )],
         example: "<ol ui=\"timeline\">\n  {{#each notes.rows as n}}<li><time>{{n.due}}</time>{{n.title}}</li>{{/each}}\n</ol>",
     },

@@ -1021,6 +1021,15 @@ page "/en" (sort text = null, cursor text = null, limit int = null)
 
 <h2 id="layout">Layout and choices</h2>
 <p>Twenty components in native HTML, with no script at all: <code>lingot check</code> verifies their shape, and their CSS, taken from ExhaustiveUI, enters the sheet only when they are used. All together they add about 15 KB to the sheet (2.7 KB compressed).</p>
+<p><strong>Since counter-test no. 60.</strong> Keyboard focus is visible on every interactive component, in the four themes, light and dark: a test in Chrome checks it. Checked shapes, each with its fix:</p>
+<ul>
+<li><code>selectbutton</code>: radio buttons with one <code>name</code> (or check boxes), a text per choice, a single <code>checked</code>.</li>
+<li><code>floatlabel</code>: not on a date or a time (<code>iftalabel</code> instead), a single <code>&lt;span&gt;</code>.</li>
+<li><code>inputgroup</code> and <code>iconfield</code>: a plain field, without calendar, filtered list or floating label.</li>
+<li><code>timeline</code>: a <code>&lt;time&gt;</code> first in each step; <code>horizontal</code> takes focus so the keyboard can scroll it.</li>
+<li><code>scrolltop</code>: one per template, with a name. <code>listbox</code>: <code>size</code> of 50 at most. <code>chip</code> as a link: <code>href</code> required. <code>slider</code>: default bounds 0 and 100.</li>
+<li>No written <code>role</code> or <code>aria-pressed</code> on these components: the native element already carries its own.</li>
+</ul>
 
 <h3 id="divider">Divider <code>divider</code></h3>
 <div class="lui demo" id="c-divider"><div class="flex flex-col gap-2">

@@ -1,457 +1,684 @@
-//! Magasin d'objets compatible S3 (10 décembre 2026) : Scaleway Object
-//! Storage, Cloudflare R2, MinIO.
+//! Magasin d'objets compatible S3 : Scaleway Object Storage, Cloudflare R2,
+//! MinIO, AWS S3, et Google Cloud Storage par son interface compatible.
 //!
-//! Un client HTTP/1.1 bloquant, écrit à la main, et la signature AWS SigV4
-//! (HMAC-SHA-256 de `ring`, déjà compilé pour TLS) : pas de SDK. Adressage
-//! par chemin (`/<seau>/<clé>`), une connexion par requête, TLS vérifié
-//! contre les racines embarquées (`webpki-roots`) ; `http://` seulement vers
-//! la machine locale (MinIO d'essai), comme un effet.
+//! Refonte du 10 décembre 2026. La signature AWS SigV4 et la lecture des
+//! réponses XML sont celles de `rusty-s3`, une bibliothèque éprouvée qui ne
+//! fait aucune entrée-sortie : elle signe une adresse, que ce module envoie
+//! avec hyper, le client HTTP que Lingot emploie déjà (TLS vérifié contre
+//! les racines embarquées, fournisseur `ring`). Le client écrit à la main
+//! (lecture des en-têtes ligne par ligne, corps découpés, SigV4) a disparu,
+//! et avec lui le rapport n° 59, m9.
 //!
-//! Les clés d'objets sont `<préfixe><2 chiffres>/<empreinte>` : elles ne
-//! dérivent que de l'empreinte du contenu. Le serveur **relaie** chaque
-//! lecture (la règle de la vue est jugée à chaque requête) : aucune URL du
-//! seau, signée ou non, ne part vers un navigateur.
+//! Deux usages :
+//!
+//! - **Le serveur parle au seau** (`ObjectStore`) : envoi relayé d'un
+//!   formulaire sans JavaScript, images réduites, contrôle, export,
+//!   ramasse-miettes. Les appels sont bloquants pour l'appelant et tournent
+//!   sur deux fils propres à ce magasin ; chaque attente a un délai.
+//! - **Le navigateur parle au seau** (`Direct`) : une adresse signée de
+//!   courte durée pour lire un objet, une autre pour en envoyer un. Signer
+//!   n'appelle pas le seau.
+//!
+//! Clés : `<préfixe><2 chiffres>/<64 chiffres>` pour un objet, qui ne dérive
+//! que de son identifiant ; `<préfixe>tmp/<32 chiffres>` pour un envoi direct
+//! en attente de confirmation. Adressage par chemin (`/<seau>/<clé>`) ;
+//! `http://` seulement vers la machine locale (MinIO d'essai).
 
+use hyper::body::{Body as _, Bytes, Frame, Incoming};
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
 use lingot_check::ir::S3Config;
-use lingot_store::objects::{ObjectRead, ObjectStore, Sha, hex};
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use lingot_store::objects::{ADOPT_HEAD, Adopted, Direct, ObjectRead, ObjectStore, PendingId, Sha, hex};
+use rusty_s3::actions::ListObjectsV2;
+use rusty_s3::{Bucket, Credentials, S3Action, UrlStyle};
+use std::future::Future;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
-use std::time::Duration;
-use tokio_rustls::rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
+use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::task::{Context, Poll};
+use std::time::{Duration, Instant};
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::rustls::pki_types::ServerName;
+use tokio_rustls::rustls::{ClientConfig, RootCertStore};
 
-/// Délai d'établissement d'une connexion.
+/// Délai d'établissement d'une connexion (nom, TCP, TLS).
 const CONNECT: Duration = Duration::from_secs(10);
-/// Délai sans octet reçu ou envoyé sur une connexion établie.
+/// Délai sans progrès sur une connexion établie : aucun octet envoyé ni
+/// reçu. Un seau qui ne répond plus rend une erreur nommée, pas un fil tenu.
 const IDLE: Duration = Duration::from_secs(30);
-/// En-têtes d'une réponse, au plus.
-const HEAD_MAX: usize = 64 * 1024;
-/// Corps d'une réponse lue en entier (erreur, liste), au plus.
+/// Corps d'une réponse lue en entier (erreur, liste, copie), au plus.
 const SMALL_BODY_MAX: usize = 4 << 20;
-
-/// Empreinte SHA-256 d'un corps vide.
-const EMPTY_SHA: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+/// Morceau d'un fichier envoyé au seau.
+const CHUNK: usize = 256 * 1024;
+/// Essais d'un appel qui échoue sans réponse ou par une panne passagère
+/// du seau (500, 502, 503, 504).
+const ATTEMPTS: u32 = 3;
+/// Validité de la signature d'un appel du serveur lui-même.
+const OWN_CALL: Duration = Duration::from_secs(300);
 
 /// Un seau S3 et ses deux clés.
 pub struct S3Objects {
-    cfg: S3Config,
-    access: String,
-    secret: String,
+    inner: Arc<Inner>,
     spool: PathBuf,
+    origin: String,
+    ttl: u64,
+    /// Les fils des appels au seau, créés au premier appel.
+    rt: Mutex<Option<tokio::runtime::Runtime>>,
+    handle: OnceLock<tokio::runtime::Handle>,
 }
 
-trait Conn: Read + Write + Send {}
-impl<T: Read + Write + Send> Conn for T {}
+struct Inner {
+    cfg: S3Config,
+    bucket: Bucket,
+    cred: Credentials,
+    tls: OnceLock<Option<TlsConnector>>,
+}
 
-fn tls_config() -> Option<Arc<ClientConfig>> {
-    static CONFIG: OnceLock<Option<Arc<ClientConfig>>> = OnceLock::new();
-    CONFIG
-        .get_or_init(|| {
-            let roots = RootCertStore {
-                roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-            };
-            // Même fournisseur que le client des effets (voir `client.rs`).
-            #[allow(deprecated)]
-            let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
-            let config = ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .ok()?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
-            Some(Arc::new(config))
+/// Le corps d'une requête.
+#[derive(Clone)]
+enum Out {
+    Empty,
+    Bytes(Bytes),
+    /// Un fichier local et sa taille, envoyé en flux.
+    File(PathBuf, u64),
+}
+
+/// Corps de requête alimenté par un canal.
+struct Chan {
+    rx: tokio::sync::mpsc::Receiver<io::Result<Bytes>>,
+    len: u64,
+    progress: Arc<Progress>,
+}
+
+impl hyper::body::Body for Chan {
+    type Data = Bytes;
+    type Error = io::Error;
+
+    fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<Bytes>, io::Error>>> {
+        let polled = self.rx.poll_recv(cx);
+        if polled.is_ready() {
+            self.progress.touch();
+        }
+        polled.map(|o| o.map(|r| r.map(Frame::data)))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.len == 0
+    }
+
+    fn size_hint(&self) -> hyper::body::SizeHint {
+        hyper::body::SizeHint::with_exact(self.len)
+    }
+}
+
+/// L'instant du dernier progrès d'un échange.
+struct Progress {
+    start: Instant,
+    last_ms: AtomicU64,
+}
+
+impl Progress {
+    fn new() -> Arc<Progress> {
+        Arc::new(Progress {
+            start: Instant::now(),
+            last_ms: AtomicU64::new(0),
         })
-        .clone()
+    }
+
+    fn touch(&self) {
+        self.last_ms
+            .store(self.start.elapsed().as_millis() as u64, Ordering::Relaxed);
+    }
+
+    fn idle(&self) -> Duration {
+        self.start
+            .elapsed()
+            .saturating_sub(Duration::from_millis(self.last_ms.load(Ordering::Relaxed)))
+    }
 }
 
-/// Encode un segment de chemin ou une valeur de requête comme SigV4 le
-/// veut : tout sauf `A-Z a-z 0-9 - _ . ~` (et `/` si `slash`).
-fn uri_encode(s: &str, slash: bool, out: &mut String) {
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') || (slash && b == b'/') {
-            out.push(b as char);
+fn timed_out(what: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::TimedOut,
+        format!("{what}: no answer for {} s", IDLE.as_secs()),
+    )
+}
+
+/// Le code d'une erreur S3 (`<Code>NoSuchKey</Code>`), pour les messages :
+/// lettres et chiffres seulement, jamais le reste du corps.
+fn error_code(body: &str) -> String {
+    body.split_once("<Code>")
+        .and_then(|(_, rest)| rest.split_once("</Code>"))
+        .map(|(code, _)| code.chars().filter(|c| c.is_ascii_alphanumeric()).take(64).collect())
+        .unwrap_or_default()
+}
+
+impl Inner {
+    fn key(&self, sha: &Sha) -> String {
+        let h = hex(sha);
+        format!("{}{}/{}", self.cfg.prefix, &h[..2], h)
+    }
+
+    fn pending_prefix(&self) -> String {
+        format!("{}tmp/", self.cfg.prefix)
+    }
+
+    fn pending_key(&self, id: &PendingId) -> String {
+        let mut name = String::with_capacity(32);
+        for b in id {
+            name.push_str(&format!("{b:02x}"));
+        }
+        format!("{}{name}", self.pending_prefix())
+    }
+
+    fn describe(&self) -> String {
+        format!("bucket `{}` at `{}`", self.cfg.bucket, self.cfg.endpoint)
+    }
+
+    /// Une erreur qui nomme l'opération et le seau (rapport n° 59, m8) :
+    /// jamais une clé, jamais une adresse signée.
+    fn fault(&self, op: &str, e: io::Error) -> io::Error {
+        io::Error::new(e.kind(), format!("S3 {op} failed on {}: {e}", self.describe()))
+    }
+
+    fn tls(&self) -> Option<&TlsConnector> {
+        self.tls
+            .get_or_init(|| {
+                let roots = RootCertStore {
+                    roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+                };
+                // Même fournisseur que le client des effets (voir `client.rs`).
+                #[allow(deprecated)]
+                let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+                let mut config = ClientConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .ok()?
+                    .with_root_certificates(roots)
+                    .with_no_client_auth();
+                config.alpn_protocols = vec![b"http/1.1".to_vec()];
+                Some(TlsConnector::from(Arc::new(config)))
+            })
+            .as_ref()
+    }
+
+    /// Envoie une requête à l'adresse signée `url` et rend la réponse, son
+    /// corps pas encore lu. Une connexion par requête.
+    async fn exchange(
+        &self,
+        method: &'static str,
+        url: &str,
+        headers: &[(&'static str, String)],
+        body: Out,
+    ) -> io::Result<Response<Incoming>> {
+        let uri: hyper::Uri = url.parse().map_err(|_| io::Error::other("malformed address"))?;
+        let authority = uri.authority().map(|a| a.as_str().to_string()).unwrap_or_default();
+        let target = uri.path_and_query().map(|p| p.as_str()).unwrap_or("/").to_string();
+        let progress = Progress::new();
+        let (tx, rx) = tokio::sync::mpsc::channel::<io::Result<Bytes>>(2);
+        let len = match body {
+            Out::Empty => {
+                drop(tx);
+                0
+            }
+            Out::Bytes(b) => {
+                let n = b.len() as u64;
+                let _ = tx.try_send(Ok(b));
+                drop(tx);
+                n
+            }
+            Out::File(path, len) => {
+                // Le fichier est lu sur un fil bloquant, un morceau d'avance.
+                tokio::task::spawn_blocking(move || {
+                    let mut f = match std::fs::File::open(&path) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            let _ = tx.blocking_send(Err(e));
+                            return;
+                        }
+                    };
+                    let mut left = len;
+                    while left > 0 {
+                        let mut buf = vec![0u8; CHUNK.min(left as usize)];
+                        match f.read(&mut buf) {
+                            Ok(0) => {
+                                let _ = tx.blocking_send(Err(io::Error::other("the file is shorter than announced")));
+                                return;
+                            }
+                            Ok(n) => {
+                                buf.truncate(n);
+                                left -= n as u64;
+                                if tx.blocking_send(Ok(Bytes::from(buf))).is_err() {
+                                    return;
+                                }
+                            }
+                            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                            Err(e) => {
+                                let _ = tx.blocking_send(Err(e));
+                                return;
+                            }
+                        }
+                    }
+                });
+                len
+            }
+        };
+        let mut req = Request::builder().method(method).uri(target).header("host", authority);
+        if method == "PUT" || len > 0 {
+            req = req.header("content-length", len);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, v);
+        }
+        let req = req
+            .body(Chan {
+                rx,
+                len,
+                progress: progress.clone(),
+            })
+            .map_err(|_| io::Error::other("malformed request"))?;
+        let connect = async {
+            let tcp = TcpStream::connect((self.cfg.host.as_str(), self.cfg.port)).await?;
+            tcp.set_nodelay(true)?;
+            if !self.cfg.https {
+                let (tx, conn) = hyper::client::conn::http1::handshake(TokioIo::new(tcp))
+                    .await
+                    .map_err(io::Error::other)?;
+                return Ok::<_, io::Error>((tx, tokio::spawn(async move { conn.await.is_ok() })));
+            }
+            let tls = self.tls().ok_or_else(|| io::Error::other("TLS is not available"))?;
+            let name =
+                ServerName::try_from(self.cfg.host.clone()).map_err(|_| io::Error::other("invalid host name"))?;
+            let stream = tls.connect(name, tcp).await?;
+            let (tx, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                .await
+                .map_err(io::Error::other)?;
+            Ok((tx, tokio::spawn(async move { conn.await.is_ok() })))
+        };
+        let (mut sender, _conn) = tokio::time::timeout(CONNECT, connect).await.map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("no connection after {} s", CONNECT.as_secs()),
+            )
+        })??;
+        progress.touch();
+        let sent = sender.send_request(req);
+        tokio::pin!(sent);
+        // Le corps d'un gros envoi peut durer : seul le silence est borné.
+        loop {
+            tokio::select! {
+                r = &mut sent => return r.map_err(io::Error::other),
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    if progress.idle() >= IDLE {
+                        return Err(timed_out("the bucket stopped answering"));
+                    }
+                }
+            }
+        }
+    }
+
+    /// `exchange`, réessayé quand le seau n'a pas répondu ou a répondu une
+    /// panne passagère.
+    async fn call(
+        &self,
+        op: &'static str,
+        method: &'static str,
+        url: &str,
+        headers: &[(&'static str, String)],
+        body: Out,
+    ) -> io::Result<Response<Incoming>> {
+        let mut attempt = 1;
+        loop {
+            let r = self.exchange(method, url, headers, body.clone()).await;
+            let retry = match &r {
+                Ok(resp) => matches!(resp.status().as_u16(), 500 | 502 | 503 | 504),
+                Err(_) => true,
+            };
+            if !retry || attempt >= ATTEMPTS {
+                return r.map_err(|e| self.fault(op, e));
+            }
+            tokio::time::sleep(Duration::from_millis(200 * u64::from(attempt) * u64::from(attempt))).await;
+            attempt += 1;
+        }
+    }
+
+    /// Le corps entier d'une petite réponse, borné.
+    async fn text(&self, op: &'static str, resp: Response<Incoming>) -> io::Result<String> {
+        let mut body = resp.into_body();
+        let mut out: Vec<u8> = Vec::new();
+        while let Some(chunk) = next_chunk(&mut body).await.map_err(|e| self.fault(op, e))? {
+            if out.len() + chunk.len() > SMALL_BODY_MAX {
+                return Err(self.fault(op, io::Error::other("the answer is too long")));
+            }
+            out.extend_from_slice(&chunk);
+        }
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+
+    /// L'erreur d'une réponse refusée : le statut et le code S3.
+    async fn refused(&self, op: &'static str, resp: Response<Incoming>) -> io::Error {
+        let status = resp.status().as_u16();
+        let code = self.text(op, resp).await.map(|t| error_code(&t)).unwrap_or_default();
+        let kind = if status == 404 {
+            io::ErrorKind::NotFound
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            io::ErrorKind::Other
+        };
+        let code = if code.is_empty() {
+            String::new()
+        } else {
+            format!(" ({code})")
+        };
+        self.fault(op, io::Error::new(kind, format!("the bucket answered {status}{code}")))
+    }
+
+    async fn put(&self, key: &str, body: Out) -> io::Result<()> {
+        let url = self.bucket.put_object(Some(&self.cred), key).sign(OWN_CALL);
+        let resp = self.call("PUT", "PUT", url.as_str(), &[], body).await?;
+        if !resp.status().is_success() {
+            return Err(self.refused("PUT", resp).await);
+        }
+        Ok(())
+    }
+
+    async fn size(&self, key: &str) -> io::Result<Option<u64>> {
+        let url = self.bucket.head_object(Some(&self.cred), key).sign(OWN_CALL);
+        let resp = self.call("HEAD", "HEAD", url.as_str(), &[], Out::Empty).await?;
+        match resp.status().as_u16() {
+            200 => Ok(resp
+                .headers()
+                .get("content-length")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse().ok())),
+            404 => Ok(None),
+            _ => Err(self.refused("HEAD", resp).await),
+        }
+    }
+
+    async fn delete(&self, key: &str) -> io::Result<()> {
+        let url = self.bucket.delete_object(Some(&self.cred), key).sign(OWN_CALL);
+        let resp = self.call("DELETE", "DELETE", url.as_str(), &[], Out::Empty).await?;
+        if resp.status().as_u16() == 404 || resp.status().is_success() {
+            return Ok(());
+        }
+        Err(self.refused("DELETE", resp).await)
+    }
+
+    /// Ouvre la lecture de `len` octets à partir de `start`. La réponse doit
+    /// porter exactement cette plage (rapport n° 59, m9).
+    async fn open(&self, key: &str, start: u64, len: u64) -> io::Result<Incoming> {
+        let url = self.bucket.get_object(Some(&self.cred), key).sign(OWN_CALL);
+        let last = start + len - 1;
+        let range = [("range", format!("bytes={start}-{last}"))];
+        let resp = self.call("GET", "GET", url.as_str(), &range, Out::Empty).await?;
+        if resp.status().as_u16() != 206 {
+            return Err(if resp.status().is_success() {
+                self.fault("GET", io::Error::other("the bucket ignored the requested range"))
+            } else {
+                self.refused("GET", resp).await
+            });
+        }
+        let want = format!("bytes {start}-{last}/");
+        let given = resp.headers().get("content-range").and_then(|v| v.to_str().ok());
+        if !given.is_some_and(|g| g.starts_with(&want)) {
+            return Err(self.fault(
+                "GET",
+                io::Error::other("the bucket answered another range than the one requested"),
+            ));
+        }
+        Ok(resp.into_body())
+    }
+
+    /// Chaque clé sous `prefix` et l'instant de sa dernière écriture.
+    async fn list(&self, prefix: &str) -> io::Result<Vec<(String, i64)>> {
+        let mut out = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut action = self.bucket.list_objects_v2(Some(&self.cred));
+            if !prefix.is_empty() {
+                action.with_prefix(prefix.to_string());
+            }
+            if let Some(t) = token.take() {
+                action.with_continuation_token(t);
+            }
+            let url = action.sign(OWN_CALL);
+            let resp = self.call("list", "GET", url.as_str(), &[], Out::Empty).await?;
+            if resp.status().as_u16() != 200 {
+                return Err(self.refused("list", resp).await);
+            }
+            let doc = self.text("list", resp).await?;
+            let page = ListObjectsV2::parse_response(&doc)
+                .map_err(|_| self.fault("list", io::Error::other("the answer is not a list of objects")))?;
+            for c in page.contents {
+                let at = c
+                    .last_modified
+                    .as_deref()
+                    .and_then(lingot_store::value::parse_timestamp)
+                    .unwrap_or(0);
+                out.push((c.key, at));
+            }
+            match page.next_continuation_token {
+                Some(t) if !t.is_empty() => token = Some(t),
+                _ => return Ok(out),
+            }
+        }
+    }
+
+    /// Copie `from` sous `to`, dans le seau : les octets ne sortent pas.
+    /// `false` : `from` n'existe pas.
+    async fn copy(&self, from: &str, to: &str) -> io::Result<bool> {
+        // Les clés de Lingot ne portent que des caractères sans encodage
+        // (préfixe contrôlé par E0130, chiffres hexadécimaux).
+        let source = format!("/{}/{from}", self.cfg.bucket);
+        let mut action = self.bucket.put_object(Some(&self.cred), to);
+        action.headers_mut().insert("x-amz-copy-source", source.clone());
+        let url = action.sign(OWN_CALL);
+        let headers = [("x-amz-copy-source", source)];
+        let resp = self.call("copy", "PUT", url.as_str(), &headers, Out::Empty).await?;
+        if resp.status().as_u16() == 404 {
+            return Ok(false);
+        }
+        if !resp.status().is_success() {
+            return Err(self.refused("copy", resp).await);
+        }
+        // Une copie peut répondre 200 puis une erreur dans son corps.
+        let doc = self.text("copy", resp).await?;
+        if doc.contains("<Error>") {
+            let code = error_code(&doc);
+            if code == "NoSuchKey" {
+                return Ok(false);
+            }
+            return Err(self.fault(
+                "copy",
+                io::Error::other(format!("the bucket answered an error ({code})")),
+            ));
+        }
+        Ok(true)
+    }
+}
+
+/// Le morceau suivant d'un corps de réponse ; `None` à la fin.
+async fn next_chunk(body: &mut Incoming) -> io::Result<Option<Bytes>> {
+    loop {
+        let frame = std::future::poll_fn(|cx| Pin::new(&mut *body).poll_frame(cx));
+        match tokio::time::timeout(IDLE, frame).await {
+            Err(_) => return Err(timed_out("the bucket stopped sending")),
+            Ok(None) => return Ok(None),
+            Ok(Some(Err(e))) => return Err(io::Error::other(e)),
+            Ok(Some(Ok(f))) => {
+                if let Ok(data) = f.into_data()
+                    && !data.is_empty()
+                {
+                    return Ok(Some(data));
+                }
+            }
         }
     }
 }
 
-fn hmac(key: &[u8], data: &[u8]) -> Vec<u8> {
-    let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key);
-    ring::hmac::sign(&k, data).as_ref().to_vec()
+/// La lecture d'un objet du seau, pour un appelant bloquant.
+struct S3Read {
+    handle: tokio::runtime::Handle,
+    body: Option<Incoming>,
+    buf: Bytes,
+    left: u64,
+    what: String,
 }
 
-fn sha_hex(data: &[u8]) -> String {
-    let d = ring::digest::digest(&ring::digest::SHA256, data);
-    let mut a = [0u8; 32];
-    a.copy_from_slice(d.as_ref());
-    hex(&a)
-}
-
-/// L'instant d'une requête : `YYYYMMDDTHHMMSSZ`.
-fn amz_date(micros: i64) -> String {
-    lingot_store::backup::stamp(micros)
-}
-
-/// Une réponse : statut, en-têtes (noms en minuscules), et la connexion
-/// pour lire le corps.
-struct Response {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: Body,
-}
-
-/// Le corps d'une réponse, borné par sa longueur ou découpé (`chunked`).
-struct Body {
-    conn: BufReader<Box<dyn Conn>>,
-    left: Option<u64>,
-    chunked: bool,
-    chunk_left: u64,
-    done: bool,
-}
-
-impl Read for Body {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        if self.done || buf.is_empty() {
+impl Read for S3Read {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.left == 0 || out.is_empty() {
             return Ok(0);
         }
-        if self.chunked {
-            if self.chunk_left == 0 {
-                let mut line = String::new();
-                self.conn.read_line(&mut line)?;
-                if line.trim().is_empty() {
-                    line.clear();
-                    self.conn.read_line(&mut line)?;
+        if self.buf.is_empty() {
+            let Some(mut body) = self.body.take() else {
+                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, self.what.clone()));
+            };
+            let (chunk, body) = run_on(&self.handle, async move {
+                let chunk = next_chunk(&mut body).await;
+                (chunk, body)
+            })?;
+            match chunk {
+                Ok(Some(c)) => {
+                    self.buf = c;
+                    self.body = Some(body);
                 }
-                let size = line.trim().split(';').next().unwrap_or("");
-                let n = u64::from_str_radix(size, 16).map_err(|_| io::Error::other("malformed chunk"))?;
-                if n == 0 {
-                    self.done = true;
-                    return Ok(0);
+                Ok(None) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::UnexpectedEof,
+                        format!("{}: the object is shorter than its size", self.what),
+                    ));
                 }
-                self.chunk_left = n;
+                Err(e) => return Err(io::Error::new(e.kind(), format!("{}: {e}", self.what))),
             }
-            let want = buf.len().min(self.chunk_left as usize);
-            let n = self.conn.read(&mut buf[..want])?;
-            if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated body"));
-            }
-            self.chunk_left -= n as u64;
-            if self.chunk_left == 0 {
-                let mut crlf = [0u8; 2];
-                self.conn.read_exact(&mut crlf)?;
-            }
-            return Ok(n);
         }
-        let want = match self.left {
-            Some(0) => {
-                self.done = true;
-                return Ok(0);
-            }
-            Some(l) => buf.len().min(l as usize),
-            None => buf.len(),
-        };
-        let n = self.conn.read(&mut buf[..want])?;
-        if n == 0 {
-            if self.left.is_some() {
-                return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "truncated body"));
-            }
-            self.done = true;
-        }
-        if let Some(l) = self.left.as_mut() {
-            *l -= n as u64;
-        }
+        let n = out.len().min(self.buf.len()).min(self.left as usize);
+        out[..n].copy_from_slice(&self.buf.split_to(n));
+        self.left -= n as u64;
         Ok(n)
     }
 }
 
-impl Response {
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
-    }
-
-    /// Le corps entier, borné.
-    fn text(mut self) -> io::Result<String> {
-        let mut out = Vec::new();
-        (&mut self.body).take(SMALL_BODY_MAX as u64).read_to_end(&mut out)?;
-        Ok(String::from_utf8_lossy(&out).into_owned())
-    }
-}
-
-/// Le code d'une erreur S3 (`<Code>NoSuchKey</Code>`), pour les messages.
-fn error_code(body: &str) -> String {
-    xml_values(body, "Code").into_iter().next().unwrap_or_default()
-}
-
-/// Les valeurs de chaque `<tag>...</tag>` d'un document, entités XML
-/// décodées. Assez pour `ListObjectsV2` et les erreurs : ni attributs ni
-/// espaces de noms dans ces balises.
-fn xml_values(doc: &str, tag: &str) -> Vec<String> {
-    let (open, close) = (format!("<{tag}>"), format!("</{tag}>"));
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(i) = doc[at..].find(&open) {
-        let start = at + i + open.len();
-        let Some(j) = doc[start..].find(&close) else { break };
-        let raw = &doc[start..start + j];
-        out.push(
-            raw.replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&quot;", "\"")
-                .replace("&apos;", "'")
-                .replace("&amp;", "&"),
-        );
-        at = start + j + close.len();
-    }
-    out
+/// Mène `fut` à son terme sur les fils du magasin et attend son résultat :
+/// sûr depuis n'importe quel fil, y compris un fil asynchrone du serveur
+/// (qu'il occupe alors le temps de l'appel, comme une lecture de disque).
+fn run_on<T: Send + 'static>(
+    handle: &tokio::runtime::Handle,
+    fut: impl Future<Output = T> + Send + 'static,
+) -> io::Result<T> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    handle.spawn(async move {
+        let _ = tx.send(fut.await);
+    });
+    rx.recv().map_err(|_| io::Error::other("the storage task stopped"))
 }
 
 impl S3Objects {
     /// Le seau de `cfg`, avec les valeurs des deux secrets. `spool` : dossier
     /// local des fichiers en cours de réception.
     pub fn new(cfg: S3Config, access: String, secret: String, spool: PathBuf) -> S3Objects {
+        // `cfg` vient de `lingot check` (E0130) : l'adresse est une URL
+        // `http(s)://hôte[:port]` sans chemin. Bâtie à la main (essais),
+        // une adresse impossible retombe sur la machine locale, où rien ne
+        // répond : l'erreur vient au premier appel, nommée.
+        let origin = cfg.origin();
+        let bucket = origin
+            .parse()
+            .ok()
+            .and_then(|url| Bucket::new(url, UrlStyle::Path, cfg.bucket.clone(), cfg.region.clone()).ok())
+            .or_else(|| {
+                "http://localhost:9"
+                    .parse()
+                    .ok()
+                    .and_then(|url| Bucket::new(url, UrlStyle::Path, "invalid", "invalid").ok())
+            });
+        let Some(bucket) = bucket else {
+            unreachable!("a literal local address is a valid bucket address")
+        };
         S3Objects {
-            cfg,
-            access,
-            secret,
+            inner: Arc::new(Inner {
+                cfg,
+                bucket,
+                cred: Credentials::new(access, secret),
+                tls: OnceLock::new(),
+            }),
             spool,
+            origin,
+            ttl: lingot_check::ir::SIGNED_URL_DEFAULT,
+            rt: Mutex::new(None),
+            handle: OnceLock::new(),
         }
     }
 
-    fn key(&self, sha: &Sha) -> String {
-        let h = hex(sha);
-        format!("{}{}/{}", self.cfg.prefix, &h[..2], h)
+    /// Durée de validité des adresses signées (`[storage]
+    /// signed_url_seconds`).
+    pub fn with_ttl(mut self, seconds: u64) -> S3Objects {
+        self.ttl = seconds.clamp(1, lingot_check::ir::SIGNED_URL_MAX);
+        self
     }
 
-    fn host_header(&self) -> String {
-        let default = if self.cfg.https { 443 } else { 80 };
-        let host = if self.cfg.host.contains(':') {
-            format!("[{}]", self.cfg.host)
-        } else {
-            self.cfg.host.clone()
-        };
-        if self.cfg.port == default {
-            host
-        } else {
-            format!("{host}:{}", self.cfg.port)
+    fn handle(&self) -> io::Result<&tokio::runtime::Handle> {
+        if let Some(h) = self.handle.get() {
+            return Ok(h);
         }
+        let mut slot = self.rt.lock().unwrap_or_else(|p| p.into_inner());
+        if slot.is_none() {
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .max_blocking_threads(8)
+                .thread_name("lingot-s3")
+                .enable_io()
+                .enable_time()
+                .build()?;
+            let _ = self.handle.set(rt.handle().clone());
+            *slot = Some(rt);
+        }
+        self.handle
+            .get()
+            .ok_or_else(|| io::Error::other("the storage runtime is missing"))
     }
 
-    fn connect(&self) -> io::Result<Box<dyn Conn>> {
-        let addrs = (self.cfg.host.as_str(), self.cfg.port).to_socket_addrs()?;
-        let mut last = io::Error::other("no address");
-        for addr in addrs {
-            match TcpStream::connect_timeout(&addr, CONNECT) {
-                Ok(tcp) => {
-                    tcp.set_read_timeout(Some(IDLE))?;
-                    tcp.set_write_timeout(Some(IDLE))?;
-                    tcp.set_nodelay(true)?;
-                    if !self.cfg.https {
-                        return Ok(Box::new(tcp));
-                    }
-                    let config = tls_config().ok_or_else(|| io::Error::other("TLS is not available"))?;
-                    let name = tokio_rustls::rustls::pki_types::ServerName::try_from(self.cfg.host.clone())
-                        .map_err(|_| io::Error::other("invalid host name"))?;
-                    let conn = ClientConnection::new(config, name).map_err(io::Error::other)?;
-                    return Ok(Box::new(StreamOwned::new(conn, tcp)));
-                }
-                Err(e) => last = e,
-            }
-        }
-        Err(last)
-    }
-
-    /// Envoie une requête signée et lit les en-têtes de la réponse.
-    /// `query` : paires déjà triées par clé. `payload` : empreinte du corps
-    /// (hexadécimal) ; `body` : le corps et sa longueur.
-    fn send(
-        &self,
-        method: &str,
-        key: Option<&str>,
-        query: &[(&str, String)],
-        extra: &[(&str, String)],
-        payload: &str,
-        body: Option<(&mut dyn Read, u64)>,
-    ) -> io::Result<Response> {
-        let mut path = String::from("/");
-        uri_encode(&self.cfg.bucket, false, &mut path);
-        if let Some(k) = key {
-            path.push('/');
-            uri_encode(k, true, &mut path);
-        }
-        let mut qs = String::new();
-        for (i, (k, v)) in query.iter().enumerate() {
-            if i > 0 {
-                qs.push('&');
-            }
-            uri_encode(k, false, &mut qs);
-            qs.push('=');
-            uri_encode(v, false, &mut qs);
-        }
-        let now = lingot_store::value::now_micros();
-        let date = amz_date(now);
-        let day = &date[..8];
-        let host = self.host_header();
-        let mut headers: Vec<(String, String)> = vec![
-            ("host".into(), host.clone()),
-            ("x-amz-content-sha256".into(), payload.to_string()),
-            ("x-amz-date".into(), date.clone()),
-        ];
-        for (k, v) in extra {
-            headers.push((k.to_ascii_lowercase(), v.trim().to_string()));
-        }
-        headers.sort();
-        let signed: Vec<&str> = headers.iter().map(|(k, _)| k.as_str()).collect();
-        let signed = signed.join(";");
-        let mut canonical = format!("{method}\n{path}\n{qs}\n");
-        for (k, v) in &headers {
-            canonical.push_str(&format!("{k}:{v}\n"));
-        }
-        canonical.push_str(&format!("\n{signed}\n{payload}"));
-        let scope = format!("{day}/{}/s3/aws4_request", self.cfg.region);
-        let to_sign = format!("AWS4-HMAC-SHA256\n{date}\n{scope}\n{}", sha_hex(canonical.as_bytes()));
-        let k_date = hmac(format!("AWS4{}", self.secret).as_bytes(), day.as_bytes());
-        let k_region = hmac(&k_date, self.cfg.region.as_bytes());
-        let k_service = hmac(&k_region, b"s3");
-        let k_signing = hmac(&k_service, b"aws4_request");
-        let signature = hmac(&k_signing, to_sign.as_bytes());
-        let mut sig = String::with_capacity(64);
-        for b in signature {
-            sig.push_str(&format!("{b:02x}"));
-        }
-        let auth = format!(
-            "AWS4-HMAC-SHA256 Credential={}/{scope}, SignedHeaders={signed}, Signature={sig}",
-            self.access
-        );
-        let target = if qs.is_empty() { path } else { format!("{path}?{qs}") };
-        let mut head = format!("{method} {target} HTTP/1.1\r\n");
-        for (k, v) in &headers {
-            head.push_str(&format!("{k}: {v}\r\n"));
-        }
-        head.push_str(&format!("authorization: {auth}\r\nconnection: close\r\n"));
-        let mut conn = self.connect()?;
-        match body {
-            Some((rd, len)) => {
-                head.push_str(&format!("content-length: {len}\r\n\r\n"));
-                conn.write_all(head.as_bytes())?;
-                let copied = io::copy(&mut rd.take(len), &mut conn)?;
-                if copied != len {
-                    return Err(io::Error::other("the object is shorter than announced"));
-                }
-            }
-            None => {
-                head.push_str(if method == "PUT" {
-                    "content-length: 0\r\n\r\n"
-                } else {
-                    "\r\n"
-                });
-                conn.write_all(head.as_bytes())?;
-            }
-        }
-        conn.flush()?;
-        let mut reader = BufReader::with_capacity(1 << 16, conn);
-        let mut raw = Vec::new();
-        loop {
-            let n = reader.read_until(b'\n', &mut raw)?;
-            if n == 0 {
-                return Err(io::Error::new(
-                    io::ErrorKind::UnexpectedEof,
-                    "no answer from the S3 endpoint",
-                ));
-            }
-            if raw.ends_with(b"\r\n\r\n") || raw == b"\r\n" {
-                break;
-            }
-            if raw.len() > HEAD_MAX {
-                return Err(io::Error::other("the S3 answer headers are too long"));
-            }
-        }
-        let text = String::from_utf8_lossy(&raw);
-        let mut lines = text.split("\r\n");
-        let status = lines
-            .next()
-            .and_then(|l| l.split(' ').nth(1))
-            .and_then(|s| s.parse::<u16>().ok())
-            .ok_or_else(|| io::Error::other("malformed S3 answer"))?;
-        let mut hs = Vec::new();
-        for l in lines {
-            if let Some((k, v)) = l.split_once(':') {
-                hs.push((k.trim().to_ascii_lowercase(), v.trim().to_string()));
-            }
-        }
-        let chunked = hs
-            .iter()
-            .any(|(k, v)| k == "transfer-encoding" && v.to_ascii_lowercase().contains("chunked"));
-        let left = if method == "HEAD" || status == 204 || status == 304 {
-            Some(0)
-        } else {
-            hs.iter()
-                .find(|(k, _)| k == "content-length")
-                .and_then(|(_, v)| v.parse::<u64>().ok())
-        };
-        Ok(Response {
-            status,
-            headers: hs,
-            body: Body {
-                conn: reader,
-                left,
-                chunked,
-                chunk_left: 0,
-                done: false,
-            },
-        })
-    }
-
-    fn failed(&self, what: &str, r: Response) -> io::Error {
-        let status = r.status;
-        let code = r.text().map(|t| error_code(&t)).unwrap_or_default();
-        let kind = if status == 404 {
-            io::ErrorKind::NotFound
-        } else {
-            io::ErrorKind::Other
-        };
-        io::Error::new(
-            kind,
-            format!(
-                "S3 {what} answered {status}{}",
-                if code.is_empty() {
-                    String::new()
-                } else {
-                    format!(" ({code})")
-                }
-            ),
-        )
-    }
-
-    fn put_reader(&self, sha: &Sha, size: u64, rd: &mut dyn Read) -> io::Result<()> {
-        // Un objet de même empreinte est déjà là : rien à envoyer.
-        if self.size(sha)? == Some(size) {
-            return Ok(());
-        }
-        let key = self.key(sha);
-        let r = self.send("PUT", Some(&key), &[], &[], &hex(sha), Some((rd, size)))?;
-        if !(200..300).contains(&r.status) {
-            return Err(self.failed("PUT", r));
-        }
-        Ok(())
+    /// Mène un appel au seau à son terme, pour un appelant bloquant.
+    fn run<T, F, Fut>(&self, f: F) -> io::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Arc<Inner>) -> Fut,
+        Fut: Future<Output = io::Result<T>> + Send + 'static,
+    {
+        run_on(self.handle()?, f(self.inner.clone()))?
     }
 
     /// Crée le seau (essais contre un MinIO local) ; un seau qui existe
     /// déjà et appartient à ces clés n'est pas une erreur.
     pub fn create_bucket(&self) -> io::Result<()> {
-        let r = self.send("PUT", None, &[], &[], EMPTY_SHA, None)?;
-        if (200..300).contains(&r.status) {
-            return Ok(());
+        self.run(|s| async move {
+            let url = s.bucket.create_bucket(&s.cred).sign(OWN_CALL);
+            let resp = s.call("create bucket", "PUT", url.as_str(), &[], Out::Empty).await?;
+            if resp.status().is_success() {
+                return Ok(());
+            }
+            let status = resp.status().as_u16();
+            let code = error_code(&s.text("create bucket", resp).await?);
+            if status == 409 && code == "BucketAlreadyOwnedByYou" {
+                return Ok(());
+            }
+            Err(s.fault(
+                "create bucket",
+                io::Error::other(format!("the bucket answered {status} ({code})")),
+            ))
+        })
+    }
+}
+
+impl Drop for S3Objects {
+    /// Les fils du magasin s'arrêtent sans attendre : lâcher le magasin
+    /// depuis un fil asynchrone ne bloque pas.
+    fn drop(&mut self) {
+        if let Some(rt) = self.rt.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            rt.shutdown_background();
         }
-        let status = r.status;
-        let text = r.text()?;
-        if status == 409 && error_code(&text) == "BucketAlreadyOwnedByYou" {
-            return Ok(());
-        }
-        Err(io::Error::other(format!(
-            "S3 create bucket answered {status} ({})",
-            error_code(&text)
-        )))
     }
 }
 
@@ -461,99 +688,161 @@ impl ObjectStore for S3Objects {
     }
 
     fn describe(&self) -> String {
-        format!("bucket `{}` at `{}`", self.cfg.bucket, self.cfg.endpoint)
+        self.inner.describe()
     }
 
     fn spool_dir(&self) -> &Path {
         &self.spool
     }
 
+    /// Toujours envoyé, même si un objet de ce nom est là : un objet abîmé
+    /// dans le seau est réparé par un nouvel envoi du même contenu, comme
+    /// sur le disque (rapport n° 59, m2).
     fn put_spooled(&self, sha: &Sha, size: u64, spool: &Path) -> io::Result<()> {
-        let mut f = std::fs::File::open(spool)?;
-        self.put_reader(sha, size, &mut f)
+        let (key, path) = (self.inner.key(sha), spool.to_path_buf());
+        self.run(|s| async move { s.put(&key, Out::File(path, size)).await })
     }
 
     fn put_bytes(&self, sha: &Sha, bytes: &[u8]) -> io::Result<()> {
-        let mut rd = bytes;
-        self.put_reader(sha, bytes.len() as u64, &mut rd)
+        let (key, body) = (self.inner.key(sha), Bytes::copy_from_slice(bytes));
+        self.run(|s| async move { s.put(&key, Out::Bytes(body)).await })
     }
 
     fn read(&self, sha: &Sha, start: u64, len: u64) -> io::Result<ObjectRead> {
         if len == 0 {
             return Ok(Box::new(io::empty()));
         }
-        let key = self.key(sha);
-        let range = [("range", format!("bytes={start}-{}", start + len - 1))];
-        let r = self.send("GET", Some(&key), &[], &range, EMPTY_SHA, None)?;
-        if !(r.status == 200 || r.status == 206) {
-            return Err(self.failed("GET", r));
-        }
-        // Un serveur qui ignore `Range` rend tout l'objet : sauter le début.
-        let mut body = r.body;
-        if r.status == 200 && start > 0 {
-            io::copy(&mut (&mut body).take(start), &mut io::sink())?;
-        }
-        Ok(Box::new(body.take(len)))
+        let key = self.inner.key(sha);
+        let body = self.run(|s| async move { s.open(&key, start, len).await })?;
+        Ok(Box::new(S3Read {
+            handle: self.handle()?.clone(),
+            body: Some(body),
+            buf: Bytes::new(),
+            left: len,
+            what: format!("S3 GET failed on {}", self.inner.describe()),
+        }))
     }
 
     fn size(&self, sha: &Sha) -> io::Result<Option<u64>> {
-        let key = self.key(sha);
-        let r = self.send("HEAD", Some(&key), &[], &[], EMPTY_SHA, None)?;
-        match r.status {
-            200 => Ok(r.header("content-length").and_then(|v| v.parse().ok())),
-            404 => Ok(None),
-            _ => Err(self.failed("HEAD", r)),
-        }
+        let key = self.inner.key(sha);
+        self.run(|s| async move { s.size(&key).await })
     }
 
     fn delete(&self, sha: &Sha) -> io::Result<()> {
-        let key = self.key(sha);
-        let r = self.send("DELETE", Some(&key), &[], &[], EMPTY_SHA, None)?;
-        if r.status == 404 || (200..300).contains(&r.status) {
-            return Ok(());
-        }
-        Err(self.failed("DELETE", r))
+        let key = self.inner.key(sha);
+        self.run(|s| async move { s.delete(&key).await })
     }
 
     fn list(&self, f: &mut dyn FnMut(Sha, i64) -> bool) -> io::Result<()> {
-        let mut token: Option<String> = None;
-        loop {
-            let mut q: Vec<(&str, String)> = Vec::new();
-            if let Some(t) = &token {
-                q.push(("continuation-token", t.clone()));
-            }
-            q.push(("list-type", "2".into()));
-            if !self.cfg.prefix.is_empty() {
-                q.push(("prefix", self.cfg.prefix.clone()));
-            }
-            let r = self.send("GET", None, &q, &[], EMPTY_SHA, None)?;
-            if r.status != 200 {
-                return Err(self.failed("ListObjectsV2", r));
-            }
-            let doc = r.text()?;
-            for item in xml_values(&doc, "Contents") {
-                let key = xml_values(&item, "Key").into_iter().next().unwrap_or_default();
-                let at = xml_values(&item, "LastModified")
-                    .into_iter()
-                    .next()
-                    .and_then(|t| lingot_store::value::parse_timestamp(&t))
-                    .unwrap_or(0);
-                let Some(rest) = key.strip_prefix(self.cfg.prefix.as_str()) else {
-                    continue;
-                };
-                let name = rest.rsplit('/').next().unwrap_or("");
-                if let Some(sha) = lingot_store::objects::parse_hex(name).filter(|s| self.key(s) == key)
-                    && !f(sha, at)
-                {
-                    return Ok(());
-                }
-            }
-            let more = xml_values(&doc, "IsTruncated").first().is_some_and(|v| v == "true");
-            token = xml_values(&doc, "NextContinuationToken").into_iter().next();
-            if !more || token.is_none() {
+        let prefix = self.inner.cfg.prefix.clone();
+        let all = self.run(|s| async move { s.list(&prefix).await })?;
+        for (key, at) in all {
+            let Some(rest) = key.strip_prefix(self.inner.cfg.prefix.as_str()) else {
+                continue;
+            };
+            let name = rest.rsplit('/').next().unwrap_or("");
+            if let Some(sha) = lingot_store::objects::parse_hex(name).filter(|s| self.inner.key(s) == key)
+                && !f(sha, at)
+            {
                 return Ok(());
             }
         }
+        Ok(())
+    }
+
+    fn direct(&self) -> Option<&dyn Direct> {
+        Some(self)
+    }
+}
+
+impl Direct for S3Objects {
+    fn origin(&self) -> &str {
+        &self.origin
+    }
+
+    fn ttl(&self) -> u64 {
+        self.ttl
+    }
+
+    fn get_url(&self, sha: &Sha, content_type: &str, disposition: &str, cache: &str, now: i64) -> String {
+        let key = self.inner.key(sha);
+        let mut action = self.inner.bucket.get_object(Some(&self.inner.cred), &key);
+        let q = action.query_mut();
+        q.insert("response-content-type", content_type.to_string());
+        q.insert("response-content-disposition", disposition.to_string());
+        q.insert("response-cache-control", cache.to_string());
+        // Signée à un instant ramené à la demi-durée : la même adresse pour
+        // les demandes d'une même fenêtre (le navigateur reconnaît ce qu'il
+        // a en cache), valable encore entre la moitié et la totalité de la
+        // durée, jamais plus.
+        let window = (self.ttl / 2).max(1) as i64;
+        let at = now - now.rem_euclid(window);
+        let ttl = Duration::from_secs(self.ttl);
+        match jiff::Timestamp::from_second(at) {
+            Ok(t) => action.sign_with_time(ttl, &t),
+            Err(_) => action.sign(ttl),
+        }
+        .to_string()
+    }
+
+    fn put_url(&self, id: &PendingId, size: u64) -> String {
+        let key = self.inner.pending_key(id);
+        let mut action = self.inner.bucket.put_object(Some(&self.inner.cred), &key);
+        // La taille et le type font partie de la signature : le seau refuse
+        // tout autre envoi que celui qui a été admis.
+        let h = action.headers_mut();
+        h.insert("content-length", size.to_string());
+        h.insert("content-type", "application/octet-stream");
+        action.sign(Duration::from_secs(self.ttl)).to_string()
+    }
+
+    fn adopt(&self, id: &PendingId, sha: &Sha) -> io::Result<Option<Adopted>> {
+        let (from, to) = (self.inner.pending_key(id), self.inner.key(sha));
+        self.run(|s| async move {
+            if !s.copy(&from, &to).await? {
+                return Ok(None);
+            }
+            // La vérité se lit sur la copie : plus aucune adresse signée ne
+            // peut la modifier.
+            let Some(size) = s.size(&to).await? else {
+                return Err(s.fault("copy", io::Error::other("the copied object is missing")));
+            };
+            let mut head = Vec::new();
+            if size > 0 {
+                let mut body = s.open(&to, 0, ADOPT_HEAD.min(size)).await?;
+                while let Some(c) = next_chunk(&mut body).await.map_err(|e| s.fault("GET", e))? {
+                    head.extend_from_slice(&c);
+                    if head.len() as u64 >= ADOPT_HEAD {
+                        break;
+                    }
+                }
+                head.truncate(ADOPT_HEAD as usize);
+            }
+            // L'attente qui resterait est prise par le ramasse-miettes.
+            let _ = s.delete(&from).await;
+            Ok(Some(Adopted { size, head }))
+        })
+    }
+
+    fn drop_pending(&self, id: &PendingId) -> io::Result<()> {
+        let key = self.inner.pending_key(id);
+        self.run(|s| async move { s.delete(&key).await })
+    }
+
+    fn sweep_pending(&self, before: i64) -> io::Result<u64> {
+        self.run(|s| async move {
+            let prefix = s.pending_prefix();
+            let mut n = 0;
+            for (key, at) in s.list(&prefix).await? {
+                let name = key.strip_prefix(prefix.as_str()).unwrap_or("");
+                let ours = name.len() == 32 && name.bytes().all(|b| b.is_ascii_hexdigit());
+                if ours && at <= before {
+                    s.delete(&key).await?;
+                    n += 1;
+                }
+            }
+            Ok(n)
+        })
     }
 }
 
@@ -561,43 +850,102 @@ impl ObjectStore for S3Objects {
 mod tests {
     use super::*;
 
-    /// L'exemple de la documentation d'AWS (« Signature Calculations for the
-    /// Authorization Header », GET Object avec `Range`), recalculé pièce par
-    /// pièce : la clé dérivée et la signature attendue.
+    fn store(ttl: u64) -> S3Objects {
+        S3Objects::new(
+            S3Config {
+                endpoint: "https://s3.example.org".into(),
+                https: true,
+                host: "s3.example.org".into(),
+                port: 443,
+                region: "fr-par".into(),
+                bucket: "files".into(),
+                prefix: "app/".into(),
+                access_key: "S3_ACCESS".into(),
+                secret_key: "S3_SECRET".into(),
+            },
+            "AKIDEXAMPLE".into(),
+            "secret-value-never-shown".into(),
+            std::env::temp_dir(),
+        )
+        .with_ttl(ttl)
+    }
+
     #[test]
-    fn the_signing_key_follows_sigv4() {
-        let secret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";
-        let k_date = hmac(format!("AWS4{secret}").as_bytes(), b"20130524");
-        let k_region = hmac(&k_date, b"us-east-1");
-        let k_service = hmac(&k_region, b"s3");
-        let k_signing = hmac(&k_service, b"aws4_request");
-        let canonical = "GET\n/test.txt\n\nhost:examplebucket.s3.amazonaws.com\nrange:bytes=0-9\nx-amz-content-sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\nx-amz-date:20130524T000000Z\n\nhost;range;x-amz-content-sha256;x-amz-date\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
-        let to_sign = format!(
-            "AWS4-HMAC-SHA256\n20130524T000000Z\n20130524/us-east-1/s3/aws4_request\n{}",
-            sha_hex(canonical.as_bytes())
+    fn a_read_address_fixes_the_type_the_name_and_a_short_life() {
+        let s = store(60);
+        let sha = [0xabu8; 32];
+        let url = s.get_url(
+            &sha,
+            "application/pdf",
+            "attachment; filename=\"a b.pdf\"",
+            "private, no-store",
+            1_800_000_017,
         );
-        let sig: String = hmac(&k_signing, to_sign.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(sig, "f0e8bdb87c964420e857bd35b5d6ed310bd44f0170aba48dd91039c6036bdb41");
+        assert!(url.starts_with(&format!("https://s3.example.org/files/app/ab/{}?", hex(&sha))));
+        assert!(url.contains("X-Amz-Expires=60&"), "{url}");
+        assert!(url.contains("response-content-type=application%2Fpdf"), "{url}");
+        assert!(url.contains("response-content-disposition=attachment%3B%20filename%3D%22a%20b.pdf%22"));
+        assert!(url.contains("response-cache-control=private%2C%20no-store"));
+        assert!(!url.contains("secret-value-never-shown"));
+        // Même adresse dans la même demi-durée, une autre ensuite.
+        let again = s.get_url(
+            &sha,
+            "application/pdf",
+            "attachment; filename=\"a b.pdf\"",
+            "private, no-store",
+            1_800_000_029,
+        );
+        assert_eq!(url, again);
+        let later = s.get_url(
+            &sha,
+            "application/pdf",
+            "attachment; filename=\"a b.pdf\"",
+            "private, no-store",
+            1_800_000_030,
+        );
+        assert_ne!(url, later);
+        // Tout ce qui est fixé est couvert par la signature.
+        let forged = s.get_url(
+            &sha,
+            "text/html",
+            "attachment; filename=\"a b.pdf\"",
+            "private, no-store",
+            1_800_000_017,
+        );
+        let sig = |u: &str| u.rsplit("X-Amz-Signature=").next().unwrap_or("").to_string();
+        assert_ne!(sig(&url), sig(&forged));
     }
 
     #[test]
-    fn keys_and_values_are_encoded_as_sigv4_wants() {
-        let mut s = String::new();
-        uri_encode("a b/c~d+é", false, &mut s);
-        assert_eq!(s, "a%20b%2Fc~d%2B%C3%A9");
-        let mut s = String::new();
-        uri_encode("app/ab/cd", true, &mut s);
-        assert_eq!(s, "app/ab/cd");
+    fn an_upload_address_signs_the_size_and_names_a_pending_key_only() {
+        let s = store(60);
+        let id = [7u8; 16];
+        let url = s.put_url(&id, 1234);
+        assert!(url.starts_with("https://s3.example.org/files/app/tmp/07070707070707070707070707070707?"));
+        assert!(
+            url.contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost"),
+            "{url}"
+        );
+        let sig = |u: &str| u.rsplit("X-Amz-Signature=").next().unwrap_or("").to_string();
+        assert_ne!(sig(&url), sig(&s.put_url(&id, 1235)));
     }
 
     #[test]
-    fn list_answers_are_read() {
-        let doc = "<ListBucketResult><IsTruncated>true</IsTruncated><Contents><Key>a/b&amp;c</Key><LastModified>2026-12-10T10:00:00.000Z</LastModified></Contents><NextContinuationToken>x&lt;y</NextContinuationToken></ListBucketResult>";
-        assert_eq!(xml_values(doc, "Key"), ["a/b&c"]);
-        assert_eq!(xml_values(doc, "NextContinuationToken"), ["x<y"]);
-        assert_eq!(error_code("<Error><Code>NoSuchKey</Code></Error>"), "NoSuchKey");
+    fn an_error_names_the_bucket_and_never_more_than_a_code() {
+        assert_eq!(
+            error_code("<Error><Code>NoSuchKey</Code><Message>x</Message></Error>"),
+            "NoSuchKey"
+        );
+        assert_eq!(error_code("<Error><Code>a<b>c d</Code></Error>"), "abcd");
+        assert_eq!(error_code("nothing"), "");
+        let s = store(60);
+        let e = s.inner.fault("PUT", timed_out("the bucket stopped answering"));
+        assert_eq!(e.kind(), io::ErrorKind::TimedOut);
+        let text = e.to_string();
+        assert!(
+            text.contains("S3 PUT failed on bucket `files` at `https://s3.example.org`"),
+            "{text}"
+        );
+        assert!(text.contains("no answer for 30 s"), "{text}");
     }
 }

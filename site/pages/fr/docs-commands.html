@@ -11,7 +11,7 @@ description: Les commandes du binaire lingot, la configuration lingot.toml, les 
 <table>
 <thead><tr><th>Commande</th><th>Rôle</th></tr></thead>
 <tbody>
-<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction.</td></tr>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Vérifie la source et rend les erreurs, chacune avec sa correction. Note l'empreinte des <a href="/docs/language/#extensions">modules d'extension</a> dans <code>ext/modules.lock</code>, que <code>lingot serve</code> contrôle.</td></tr>
 <tr><th><code>lingot explain &lt;app&gt; &lt;vue|action&gt; [--json]</code></th><td>Montre le plan d'une vue ou d'une action : index utilisés, lignes lues au pire.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Rend le <a href="/docs/access/#relire">rapport de relecture</a> : règles, tables lues et écrites, routes, dérogations, réglages de sécurité, et les <a href="/docs/access/#devine">vues lues par un identifiant deviné</a> (<code>guessable</code>), chacune avec sa correction.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Sert l'application et la recharge à chaque fichier modifié.</td></tr>

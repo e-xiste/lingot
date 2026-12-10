@@ -7,6 +7,7 @@ pub mod batches;
 pub mod bind;
 pub mod effects;
 pub mod eval;
+pub mod ext;
 mod geo;
 pub mod jobs;
 mod search;

@@ -1,0 +1,111 @@
+-- Exemple du point d'extension (prototype, docs/09-point-d-extension.md) :
+-- des logements, le flux CSV d'un partenaire, et un devis dont les règles
+-- de prix sont du code métier, écrit en Rust dans `../guest/` et livré en
+-- WebAssembly dans `ext/tarifs.wasm`.
+
+table listings (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  reference text not null,
+  title text not null,
+  base_cents int not null,
+  season text not null,
+  unique (owner, reference)
+);
+
+table quotes (
+  id id primary key,
+  owner id not null default session.user_id references auth_user(id) on delete cascade,
+  listing_id id not null references listings(id) on delete cascade,
+  nights int not null,
+  guests int not null,
+  total_cents int not null,
+  created_at timestamp not null default now()
+);
+
+-- Le code métier : trois fonctions du module, avec leurs types. Lingot
+-- contrôle à la vérification que le module les exporte ainsi, et qu'il
+-- n'importe rien (ni horloge, ni fichier, ni réseau).
+extern function quote(base_cents int, nights int, guests int, season text) returns int
+  from "tarifs.wasm";
+extern function parse_feed(csv text) returns json
+  from "tarifs.wasm";
+extern function stress(kind int) returns int
+  from "tarifs.wasm";
+
+view my_listings() as
+  select l.id, l.reference, l.title, l.base_cents, l.season
+  from listings l
+  where l.owner = session.user_id
+  order by l.reference
+  limit 200;
+
+view my_quotes() as
+  select q.id, q.listing_id, q.nights, q.guests, q.total_cents, q.created_at
+  from quotes q
+  where q.owner = session.user_id
+  order by q.id desc
+  limit 50;
+
+-- (i) Calcul pur dans une action : le prix vient du module, la lecture et
+-- l'écriture restent dans la source, sous la règle d'accès.
+action quote_stay(listing_id id, nights int, guests int) as
+begin
+  let base = select l.base_cents from listings l
+             where l.id = :listing_id and l.owner = session.user_id;
+  let season = select l.season from listings l
+               where l.id = :listing_id and l.owner = session.user_id;
+  check :base is not null else 'unknown_listing' status 404;
+  -- Après le `check`, `:base` et `:season` existent ; `coalesce` le dit au typage.
+  let total = quote(coalesce(:base, 0), :nights, :guests, coalesce(:season, 'mid'));
+  check :total >= 0 else 'out_of_range';
+  let quote_id = insert into quotes (listing_id, nights, guests, total_cents)
+                 values (:listing_id, :nights, :guests, :total) returning id;
+  return :quote_id as id, :total as total_cents;
+end;
+
+-- (ii) Transformation de flux : le module lit le CSV du partenaire et rend
+-- un document JSON ; l'insertion est un `json_each` ordinaire.
+action import_feed(csv text) as
+begin
+  let doc = parse_feed(:csv);
+  check :doc is not null else 'bad_feed';
+  insert into listings (reference, title, base_cents, season)
+    select coalesce(json_text(e.value, '/reference'), ''),
+           coalesce(json_text(e.value, '/title'), ''),
+           coalesce(json_int(e.value, '/base_cents'), 0),
+           coalesce(json_text(e.value, '/season'), 'mid')
+    from json_each(:doc, '') e
+    on conflict (owner, reference) do update
+      set title = excluded.title, base_cents = excluded.base_cents, season = excluded.season;
+end;
+
+-- Essai des bornes : l'action écrit une ligne, puis le module tourne sans
+-- fin (1), réclame de la mémoire sans fin (2) ou panique (3). L'action est
+-- défaite : la ligne n'existe pas.
+action try_stress(kind int) as
+begin
+  insert into listings (reference, title, base_cents, season)
+    values ('stress', 'Never written', 0, 'mid');
+  let done = stress(:kind);
+  return :done as done;
+end;
+
+policy my_listings: authenticated;
+policy my_quotes: authenticated;
+policy quote_stay: authenticated;
+policy import_feed: authenticated;
+policy try_stress: authenticated;
+
+expose view my_listings as get "/api/listings";
+expose view my_quotes as get "/api/quotes";
+expose action quote_stay as post "/api/quotes" status 201;
+expose action import_feed as post "/api/feed";
+expose action try_stress as post "/api/stress";
+
+page "/login" () render "login.html";
+page "/signup" () render "signup.html";
+page "/" ()
+  load listings = my_listings()
+  load quotes = my_quotes()
+  render "home.html";

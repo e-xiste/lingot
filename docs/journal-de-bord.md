@@ -888,3 +888,97 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **M2 et m7, faits** : `storage verify` nomme table, ligne, colonne et fichier ; `restore` remplace un objet d'empreinte fausse ; `backup --skip-damaged` (code de sortie 2, `backup_partial`).
   - Écart : G3 et M1 sont dans le même commit, les deux réécrivent `serve.rs`.
 - **Reportés à la refonte** : M1 côté S3, m2, m6, m8, m9. **Non fait** : export partiel.
+
+## Point d'extension serveur : étude et prototype (10 décembre 2026)
+
+- **Fait** :
+  - Étude `docs/09-point-d-extension.md` : quatre formes comparées, d'abord sur les quatre points de la boussole ; trois cas d'usage ; plan en cinq tranches ; cinq questions.
+  - Prototype de la forme recommandée, des fonctions typées en WebAssembly : crate `lingot-ext`, déclaration `extern function`, codes E0550 à E0553, appel `let v = f(args);` dans la transaction d'une action, bornes de carburant, de mémoire et de résultat, bloc des modules dans `lingot access`.
+  - Exemple `examples/extension/` : tarification à règles et import d'un flux CSV ; source du module dans `guest/`, module construit dans `app/ext/`.
+- **Mesures** (machine de développement, mode optimisé) :
+  - Binaire `lingot` : 11 231 840 → 12 787 264 octets (+1,5 Mo).
+  - Appel court : 9 à 12 µs, instance neuve à chaque appel. Action complète avec un appel, sans `fsync` : 58 µs, 17 000 par seconde.
+  - Flux CSV de 500 lignes : 7,7 à 10 ms dans le module (0,3 ms en natif) ; action d'import durable, 43 ms.
+  - Boucle de l'agent : tests natifs du code métier 0,25 s, module reconstruit en 0,6 s, `lingot check` de l'exemple en 10 à 30 ms.
+  - `wasmtime` 47.0.4, pour comparaison : +10,3 Mo, 3 min 41 s de compilation à froid, flux en 0,6 à 0,9 ms, chargement du module en 55 à 120 ms.
+- **Vérifications** : par HTTP sur le binaire optimisé, boucle sans fin et allocation sans fin rendent 400 `too_costly`, une panique rend 500 `extension_failed`, et aucune ligne n'est écrite.
+- **Écarts** : ajout au langage (`extern function`), marqué prototype dans la spécification. Appel sur le fil d'écriture. Pas d'appel dans une vue, pas de fichier en entrée ni en sortie, `json` limité à 64 Kio. Le troisième cas d'usage (document généré) reste sur le papier.
+- **Questions ouvertes** : les cinq questions de `docs/09-point-d-extension.md`. Les audits de `wasmi` et son emploi en production sont cités de mémoire et restent à vérifier. Le chemin d'un formulaire HTML n'a pas été éprouvé avec les deux codes d'erreur de l'appel.
+
+## Point d'extension serveur : livraison (10 décembre 2026)
+
+- **Fait** :
+  - Prototype (`worktree-agent-a2419a76c4506d852`) fusionné dans `main` ; conflits résolus, aucune ligne de `main` perdue (contrôlé : la fusion n'en retire aucune).
+  - Défaut du prototype corrigé : un appel d'extension dont les arguments ne dépendent que de l'entrée de l'action se fait avant la transaction, hors du fil d'écriture (`lingot_exec::ext::prepare`, drapeau `early` posé par `lingot check`, affiché par `lingot explain`). Les autres appels restent dans la transaction.
+  - Carburant compté par action (100 millions avant la transaction, autant dedans), plus par appel.
+  - Empreinte des modules : `ext/modules.lock` écrit par `lingot check` et l'outil `lingot_check`, contrôlé par `lingot serve` (E0554).
+  - Tests des bornes : module d'essai `crates/lingot-ext/fixtures/bornes.wasm` (source à côté) ; boucle, mémoire, récursion, résultat trop gros, panique, lecture hors mémoire, division par zéro, `json` invalide, module absent, tronqué, altéré, signature fausse.
+  - Documentation : recettes MCP `extensions` (1 989 octets) et `extensions-module` (1 971 octets), fiches E0550 à E0554, renvoi dans `spec.md` (19 496 octets) ; `docs/02`, `docs/09` ; site (Avancement, Le langage, Commandes, fr et en).
+- **Mesures** (binaire optimisé, 8 cœurs, machine chargée par d'autres travaux ; quatre clients sur un module de 65 à 75 ms, quatre autres en écriture simple, 10 s) :
+  - Écritures simples sans module lent : 484 à 550 par seconde, médiane 6,8 à 7,6 ms.
+  - Avant (préparation désactivée, comportement du prototype) : 16 par seconde, médiane 260 ms, 99e centile 280 ms.
+  - Après : 472 à 473 par seconde, médiane 7,7 à 7,8 ms, 99e centile 16 à 17,7 ms ; appels lents : 15,6 → 49,5 à 52,1 par seconde.
+  - Témoin (argument lu dans une table, appel dans la transaction) : 15 par seconde, médiane 264 ms.
+  - Budget de carburant épuisé par une boucle serrée : 75 à 80 ms par HTTP.
+  - Binaire `lingot` optimisé : 13 368 176 octets.
+- **Écarts** :
+  - Ajout au langage : aucun depuis le prototype ; un code d'erreur de plus (E0554), levé par `lingot serve` et non par `lingot check`.
+  - `lingot check` écrit désormais un fichier (`ext/modules.lock`) quand l'application a un module.
+  - Le carburant par action est plus strict que le prototype (par appel) : décision à confirmer par le porteur du projet, voir `docs/08-decisions.md`.
+  - Trois tests existants modifiés délibérément (détail dans `docs/08-decisions.md`).
+  - Le module de l'exemple n'a pas été touché : un test du prototype fixe la liste de ses exports ; les fonctions d'essai vivent dans un module à part.
+- **Questions ouvertes** :
+  - Un appel nourri par une lecture retient encore le fil d'écriture (un budget par action). Faut-il aller plus loin (relecture optimiste), ou la borne suffit-elle ?
+  - Bornes réglables par déclaration, kit de module (`lingot ext new`), fichiers en entrée et en sortie, appel dans une vue : tranches suivantes de `docs/09-point-d-extension.md`.
+  - Non éprouvé : un agent neuf avec la seule documentation MCP ; une attaque du testeur ; `lingot dev` qui recharge sur `ext/` (pas de test de bout en bout) ; déterminisme entre architectures.
+
+## Refonte du stockage et rapport n° 60 (10 décembre 2026)
+
+**Fait, refonte.**
+- Client S3 : la signature et l'analyse XML passent à `rusty-s3` 0.12.0 sur le transport hyper/rustls déjà présent. `object_store` 0.14.2 pesée et écartée (+ 5,0 Mo et + 150 s de construction contre + 0,7 Mo et + 10 s ; elle refuse de signer `content-length`).
+- Téléchargement avec un seau : règle jugée, puis `302` vers une adresse signée (`[storage] signed_url_seconds`, 60 s par défaut), type et disposition dans la signature, origine du seau dans la politique de contenu.
+- Envoi direct : module `upload` (2 481 octets), admission avant signature, `PUT` signé pour la taille exacte, confirmation par jeton à usage unique, copie sous un nom tiré par le serveur, taille et type relus sur la copie. Repli par le relais sans JavaScript.
+- Points reportés du rapport n° 59 : M1 et G3 côté S3 disparus (le serveur ne sert plus ces octets), m2, m6, m8, m9 faits.
+
+**Fait, rapport n° 60.** G1 (un objet part avec sa dernière référence), G2 (retraits concurrents, verrou inversé), M1 (part des places libres, lectures et vérifications bornées, tampon de connexion à 128 Kio), M2 (tampon d'émission borné pour un envoi en volume, délai doublé), m9 à m13.
+
+**Mesures.**
+- Binaire : 11 738 776 → 12 742 872 octets à la refonte, 12 748 192 avec le rapport n° 60 ; construction à froid 3 min 31 → 3 min 58.
+- 500 Mio vers MinIO local, avant → après : processeur du serveur 2,37 s → 0,00 s à l'envoi, 2,45 s → 0,00 s à la lecture ; mémoire inchangée (15 Mio).
+- Outils du testeur rejoués sur le binaire corrigé : voir le tableau de l'entrée « Rapport n° 60 » de `docs/08-decisions.md`.
+
+**Écarts.**
+- Deux essais existants changés délibérément, la règle ayant changé : `crates/lingot-cli/tests/rapport_59.rs` (sauvegarde partielle : code 2 au lieu de 0 pour `verify-backup` et `restore`) et `crates/lingot-web/tests/objects.rs` (`the_collector_removes_only_unreferenced_objects` : l'objet d'une ligne supprimée part avant le ramasse-miettes ; l'essai le remet comme un reste d'envoi abandonné).
+- Pas d'envoi en plusieurs parties, alors que la décision de principe en parlait : un `PUT` par fichier, 4 Gio au plus.
+- Le premier binaire reconstruit ne corrigeait pas G1 alors que l'essai Rust passait : le signal de retrait était posé à la construction de l'application, hors du moteur asynchrone dans `lingot serve`. Il est posé au démarrage du service. Trouvé en rejouant `g2churn.py`.
+
+**Questions ouvertes.**
+- M1 : la borne des téléchargements reste épuisable avec une cinquantaine d'adresses ; faut-il une borne par /24, ou dire que le disque local n'est pas fait pour un service public de fichiers ?
+- M2 : le tampon d'émission borné limite le débit d'un gros téléchargement local sur une liaison longue. Sans `unsafe`, `rustix` ne donne pas la file d'émission.
+- Envoi direct : parties multiples, fournisseurs hors S3, essai sur un vrai fournisseur avec une règle CORS restrictive.
+- Messages de `lingot import` : forme `fichier:ligne: code`, pas `error[...]` et `fix:`.
+
+## Rapport n° 60 : modules client, carte et composants, après l'attaque du testeur (10 décembre 2026)
+
+Constats de stockage (G1, G2, M1, M2, m9 à m13) : traités à part, pas ici.
+
+**Modules client et carte.**
+- **M3, fait** : `Vary: X-Lingot-Data` sur la page et sur la réponse de données ; le chargeur relit sous `?_data=1` ; la réponse de données reste `no-store`.
+- **M4 et m7, faits** : `client/*.js` est lu comme du JavaScript. E0547 ne refuse plus que l'`import` d'un autre fichier, avec ligne et colonne ; `eval`, `Function`, `import()` et un minuteur en chaîne deviennent des notes de `lingot check` et de `lingot access`. `export { f as default }` admis.
+  - Mesure : onze bibliothèques réelles lues jusqu'au bout sans refus (d3 7.8.5 et 7.9, lodash, jQuery, moment, Vue, Chart.js ×2, DOMPurify, Quill, un analyseur UMD). Avant : `d3.min.js` refusé.
+- **M5, fait** : `<meta name="viewport">` posé avant `</head>` par le vérificateur quand le gabarit ne l'écrit pas, avec ou sans `[ui]`. `examples/notes/` non modifié.
+- **m1, fait** : `lingot.act` vers une action qu'aucun hôte ne nomme, ou intégrée : `403 not_declared` ; `lingot access` dit que la liste n'est pas un confinement.
+- **m2, fait** : `form-action 'self'` (plus les cibles littérales externes des gabarits) et `base-uri 'none'` sur les pages à module.
+- **m3, fait** : E0521 donne les deux plafonds à écrire en une fois.
+- **m4, fait** : coordonnée littérale ou typée jugée à la vérification (E0546) ; valeur de la base hors bornes : message dans la console.
+- **m5, fait** : tout refus rendu à un module est du JSON avec `code` ; le 401 après connexion par module disparaît avec m1.
+- **m6, fait** : `returns one` sans ligne vaut `null`.
+- **m8, fait** : message propre aux apostrophes en TOML ; colonnes envoyées listées par `lingot access` ; page suivante dans la recette.
+- Poids : chargeur 2 264 octets (1 093 compressés), module de la carte 8 088 (3 325).
+
+**Composants (commit `8da28c0`).** M6 à M9 faits et vérifiés (essais K1 et K2 dans Chrome, `rapport_60_ui`) ; m14 à m16, m19, m23 faits ; m17, m18, m20, m22 faits en partie (voir la décision) ; m21 fait, non vérifié sous Safari.
+
+**Écarts.**
+- Trois essais changés délibérément (`client_modules.rs` de `lingot-check` et de `lingot-web`, `ui_stylesheet.rs`) : voir `docs/08-decisions.md`.
+- `lingot-actions` ne confine pas le code d'un module, et ne le peut pas : c'est dit, pas corrigé.
+- Le lecteur de JavaScript est une heuristique (expression régulière ou division) : il ne refuse jamais sur une lecture incertaine.

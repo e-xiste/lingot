@@ -135,6 +135,16 @@ impl Server {
                 return tool_error(&format!("cannot read `{path}`: {e}"));
             }
         };
+        // Modules d'extension : même enregistrement que `lingot check`, que
+        // `lingot serve` contrôle (E0554).
+        if let Some(p) = &res.program
+            && let Err(e) = lingot_check::ext::record_lock(Path::new(path), p)
+        {
+            return tool_error(&format!(
+                "cannot record the extension modules in `{}`: {e}",
+                lingot_check::ext::LOCK_FILE
+            ));
+        }
         let codes: Vec<String> = res.errors.iter().map(|e| json_str(e.code)).collect();
         self.log("tool", "lingot_check", &format!(",\"codes\":[{}]", codes.join(",")));
         let shown: Vec<String> = res.errors.iter().take(MAX_ERRORS).map(|e| e.to_json()).collect();

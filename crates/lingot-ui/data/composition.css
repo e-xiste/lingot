@@ -226,13 +226,11 @@ a.ui-chip:hover {
     display: flex;
     align-items: center;
     justify-content: center;
-    flex-shrink: 0;
     min-width: dt('inputgroup.addon.min.width');
     padding: dt('inputgroup.addon.padding');
     background: dt('inputgroup.addon.background');
     color: dt('inputgroup.addon.color');
     border-block: 1px solid dt('inputgroup.addon.border.color');
-    white-space: nowrap;
 }
 
 .ui-inputgroup > span:first-child,
@@ -245,7 +243,6 @@ a.ui-chip:hover {
 }
 
 .ui-inputgroup > .ui-button {
-    flex-shrink: 0;
     border-radius: 0;
 }
 
@@ -320,6 +317,10 @@ a.ui-chip:hover {
     font-weight: dt('floatlabel.font.weight');
     line-height: 1;
     pointer-events: none;
+    max-width: calc(100% - 2 * dt('floatlabel.position.x'));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     transition-property: top, transform, font-size, color, background;
     transition-timing-function: ease;
     transition-duration: dt('floatlabel.transition.duration');
@@ -392,6 +393,10 @@ a.ui-chip:hover {
     font-weight: dt('iftalabel.font.weight');
     line-height: 1;
     pointer-events: none;
+    max-width: calc(100% - 2 * dt('iftalabel.position.x'));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .ui-iftalabel > :is(input, textarea, select) {
@@ -537,8 +542,10 @@ a.ui-chip:hover {
     border-radius: 0;
 }
 
-.ui-selectbutton > label + label {
-    margin-inline-start: -1px;
+/* La marge négative est en fin de libellé : le premier d'une seconde rangée
+   ne sort pas du groupe (rapport n° 60, m23). */
+.ui-selectbutton > label:not(:last-of-type) {
+    margin-inline-end: -1px;
 }
 
 .ui-selectbutton > label:first-of-type {
@@ -697,7 +704,9 @@ a.ui-chip:hover {
    Un bouton dans un `<form>` du groupe compte comme un enfant. */
 .ui-buttongroup {
     display: inline-flex;
-    flex-wrap: nowrap;
+    /* Rapport n° 60, M9 : des libellés longs passent à la ligne. */
+    flex-wrap: wrap;
+    max-width: 100%;
     vertical-align: middle;
 }
 
@@ -747,6 +756,14 @@ a.ui-chip:hover {
     transform-origin: 100% 0;
     margin: 0;
     outline: dt('overlaybadge.outline.width') solid dt('overlaybadge.outline.color');
+    /* Un compte, pas un texte : coupé au-delà (rapport n° 60, M9). */
+    display: inline-block;
+    max-width: 3rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    line-height: dt('badge.height');
+    text-align: center;
 }
 
 .ui-overlaybadge > .ui-badge:dir(rtl) {
@@ -768,7 +785,9 @@ a.ui-chip:hover {
     background: dt('button.primary.background');
     color: dt('button.primary.color');
     border-radius: 50%;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+    /* Ombre portée par `filter` : `box-shadow` reste au halo de focus des
+       thèmes qui en ont un (rapport n° 60, M7). */
+    filter: drop-shadow(0 4px 6px rgb(0 0 0 / 0.2));
     text-decoration: none;
 }
 
@@ -777,7 +796,7 @@ a.ui-chip:hover {
 }
 
 .ui-scrolltop:focus-visible {
-    outline: 2px solid dt('button.primary.focus.ring.color');
+    outline: 2px solid dt('focus.ring.color');
     outline-offset: 2px;
 }
 
@@ -1026,7 +1045,10 @@ a.ui-chip:hover {
 
     .ui-datatable-stack > tbody > tr > td[data-label] {
         display: grid;
-        grid-template-columns: minmax(6rem, 40%) 1fr;
+        /* Rapport n° 60, M9 : un libellé ou une valeur d'un seul mot long
+           se coupe dans sa colonne au lieu de chevaucher l'autre. */
+        grid-template-columns: 40% minmax(0, 1fr);
+        overflow-wrap: anywhere;
         justify-items: start;
         align-items: center;
         gap: 0.75rem;
@@ -1047,4 +1069,45 @@ a.ui-chip:hover {
 
 .ui-inputtext[type='time']::-webkit-calendar-picker-indicator:hover {
     opacity: 1;
+}
+
+/* Rapport n° 60, M9 : une donnée longue sans espace (un nom saisi, une
+   adresse) se coupe dans le composant au lieu d'élargir la page. Les
+   boutons d'un groupe, d'une barre ou d'un champ composé rétrécissent ;
+   ailleurs un bouton garde sa largeur (rapport n° 48). */
+.ui-chip,
+.ui-tag,
+.ui-tree,
+.ui-timeline,
+.ui-togglebutton,
+.ui-selectbutton,
+.ui-fieldset > legend,
+.ui-panel > header,
+.ui-toolbar,
+.ui-buttongroup,
+.ui-inputgroup,
+div.ui-divider {
+    overflow-wrap: anywhere;
+}
+
+.ui-fieldset > legend,
+.ui-selectbutton > legend {
+    max-width: 100%;
+}
+
+/* `fit-content` : un bouton ou un choix ne rétrécit pas sous son texte
+   (`fluid` partage la largeur à parts égales, et `anywhere` seul serrait
+   « Monday » lettre par lettre), sauf si ce texte dépasse la place : il se
+   coupe alors. */
+.ui-selectbutton > label,
+.ui-toolbar .ui-button,
+.ui-buttongroup .ui-button {
+    min-width: fit-content;
+}
+
+/* Un champ composé tient sur une ligne : son bouton cède de la place. */
+.ui-panel > header > *,
+.ui-toolbar > div,
+.ui-inputgroup > .ui-button {
+    min-width: 0;
 }

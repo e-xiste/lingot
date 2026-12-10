@@ -1,0 +1,22 @@
+[package]
+name = "lingot-ext"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# Interpréteur WebAssembly en Rust pur : le bac à sable des fonctions
+# d'extension (`extern function`). Sans `wat` (texte) ni `simd`. `deterministic` :
+# NaN canoniques, pour qu'un appel rende les mêmes octets sur toute machine.
+# `portable-dispatch` : la boucle d'interprétation est une vraie boucle. Sans
+# lui, wasmi enchaîne ses instructions par des appels terminaux que LLVM
+# n'est pas tenu d'optimiser : en profil `dev`, une boucle du module
+# débordait la pile du serveur (mesuré le 10 décembre 2026).
+wasmi = { version = "2.0.5", default-features = false, features = ["std", "validate", "deterministic", "portable-dispatch"] }
+# Empreinte d'un module, affichée par `lingot access`. Même version que
+# lingot-store.
+sha2 = "0.11"

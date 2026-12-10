@@ -164,6 +164,28 @@ fn main() -> ExitCode {
                     }
                 }
                 let sheet_text = sheet_text + &client_text;
+                // Modules d'extension : leur empreinte est enregistrée,
+                // `lingot serve` ne sert que ceux-là (E0554).
+                let modules = match lingot_check::ext::record_lock(Path::new(app), &p) {
+                    Ok(n) => n,
+                    Err(e) => {
+                        eprintln!(
+                            "lingot: cannot record the extension modules in `{}`: {e}\n  fix: make the `ext/` folder writable; `lingot serve` refuses a module whose fingerprint is not recorded",
+                            lingot_check::ext::LOCK_FILE
+                        );
+                        return ExitCode::from(2);
+                    }
+                };
+                let sheet_text = match modules {
+                    0 => sheet_text,
+                    n => {
+                        sheet_json.push_str(&format!(",\"extension_modules\":{n}"));
+                        format!(
+                            "{sheet_text}, {n} extension module(s) recorded in {}",
+                            lingot_check::ext::LOCK_FILE
+                        )
+                    }
+                };
                 if json {
                     println!(
                         "{{\"ok\":true,\"total\":0,\"errors\":[],\"tables\":{},\"views\":{},\"actions\":{},\"pages\":{},\"routes\":{}{sheet_json}}}",
@@ -379,7 +401,13 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
     let run = || -> Result<bool, String> {
         let program = lingot_web::load_program(Path::new(app))?;
         let _lock = lingot_web::data_lock(&program)?;
-        let store = lingot_web::open_store(&program)?;
+        // L'usage se lit dans la base : les clés d'un seau ne sont exigées
+        // que pour ce qui lui parle (`gc`, `verify`).
+        let store = if what.is_empty() {
+            lingot_web::open_store_unkeyed(&program)?
+        } else {
+            lingot_web::open_store(&program)?
+        };
         let objects = store.objects();
         match what {
             "" => {
