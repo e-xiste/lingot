@@ -497,6 +497,9 @@ pub const COMPONENTS: &[Component] = &[
             // éditables, une par formulaire `ui="form"`, au clavier comme un
             // tableur ; module servi par Lingot.
             ("editable", &[("editable", "ui-datatable-editable")]),
+            // Tranche 5 (10 décembre 2026) : sous 40rem, une carte par
+            // ligne, chaque cellule précédée de son `data-label`.
+            ("stack", &[("stack", "ui-datatable-stack")]),
         ],
         control: false,
         about: "data table: a `<table>` whose rows come from `{{#each <load>.rows}}`; `<th ui=\"sort <column>\">` makes a column sortable; `editable`: a spreadsheet of cell forms",
@@ -598,6 +601,198 @@ pub const COMPONENTS: &[Component] = &[
         control: false,
         about: "side navigation, a named `<nav>` of links (current one `aria-current=\"page\"`), with `<p>` headings and `<hr>` separators",
     },
+    // Tranche 5 (10 décembre 2026) : composants de mise en page et de
+    // formulaire d'ExhaustiveUI en HTML natif, sans script.
+    Component {
+        name: "divider",
+        elements: &["hr", "div"],
+        input_types: &[],
+        base: &["ui-divider"],
+        groups: &[
+            ("layout", &[("vertical", "ui-divider-vertical")]),
+            (
+                "type",
+                &[("dashed", "ui-divider-dashed"), ("dotted", "ui-divider-dotted")],
+            ),
+            ("align", &[("start", "ui-divider-start"), ("end", "ui-divider-end")]),
+        ],
+        control: false,
+        about: "separator: an `<hr>`, or a `<div>` whose short text sits between two lines (`align start|end`)",
+    },
+    Component {
+        name: "fieldset",
+        elements: &["fieldset"],
+        input_types: &[],
+        base: &["ui-fieldset"],
+        groups: &[],
+        control: false,
+        about: "group of fields with a frame, a `<fieldset>` whose first child is its `<legend>`",
+    },
+    Component {
+        name: "panel",
+        elements: &["section", "div", "article", "aside"],
+        input_types: &[],
+        base: &["ui-panel"],
+        groups: &[],
+        control: false,
+        about: "framed section whose first child is a `<header>` (a title, actions), then content and an optional `<footer>`",
+    },
+    Component {
+        name: "chip",
+        elements: &["span", "a", "li"],
+        input_types: &[],
+        base: &["ui-chip"],
+        groups: &[],
+        control: false,
+        about: "rounded pill holding an image or avatar, an icon, a text, and a remove button if wanted (a `<form>` with a named `<button>`)",
+    },
+    Component {
+        name: "inputgroup",
+        elements: &["div", "span"],
+        input_types: &[],
+        base: &["ui-inputgroup"],
+        groups: &[],
+        control: false,
+        about: "a `ui` field joined with addons (`<span>` text or icon) and buttons: `€`, `https://`, a search button",
+    },
+    Component {
+        name: "iconfield",
+        elements: &["span", "div"],
+        input_types: &[],
+        base: &["ui-iconfield"],
+        groups: &[],
+        control: false,
+        about: "a decorative icon inside a `ui=\"input\"`, before it or after it (the order of the two children)",
+    },
+    Component {
+        name: "floatlabel",
+        elements: &["label"],
+        input_types: &[],
+        base: &["ui-floatlabel"],
+        groups: &[("variant", &[("in", "ui-floatlabel-in"), ("on", "ui-floatlabel-on")])],
+        control: false,
+        about: "label inside an empty field that moves up when the field has the focus or a value: `<label ui=\"floatlabel\">` holding the field, then a `<span>` text",
+    },
+    Component {
+        name: "iftalabel",
+        elements: &["label"],
+        input_types: &[],
+        base: &["ui-iftalabel"],
+        groups: &[],
+        control: false,
+        about: "small label always shown inside the top of the field: `<label ui=\"iftalabel\">` holding the field, then a `<span>` text",
+    },
+    Component {
+        name: "slider",
+        elements: &["input"],
+        input_types: &["range"],
+        base: &["ui-slider"],
+        groups: &[("fluid", &[("fluid", "ui-slider-fluid")])],
+        control: true,
+        about: "slider, a native `<input type=\"range\" min max step>` in the primary color; arrows and Page Up/Down move it",
+    },
+    Component {
+        name: "selectbutton",
+        elements: &["fieldset"],
+        input_types: &[],
+        base: &["ui-selectbutton"],
+        groups: &[("fluid", &[("fluid", "ui-selectbutton-fluid")])],
+        control: false,
+        about: "segmented buttons: a `<fieldset>`, its `<legend>`, then `<label>`s each holding a radio button (one choice) or a check box (several) and its text",
+    },
+    Component {
+        name: "togglebutton",
+        elements: &["label"],
+        input_types: &[],
+        base: &["ui-togglebutton"],
+        groups: &[(
+            "size",
+            &[("small", "ui-togglebutton-sm"), ("large", "ui-togglebutton-lg")],
+        )],
+        control: false,
+        about: "a check box shown as a button that stays pressed: `<label ui=\"togglebutton\"><input type=\"checkbox\" name=\"bold\"> Bold</label>`",
+    },
+    Component {
+        name: "listbox",
+        elements: &["select"],
+        input_types: &[],
+        base: &["ui-listbox"],
+        groups: &[("fluid", &[("fluid", "ui-listbox-fluid")])],
+        control: true,
+        about: "list of options always open, a native `<select size=\"n\">` or `<select multiple>`",
+    },
+    Component {
+        name: "timeline",
+        elements: &["ol", "ul"],
+        input_types: &[],
+        base: &["ui-timeline"],
+        groups: &[("layout", &[("horizontal", "ui-timeline-horizontal")])],
+        control: false,
+        about: "events in order, an `<ol>` of `<li>`, each starting with its `<time>` if wanted; markers and line drawn in CSS",
+    },
+    Component {
+        name: "buttongroup",
+        elements: &["div"],
+        input_types: &[],
+        base: &["ui-buttongroup"],
+        groups: &[],
+        control: false,
+        about: "buttons joined in a named group (`role=\"group\"`); with a button that opens a `ui=\"menu\"`, a split button",
+    },
+    Component {
+        name: "overlaybadge",
+        elements: &["span"],
+        input_types: &[],
+        base: &["ui-overlaybadge"],
+        groups: &[],
+        control: false,
+        about: "a `ui=\"badge\"` set on the corner of an icon or an avatar",
+    },
+    Component {
+        name: "scrolltop",
+        elements: &["a"],
+        input_types: &[],
+        base: &["ui-scrolltop"],
+        groups: &[],
+        control: false,
+        about: "round link fixed in the corner back to the top of the page (`href=\"#top\"`, set by Lingot), shown once the page is scrolled",
+    },
+    Component {
+        name: "scrollpanel",
+        elements: &["div", "section"],
+        input_types: &[],
+        base: &["ui-scrollpanel"],
+        groups: &[],
+        control: false,
+        about: "named region that scrolls, reachable with the keyboard; height by a class (`max-h-64`), 20rem at most otherwise",
+    },
+    Component {
+        name: "toolbar",
+        elements: &["div", "header"],
+        input_types: &[],
+        base: &["ui-toolbar"],
+        groups: &[],
+        control: false,
+        about: "bar of commands in groups (`<div>` children, start and end); a layout, without the arrow-key model of an APG toolbar",
+    },
+    Component {
+        name: "carousel",
+        elements: &["ul", "ol"],
+        input_types: &[],
+        base: &["ui-carousel"],
+        groups: &[("width", &[("wide", "ui-carousel-wide")])],
+        control: false,
+        about: "named list that scrolls sideways, each `<li>` snapping to the edge (`wide`: one at a time); arrows scroll it once focused",
+    },
+    Component {
+        name: "tree",
+        elements: &["ul"],
+        input_types: &[],
+        base: &["ui-tree"],
+        groups: &[],
+        control: false,
+        about: "nested lists: a branch is a `<details>` whose `<summary>` names it, a leaf a link or a `<span>`; the current one `aria-current`",
+    },
 ];
 
 /// Composants dont le premier mot après le nom est un argument : la colonne
@@ -650,12 +845,10 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("confirm", "dialog"),
     ("navbar", "sidenav"),
     ("pill", "tag rounded"),
-    ("chip", "tag"),
     ("alert", "message"),
     ("datepicker", "input calendar"),
     ("date", "input calendar"),
     ("calendar", "input calendar"),
-    ("panel", "card"),
     ("fileupload", "file"),
     ("upload", "file"),
     ("autocomplete", "select filter"),
@@ -702,6 +895,35 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("emptystate", "empty"),
     ("panelmenu", "sidenav"),
     ("sidemenu", "sidenav"),
+    // Tranche 5 (10 décembre 2026).
+    ("separator", "divider"),
+    ("hr", "divider"),
+    ("checkboxgroup", "fieldset"),
+    ("radiobuttongroup", "fieldset"),
+    ("radiogroup", "fieldset"),
+    ("splitbutton", "buttongroup"),
+    ("btngroup", "buttongroup"),
+    ("inlinemessage", "message simple small"),
+    ("inputnumber", "input"),
+    ("number", "input"),
+    ("timepicker", "input"),
+    ("time", "input"),
+    ("tabmenu", "tabs"),
+    ("confirmpopup", "popover"),
+    ("progressspinner", "icon spinner spin"),
+    ("range", "slider"),
+    ("segmented", "selectbutton"),
+    ("segmentedcontrol", "selectbutton"),
+    ("togglegroup", "selectbutton"),
+    ("floatinglabel", "floatlabel"),
+    ("inputicon", "iconfield"),
+    ("backtotop", "scrolltop"),
+    ("scrolltotop", "scrolltop"),
+    ("scrollarea", "scrollpanel"),
+    ("slideshow", "carousel"),
+    ("slides", "carousel"),
+    ("treeview", "tree"),
+    ("events", "timeline"),
 ];
 
 /// Ce qu'un attribut `ui` produit.
@@ -806,6 +1028,13 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             "menu" if element == "select" && lower == "dropdown" => "select",
             t => t,
         });
+        // Tranche 5 : le champ d'heure est un `input` de `type="time"`.
+        if matches!(lower.as_str(), "time" | "timepicker") {
+            return Err((
+                format!("unknown component `{}` in `ui`", crate::shown(name)),
+                "a time is chosen in the native field: `<input ui=\"input\" type=\"time\" name=\"start\" step=\"900\">` (`step` in seconds, `min` and `max` as `HH:MM`)".into(),
+            ));
+        }
         let near = alias.or_else(|| closest(name, COMPONENTS.iter().map(|c| c.name)));
         return Err((
             format!("unknown component `{}` in `ui`", crate::shown(name)),
@@ -994,6 +1223,33 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
         }
         "tooltip" if !has("position") => classes.insert(1, "ui-tooltip-top"),
         "sort" => attrs.push(("scope", "col")),
+        // Tranche 5 (10 décembre 2026).
+        "divider" if element == "hr" && has("align") => {
+            return Err((
+                "option `start` or `end` on an `<hr ui=\"divider\">`".into(),
+                "an `<hr>` has no text to place: write `<div ui=\"divider start\">Or</div>` for a text between two lines, or remove the option".into(),
+            ));
+        }
+        "divider" if element == "div" && has("layout") => {
+            return Err((
+                "option `vertical` on a `<div ui=\"divider\">`".into(),
+                "a vertical separator has no text: write `<hr ui=\"divider vertical\">` between the items of a row (`flex`)".into(),
+            ));
+        }
+        "divider" if has("layout") => attrs.push(("aria-orientation", "vertical")),
+        "datatable" if has("stack") && has("editable") => {
+            return Err((
+                "options `stack` and `editable` exclude each other".into(),
+                "a grid edited like a spreadsheet keeps its rows and columns: remove `stack`, the table then scrolls sideways on a phone; or remove `editable` and edit each row on its own page".into(),
+            ));
+        }
+        "buttongroup" => attrs.push(("role", "group")),
+        "scrolltop" => attrs.push(("href", "#top")),
+        "scrollpanel" => {
+            attrs.push(("tabindex", "0"));
+            attrs.push(("role", "region"));
+        }
+        "carousel" => attrs.push(("tabindex", "0")),
         "skeleton" => attrs.push(("aria-hidden", "true")),
         "toast" => {
             let sev = taken.iter().find(|t| t.0 == "severity").map(|t| t.1);

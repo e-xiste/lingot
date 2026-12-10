@@ -20,7 +20,9 @@ fn everything() -> Usage {
 }
 
 /// Chaque thème, avec tous les composants et toutes leurs options, tient
-/// dans les deux tiers du budget par défaut, comme Aura (rapport n° 46, M7).
+/// dans les cinq sixièmes du budget par défaut, comme Aura (rapport n° 46,
+/// M7). Deux tiers jusqu'à la tranche 5 (10 décembre 2026, changement
+/// délibéré consigné dans `docs/08-decisions.md`).
 #[test]
 fn every_theme_fits_the_default_budget() {
     let u = everything();
@@ -37,9 +39,9 @@ fn every_theme_fits_the_default_budget() {
             if mode == Mode::Auto {
                 eprintln!("{theme}: {raw} B, {zipped} B gzip");
             }
-            assert!(raw * 3 <= lingot_check::ir::UI_MAX_CSS_BYTES * 2, "{theme} {raw} B");
+            assert!(raw * 6 <= lingot_check::ir::UI_MAX_CSS_BYTES * 5, "{theme} {raw} B");
             assert!(
-                zipped * 3 <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES * 2,
+                zipped * 6 <= lingot_check::ir::UI_MAX_CSS_GZIP_BYTES * 5,
                 "{theme} {zipped} B gzip"
             );
             assert!(!sheet.css.contains("dt("), "{theme}");

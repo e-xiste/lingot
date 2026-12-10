@@ -20,6 +20,7 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 <li><a href="#overlays">Superpositions</a><ul><li><a href="#dialog">Dialogue</a></li><li><a href="#drawer">Tiroir</a></li><li><a href="#menu">Menu</a></li><li><a href="#popover">Popover</a></li><li><a href="#tooltip">Infobulle</a></li></ul></li>
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Onglets</a></li><li><a href="#tabs-nav">Onglets de liens</a></li><li><a href="#accordion">Accordéon</a></li><li><a href="#breadcrumb">Fil d'Ariane</a></li><li><a href="#steps">Étapes</a></li><li><a href="#sidenav">Menu latéral</a></li></ul></li>
 <li><a href="#data">Données</a><ul><li><a href="#datatable">Tableau, tri, pages</a></li><li><a href="#datatable-editable">Tableau éditable</a></li><li><a href="#empty">État vide</a></li><li><a href="#skeleton">Squelette</a></li><li><a href="#card">Carte</a></li></ul></li>
+<li><a href="#layout">Mise en page et choix</a><ul><li><a href="#divider">Séparateur</a></li><li><a href="#fieldset">Groupe de champs</a></li><li><a href="#panel">Panneau</a></li><li><a href="#chip">Pastille</a></li><li><a href="#inputgroup">Champ composé</a></li><li><a href="#floatlabel">Libellé flottant</a></li><li><a href="#slider">Curseur, heure</a></li><li><a href="#selectbutton">Boutons à choix</a></li><li><a href="#listbox">Liste ouverte</a></li><li><a href="#timeline">Chronologie</a></li><li><a href="#toolbar">Barre d'outils</a></li><li><a href="#scrollpanel">Zone défilante</a></li><li><a href="#carousel">Carrousel</a></li><li><a href="#tree">Arbre</a></li><li><a href="#datatable-stack">Tableau empilé</a></li></ul></li>
 <li><a href="#icons">Icônes</a></li>
 <li><a href="#themes">Thèmes</a></li>
 <li><a href="#weight">Poids</a></li>
@@ -313,6 +314,122 @@ description: Les composants d'interface de Lingot rendus pour de vrai : formulai
 {{demo card}}
 <ul class="facts">
 <li><b>Élément</b> <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>, <code>&lt;li&gt;</code>. Les utilitaires de Tailwind 4 l'emportent sur le composant (<code>class="p-3"</code>).</li>
+</ul>
+
+<h2 id="layout">Mise en page et choix</h2>
+<p>Vingt composants en HTML natif, sans aucun script : leur forme est vérifiée par <code>lingot check</code>, et leur CSS, reprise d'ExhaustiveUI, n'entre dans la feuille que s'ils sont employés. Tous ensemble, ils ajoutent environ 15 Ko à la feuille (2,7 Ko compressés).</p>
+
+<h3 id="divider">Séparateur <code>divider</code></h3>
+{{demo divider}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;hr&gt;</code>, ou <code>&lt;div&gt;</code> pour un texte court entre deux traits.</li>
+<li><b>Options</b> <code>vertical</code> (sur <code>&lt;hr&gt;</code>, <code>aria-orientation</code> posé) ; <code>dashed</code> ou <code>dotted</code> ; <code>start</code> ou <code>end</code> (sur <code>&lt;div&gt;</code>).</li>
+<li><b>Vérifié</b> une option sur le mauvais élément : E0517.</li>
+</ul>
+
+<h3 id="fieldset">Groupe de champs <code>fieldset</code></h3>
+{{demo fieldset}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;fieldset&gt;</code>, sa <code>&lt;legend&gt;</code> en premier : un lecteur d'écran la dit avec chaque champ. Les noms <code>checkboxgroup</code> et <code>radiobuttongroup</code> y mènent.</li>
+<li><b>Vérifié</b> légende absente ou pas en premier : E0518.</li>
+</ul>
+
+<h3 id="panel">Panneau <code>panel</code></h3>
+{{demo panel}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;section&gt;</code>, <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code> ou <code>&lt;aside&gt;</code> : un <code>&lt;header&gt;</code> en premier (titre et actions), le contenu, un <code>&lt;footer&gt;</code> facultatif.</li>
+<li><b>Vérifié</b> en-tête absent : E0517 ; une surface sans en-tête est une <code>card</code>.</li>
+</ul>
+
+<h3 id="chip">Pastille <code>chip</code></h3>
+{{demo chip}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;span&gt;</code>, <code>&lt;a&gt;</code> ou <code>&lt;li&gt;</code> : icône ou avatar, texte, et un bouton de retrait dans un formulaire d'action.</li>
+<li><b>Vérifié</b> bouton d'icône sans nom : E0518.</li>
+</ul>
+
+<h3 id="inputgroup">Champ composé <code>inputgroup</code>, champ à icône <code>iconfield</code></h3>
+{{demo inputgroup}}
+<ul class="facts">
+<li><b>Élément</b> <code>inputgroup</code> : un seul champ <code>input</code> ou <code>select</code>, des <code>&lt;span&gt;</code> et des boutons joints. <code>iconfield</code> : une icône et un <code>input</code>, l'icône en premier pour la placer au début.</li>
+<li><b>Vérifié</b> zéro ou deux champs, icône absente : E0517.</li>
+</ul>
+
+<h3 id="floatlabel">Libellé flottant <code>floatlabel</code>, <code>iftalabel</code></h3>
+{{demo floatlabel}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;label&gt;</code> : le champ, puis son texte dans un <code>&lt;span&gt;</code>. Le texte occupe le champ vide et monte au focus ou à la saisie, en CSS seul : Lingot pose <code>placeholder=" "</code>. <code>iftalabel</code> garde le texte en haut du champ, et admet une liste et un <code>placeholder</code>.</li>
+<li><b>Options</b> <code>in</code> ou <code>on</code> (<code>floatlabel</code>).</li>
+<li><b>Vérifié</b> texte avant le champ, <code>placeholder</code> écrit, deux champs : E0517.</li>
+</ul>
+
+<h3 id="slider">Curseur <code>slider</code> et champ d'heure</h3>
+{{demo slider}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;input type="range"&gt;</code>, avec libellé. L'heure est le champ natif <code>&lt;input ui="input" type="time"&gt;</code>, <code>step</code> en secondes ; <code>timepicker</code> y mène.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Vérifié</b> bornes littérales qui ne sont pas des nombres ou des heures <code>HH:MM</code>, <code>min</code> au-dessus de <code>max</code> (curseur), valeur hors bornes, pas nul : E0517.</li>
+</ul>
+
+<h3 id="selectbutton">Boutons à choix <code>selectbutton</code>, <code>togglebutton</code></h3>
+{{demo selectbutton}}
+<ul class="facts">
+<li><b>Élément</b> <code>selectbutton</code> : un <code>&lt;fieldset&gt;</code>, sa <code>&lt;legend&gt;</code>, puis un <code>&lt;label&gt;</code> par choix, chacun un bouton radio (ou une case) sans <code>ui</code>. <code>togglebutton</code> : un <code>&lt;label&gt;</code> et sa case. Les champs natifs gardent leur clavier : flèches, Espace.</li>
+<li><b>Options</b> <code>fluid</code> ; <code>small</code> ou <code>large</code> (<code>togglebutton</code>).</li>
+<li><b>Vérifié</b> légende : E0518 ; autre chose que des <code>&lt;label&gt;</code>, champ d'un autre type : E0517.</li>
+</ul>
+
+<h3 id="listbox">Liste ouverte <code>listbox</code></h3>
+{{demo listbox}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;select size&gt;</code> ou <code>multiple</code>, avec libellé.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Vérifié</b> ni <code>size</code> de 2 au moins ni <code>multiple</code> : E0517 (une liste d'une ligne est <code>select</code>).</li>
+</ul>
+
+<h3 id="timeline">Chronologie <code>timeline</code></h3>
+{{demo timeline}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;ol&gt;</code> ou <code>&lt;ul&gt;</code> de <code>&lt;li&gt;</code>, un <code>&lt;time&gt;</code> en tête de chacun.</li>
+<li><b>Options</b> <code>horizontal</code> (défile en largeur s'il manque de place).</li>
+<li><b>Vérifié</b> autre chose qu'un <code>&lt;li&gt;</code> : E0517.</li>
+</ul>
+
+<h3 id="toolbar">Barre d'outils <code>toolbar</code>, groupe de boutons <code>buttongroup</code>, pastille superposée <code>overlaybadge</code></h3>
+{{demo toolbar}}
+<ul class="facts">
+<li><b>Élément</b> <code>toolbar</code> : deux <code>&lt;div&gt;</code>, le début et la fin ; Tab parcourt ses commandes (pas de <code>role="toolbar"</code>, qui promettrait les flèches). <code>buttongroup</code> : un <code>&lt;div&gt;</code> nommé, <code>role="group"</code> posé ; le bouton partagé (<code>splitbutton</code>) ouvre un <code>ui="menu"</code> placé après le groupe. <code>overlaybadge</code> : une icône ou un avatar, puis un <code>ui="badge"</code>.</li>
+<li><b>Vérifié</b> groupe sans nom : E0518 ; <code>role</code> écrit, pastille absente : E0517.</li>
+</ul>
+
+<h3 id="scrollpanel">Zone défilante <code>scrollpanel</code>, retour en haut <code>scrolltop</code></h3>
+{{demo scrollpanel}}
+<ul class="facts">
+<li><b>Élément</b> <code>scrollpanel</code> : <code>&lt;div&gt;</code> ou <code>&lt;section&gt;</code> nommés ; Lingot pose <code>tabindex="0"</code> et <code>role="region"</code>, pour que le clavier la fasse défiler. Hauteur par <code>max-h-*</code>. <code>scrolltop</code> : un <code>&lt;a&gt;</code> nommé, fixé en bas de la fenêtre, <code>href="#top"</code> posé ; il apparaît après défilement là où le navigateur connaît <code>animation-timeline</code>.</li>
+<li><b>Vérifié</b> sans nom : E0518 ; <code>tabindex</code> ou <code>href</code> écrits : E0517.</li>
+</ul>
+
+<h3 id="carousel">Carrousel <code>carousel</code></h3>
+{{demo carousel}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;ul&gt;</code> ou <code>&lt;ol&gt;</code> nommés, de <code>&lt;li&gt;</code> ; défilement à aimantation (<code>scroll-snap</code>), au doigt, à la molette et aux flèches une fois la liste focalisée. Ni boutons ni défilement automatique.</li>
+<li><b>Options</b> <code>wide</code> (une diapositive par largeur).</li>
+<li><b>Vérifié</b> sans nom : E0518 ; autre chose qu'un <code>&lt;li&gt;</code>, <code>tabindex</code> écrit : E0517.</li>
+</ul>
+
+<h3 id="tree">Arbre <code>tree</code></h3>
+{{demo tree}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;ul&gt;</code> ; une branche est un <code>&lt;details&gt;</code>, son <code>&lt;summary&gt;</code> en premier, qui s'ouvre par Entrée ; une feuille est un lien ou un <code>&lt;span&gt;</code>, l'actuelle <code>aria-current="page"</code>.</li>
+<li><b>Vérifié</b> branche sans <code>&lt;summary&gt;</code> en premier : E0517.</li>
+</ul>
+
+<h3 id="datatable-stack">Tableau empilé <code>datatable stack</code></h3>
+<p>Sous 40rem de large, chaque ligne devient une carte où chaque cellule montre le nom de sa colonne. Rétrécissez la fenêtre pour le voir.</p>
+{{demo datatable-stack}}
+<ul class="facts">
+<li><b>Élément</b> <code>&lt;table ui="datatable stack"&gt;</code> ; chaque <code>&lt;td&gt;</code> porte <code>data-label</code>, texte ou message (<code>{{t 'cle'}}</code>).</li>
+<li><b>Vérifié</b> cellule sans <code>data-label</code> : E0518 ; <code>stack</code> avec <code>editable</code> : E0517.</li>
 </ul>
 
 <h2 id="icons">Icônes</h2>

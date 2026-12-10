@@ -458,3 +458,158 @@
   <svg ui="icon spinner spin" aria-label="Loading"></svg>
 </div>
 </section>
+
+<section id="demo-divider">
+<div class="flex flex-col gap-2">
+<p>Notes</p>
+<hr ui="divider">
+<div ui="divider">or</div>
+<div ui="divider start dashed">Archive</div>
+<div class="flex items-center"><a href="#demo-divider">All</a><hr ui="divider vertical"><a href="#demo-divider">Pinned</a><hr ui="divider vertical dotted"><a href="#demo-divider">Archive</a></div>
+</div>
+</section>
+
+<section id="demo-fieldset">
+<form class="flex flex-col gap-4">
+<fieldset ui="fieldset" class="flex flex-col gap-3">
+  <legend>Contact</legend>
+  <label ui="label">Name <input ui="input fluid" name="name"></label>
+  <label ui="label">Email <input ui="input fluid" type="email" name="email"></label>
+</fieldset>
+</form>
+</section>
+
+<section id="demo-panel">
+<article ui="panel">
+  <header><h4 class="font-semibold">Pinned</h4><a ui="button text small" href="#demo-panel">All</a></header>
+  <p>Three pinned notes.</p>
+  <footer><a ui="button small" href="#demo-panel">Open</a></footer>
+</article>
+</section>
+
+<section id="demo-chip">
+<ul class="flex flex-wrap gap-2">
+  <li ui="chip"><svg ui="icon tag"></svg> Travel</li>
+  <li ui="chip"><span ui="avatar circle" aria-hidden="true">A</span> Ada Lovelace</li>
+  <li ui="chip">Europe <form><button><svg ui="icon times small"></svg><span class="sr-only">Remove Europe</span></button></form></li>
+</ul>
+</section>
+
+<section id="demo-inputgroup">
+<form class="flex flex-col gap-4">
+  <label ui="label" for="t5-price">Price</label>
+  <div ui="inputgroup"><span>€</span><input ui="input" id="t5-price" type="number" name="price" min="0"><span>,00</span></div>
+  <span ui="iconfield"><svg ui="icon search"></svg><input ui="input" type="search" name="q" aria-label="Search"></span>
+</form>
+</section>
+
+<section id="demo-floatlabel">
+<form class="grid gap-5 sm:grid-cols-3">
+  <label ui="floatlabel"><input ui="input fluid" name="fullname"><span>Full name</span></label>
+  <label ui="floatlabel in"><input ui="input fluid" type="email" name="email2"><span>Email</span></label>
+  <label ui="iftalabel"><select ui="select fluid" name="region"><option>Europe</option><option>Asia</option></select><span>Region</span></label>
+</form>
+</section>
+
+<section id="demo-slider">
+<form class="flex flex-col gap-4">
+  <label ui="label">Size <input ui="slider fluid" type="range" name="size" min="0" max="100" step="5" value="40"></label>
+  <div class="flex gap-4">
+    <label ui="label">Opens <input ui="input" type="time" name="opens" min="06:00" max="22:00" step="900" value="09:00"></label>
+    <label ui="label">Closes <input ui="input" type="time" name="closes" value="18:30"></label>
+  </div>
+</form>
+</section>
+
+<section id="demo-selectbutton">
+<form class="flex flex-col gap-4">
+  <fieldset ui="selectbutton">
+    <legend>View</legend>
+    <label><input type="radio" name="view" value="list" checked><svg ui="icon list"></svg> List</label>
+    <label><input type="radio" name="view" value="grid"><svg ui="icon th-large"></svg> Grid</label>
+  </fieldset>
+  <div class="flex gap-2">
+    <label ui="togglebutton"><input type="checkbox" name="bold" checked> Bold</label>
+    <label ui="togglebutton"><input type="checkbox" name="italic"> Italic</label>
+  </div>
+</form>
+</section>
+
+<section id="demo-listbox">
+<form>
+  <label ui="label">Languages
+    <select ui="listbox fluid" name="langs" multiple><option selected>C</option><option>Erlang</option><option selected>Go</option><option>Haskell</option><option>Rust</option></select>
+  </label>
+</form>
+</section>
+
+<section id="demo-timeline">
+<div class="grid gap-6 sm:grid-cols-2">
+<ol ui="timeline">
+  <li><time datetime="2026-12-01">1 December</time>Order placed</li>
+  <li><time datetime="2026-12-02">2 December</time>Shipped from Lyon</li>
+  <li><time datetime="2026-12-04">4 December</time>Delivered</li>
+</ol>
+<ol ui="timeline horizontal">
+  <li><time>9:00</time>Order placed</li>
+  <li><time>12:30</time>Shipped from Lyon</li>
+  <li><time>18:00</time>Delivered</li>
+</ol>
+</div>
+</section>
+
+<section id="demo-toolbar">
+<div ui="toolbar">
+  <div>
+    <a ui="button" href="#demo-toolbar"><svg ui="icon plus"></svg> New</a>
+    <div ui="buttongroup" aria-label="Export">
+      <a ui="button outlined" href="#demo-toolbar"><svg ui="icon download"></svg> Export</a>
+      <button ui="button outlined" popovertarget="t5-more"><svg ui="icon chevron-down"></svg><span class="sr-only">More formats</span></button>
+    </div>
+    <div ui="menu" id="t5-more"><a href="#demo-toolbar">CSV</a><a href="#demo-toolbar">JSON</a></div>
+  </div>
+  <div>
+    <a href="#demo-toolbar" class="inline-flex p-2"><span ui="overlaybadge"><svg ui="icon bell xlarge"></svg><span ui="badge danger small">3</span></span><span class="sr-only">3 notifications</span></a>
+  </div>
+</div>
+</section>
+
+<section id="demo-scrollpanel">
+<div ui="scrollpanel" class="max-h-32" aria-label="Activity">
+  <ul class="flex flex-col gap-2"><li>Ada renamed the project.</li><li>Grace added three languages.</li><li>Alan exported the table.</li><li>Ada invited Linus.</li><li>Linus opened a draft.</li><li>Grace closed the draft.</li></ul>
+</div>
+</section>
+
+<section id="demo-carousel">
+<ul ui="carousel" aria-label="Featured languages">
+  {{#each languages.rows as l}}<li ui="card"><b>{{l.name}}</b><span>{{l.year}}</span></li>{{/each}}
+</ul>
+</section>
+
+<section id="demo-tree">
+<nav aria-label="Folders">
+  <ul ui="tree">
+    <li><details open><summary>Documents</summary>
+      <ul>
+        <li><a href="#demo-tree" aria-current="page">Invoices</a></li>
+        <li><details><summary>Projects</summary><ul><li><a href="#demo-tree">Lingot</a></li><li><a href="#demo-tree">Atlas</a></li></ul></details></li>
+      </ul>
+    </details></li>
+    <li><span>Archive</span></li>
+  </ul>
+</nav>
+</section>
+
+<section id="demo-datatable-stack">
+<table ui="datatable stack striped">
+  <caption class="sr-only">Languages; on a narrow screen each row becomes a card</caption>
+  <thead><tr><th>Language</th><th class="text-right">Year</th><th>Author</th></tr></thead>
+  <tbody>
+    {{#each languages.rows as l}}
+    <tr><td data-label="Language" class="font-medium">{{l.name}}</td><td data-label="Year" class="text-right">{{l.year}}</td><td data-label="Author">{{l.creator}}</td></tr>
+    {{else}}
+    <tr><td colspan="3" ui="empty">No language.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+</section>

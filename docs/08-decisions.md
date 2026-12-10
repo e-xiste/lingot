@@ -3515,3 +3515,207 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 **Ordre.** D'abord les corrections urgentes de la réception et des quotas (production), puis cette refonte.
 
 **Face à l'objectif.** Rapidité et coût de développement : l'agent n'écrit rien de plus, la déclaration `[storage]` suffit ; côté framework, moins de code de transport à écrire et à durcir. Performance : avec un seau, le serveur ne porte plus les octets ; les téléchargements profitent du réseau du fournisseur, et les gros envois ne tiennent plus un travailleur. Capacité : fichiers au-delà de 4 Gio, vidéo, autres fournisseurs que S3. Défavorable : une fenêtre de quelques secondes après révocation, et un module JavaScript pour l'envoi direct.
+
+## Inventaire des composants d'ExhaustiveUI (10 décembre 2026)
+
+**Question du propriétaire.** ExhaustiveUI compte 136 dossiers dans `packages/styles/src` (135 composants et la base) ; Lingot en reprenait une quarantaine. Pourquoi si peu, et comment avancer ? Réponse : les tranches 1 à 4 ont pris d'abord ce qui sert à toute application (formulaires, tableau, navigation, surcouches) et l'ont fait tenir sans script, avec des règles vérifiées ; chaque composant coûte une forme HTML, des règles, une fiche MCP, des tests et une démo. Le reste n'est pas refusé : il est classé ici, composant par composant, avec sa voie et son coût.
+
+**Catégories.** (A) déjà dans Lingot, avec le `ui=` ; (B) faisable en HTML natif et CSS, sans script ou avec un module léger servi par Lingot ; (C) faisable avec un module JavaScript dédié plus lourd, budget estimé (compressé) ; (D) **plus tard, à tel coût** : la voie d'accès et son prix. Recadrage du propriétaire (10 décembre 2026) : Lingot vise un framework dédié aux agents, rapide et peu coûteux à développer, performant, capable de construire n'importe quelle application web ; les budgets de poids et les refus de dépendances se mettent en balance avec cet objectif, ce ne sont pas des dogmes. Aucun composant n'est donc rejeté par principe. « T5 » marque ce que la tranche 5 livre (voir l'entrée suivante).
+
+**Trois niveaux** (recadrage validé par le porteur du projet, même jour, voir « Recadrage : les règles au service de l'objectif ») : le code Angular d'ExhaustiveUI ne s'embarque pas, on reprend son design et ses comportements à trois niveaux. **HTML natif** pour le simple : A et B ici, sans script ou avec un module léger. **Module Lingot** pour l'interactif : C, et les entrées D dont la voie est un module. **Bibliothèque éprouvée embarquée** pour le lourd : la carte (Leaflet), l'éditeur riche, le PDF annoté, les diagrammes, chargés sur leurs seules pages ; voir « Composants lourds ». Les lettres de la table restent, elles disent l'ordre de travail ; le niveau se lit dans la colonne Raison.
+
+**Comptes.** A 46, B 47, C 22, D 21 (136). Dans B, 23 entrées sont livrées par la tranche 5 (20 composants et 3 alias) : après elle, A compte 69 entrées.
+
+| Dossier | Cat. | `ui=` | Raison |
+|---|---|---|---|
+| `accordion` | A | `accordion` | `<details name>` natif, sans script |
+| `animatednumber` | B |  | chiffres animés par `@property` et `counter` en CSS, arrêtés sous mouvement réduit |
+| `autocomplete` | A | `select filter`, `reference <vue>` | liste filtrée (options de la page) et recherche servie par une vue |
+| `avatar` | A | `avatar` | image ou initiale |
+| `badge` | A | `badge` | pastille de compte ou d'état |
+| `barcode` | D |  | plus tard : tracé SVG écrit côté serveur par une construction `{{barcode x}}` (Code 128, EAN-13), environ 300 lignes de Rust, aucun octet de script |
+| `base` | A | (feuille de base) | préflight de Tailwind 4 et base de Lingot, toujours dans la feuille |
+| `blockui` | B |  | voile CSS sur une zone `aria-busy`, `inert` posé par le serveur |
+| `breadcrumb` | A | `breadcrumb` | `<nav>` nommé d'un `<ol>` |
+| `button` | A | `button` | `<button>` et `<a>` |
+| `buttongroup` | B | T5 `buttongroup` | `role="group"` nommé, boutons joints en CSS |
+| `calendarheatmap` | B |  | grille de jours rendue par le serveur, niveau par classe écrite dans `{{#if}}` |
+| `card` | A | `card` | surface relevée |
+| `carousel` | B | T5 `carousel` | `scroll-snap` sur une liste, défilement au clavier, sans boutons écrits par Lingot |
+| `cascadeselect` | C |  | choix hiérarchique en cascade, APG *Menu* ; module d'environ 3 Ko compressés |
+| `chat` | B |  | bulles en CSS, envoi par `ui="form"`, réponses par `lingot-live` ; sans flux de jetons |
+| `checkbox` | A | `checkbox` | case native |
+| `checkboxgroup` | B | T5 alias `fieldset` | un `<fieldset>` à `<legend>` de cases |
+| `chip` | B | T5 `chip` | pastille d'image, d'icône et de texte ; un bouton de retrait est un formulaire |
+| `colorpicker` | B |  | `<input type="color">` natif stylé |
+| `commandpalette` | C |  | palette Ctrl+K filtrée, APG *Combobox* en dialogue ; environ 3 Ko compressés |
+| `confirmdialog` | A | `dialog` | dialogue de confirmation (recette `ecran-crud`) |
+| `confirmpopup` | A | `popover` | panneau surgissant qui porte le formulaire de confirmation |
+| `contextmenu` | C |  | menu au clic droit et Maj+F10 ; environ 1,5 Ko compressés |
+| `cookieconsent` | B |  | bandeau et formulaire d'action qui pose le choix côté serveur |
+| `copybutton` | C |  | le presse-papiers exige un script ; module d'environ 0,6 Ko compressés |
+| `dashboardgrid` | D |  | plus tard : grille CSS rendue par le serveur, disposition gardée par une action ; module de déplacement et redimensionnement au clavier et au pointeur, environ 5 Ko compressés |
+| `datatable` | A | `datatable` | tableau trié et paginé par l'adresse ; `editable` ; T5 : `stack` |
+| `dataview` | B |  | liste ou grille de cartes par utilitaires et `card` |
+| `datepicker` | A | `input calendar` | module `datepicker` |
+| `daterangepicker` | C |  | deux bornes liées, extension du module `datepicker` (+2 Ko compressés) |
+| `diagram` | D |  | plus tard : bibliothèque embarquée (voir « Composants lourds »), chargée sur ses seules pages |
+| `dialog` | A | `dialog` | `<dialog>` modal, ouvert par `commandfor` |
+| `diffviewer` | D |  | plus tard : fonction `diff(a, b)` côté serveur (Myers, environ 200 lignes de Rust) et rendu en tableau, aucun script |
+| `divider` | B | T5 `divider` | `<hr>` stylé, ou séparateur à texte |
+| `dock` | B |  | barre d'icônes, agrandissement au survol et au focus en CSS |
+| `drawer` | A | `drawer` | `<dialog>` contre un bord |
+| `editor` | A | `textarea markdown` | texte riche en Markdown restreint ; le HTML libre est refusé (sécurité) |
+| `emojipicker` | C |  | grille filtrable ; module d'environ 2 Ko plus une table d'emojis servie à part (environ 12 Ko compressés) |
+| `fieldset` | B | T5 `fieldset` | `<fieldset>` et sa `<legend>` |
+| `fileinput` | A | `file` | `<input type="file">` |
+| `filemanager` | D |  | plus tard : composé de `tree`, `datatable`, `file` et du stockage d'objets ; module de glisser-déposer d'environ 3 Ko |
+| `fileupload` | A | `file` | champ natif ; glisser-déposer et progression viendraient en C |
+| `filterbuilder` | D |  | plus tard : filtres déclarés par la vue (comme `sort (...)`), choisis dans un formulaire GET ; jamais une requête écrite dans le navigateur ; une tranche |
+| `floatlabel` | B | T5 `floatlabel` | `:placeholder-shown` et `:has(:focus)` ; Lingot pose `placeholder=" "` |
+| `formbuilder` | D |  | plus tard : pour un agent, le schéma est la source Lingot ; pour des utilisateurs finaux, éditeur visuel sur `formrenderer`, plusieurs tranches |
+| `formfield` | B |  | libellé, champ, aide reliée par `aria-describedby` ; `label` et `error` en tiennent lieu |
+| `formrenderer` | D |  | plus tard : formulaire tiré d'un schéma JSON, rendu par une construction de gabarit qui valide le schéma à l'exécution ; une tranche |
+| `galleria` | B |  | `scroll-snap`, vignettes en ancres, plein écran par `<dialog>` |
+| `gauge` | A | `meter` | jauge native |
+| `heatmap` | B |  | tableau de cellules colorées par niveau, rendu serveur |
+| `iconfield` | B | T5 `iconfield` | icône décorative dans le champ, placée en CSS |
+| `iftalabel` | B | T5 `iftalabel` | libellé dans le haut du champ, en CSS |
+| `image` | B |  | `<img>` et agrandissement dans un `<dialog>` |
+| `imagecompare` | C |  | la position du rideau suit un curseur ; sans `style=`, un script ; environ 0,8 Ko |
+| `imagecropper` | C |  | recadrage au pointeur et au clavier ; environ 4 Ko compressés |
+| `imageeditor` | D |  | plus tard : module `<canvas>` ou bibliothèque embarquée (voir « Composants lourds ») |
+| `inlineaiassist` | D |  | plus tard : appel de modèle côté serveur par un effet externe, réponse par `ui="form"` et `lingot-live` ; module d'insertion d'environ 1 Ko |
+| `inlinemessage` | A | `message simple small` | T5 : alias |
+| `inplace` | B |  | `<details>` qui passe de l'affichage à l'édition |
+| `inputchips` | C |  | étiquettes en saisie libre, extension du module `picker` (+1,5 Ko) |
+| `inputgroup` | B | T5 `inputgroup` | champ et compléments joints |
+| `inputnumber` | A | `input` (`type="number"`) | champ numérique natif ; T5 : alias |
+| `inputotp` | B |  | un seul champ `autocomplete="one-time-code"`, cases dessinées en CSS |
+| `inputtext` | A | `input` | champ natif |
+| `jsonviewer` | B |  | `<details>` imbriqués rendus par le serveur ; une construction de gabarit à ajouter |
+| `kanban` | D |  | plus tard : colonnes rendues par le serveur, déplacement par formulaire sans script ; module de glisser-déposer et de déplacement au clavier, environ 3 Ko |
+| `knob` | C |  | cadran circulaire au clavier (APG *Slider*), environ 1,5 Ko ; `slider` en tient lieu |
+| `listbox` | B | T5 `listbox` | `<select size>` ou `multiple` stylé |
+| `map` | C |  | bibliothèque embarquée (Leaflet), livrée par un autre agent avec les modules client déclarés ; source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut ; sans script, la liste des lieux avec un lien chacun |
+| `markdown` | A | `{{markdown x}}` | rendu serveur sûr |
+| `mediaplayer` | B |  | `<video controls>` et `<audio controls>` natifs, pistes `<track>` |
+| `megamenu` | B |  | `popover` large en grille de liens |
+| `mention` | C |  | déclencheur `@` dans un champ, extension du module `picker` (+2 Ko) |
+| `menu` | A | `menu` | `popover` de liens et de boutons |
+| `menubar` | B |  | `<nav>` de liens et de menus `popover` (navigation à onglets, pas le modèle APG *Menubar*) |
+| `message` | A | `message` | bandeau d'état |
+| `metergroup` | B |  | barres empilées en SVG dont la largeur est un attribut interpolé |
+| `multiselect` | A | `multiselect` | module `picker` |
+| `orderlist` | C |  | réordonner au clavier et au pointeur ; sans script, boutons monter et descendre ; environ 2 Ko |
+| `organizationchart` | B |  | arbre `<ul>` imbriqué, connecteurs en CSS |
+| `overlaybadge` | B | T5 `overlaybadge` | pastille posée sur le coin d'une icône ou d'un avatar |
+| `paginator` | A | `paginator` | liens par l'adresse |
+| `panel` | B | T5 `panel` | section à en-tête ; repliable sur `<details>` |
+| `panelmenu` | A | `sidenav` | groupes repliables en `<details>` : B, plus tard |
+| `password` | C |  | afficher et masquer exige un script (environ 0,8 Ko compressés) ; jauge de force côté client |
+| `pdfviewer` | D |  | plus tard : `<iframe>` vers le PDF servi (lecteur du navigateur, 0 octet) ; pdf.js embarqué si l'annotation est demandée (voir « Composants lourds ») |
+| `phoneinput` | C |  | indicatif et format par pays, métadonnées d'environ 10 Ko |
+| `picklist` | C |  | transfert entre deux listes au clavier ; environ 2 Ko |
+| `popover` | A | `popover` | `popover` natif |
+| `progressbar` | A | `progress` | `<progress>` natif |
+| `progresscircle` | B |  | anneau SVG dont `stroke-dasharray` est un attribut interpolé |
+| `progressspinner` | A | `icon spinner spin` | icône animée |
+| `qrcode` | D |  | plus tard : tracé SVG écrit côté serveur, `{{qrcode x}}`, environ 400 lignes de Rust ou une petite crate sans dépendance |
+| `radiobutton` | A | `radio` | bouton radio natif |
+| `radiobuttongroup` | B | T5 alias `fieldset` | un `<fieldset>` à `<legend>` de boutons radio |
+| `rating` | B |  | boutons radio en étoiles, `:has(:checked)` ; Lingot écrit les icônes |
+| `richtexteditor` | A | `textarea markdown` | HTML libre refusé (sécurité) |
+| `ripple` | D |  | plus tard : effet au clic en CSS (`:active`, `@starting-style`), sans script ; utilité et coût faibles |
+| `scheduler` | C |  | agenda jour et semaine : placement des événements calculé par le serveur (`ui="scheduler <chargement>"`, comme `paginator`), lecture sans script ; module d'environ 4 Ko compressés pour la grille au clavier (APG *Grid*) et le déplacement |
+| `scrollpanel` | B | T5 `scrollpanel` | zone défilante nommée, focalisable |
+| `scrolltop` | B | T5 `scrolltop` | lien `#top`, montré après défilement par `animation-timeline` |
+| `select` | A | `select` | `<select>` natif |
+| `selectbutton` | B | T5 `selectbutton` | boutons radio en segments, `:has(:checked)` |
+| `signaturepad` | C |  | dessin sur `<canvas>` envoyé en image ; environ 2 Ko |
+| `skeleton` | A | `skeleton` | forme d'attente |
+| `slider` | B | T5 `slider` | `<input type="range">` stylé |
+| `smartpastebutton` | D |  | plus tard : comme `inlineaiassist`, extraction par un modèle côté serveur, module d'environ 1 Ko |
+| `smarttextarea` | D |  | plus tard : comme `inlineaiassist`, suggestion par un modèle côté serveur, module d'environ 2 Ko |
+| `sparkline` | B |  | SVG rendu par le serveur ; une construction de gabarit à ajouter |
+| `speechtotextbutton` | D |  | plus tard : Web Speech API (Chrome, Safari), module d'environ 1 Ko et repli par saisie ; ou transcription côté serveur par un effet externe |
+| `speeddial` | B |  | bouton et `popover` de boutons ronds |
+| `splitbutton` | B | T5 alias `buttongroup` | action et bouton de `menu` joints |
+| `splitter` | C |  | séparateur réglable au clavier (APG *Window Splitter*) ; environ 1,5 Ko |
+| `stampdesigner` | D |  | plus tard : éditeur graphique sur `<canvas>`, module dédié d'environ 8 Ko |
+| `stepper` | A | `steps` | étapes |
+| `steps` | A | `steps` | étapes |
+| `tabmenu` | A | `tabs` (`<nav>`) | T5 : alias |
+| `tabs` | A | `tabs` | `<details name>` ou `<nav>` |
+| `tabview` | A | `tabs` | alias |
+| `tag` | A | `tag` | étiquette |
+| `terminal` | D |  | plus tard : sortie servie par `lingot-live`, saisie par `ui="form"` ; module d'historique au clavier, environ 1 Ko |
+| `textarea` | A | `textarea` | champ natif |
+| `tieredmenu` | A | `menu` | sous-menus imbriqués : B, plus tard |
+| `timeline` | B | T5 `timeline` | `<ol>` d'événements, repères et traits en CSS |
+| `toast` | A | `toast` | notification |
+| `togglebutton` | B | T5 `togglebutton` | case à cocher en bouton enfoncé, `:has(:checked)` |
+| `toggleswitch` | A | `switch` | `role="switch"` |
+| `toolbar` | B | T5 `toolbar` | barre de mise en page (pas de `role="toolbar"` sans modèle clavier) |
+| `tooltip` | A | `tooltip` | CSS et module Échap |
+| `tour` | C |  | visite guidée : placement, focus et ordre ; environ 3 Ko |
+| `tree` | B | T5 `tree` | `<details>` imbriqués dans une liste ; sans le modèle APG *Tree*, qui exige un script |
+| `treemap` | D |  | plus tard : disposition calculée côté serveur (environ 150 lignes de Rust), rendue en SVG |
+| `treeselect` | C |  | arbre dans une liste déroulante, APG *Tree* et *Combobox* ; environ 4 Ko |
+| `treetable` | C |  | un `<details>` ne peut envelopper des `<tr>` : replier des lignes exige un script, environ 2 Ko |
+| `virtualscroller` | D |  | plus tard : module qui charge la page suivante par `next_cursor` au défilement, environ 2 Ko ; la pagination serveur reste la voie sans script |
+
+**Composants lourds : deux voies.** Pour chacun, (1) un module écrit pour Lingot, (2) une bibliothèque éprouvée embarquée, servie par Lingot sous `/_lingot/ui/<nom>.<empreinte>.js` et chargée sur les seules pages qui l'emploient. Une troisième voie existe pour plusieurs : porter le code d'ExhaustiveUI (MIT, du propriétaire), dont la partie sans Angular est souvent isolée (`imageeditor`, `diagram`, `scheduler`). Dans les deux voies, l'agent écrit la même chose : `ui="<composant> ..."`, vérifié par `lingot check`.
+
+| Composant | (1) Module Lingot | (2) Bibliothèque embarquée | Recommandation |
+|---|---|---|---|
+| Carte (`map`) | déplacement, zoom, marqueurs, clavier : environ 7 Ko compressés, deux tranches, tuiles en `<img>` | Leaflet 1.9 : environ 42 Ko de JS et 4 Ko de CSS compressés, très éprouvée, extensions nombreuses | (2), décidé par le porteur du projet et confié à un autre agent : Leaflet est éprouvé et se charge sur les seules pages de carte ; un module propre (1) coûterait deux tranches pour moins de fiabilité. Dans les deux voies : source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut (sa politique d'usage l'interdit en production), liste des lieux lisible sans script, branchement sur la recherche géographique. Leaflet si des tuiles vectorielles ou des couches avancées sont demandées. |
+| Éditeur riche en HTML (`editor`) | `contenteditable` et sa remise en forme : coûteux et fragile (IME, lecteurs d'écran, navigateurs) | ProseMirror (environ 60 Ko compressés) avec un schéma fermé, sortie revérifiée côté serveur par un analyseur HTML à liste blanche en Rust | Garder `textarea markdown` ; si un WYSIWYG est demandé, (2), la sécurité restant au serveur. |
+| PDF (`pdfviewer`) | aucun : `<iframe>` vers le fichier servi, lecteur du navigateur, 0 octet | pdf.js : plus de 300 Ko et un worker | `<iframe>` (une tranche courte), pdf.js seulement pour l'annotation. |
+| Graphiques (`sparkline`, `heatmap`, `calendarheatmap`, `metergroup`, `progresscircle`, `treemap`) | SVG écrit par le serveur (un composant à chargement, comme `paginator`), 0 octet de script, tableau de données en repli accessible ; infobulles par un module de 1 à 2 Ko | Chart.js (environ 70 Ko), ECharts (plus de 300 Ko) | (1) : les tableaux de bord courants (barres, courbes, cases) tiennent en SVG serveur ; (2) seulement pour des graphiques exotiques. |
+| Diagramme (`diagram`) | éditeur de nœuds et d'arêtes : quatre tranches au moins | une bibliothèque de graphes (environ 60 Ko) | Porter le code d'ExhaustiveUI s'il est isolable ; sinon (2). |
+| Retouche d'image (`imageeditor`) | `<canvas>`, rotation, recadrage, filtres : environ 8 Ko | bibliothèques de 50 à 150 Ko | (1), en portant la partie pure d'ExhaustiveUI. |
+
+**Budgets dépassés : un avertissement, quand l'application le déclare.** Décision du propriétaire, pour une tranche suivante (la tranche 5 n'y touche pas) : au-delà de `max_css_*` ou `max_js_*`, une application qui le déclare dans `[ui]` reçoit un avertissement qui affiche le poids, au lieu de l'erreur E0521. Lingot n'a pas encore d'avertissements ; leur forme (code, sortie de `lingot check`, `--json`) sera décidée avec elle.
+
+**Ordre proposé des tranches suivantes.**
+1. **Tranche 6, ce que les démos attendent.** `scheduler` (agenda jour et semaine : placement calculé par le serveur, lecture sans script, puis le module de la grille au clavier), `rating`, une bannière de profil (une option `cover` de `card`, avec `avatar` et `overlaybadge`), `password` (module léger afficher et masquer), `inputotp`. Le sélecteur d'heure et le tableau empilé sur mobile sont livrés par la tranche 5.
+2. **La carte** n'est plus une tranche de composants : elle arrive avec les modules client déclarés (autre agent).
+3. **Tranche 8, menus et listes** : `menubar`, `megamenu`, sous-menus de `menu`, groupes de `sidenav`, `speeddial`, `dock`, `dataview`, `image`, `galleria`, `inplace`, `mediaplayer`, `colorpicker`, `blockui`, `cookieconsent`, `formfield`, `animatednumber`.
+4. **Tranche 9, graphiques en SVG serveur** : `sparkline`, `metergroup`, `progresscircle`, `heatmap`, `calendarheatmap`, puis `treemap`, `barcode`, `qrcode`, `jsonviewer`, `organizationchart`.
+5. **Tranche 10, modules C courts** : `copybutton`, `splitter`, `treetable`, `contextmenu`, `orderlist`, `picklist`, `daterangepicker`, `inputchips`, `mention`, `imagecompare`, `knob`.
+6. **Ensuite** : `commandpalette`, `cascadeselect`, `treeselect`, `tour`, `signaturepad`, `imagecropper`, `emojipicker`, `phoneinput`, `chat`, puis les entrées D dans l'ordre de leur demande.
+
+**Face à l'objectif.**
+- **Rapidité pour l'agent** : il sait d'un coup d'œil si un composant existe, sous quel `ui=`, ou par quel alias ; un nom d'une autre bibliothèque mène au bon composant au lieu d'une impasse.
+- **Coût de développement** : l'inventaire ne coûte rien à l'exécution ; il évite de réécrire à la main ce qu'une bibliothèque éprouvée fait mieux (carte, éditeur, PDF).
+- **Performance** : le HTML natif reste la voie par défaut, sans octet de script ; les bibliothèques lourdes ne se chargent que sur leurs pages.
+- **Capacité** : aucun composant n'est rejeté ; chacun a une voie et un coût. Défavorable : tant que les tranches ne sont pas livrées, un agent à qui il manque un composant C ou D doit encore le composer à la main ou attendre les modules client déclarés.
+
+## Composants d'interface, tranche 5 (10 décembre 2026)
+
+**Contenu.** Vingt composants de la catégorie B de l'inventaire, en HTML natif et sans script : `divider`, `fieldset`, `panel`, `chip`, `inputgroup`, `iconfield`, `floatlabel`, `iftalabel`, `slider`, `selectbutton`, `togglebutton`, `listbox`, `timeline`, `buttongroup`, `overlaybadge`, `scrolltop`, `scrollpanel`, `toolbar`, `carousel`, `tree` ; l'option `stack` de `datatable` ; les valeurs d'un champ `type="time"` vérifiées. CSS reprise d'ExhaustiveUI (MIT, mention en tête de `crates/lingot-ui/data/composition.css`), jetons importés par `scripts/import-exhaustive-ui.mjs` pour dix-huit composants de plus (1 264 jetons gardés sur 1 807 par préréglage).
+
+**Choix.**
+- **Codes existants seulement.** E0517 (forme), E0518 (nom, légende, `data-label`). Aucun code nouveau ; la plage E0540-E0559 reste aux autres agents.
+- **Le contenu se juge à la fermeture.** Une pile de « boîtes » dans l'analyseur des gabarits compte les champs, l'icône, la pastille, le texte d'un libellé flottant ; le premier enfant attendu (`legend`, `header`, `summary`) se juge à l'ouverture du suivant. Choix le plus strict : un `inputgroup` n'a qu'un champ, un `floatlabel` un champ enfant direct suivi d'un `<span>`.
+- **Libellé flottant sans script.** `:placeholder-shown` dit qu'un champ est vide, à condition qu'il ait un `placeholder` : Lingot pose `placeholder=" "`, et l'écrire est refusé (le texte du libellé en tient lieu ; `iftalabel` admet un exemple). Option écartée : `:has(:focus)` seul, qui laissait le texte sur une valeur saisie.
+- **Boutons à choix natifs.** `selectbutton` est un `<fieldset>` de boutons radio, `togglebutton` une case : flèches, Espace, envoi et `bool` (E0503) sans rien de nouveau. Option écartée : `aria-pressed` sur des `<button>`, qui demande un script.
+- **Pas de rôle sans clavier.** `toolbar` ne pose pas `role="toolbar"` (qui promet les flèches), `tree` pas `role="tree"` : des listes et `<details>` natifs, que Tab et Entrée parcourent. `scrollpanel` et `carousel` prennent le focus (`tabindex="0"` posé) pour défiler au clavier, et doivent donc être nommés.
+- **Tableau empilé.** `content: attr(data-label) / ''` : le nom de colonne s'affiche sans être relu par les lecteurs d'écran, qui gardent la sémantique de tableau. `stack` et `editable` s'excluent : une grille de tableur garde ses lignes et colonnes.
+- **Heure.** Le champ natif `type="time"`, pas de composant : `min`, `max`, `value` littéraux en `HH:MM(:SS)`, `step` > 0 ou `any` ; `min` > `max` permis (plage qui passe minuit). `timepicker` mène au champ natif.
+- **Contenus larges.** `timeline horizontal` et `carousel` portent `contain: inline-size` : leur largeur ne pousse pas la grille qui les contient (débordement de 100 px relevé à 390 px sur la première capture).
+- **Alias retirés.** `chip` → `tag` et `panel` → `card` deviennent des composants. Ajoutés : `separator`, `checkboxgroup`, `radiobuttongroup`, `splitbutton`, `segmented`, `inlinemessage`, `inputnumber`, `timepicker`, `treeview`, `backtotop`, `range`, et d'autres (voir `ALIASES`).
+- **Outil du site.** `site/components-app/generate.py` lit `LINGOT_SITE_PORT` (8115 par défaut) : un agent tenu à d'autres ports peut relever le catalogue.
+
+**Mesures.** Les vingt composants ajoutent 14 956 octets à la feuille (2 734 compressés) en Aura, de 14 493 à 15 339 (2 631 à 2 817) selon le thème ; rien pour une page qui ne les emploie pas. Vitrine avec la page `/layout` : feuille 94 352 octets (15 068 compressés), JavaScript inchangé.
+
+**Tests changés (délibéré, 10 décembre 2026).** `m7_every_component_fits_the_default_budget` (rapport n° 46) et `every_theme_fits_the_default_budget` (tranche 4) exigeaient que la feuille de **tous** les composants, avec toutes leurs options, tienne dans les deux tiers du plafond (93 333 octets, 12 667 compressés). Avec la tranche 5, elle pèse 111 035 octets (15 402 compressés) en Aura, et jusqu'à 15 594 compressés en Material : sous le plafond (140 000 / 19 000), plus sous les deux tiers. La borne passe aux cinq sixièmes (116 666 / 15 833). Raison : la règle supposait une bibliothèque fixe ; aucune page n'emploie tous les composants, et la feuille d'une page réelle ne porte que les siens (vitrine : 15 068 compressés avec la page la plus chargée). Conséquence : la marge est presque épuisée (239 octets compressés en Material) ; la tranche 6 devra mesurer la feuille d'une page réelle plutôt que celle de tous les composants, ou s'appuyer sur le budget déclaré qui devient un avertissement (voir l'inventaire).
+
+**Limites.** Carrousel sans boutons ni défilement automatique ; arbre sans chargement à la demande ; `scrolltop` toujours visible sans `animation-timeline` (Firefox) ; `toolbar` sans navigation aux flèches.
+
+**Face à l'objectif.**
+- **Rapidité pour l'agent** : vingt formes de plus s'écrivent en HTML qu'il connaît déjà ; chaque erreur de structure arrive à la compilation avec l'exemple corrigé, et les noms d'autres bibliothèques mènent au bon composant.
+- **Coût de développement** : pas de JavaScript à écrire ni à déboguer ; la fiche MCP de chaque composant tient sous 1 000 octets. Défavorable : des règles strictes (un champ par `inputgroup`, `<span>` après le champ) refusent des formes qu'un humain aurait tolérées, ce qui peut coûter une correction de plus.
+- **Performance** : 2,7 Ko compressés pour les vingt, et seulement sur les pages qui les emploient ; aucun octet de script.
+- **Capacité** : ferme des manques relevés par les démos (tableau sur téléphone, heure, panneaux, arbres). Défavorable : pas de carrousel animé, de navigation aux flèches dans une barre d'outils ni d'arbre chargé à la demande ; ils demanderont un module Lingot.

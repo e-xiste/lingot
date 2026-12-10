@@ -20,6 +20,7 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 <li><a href="#overlays">Overlays</a><ul><li><a href="#dialog">Dialog</a></li><li><a href="#drawer">Drawer</a></li><li><a href="#menu">Menu</a></li><li><a href="#popover">Popover</a></li><li><a href="#tooltip">Tooltip</a></li></ul></li>
 <li><a href="#navigation">Navigation</a><ul><li><a href="#tabs">Tabs</a></li><li><a href="#tabs-nav">Link tabs</a></li><li><a href="#accordion">Accordion</a></li><li><a href="#breadcrumb">Breadcrumb</a></li><li><a href="#steps">Steps</a></li><li><a href="#sidenav">Side navigation</a></li></ul></li>
 <li><a href="#data">Data</a><ul><li><a href="#datatable">Table, sorting, pages</a></li><li><a href="#datatable-editable">Editable table</a></li><li><a href="#empty">Empty state</a></li><li><a href="#skeleton">Skeleton</a></li><li><a href="#card">Card</a></li></ul></li>
+<li><a href="#layout">Layout and choices</a><ul><li><a href="#divider">Divider</a></li><li><a href="#fieldset">Fieldset</a></li><li><a href="#panel">Panel</a></li><li><a href="#chip">Chip</a></li><li><a href="#inputgroup">Input group</a></li><li><a href="#floatlabel">Floating label</a></li><li><a href="#slider">Slider, time</a></li><li><a href="#selectbutton">Choice buttons</a></li><li><a href="#listbox">Listbox</a></li><li><a href="#timeline">Timeline</a></li><li><a href="#toolbar">Toolbar</a></li><li><a href="#scrollpanel">Scroll panel</a></li><li><a href="#carousel">Carousel</a></li><li><a href="#tree">Tree</a></li><li><a href="#datatable-stack">Stacked table</a></li></ul></li>
 <li><a href="#icons">Icons</a></li>
 <li><a href="#themes">Themes</a></li>
 <li><a href="#weight">Weight</a></li>
@@ -313,6 +314,122 @@ description: Lingot's interface components rendered for real: forms, buttons, me
 {{demo card}}
 <ul class="facts">
 <li><b>Element</b> <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code>, <code>&lt;section&gt;</code>, <code>&lt;aside&gt;</code>, <code>&lt;li&gt;</code>. Tailwind 4 utilities win over the component (<code>class="p-3"</code>).</li>
+</ul>
+
+<h2 id="layout">Layout and choices</h2>
+<p>Twenty components in native HTML, with no script at all: <code>lingot check</code> verifies their shape, and their CSS, taken from ExhaustiveUI, enters the sheet only when they are used. All together they add about 15 KB to the sheet (2.7 KB compressed).</p>
+
+<h3 id="divider">Divider <code>divider</code></h3>
+{{demo divider}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;hr&gt;</code>, or <code>&lt;div&gt;</code> for a short text between two lines.</li>
+<li><b>Options</b> <code>vertical</code> (on <code>&lt;hr&gt;</code>, sets <code>aria-orientation</code>); <code>dashed</code> or <code>dotted</code>; <code>start</code> or <code>end</code> (on <code>&lt;div&gt;</code>).</li>
+<li><b>Checked</b> an option on the wrong element: E0517.</li>
+</ul>
+
+<h3 id="fieldset">Fieldset <code>fieldset</code></h3>
+{{demo fieldset}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code> first: a screen reader says it with each field. The names <code>checkboxgroup</code> and <code>radiobuttongroup</code> lead here.</li>
+<li><b>Checked</b> missing legend, or not first: E0518.</li>
+</ul>
+
+<h3 id="panel">Panel <code>panel</code></h3>
+{{demo panel}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;section&gt;</code>, <code>&lt;div&gt;</code>, <code>&lt;article&gt;</code> or <code>&lt;aside&gt;</code>: a <code>&lt;header&gt;</code> first (title and actions), the content, an optional <code>&lt;footer&gt;</code>.</li>
+<li><b>Checked</b> missing header: E0517; a surface without a header is a <code>card</code>.</li>
+</ul>
+
+<h3 id="chip">Chip <code>chip</code></h3>
+{{demo chip}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;span&gt;</code>, <code>&lt;a&gt;</code> or <code>&lt;li&gt;</code>: icon or avatar, text, and a remove button inside an action form.</li>
+<li><b>Checked</b> icon button without a name: E0518.</li>
+</ul>
+
+<h3 id="inputgroup">Input group <code>inputgroup</code>, icon field <code>iconfield</code></h3>
+{{demo inputgroup}}
+<ul class="facts">
+<li><b>Element</b> <code>inputgroup</code>: one <code>input</code> or <code>select</code> field, with joined <code>&lt;span&gt;</code>s and buttons. <code>iconfield</code>: an icon and an <code>input</code>, the icon first to put it at the start.</li>
+<li><b>Checked</b> zero or two fields, missing icon: E0517.</li>
+</ul>
+
+<h3 id="floatlabel">Floating label <code>floatlabel</code>, <code>iftalabel</code></h3>
+{{demo floatlabel}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;label&gt;</code>: the field, then its text in a <code>&lt;span&gt;</code>. The text sits in the empty field and rises on focus or input, in CSS only: Lingot sets <code>placeholder=" "</code>. <code>iftalabel</code> keeps the text at the top of the field, and accepts a select and a <code>placeholder</code>.</li>
+<li><b>Options</b> <code>in</code> or <code>on</code> (<code>floatlabel</code>).</li>
+<li><b>Checked</b> text before the field, a written <code>placeholder</code>, two fields: E0517.</li>
+</ul>
+
+<h3 id="slider">Slider <code>slider</code> and time field</h3>
+{{demo slider}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;input type="range"&gt;</code>, with a label. A time is the native field <code>&lt;input ui="input" type="time"&gt;</code>, <code>step</code> in seconds; <code>timepicker</code> leads there.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Checked</b> literal bounds that are not numbers or <code>HH:MM</code> times, <code>min</code> above <code>max</code> (slider), a value out of bounds, a zero step: E0517.</li>
+</ul>
+
+<h3 id="selectbutton">Choice buttons <code>selectbutton</code>, <code>togglebutton</code></h3>
+{{demo selectbutton}}
+<ul class="facts">
+<li><b>Element</b> <code>selectbutton</code>: a <code>&lt;fieldset&gt;</code>, its <code>&lt;legend&gt;</code>, then one <code>&lt;label&gt;</code> per choice, each holding a radio button (or a check box) without <code>ui</code>. <code>togglebutton</code>: a <code>&lt;label&gt;</code> and its check box. The native fields keep their keyboard: arrows, Space.</li>
+<li><b>Options</b> <code>fluid</code>; <code>small</code> or <code>large</code> (<code>togglebutton</code>).</li>
+<li><b>Checked</b> legend: E0518; anything but <code>&lt;label&gt;</code>s, a field of another type: E0517.</li>
+</ul>
+
+<h3 id="listbox">Listbox <code>listbox</code></h3>
+{{demo listbox}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;select size&gt;</code> or <code>multiple</code>, with a label.</li>
+<li><b>Options</b> <code>fluid</code>.</li>
+<li><b>Checked</b> neither a <code>size</code> of 2 or more nor <code>multiple</code>: E0517 (a one-line list is <code>select</code>).</li>
+</ul>
+
+<h3 id="timeline">Timeline <code>timeline</code></h3>
+{{demo timeline}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;ol&gt;</code> or <code>&lt;ul&gt;</code> of <code>&lt;li&gt;</code>, a <code>&lt;time&gt;</code> at the head of each.</li>
+<li><b>Options</b> <code>horizontal</code> (scrolls sideways when space runs out).</li>
+<li><b>Checked</b> anything but an <code>&lt;li&gt;</code>: E0517.</li>
+</ul>
+
+<h3 id="toolbar">Toolbar <code>toolbar</code>, button group <code>buttongroup</code>, overlay badge <code>overlaybadge</code></h3>
+{{demo toolbar}}
+<ul class="facts">
+<li><b>Element</b> <code>toolbar</code>: two <code>&lt;div&gt;</code>s, start and end; Tab moves through its commands (no <code>role="toolbar"</code>, which would promise arrow keys). <code>buttongroup</code>: a named <code>&lt;div&gt;</code>, <code>role="group"</code> set; a split button opens a <code>ui="menu"</code> placed after the group. <code>overlaybadge</code>: an icon or an avatar, then a <code>ui="badge"</code>.</li>
+<li><b>Checked</b> unnamed group: E0518; written <code>role</code>, missing badge: E0517.</li>
+</ul>
+
+<h3 id="scrollpanel">Scroll panel <code>scrollpanel</code>, back to top <code>scrolltop</code></h3>
+{{demo scrollpanel}}
+<ul class="facts">
+<li><b>Element</b> <code>scrollpanel</code>: a named <code>&lt;div&gt;</code> or <code>&lt;section&gt;</code>; Lingot sets <code>tabindex="0"</code> and <code>role="region"</code>, so the keyboard can scroll it. Height by <code>max-h-*</code>. <code>scrolltop</code>: a named <code>&lt;a&gt;</code>, fixed at the bottom of the window, <code>href="#top"</code> set; it appears after scrolling where the browser knows <code>animation-timeline</code>.</li>
+<li><b>Checked</b> no name: E0518; written <code>tabindex</code> or <code>href</code>: E0517.</li>
+</ul>
+
+<h3 id="carousel">Carousel <code>carousel</code></h3>
+{{demo carousel}}
+<ul class="facts">
+<li><b>Element</b> a named <code>&lt;ul&gt;</code> or <code>&lt;ol&gt;</code> of <code>&lt;li&gt;</code>; snap scrolling (<code>scroll-snap</code>) by finger, wheel, and arrows once the list has the focus. No buttons, no autoplay.</li>
+<li><b>Options</b> <code>wide</code> (one slide per width).</li>
+<li><b>Checked</b> no name: E0518; anything but an <code>&lt;li&gt;</code>, written <code>tabindex</code>: E0517.</li>
+</ul>
+
+<h3 id="tree">Tree <code>tree</code></h3>
+{{demo tree}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;ul&gt;</code>; a branch is a <code>&lt;details&gt;</code>, its <code>&lt;summary&gt;</code> first, opened with Enter; a leaf is a link or a <code>&lt;span&gt;</code>, the current one <code>aria-current="page"</code>.</li>
+<li><b>Checked</b> a branch without its <code>&lt;summary&gt;</code> first: E0517.</li>
+</ul>
+
+<h3 id="datatable-stack">Stacked table <code>datatable stack</code></h3>
+<p>Under 40rem wide, each row becomes a card where each cell shows its column name. Narrow the window to see it.</p>
+{{demo datatable-stack}}
+<ul class="facts">
+<li><b>Element</b> <code>&lt;table ui="datatable stack"&gt;</code>; each <code>&lt;td&gt;</code> carries <code>data-label</code>, a text or a message (<code>{{t 'key'}}</code>).</li>
+<li><b>Checked</b> a cell without <code>data-label</code>: E0518; <code>stack</code> with <code>editable</code>: E0517.</li>
 </ul>
 
 <h2 id="icons">Icons</h2>

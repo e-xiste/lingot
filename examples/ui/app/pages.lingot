@@ -24,3 +24,9 @@ page "/countries/{id}" (id id)
 -- vide, menu latéral.
 page "/navigation" ()
   render "navigation.html" layout "base.html";
+
+-- Tranche 5 (10 décembre 2026) : panneaux, groupes, libellés flottants,
+-- curseur, boutons à choix, chronologie, arbre, carrousel, tableau empilé.
+page "/layout" (q text = null, view text = null, size int = null, start text = null)
+  load countries = countries_list(q => :q)
+  render "layout.html" layout "base.html";

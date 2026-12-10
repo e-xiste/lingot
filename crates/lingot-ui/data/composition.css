@@ -1,0 +1,1050 @@
+/* Composants de la tranche 5 (10 décembre 2026) : séparateur, groupe de
+   champs, panneau, pastille, champ composé, champ à icône, libellés
+   flottants, curseur, boutons à choix, liste, chronologie, groupe de boutons,
+   pastille superposée, retour en haut, zone défilante, barre d'outils,
+   carrousel, arbre, tableau empilé, champ d'heure. Styles adaptés de ceux
+   d'ExhaustiveUI (Divider, Fieldset, Panel, Chip, InputGroup, IconField,
+   FloatLabel, IftaLabel, Slider, SelectButton, ToggleButton, Listbox,
+   Timeline, ButtonGroup, OverlayBadge, ScrollTop, ScrollPanel, Toolbar,
+   Carousel, Tree) aux éléments natifs que Lingot écrit ; jetons des quatre
+   préréglages. Aucun script.
+   MIT : Copyright (c) 2026 e-xiste, (c) 2026 OpenNG, (c) 2016-2026 PrimeTek. */
+
+/* Séparateur : un `<hr>`, ou un `<div>` qui porte un texte entre deux
+   traits. */
+.ui-divider {
+    flex-shrink: 0;
+    margin: dt('divider.horizontal.margin');
+    border: 0 none;
+    border-block-start: 1px solid dt('divider.border.color');
+    color: dt('divider.content.color');
+}
+
+div.ui-divider {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    border-block-start: 0 none;
+    font-size: 0.875rem;
+}
+
+div.ui-divider::before,
+div.ui-divider::after {
+    content: '';
+    flex: 1 1 0;
+    border-block-start: 1px solid dt('divider.border.color');
+}
+
+.ui-divider-start::before {
+    flex: 0 0 1rem;
+}
+
+.ui-divider-end::after {
+    flex: 0 0 1rem;
+}
+
+.ui-divider-dashed,
+.ui-divider-dashed::before,
+.ui-divider-dashed::after {
+    border-block-start-style: dashed;
+}
+
+.ui-divider-dotted,
+.ui-divider-dotted::before,
+.ui-divider-dotted::after {
+    border-block-start-style: dotted;
+}
+
+.ui-divider-vertical {
+    align-self: stretch;
+    width: 0;
+    height: auto;
+    min-height: 1.5rem;
+    margin: dt('divider.vertical.margin');
+    border-block-start: 0 none;
+    border-inline-start: 1px solid dt('divider.border.color');
+}
+
+.ui-divider-vertical.ui-divider-dashed {
+    border-inline-start-style: dashed;
+}
+
+.ui-divider-vertical.ui-divider-dotted {
+    border-inline-start-style: dotted;
+}
+
+/* Groupe de champs : un `<fieldset>` et sa `<legend>`. */
+.ui-fieldset {
+    min-width: 0;
+    margin: 0;
+    padding: dt('fieldset.padding');
+    background: dt('fieldset.background');
+    color: dt('fieldset.color');
+    border: 1px solid dt('fieldset.border.color');
+    border-radius: dt('fieldset.border.radius');
+}
+
+.ui-fieldset > legend {
+    padding: dt('fieldset.legend.padding');
+    background: dt('fieldset.legend.background');
+    color: dt('fieldset.legend.color');
+    border-radius: dt('fieldset.legend.border.radius');
+    font-weight: dt('fieldset.legend.font.weight');
+}
+
+/* Panneau : un en-tête, un contenu, un pied. */
+.ui-panel {
+    display: block;
+    background: dt('panel.background');
+    color: dt('panel.color');
+    border: 1px solid dt('panel.border.color');
+    border-radius: dt('panel.border.radius');
+}
+
+.ui-panel > * {
+    margin: 0;
+    padding: dt('panel.content.padding');
+}
+
+.ui-panel > header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: dt('panel.header.padding');
+    background: dt('panel.header.background');
+    color: dt('panel.header.color');
+    border-style: solid;
+    border-width: dt('panel.header.border.width');
+    border-color: dt('panel.header.border.color');
+    border-radius: dt('panel.header.border.radius');
+}
+
+.ui-panel > header > :is(h2, h3, h4, h5, h6) {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.25;
+    font-weight: dt('panel.title.font.weight');
+}
+
+.ui-panel > footer {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+    padding: dt('panel.footer.padding');
+}
+
+/* Pastille : image ou icône, texte, bouton de retrait. */
+.ui-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: dt('chip.gap');
+    padding-block: dt('chip.padding.y');
+    padding-inline: dt('chip.padding.x');
+    background: dt('chip.background');
+    color: dt('chip.color');
+    border-radius: dt('chip.border.radius');
+    line-height: 1;
+    vertical-align: middle;
+}
+
+a.ui-chip {
+    text-decoration: none;
+}
+
+a.ui-chip:hover {
+    text-decoration: underline;
+}
+
+.ui-chip > img,
+.ui-chip > .ui-avatar {
+    flex-shrink: 0;
+    width: dt('chip.image.width');
+    height: dt('chip.image.height');
+    margin-block: calc(-1 * dt('chip.padding.y') / 2);
+    margin-inline-start: calc(-1 * dt('chip.padding.y'));
+    border-radius: 50%;
+    font-size: 0.875rem;
+    object-fit: cover;
+}
+
+.ui-chip > .ui-icon {
+    flex-shrink: 0;
+    color: dt('chip.icon.color');
+}
+
+.ui-chip > form {
+    display: contents;
+}
+
+.ui-chip button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    margin-block: -0.25rem;
+    margin-inline-end: calc(-1 * dt('chip.padding.x') + 0.25rem);
+    padding: 0;
+    background: transparent;
+    color: dt('chip.remove.icon.color');
+    border: 0 none;
+    border-radius: 50%;
+    cursor: pointer;
+    outline-color: transparent;
+}
+
+.ui-chip button:hover {
+    background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.ui-chip button:focus-visible {
+    outline: 2px solid dt('chip.remove.icon.focus.ring.color');
+    outline-offset: 0;
+}
+
+/* Champ composé : des compléments (`<span>`), des boutons et un champ,
+   joints. */
+.ui-inputgroup {
+    display: flex;
+    align-items: stretch;
+    width: 100%;
+}
+
+.ui-inputgroup > .ui-inputtext,
+.ui-inputgroup > .ui-select {
+    flex: 1 1 auto;
+    width: 1%;
+    min-width: 0;
+    margin: 0;
+    border-radius: 0;
+}
+
+.ui-inputgroup > span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    min-width: dt('inputgroup.addon.min.width');
+    padding: dt('inputgroup.addon.padding');
+    background: dt('inputgroup.addon.background');
+    color: dt('inputgroup.addon.color');
+    border-block: 1px solid dt('inputgroup.addon.border.color');
+    white-space: nowrap;
+}
+
+.ui-inputgroup > span:first-child,
+.ui-inputgroup > :not(span) + span {
+    border-inline-start: 1px solid dt('inputgroup.addon.border.color');
+}
+
+.ui-inputgroup > span:last-child {
+    border-inline-end: 1px solid dt('inputgroup.addon.border.color');
+}
+
+.ui-inputgroup > .ui-button {
+    flex-shrink: 0;
+    border-radius: 0;
+}
+
+.ui-inputgroup > :first-child {
+    border-start-start-radius: dt('inputgroup.addon.border.radius');
+    border-end-start-radius: dt('inputgroup.addon.border.radius');
+}
+
+.ui-inputgroup > :last-child {
+    border-start-end-radius: dt('inputgroup.addon.border.radius');
+    border-end-end-radius: dt('inputgroup.addon.border.radius');
+}
+
+.ui-inputgroup > :focus,
+.ui-inputgroup > :focus-visible {
+    position: relative;
+    z-index: 1;
+}
+
+/* Champ à icône : l'icône dans le champ, avant ou après lui. */
+.ui-iconfield {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+}
+
+.ui-iconfield:has(> .ui-inputtext-fluid) {
+    display: block;
+}
+
+.ui-iconfield > .ui-icon {
+    position: absolute;
+    z-index: 1;
+    top: 50%;
+    transform: translateY(-50%);
+    color: dt('iconfield.icon.color');
+    pointer-events: none;
+}
+
+.ui-iconfield > .ui-icon:first-child {
+    inset-inline-start: dt('form.field.padding.x');
+}
+
+.ui-iconfield > .ui-icon:last-child {
+    inset-inline-end: dt('form.field.padding.x');
+}
+
+.ui-iconfield > .ui-inputtext:not(:first-child) {
+    padding-inline-start: calc((dt('form.field.padding.x') * 2) + dt('icon.size'));
+}
+
+.ui-iconfield > .ui-inputtext:not(:last-child) {
+    padding-inline-end: calc((dt('form.field.padding.x') * 2) + dt('icon.size'));
+}
+
+/* Libellé flottant : le texte du `<label>` (un `<span>` après le champ) est
+   dans le champ vide, et monte quand le champ a le focus ou une valeur.
+   Lingot pose `placeholder=" "` sur le champ : `:placeholder-shown` dit
+   qu'il est vide. */
+.ui-floatlabel {
+    position: relative;
+    display: block;
+    margin-block-start: 1.25rem;
+}
+
+.ui-floatlabel > span {
+    position: absolute;
+    top: 50%;
+    inset-inline-start: dt('floatlabel.position.x');
+    transform: translateY(-50%);
+    color: dt('floatlabel.color');
+    font-weight: dt('floatlabel.font.weight');
+    line-height: 1;
+    pointer-events: none;
+    transition-property: top, transform, font-size, color, background;
+    transition-timing-function: ease;
+    transition-duration: dt('floatlabel.transition.duration');
+}
+
+.ui-floatlabel:has(> textarea) > span {
+    top: dt('floatlabel.position.y');
+    transform: none;
+}
+
+.ui-floatlabel:has(> :is(input, textarea):focus, > :is(input, textarea):not(:placeholder-shown), > input:autofill) > span {
+    top: dt('floatlabel.over.active.top');
+    transform: none;
+    color: dt('floatlabel.active.color');
+    font-size: dt('floatlabel.active.font.size');
+    font-weight: dt('floatlabel.active.font.weight');
+}
+
+.ui-floatlabel:has(> :is(input, textarea):focus) > span {
+    color: dt('floatlabel.focus.color');
+}
+
+.ui-floatlabel:has(> .ui-invalid) > span {
+    color: dt('floatlabel.invalid.color');
+}
+
+.ui-floatlabel-in {
+    margin-block-start: 0;
+}
+
+.ui-floatlabel-in > :is(input, textarea) {
+    padding-block-start: dt('floatlabel.in.input.padding.top');
+    padding-block-end: dt('floatlabel.in.input.padding.bottom');
+}
+
+.ui-floatlabel-in:has(> :is(input, textarea):focus, > :is(input, textarea):not(:placeholder-shown), > input:autofill) > span {
+    top: dt('floatlabel.in.active.top');
+}
+
+.ui-floatlabel-on {
+    margin-block-start: 0.5rem;
+}
+
+.ui-floatlabel-on:has(> :is(input, textarea):focus, > :is(input, textarea):not(:placeholder-shown), > input:autofill) > span {
+    top: 0;
+    transform: translateY(-50%);
+    padding: dt('floatlabel.on.active.padding');
+    background: dt('floatlabel.on.active.background');
+    border-radius: dt('floatlabel.on.border.radius');
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ui-floatlabel > span {
+        transition: none;
+    }
+}
+
+/* Libellé dans le champ : toujours en haut, petit. */
+.ui-iftalabel {
+    position: relative;
+    display: block;
+}
+
+.ui-iftalabel > span {
+    position: absolute;
+    top: dt('iftalabel.top');
+    inset-inline-start: dt('iftalabel.position.x');
+    color: dt('iftalabel.color');
+    font-size: dt('iftalabel.font.size');
+    font-weight: dt('iftalabel.font.weight');
+    line-height: 1;
+    pointer-events: none;
+}
+
+.ui-iftalabel > :is(input, textarea, select) {
+    padding-block-start: dt('iftalabel.input.padding.top');
+    padding-block-end: dt('iftalabel.input.padding.bottom');
+}
+
+.ui-iftalabel:has(> :focus) > span {
+    color: dt('iftalabel.focus.color');
+}
+
+.ui-iftalabel:has(> .ui-invalid) > span {
+    color: dt('iftalabel.invalid.color');
+}
+
+/* Curseur : un `<input type="range">` natif, à la couleur primaire (la
+   partie remplie de la piste et la poignée). */
+.ui-slider {
+    width: 14rem;
+    max-width: 100%;
+    height: 1.5rem;
+    margin: 0;
+    accent-color: dt('slider.range.background');
+    cursor: pointer;
+    outline-color: transparent;
+}
+
+.ui-slider-fluid {
+    width: 100%;
+}
+
+.ui-slider:focus-visible {
+    outline: dt('slider.handle.focus.ring.width') dt('slider.handle.focus.ring.style') dt('slider.handle.focus.ring.color');
+    outline-offset: dt('slider.handle.focus.ring.offset');
+    border-radius: dt('slider.track.border.radius');
+}
+
+.ui-slider:disabled {
+    cursor: default;
+    opacity: 0.6;
+}
+
+/* Bouton à bascule (une case) et boutons à choix (des boutons radio ou des
+   cases dans un `<fieldset>`) : l'état se lit sur le champ, caché à l'œil
+   mais focalisable. */
+.ui-togglebutton,
+.ui-selectbutton > label {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: dt('togglebutton.gap');
+    padding: dt('togglebutton.padding');
+    background: dt('togglebutton.background');
+    color: dt('togglebutton.color');
+    border: 1px solid dt('togglebutton.border.color');
+    border-radius: dt('togglebutton.border.radius');
+    font-weight: dt('togglebutton.font.weight');
+    line-height: 1.25;
+    cursor: pointer;
+    user-select: none;
+    transition:
+        background dt('togglebutton.transition.duration'),
+        color dt('togglebutton.transition.duration'),
+        border-color dt('togglebutton.transition.duration');
+}
+
+.ui-togglebutton > input,
+.ui-selectbutton > label > input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.ui-togglebutton:hover:not(:has(> input:checked, > input:disabled)),
+.ui-selectbutton > label:hover:not(:has(> input:checked, > input:disabled)) {
+    background: dt('togglebutton.hover.background');
+    color: dt('togglebutton.hover.color');
+}
+
+.ui-togglebutton:has(> input:checked),
+.ui-selectbutton > label:has(> input:checked) {
+    z-index: 1;
+    background: dt('togglebutton.checked.background');
+    color: dt('togglebutton.checked.color');
+    border-color: dt('togglebutton.checked.border.color');
+}
+
+.ui-togglebutton > .ui-icon,
+.ui-selectbutton > label > .ui-icon {
+    color: dt('togglebutton.icon.color');
+}
+
+.ui-togglebutton:has(> input:checked) > .ui-icon,
+.ui-selectbutton > label:has(> input:checked) > .ui-icon {
+    color: dt('togglebutton.icon.checked.color');
+}
+
+.ui-togglebutton:has(> input:focus-visible),
+.ui-selectbutton > label:has(> input:focus-visible) {
+    z-index: 2;
+    outline: 2px solid dt('togglebutton.focus.ring.color');
+    outline-offset: 2px;
+}
+
+.ui-togglebutton:has(> input:disabled),
+.ui-selectbutton > label:has(> input:disabled) {
+    background: dt('togglebutton.disabled.background');
+    color: dt('togglebutton.disabled.color');
+    border-color: dt('togglebutton.disabled.border.color');
+    cursor: default;
+}
+
+.ui-togglebutton-sm {
+    padding: dt('togglebutton.sm.padding');
+    font-size: dt('togglebutton.sm.font.size');
+}
+
+.ui-togglebutton-lg {
+    padding: dt('togglebutton.lg.padding');
+    font-size: dt('togglebutton.lg.font.size');
+}
+
+.ui-selectbutton {
+    display: inline-flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0 none;
+}
+
+.ui-selectbutton > legend {
+    margin-block-end: 0.5rem;
+    padding: 0;
+    font-weight: 500;
+}
+
+.ui-selectbutton > label {
+    border-radius: 0;
+}
+
+.ui-selectbutton > label + label {
+    margin-inline-start: -1px;
+}
+
+.ui-selectbutton > label:first-of-type {
+    border-start-start-radius: dt('selectbutton.border.radius');
+    border-end-start-radius: dt('selectbutton.border.radius');
+}
+
+.ui-selectbutton > label:last-of-type {
+    border-start-end-radius: dt('selectbutton.border.radius');
+    border-end-end-radius: dt('selectbutton.border.radius');
+}
+
+.ui-selectbutton-fluid {
+    display: flex;
+    width: 100%;
+}
+
+.ui-selectbutton-fluid > label {
+    flex: 1 1 0;
+}
+
+/* Liste : un `<select size>` ou `multiple` natif. */
+.ui-listbox {
+    display: block;
+    min-width: 12rem;
+    max-width: 100%;
+    padding: dt('listbox.list.padding');
+    background: dt('listbox.background');
+    color: dt('listbox.color');
+    border: 1px solid dt('listbox.border.color');
+    border-radius: dt('listbox.border.radius');
+    box-shadow: dt('listbox.shadow');
+    font: inherit;
+    outline-color: transparent;
+}
+
+.ui-listbox-fluid {
+    width: 100%;
+}
+
+.ui-listbox:focus-visible {
+    outline: dt('form.field.focus.ring.width') dt('form.field.focus.ring.style') dt('form.field.focus.ring.color');
+    outline-offset: dt('form.field.focus.ring.offset');
+}
+
+.ui-listbox.ui-invalid {
+    border-color: dt('listbox.invalid.border.color');
+}
+
+.ui-listbox option {
+    padding: dt('listbox.option.padding');
+    color: dt('listbox.option.color');
+    border-radius: dt('listbox.option.border.radius');
+}
+
+.ui-listbox option:hover {
+    background: dt('listbox.option.focus.background');
+    color: dt('listbox.option.focus.color');
+}
+
+.ui-listbox option:checked {
+    background: linear-gradient(dt('listbox.option.selected.background'), dt('listbox.option.selected.background'));
+    color: dt('listbox.option.selected.color');
+}
+
+.ui-listbox optgroup {
+    padding: dt('listbox.option.group.padding');
+    color: dt('listbox.option.group.color');
+    font-weight: dt('listbox.option.group.font.weight');
+}
+
+.ui-listbox:disabled {
+    background: dt('listbox.disabled.background');
+    color: dt('listbox.disabled.color');
+}
+
+/* Chronologie : un `<ol>` d'événements ; repère et trait en CSS, `<time>`
+   en tête de chaque événement. */
+.ui-timeline {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ui-timeline > li {
+    position: relative;
+    min-height: 3rem;
+    padding-inline-start: calc(dt('timeline.event.marker.size') + 1rem);
+    padding-block-end: 1.5rem;
+}
+
+.ui-timeline > li:last-child {
+    padding-block-end: 0;
+}
+
+.ui-timeline > li::before {
+    content: '';
+    position: absolute;
+    z-index: 1;
+    top: 0.125rem;
+    inset-inline-start: 0;
+    box-sizing: border-box;
+    width: dt('timeline.event.marker.size');
+    height: dt('timeline.event.marker.size');
+    background: radial-gradient(circle, dt('timeline.event.marker.content.background') 0 calc(dt('timeline.event.marker.content.size') / 2), dt('timeline.event.marker.background') calc(dt('timeline.event.marker.content.size') / 2 + 0.5px));
+    border: dt('timeline.event.marker.border.width') solid dt('timeline.event.marker.border.color');
+    border-radius: dt('timeline.event.marker.border.radius');
+}
+
+.ui-timeline > li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    top: calc(dt('timeline.event.marker.size') + 0.125rem);
+    bottom: 0;
+    inset-inline-start: calc((dt('timeline.event.marker.size') - dt('timeline.event.connector.size')) / 2);
+    width: dt('timeline.event.connector.size');
+    background: dt('timeline.event.connector.color');
+}
+
+.ui-timeline > li > time {
+    display: block;
+    margin-block-end: 0.25rem;
+    font-size: 0.875rem;
+    color: dt('text.muted.color');
+}
+
+.ui-timeline-horizontal {
+    flex-direction: row;
+    overflow-x: auto;
+    /* Sa largeur ne pousse pas la grille qui le contient : il défile. */
+    contain: inline-size;
+}
+
+.ui-timeline-horizontal > li {
+    flex: 1 0 9rem;
+    min-height: 0;
+    padding-inline: 0 1rem;
+    padding-block: calc(dt('timeline.event.marker.size') + 0.75rem) 0;
+}
+
+.ui-timeline-horizontal > li::before {
+    top: 0;
+}
+
+.ui-timeline-horizontal > li:not(:last-child)::after {
+    top: calc((dt('timeline.event.marker.size') - dt('timeline.event.connector.size')) / 2);
+    bottom: auto;
+    inset-inline: dt('timeline.event.marker.size') 0;
+    width: auto;
+    height: dt('timeline.event.connector.size');
+}
+
+/* Groupe de boutons : `role="group"` nommé ; les bordures se rejoignent.
+   Un bouton dans un `<form>` du groupe compte comme un enfant. */
+.ui-buttongroup {
+    display: inline-flex;
+    flex-wrap: nowrap;
+    vertical-align: middle;
+}
+
+.ui-buttongroup > form {
+    display: contents;
+}
+
+.ui-buttongroup .ui-button {
+    margin: 0;
+    border-radius: 0;
+}
+
+.ui-buttongroup > :not(:first-child).ui-button,
+.ui-buttongroup > :not(:first-child) > .ui-button {
+    margin-inline-start: -1px;
+}
+
+.ui-buttongroup > :first-child.ui-button,
+.ui-buttongroup > :first-child > .ui-button {
+    border-start-start-radius: dt('button.border.radius');
+    border-end-start-radius: dt('button.border.radius');
+}
+
+.ui-buttongroup > :last-child.ui-button,
+.ui-buttongroup > :last-child > .ui-button {
+    border-start-end-radius: dt('button.border.radius');
+    border-end-end-radius: dt('button.border.radius');
+}
+
+.ui-buttongroup .ui-button:is(:hover, :focus-visible) {
+    position: relative;
+    z-index: 1;
+}
+
+/* Pastille superposée : un compte sur le coin d'une icône ou d'un avatar. */
+.ui-overlaybadge {
+    position: relative;
+    display: inline-flex;
+    vertical-align: middle;
+}
+
+.ui-overlaybadge > .ui-badge {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    transform: translate(50%, -50%);
+    transform-origin: 100% 0;
+    margin: 0;
+    outline: dt('overlaybadge.outline.width') solid dt('overlaybadge.outline.color');
+}
+
+.ui-overlaybadge > .ui-badge:dir(rtl) {
+    transform: translate(-50%, -50%);
+}
+
+/* Retour en haut : un lien `#top` fixé dans le coin, montré une fois la
+   page défilée (`animation-timeline`), sinon toujours. */
+.ui-scrolltop {
+    position: fixed;
+    z-index: 30;
+    inset-block-end: 1.25rem;
+    inset-inline-end: 1.25rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 3rem;
+    height: 3rem;
+    background: dt('button.primary.background');
+    color: dt('button.primary.color');
+    border-radius: 50%;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.2);
+    text-decoration: none;
+}
+
+.ui-scrolltop:hover {
+    background: dt('button.primary.hover.background');
+}
+
+.ui-scrolltop:focus-visible {
+    outline: 2px solid dt('button.primary.focus.ring.color');
+    outline-offset: 2px;
+}
+
+@keyframes ui-scrolltop {
+    from {
+        opacity: 0;
+        visibility: hidden;
+    }
+    to {
+        opacity: 1;
+        visibility: visible;
+    }
+}
+
+@supports (animation-timeline: scroll()) {
+    .ui-scrolltop {
+        animation: ui-scrolltop linear both;
+        animation-timeline: scroll(root);
+        animation-range: 0 24rem;
+    }
+}
+
+@media print {
+    .ui-scrolltop {
+        display: none;
+    }
+}
+
+/* Zone défilante : nommée, focalisable (Lingot pose `tabindex="0"` et
+   `role="region"`), barre de défilement fine aux couleurs du thème. */
+.ui-scrollpanel {
+    display: block;
+    max-height: 20rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: dt('scrollpanel.bar.background') transparent;
+    border-radius: dt('content.border.radius');
+    outline-color: transparent;
+}
+
+.ui-scrollpanel:focus-visible {
+    outline: 2px solid dt('scrollpanel.bar.focus.ring.color');
+    outline-offset: 2px;
+}
+
+/* Barre d'outils : groupes de commandes, à gauche et à droite. */
+.ui-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: dt('toolbar.gap');
+    padding: dt('toolbar.padding');
+    background: dt('toolbar.background');
+    color: dt('toolbar.color');
+    border: 1px solid dt('toolbar.border.color');
+    border-radius: dt('toolbar.border.radius');
+}
+
+.ui-toolbar > div {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: dt('toolbar.gap');
+}
+
+/* Carrousel : une liste qui défile en largeur, chaque élément calé au
+   bord (`scroll-snap`) ; flèches et Page↑/Page↓ une fois la liste
+   focalisée (Lingot pose `tabindex="0"`). */
+.ui-carousel {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: min(80%, 18rem);
+    gap: 1rem;
+    margin: 0;
+    padding: 0.25rem 0.25rem 0.75rem;
+    list-style: none;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scroll-snap-type: x mandatory;
+    contain: inline-size;
+    scroll-padding-inline: 0.25rem;
+    scrollbar-width: thin;
+    scrollbar-color: dt('carousel.indicator.background') transparent;
+    border-radius: dt('content.border.radius');
+    outline-color: transparent;
+}
+
+.ui-carousel > li {
+    min-width: 0;
+    scroll-snap-align: start;
+}
+
+.ui-carousel-wide {
+    grid-auto-columns: 100%;
+}
+
+.ui-carousel:focus-visible {
+    outline: 2px solid dt('carousel.indicator.focus.ring.color');
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .ui-carousel {
+        scroll-behavior: smooth;
+    }
+}
+
+/* Arbre : des listes imbriquées ; une branche est un `<details>` dont le
+   `<summary>` porte le nom, une feuille un lien ou un texte. */
+.ui-tree,
+.ui-tree ul {
+    display: flex;
+    flex-direction: column;
+    gap: dt('tree.gap');
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ui-tree {
+    color: dt('tree.color');
+}
+
+.ui-tree ul {
+    margin-inline-start: calc(dt('tree.indent') - 1px);
+    padding-inline-start: calc(dt('tree.indent') / 2);
+    border-inline-start: 1px solid dt('content.border.color');
+}
+
+.ui-tree summary,
+.ui-tree li > a,
+.ui-tree li > span {
+    display: flex;
+    align-items: center;
+    gap: dt('tree.node.gap');
+    padding: dt('tree.node.padding');
+    color: dt('tree.node.color');
+    border-radius: dt('tree.node.border.radius');
+    text-decoration: none;
+    outline-color: transparent;
+}
+
+.ui-tree li > :is(a, span) {
+    padding-inline-start: calc(1.125rem + dt('tree.node.gap') + 0.5rem);
+}
+
+.ui-tree summary {
+    cursor: pointer;
+    list-style: none;
+}
+
+.ui-tree summary::-webkit-details-marker {
+    display: none;
+}
+
+.ui-tree summary::before {
+    content: '';
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    margin: 0.35rem;
+    border: solid dt('tree.node.toggle.button.color');
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+    transition: transform dt('tree.transition.duration');
+}
+
+.ui-tree summary:dir(rtl)::before {
+    transform: rotate(135deg);
+}
+
+.ui-tree details[open] > summary::before {
+    transform: rotate(45deg);
+}
+
+.ui-tree :is(summary, a):hover {
+    background: dt('tree.node.hover.background');
+    color: dt('tree.node.hover.color');
+}
+
+.ui-tree :is(summary, a):focus-visible {
+    outline: 2px solid dt('tree.node.focus.ring.color');
+    outline-offset: -2px;
+}
+
+.ui-tree [aria-current] {
+    background: dt('tree.node.selected.background');
+    color: dt('tree.node.selected.color');
+}
+
+.ui-tree .ui-icon {
+    flex-shrink: 0;
+    color: dt('tree.node.icon.color');
+}
+
+.ui-tree [aria-current] .ui-icon {
+    color: dt('tree.node.icon.selected.color');
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ui-tree summary::before {
+        transition: none;
+    }
+}
+
+/* Tableau empilé : sous 40rem, chaque ligne devient une carte, et chaque
+   cellule montre le libellé de sa colonne (`data-label`). Le libellé est un
+   texte de remplacement vide pour les lecteurs d'écran : l'en-tête, gardé
+   dans l'arbre d'accessibilité, nomme déjà la cellule. */
+@media (max-width: 39.99rem) {
+    .ui-datatable-stack,
+    .ui-datatable-stack > tbody,
+    .ui-datatable-stack > tbody > tr,
+    .ui-datatable-stack > tbody > tr > td {
+        display: block;
+    }
+
+    .ui-datatable-stack > thead {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+
+    .ui-datatable-stack > tbody > tr {
+        margin-block-end: 0.75rem;
+        border: 1px solid dt('datatable.border.color');
+        border-radius: dt('content.border.radius');
+        overflow: hidden;
+    }
+
+    /* `!important` : une cellule alignée à droite par un utilitaire
+       (`text-right`, couche plus forte) reste lisible en carte. */
+    .ui-datatable-stack > tbody > tr > td {
+        border-bottom: 1px solid dt('datatable.body.cell.border.color');
+        text-align: start !important;
+    }
+
+    .ui-datatable-stack > tbody > tr > td:last-child {
+        border-bottom: 0 none;
+    }
+
+    .ui-datatable-stack > tbody > tr > td[data-label] {
+        display: grid;
+        grid-template-columns: minmax(6rem, 40%) 1fr;
+        justify-items: start;
+        align-items: center;
+        gap: 0.75rem;
+    }
+
+    .ui-datatable-stack > tbody > tr > td[data-label]::before {
+        content: attr(data-label) / '';
+        font-weight: dt('datatable.column.title.font.weight');
+        color: dt('datatable.header.cell.color');
+    }
+}
+
+/* Champ d'heure : l'icône du sélecteur natif suit la couleur du texte. */
+.ui-inputtext[type='time']::-webkit-calendar-picker-indicator {
+    cursor: pointer;
+    opacity: 0.75;
+}
+
+.ui-inputtext[type='time']::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+}
