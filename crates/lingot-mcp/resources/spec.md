@@ -181,17 +181,17 @@ Chaque `name` est un paramètre ; chaque paramètre sans défaut a le sien. Ling
 
 ## Outils
 
-`lingot_check` après chaque changement : suis le `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert. Recettes `lingot://recettes/exploitation` (servir, importer), `migrations` (schéma), `supervision`.
+`lingot_check` après chaque changement : suis le `fix`, ou lis `lingot://erreurs/<code>`. `lingot_explain` : plan d'une vue ; `lingot_access` : ce que chaque règle laisse lire, écrire (`guessable` : à corriger sauf partage voulu) ; `lingot_dev` sert. Recettes `exploitation` (servir, importer), `migrations` (schéma), `supervision`.
 
 ## Précisions
 
 - Une comparaison se projette : `b.user_id = session.user_id as mine` rend `true`, `false` (`null` : anonyme).
 - Un défaut de paramètre est un littéral (`= null`, `= 0`, `= 'x'`), jamais une expression (`today()`). « Aujourd'hui par défaut » : `day date = null`, puis `coalesce(:day, today())`.
 - Écriture refusée par sa règle : 403 même sans ligne (API : `forbidden` ; formulaire : page 403, sans `request.error`) ; ne propose le formulaire qu'à qui a le droit.
-- `x is [not] null` filtre après lecture d'index.
+- `is [not] null` filtre après l'index.
 - Tri d'une énumération : ordre déclaré. Vue groupée : tri par expression du `group by` ou alias d'agrégat.
 - Un paramètre peut être une énumération ; hors liste : 400.
 - Une écriture sans ligne touchée réussit ; `let n = update ...;` (ou `delete`) les compte : `check :n = 1 else 'not_found';`.
 - Un champ envoyé vide prend le défaut du paramètre. `<form method="get" action="/chemin">` est libre (filtres) ; un `post` exige `lingot-action`.
 - `lingot-then` est calculé à l'affichage. Ouvrir la ligne créée : `return '/items/' || :id as redirect;` : un `redirect` rendu (`text` non `null`, chemin local, sinon `invalid_redirect`) remplace `lingot-then`, et lui seul joint un `id` par `||`. Par l'API : clé ordinaire.
-- `[ui]`, composants, icônes, Tailwind 4 : recette `interface` ; sans rechargement : `formulaire-direct` ; tableur : `tableau-editable` ; `markdown` ; `<select multiple>` (`json`), référence : `selecteurs`. Sinon `static/*.css` ; `style=`, `<style>` neutralisés.
+- `[ui]`, composants, icônes, Tailwind 4 : recette `interface` ; sans rechargement : `formulaire-direct` ; tableur : `tableau-editable` ; `markdown` ; `<select multiple>` (`json`), référence (`id` relu, E0524) : `selecteurs`. Sinon `static/*.css` ; `style=`, `<style>` neutralisés.

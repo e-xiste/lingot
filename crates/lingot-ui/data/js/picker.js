@@ -209,9 +209,12 @@ function enhance(sel) {
   };
   let ctl;
   let wait;
-  const search = () => {
+  const stop = () => {
     clearTimeout(wait);
     if (ctl) ctl.abort();
+  };
+  const search = () => {
+    stop();
     const q = input.value.trim();
     if (q.length < 2 || input.value === current()) return show(false);
     wait = setTimeout(async () => {
@@ -222,6 +225,7 @@ function enhance(sel) {
           signal: ctl.signal,
         });
         if (!r.ok) throw r.status;
+        if (document.activeElement != input) return;
         const k = fill((await r.json()).map((x) => ({ value: String(x.id), text: x.label })));
         moved = false;
         show(k > 0);
@@ -239,6 +243,7 @@ function enhance(sel) {
   // efface le choix s'il y a une option vide.
   const settle = () => {
     if (multi) return show(false);
+    stop();
     const t = fold(input.value);
     const it = (!list.hidden && moved && shown[active]) || (t && shown.find((s) => fold(s.text) === t));
     if (it) return choose(it);

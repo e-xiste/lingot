@@ -542,8 +542,8 @@ La feuille d'une application `[ui]` pèse au plus `max_css_bytes` (140000 par d�
 `cache interval '5 minutes'`, juste avant `render`, de 1 s à 1 jour, rend la page `Cache-Control: public` : elle est la même pour tous. Elle est rendue pour un anonyme. Refusé si la page est `authenticated`, charge une vue non `public` ou qui lit `session.user_id` où que ce soit (`order by`, `group by`, `filter (where ...)`, prédicat, fonction), si ses gabarits lisent `session.*`, `request.error`, `request.error_field`, `request.input`, `request.result`, `request.theme`, portent un formulaire `lingot-action` (jeton CSRF) ou une zone `lingot-live`, si la langue vient d'un cookie (deux langues sans `[i18n] path = true`) ou le thème (`[ui] themes`).
 --- bad none
 --- good none
-# E0524 Champ `reference` sans vue de recherche
-`<select ui="reference find_notes" name="id">` cherche avec la vue `find_notes` : un seul paramètre `text` lu par `matches`, deux colonnes, `id` puis un `text` nommé `label`, `limit n` (50 au plus, pas `page`), pas `operator`. Le paramètre de l'action est un `id`. Le module lit `GET /_lingot/ui/reference/find_notes?q=` sous la règle de la vue ; sans JavaScript, le `<select>` garde les `<option>` du gabarit. `lingot://recettes/selecteurs`.
+# E0524 Champ `reference` mal relié
+`<select ui="reference find_notes" name="id">` cherche avec `find_notes` : un seul paramètre `text` lu par `matches`, `id` puis un `text` jamais `null` nommé `label`, `limit n` (50 au plus), pas `operator`. Le paramètre de l'action est un `id`, forgeable : l'action relit la vue pour lui, mêmes tables et conditions hors recherche (règle de la vue comprise), par exemple `check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';`. La correction donne ce `check`. `lingot://recettes/selecteurs`.
 --- bad none
 --- good none
 # E0601 Chemin d'API hors de `/api/` ou mal formé

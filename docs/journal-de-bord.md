@@ -761,3 +761,22 @@ Le même jour : budget de lecture par requête après deux rapports du testeur, 
 - les textes de module (`data-markdown-labels`, `data-form-*`…) laissés sur les démos rendues sont retirés des seules balises réelles, jamais des blocs de code.
 
 La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s'arrête au premier échec.
+
+## Rapport n° 58 : sélecteurs, après l'attaque du testeur (10 décembre 2026)
+
+- **Fait** :
+  - G1 : l'action qui reçoit l'`id` d'un `ui="reference <vue>"` doit relire la vue pour lui (`check exists` sur les mêmes tables, jointures et conditions hors recherche, règle de la vue comprise), sinon E0524 avec le `check` exact ; vitrine (`set_home`) et catalogue (`pick_language`) corrigés ;
+  - M1 : doublons d'un choix multiple retirés au serveur (ordre gardé), 1 000 valeurs distinctes au plus (`invalid_param` au-delà) ;
+  - m1 : route `GET /_lingot/ui/reference/<vue>` dans la supervision ; m2 : la sortie du champ annule la recherche en attente ; m3 : liste blanche des parents d'un `{{markdown}}`, `plaintext`/`listing`/`frameset` refusés à toute profondeur ; m4 : libellé qui peut être `null` refusé (E0524) ; m5 : la recette dit de relever `max_js_bytes` sous `ui="form"` ; m6 : identifiants du choix multiple bornés à 2⁵³ − 1 ; m9 : 1 200 recherches par minute et par client, 600 par compte (`429 rate_limited`) ;
+  - MCP : recette `selecteurs` (action vérifiée, 1 995 octets), fiche `reference` (984), fiche E0524 (585), contexte des exemples, `spec.md` (19 488) ; spécification, décisions, pages `docs-interface` (fr, en).
+- **Reproductions rejouées, avant (binaire du testeur, `lingot-actuel`) et après** :
+  - G1 : `chk2/` (action naïve) `lingot check` → `ok` avant, E0524 avec le `check` exact après ; `sel/` (action vérifiée) passe dans les deux cas ;
+  - m4 : `chk4/` (libellé `nick` nullable) → `ok` avant, E0524 après ;
+  - M1, m6 (`ms1.py`, copie de `sel/` servie sur 8100) : `[2,2,2]` écrivait trois lignes, une seule après ; `9007199254740992` et `18446744073709551615` acceptés avant, `invalid_param` après ; `9007199254740991` accepté ; le reste du tableau identique ;
+  - m1, m9 (`ref2.py`) : avant, 1 364 recherches journalisées `GET /static/*`, 32 clients en rafale font 7 306 recherches et mettent `GET /login` à 24,1 ms en médiane ; après, journal sous `GET /_lingot/ui/reference/find_clients` (4 `GET /static/*` seulement, la feuille), `429` dès la 601e recherche du compte, 32 clients : `/login` à 5,1 ms en médiane (p99 17,4 ms) ;
+  - m3 (`c1.py` sur `c2_cases.txt`) : 8 écarts → 0 (reste `<script type="text/plain">`, E0501, jugé conforme par le testeur) ; `c1_cases.txt` : sortie identique avant et après ;
+  - m2 : S9 (nouveau) échoue sur le binaire du testeur (`[1,"true",false,true]` : une recherche partie, liste ouverte) et passe après.
+- **Mesures** : module `picker` 13 829 octets, 4 434 compressés (bornes 14 000 / 4 700) ; `cargo fmt --check` et `clippy --all-targets -D warnings` propres ; `cargo test` 1 690 réussis, 0 échec, 7 ignorés (aucun test relancé seul) ; `lingot check` des huit applications et du catalogue sans erreur ; navigateur 125/125 (port 8104) ; acceptation Todo 95/95 (port 8100), Réservations 312/312 (port 8105 : 8101 à 8104 étaient pris par d'autres sessions).
+- **Écarts** : tests changés délibérément : `pin_note` des deux `interface_riche_3.rs` reçoit le `check exists` (nouvelle règle G1) ; la structure `Routes` d'un test de `monitor` reçoit ses deux champs nouveaux. Le budget JavaScript par défaut n'est pas relevé (m5 : la recette le dit).
+- **Non fait** : m7 et m8 (production), confiés au porteur du projet. La preuve de G1 est syntaxique : un prédicat de règle, ou une écriture bornée par le propriétaire, ne remplace pas le `check`.
+- **Questions ouvertes** : `lingot access` signale encore `written freely` pour une colonne remplie par une référence vérifiée ; la recette `selecteurs` est à 5 octets de sa borne, la fiche `reference` à 16, `spec.md` à 12.

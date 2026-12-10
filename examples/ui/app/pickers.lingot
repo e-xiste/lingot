@@ -65,6 +65,9 @@ action set_home(token text, country_id id) as
 begin
   let draft_id = select d.id from drafts d where d.token = :token;
   check :draft_id is not null else 'not_found' status 404;
+  -- Rapport n° 58 (G1) : l'`id` reçu se forge ; la vue de la référence est
+  -- relue pour lui (E0524).
+  check exists (select 1 from countries c where c.id = :country_id) else 'not_found' status 404;
   delete from draft_homes where draft_id = :draft_id;
   insert into draft_homes (draft_id, country_id) values (:draft_id, :country_id);
 end;

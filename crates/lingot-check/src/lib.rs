@@ -992,7 +992,12 @@ pub fn check(src: &SourceSet) -> Checked {
     );
     pages::image_sources(&mut c, &downloads, &templates);
     // Interface riche, tranche 3 : choix multiples et références.
-    let pickers = pickers::check(&mut c, &templates, &views, &actions);
+    let guard = pickers::Guard {
+        views: &d.views,
+        actions: &d.actions,
+        policies: &d.policies,
+    };
+    let pickers = pickers::check(&mut c, &templates, &views, &actions, &guard);
     let page_paths: Vec<(&str, Span)> = d.pages.iter().map(|p| (p.path.as_str(), p.span)).collect();
     let download_paths: Vec<&str> = d.downloads.iter().map(|x| x.path.as_str()).collect();
     let publics = public_files(src, config.as_ref(), &page_paths, &download_paths, &pages, &mut c.errs);

@@ -41,6 +41,8 @@ policy find_language: public;
 
 action pick_language(language_id id) as
 begin
+  -- Rapport n° 58 (G1) : la vue de la référence, relue pour l'`id` reçu.
+  check exists (select 1 from languages l where l.id = :language_id) else 'not_found';
   insert into picks (language_id) values (:language_id);
 end;
 policy pick_language: public;

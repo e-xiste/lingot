@@ -55,6 +55,9 @@ end;
 policy tag_notes: authenticated;
 action pin_note(id id) as
 begin
+  -- Rapport n° 58 (G1), changement de règle délibéré : l'action relit la
+  -- vue de la référence pour l'`id` reçu (E0524).
+  check exists (select 1 from notes n where n.id = :id and n.owner = session.user_id) else 'not_found';
   update notes set pinned = true where id = :id and owner = session.user_id;
 end;
 policy pin_note: authenticated;
