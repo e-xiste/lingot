@@ -61,6 +61,8 @@ Versions relevées sur crates.io le 4 décembre 2026.
 | webpki-roots | 1.0.12 | lingot-web | Racines de confiance embarquées : le binaire ne dépend pas du magasin du système |
 | argon2 | 0.6 (sans fonctions par défaut, `alloc`) | lingot-exec | Argon2id (RustCrypto). On n'utilise que `hash_password_into` ; le format de stockage est écrit à la main, ce qui évite `password-hash` |
 | sha2 | 0.11 | lingot-exec | SHA-256 : empreintes des sessions et des jetons, HMAC du jeton CSRF |
+| sha2 (lingot-store en plus) | 0.11 | lingot-store | Empreinte des objets du magasin de fichiers, calculée au fil de la réception (10 décembre 2026). Déjà compilée par `lingot-exec`, même version : aucune crate nouvelle |
+| ring (HMAC en plus), rustls synchrone | 0.17.14, 0.23.48 (par `tokio-rustls`) | lingot-web | Client S3 du magasin d'objets : signature SigV4 (`ring::hmac`, `ring::digest`) et TLS bloquant (`ClientConnection`, `StreamOwned`), sans SDK AWS (10 décembre 2026). Déjà compilés : aucune crate nouvelle |
 | getrandom | 0.4 | lingot-exec | Aléa du système pour les identifiants de session, les jetons et les sels |
 | subtle | 2.6 | lingot-exec | Comparaison en temps constant |
 | ring | 0.17.14 (défauts) | lingot-web | Vérification des signatures RS256 et ES256 des jetons d'identité OIDC (8 décembre 2026). Déjà compilée par `tokio-rustls` (fournisseur `ring`) : même version, aucune crate nouvelle dans `Cargo.lock` ; version relevée sur crates.io le 8 décembre 2026 (`cargo search ring` : 0.17.14) |
@@ -3299,3 +3301,143 @@ Rapport : `essais/rapport-testeur-58.md`. Les correctifs du rapport n° 57 tienn
 **Tests ajoutés.** `crates/lingot-check/tests/rapport_58.rs` (4 : G1 forme exigée, alias, termes en plus, portée oubliée, autre paramètre, `exists` nié ; G1 paramètre facultatif, vue jointe, vue `public`, action `public` d'une vue `authenticated` ; m4 ; m3 liste blanche) ; `crates/lingot-web/tests/rapport_58.rs` (3 : M1 et m6 ; G1 par HTTP ; m1 et m9) ; `limiter::tests::reference_searches_are_limited_per_account_and_per_client` ; navigateur S9 (m2).
 
 **Dépendances.** Aucune.
+
+## Stockage d'objets (10 décembre 2026)
+
+Demande : sortir le contenu des fichiers téléversés de la base, vers un magasin adressé par le contenu, local ou compatible S3 ; servir ces fichiers en flux, sous la règle de leur ligne ; ramasser les objets orphelins ; des quotas ; une sauvegarde, un export et une migration qui suivent le magasin.
+
+**État des lieux, avant ce travail.**
+
+- *Où vont les fichiers.* Le contenu entier, dans l'arbre redb `files` (clé : référence de 8 octets, valeur : les octets). La ligne porte un `FileValue` : référence, taille, type reconnu, nom. Le compteur est `seq.files`.
+- *Réception.* Le corps `multipart` est gardé entier en mémoire : au plus `nombre de champs fichier × max_file_bytes + 64 Kio`, avec un budget global de mémoire des envois (`uploads.rs`). Plafond : 32 Mio par fichier, 256 Mio par requête.
+- *Service.* `download` lit tout le contenu dans la transaction de lecture (`r.get(TREE_FILES)`), puis le rend d'un bloc (`Full<Bytes>`). Pas de `Range`. Pas d'`ETag` hors des images ; pour une image, `ETag` = référence plus une empreinte FNV-1a recalculée à chaque requête.
+- *Ce que cela coûte.*
+  - Base : un Go de fichiers fait une base d'un Go. Chaque transaction qui écrit un fichier écrit ses pages ; un fichier supprimé ne rend sa place qu'à la compaction.
+  - Sauvegarde : elle recopie la base entière, donc tous les fichiers, à chaque fois. Un fichier jamais modifié est recopié chaque nuit.
+  - Mémoire : une requête tient le fichier entier, à l'envoi comme au service. Mesuré avec le binaire d'avant : 30 fichiers de 20 Mio → base de 1 040 191 488 octets.
+  - Débit : il est borné par la mémoire et par le fil d'écriture unique, qui écrit les octets dans sa transaction.
+- *Ce qui manque pour des médias à l'échelle.*
+  - Recevoir et servir en flux, borne de taille comprise.
+  - Dédupliquer.
+  - Servir par plages (vidéo, reprise d'un téléchargement).
+  - Mettre en cache sur une empreinte stable.
+  - Utiliser un stockage d'objets externe.
+  - Avoir des quotas.
+  - Ramasser ce que plus rien ne référence.
+  - Sauvegarder sans recopier ce qui n'a pas changé.
+
+**Décisions.**
+
+1. *Adressé par le contenu.*
+   - Un objet est rangé sous son empreinte SHA-256 : `<base>.objects/ab/<64 hex>` en local, `<préfixe>ab/<64 hex>` dans un seau.
+   - Le chemin ne dérive que de l'empreinte, écrite en hexadécimal minuscule et relue strictement (`parse_hex`) : aucun nom venu du client n'entre dans un chemin, et une traversée de dossier est impossible par construction.
+   - La base garde trois choses :
+     - `files/refs` : référence → empreinte, taille, propriétaire ;
+     - `objects` : empreinte → nombre de références, taille ;
+     - `objects/by-account` : utilisateur → octets.
+   - Le total distinct est dans `meta`. `DATA_FORMAT` passe à 5.
+   - Les contenus d'une base de format 4 restent lisibles dans `files` jusqu'à la migration.
+2. *L'objet d'abord, la référence ensuite.*
+   - Le fichier est rangé (fichier d'attente puis `rename`, ou `PUT`) avant la transaction ; la transaction ne fait que le référencer.
+   - Une action défaite laisse un objet sans référence, que le ramasse-miettes prend.
+   - Le fil d'écriture ne voit jamais les octets.
+3. *Réception en flux.*
+   - `multipart::Splitter` découpe le corps au fil des paquets. Le contenu d'un champ fichier va dans un fichier d'attente (`Spool`) : empreinte et taille calculées au passage, borne appliquée, rien de plus écrit au-delà.
+   - Le reste du corps forme un « squelette » qui s'analyse avec les mêmes `parse` et `parse_prefix` qu'avant, donc avec les mêmes refus.
+   - Le budget mémoire des envois ne compte plus que le squelette.
+   - Une image `as image(n)` est relue du disque pour la réduction ; sa borne d'entrée est inchangée.
+   - Plafonds relevés (changement de règle délibéré) : 4 Gio par fichier, 4 Gio + 1 Mio par requête. `max_request_bytes` reste la borne dure.
+4. *Service en flux, vérifié.*
+   - Un fil bloquant lit l'objet par morceaux de 256 Kio et en calcule l'empreinte au passage. Il garde le dernier morceau jusqu'à la vérification. Un objet altéré coupe la réponse avant sa fin : le navigateur voit un téléchargement échoué, jamais un contenu faux complet.
+   - Une plage vérifie d'abord l'objet entier, une fois. Les empreintes vérifiées sont retenues (4 096 au plus).
+   - `ETag` = `"<sha256>"`, le même sur toute base.
+   - Réponses :
+     - 304 si l'empreinte est déjà connue ;
+     - une seule plage `bytes=` : 206 ;
+     - une plage hors du fichier : 416 (`Content-Range: bytes */n`) ;
+     - `If-Range` sur l'`ETag` ;
+     - plusieurs plages : tout le fichier.
+   - En-têtes inchangés sinon :
+     - `nosniff` ;
+     - `Content-Disposition` sûr ;
+     - politique `default-src 'none'; sandbox` ;
+     - inline seulement pour png, jpeg, gif et webp reconnus au contenu (jamais SVG ni HTML).
+5. *Pas de `Cache-Control: immutable`.*
+   - Demandé, refusé. L'adresse d'un `download` nomme une ligne (`/docs/{id}`), pas un contenu : la colonne peut changer sous la même adresse, et la règle de la vue doit être jugée à chaque requête (un droit retiré, une ligne supprimée).
+   - `immutable` exigerait une adresse qui porte l'empreinte, donc une fonction de gabarit qui la lise, donc une lecture du magasin pendant le rendu : hors du langage v0.
+   - Retenu : une image est revalidée (`no-cache`) et la revalidation est un 304 sans corps ; un document reste `private, no-store`.
+6. *S3 privé : le serveur relaie.*
+   - Pesées : (a) relayer ; (b) rediriger vers une URL signée de courte durée.
+   - (b) épargne la bande passante du serveur. Mais l'URL signée vaut pour quiconque la tient pendant sa durée : la règle de la vue ne serait plus jugée à chaque requête. Les en-têtes de Lingot (`nosniff`, `sandbox`, `Content-Disposition`) dépendraient du seau. Et l'adresse du seau sortirait vers le navigateur.
+   - Retenu : (a). Aucune URL de seau, signée ou non, ne sort. Pas d'URL publique.
+7. *Client S3 écrit à la main.*
+   - HTTP/1.1 bloquant, une connexion par requête, adressage par chemin.
+   - TLS vérifié contre les racines embarquées (`rustls` synchrone, déjà compilé) ; `http://` seulement vers la machine locale.
+   - Signature AWS SigV4 avec le HMAC-SHA-256 de `ring`, déjà compilé. L'exemple de la documentation d'AWS est un test unitaire.
+   - Opérations : `PUT` (envoyé en flux depuis le fichier d'attente, corps signé par son empreinte), `GET` avec `Range`, `HEAD`, `DELETE`, `ListObjectsV2` (XML lu à la main).
+   - Les deux clés sont des noms de secrets (`LINGOT_SECRET_<NOM>`), comme `[effects]`. Un nom qui ressemble à une clé est refusé (E0130).
+8. *Quotas.*
+   - `[storage] max_bytes` compte les octets distincts de l'application : un contenu déjà rangé ne compte pas deux fois.
+   - `max_account_bytes` compte les octets des fichiers de l'auteur de l'action, logiques.
+   - Dépassé : l'action est défaite, code `quota_exceeded`, que `lingot check` ajoute aux codes de toute action à fichier.
+   - Les fichiers importés ou migrés ne sont au compte de personne.
+9. *Ramasse-miettes.*
+   - Toutes les heures, et `lingot storage <app> gc` serveur arrêté. Il liste le magasin et garde ce qui a moins d'une heure (`GC_GRACE`). Il relit la base par paquets de 1 024 empreintes.
+   - Sûreté face aux écritures : un envoi prend sa place (`Inflight::try_hold`) avant de ranger l'objet, et la rend après la validation ou l'échec de son action. Le ramasse-miettes marque l'objet, relit la base, puis le retire. Un envoi qui trouve l'objet marqué attend la fin du retrait et le range de nouveau.
+   - Les fichiers d'attente de plus de 24 heures (arrêt brutal) sont retirés.
+   - Une sauvegarde à chaud suspend le ramasse-miettes (`Inflight::pause`).
+10. *Sauvegarde.*
+    - Une sauvegarde d'un magasin local embarque les objets dans le fichier de sauvegarde (arbre `backup/objects`, morceaux de 1 Mio − 16 Kio, empreinte vérifiée à l'écriture) : un seul fichier, comme avant.
+    - `verify-backup` relit et vérifie chaque objet. `restore` les remet dans le magasin avant de recopier la base.
+    - Un seau S3 n'est pas recopié : il se sauvegarde par sa gestion de versions ou par réplication (recette `stockage`). La sauvegarde ne copie que la base, et `restore` ne touche pas au seau.
+    - L'export écrit les fichiers depuis le magasin, en flux et vérifiés ; l'import les range dans le magasin.
+11. *Migration.*
+    - `lingot migrate <app>` affiche une ligne de plan (« move N file(s) from the data file to the object store »). Il déplace ensuite les contenus de `files` par paquets durables de 256, puis compacte la base. Une interruption se reprend.
+    - `lingot storage <app>` dit ce qui reste à migrer.
+
+**Trouvé en route.**
+
+- Une première sauvegarde de 629 Mio d'objets pesait 2,18 Go, pour deux raisons :
+  - des morceaux d'un Mio pile, que redb range dans une page de 2 Mio ;
+  - une validation sans durabilité par objet, dont redb ne libère jamais les pages.
+- Corrigé : des morceaux d'un Mio moins 16 Kio, une transaction par 64 Mio d'objets, et une compaction de la sauvegarde quand elle porte des objets. Résultat : 645 926 912 octets, en 4,2 s.
+
+**Mesures** (binaire de production, machine de développement, magasin local sur le même disque).
+
+- Envoi de 200 Mio par un formulaire : 166 Mio/s (1,21 s).
+- Téléchargement de 200 Mio : 199 Mio/s (1,01 s), empreinte vérifiée.
+- Mémoire résidente maximale du serveur pendant ces 200 Mio aller-retour : 31 Mio. C'est le pic du démarrage : l'envoi et le service n'y ajoutent rien de visible, avec un RSS de 12 → 15 → 17 Mio.
+- Avant ce travail, un tel fichier était refusé (32 Mio au plus) et aurait tenu en mémoire deux fois, à l'envoi et au service.
+- Base avant et après la migration : 30 fichiers de 20 Mio écrits par le binaire d'avant donnent une base de 1 040 191 488 octets. Après `lingot migrate`, elle pèse 53 248 octets et le magasin 629 145 600 octets, en 6,85 s. Le pic mémoire de la migration est de 1,1 Gio : redb garde en cache les pages qu'il relit, puis compacte.
+- Le même fichier de 200 Mio, servi par le nouveau binaire, laisse une base de 110 592 octets.
+- Magasin S3 (MinIO local, `http://localhost:9100`, même machine), `lingot serve` de bout en bout : envoi de 200 Mio à 105 Mio/s (fichier d'attente puis `PUT` en flux), téléchargement relayé à 232 Mio/s, mémoire résidente maximale 30 Mio. Sans les deux secrets, le serveur refuse de démarrer (`storage_secret`, correction donnée).
+
+**Tests modifiés délibérément** (changement de règle, commentaire daté dans chaque fichier).
+
+- `lingot-check/tests/files.rs`, `uploads.rs` : les plafonds refusés passent à 4 Gio + 1 et 4 Gio + 1 Mio + 1.
+- `lingot-web/tests/files.rs`, `image_reduce.rs`, `uploads.rs`, `rapport_45.rs`, `lingot-exec/tests/files_import.rs`, `rapport_38_filedir.rs` : les contenus et leur compte se lisent par le magasin (`objects::all_contents`, `objects::usage`), plus dans l'arbre `files`.
+- `lingot-web/tests/images.rs` : la route en pièce jointe porte maintenant l'`ETag` de l'empreinte (il était absent).
+- `lingot-exec/tests/history.rs` : `DATA_FORMAT` vaut 5.
+- `lingot-store` `migrate::tests::dropped_files_free_their_content` compte `files/refs`.
+- `lingot-mcp/tests/mcp.rs` : 49 → 50 ressources.
+
+**Tests ajoutés.**
+
+- `lingot-store` :
+  - `objects::tests`, cinq tests : hexadécimal strict, chemin local, fichier d'attente borné, place contre ramasse-miettes, migration et compaction.
+- `lingot-web` :
+  - `multipart::tests::a_body_split_on_the_fly_keeps_the_files_out_of_memory` : découpe à toute taille de paquet ;
+  - `serve::tests` : plages ;
+  - `s3::tests` : SigV4, encodage, XML ;
+  - `tests/objects.rs`, cinq tests : magasin et déduplication, `ETag`, 304, 206, 416, `If-Range`, `HEAD` ; règle de la ligne ; objet altéré coupé ; quotas ; ramasse-miettes ;
+  - `tests/s3.rs` : contre un MinIO local (`cgr.dev/chainguard/minio`, port 9100), aller-retour d'un objet de 12 Mo en flux, liste, retrait, mauvaise clé refusée. Il est sauté si `LINGOT_TEST_S3` n'est pas posé.
+- `lingot-check/tests/storage.rs`, trois tests : `[storage]` local, S3 et refus.
+
+**Pas fait.**
+
+- `immutable` : voir le point 5.
+- Pas d'URL signée : voir le point 6.
+- Pas d'envoi S3 en plusieurs parties : un `PUT` unique vaut jusqu'à 5 Gio chez AWS et chez Scaleway, au-delà du plafond de 4 Gio.
+- Le ramasse-miettes d'un seau liste tout le préfixe à chaque passage : à revoir au-delà du million d'objets.
+- Un quota par compte ne suit pas le transfert de propriété d'une ligne : il compte l'auteur de l'action qui a rangé le fichier.
+- `demo/fil` n'a pas d'exemple nouveau : ses avatars et ses photos passent déjà par `as image(n)` et vont au magasin sans changer une ligne de la source.

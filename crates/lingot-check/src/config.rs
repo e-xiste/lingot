@@ -45,7 +45,11 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
         ui: None,
         seo: None,
         tls: None,
+        storage: crate::ir::StorageConfig::default(),
     };
+    // `[storage]` (10 décembre 2026) : les clés et leur ligne, contrôlées
+    // ensemble à la fin.
+    let mut storage = StorageKeys::default();
     // `[monitor.alerts]` : (ligne de la section, webhook, secret, seuils).
     let mut alerts_line: Option<usize> = None;
     let mut alerts = AlertKeys::default();
@@ -117,6 +121,9 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
             if section == "monitor.alerts" {
                 alerts_line.get_or_insert(ln);
             }
+            if section == "storage" {
+                storage.line.get_or_insert(ln);
+            }
             if let Some(name) = section.strip_prefix("oidc.") {
                 let valid = (1..=32).contains(&name.len())
                     && name.starts_with(|c: char| c.is_ascii_lowercase())
@@ -173,6 +180,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     | "i18n"
                     | "ui"
                     | "seo"
+                    | "storage"
             ) {
                 fail(
                     ln,
@@ -182,7 +190,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     } else if section == "monitor" {
                         "the monitor needs no configuration; its only section is `[monitor.alerts]`, with `webhook = \"https://...\"` and at least one threshold"
                     } else {
-                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]`, `[seo]` and `[oidc.<name>]`"
+                        "sections are `[server]`, `[auth]`, `[data]`, `[operator]`, `[uploads]`, `[storage]`, `[effects]`, `[api.errors]`, `[monitor.alerts]`, `[i18n]`, `[ui]`, `[seo]` and `[oidc.<name>]`"
                     },
                 );
                 ok = false;
@@ -736,6 +744,20 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     ok = false;
                 }
             }
+            "storage.backend"
+            | "storage.max_bytes"
+            | "storage.max_account_bytes"
+            | "storage.endpoint"
+            | "storage.region"
+            | "storage.bucket"
+            | "storage.prefix"
+            | "storage.access_key"
+            | "storage.secret_key" => {
+                if let Err((msg, fix)) = storage_key(&mut storage, &full, val, as_str(val), ln) {
+                    fail(ln, msg, &fix);
+                    ok = false;
+                }
+            }
             "monitor.alerts.jobs_pending" => match val.parse::<u64>() {
                 Ok(n) if (1..=10_000_000).contains(&n) => alerts.jobs_pending = Some(n),
                 _ => {
@@ -760,7 +782,7 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                     .filter(|k| !k.contains('.') || !prefix.is_empty())
                     .collect();
                 let near = lingot_ui::components::closest(key, same.iter().copied());
-                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
+                let all = "keys are `name`, `[server] port`, `[server] timezone`, `[server] proxies`, `[server] max_rows_read`, `[server] max_export_rows`, `[server] tls_cert`, `tls_key`, `http_redirect_port`, `hsts_max_age`, `acme_webroot`, `[auth] login_page`, `[auth] password_min_length`, `[auth] login_attempts_per_minute`, `[auth] signups_per_minute`, `[data] path`, `[data] backup_dir`, `[operator] token_env`, `[operator] header`, `[uploads] max_file_bytes`, `[uploads] max_request_bytes`, `[uploads] max_image_input_bytes`, `[storage] backend`, `max_bytes`, `max_account_bytes`, `endpoint`, `region`, `bucket`, `prefix`, `access_key`, `secret_key`, `[effects] concurrency`, `[effects] timeout_seconds`, `[monitor.alerts] webhook`, `secret`, `error_rate_percent`, `p95_ms`, `jobs_pending`, `[ui] theme`, `primary`, `dark`, `max_css_bytes`, `max_css_gzip_bytes`, `max_js_bytes`, `max_js_gzip_bytes`, `[i18n] languages`, `path`, `[seo] origin`, `sitemap`, and the sections `[api.errors]` and `[oidc.<name>]`";
                 let fix = match near {
                     Some(n) => format!("did you mean `{n}`? {all}"),
                     None => all.to_string(),
@@ -795,6 +817,23 @@ pub fn parse(src: Option<&str>, file: u32, errs: &mut Vec<Diagnostic>) -> Option
                 "give both keys or remove the section: `[operator]`, `token_env = \"OPERATOR_TOKEN\"`, `header = \"X-Operator-Token\"`",
             ));
             ok = false;
+        }
+    }
+    if let Some(ln) = storage.line
+        && ok
+    {
+        match storage_complete(&mut storage) {
+            Ok(s) => cfg.storage = s,
+            Err((msg, fix)) => {
+                errs.push(Diagnostic::new(
+                    "E0130",
+                    FILE,
+                    Span::new(file, ln as u32 + 1, 1),
+                    msg,
+                    &fix,
+                ));
+                ok = false;
+            }
         }
     }
     if let Some(ln) = alerts_line {
@@ -1053,6 +1092,15 @@ const KEYS: &[&str] = &[
     "uploads.max_file_bytes",
     "uploads.max_request_bytes",
     "uploads.max_image_input_bytes",
+    "storage.backend",
+    "storage.max_bytes",
+    "storage.max_account_bytes",
+    "storage.endpoint",
+    "storage.region",
+    "storage.bucket",
+    "storage.prefix",
+    "storage.access_key",
+    "storage.secret_key",
     "effects.concurrency",
     "effects.timeout_seconds",
     "operator.token_env",
@@ -1071,6 +1119,219 @@ const KEYS: &[&str] = &[
     "ui.max_js_bytes",
     "ui.max_js_gzip_bytes",
 ];
+
+/// Clés lues de `[storage]`, contrôlées ensemble à la fin.
+#[derive(Default)]
+struct StorageKeys {
+    line: Option<usize>,
+    s3: Option<bool>,
+    max_bytes: Option<u64>,
+    max_account_bytes: Option<u64>,
+    endpoint: Option<(String, bool, String, u16)>,
+    region: Option<String>,
+    bucket: Option<String>,
+    prefix: Option<String>,
+    access_key: Option<String>,
+    secret_key: Option<String>,
+}
+
+const STORAGE_FORM: &str = "a local store needs no key; an S3 store is `[storage]`, `backend = \"s3\"`, `endpoint = \"https://s3.fr-par.scw.cloud\"`, `region = \"fr-par\"`, `bucket = \"my-app-files\"`, `access_key = \"S3_ACCESS\"`, `secret_key = \"S3_SECRET\"` (names of secrets, read from `LINGOT_SECRET_S3_ACCESS` and `LINGOT_SECRET_S3_SECRET`)";
+
+/// Le nom d'un secret : majuscules, chiffres et `_`, une lettre d'abord.
+fn secret_name(s: &str) -> bool {
+    s.starts_with(|c: char| c.is_ascii_uppercase())
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Une clé de `[storage]`. Rend (message, correction) si elle est refusée.
+fn storage_key(
+    st: &mut StorageKeys,
+    full: &str,
+    val: &str,
+    text: Option<String>,
+    _ln: usize,
+) -> Result<(), (String, String)> {
+    let key = full.strip_prefix("storage.").unwrap_or(full);
+    let bytes = |what: &str| -> Result<u64, (String, String)> {
+        match val.parse::<u64>() {
+            Ok(n) if n >= 1 => Ok(n),
+            _ => Err((
+                format!("`{what}` must be a number of bytes, at least 1"),
+                format!("write `{what} = 10737418240` (10 GiB), without quotes or unit"),
+            )),
+        }
+    };
+    match key {
+        "backend" => match text.as_deref() {
+            Some("local") => st.s3 = Some(false),
+            Some("s3") => st.s3 = Some(true),
+            _ => {
+                return Err((
+                    "`backend` must be `\"local\"` or `\"s3\"`".into(),
+                    "write `backend = \"local\"` (the default: a folder beside the data file) or `backend = \"s3\"` (an S3-compatible bucket: Scaleway Object Storage, Cloudflare R2, MinIO)".into(),
+                ));
+            }
+        },
+        "max_bytes" => st.max_bytes = Some(bytes("max_bytes")?),
+        "max_account_bytes" => st.max_account_bytes = Some(bytes("max_account_bytes")?),
+        "endpoint" => {
+            let fix = "write `endpoint = \"https://s3.fr-par.scw.cloud\"`: `https://`, a host and an optional port, no path, no bucket (`http://` only for `localhost`, a local MinIO)";
+            let Some(raw) = text else {
+                return Err(("`endpoint` must be a quoted URL".into(), fix.into()));
+            };
+            match crate::effects::parse_url(&raw, &[]) {
+                Ok(url)
+                    if url.path.is_empty()
+                        || matches!(url.path.as_slice(), [crate::ir::EffectSeg::Lit(l)] if l == "/") =>
+                {
+                    st.endpoint = Some((raw, url.https, url.host, url.port));
+                }
+                Ok(_) => return Err((format!("`endpoint` `{raw}` has a path"), fix.into())),
+                Err((msg, _)) => return Err((format!("`endpoint`: {}", msg.replace("effect URL", "URL")), fix.into())),
+            }
+        }
+        "region" => match text {
+            Some(r)
+                if (1..=32).contains(&r.len())
+                    && r.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') =>
+            {
+                st.region = Some(r)
+            }
+            _ => {
+                return Err((
+                    "`region` must be a quoted region name: lowercase letters, digits and `-`".into(),
+                    "write `region = \"fr-par\"` (Scaleway), `region = \"auto\"` (R2) or `region = \"us-east-1\"` (MinIO)".into(),
+                ));
+            }
+        },
+        "bucket" => match text {
+            Some(b)
+                if (3..=63).contains(&b.len())
+                    && b.bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'.')
+                    && !b.starts_with(['.', '-'])
+                    && !b.ends_with(['.', '-'])
+                    && !b.contains("..") =>
+            {
+                st.bucket = Some(b)
+            }
+            _ => {
+                return Err((
+                    "`bucket` must be a quoted bucket name: 3 to 63 lowercase letters, digits, `.` and `-`".into(),
+                    "write `bucket = \"my-app-files\"`: a private bucket; Lingot never gives its address to a browser"
+                        .into(),
+                ));
+            }
+        },
+        "prefix" => match text {
+            Some(p)
+                if p.len() <= 200
+                    && !p.starts_with('/')
+                    && !p.split('/').any(|s| s == "." || s == "..")
+                    && p.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.')) =>
+            {
+                st.prefix = Some(p)
+            }
+            _ => {
+                return Err((
+                    "`prefix` must be a quoted key prefix: letters, digits, `/`, `-`, `_` and `.`, no leading `/`, no `.` or `..` segment".into(),
+                    "write `prefix = \"my-app/\"`: the objects are stored under `my-app/<2 hex digits>/<SHA-256>`".into(),
+                ));
+            }
+        },
+        "access_key" | "secret_key" => match text {
+            Some(s) if secret_name(&s) => {
+                if key == "access_key" {
+                    st.access_key = Some(s)
+                } else {
+                    st.secret_key = Some(s)
+                }
+            }
+            _ => {
+                return Err((
+                    format!(
+                        "`{key}` must be the quoted name of a secret: uppercase letters, digits and `_`, starting with a letter"
+                    ),
+                    format!(
+                        "write `{key} = \"{}\"` and set `LINGOT_SECRET_{}` in the environment: lingot.toml never holds a key",
+                        if key == "access_key" { "S3_ACCESS" } else { "S3_SECRET" },
+                        if key == "access_key" { "S3_ACCESS" } else { "S3_SECRET" }
+                    ),
+                ));
+            }
+        },
+        _ => {}
+    }
+    Ok(())
+}
+
+/// `[storage]` entier : un magasin S3 a ses cinq clés, un magasin local n'en
+/// a aucune.
+fn storage_complete(st: &mut StorageKeys) -> Result<crate::ir::StorageConfig, (String, String)> {
+    let s3_keys: Vec<&str> = [
+        ("endpoint", st.endpoint.is_some()),
+        ("region", st.region.is_some()),
+        ("bucket", st.bucket.is_some()),
+        ("prefix", st.prefix.is_some()),
+        ("access_key", st.access_key.is_some()),
+        ("secret_key", st.secret_key.is_some()),
+    ]
+    .iter()
+    .filter(|(_, set)| *set)
+    .map(|(k, _)| *k)
+    .collect();
+    let s3 = if st.s3 == Some(true) {
+        let missing: Vec<&str> = [
+            ("endpoint", st.endpoint.is_none()),
+            ("region", st.region.is_none()),
+            ("bucket", st.bucket.is_none()),
+            ("access_key", st.access_key.is_none()),
+            ("secret_key", st.secret_key.is_none()),
+        ]
+        .iter()
+        .filter(|(_, m)| *m)
+        .map(|(k, _)| *k)
+        .collect();
+        if !missing.is_empty() {
+            return Err((
+                format!("`[storage]` with `backend = \"s3\"` has no `{}`", missing.join("`, `")),
+                STORAGE_FORM.into(),
+            ));
+        }
+        let (endpoint, https, host, port) = st.endpoint.take().unwrap_or_default();
+        Some(crate::ir::S3Config {
+            endpoint,
+            https,
+            host,
+            port,
+            region: st.region.take().unwrap_or_default(),
+            bucket: st.bucket.take().unwrap_or_default(),
+            prefix: st.prefix.take().unwrap_or_default(),
+            access_key: st.access_key.take().unwrap_or_default(),
+            secret_key: st.secret_key.take().unwrap_or_default(),
+        })
+    } else {
+        if !s3_keys.is_empty() {
+            return Err((
+                format!(
+                    "`[storage]` gives `{}` without `backend = \"s3\"`",
+                    s3_keys.join("`, `")
+                ),
+                "add `backend = \"s3\"` to store the files in that bucket, or remove these keys to keep the local store".into(),
+            ));
+        }
+        None
+    };
+    Ok(crate::ir::StorageConfig {
+        s3,
+        max_bytes: st.max_bytes,
+        max_account_bytes: st.max_account_bytes,
+    })
+}
 
 /// Une clé de `[ui]`. Rend (message, correction) si elle est refusée.
 fn ui_key(ui: &mut UiConfig, key: &str, val: &str, text: Option<String>) -> Result<(), (String, String)> {

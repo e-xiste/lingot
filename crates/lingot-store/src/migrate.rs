@@ -13,7 +13,7 @@ use crate::db::{Reader, Store, StoreError, WriteTx};
 use crate::format;
 use crate::import::{IndexError, rebuild_table_indexes};
 use crate::rows::id_key;
-use crate::schema::{DefaultKind, OnDelete, Schema, TREE_FILES, TREE_META, is_application_tree};
+use crate::schema::{DefaultKind, OnDelete, Schema, TREE_META, is_application_tree};
 use crate::value::{ColType, Value, day_of, now_micros, write_text};
 use std::ops::Bound;
 
@@ -963,9 +963,12 @@ fn each_batch(w: &WriteTx, tree: usize, mut f: impl FnMut(&[Row]) -> Result<(), 
     }
 }
 
+/// La référence d'un fichier part avec sa colonne ou sa table : son objet
+/// perd une référence (magasin d'objets), ou son contenu d'avant le magasin
+/// est supprimé.
 fn drop_blob(w: &WriteTx, v: &Value) -> Result<(), StoreError> {
     if let Value::File(f) = v {
-        w.del(TREE_FILES, &id_key(f.blob))?;
+        crate::objects::unlink(w, f.blob)?;
     }
     Ok(())
 }
@@ -1835,7 +1838,8 @@ mod tests {
             s.tables[1].layout = RowLayout::new(&[ColType::Id, ColType::Text, ColType::Enum(0), ColType::File]);
             s
         };
-        let blobs = |b: &Base| count_rows(&b.store.read().unwrap(), TREE_FILES).unwrap();
+        // Depuis le magasin d'objets (10 décembre 2026) : les références.
+        let blobs = |b: &Base| count_rows(&b.store.read().unwrap(), crate::schema::TREE_FILE_REFS).unwrap();
         let upload = |b: &Base, s: &Schema| {
             b.store
                 .write(true, |w| -> Result<(), StoreError> {

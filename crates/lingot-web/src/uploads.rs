@@ -16,7 +16,7 @@
 //!   /64 d'une IPv6, et son /48. Un envoyeur a au plus `PER_SENDER` envois
 //!   en cours (un /48 : `PER_GROUP`), et au plus le quart du budget (ou la
 //!   borne d'un seul formulaire, si elle est plus grande).
-//! - **Un débit minimal** (`app.rs`, `body_kept`) : passé `RATE_GRACE`, un
+//! - **Un débit minimal** (`app.rs`, `body_spooled`) : passé `RATE_GRACE`, un
 //!   corps doit arriver à `MIN_RATE` octets par seconde en moyenne, sinon
 //!   la connexion est coupée (408) et sa réservation rendue.
 

@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -181,6 +181,8 @@ fn main() -> ExitCode {
         ["backup", app, file] => backup::backup(app, file),
         ["restore", app, file] => backup::restore(app, file),
         ["verify-backup", file] => backup::verify(file),
+        ["storage", app] => storage(app, "", false),
+        ["storage", app, what] => storage(app, what, args.iter().any(|a| a == "--deep")),
         ["monitor", app] => monitor::monitor(app, json),
         ["logs", app] => monitor::logs(app, &args),
         _ => usage(),
@@ -240,10 +242,57 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
         lingot_web::SchemaMode::Apply
     };
     let seconds = |started: std::time::Instant| started.elapsed().as_secs_f64();
+    // Les fichiers qu'une base d'avant le magasin d'objets garde encore
+    // (10 décembre 2026) : une ligne du plan, puis le déplacement, après le
+    // schéma.
+    let legacy = match store.read().and_then(|r| lingot_store::objects::usage(&r)) {
+        Ok(u) => u.legacy,
+        Err(e) => {
+            eprintln!("lingot: {e}");
+            return ExitCode::from(1);
+        }
+    };
     match lingot_web::migrate_schema_gated(&store, &program, mode, &|| interrupt.committing()) {
-        Ok(done) => {
+        Ok(mut done) => {
+            if legacy > 0 {
+                done.plan.push(format!(
+                    "move {legacy} file(s) from the data file to the object store ({})",
+                    store.objects().describe()
+                ));
+            }
             for line in &done.plan {
                 println!("{line}");
+            }
+            if legacy > 0 && !dry_run {
+                let data = Path::new(&program.config.data_path);
+                let before = std::fs::metadata(data).map(|m| m.len()).unwrap_or(0);
+                let objects = store.objects();
+                // Par paquets durables : un signal ne coupe plus la commande,
+                // qui finit le déplacement (une reprise le finirait aussi).
+                interrupt.committing();
+                let moved = lingot_store::objects::migrate_legacy(&store, &*objects, 256, &|| false);
+                match moved {
+                    Ok(m) => {
+                        if let Err(e) = store.compact() {
+                            eprintln!("lingot: files moved, but the data file was not compacted: {e}");
+                        }
+                        let after = std::fs::metadata(data).map(|m| m.len()).unwrap_or(0);
+                        println!(
+                            "moved {} file(s), {} bytes, to the object store; data file: {before} bytes before, {after} after",
+                            m.files, m.bytes
+                        );
+                        if m.files < legacy {
+                            eprintln!("lingot: interrupted: run `lingot migrate` again to move the other files");
+                            return ExitCode::from(1);
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "lingot: error[storage_migrate]: cannot move the files to the object store: {e}\n  fix: check that the store is writable, then run `lingot migrate` again: the files moved so far stay moved"
+                        );
+                        return ExitCode::from(1);
+                    }
+                }
             }
             if done.plan.is_empty() {
                 println!("nothing to migrate: the data file has the schema of the source");
@@ -259,6 +308,93 @@ fn migrate(app: &str, dry_run: bool) -> ExitCode {
                 println!("{line}");
             }
             eprintln!("lingot: migration refused, nothing written: {e}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// `lingot storage <app> [gc|verify] [--deep]` : l'état du magasin
+/// d'objets, son ramasse-miettes, son contrôle. Serveur arrêté (le verrou de
+/// service est pris) ; un serveur en marche ramasse lui-même, toutes les
+/// heures.
+fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
+    let run = || -> Result<bool, String> {
+        let program = lingot_web::load_program(Path::new(app))?;
+        let _lock = lingot_web::data_lock(&program)?;
+        let store = lingot_web::open_store(&program)?;
+        let objects = store.objects();
+        match what {
+            "" => {
+                let r = store.read().map_err(|e| e.to_string())?;
+                let u = lingot_store::objects::usage(&r).map_err(|e| e.to_string())?;
+                let q = store.quota();
+                println!("store: {}", objects.describe());
+                println!(
+                    "{} file reference(s), {} distinct object(s), {} bytes",
+                    u.refs, u.objects, u.bytes
+                );
+                if u.legacy > 0 {
+                    println!(
+                        "{} file(s) still in the data file: run `lingot migrate {app}`",
+                        u.legacy
+                    );
+                }
+                let limit = |v: Option<u64>| v.map_or("none".to_string(), |n| format!("{n} bytes"));
+                println!(
+                    "quota: {} for the application, {} per account",
+                    limit(q.max_bytes),
+                    limit(q.max_account_bytes)
+                );
+                Ok(true)
+            }
+            "gc" => {
+                let c = lingot_store::objects::collect(
+                    &store,
+                    &*objects,
+                    &store.inflight(),
+                    lingot_store::objects::GC_GRACE,
+                    std::time::SystemTime::now(),
+                )
+                .map_err(|e| e.to_string())?;
+                println!(
+                    "{} object(s) seen, {} unreferenced removed, {} kept (younger than one hour), {} abandoned upload(s) removed",
+                    c.seen, c.deleted, c.kept, c.spools
+                );
+                Ok(true)
+            }
+            "verify" => {
+                let r = store.read().map_err(|e| e.to_string())?;
+                let (n, damaged) = lingot_store::objects::verify(&r, &*objects, deep).map_err(|e| e.to_string())?;
+                for d in &damaged {
+                    eprintln!(
+                        "lingot: object {} is {}",
+                        lingot_store::objects::hex(&d.sha),
+                        if d.missing {
+                            "missing"
+                        } else {
+                            "damaged (size or SHA-256 differs)"
+                        }
+                    );
+                }
+                println!(
+                    "{n} object(s) checked{}, {} damaged",
+                    if deep {
+                        " (SHA-256 recomputed)"
+                    } else {
+                        " (presence and size)"
+                    },
+                    damaged.len()
+                );
+                Ok(damaged.is_empty())
+            }
+            _ => Err(format!("unknown storage command `{what}`: use `gc` or `verify`")),
+        }
+    };
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(1),
+        Err(e) => {
+            eprintln!("lingot: {e}");
             ExitCode::from(1)
         }
     }

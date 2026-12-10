@@ -25,7 +25,6 @@ use lingot_exec::{
     AuthInput, Caller, Exec, ExecError, Slots, ViewCall, auth, check_policy, run_view, run_view_first,
     run_view_sharing, run_view_sized,
 };
-use lingot_store::schema::TREE_FILES;
 use lingot_store::value::{now_micros, write_text};
 use lingot_store::{Reader, Store};
 use lingot_syntax::diag::json_str;
@@ -88,6 +87,14 @@ const BODY_IDLE: Duration = Duration::from_secs(20);
 /// plus garder un débit moyen minimal (`uploads::MIN_RATE`).
 const BODY_GRACE: Duration = Duration::from_secs(30);
 const BODY_MIN_RATE: u64 = 64 * 1024;
+
+/// Un fichier reçu à ranger dans le magasin d'objets.
+enum Placing {
+    /// Reçu en flux sur le disque.
+    Spooled(lingot_store::objects::Spooled),
+    /// Produit en mémoire (image réduite), avec son empreinte.
+    Bytes(lingot_store::objects::Sha, Vec<u8>),
+}
 
 /// Réponse 503 `busy` d'un envoi qui n'a pas sa place.
 fn uploads_busy() -> Resp {
@@ -1056,41 +1063,11 @@ fn disposition_as(kind: &str, name: &str) -> String {
     out
 }
 
-/// Un fichier téléversé, toujours en téléchargement : jamais affiché dans la
-/// page, jamais du HTML, jamais deviné par le navigateur.
-fn file_response(file: &FileValue, content: Vec<u8>) -> Resp {
-    let mut r = base(StatusCode::OK, file.kind.content_type(), content);
-    let h = r.headers_mut();
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
-    h.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; sandbox"),
-    );
-    let disp = HeaderValue::from_str(&disposition(&file.name))
-        .unwrap_or(HeaderValue::from_static("attachment; filename=\"file\""));
-    h.insert(header::CONTENT_DISPOSITION, disp);
-    r
-}
-
 /// Le fichier est une image qu'un navigateur affiche sans rien exécuter :
 /// png, jpeg, gif ou webp, reconnue au début du contenu. Ni SVG (un
 /// document qui peut porter du script), ni PDF, ni type inconnu.
 fn is_image(kind: FileKind) -> bool {
     matches!(kind, FileKind::Png | FileKind::Jpeg | FileKind::Gif | FileKind::Webp)
-}
-
-/// `ETag` d'une image : la référence du contenu, qu'aucune autre ligne ne
-/// reprend dans un même fichier de données (compteur croissant ; remplacer
-/// la colonne donne une nouvelle référence), et une empreinte FNV-1a du
-/// contenu, qui distingue deux contenus de même référence après une
-/// restauration ou sur une autre base.
-fn image_etag(file: &FileValue, content: &[u8]) -> String {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in content {
-        h ^= *b as u64;
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    format!("\"i{:x}-{h:016x}\"", file.blob)
 }
 
 /// `If-None-Match` désigne `etag` : comparaison faible (RFC 9110), `*`
@@ -1105,42 +1082,100 @@ fn etag_matches(headers: &HeaderMap, etag: &str) -> bool {
         .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == etag)
 }
 
-/// Une image d'une route `download ... as image` : affichée dans la page
-/// (`inline`), jamais devinée (`nosniff`), jamais exécutée (politique
-/// fermée et `sandbox` si on l'ouvre seule), jamais lue par un autre site
-/// (`Cross-Origin-Resource-Policy`). Revalidée à chaque usage (`no-cache`) :
-/// la règle de la vue est jugée à chaque requête, 304 si l'image n'a pas
-/// changé. `shared` : un cache partagé peut la garder (`public`) ; sinon
-/// `private`, que seul le navigateur garde.
-fn image_response(file: &FileValue, content: Vec<u8>, etag: &str, shared: bool, fresh: bool) -> Resp {
-    let mut r = if fresh {
-        base(StatusCode::NOT_MODIFIED, file.kind.content_type(), Bytes::new())
+/// Un fichier téléversé d'une route `download` (magasin d'objets, 10
+/// décembre 2026). `ETag` : l'empreinte SHA-256 du contenu (un ETag fort,
+/// le même sur toute base qui a ce contenu) ; 304 si le navigateur l'a
+/// déjà ; une plage (`Range`) rend 206, une plage hors du fichier 416.
+/// Une image est revalidée à chaque usage (`no-cache`) : la règle de la vue
+/// est jugée à chaque requête, et l'adresse nomme la ligne, pas le contenu
+/// (d'où ni `immutable` ni `max-age`).
+///
+/// Sans `as image` : toujours en téléchargement (`attachment`), jamais
+/// affiché, jamais du HTML, jamais deviné (`nosniff`), `private`. Avec :
+/// une image png, jpeg, gif ou webp affichée dans la page (`inline`),
+/// jamais exécutée (politique fermée et `sandbox` si on l'ouvre seule),
+/// jamais lue par un autre site (`Cross-Origin-Resource-Policy`) ; `shared`
+/// : un cache partagé peut la garder (`public`).
+#[allow(clippy::too_many_arguments)]
+fn object_response(
+    file: &FileValue,
+    source: crate::serve::Source,
+    sha: lingot_store::objects::Sha,
+    size: u64,
+    headers: &HeaderMap,
+    image: bool,
+    shared: bool,
+    head: bool,
+) -> Resp {
+    let etag = format!("\"{}\"", lingot_store::objects::hex(&sha));
+    let fresh = etag_matches(headers, &etag);
+    let part = if fresh {
+        crate::serve::Range::Whole
     } else {
-        base(StatusCode::OK, file.kind.content_type(), content)
+        crate::serve::range(headers, size, &etag)
     };
+    let (status, start, len) = match part {
+        _ if fresh => (StatusCode::NOT_MODIFIED, 0, 0),
+        crate::serve::Range::Whole => (StatusCode::OK, 0, size),
+        crate::serve::Range::Part(a, n) => (StatusCode::PARTIAL_CONTENT, a, n),
+        crate::serve::Range::Unsatisfiable => (StatusCode::RANGE_NOT_SATISFIABLE, 0, 0),
+    };
+    let mut r = base(status, file.kind.content_type(), Bytes::new());
     let h = r.headers_mut();
     h.insert(
         header::CACHE_CONTROL,
-        HeaderValue::from_static(if shared {
-            "public, no-cache"
-        } else {
-            "private, no-cache"
+        HeaderValue::from_static(match (image, shared) {
+            (true, true) => "public, no-cache",
+            (true, false) => "private, no-cache",
+            // Un document téléchargé ne reste dans aucun cache (comme
+            // avant le magasin) ; `ETag` et `Range` servent la reprise.
+            (false, _) => "private, no-store",
         }),
     );
-    if let Ok(v) = HeaderValue::from_str(etag) {
+    if let Ok(v) = HeaderValue::from_str(&etag) {
         h.insert(header::ETAG, v);
     }
+    h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
-    h.insert(
-        header::HeaderName::from_static("cross-origin-resource-policy"),
-        HeaderValue::from_static("same-origin"),
-    );
-    let disp = HeaderValue::from_str(&disposition_as("inline", &file.name))
-        .unwrap_or(HeaderValue::from_static("inline; filename=\"file\""));
-    h.insert(header::CONTENT_DISPOSITION, disp);
+    if image {
+        h.insert(
+            header::HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        );
+        let disp = HeaderValue::from_str(&disposition_as("inline", &file.name))
+            .unwrap_or(HeaderValue::from_static("inline; filename=\"file\""));
+        h.insert(header::CONTENT_DISPOSITION, disp);
+    } else {
+        let disp = HeaderValue::from_str(&disposition(&file.name))
+            .unwrap_or(HeaderValue::from_static("attachment; filename=\"file\""));
+        h.insert(header::CONTENT_DISPOSITION, disp);
+    }
+    match status {
+        StatusCode::NOT_MODIFIED => return r,
+        StatusCode::RANGE_NOT_SATISFIABLE => {
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes */{size}")) {
+                h.insert(header::CONTENT_RANGE, v);
+            }
+            h.insert(header::CONTENT_LENGTH, HeaderValue::from(0u64));
+            return r;
+        }
+        StatusCode::PARTIAL_CONTENT => {
+            if let Ok(v) = HeaderValue::from_str(&format!("bytes {start}-{}/{size}", start + len - 1)) {
+                h.insert(header::CONTENT_RANGE, v);
+            }
+        }
+        _ => {}
+    }
+    h.insert(header::CONTENT_LENGTH, HeaderValue::from(len));
+    // `HEAD` : les en-têtes seuls ; rien n'est lu.
+    if head || len == 0 {
+        return r;
+    }
+    let rx = crate::serve::stream(source, sha, size, start, len);
+    r.extensions_mut().insert(crate::csv::Streamed::new(rx));
     r
 }
 
@@ -3319,17 +3354,28 @@ impl App {
                 "this file is not a png, jpeg, gif or webp image; it cannot be shown in a page",
             );
         }
-        // Le contenu se lit dans la transaction qui a lu la ligne.
-        let mut content = Vec::new();
-        match r.get(TREE_FILES, &file.blob.to_be_bytes(), &mut content) {
-            Ok(true) if dl.image => {
-                let etag = image_etag(&file, &content);
-                let fresh = etag_matches(headers, &etag);
-                image_response(&file, content, &etag, dl.shared, fresh)
+        // La référence se lit dans la transaction qui a lu la ligne ; le
+        // contenu, dans le magasin d'objets, en flux.
+        let located = lingot_store::objects::locate(&r, file.blob);
+        drop(r);
+        let (source, sha, size) = match located {
+            Ok(lingot_store::objects::Located::Object(f)) => {
+                (crate::serve::Source::Store(self.store.objects()), f.sha, f.size)
             }
-            Ok(true) => file_response(&file, content),
-            _ => error_page(StatusCode::INTERNAL_SERVER_ERROR),
-        }
+            Ok(lingot_store::objects::Located::Legacy(v)) => {
+                let sha = lingot_store::objects::sha256(&v);
+                let n = v.len() as u64;
+                (crate::serve::Source::Memory(Bytes::from(v)), sha, n)
+            }
+            Ok(lingot_store::objects::Located::Missing) => {
+                return internal(
+                    error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                    &"a file reference has no content",
+                );
+            }
+            Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+        };
+        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head)
     }
 
     /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la
@@ -3586,24 +3632,20 @@ impl App {
         }
     }
 
-    /// Corps d'un formulaire à fichier. Garde les `keep` premiers octets ;
-    /// au-delà, et seulement si `admit` accepte ce début (jeton CSRF lu et
-    /// juste, partie coupée qui est un fichier), lit et jette le reste
-    /// jusqu'à `hard` octets en tout. Rend le début et s'il a été coupé.
-    /// 413 : longueur annoncée au-delà de `hard` (`max_request_bytes`, borne
-    /// dure, sans rien lire), début refusé par `admit`, ou lecture qui
-    /// dépasse `hard`. La mémoire ne dépasse jamais `keep`, et elle est
-    /// réservée dans le budget des envois au fil des octets gardés
-    /// (`upload`) : 503 si l'envoyeur ou le budget est plein. 408 : corps
-    /// arrêté, trop lent pour sa taille, ou plus lent que
-    /// `uploads::MIN_RATE` en moyenne passé `uploads::RATE_GRACE`.
-    async fn body_kept(
+    /// Corps d'un formulaire à fichier, reçu en flux (10 décembre 2026) :
+    /// mêmes bornes et délais que `body_within`, mais le contenu des
+    /// champs fichier va sur le disque (`splitter`) au lieu de la mémoire.
+    /// Seul le squelette du corps (frontières, en-têtes, champs texte) est
+    /// gardé et réservé dans le budget des envois. Rend vrai si le corps a
+    /// été coupé à `keep`. 507 : le disque refuse le fichier.
+    async fn body_spooled<F: Fn(&str) -> Option<u64>>(
         req: Request<Incoming>,
         keep: usize,
         hard: usize,
         admit: impl FnOnce(&[u8]) -> bool,
         upload: &mut crate::uploads::Upload<'_>,
-    ) -> Result<(Bytes, bool), StatusCode> {
+        splitter: &mut multipart::Splitter<F>,
+    ) -> Result<bool, StatusCode> {
         let keep = keep.min(hard);
         let announced = req
             .headers()
@@ -3613,15 +3655,11 @@ impl App {
         if announced.is_some_and(|n| n > hard as u64) {
             return Err(StatusCode::PAYLOAD_TOO_LARGE);
         }
-        // Délais : comme `body_within`, sur la part gardée d'abord ; sur la
-        // borne dure une fois le début admis.
         let started = tokio::time::Instant::now();
         let allowed = |n: u64| BODY_GRACE + Duration::from_secs(n / BODY_MIN_RATE);
         let mut deadline = started + allowed(announced.unwrap_or(keep as u64).min(keep as u64));
         let phase = req.extensions().get::<Arc<crate::Phase>>().cloned();
         let mut body = Limited::new(req.into_body(), hard);
-        // Rien n'est alloué d'après la longueur annoncée : ce qui arrive.
-        let mut out = Vec::new();
         let mut total = 0usize;
         let mut admit = Some(admit);
         if upload.grow(0).await.is_err() {
@@ -3637,27 +3675,62 @@ impl App {
                     if let Some(phase) = phase {
                         phase.received();
                     }
-                    return Ok((Bytes::from(out), total > keep));
+                    return Ok(total > keep);
                 }
                 Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
                 Ok(Some(Ok(frame))) => {
                     let Ok(data) = frame.into_data() else { continue };
+                    let before = total;
                     total += data.len();
-                    let kept = (keep - out.len()).min(data.len());
-                    if upload.grow(out.len() + kept).await.is_err() {
-                        return Err(StatusCode::SERVICE_UNAVAILABLE);
+                    if before < keep {
+                        let kept = (keep - before).min(data.len());
+                        if splitter.feed(&data[..kept]).is_err() {
+                            return Err(StatusCode::INSUFFICIENT_STORAGE);
+                        }
+                        if upload.grow(splitter.skeleton.len()).await.is_err() {
+                            return Err(StatusCode::SERVICE_UNAVAILABLE);
+                        }
                     }
-                    out.extend_from_slice(&data[..kept]);
                     if total > keep
                         && let Some(admit) = admit.take()
                     {
-                        if !admit(&out) {
+                        if !admit(&splitter.skeleton) {
                             return Err(StatusCode::PAYLOAD_TOO_LARGE);
                         }
                         deadline = started + allowed(announced.unwrap_or(hard as u64));
                     }
                 }
             }
+        }
+    }
+
+    /// Range un fichier reçu dans le magasin d'objets, hors des fils du
+    /// serveur, après avoir pris sa place parmi les envois en cours : le
+    /// ramasse-miettes ne retire pas l'objet avant que l'action qui le
+    /// référence soit validée ou défaite (la place est rendue en lâchant la
+    /// valeur rendue).
+    async fn place(&self, what: Placing) -> Result<lingot_store::objects::Hold, String> {
+        let sha = match &what {
+            Placing::Spooled(s) => s.sha,
+            Placing::Bytes(sha, _) => *sha,
+        };
+        let inflight = self.store.inflight();
+        let hold = loop {
+            if let Some(h) = inflight.try_hold(&sha) {
+                break h;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        let objects = self.store.objects();
+        let done = tokio::task::spawn_blocking(move || match what {
+            Placing::Spooled(s) => s.place(&*objects),
+            Placing::Bytes(sha, bytes) => objects.put_bytes(&sha, &bytes),
+        })
+        .await;
+        match done {
+            Ok(Ok(())) => Ok(hold),
+            Ok(Err(e)) => Err(format!("cannot store a received file: {e}")),
+            Err(e) => Err(format!("cannot store a received file: {e}")),
         }
     }
 
@@ -4311,6 +4384,9 @@ impl App {
         // Au plus une partie par paramètre et par champ caché.
         let max_parts = action.params.len() + 4;
         let mut cut = false;
+        // Les champs fichier reçus en flux sur le disque (magasin d'objets,
+        // 10 décembre 2026), dans l'ordre du corps.
+        let mut spooled: Vec<multipart::SpoolPart> = Vec::new();
         let body = if let (Some(b), Some(upload)) = (&boundary, upload.as_mut()) {
             // Borne du corps : chaque fichier à sa taille maximale, plus les
             // autres champs. Au-delà, jusqu'à la borne dure, le reste est lu
@@ -4326,12 +4402,41 @@ impl App {
                 file_cut && csrf.is_some_and(|p| self.csrf_ok(binding, p.data))
             };
             let keep = files_bytes + MULTIPART_SLACK_BYTES;
-            match Self::body_kept(req, keep, program.config.max_request_bytes, admit, upload).await {
-                Ok((b, over)) => {
+            // Le contenu d'un fichier va sur le disque au fil des octets,
+            // borné à sa taille admise ; le reste du corps (le squelette)
+            // reste en mémoire et s'analyse comme avant.
+            let objects = self.store.objects();
+            let limit_of = |name: &str| {
+                action
+                    .params
+                    .iter()
+                    .position(|p| p.ty == ColType::File && p.name == name)
+                    .map(|i| file_bound(i) as u64)
+            };
+            let mut splitter = multipart::Splitter::new(b, objects.spool_dir(), limit_of);
+            match Self::body_spooled(
+                req,
+                keep,
+                program.config.max_request_bytes,
+                admit,
+                upload,
+                &mut splitter,
+            )
+            .await
+            {
+                Ok(over) => {
                     cut = over;
-                    b
+                    spooled = std::mem::take(&mut splitter.files);
+                    Bytes::from(std::mem::take(&mut splitter.skeleton))
                 }
                 Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
+                Err(StatusCode::INSUFFICIENT_STORAGE) => {
+                    return error_why(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "storage",
+                        "the server cannot write the file it receives (disk full or not writable): retry later",
+                    );
+                }
                 Err(s) => {
                     return error_why(
                         s,
@@ -4380,7 +4485,7 @@ impl App {
                 };
                 let parts = match parsed {
                     Ok((p, c)) => {
-                        // Admis par `body_kept` : la partie coupée est un fichier.
+                        // Admis par `body_spooled` : la partie coupée est un fichier.
                         too_large = c.map(|c| c.name);
                         p
                     }
@@ -4577,18 +4682,27 @@ impl App {
             );
         }
         let mut params = Vec::with_capacity(action.params.len());
+        // Taille d'une partie fichier : celle reçue sur le disque.
+        let size_of = |p: &multipart::Part| {
+            spooled
+                .iter()
+                .find(|s| s.name == p.name)
+                .map_or(p.data.len() as u64, |s| s.size)
+        };
         // Images à réduire : (rang du paramètre, partie reçue, côté), une fois
         // tous les champs jugés valides.
         let mut to_reduce: Vec<(usize, &multipart::Part, u32)> = Vec::new();
+        // Fichiers à ranger tels quels : (rang du paramètre, partie reçue).
+        let mut to_place: Vec<(usize, &multipart::Part)> = Vec::new();
         for (i, def) in action.params.iter().enumerate() {
             if nfiles > 0 && def.ty == ColType::File {
                 let max_file = file_bound(i);
                 let part = files.iter().find(|p| p.name == def.name);
                 // Champ laissé vide par le navigateur : ni nom ni octet.
-                let part = part.filter(|p| !(p.data.is_empty() && p.filename.as_deref() == Some("")));
+                let part = part.filter(|p| !(size_of(p) == 0 && p.filename.as_deref() == Some("")));
                 let faulty = match part {
                     None => def.required,
-                    Some(p) => p.data.is_empty() || p.data.len() > max_file,
+                    Some(p) => size_of(p) == 0 || size_of(p) > max_file as u64,
                 };
                 if faulty && let Some(resp) = verdict() {
                     return resp;
@@ -4602,30 +4716,27 @@ impl App {
                         );
                     }
                     None => params.push(def.default.clone()),
-                    Some(p) if p.data.is_empty() => {
+                    Some(p) if size_of(p) == 0 => {
                         return fail(
                             "file_empty",
                             Some(&def.name),
                             &format!("field `{}`: the file has no content", def.name),
                         );
                     }
-                    Some(p) if p.data.len() > max_file => {
+                    Some(p) if size_of(p) > max_file as u64 => {
                         return fail(
                             "file_too_large",
                             Some(&def.name),
-                            &format!("field `{}`: {} bytes, the limit is {max_file}", def.name, p.data.len()),
+                            &format!("field `{}`: {} bytes, the limit is {max_file}", def.name, size_of(p)),
                         );
                     }
-                    Some(p) => match action.image_side(i) {
-                        Some(side) => {
-                            to_reduce.push((i, p, side));
-                            params.push(Value::Null);
+                    Some(p) => {
+                        match action.image_side(i) {
+                            Some(side) => to_reduce.push((i, p, side)),
+                            None => to_place.push((i, p)),
                         }
-                        None => params.push(Value::File(Box::new(FileValue::received(
-                            p.filename.as_deref().unwrap_or(""),
-                            p.data,
-                        )))),
-                    },
+                        params.push(Value::Null);
+                    }
                 }
                 continue;
             }
@@ -4652,12 +4763,38 @@ impl App {
         {
             return resp;
         }
+        // Places des objets que l'action va référencer : le ramasse-miettes
+        // ne les retire pas avant la fin de l'action.
+        let mut holds: Vec<lingot_store::objects::Hold> = Vec::new();
+        let mut take_spooled = |name: &str| spooled.iter_mut().find(|s| s.name == name).and_then(|s| s.done.take());
         for (i, part, side) in to_reduce {
             let name = &action.params[i].name;
-            match self.images.reduce(part.data, side, max_file).await {
+            let input = match take_spooled(name) {
+                Some(s) => {
+                    let max = file_bound(i) as u64;
+                    match tokio::task::spawn_blocking(move || s.read_all(max)).await {
+                        Ok(Ok(bytes)) => bytes,
+                        _ => {
+                            return internal(
+                                error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                                &"cannot read a received image",
+                            );
+                        }
+                    }
+                }
+                None => part.data.to_vec(),
+            };
+            match self.images.reduce(&input, side, max_file).await {
                 crate::images::Outcome::Done(format, bytes) if bytes.len() <= max_file => {
                     let original = crate::images::reduced_name(part.filename.as_deref().unwrap_or(""), format);
-                    params[i] = Value::File(Box::new(FileValue::received(&original, &bytes)));
+                    let sha = lingot_store::objects::sha256(&bytes);
+                    let size = bytes.len() as u64;
+                    let kind = lingot_store::FileKind::sniff(&bytes);
+                    match self.place(Placing::Bytes(sha, bytes)).await {
+                        Ok(h) => holds.push(h),
+                        Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+                    }
+                    params[i] = Value::File(Box::new(FileValue::placed(&original, sha, size, kind)));
                 }
                 crate::images::Outcome::Done(..)
                 | crate::images::Outcome::Refused(lingot_image::Refusal::Oversized) => {
@@ -4682,6 +4819,27 @@ impl App {
                 }
             }
         }
+        // Les autres fichiers vont au magasin tels que reçus.
+        for (i, part) in to_place {
+            let name = &action.params[i].name;
+            let Some(s) = take_spooled(name) else {
+                return internal(
+                    error_page(StatusCode::INTERNAL_SERVER_ERROR),
+                    &"a received file is missing",
+                );
+            };
+            let (sha, size, kind) = (s.sha, s.size, s.kind);
+            match self.place(Placing::Spooled(s)).await {
+                Ok(h) => holds.push(h),
+                Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
+            }
+            params[i] = Value::File(Box::new(FileValue::placed(
+                part.filename.as_deref().unwrap_or(""),
+                sha,
+                size,
+                kind,
+            )));
+        }
         let started = Instant::now();
         let outcome = self
             .run(
@@ -4695,6 +4853,9 @@ impl App {
             )
             .await;
         trace.exec_us = started.elapsed().as_micros() as u64;
+        // L'action est validée ou défaite : ses objets sont référencés, ou
+        // le ramasse-miettes peut les prendre.
+        drop(holds);
         match outcome {
             Ok(written) => {
                 // L'action décide de la suite si elle rend `redirect` (non

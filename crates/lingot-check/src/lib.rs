@@ -2996,6 +2996,9 @@ fn compile_action(c: &mut Compiler, a: &ast::ActionDecl, decl: Option<&ast::Poli
     if nfiles > 0 {
         codes.push("file_too_large".to_string());
         codes.push("file_empty".to_string());
+        // `[storage] max_bytes` ou `max_account_bytes` atteint (10 décembre
+        // 2026) : l'action est défaite.
+        codes.push("quota_exceeded".to_string());
     }
     // `photo file as image(1600)` : réduite à l'envoi, ou refusée avec
     // `not_an_image` (ni JPEG, ni PNG, ni WebP, ou illisible).

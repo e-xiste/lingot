@@ -14,6 +14,7 @@ pub(crate) fn write_error(e: WriteError) -> ExecError {
         WriteError::ForeignKey(..) => ExecError::Failed("foreign_key_violation".into()),
         WriteError::NotNull(..) | WriteError::BadId(..) => ExecError::Failed("invalid_param".into()),
         WriteError::TooCostly => ExecError::Failed("too_costly".into()),
+        WriteError::Quota => ExecError::Failed("quota_exceeded".into()),
         WriteError::Store(e) => ExecError::Store(e),
     }
 }

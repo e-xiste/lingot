@@ -122,6 +122,10 @@ pub struct Summary {
     pub trees: Vec<(String, u64)>,
     /// Taille du fichier, en octets.
     pub bytes: u64,
+    /// Objets du magasin local recopiés dans la sauvegarde (arbre
+    /// `backup/objects`), et leurs octets (10 décembre 2026).
+    pub objects: u64,
+    pub object_bytes: u64,
 }
 
 impl Summary {
@@ -435,7 +439,7 @@ fn publish(tmp: &Path, dest: &Path) -> Result<(), BackupError> {
 /// Recopie l'instantané `src` dans une base neuve, au chemin `dest`, qui ne
 /// doit pas exister.
 pub fn copy_snapshot(src: &ReadTransaction, dest: &Path) -> Result<Summary, BackupError> {
-    copy_snapshot_until(src, dest, &|| false)
+    copy_snapshot_until(src, dest, None, &|| false)
 }
 
 /// Code d'une sauvegarde interrompue par `cancel`.
@@ -447,9 +451,29 @@ const CANCEL_EVERY: u64 = 4096;
 /// `copy_snapshot`, interrompue dès que `cancel` rend vrai (rapport n° 56,
 /// m2 et m8 : une passation, ou un client parti) : le fichier temporaire est
 /// retiré, rien n'est publié, l'erreur est `INTERRUPTED`.
+///
+/// `objects` (10 décembre 2026) : le magasin d'objets de la base. Un magasin
+/// local est recopié dans la sauvegarde (arbre `backup/objects`, par
+/// morceaux d'1 Mio, empreinte vérifiée) : la sauvegarde se suffit, et la
+/// restauration remet les objets en place. Un magasin S3 ne l'est pas : ses
+/// objets ne changent jamais, la sauvegarde du seau se fait chez le
+/// fournisseur (versions, réplication).
 pub fn copy_snapshot_until(
     src: &ReadTransaction,
     dest: &Path,
+    objects: Option<&dyn crate::objects::ObjectStore>,
+    cancel: &dyn Fn() -> bool,
+) -> Result<Summary, BackupError> {
+    copy_trees(src, dest, objects, &[], cancel)
+}
+
+/// Recopie les arbres de `src`, sauf ceux de `skip`, et les objets d'un
+/// magasin local.
+fn copy_trees(
+    src: &ReadTransaction,
+    dest: &Path,
+    objects: Option<&dyn crate::objects::ObjectStore>,
+    skip: &[&str],
     cancel: &dyn Fn() -> bool,
 ) -> Result<Summary, BackupError> {
     let interrupted = || {
@@ -473,7 +497,8 @@ pub fn copy_snapshot_until(
     create_private(&tmp.0)?;
     let mut builder = Database::builder();
     builder.set_cache_size(COPY_CACHE);
-    let db = builder.create(&tmp.0).map_err(storage)?;
+    let mut db = builder.create(&tmp.0).map_err(storage)?;
+    summary.trees.retain(|(name, _)| !skip.contains(&name.as_str()));
     for (name, _) in &summary.trees {
         let from = src.open_table(def(name))?;
         let mut after: Option<Vec<u8>> = None;
@@ -509,15 +534,215 @@ pub fn copy_snapshot_until(
             }
         }
     }
+    if let Some(objects) = objects.filter(|o| o.local_root().is_some()) {
+        let (n, bytes) = embed_objects(src, &db, objects, cancel)?;
+        summary.objects = n;
+        summary.object_bytes = bytes;
+        if n > 0 {
+            summary.trees.push((crate::objects::BACKUP_OBJECTS.to_string(), n));
+            summary.trees.sort();
+        }
+    }
     // Une validation durable rend durables toutes celles d'avant.
     let mut last = db.begin_write()?;
     last.set_durability(Durability::Immediate)?;
     last.commit()?;
+    // Des objets embarqués laissent des pages libres en fin de fichier :
+    // compactée, la sauvegarde pèse à peu près ses données.
+    if summary.objects > 0 {
+        while db.compact(redb::CompactionMode::Maximum).map_err(storage)? {
+            if cancel() {
+                return Err(interrupted());
+            }
+        }
+    }
     db.close().map_err(storage)?;
     std::fs::File::open(&tmp.0)?.sync_all()?;
     summary.bytes = std::fs::metadata(&tmp.0)?.len();
     publish(&tmp.0, dest)?;
     Ok(summary)
+}
+
+/// Taille d'un morceau d'objet dans une sauvegarde : un peu moins d'un Mio,
+/// pour qu'un morceau et son en-tête tiennent dans une page de 1 Mio de
+/// redb (1 Mio pile en prendrait 2 : mesuré, une sauvegarde 3,5 fois plus
+/// grosse que ses objets).
+const OBJECT_CHUNK: usize = (1 << 20) - 16 * 1024;
+/// Octets d'objets par transaction d'une sauvegarde : une validation par
+/// objet, sans durabilité, ne rend jamais ses pages (redb ne les libère
+/// qu'après une validation durable).
+const OBJECTS_PER_TXN: u64 = 64 << 20;
+
+/// Recopie dans `db` (arbre `backup/objects`) chaque objet que l'instantané
+/// `src` référence : clé = empreinte puis rang du morceau (4 octets,
+/// gros-boutiste), valeur = 1 Mio au plus. Rend le nombre d'objets et leurs
+/// octets.
+fn embed_objects(
+    src: &ReadTransaction,
+    db: &Database,
+    objects: &dyn crate::objects::ObjectStore,
+    cancel: &dyn Fn() -> bool,
+) -> Result<(u64, u64), BackupError> {
+    use std::io::Read;
+    let interrupted = || {
+        BackupError::new(
+            INTERRUPTED,
+            "the backup was interrupted: the server hands over to a new process, or the client left",
+            "retry: `lingot backup` asks the running server again",
+        )
+    };
+    let table = match src.open_table(def(SYS_TREES[crate::schema::TREE_OBJECTS])) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((0, 0)),
+        Err(e) => return Err(e.into()),
+    };
+    let (mut n, mut bytes) = (0u64, 0u64);
+    let mut buf = vec![0u8; OBJECT_CHUNK];
+    let mut pending: Option<redb::WriteTransaction> = None;
+    let mut in_txn = 0u64;
+    for item in table.iter()? {
+        let (k, v) = item?;
+        let (Ok(sha), Ok(meta)) = (<[u8; 32]>::try_from(k.value()), <[u8; 16]>::try_from(v.value())) else {
+            return Err(storage("an entry of the `objects` tree is unreadable"));
+        };
+        let size = u64::from_le_bytes(meta[8..].try_into().unwrap_or([0; 8]));
+        let damaged = |why: &str| {
+            BackupError::new(
+                "backup_object",
+                format!(
+                    "object {} of the object store {why}; nothing was written",
+                    crate::objects::hex(&sha)
+                ),
+                "the object store is damaged: restore the data file and its objects from an earlier backup",
+            )
+        };
+        let mut rd = match objects.read(&sha, 0, size) {
+            Ok(r) => r,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(damaged("is missing")),
+            Err(e) => return Err(e.into()),
+        };
+        let mut h = crate::objects::Hasher::new();
+        let txn = match pending.take() {
+            Some(t) => t,
+            None => db.begin_write()?,
+        };
+        {
+            let mut to = txn.open_table(def(crate::objects::BACKUP_OBJECTS))?;
+            let mut part = 0u32;
+            let mut seen = 0u64;
+            loop {
+                let mut filled = 0;
+                while filled < OBJECT_CHUNK {
+                    let got = rd.read(&mut buf[filled..])?;
+                    if got == 0 {
+                        break;
+                    }
+                    filled += got;
+                }
+                if filled == 0 {
+                    break;
+                }
+                h.update(&buf[..filled]);
+                let mut key = [0u8; 36];
+                key[..32].copy_from_slice(&sha);
+                key[32..].copy_from_slice(&part.to_be_bytes());
+                to.insert(key.as_slice(), &buf[..filled])?;
+                part += 1;
+                seen += filled as u64;
+                if cancel() {
+                    return Err(interrupted());
+                }
+            }
+            if seen != size || h.finish() != sha {
+                return Err(damaged("does not match its SHA-256 fingerprint"));
+            }
+        }
+        in_txn += size;
+        if in_txn >= OBJECTS_PER_TXN {
+            txn.commit()?;
+            in_txn = 0;
+        } else {
+            pending = Some(txn);
+        }
+        n += 1;
+        bytes += size;
+    }
+    if let Some(txn) = pending {
+        txn.commit()?;
+    }
+    Ok((n, bytes))
+}
+
+/// Remet dans le magasin `objects` les objets que la sauvegarde ouverte par
+/// `txn` porte (arbre `backup/objects`), chacun vérifié ; un objet déjà
+/// présent, de la bonne taille, est gardé. Rend le nombre d'objets écrits.
+fn extract_objects(txn: &ReadTransaction, objects: &dyn crate::objects::ObjectStore) -> Result<u64, BackupError> {
+    let table = match txn.open_table(def(crate::objects::BACKUP_OBJECTS)) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    let sizes = match txn.open_table(def(SYS_TREES[crate::schema::TREE_OBJECTS])) {
+        Ok(t) => Some(t),
+        Err(redb::TableError::TableDoesNotExist(_)) => None,
+        Err(e) => return Err(e.into()),
+    };
+    enum Cur {
+        None,
+        Skip([u8; 32]),
+        Write([u8; 32], crate::objects::Spool),
+    }
+    let mut written = 0u64;
+    let mut cur = Cur::None;
+    let finish = |cur: Cur, written: &mut u64| -> Result<(), BackupError> {
+        let Cur::Write(sha, spool) = cur else { return Ok(()) };
+        let done = spool.finish()?;
+        if done.sha != sha {
+            return Err(BackupError::new(
+                "backup_unreadable",
+                format!(
+                    "object {} of the backup does not match its fingerprint; no data was changed",
+                    crate::objects::hex(&sha)
+                ),
+                "use another backup",
+            ));
+        }
+        done.place(objects)?;
+        *written += 1;
+        Ok(())
+    };
+    for item in table.iter()? {
+        let (k, v) = item?;
+        let Ok(key) = <[u8; 36]>::try_from(k.value()) else {
+            return Err(storage("an entry of `backup/objects` is unreadable"));
+        };
+        let mut sha = [0u8; 32];
+        sha.copy_from_slice(&key[..32]);
+        let same = match &cur {
+            Cur::Skip(s) | Cur::Write(s, _) => *s == sha,
+            Cur::None => false,
+        };
+        if !same {
+            finish(std::mem::replace(&mut cur, Cur::None), &mut written)?;
+            let expected = match &sizes {
+                Some(t) => t
+                    .get(sha.as_slice())?
+                    .and_then(|v| <[u8; 16]>::try_from(v.value()).ok())
+                    .map(|m| u64::from_le_bytes(m[8..].try_into().unwrap_or([0; 8]))),
+                None => None,
+            };
+            cur = if expected.is_some() && objects.size(&sha)? == expected {
+                Cur::Skip(sha)
+            } else {
+                Cur::Write(sha, crate::objects::Spool::create(objects.spool_dir(), u64::MAX)?)
+            };
+        }
+        if let Cur::Write(_, spool) = &mut cur {
+            spool.write(v.value())?;
+        }
+    }
+    finish(cur, &mut written)?;
+    Ok(written)
 }
 
 impl Store {
@@ -531,8 +756,13 @@ impl Store {
 
     /// `backup`, interrompue dès que `cancel` rend vrai.
     pub fn backup_until(&self, dest: &Path, cancel: &dyn Fn() -> bool) -> Result<Summary, BackupError> {
+        // Le ramasse-miettes attend la fin de la copie des objets : un
+        // objet que l'instantané référence n'est pas retiré entre-temps.
+        let inflight = self.inflight();
+        let _paused = inflight.pause();
         let txn = self.begin_raw_read()?;
-        copy_snapshot_until(&txn, dest, cancel)
+        let objects = self.objects();
+        copy_snapshot_until(&txn, dest, Some(&*objects), cancel)
     }
 }
 
@@ -603,6 +833,15 @@ pub(crate) fn hold(data: &Path) -> Result<Held, BackupError> {
 /// Sauvegarde d'une base qu'aucun serveur n'a ouverte. `IN_USE` si un
 /// processus la tient : la sauvegarde passe alors par ce serveur.
 pub fn backup_closed(data: &Path, dest: &Path) -> Result<Summary, BackupError> {
+    backup_closed_with(data, dest, &crate::objects::LocalObjects::beside(data))
+}
+
+/// `backup_closed`, avec le magasin d'objets de l'application.
+pub fn backup_closed_with(
+    data: &Path,
+    dest: &Path,
+    objects: &dyn crate::objects::ObjectStore,
+) -> Result<Summary, BackupError> {
     if !data.exists() {
         return Err(BackupError::new(
             "data_file_missing",
@@ -620,7 +859,7 @@ pub fn backup_closed(data: &Path, dest: &Path) -> Result<Summary, BackupError> {
             format!("back it up with a lingot binary of data format {found} or newer"),
         ));
     }
-    copy_snapshot(&txn, dest)
+    copy_snapshot_until(&txn, dest, Some(objects), &|| false)
 }
 
 /// Ouvre une sauvegarde sans l'écrire et contrôle tout le fichier (sommes
@@ -676,12 +915,77 @@ fn inspect_against(path: &Path, schema: Option<&Schema>) -> Result<Summary, Back
         _ => e,
     })?;
     s.bytes = len;
+    let (n, bytes) = embedded(&txn).map_err(|why| unreadable(path, &why))?;
+    s.objects = n;
+    s.object_bytes = bytes;
     if let Some(schema) = schema {
         // Format et empreinte d'abord : leur refus dit quoi faire.
         check_restorable(&s, schema)?;
         check_content(&txn, &s, schema).map_err(|why| unreadable(path, &why))?;
     }
     Ok(s)
+}
+
+/// Les objets recopiés dans une sauvegarde : chacun complet, de la taille
+/// et de l'empreinte que la sauvegarde enregistre. Rend leur nombre et leurs
+/// octets.
+fn embedded(txn: &ReadTransaction) -> Result<(u64, u64), String> {
+    let table = match txn.open_table(def(crate::objects::BACKUP_OBJECTS)) {
+        Ok(t) => t,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok((0, 0)),
+        Err(e) => return Err(e.to_string()),
+    };
+    let sizes = txn
+        .open_table(def(SYS_TREES[crate::schema::TREE_OBJECTS]))
+        .map_err(|e| e.to_string())?;
+    let (mut n, mut bytes) = (0u64, 0u64);
+    let mut cur: Option<([u8; 32], u32, u64, crate::objects::Hasher)> = None;
+    let close = |c: Option<([u8; 32], u32, u64, crate::objects::Hasher)>| -> Result<u64, String> {
+        let Some((sha, _, seen, h)) = c else { return Ok(0) };
+        let size = sizes
+            .get(sha.as_slice())
+            .map_err(|e| e.to_string())?
+            .and_then(|v| <[u8; 16]>::try_from(v.value()).ok())
+            .map(|m| u64::from_le_bytes(m[8..].try_into().unwrap_or([0; 8])));
+        if size != Some(seen) || h.finish() != sha {
+            return Err(format!(
+                "object {} is incomplete or does not match its fingerprint",
+                crate::objects::hex(&sha)
+            ));
+        }
+        Ok(seen)
+    };
+    for item in table.iter().map_err(|e| e.to_string())? {
+        let (k, v) = item.map_err(|e| e.to_string())?;
+        let Ok(key) = <[u8; 36]>::try_from(k.value()) else {
+            return Err("an entry of `backup/objects` is unreadable".into());
+        };
+        let mut sha = [0u8; 32];
+        sha.copy_from_slice(&key[..32]);
+        let part = u32::from_be_bytes(key[32..].try_into().unwrap_or([0; 4]));
+        match cur.as_mut() {
+            Some(c) if c.0 == sha => {
+                if part != c.1 + 1 {
+                    return Err(format!("object {} has a missing part", crate::objects::hex(&sha)));
+                }
+                c.1 = part;
+                c.2 += v.value().len() as u64;
+                c.3.update(v.value());
+            }
+            _ => {
+                bytes += close(cur.take())?;
+                if part != 0 {
+                    return Err(format!("object {} has a missing part", crate::objects::hex(&sha)));
+                }
+                let mut h = crate::objects::Hasher::new();
+                h.update(v.value());
+                cur = Some((sha, 0, v.value().len() as u64, h));
+                n += 1;
+            }
+        }
+    }
+    bytes += close(cur.take())?;
+    Ok((n, bytes))
 }
 
 /// Le contenu d'une sauvegarde, arbre par arbre et ligne par ligne, contre
@@ -696,7 +1000,7 @@ fn check_content(txn: &ReadTransaction, s: &Summary, schema: &Schema) -> Result<
         }
     }
     for (name, rows) in &s.trees {
-        if schema.trees.contains(name) {
+        if schema.trees.contains(name) || name == crate::objects::BACKUP_OBJECTS {
             continue;
         }
         if !is_application_tree(name) {
@@ -900,8 +1204,22 @@ fn hold_for_restore(data: &Path) -> Result<(Held, bool, Placeholder), BackupErro
 
 /// Restaure `backup` à la place de la base `data`, qui doit être fermée.
 /// L'ancienne base reste, sous `<data>.before-restore-<instant>`.
+///
+/// Les objets que la sauvegarde porte vont d'abord au magasin local de la
+/// base ; la base restaurée ne garde pas leur copie.
 pub fn restore(backup: &Path, data: &Path, schema: &Schema) -> Result<Restored, BackupError> {
-    restore_with(backup, data, schema, || {})
+    let objects = crate::objects::LocalObjects::beside(data);
+    restore_with(backup, data, schema, &objects, || {})
+}
+
+/// `restore`, vers le magasin d'objets `objects`.
+pub fn restore_into(
+    backup: &Path,
+    data: &Path,
+    schema: &Schema,
+    objects: &dyn crate::objects::ObjectStore,
+) -> Result<Restored, BackupError> {
+    restore_with(backup, data, schema, objects, || {})
 }
 
 /// `restore` ; `during_copy` est appelé pendant que la base est tenue, avant
@@ -910,6 +1228,7 @@ fn restore_with(
     backup: &Path,
     data: &Path,
     schema: &Schema,
+    objects: &dyn crate::objects::ObjectStore,
     during_copy: impl FnOnce(),
 ) -> Result<Restored, BackupError> {
     let summary = inspect_against(backup, Some(schema))?;
@@ -919,7 +1238,22 @@ fn restore_with(
     let (lock, existed, mut placeholder) = hold_for_restore(&target)?;
     during_copy();
     let tmp = TempFile(temp_beside(&target, "restore"));
-    copy_private(backup, &tmp.0)?;
+    if summary.objects > 0 {
+        // Les objets d'abord, puis la base sans leur copie.
+        let db = Database::builder()
+            .set_cache_size(COPY_CACHE)
+            .open_read_only(backup)
+            .map_err(|e| unreadable(backup, &e))?;
+        let txn = db.begin_read()?;
+        extract_objects(&txn, objects)?;
+        let copy = TempFile(temp_beside(&target, "restore-copy"));
+        copy_trees(&txn, &copy.0, None, &[crate::objects::BACKUP_OBJECTS], &|| false)?;
+        drop(txn);
+        db.close().map_err(storage)?;
+        std::fs::rename(&copy.0, &tmp.0)?;
+    } else {
+        copy_private(backup, &tmp.0)?;
+    }
     let kept = if existed {
         let base = format!(
             "{}.before-restore-{}",
@@ -1159,7 +1493,8 @@ mod tests {
         let data = d.join("live/app.redb");
         // Un serveur qui démarre pendant la copie trouve la base tenue.
         let mut tried = None;
-        let done = restore_with(&d.join("bk.redb"), &data, &bare_schema(), || {
+        let objects = crate::objects::LocalObjects::beside(&data);
+        let done = restore_with(&d.join("bk.redb"), &data, &bare_schema(), &objects, || {
             tried = Some(Store::open(&data, &trees(), 8 << 20).map(|_| ()));
         })
         .unwrap();

@@ -22,7 +22,9 @@ mod pagecache;
 pub mod render;
 pub mod retention;
 pub mod router;
+pub mod s3;
 mod schedule;
+pub mod serve;
 pub mod text;
 pub mod tls;
 #[cfg(target_os = "linux")]
@@ -153,7 +155,8 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
             path.display()
         );
     }
-    Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
+    let objects = object_store(program)?;
+    let store = Store::open_reporting(&path, &program.schema.trees, cache_bytes(), on_repair).map_err(|e| {
         if lingot_store::backup::already_open(&e) {
             format!(
                 "error[{}]: `{}` is open in another process (a running `lingot serve` or `lingot dev`, or a `lingot restore` in progress)\n  fix: stop that process, or wait for the restore to finish, then retry",
@@ -163,7 +166,45 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
         } else {
             format!("cannot open `{}`: {e}", path.display())
         }
-    })
+    })?;
+    store.set_objects(objects, storage_quota(program));
+    Ok(store)
+}
+
+/// Le magasin d'objets des fichiers téléversés (`[storage]`) : local, à
+/// côté de la base, ou un seau S3 dont les clés sont lues dans
+/// l'environnement (`LINGOT_SECRET_<NOM>`).
+pub fn object_store(program: &Program) -> Result<Arc<dyn lingot_store::objects::ObjectStore>, String> {
+    let path = PathBuf::from(&program.config.data_path);
+    let Some(s3) = &program.config.storage.s3 else {
+        return Ok(Arc::new(lingot_store::objects::LocalObjects::beside(&path)));
+    };
+    let read = |name: &str| {
+        let var = format!("{}{name}", lingot_check::ir::SECRET_ENV_PREFIX);
+        std::env::var(&var).ok().filter(|v| !v.is_empty())
+    };
+    match (read(&s3.access_key), read(&s3.secret_key)) {
+        (Some(access), Some(secret)) => Ok(Arc::new(s3::S3Objects::new(
+            s3.clone(),
+            access,
+            secret,
+            lingot_store::objects::spool_of(&path),
+        ))),
+        _ => Err(format!(
+            "error[storage_secret]: `[storage] backend = \"s3\"` needs its keys\n  fix: set `{p}{}` and `{p}{}` in the environment (one line each)",
+            s3.access_key,
+            s3.secret_key,
+            p = lingot_check::ir::SECRET_ENV_PREFIX
+        )),
+    }
+}
+
+/// Les quotas de `[storage]`.
+pub fn storage_quota(program: &Program) -> lingot_store::objects::Quota {
+    lingot_store::objects::Quota {
+        max_bytes: program.config.storage.max_bytes,
+        max_account_bytes: program.config.storage.max_account_bytes,
+    }
 }
 
 /// Date de modification la plus récente des sources.

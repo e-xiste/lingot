@@ -3,7 +3,8 @@
 
 use crate::codec::{encode_key_part, prefix_end};
 use crate::db::{Reader, StoreError, WriteTx};
-use crate::schema::{IndexDef, OnDelete, Schema, TREE_FILES, TREE_META, TableDef};
+use crate::objects::{FileRef, LinkError};
+use crate::schema::{IndexDef, OnDelete, Schema, TREE_META, TableDef};
 use crate::value::{ColType, Value};
 use std::ops::Bound;
 
@@ -25,6 +26,9 @@ pub enum WriteError {
     BadId(usize, usize),
     /// Une suppression entraîne plus de `CASCADE_MAX` lignes dépendantes.
     TooCostly,
+    /// Un fichier dépasserait un quota du magasin (`[storage] max_bytes`,
+    /// `max_account_bytes`) : code `quota_exceeded`.
+    Quota,
     Store(StoreError),
 }
 
@@ -156,17 +160,29 @@ fn check_fk(w: &WriteTx, s: &Schema, ti: usize, c: usize, v: &Value) -> Result<(
 /// `seq` : aucun nom de table ne peut la prendre.
 pub(crate) const FILE_COUNTER: &[u8] = b"seq.files";
 
-/// Range le contenu de chaque fichier reçu de `vals` dans l'arbre des
-/// fichiers, et le remplace par sa référence. Un fichier qui porte déjà une
-/// référence appartient à une autre ligne : jamais deux lignes pour un contenu.
-fn store_files(w: &WriteTx, t: &TableDef, vals: &mut [Value], only: Option<&[bool]>) -> Result<(), StoreError> {
+/// Référence chaque fichier reçu de `vals` dans le magasin d'objets, et le
+/// remplace par sa référence. Un fichier reçu en mémoire (import, image
+/// réduite, essais) est d'abord rangé ; un fichier reçu en flux l'est déjà
+/// (`FileValue::object`). Un fichier qui porte déjà une référence
+/// appartient à une autre ligne : jamais deux lignes pour une référence (deux
+/// références peuvent nommer le même objet). Le compte de l'auteur de
+/// l'écriture porte la taille du fichier (quota).
+fn store_files(w: &WriteTx, t: &TableDef, vals: &mut [Value], only: Option<&[bool]>) -> Result<(), WriteError> {
     for &c in t.layout.file_cols() {
         if only.is_some_and(|o| !o[c]) {
             continue;
         }
         let Value::File(f) = &mut vals[c] else { continue };
-        let Some(content) = f.content.take() else {
-            return Err(StoreError("a stored file cannot be copied to another row".into()));
+        let (sha, size) = match (f.object.take(), f.content.take()) {
+            (Some(sha), _) => (sha, f.size),
+            (None, Some(content)) => {
+                let sha = crate::objects::sha256(&content);
+                w.objects().put_bytes(&sha, &content).map_err(StoreError::from)?;
+                (sha, content.len() as u64)
+            }
+            (None, None) => {
+                return Err(StoreError("a stored file cannot be copied to another row".into()).into());
+            }
         };
         let mut buf = Vec::new();
         let next = if w.get(TREE_META, FILE_COUNTER, &mut buf)? && buf.len() == 8 {
@@ -177,19 +193,26 @@ fn store_files(w: &WriteTx, t: &TableDef, vals: &mut [Value], only: Option<&[boo
             1
         };
         w.put(TREE_META, FILE_COUNTER, &(next + 1).to_le_bytes())?;
-        w.put(TREE_FILES, &id_key(next), &content)?;
+        let owner = w.author().as_ref().and_then(|a| a.user).unwrap_or(0);
+        let r = FileRef { sha, size, owner };
+        crate::objects::link(w, next, r, &w.quota(), false).map_err(|e| match e {
+            LinkError::Store(e) => WriteError::Store(e),
+            LinkError::AppFull | LinkError::AccountFull => WriteError::Quota,
+        })?;
         f.blob = next;
-        f.size = content.len() as u64;
+        f.size = size;
     }
     Ok(())
 }
 
-/// Supprime le contenu d'un fichier avec la ligne qui le portait.
+/// Retire la référence d'un fichier avec la ligne qui le portait.
 fn drop_file(w: &WriteTx, v: &Value) -> Result<(), StoreError> {
     if let Value::File(f) = v
         && f.content.is_none()
+        && f.object.is_none()
+        && f.blob != 0
     {
-        w.del(TREE_FILES, &id_key(f.blob))?;
+        crate::objects::unlink(w, f.blob)?;
     }
     Ok(())
 }
@@ -248,6 +271,7 @@ fn record_history(w: &WriteTx, s: &Schema, ti: usize, change: Change, vals: &[Va
                 size: f.size,
                 kind: f.kind,
                 content: None,
+                object: None,
             })),
             v => v.clone(),
         });

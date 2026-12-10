@@ -780,3 +780,38 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - **Écarts** : tests changés délibérément : `pin_note` des deux `interface_riche_3.rs` reçoit le `check exists` (nouvelle règle G1) ; la structure `Routes` d'un test de `monitor` reçoit ses deux champs nouveaux. Le budget JavaScript par défaut n'est pas relevé (m5 : la recette le dit).
 - **Non fait** : m7 et m8 (production), confiés au porteur du projet. La preuve de G1 est syntaxique : un prédicat de règle, ou une écriture bornée par le propriétaire, ne remplace pas le `check`.
 - **Questions ouvertes** : `lingot access` signale encore `written freely` pour une colonne remplie par une référence vérifiée ; la recette `selecteurs` est à 5 octets de sa borne, la fiche `reference` à 16, `spec.md` à 12.
+
+## Stockage d'objets (10 décembre 2026)
+
+- **Fait** :
+  - Magasin d'objets adressé par le contenu (SHA-256, dédupliqué) : local par défaut (`.<base>.objects/`), ou seau compatible S3 déclaré dans `[storage]` (clés par noms de secrets). La base ne garde que les références (`files/refs`, `objects`, `objects/by-account`). `DATA_FORMAT` 5.
+  - Réception en flux sur le disque (`multipart::Splitter`, fichiers d'attente bornés) ; plafonds relevés à 4 Gio par fichier.
+  - Service en flux, empreinte vérifiée (réponse coupée sur un objet altéré). `ETag` = empreinte, 304, `Range` 206/416, `If-Range`. Règle de la vue jugée à chaque requête. Le serveur relaie S3 : pas d'URL signée ni publique.
+  - Quotas `max_bytes` et `max_account_bytes` (`quota_exceeded`, action défaite).
+  - Ramasse-miettes horaire, sûr face aux envois en cours.
+  - Commandes `lingot storage <app> [gc|verify --deep]`.
+  - Sauvegarde qui embarque les objets locaux vérifiés ; `restore` les remet ; export et import par le magasin.
+  - Migration des fichiers de la base par `lingot migrate`, puis compaction.
+  - Client S3 et SigV4 écrits à la main (`ring`, `rustls` synchrone, déjà compilés).
+  - MCP : recette `stockage` (1 384 octets) et fiche E0130. Spécification (`spec.md` 19 494 octets). Pages `docs-data`, `docs-commands` et `docs-agents` (fr, en).
+- **Mesures** :
+  - 200 Mio envoyés à 166 Mio/s, servis à 199 Mio/s ; mémoire résidente maximale de 31 Mio, celle du démarrage.
+  - Avec S3 (MinIO local) : 105 Mio/s à l'envoi, 232 Mio/s au service.
+  - Migration de 30 × 20 Mio : base de 1 040 191 488 → 53 248 octets en 6,85 s. Sauvegarde : 645 926 912 octets pour 629 Mio d'objets, en 4,2 s.
+- **Vérifications** :
+  - `cargo fmt --check` et `clippy --all-targets -D warnings` propres.
+  - `cargo test` : 1 693 réussis, 7 ignorés, 0 échec. Un premier passage avait un échec lié à la charge, `sigterm_during_a_batch_job_resumes_it_with_an_exact_total`, rejoué seul et réussi.
+  - `lingot check` des huit applications sans erreur.
+  - Navigateur : 124 sur 124.
+  - Acceptation : Todo 95 sur 95, Réservations 312 sur 312, servies sur 8104 et 8101 depuis des copies (8100 et 8105 étaient pris par d'autres sessions).
+  - `upgrade-under-load.py` : 5 mises à jour, 45 017 requêtes, 0 échec, 0 écriture perdue.
+  - Essai S3 contre MinIO (`cgr.dev/chainguard/minio`, les images `minio/minio` ne sont plus publiques) ; conteneur arrêté et retiré.
+- **Écarts** : tests changés délibérément, listés dans `docs/08-decisions.md` (plafonds, lecture des contenus par le magasin, `ETag` de la pièce jointe, format 5, 50 ressources MCP).
+- **Non fait** :
+  - `Cache-Control: immutable` : l'adresse nomme la ligne, pas le contenu.
+  - Envoi S3 en plusieurs parties.
+  - Exemple nouveau dans `demo/fil` : ses images passent déjà par le magasin, sans changement de source.
+- **Questions ouvertes** :
+  - Mémoire de la migration : 1,1 Gio de pic, dû au cache et à la compaction redb.
+  - Ramasse-miettes d'un seau de plusieurs millions d'objets.
+  - Quota par compte après un transfert de propriété.

@@ -37,7 +37,13 @@ use crate::schema::TREE_META;
 /// index le dit aussi (`buckets`) : une base de format 3 qui a un index de
 /// recherche le fait reconstruire par `lingot migrate`. Même règle : toute
 /// base ouverte en écriture par ce binaire passe au format 4.
-pub const DATA_FORMAT: u64 = 4;
+///
+/// 5 : le magasin d'objets (10 décembre 2026). Un fichier neuf n'est plus
+/// dans l'arbre `files` mais dans le magasin, et sa référence dans
+/// `files/refs` : un binaire de format 4 ne le trouverait pas, et ne
+/// tiendrait pas le compte des références (`objects`). Même règle : toute
+/// base ouverte en écriture par ce binaire passe au format 5.
+pub const DATA_FORMAT: u64 = 5;
 
 /// Clé du format dans l'arbre `meta` ; valeur : entier de 8 octets,
 /// petit-boutiste, comme les compteurs `seq:`.

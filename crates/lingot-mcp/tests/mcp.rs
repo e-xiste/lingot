@@ -49,7 +49,9 @@ fn every_resource_answers_and_fits_its_budget() {
     // `tableau-editable` et `markdown`, 46 → 48 (changement délibéré).
     // Interface riche, tranche 3 (10 décembre 2026) : recette `selecteurs`,
     // 48 → 49 (changement délibéré).
-    assert_eq!(items.len(), 49, "spec, example, catalog, classes, forty-five recipes");
+    // Magasin d'objets (10 décembre 2026) : recette `stockage`, 49 → 50
+    // (changement délibéré).
+    assert_eq!(items.len(), 50, "spec, example, catalog, classes, forty-six recipes");
     for (uri, text) in all_texts() {
         let got = call(&mut server, "resources/read", &format!(r#"{{"uri":"{uri}"}}"#));
         assert_eq!(text_of(&got, "contents"), text, "{uri}");

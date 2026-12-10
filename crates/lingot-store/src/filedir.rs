@@ -41,11 +41,12 @@ fn fault(code: &'static str, why: impl Into<String>, fix: impl Into<String>) -> 
     }
 }
 
-/// Un fichier lu : son contenu, son nom d'origine, son type, et la référence
-/// que donne le chemin d'un export (`files/<référence>/<nom>`).
+/// Un fichier lu : son contenu, copié en flux dans un fichier d'attente du
+/// magasin d'objets (jamais en mémoire), son nom d'origine, son type, et la
+/// référence que donne le chemin d'un export (`files/<référence>/<nom>`).
 #[derive(Debug)]
 pub struct Loaded {
-    pub content: Vec<u8>,
+    pub spooled: crate::objects::Spooled,
     pub name: String,
     pub kind: FileKind,
     pub reference: Option<u64>,
@@ -100,8 +101,8 @@ pub fn segments(rel: &str, exact: bool) -> Result<(Vec<&str>, Option<u64>), File
 
 /// Lit le fichier `rel` du dossier `dir` : chaque segment sans suivre de
 /// lien symbolique, un dossier puis un fichier ordinaire ; de 1 à `max`
-/// octets.
-pub fn load(dir: &Path, rel: &str, exact: bool, max: usize) -> Result<Loaded, FileFault> {
+/// octets, copiés dans un fichier d'attente de `spool`.
+pub fn load(dir: &Path, rel: &str, exact: bool, max: usize, spool: &Path) -> Result<Loaded, FileFault> {
     let (segs, reference) = segments(rel, exact)?;
     let mut path = PathBuf::from(dir);
     let last = segs.len() - 1;
@@ -151,7 +152,7 @@ pub fn load(dir: &Path, rel: &str, exact: bool, max: usize) -> Result<Loaded, Fi
         fault(
             "import_file_too_large",
             format!("{n} bytes, more than `[uploads] max_file_bytes` ({max})"),
-            "make the file smaller, or raise `[uploads] max_file_bytes` in lingot.toml (32 MiB at most)",
+            "make the file smaller, or raise `[uploads] max_file_bytes` in lingot.toml (4 GiB at most)",
         )
     };
     if meta.len() > max as u64 {
@@ -174,24 +175,40 @@ pub fn load(dir: &Path, rel: &str, exact: bool, max: usize) -> Result<Loaded, Fi
             ));
         }
     }
-    let mut content = Vec::with_capacity(meta.len() as usize);
-    file.take(max as u64 + 1)
-        .read_to_end(&mut content)
-        .map_err(|e| fault("import_file_missing", e.to_string(), "check the file and its rights"))?;
-    if content.len() > max {
-        return Err(too_large(content.len() as u64));
+    let store_fault = |e: std::io::Error| {
+        fault(
+            "import_file_store",
+            format!("cannot copy the file into the object store: {e}"),
+            "check that the folder of the data file is writable and that the disk is not full",
+        )
+    };
+    let mut out = crate::objects::Spool::create(spool, max as u64).map_err(store_fault)?;
+    let mut src = file.take(max as u64 + 1);
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = src
+            .read(&mut buf)
+            .map_err(|e| fault("import_file_missing", e.to_string(), "check the file and its rights"))?;
+        if n == 0 {
+            break;
+        }
+        out.write(&buf[..n]).map_err(store_fault)?;
     }
-    if content.is_empty() {
+    if out.over() {
+        return Err(too_large(out.size()));
+    }
+    if out.size() == 0 {
         return Err(fault(
             "import_file_empty",
             "the file is empty",
             "an uploaded file has at least one byte: leave the field empty for `null`",
         ));
     }
+    let spooled = out.finish().map_err(store_fault)?;
     Ok(Loaded {
-        kind: FileKind::sniff(&content),
+        kind: spooled.kind,
         name: clean_file_name(segs[last]),
-        content,
+        spooled,
         reference,
     })
 }

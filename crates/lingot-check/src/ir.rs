@@ -74,6 +74,39 @@ pub struct Config {
     /// Lingot lui-même. `None` sans elles : HTTP en clair, derrière un
     /// mandataire TLS (le cas recommandé).
     pub tls: Option<TlsConfig>,
+    /// `[storage]` (10 décembre 2026) : magasin d'objets des fichiers
+    /// téléversés et quotas. Par défaut : magasin local, sans quota.
+    pub storage: StorageConfig,
+}
+
+/// `[storage]` : où vont les contenus des fichiers, et combien.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StorageConfig {
+    /// `backend = "s3"` ; `None` : magasin local, à côté de la base.
+    pub s3: Option<S3Config>,
+    /// `max_bytes` : octets rangés par l'application (objets distincts).
+    pub max_bytes: Option<u64>,
+    /// `max_account_bytes` : octets des fichiers d'un compte.
+    pub max_account_bytes: Option<u64>,
+}
+
+/// Un seau compatible S3 (Scaleway Object Storage, R2, MinIO). Ne porte
+/// jamais les clés : seulement les noms de leurs secrets
+/// (`LINGOT_SECRET_<NOM>`), lus au démarrage.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3Config {
+    /// L'URL telle qu'écrite (`https://s3.fr-par.scw.cloud`).
+    pub endpoint: String,
+    pub https: bool,
+    pub host: String,
+    pub port: u16,
+    pub region: String,
+    pub bucket: String,
+    /// Préfixe des clés d'objets (`app/`), vide par défaut.
+    pub prefix: String,
+    /// Noms des secrets de la clé d'accès et de la clé secrète.
+    pub access_key: String,
+    pub secret_key: String,
 }
 
 /// TLS natif (9 décembre 2026) : `[server] tls_cert`, `tls_key`,
@@ -452,15 +485,17 @@ pub const DEFAULT_MAX_ROWS_READ: u64 = 200_000;
 pub const DEFAULT_MAX_EXPORT_ROWS: u64 = 1_000_000;
 
 /// Taille maximale d'un fichier téléversé : défaut et plafond de
-/// `[uploads] max_file_bytes`.
+/// `[uploads] max_file_bytes`. Le plafond passe de 32 Mio à 4 Gio le 10
+/// décembre 2026 : un fichier est reçu en flux sur le disque, jamais en
+/// mémoire (magasin d'objets).
 pub const UPLOAD_DEFAULT_BYTES: usize = 2 << 20;
-pub const UPLOAD_LIMIT_BYTES: usize = 32 << 20;
+pub const UPLOAD_LIMIT_BYTES: usize = 4 << 30;
 /// Borne dure du corps d'un formulaire à fichier : défaut, plancher et
 /// plafond de `[uploads] max_request_bytes`. Le défaut laisse passer une
 /// photo de téléphone (3 à 12 Mo) jusqu'au message `file_too_large`.
 pub const REQUEST_DEFAULT_BYTES: usize = 32 << 20;
 pub const REQUEST_MIN_BYTES: usize = 1 << 20;
-pub const REQUEST_LIMIT_BYTES: usize = 256 << 20;
+pub const REQUEST_LIMIT_BYTES: usize = (4 << 30) + (1 << 20);
 /// Taille maximale d'une image reçue avant réduction : défaut et plafond de
 /// `[uploads] max_image_input_bytes`. Le défaut tient une photo de
 /// téléphone (3 à 12 Mo) avec de la marge.
@@ -2091,6 +2126,11 @@ impl Program {
         // Le secret du webhook des alertes (`[monitor.alerts] secret`).
         if let Some(s) = self.config.monitor_alerts.as_ref().and_then(|a| a.secret.as_deref()) {
             names.push(s);
+        }
+        // Les clés du seau S3 (`[storage] access_key`, `secret_key`).
+        if let Some(s3) = &self.config.storage.s3 {
+            names.push(&s3.access_key);
+            names.push(&s3.secret_key);
         }
         names.sort_unstable();
         names.dedup();

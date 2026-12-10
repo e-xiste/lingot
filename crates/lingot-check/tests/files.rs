@@ -208,7 +208,9 @@ fn uploads_section_of_the_configuration() {
     assert_eq!(res.program.unwrap().config.max_file_bytes, 32 << 20);
     for bad in [
         "max_file_bytes = 0",
-        "max_file_bytes = 33554433",
+        // Plafond relevé de 32 Mio à 4 Gio le 10 décembre 2026 (magasin
+        // d'objets, fichier reçu en flux) : changement de règle délibéré.
+        "max_file_bytes = 4294967297",
         "max_file_bytes = \"2MB\"",
         "max_file_bytes = -1",
         "max_files = 3",

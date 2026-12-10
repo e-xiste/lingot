@@ -509,8 +509,9 @@ fn a_history_follows_its_table_through_migrations() {
     assert!(hist(&s, &p6, 1).is_empty());
     let r = s.read().unwrap();
     assert_eq!(lingot_store::format::recorded(&r).unwrap(), lingot_store::DATA_FORMAT);
-    // 4 depuis l'index de recherche par paquets (8 décembre 2026).
-    assert_eq!(lingot_store::DATA_FORMAT, 4);
+    // 4 depuis l'index de recherche par paquets (8 décembre 2026) ; 5
+    // depuis le magasin d'objets (10 décembre 2026, changement délibéré).
+    assert_eq!(lingot_store::DATA_FORMAT, 5);
     drop(r);
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);

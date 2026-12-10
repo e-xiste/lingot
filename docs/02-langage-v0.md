@@ -893,12 +893,12 @@ Un champ fichier laissé vide (ni nom, ni octet) vaut `null` : le paramètre pre
 
 ```toml
 [uploads]
-max_file_bytes = 2097152      # facultatif ; 2 Mio par défaut, de 1 à 33 554 432
-max_request_bytes = 33554432  # facultatif ; 32 Mio par défaut, de 1 048 576 à 268 435 456
+max_file_bytes = 2097152      # facultatif ; 2 Mio par défaut, de 1 à 4 294 967 296
+max_request_bytes = 33554432  # facultatif ; 32 Mio par défaut, de 1 048 576 à 4 296 015 872
 max_image_input_bytes = 16777216  # facultatif ; 16 Mio par défaut, de 1 à 67 108 864
 ```
 
-- **Borne du formulaire** : `nombre de champs fichier × max_file_bytes + 65 536` octets (`max_image_input_bytes` pour un champ `as image(n)`) : Lingot ne garde jamais en mémoire plus que cette borne d'un corps, ni plus que `max_request_bytes`. Les autres formulaires gardent leur borne de 64 Kio (413 au-delà).
+- **Borne du formulaire** : `nombre de champs fichier × max_file_bytes + 65 536` octets (`max_image_input_bytes` pour un champ `as image(n)`) : Lingot ne reçoit jamais plus que cette borne d'un corps, ni plus que `max_request_bytes`. Depuis le 10 décembre 2026, le contenu d'un champ fichier est reçu en flux sur le disque, jamais en mémoire (section « Stockage ») ; plafonds relevés de 32 Mio à 4 Gio par fichier, de 256 Mio à 4 Gio + 1 Mio par requête. Les autres formulaires gardent leur borne de 64 Kio (413 au-delà).
 - **Borne dure (8 décembre 2026, rapport n° 45).** `max_request_bytes` n'est jamais relevé. Une action à paramètre `as image(n)` dont la borne du formulaire dépasse `max_request_bytes` ne compile pas : **E0130** sur la ligne de la clé fautive, correction `in [uploads], write max_request_bytes = N (M MiB), or lower max_image_input_bytes`. Une action sans image dont la borne la dépasse reçoit 413 à `max_request_bytes`.
 - **Envois en cours (8 décembre 2026, rapport n° 45).** Deux envois à fichier à la fois par compte (par adresse sans session, et quatre par bloc /48 d'une IPv6) : le troisième reçoit 503 `busy` (`Retry-After: 5`) dès l'en-tête. Un envoi réserve en mémoire ce qu'il a reçu, au plus le quart du budget de tous ; budget plein plus de 5 s : 503. Un corps de formulaire à fichier doit garder 16 Kio/s en moyenne après 10 s (408 sinon).
 - Un fichier de plus de `max_file_bytes` : retour au formulaire, comme toute erreur d'action. `request.error` vaut `file_too_large`, `request.error_field` nomme le paramètre, les champs texte reçus sont réécrits (`request.input.<nom>`), rien n'est exécuté ni écrit. La règle de l'action est jugée d'abord (403 pour un compte qu'elle écarte).
@@ -906,13 +906,33 @@ max_image_input_bytes = 16777216  # facultatif ; 16 Mio par défaut, de 1 à 67 
 - **413** (`body_too_large`, réponse nue) : longueur annoncée au-delà de `max_request_bytes`, sans lire le corps ; lecture qui dépasse `max_request_bytes` ; corps plus long que la borne du formulaire dont le début ne remplit pas ces conditions (jeton absent, faux ou placé après le fichier, champ texte trop long, partie inconnue), dès cette borne. Lingot ne lit jamais un corps sans borne. Les délais d'un corps (20 s sans octet, 30 s plus 64 Kio/s) valent aussi pour la part jetée.
 - Un fichier nommé de zéro octet : `file_empty`.
 
-Ces deux codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file` ; `not_an_image` aussi, pour une action qui a un paramètre `as image(n)`.
+Ces codes s'ajoutent aux codes produits par Lingot, pour les actions qui ont un paramètre `file`, avec `quota_exceeded` (section « Stockage ») ; `not_an_image` aussi, pour une action qui a un paramètre `as image(n)`.
 
-### Stockage
+### Stockage (magasin d'objets, 10 décembre 2026)
 
-Le contenu est rangé dans le fichier de données redb, dans un arbre à part (`files`), hors des lignes. La ligne porte une référence, le nom, la taille et le type reconnu : une liste ne charge aucun contenu, et `file_type` répond sans le lire.
+Le contenu d'un fichier est rangé dans un **magasin d'objets**, sous son empreinte SHA-256 ; le fichier de données ne garde que la référence. La ligne porte une référence, le nom, la taille et le type reconnu : une liste ne charge aucun contenu, et `file_type` répond sans le lire. Deux fichiers de même contenu ne sont rangés qu'une fois.
 
-Le contenu s'écrit dans la transaction de l'action : une action qui échoue ne laisse rien. Il disparaît avec sa ligne, dans la même transaction : `delete`, `on delete cascade`, `update` qui remplace la colonne ou la met à `null`. Il n'y a ni contenu orphelin, ni contenu partagé entre deux lignes.
+```toml
+[storage]
+max_bytes = 10737418240        # facultatif ; octets distincts de l'application
+max_account_bytes = 104857600  # facultatif ; octets des fichiers d'un compte
+backend = "s3"                 # facultatif ; "local" par défaut
+endpoint = "https://s3.fr-par.scw.cloud"
+region = "fr-par"
+bucket = "my-app-files"
+prefix = "prod/"               # facultatif
+access_key = "S3_ACCESS"       # noms de secrets : LINGOT_SECRET_S3_ACCESS
+secret_key = "S3_SECRET"
+```
+
+- **Local** (par défaut) : le dossier `.<fichier de données>.objects/` à côté du fichier de données, un objet par fichier `ab/<empreinte>`. Le chemin ne dérive que de l'empreinte : aucun nom reçu n'y entre.
+- **S3** (Scaleway Object Storage, Cloudflare R2, MinIO) : un seau **privé**. `backend = "s3"` exige `endpoint` (`https://`, sans chemin ; `http://` seulement vers `localhost`), `region`, `bucket`, `access_key` et `secret_key`. Les deux clés sont des **noms de secrets**, lus au démarrage dans `LINGOT_SECRET_<NOM>` ; une clé S3 sans `backend = "s3"`, un nom qui n'est pas un nom de secret : **E0130**. Le serveur relaie chaque lecture : aucune adresse du seau, signée ou non, n'est donnée au navigateur, et il n'y a pas d'URL publique.
+- **Écriture.** Le fichier reçu est rangé avant l'action, puis l'action le référence dans sa transaction : une action qui échoue ne laisse aucune référence. Une référence disparaît avec sa ligne, dans la même transaction (`delete`, `on delete cascade`, `update` qui remplace la colonne ou la met à `null`).
+- **Ramasse-miettes.** Toutes les heures, le serveur retire les objets qu'aucune référence ne nomme depuis plus d'une heure (ligne supprimée, action échouée, envoi abandonné), sans jamais retirer l'objet d'un envoi en cours. `lingot storage <app>` dit l'usage ; `lingot storage <app> gc` ramasse et `lingot storage <app> verify [--deep]` contrôle chaque objet (présence et taille ; empreinte avec `--deep`), serveur arrêté.
+- **Quotas.** `max_bytes` borne les octets distincts de l'application, et `max_account_bytes` ceux des fichiers rangés par un compte. Dépassé : l'action est défaite, `request.error` vaut `quota_exceeded`. Un fichier importé ou migré n'est au compte de personne.
+- **Service.** `download` lit l'objet en flux. `ETag` est l'empreinte (`"<64 hex>"`) : 304 sur `If-None-Match`. Une plage `Range: bytes=` donne 206 (`Content-Range`), une plage hors du fichier 416 ; plusieurs plages ou un `If-Range` qui ne désigne plus ce contenu : le fichier entier. L'empreinte est vérifiée à la lecture : un objet altéré coupe la réponse avant sa fin. Pas de `Cache-Control: immutable` : l'adresse nomme la ligne, pas le contenu, et la règle de la vue est jugée à chaque requête. Un document reste `private, no-store` ; une image, `no-cache`.
+- **Sauvegarde.** `lingot backup` embarque les objets d'un magasin local dans le fichier de sauvegarde ; `verify-backup` vérifie leurs empreintes, et `restore` les remet dans le magasin. Un seau S3 n'est pas recopié : sa sauvegarde est celle du seau (gestion des versions, réplication). L'export écrit les fichiers depuis le magasin ; l'import les y range.
+- **Migration.** Une base d'avant le magasin garde ses contenus dans l'arbre `files`, toujours lisibles. `lingot migrate <app>` les déplace dans le magasin (une ligne du plan : `move N file(s) from the data file to the object store`), par paquets durables, puis compacte le fichier de données.
 
 Ajouter, retirer ou changer de type une colonne `file` change la forme des tables : comme tout changement de forme, il est refusé au démarrage sur un fichier de données qui a des lignes.
 

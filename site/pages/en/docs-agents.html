@@ -68,6 +68,7 @@ claude mcp add lingot -- /path/to/lingot mcp
 <tr><th><code>flux</code></th><td>One row per element of a JSON array: <code>json_each</code>, <code>json_id</code>.</td></tr>
 <tr><th><code>upsert</code></th><td>Updating the row already present: <code>on conflict (k) do update</code>.</td></tr>
 <tr><th><code>fichiers</code></th><td>Uploaded file: <code>file</code> type, form, list, <code>download</code>.</td></tr>
+<tr><th><code>stockage</code></th><td>File storage: local or S3 object store, quotas, garbage collection, backup, migration.</td></tr>
 <tr><th><code>images</code></th><td>Uploaded image, reduced on upload (<code>file as image(n)</code>) and shown in a page: <code>download ... as image</code>, <code>&lt;img src&gt;</code>, caching.</td></tr>
 <tr><th><code>exports</code></th><td>CSV export of a list view (<code>download ... as csv</code>), printable document through an <code>@media print</code> style sheet.</td></tr>
 <tr><th><code>direct</code></th><td>Page updated without reloading: <code>lingot-live</code>.</td></tr>

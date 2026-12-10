@@ -9,9 +9,10 @@ pub const TREE_JOURNAL: usize = 1;
 pub const TREE_AUTH_PW: usize = 2;
 pub const TREE_AUTH_SESSIONS: usize = 3;
 pub const TREE_AUTH_TOKENS: usize = 4;
-/// Contenu des fichiers téléversés : clé = référence (8 octets, gros-boutiste),
-/// valeur = les octets. Hors des lignes : lire une ligne ne charge aucun
-/// contenu.
+/// Contenu des fichiers téléversés d'avant le magasin d'objets (format 4) :
+/// clé = référence (8 octets, gros-boutiste), valeur = les octets. Depuis le
+/// 10 décembre 2026, un fichier neuf va au magasin (`TREE_FILE_REFS`) ;
+/// `lingot migrate` y déplace ces contenus.
 pub const TREE_FILES: usize = 5;
 /// File des appels sortants (`perform`) : clé = identifiant du travail
 /// (8 octets, gros-boutiste), valeur = le travail encodé.
@@ -38,6 +39,18 @@ pub const TREE_BATCHES_QUEUE: usize = 10;
 /// `lingot-exec` le remplit à sa première écriture de jeton pour une base
 /// créée avant.)
 pub const TREE_AUTH_TOKENS_BY_USER: usize = 11;
+/// Références des fichiers rangés dans le magasin d'objets (10 décembre
+/// 2026) : clé = référence (8 octets, gros-boutiste), valeur = empreinte
+/// SHA-256 (32 octets), taille et compte qui l'a envoyé (8 octets chacun,
+/// petit-boutistes ; compte 0 : aucun). Voir `crate::objects`.
+pub const TREE_FILE_REFS: usize = 12;
+/// Objets du magasin : clé = empreinte SHA-256, valeur = nombre de
+/// références puis taille (8 octets chacun, petit-boutistes). Un objet
+/// absent d'ici n'est référencé par aucune ligne.
+pub const TREE_OBJECTS: usize = 13;
+/// Octets des fichiers de chaque compte (quota) : clé = compte (8 octets,
+/// gros-boutiste), valeur = octets (8 octets, petit-boutiste).
+pub const TREE_OBJECTS_BY_ACCOUNT: usize = 14;
 /// Noms des arbres système.
 ///
 /// Tout ajout d'arbre ici, comme tout changement de la forme de ce qui est
@@ -46,7 +59,7 @@ pub const TREE_AUTH_TOKENS_BY_USER: usize = 11;
 /// de l'abîmer. Un nom d'arbre système ne commence jamais par `t/`, `u/` ni
 /// `i/` : ces préfixes sont ceux des arbres de l'application (voir
 /// `is_application_tree`). Un nom n'est jamais retiré ni réutilisé.
-pub const SYS_TREES: [&str; 12] = [
+pub const SYS_TREES: [&str; 15] = [
     "meta",
     "journal",
     "auth/pw",
@@ -59,6 +72,9 @@ pub const SYS_TREES: [&str; 12] = [
     "batches",
     "batches/queue",
     "auth/tokens/by-user",
+    "files/refs",
+    "objects",
+    "objects/by-account",
 ];
 
 /// Arbre d'une table (`t/<table>`) ou d'un index (`u/<table>/<nom>`,
