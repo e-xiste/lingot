@@ -208,7 +208,10 @@ pub const DEV: usize = 5;
 /// Le direct (`/_lingot/live` et son script), servi avant `App::handle`
 /// (rapport n° 44, B10).
 pub const LIVE: usize = 6;
-const FIXED: usize = 7;
+/// L'aperçu du champ Markdown, compté à part des fichiers servis (rapport
+/// n° 57, m1 : un rendu coûteux ne se confond pas avec un fichier).
+pub const MARKDOWN: usize = 7;
+const FIXED: usize = 8;
 
 /// Les routes d'un programme servi, une entrée par route déclarée. Bâtie
 /// avec le programme (`Live`) : un rechargement en mode `dev` en bâtit une
@@ -247,6 +250,7 @@ impl Routes {
             RouteStats::new("/_lingot/monitor".into(), Kind::Lingot, false),
             RouteStats::new("GET /_lingot/dev/status".into(), Kind::Lingot, false),
             RouteStats::new("GET /_lingot/live".into(), Kind::Lingot, false),
+            RouteStats::new("POST /_lingot/ui/markdown".into(), Kind::Lingot, false),
         ];
         debug_assert_eq!(list.len(), FIXED);
         let pages = list.len();
@@ -322,10 +326,10 @@ impl Routes {
                 | Target::Public(_)
                 | Target::Stylesheet
                 | Target::UiScript(_)
-                | Target::MarkdownPreview
                 | Target::ThemeSheet(_)
                 | Target::Theme(_),
             ) => STATIC,
+            Some(Target::MarkdownPreview) => MARKDOWN,
             Some(Target::Health) => HEALTH,
             Some(Target::DevStatus) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,
