@@ -4,7 +4,7 @@
 use crate::clock::Clock;
 use crate::limiter::{
     HASH_PLACES_PER_CLIENT, HASH_PLACES_PER_GROUP, HASH_QUEUE_WAIT, HashQueue, HashTicket, LimitKey, LoginLimiter,
-    MAX_LOGIN_EMAIL, hash_queue_bound, limit_key,
+    MAX_LOGIN_EMAIL, REFERENCE_PER_CLIENT, REFERENCE_PER_USER, ReferenceLimiter, hash_queue_bound, limit_key,
 };
 #[cfg(test)]
 use crate::limiter::{LOGIN_WINDOW, over_limit};
@@ -323,6 +323,9 @@ pub struct App {
     /// Limite de connexion : échecs et tentatives en cours par couple
     /// (empreinte de l'adresse, client) ; inscriptions tentées par client.
     limiter: Mutex<LoginLimiter>,
+    /// Recherches d'une référence par compte et par client (rapport n° 58,
+    /// m9).
+    ref_limiter: Mutex<ReferenceLimiter>,
     /// Budget de mémoire des envois de fichiers en cours
     /// (`upload_budget_kib`), par envoyeur (compte, sinon client).
     uploads: crate::uploads::Uploads,
@@ -1670,12 +1673,20 @@ fn limit_from_text(raw: &str, max: u64) -> Result<Option<u64>, BadParam> {
     }
 }
 
+/// Valeurs distinctes d'un choix multiple au plus (rapport n° 58, M1). Un
+/// `<select multiple>` n'envoie jamais deux fois une option ; mille choix
+/// dépassent ce qu'une page propose à cocher.
+pub(crate) const MULTI_MAX_VALUES: usize = 1000;
+
 /// Interface riche, tranche 3 (10 décembre 2026) : les paramètres de
 /// l'action `action` qu'un `<select multiple>` nomme (`multi`) reçoivent
 /// la liste de leurs valeurs, dans l'ordre, en un document `json` :
 /// `tags=3&tags=8` donne `[3,8]`. Chaque valeur est un identifiant (un
-/// entier de 1 à 2^64 − 1, sans zéro en tête ni signe) ; sinon le texte
-/// `[`, que la lecture du paramètre refuse (`invalid_param` sur ce champ).
+/// entier de 1 à 2^53 − 1, la borne d'un `id`, sans zéro en tête ni signe) ;
+/// sinon le texte `[`, que la lecture du paramètre refuse (`invalid_param`
+/// sur ce champ). Rapport n° 58 (M1, m6) : un doublon, forcément forgé, est
+/// retiré (le premier reste, l'ordre est gardé) ; plus de
+/// `MULTI_MAX_VALUES` valeurs distinctes : `invalid_param`.
 /// Aucune valeur : le paramètre est absent et prend son défaut.
 fn gather_lists(
     pairs: Vec<(String, String)>,
@@ -1691,32 +1702,58 @@ fn gather_lists(
     if names.is_empty() {
         return pairs;
     }
-    let id = |v: &str| {
-        !v.is_empty()
-            && v.len() <= 20
-            && !v.starts_with('0')
-            && v.bytes().all(|b| b.is_ascii_digit())
-            && v.parse::<u64>().is_ok()
+    let id = |v: &str| -> Option<u64> {
+        if v.is_empty() || v.len() > 16 || v.starts_with('0') || !v.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        v.parse::<u64>().ok().filter(|n| *n <= lingot_store::rows::MAX_ID)
     };
+    struct List {
+        name: String,
+        ids: Vec<u64>,
+        seen: std::collections::HashSet<u64>,
+        good: bool,
+    }
     let mut out: Vec<(String, String)> = Vec::with_capacity(pairs.len());
-    let mut lists: Vec<(String, String, bool)> = Vec::new();
+    let mut lists: Vec<List> = Vec::new();
     for (k, v) in pairs {
         if !names.contains(&k.as_str()) {
             out.push((k, v));
             continue;
         }
-        let good = id(&v);
-        match lists.iter_mut().find(|l| l.0 == k) {
-            Some(l) => {
-                l.1.push(',');
-                l.1.push_str(&v);
-                l.2 &= good;
+        let i = match lists.iter().position(|l| l.name == k) {
+            Some(i) => i,
+            None => {
+                lists.push(List {
+                    name: k,
+                    ids: Vec::new(),
+                    seen: std::collections::HashSet::new(),
+                    good: true,
+                });
+                lists.len() - 1
             }
-            None => lists.push((k, v, good)),
+        };
+        let l = &mut lists[i];
+        if !l.good {
+            continue;
+        }
+        match id(&v) {
+            Some(n) if l.seen.contains(&n) => {}
+            Some(n) if l.ids.len() < MULTI_MAX_VALUES => {
+                l.seen.insert(n);
+                l.ids.push(n);
+            }
+            _ => l.good = false,
         }
     }
-    for (k, v, good) in lists {
-        out.push((k, if good { format!("[{v}]") } else { "[".to_string() }));
+    for l in lists {
+        let v = if l.good {
+            let items: Vec<String> = l.ids.iter().map(|n| n.to_string()).collect();
+            format!("[{}]", items.join(","))
+        } else {
+            "[".to_string()
+        };
+        out.push((l.name, v));
     }
     out
 }
@@ -1862,6 +1899,7 @@ impl App {
             cursor_key: crate::cursor::CursorKey::new(&secret),
             secret,
             limiter: Mutex::new(LoginLimiter::default()),
+            ref_limiter: Mutex::new(ReferenceLimiter::default()),
             uploads: crate::uploads::Uploads::new(upload_budget),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
@@ -2478,7 +2516,7 @@ impl App {
             }
             Found::Hit(Target::Reference(v), _) => {
                 let query = req.uri().query().unwrap_or("");
-                self.reference(&live, v, query, req.headers(), &mut trace)
+                self.reference(&live, v, query, req.headers(), peer, &mut trace)
             }
             Found::Hit(Target::ThemeSheet(i), _) => theme_sheet(&live, i, req.headers()),
             Found::Hit(Target::Theme(i), _) => {
@@ -3300,9 +3338,40 @@ impl App {
     /// session du visiteur, comme une page qui la chargerait. Seul le module
     /// pose `X-Lingot-Reference` (un lien ou un formulaire d'un autre site
     /// ne le peut pas) ; un seul paramètre, `q`.
-    fn reference(&self, live: &Live, v: usize, query: &str, headers: &HeaderMap, trace: &mut Trace) -> Resp {
+    ///
+    /// Rapport n° 58, m9 : au plus `REFERENCE_PER_CLIENT` recherches par
+    /// minute glissante et par client (et par /48 en IPv6), puis
+    /// `REFERENCE_PER_USER` par compte ; au-delà, `429 rate_limited`.
+    fn reference(
+        &self,
+        live: &Live,
+        v: usize,
+        query: &str,
+        headers: &HeaderMap,
+        peer: IpAddr,
+        trace: &mut Trace,
+    ) -> Resp {
         if headers.get("x-lingot-reference").is_none_or(|h| h.as_bytes() != b"1") {
             return json_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        let limited = || {
+            let mut r = json_error(StatusCode::TOO_MANY_REQUESTS, "rate_limited");
+            r.headers_mut()
+                .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+            r
+        };
+        let allowed = |user: Option<u64>| {
+            let mut l = match self.ref_limiter.lock() {
+                Ok(l) => l,
+                Err(p) => p.into_inner(),
+            };
+            match user {
+                Some(u) => l.user(u, now_micros(), REFERENCE_PER_USER),
+                None => l.client(peer, now_micros(), REFERENCE_PER_CLIENT),
+            }
+        };
+        if !allowed(None) {
+            return limited();
         }
         let program = &live.program;
         let view = &program.views[v];
@@ -3337,6 +3406,9 @@ impl App {
             }
         };
         trace.user = client.user;
+        if client.user.is_some() && !allowed(client.user) {
+            return limited();
+        }
         let started = Instant::now();
         let arg = Value::Text(q.unwrap_or("").into());
         let found = run_view(&program.schema, &r, view, &[arg], client.user, None, now);

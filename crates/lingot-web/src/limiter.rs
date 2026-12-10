@@ -199,6 +199,58 @@ impl LoginLimiter {
     }
 }
 
+/// Recherches d'une référence (`GET /_lingot/ui/reference/<vue>`) par
+/// minute glissante et par compte connecté (rapport n° 58, m9). Le module
+/// en pose une 200 ms après la dernière frappe : une saisie soutenue en fait
+/// quelques-unes par seconde, loin de cette borne (dix par seconde en
+/// moyenne sur la minute).
+pub(crate) const REFERENCE_PER_USER: usize = 600;
+
+/// Même borne par client (adresse IPv4, /64 en IPv6) et par /48 : plusieurs
+/// personnes derrière une même adresse en ont le double.
+pub(crate) const REFERENCE_PER_CLIENT: usize = 2 * REFERENCE_PER_USER;
+
+/// Instants des recherches d'une référence dans la dernière minute, par
+/// compte, par client et par /48. Mêmes fenêtres et même nettoyage que les
+/// inscriptions.
+#[derive(Default)]
+pub(crate) struct ReferenceLimiter {
+    users: HashMap<u64, VecDeque<i64>>,
+    next_user_sweep: usize,
+    clients: HashMap<IpAddr, VecDeque<i64>>,
+    next_client_sweep: usize,
+    groups: HashMap<IpAddr, VecDeque<i64>>,
+    next_group_sweep: usize,
+}
+
+impl ReferenceLimiter {
+    /// Compte une recherche du client `peer` ; faux (rien n'est compté) si
+    /// ce client, ou son /48, en a déjà fait `limit` dans la minute.
+    pub(crate) fn client(&mut self, peer: IpAddr, now: i64, limit: usize) -> bool {
+        sweep(&mut self.clients, &mut self.next_client_sweep, now);
+        sweep(&mut self.groups, &mut self.next_group_sweep, now);
+        let block = client_block(peer);
+        let group = client_group(peer);
+        if !has_room(&mut self.clients, &block, now, limit)
+            || group.is_some_and(|g| !has_room(&mut self.groups, &g, now, limit))
+        {
+            return false;
+        }
+        take(&mut self.clients, block, now, limit);
+        if let Some(g) = group {
+            take(&mut self.groups, g, now, limit);
+        }
+        true
+    }
+
+    /// Compte une recherche du compte `user` ; faux au-delà de `limit` dans
+    /// la minute.
+    pub(crate) fn user(&mut self, user: u64, now: i64, limit: usize) -> bool {
+        sweep(&mut self.users, &mut self.next_user_sweep, now);
+        take(&mut self.users, user, now, limit)
+    }
+}
+
 /// Vrai si moins de `limit` instants de `key` sont dans la fenêtre qui finit
 /// à `now`. Ne prend rien.
 fn has_room<K: Hash + Eq>(map: &mut HashMap<K, VecDeque<i64>>, key: &K, now: i64, limit: usize) -> bool {
@@ -614,5 +666,29 @@ mod tests {
         assert!(!l.signup(ip("2001:db8:aa:fe::1"), LOGIN_WINDOW, 5));
         // Le /64 refusé n'a rien compté : il n'a qu'une inscription.
         assert_eq!(l.signups[&client_block(ip("2001:db8:aa:ff::1"))].len(), 1);
+    }
+
+    #[test]
+    fn reference_searches_are_limited_per_account_and_per_client() {
+        let mut l = ReferenceLimiter::default();
+        let a = ip("192.0.2.7");
+        for k in 0..REFERENCE_PER_CLIENT as i64 {
+            assert!(l.client(a, k, REFERENCE_PER_CLIENT));
+        }
+        assert!(!l.client(a, 1_000_000, REFERENCE_PER_CLIENT));
+        assert!(l.client(ip("192.0.2.8"), 1_000_000, REFERENCE_PER_CLIENT));
+        // Une minute plus tard, la fenêtre a glissé.
+        assert!(l.client(a, LOGIN_WINDOW + REFERENCE_PER_CLIENT as i64, REFERENCE_PER_CLIENT));
+        for k in 0..REFERENCE_PER_USER as i64 {
+            assert!(l.user(7, k, REFERENCE_PER_USER));
+        }
+        assert!(!l.user(7, 2_000_000, REFERENCE_PER_USER));
+        assert!(l.user(8, 2_000_000, REFERENCE_PER_USER));
+        // Un /48 IPv6 ne vaut pas plus qu'une adresse IPv4.
+        let mut l = ReferenceLimiter::default();
+        for k in 0..4u16 {
+            assert!(l.client(ip(&format!("2001:db8:0:{k}::1")), 0, 4));
+        }
+        assert!(!l.client(ip("2001:db8:0:99::1"), 0, 4));
     }
 }

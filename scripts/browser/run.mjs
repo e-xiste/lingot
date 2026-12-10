@@ -2121,6 +2121,20 @@ await test("S8 in the four themes, light and dark, chips, options and fields sta
   }
   eq(low, [], "contrasts under 4.5, missing ring or small targets");
 });
+// Rapport n° 58, m2 : une frappe suivie aussitôt de la sortie du champ ne
+// laisse partir aucune recherche, et la liste reste fermée.
+await test("S9 leaving a reference right after typing searches nothing and keeps the list closed", async () => {
+  ok(places, "a places page");
+  await page.goto(sc(places));
+  await page.eval(`window.__refs = []; const f = window.fetch; window.fetch = (u, o) => { window.__refs.push(String(u)); return f(u, o); };`);
+  await page.focus("#home-filter");
+  await page.eval(`${refInput}.select()`);
+  await page.type("ital");
+  await page.eval(`document.querySelector("form[action$='set_home'] button:not([type=button])").focus()`);
+  await new Promise((r) => setTimeout(r, 600));
+  const r = await page.eval(`[window.__refs.length, ${refInput}.getAttribute("aria-expanded"), document.getElementById(${refInput}.getAttribute("aria-controls")).hidden, ${refInput}.hasAttribute("aria-activedescendant")]`);
+  eq(r, [0, "false", true, false], "no search, list closed");
+});
 
 if (shown) {
   shown.kill();

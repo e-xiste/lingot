@@ -229,6 +229,11 @@ pub struct Routes {
     oidc: usize,
     /// Rang de la première route de choix de la langue.
     langs: usize,
+    /// Rang de la première route de recherche d'une référence, et les vues
+    /// servies dans l'ordre (rapport n° 58, m1 : une recherche n'est pas un
+    /// fichier servi).
+    refs: usize,
+    ref_views: Vec<usize>,
 }
 
 pub fn method_name(m: Method) -> &'static str {
@@ -301,6 +306,15 @@ impl Routes {
                 false,
             ));
         }
+        // Recherche d'un champ `ui="reference <vue>"` : une route par vue.
+        let refs = list.len();
+        for &v in &p.references {
+            list.push(RouteStats::new(
+                format!("GET /_lingot/ui/reference/{}", p.views[v].name),
+                Kind::Lingot,
+                false,
+            ));
+        }
         Routes {
             list,
             pages,
@@ -309,6 +323,8 @@ impl Routes {
             forms,
             oidc,
             langs,
+            refs,
+            ref_views: p.references.clone(),
         }
     }
 
@@ -326,11 +342,15 @@ impl Routes {
                 | Target::Public(_)
                 | Target::Stylesheet
                 | Target::UiScript(_)
-                | Target::Reference(_)
                 | Target::ThemeSheet(_)
                 | Target::Theme(_),
             ) => STATIC,
             Some(Target::MarkdownPreview) => MARKDOWN,
+            Some(Target::Reference(v)) => self
+                .ref_views
+                .iter()
+                .position(|&x| x == v)
+                .map_or(UNMATCHED, |k| self.refs + k),
             Some(Target::Health) => HEALTH,
             Some(Target::DevStatus) => DEV,
             Some(Target::Jobs | Target::BatchCancel | Target::BatchesCancel) => JOBS,
@@ -929,6 +949,8 @@ mod tests {
             forms: Vec::new(),
             oidc: 1,
             langs: 1,
+            refs: 1,
+            ref_views: Vec::new(),
         };
         let m = Monitor::new(Arc::default());
         std::thread::scope(|s| {
