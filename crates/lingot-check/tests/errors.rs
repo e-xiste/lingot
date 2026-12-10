@@ -605,6 +605,13 @@ fn cases() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
             HOME,
             TOML,
         ),
+        // 10 décembre 2026 : un champ `ui="reference"` sur une vue qui ne cherche pas.
+        (
+            "E0524",
+            "action pin(id id) as begin update notes set pinned = true where id = :id and owner = session.user_id; end; policy pin: authenticated;",
+            "<form lingot-action=\"pin\"><select ui=\"reference my_notes\" name=\"id\" data-reference-labels=\"No match|1 match|# matches|Search failed\"></select></form>",
+            "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\n",
+        ),
         ("E0521", "", HOME, "name = \"notes\"\n[auth]\nlogin_page = \"/login\"\n[data]\npath = \"data/notes.redb\"\n[ui]\nmax_css_bytes = 1000\n"),
         (
             "E0511",

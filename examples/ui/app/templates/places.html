@@ -1,0 +1,35 @@
+<nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/drafts">Drafts</a></li><li><a href="/drafts/{{draft.token}}">{{draft.title}}</a></li><li><span aria-current="page">Places</span></li></ol></nav>
+<h1 class="text-3xl font-bold">Places</h1>
+<p class="text-surface-500 dark:text-surface-400">Two pickers. The first searches the countries as you type, without loading them all into the page; the second chooses several countries among the options of the page, shown as chips you can remove. Without JavaScript, both are native lists.</p>
+<div class="grid gap-6 md:grid-cols-2">
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="home-title">
+    <h2 id="home-title" class="text-xl font-semibold">Where the story takes place</h2>
+    <p>{{#if draft.country}}<span ui="tag info">{{draft.country}}</span>{{else}}<span ui="tag secondary">No country yet</span>{{/if}}</p>
+    <form lingot-action="set_home" class="flex flex-col gap-3">
+      <input type="hidden" name="token" value="{{draft.token}}">
+      <label ui="label" for="home">Country</label>
+      <p class="text-sm text-surface-500 dark:text-surface-400">Type two letters of its name or code, then choose with the arrow keys and Enter.</p>
+      <select ui="reference find_country fluid" id="home" name="country_id" required data-reference-labels="No country found|1 country|# countries|The search failed: try again">
+        {{#if draft.country_id}}<option value="{{draft.country_id}}" selected>{{draft.country}}</option>{{else}}<option value="">Search a country</option>{{/if}}
+      </select>
+      <small ui="error">Choose a country in the list.</small>
+      <div><button ui="button"><svg ui="icon check"></svg> Save the country</button></div>
+    </form>
+  </section>
+  <section ui="card" class="flex flex-col gap-4" aria-labelledby="visits-title">
+    <h2 id="visits-title" class="text-xl font-semibold">Countries visited</h2>
+    <form lingot-action="set_visits" class="flex flex-col gap-3">
+      <input type="hidden" name="token" value="{{draft.token}}">
+      <label ui="label" for="visits">Countries</label>
+      <p class="text-sm text-surface-500 dark:text-surface-400">Filter by name; Enter adds or removes a country, Backspace removes the last chip.</p>
+      <select multiple ui="multiselect fluid" id="visits" name="codes" data-multiselect-labels="Remove|No country found|1 country|# countries">
+        {{#each choices.rows as c}}{{#if c.chosen}}<option value="{{c.code}}" selected>{{c.flag}} {{c.name}}</option>{{else}}<option value="{{c.code}}">{{c.flag}} {{c.name}}</option>{{/if}}{{/each}}
+      </select>
+      <div><button ui="button"><svg ui="icon check"></svg> Save the countries</button></div>
+    </form>
+    <h3 class="font-semibold">Saved</h3>
+    <ul class="flex flex-wrap gap-2" aria-label="Saved countries">
+      {{#each visited.rows as v}}<li><span ui="tag secondary">{{v.flag}} {{v.name}}</span></li>{{else}}<li ui="empty">None yet.</li>{{/each}}
+    </ul>
+  </section>
+</div>

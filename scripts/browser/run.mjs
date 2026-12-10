@@ -4,14 +4,14 @@
 // dépendance npm.
 //
 //   cargo build --release -p lingot-cli
-//   node scripts/browser/run.mjs [binaire] [--port 8104] [--only motif]
+//   node scripts/browser/run.mjs [binaire] [--port 8104] [--only motif] [--shots dossier]
 //
 // Le script copie `scripts/browser/app` dans un dossier temporaire, y écrit
 // la page de 5 000 options et l'option longue, lance `lingot serve` sur le
 // port choisi, joue les tests, arrête le serveur par son PID et efface la
 // copie. Code de sortie : 0 si tout passe.
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -26,6 +26,8 @@ const opt = (n, d) => {
 };
 const port = Number(opt("--port", "8104"));
 const only = opt("--only", "");
+// Captures des tests S (sélecteurs), si un dossier est donné.
+const shots = opt("--shots", "");
 const bin = resolve(args[0] || join(here, "../../target/release/lingot"));
 const base = `http://127.0.0.1:${port}`;
 
@@ -1163,7 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F E R".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F E R S".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -1883,6 +1885,185 @@ await test("R5 E8 in the four themes, light and dark, the tools and the grid sta
     await page.goto(sc(`/_lingot/theme/aura?then=/`));
   }
   eq(low, [], "contrasts under 4.5 or missing ring");
+});
+
+// ---- S : interface riche, tranche 3 (10 décembre 2026), sélecteurs ----
+// `ui="multiselect"` et `ui="reference find_country"` sur la page « Places »
+// d'un brouillon de la vitrine (`/drafts/{token}/places`). `--shots <dossier>`
+// y enregistre les captures.
+let places = null;
+const multi = `document.querySelector("#visits-filter")`;
+const refInput = `document.querySelector("#home-filter")`;
+const shot = async (file) => {
+  if (!shots) return;
+  // Pas `page.settle()` : sans JavaScript, la page ne rappelle pas
+  // `requestAnimationFrame`.
+  await new Promise((r) => setTimeout(r, 150));
+  const { data } = await page.send("Page.captureScreenshot", { format: "png" });
+  mkdirSync(shots, { recursive: true });
+  writeFileSync(join(shots, file), Buffer.from(data, "base64"));
+};
+await test("S1 a multiple choice is one combobox with a multi-selectable list, the native list hidden", async () => {
+  ok(shown, "showcase served");
+  places = (await newDraft("Places draft")) + "/places";
+  await page.goto(sc(places));
+  const r = await page.eval(`(() => { const s = document.querySelector("select[name=codes]"); const i = ${multi}; const l = document.getElementById(i.getAttribute("aria-controls"));
+    return { hidden: s.hidden, tab: s.tabIndex, role: i.getAttribute("role"), expanded: i.getAttribute("aria-expanded"), multi: l.getAttribute("aria-multiselectable"), lrole: l.getAttribute("role"), chips: document.querySelector(".ui-picker-chips").hidden, label: document.querySelector("label[for]").htmlFor }; })()`);
+  eq(r, { hidden: true, tab: -1, role: "combobox", expanded: "false", multi: "true", lrole: "listbox", chips: true, label: "home-filter" }, "structure");
+  eq(await page.name("#visits-filter"), { role: "combobox", name: "Countries" }, "the combobox is named by its label");
+  eq(await page.eval(`document.querySelectorAll("script[src*='/_lingot/ui/picker.']").length`), 1, "one module");
+});
+await test("S2 typing filters, the count is announced, Enter adds a chip and keeps the list open", async () => {
+  ok(places, "a places page");
+  await page.goto(sc(places));
+  await page.focus("#visits-filter");
+  await page.type("fran");
+  await until(`document.querySelector(".ui-picker-box:has(#visits-filter) .ui-picker-status").textContent !== ""`, "announced");
+  const st = await page.eval(`document.querySelector(".ui-picker-box:has(#visits-filter) .ui-picker-status").textContent`);
+  eq(st, "1 country", "the count");
+  eq(await page.eval(`${multi}.getAttribute("aria-expanded")`), "true", "open");
+  await shot("S2-filtre.png");
+  await page.key("Enter");
+  const r = await page.eval(`(() => { const o = document.querySelector(".ui-picker-box:has(#visits-filter) [role=option]"); return { sel: o.getAttribute("aria-selected"), chips: [...document.querySelectorAll(".ui-picker-chip span")].map((s) => s.textContent), native: [...document.querySelector("select[name=codes]").selectedOptions].map((o) => o.value), open: ${multi}.getAttribute("aria-expanded") }; })()`);
+  eq(r, { sel: "true", chips: ["🇫🇷 France"], native: ["250"], open: "true" }, "France chosen");
+  eq(await page.name(".ui-picker-remove"), { role: "button", name: "Remove 🇫🇷 France" }, "the remove button is named");
+  await page.eval(`${multi}.select()`);
+  await page.type("land");
+  await until(`document.querySelector(".ui-picker-box:has(#visits-filter) .ui-picker-status").textContent.endsWith("countries")`, "a count of several");
+  await page.key("ArrowDown");
+  await page.key("Enter");
+  eq(await page.eval(`document.querySelectorAll(".ui-picker-chip").length`), 2, "two chips");
+  await shot("S2-etiquettes.png");
+});
+await test("S3 chips are removed by the keyboard and the focus stays in the field", async () => {
+  ok(places, "a places page");
+  // La page garde le choix du test précédent tant qu'il n'est pas envoyé :
+  // on repart de deux pays choisis à la main.
+  await page.goto(sc(places));
+  await page.eval(`(() => { const s = document.querySelector("select[name=codes]"); for (const o of s.options) o.selected = ["250", "276", "380"].includes(o.value); s.dispatchEvent(new Event("change")); })()`);
+  eq(await page.eval(`document.querySelectorAll(".ui-picker-chip").length`), 3, "three chips");
+  await page.focus("#visits-filter");
+  await page.key("Backspace");
+  eq(await page.eval(`[document.querySelectorAll(".ui-picker-chip").length, document.activeElement.id]`), [2, "visits-filter"], "Backspace removes the last");
+  await page.key("ArrowLeft");
+  const f = await page.eval(`[document.activeElement.className, document.activeElement.getAttribute("aria-label")]`);
+  eq(f[0], "ui-picker-remove", "ArrowLeft goes to the last chip");
+  await page.key("ArrowLeft");
+  await page.key("Delete", { code: "Delete", windowsVirtualKeyCode: 46, nativeVirtualKeyCode: 46 });
+  const r = await page.eval(`[document.querySelectorAll(".ui-picker-chip").length, document.activeElement.className, [...document.querySelector("select[name=codes]").selectedOptions].length]`);
+  eq(r, [1, "ui-picker-remove", 1], "Delete removes it and the focus goes to the next chip");
+  await page.key("ArrowRight");
+  eq(await page.eval(`document.activeElement.id`), "visits-filter", "ArrowRight goes back to the field");
+});
+await test("S4 the chosen countries are sent as a list and shown after the reload", async () => {
+  ok(places, "a places page");
+  await page.goto(sc(places));
+  await page.eval(`(() => { const s = document.querySelector("select[name=codes]"); for (const o of s.options) o.selected = ["250", "380"].includes(o.value); s.dispatchEvent(new Event("change")); })()`);
+  const nav = page.once("Page.loadEventFired");
+  await page.eval(`document.querySelector("form[action$='set_visits'] button:not([type=button])").scrollIntoView({ block: "center" })`);
+  await page.clickOn("form[action$='set_visits'] button:not([type=button])");
+  await nav;
+  const r = await page.eval(`[[...document.querySelectorAll("ul[aria-label='Saved countries'] .ui-tag")].map((t) => t.textContent), [...document.querySelectorAll(".ui-picker-chip span")].map((s) => s.textContent)]`);
+  eq(r, [["🇫🇷 France", "🇮🇹 Italy"], ["🇫🇷 France", "🇮🇹 Italy"]], "saved and chosen again");
+});
+await test("S5 a reference searches the view as you type and sends the id of the row", async () => {
+  ok(places, "a places page");
+  await page.goto(sc(places));
+  eq(await page.name("#home-filter"), { role: "combobox", name: "Country" }, "named by its label");
+  await page.eval(`window.__refs = []; const f = window.fetch; window.fetch = (u, o) => { window.__refs.push([String(u), o && o.headers && o.headers["X-Lingot-Reference"]]); return f(u, o); };`);
+  await page.focus("#home-filter");
+  await page.type("j");
+  await new Promise((r) => setTimeout(r, 400));
+  eq(await page.eval(`window.__refs.length`), 0, "one letter does not search");
+  await page.type("apa");
+  await until(`${refInput}.getAttribute("aria-expanded") === "true"`, "results");
+  const r = await page.eval(`[window.__refs, [...document.querySelectorAll(".ui-picker-box:has(#home-filter) [role=option]")].map((o) => o.textContent)]`);
+  eq(r[0], [["/_lingot/ui/reference/find_country?q=japa", "1"]], "one request after the pause, with the header");
+  eq(r[1], ["🇯🇵 Japan"], "the options");
+  await until(`document.querySelector(".ui-picker-box:has(#home-filter) .ui-picker-status").textContent === "1 country"`, "the count");
+  eq(await page.eval(`${refInput}.getAttribute("aria-activedescendant") === document.querySelector(".ui-picker-box:has(#home-filter) [role=option]").id`), true, "the first is active");
+  await shot("S5-reference.png");
+  await page.key("Enter");
+  eq(await page.eval(`[${refInput}.value, document.querySelector("select[name=country_id]").value, document.querySelector("select[name=country_id]").selectedOptions[0].text]`), ["🇯🇵 Japan", "112", "🇯🇵 Japan"], "chosen");
+  const nav = page.once("Page.loadEventFired");
+  await page.eval(`document.querySelector("form[action$='set_home'] button:not([type=button])").scrollIntoView({ block: "center" })`);
+  await page.clickOn("form[action$='set_home'] button:not([type=button])");
+  await nav;
+  eq(await page.eval(`[document.querySelector("section .ui-tag").textContent, ${refInput}.value]`), ["🇯🇵 Japan", "🇯🇵 Japan"], "saved, shown again");
+});
+await test("S6 a typed text that names no row is not sent, Escape restores the choice", async () => {
+  ok(places, "a places page");
+  await page.goto(sc(places));
+  await page.focus("#home-filter");
+  await page.eval(`${refInput}.select()`);
+  await page.type("zzqq");
+  await until(`document.querySelector(".ui-picker-box:has(#home-filter) .ui-picker-status").textContent === "No country found"`, "nothing found");
+  eq(await page.eval(`[${refInput}.checkValidity(), ${refInput}.getAttribute("aria-expanded")]`), [false, "false"], "invalid while it names nothing");
+  await page.key("Escape");
+  eq(await page.eval(`[${refInput}.value, ${refInput}.checkValidity()]`), ["🇯🇵 Japan", true], "back to the choice");
+  // La route : l'en-tête du module, une vue nommée par un champ.
+  const codes = await page.eval(`Promise.all([fetch("/_lingot/ui/reference/find_country?q=ja").then((r) => r.status), fetch("/_lingot/ui/reference/countries_list?q=ja", { headers: { "X-Lingot-Reference": "1" } }).then((r) => r.status), fetch("/_lingot/ui/reference/find_country?q=ja&x=1", { headers: { "X-Lingot-Reference": "1" } }).then((r) => r.status)])`);
+  eq(codes, [400, 404, 400], "header, unknown view, extra parameter");
+});
+await test("S7 without JavaScript both are native lists that send their values", async () => {
+  ok(places, "a places page");
+  await page.send("Emulation.setScriptExecutionDisabled", { value: true });
+  try {
+    await page.goto(sc(places));
+    const r = await page.eval(`[!!document.querySelector("select[name=codes]").offsetParent, !!document.querySelector("select[name=country_id]").offsetParent, document.querySelectorAll(".ui-picker-box").length, document.querySelector("select[name=codes]").getBoundingClientRect().height > 80]`);
+    eq(r, [true, true, 0, true], "native lists, tall enough");
+    await shot("S7-sans-javascript.png");
+    await page.eval(`(() => { const s = document.querySelector("select[name=codes]"); for (const o of s.options) o.selected = ["392", "724"].includes(o.value); })()`);
+    const nav = page.once("Page.loadEventFired");
+    await page.eval(`document.querySelector("form[action$='set_visits'] button:not([type=button])").scrollIntoView({ block: "center" })`);
+  await page.clickOn("form[action$='set_visits'] button:not([type=button])");
+    await nav;
+    eq(await page.eval(`[...document.querySelectorAll("ul[aria-label='Saved countries'] .ui-tag")].map((t) => t.textContent)`), ["🇯🇵 Japan", "🇪🇸 Spain"], "posted");
+  } finally {
+    await page.send("Emulation.setScriptExecutionDisabled", { value: false });
+  }
+});
+await test("S8 in the four themes, light and dark, chips, options and fields stay readable", async () => {
+  ok(places, "a places page");
+  const low = [];
+  try {
+    for (const dark of [false, true]) {
+      await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: dark ? "dark" : "light" }] });
+      for (const theme of ["aura", "lara", "material", "nora"]) {
+        const t = `${theme}${dark ? " dark" : ""}`;
+        await page.goto(sc(`/_lingot/theme/${theme}?then=${encodeURIComponent(places)}`));
+        const chip = await page.eval(ratio(`document.querySelector(".ui-picker-chip span")`, `document.querySelector(".ui-picker-chip")`));
+        if (chip < 4.5) low.push(`${t} chip ${chip}`);
+        const field = await page.eval(ratio(refInput, refInput));
+        if (field < 4.5) low.push(`${t} field ${field}`);
+        await page.focus("#visits-filter");
+        await page.type("an");
+        await until(`${multi}.getAttribute("aria-expanded") === "true"`, "open");
+        await page.key("ArrowDown");
+        const act = await page.eval(ratio(`document.querySelector(".ui-picker-active")`, `document.querySelector(".ui-picker-active")`));
+        if (act < 4.5) low.push(`${t} active option ${act}`);
+        const opt = await page.eval(ratio(`document.querySelector(".ui-picker-option:not(.ui-picker-active)")`, `document.querySelector(".ui-picker-option:not(.ui-picker-active)")`));
+        if (opt < 4.5) low.push(`${t} option ${opt}`);
+        await page.key("Escape");
+        await page.eval(`document.querySelector(".ui-picker-remove").focus()`);
+        const ring = await page.eval(`getComputedStyle(document.querySelector(".ui-picker-remove")).outlineStyle`);
+        if (ring === "none") low.push(`${t} no focus ring on remove`);
+        const size = await page.eval(`(() => { const r = document.querySelector(".ui-picker-remove").getBoundingClientRect(); return Math.min(r.width, r.height); })()`);
+        if (size < 24) low.push(`${t} remove ${size} px`);
+        if (theme === "aura" || theme === "material") {
+          await page.eval(`${multi}.select()`);
+          await page.type("an");
+          await until(`${multi}.getAttribute("aria-expanded") === "true"`, "open");
+          await shot(`S8-${theme}${dark ? "-sombre" : ""}.png`);
+          await page.key("Escape");
+        }
+      }
+    }
+  } finally {
+    await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "light" }] });
+    await page.goto(sc(`/_lingot/theme/aura?then=/`));
+  }
+  eq(low, [], "contrasts under 4.5, missing ring or small targets");
 });
 
 if (shown) {

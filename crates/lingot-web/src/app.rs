@@ -599,6 +599,9 @@ fn base(status: StatusCode, ctype: &'static str, body: impl Into<Bytes>) -> Resp
     r
 }
 
+/// Plus long texte cherché par un champ `ui="reference"` (tranche 3).
+const REFERENCE_QUERY_MAX: usize = 200;
+
 /// Plus long texte qu'un aperçu Markdown rend (64 Kio).
 const MARKDOWN_PREVIEW_MAX: usize = 64 * 1024;
 
@@ -1667,6 +1670,57 @@ fn limit_from_text(raw: &str, max: u64) -> Result<Option<u64>, BadParam> {
     }
 }
 
+/// Interface riche, tranche 3 (10 décembre 2026) : les paramètres de
+/// l'action `action` qu'un `<select multiple>` nomme (`multi`) reçoivent
+/// la liste de leurs valeurs, dans l'ordre, en un document `json` :
+/// `tags=3&tags=8` donne `[3,8]`. Chaque valeur est un identifiant (un
+/// entier de 1 à 2^64 − 1, sans zéro en tête ni signe) ; sinon le texte
+/// `[`, que la lecture du paramètre refuse (`invalid_param` sur ce champ).
+/// Aucune valeur : le paramètre est absent et prend son défaut.
+fn gather_lists(
+    pairs: Vec<(String, String)>,
+    multi: &[(usize, usize)],
+    action: usize,
+    params: &[ParamDef],
+) -> Vec<(String, String)> {
+    let names: Vec<&str> = multi
+        .iter()
+        .filter(|m| m.0 == action)
+        .filter_map(|m| params.get(m.1).map(|p| p.name.as_str()))
+        .collect();
+    if names.is_empty() {
+        return pairs;
+    }
+    let id = |v: &str| {
+        !v.is_empty()
+            && v.len() <= 20
+            && !v.starts_with('0')
+            && v.bytes().all(|b| b.is_ascii_digit())
+            && v.parse::<u64>().is_ok()
+    };
+    let mut out: Vec<(String, String)> = Vec::with_capacity(pairs.len());
+    let mut lists: Vec<(String, String, bool)> = Vec::new();
+    for (k, v) in pairs {
+        if !names.contains(&k.as_str()) {
+            out.push((k, v));
+            continue;
+        }
+        let good = id(&v);
+        match lists.iter_mut().find(|l| l.0 == k) {
+            Some(l) => {
+                l.1.push(',');
+                l.1.push_str(&v);
+                l.2 &= good;
+            }
+            None => lists.push((k, v, good)),
+        }
+    }
+    for (k, v, good) in lists {
+        out.push((k, if good { format!("[{v}]") } else { "[".to_string() }));
+    }
+    out
+}
+
 fn last<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
     pairs.iter().rev().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
@@ -2421,6 +2475,10 @@ impl App {
                         Err(code) => error_why(code, "too_large", ""),
                     }
                 }
+            }
+            Found::Hit(Target::Reference(v), _) => {
+                let query = req.uri().query().unwrap_or("");
+                self.reference(&live, v, query, req.headers(), &mut trace)
             }
             Found::Hit(Target::ThemeSheet(i), _) => theme_sheet(&live, i, req.headers()),
             Found::Hit(Target::Theme(i), _) => {
@@ -3214,6 +3272,84 @@ impl App {
             }
             Ok(true) => file_response(&file, content),
             _ => error_page(StatusCode::INTERNAL_SERVER_ERROR),
+        }
+    }
+
+    /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la
+    /// vue d'un champ `ui="reference <vue>"` trouve pour le texte tapé, en
+    /// JSON (`[{"id":3,"label":"Ada"}]`), sous la règle de la vue et la
+    /// session du visiteur, comme une page qui la chargerait. Seul le module
+    /// pose `X-Lingot-Reference` (un lien ou un formulaire d'un autre site
+    /// ne le peut pas) ; un seul paramètre, `q`.
+    fn reference(&self, live: &Live, v: usize, query: &str, headers: &HeaderMap, trace: &mut Trace) -> Resp {
+        if headers.get("x-lingot-reference").is_none_or(|h| h.as_bytes() != b"1") {
+            return json_error(StatusCode::BAD_REQUEST, "invalid_request");
+        }
+        let program = &live.program;
+        let view = &program.views[v];
+        let Some(pairs) = parse_pairs(query) else {
+            return json_error(StatusCode::BAD_REQUEST, "bad_query");
+        };
+        let mut q: Option<&str> = None;
+        for (k, val) in &pairs {
+            if k != "q" || q.is_some() || val.len() > REFERENCE_QUERY_MAX {
+                return json_error(StatusCode::BAD_REQUEST, "invalid_param");
+            }
+            q = Some(val.as_str());
+        }
+        let real = now_micros();
+        let now = self.clock.at(real);
+        let r = match self.read(program) {
+            Ok(r) => r,
+            Err(e) => {
+                return internal(
+                    json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                    &e.to_string(),
+                );
+            }
+        };
+        let client = match self.client(&r, headers, real) {
+            Ok(c) => c,
+            Err(e) => {
+                return internal(
+                    json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                    &exec_message(&e),
+                );
+            }
+        };
+        trace.user = client.user;
+        let started = Instant::now();
+        let arg = Value::Text(q.unwrap_or("").into());
+        let found = run_view(&program.schema, &r, view, &[arg], client.user, None, now);
+        trace.exec_us = started.elapsed().as_micros() as u64;
+        match found {
+            Ok(res) => {
+                let mut out = String::from("[");
+                for row in &res.rows {
+                    let (Some(Value::Id(id)), Some(Value::Text(label))) = (row.first(), row.get(1)) else {
+                        continue;
+                    };
+                    if out.len() > 1 {
+                        out.push(',');
+                    }
+                    out.push_str(&format!("{{\"id\":{id},\"label\":{}}}", json_str(label)));
+                }
+                out.push(']');
+                json(StatusCode::OK, out)
+            }
+            // La session est un cookie : le défi n'est pas celui de l'API.
+            Err(ExecError::Unauthenticated) => {
+                let mut r = json_error(StatusCode::UNAUTHORIZED, "unauthenticated");
+                r.headers_mut()
+                    .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Lingot-Session"));
+                r
+            }
+            Err(ExecError::Forbidden) => json_error(StatusCode::FORBIDDEN, "forbidden"),
+            Err(ExecError::Failed(code)) => json_error(StatusCode::BAD_REQUEST, &code),
+            Err(e) => internal(
+                json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+                &exec_message(&e),
+            ),
         }
     }
 
@@ -4207,6 +4343,9 @@ impl App {
                 pairs
             }
         };
+        // Interface riche, tranche 3 : les valeurs d'un `<select multiple>`
+        // deviennent une seule, la liste `json` de leurs identifiants.
+        let pairs = gather_lists(pairs, &program.multi_params, idx, &action.params);
         // Jeton CSRF, comparé en temps constant.
         let given = last(&pairs, "_csrf").unwrap_or("");
         if !self.csrf_ok(binding, given.as_bytes()) {

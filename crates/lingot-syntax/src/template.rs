@@ -179,6 +179,12 @@ pub struct FormField {
     /// son paramètre est secret, jamais mis dans le cookie du message ni
     /// réécrit dans la page.
     pub password: bool,
+    /// `<select multiple>` (interface riche, tranche 3) : le champ envoie
+    /// plusieurs valeurs, que son paramètre reçoit en liste `json`.
+    pub multiple: bool,
+    /// `<select ui="reference <vue>">` : la vue de recherche ; son
+    /// paramètre est un `id`.
+    pub reference: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +295,9 @@ pub struct Template {
     /// Listes filtrées (`select filter`) : refusées sous une inclusion
     /// écrite dans une zone `lingot-live`.
     pub filters: Vec<Span>,
+    /// Interface riche, tranche 3 : les vues des champs
+    /// `ui="reference <vue>"`, jugées par le vérificateur (E0524).
+    pub references: Vec<(String, Span)>,
     /// Attributs `style` et éléments `<style>` : refusés dans une
     /// application `[ui]` (E0501), dont la politique les ignore.
     pub styles: Vec<Span>,
@@ -801,6 +810,7 @@ struct P<'a> {
     targets: Vec<TargetUse>,
     labelledby_refs: Vec<(Option<String>, Span)>,
     filters: Vec<Span>,
+    references: Vec<(String, Span)>,
     styles: Vec<Span>,
     lists: Vec<ListUse>,
     /// Tableaux `ui="datatable"` ouverts : (liste, `<table>` ouverts dedans,
@@ -1046,6 +1056,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         targets: Vec::new(),
         labelledby_refs: Vec::new(),
         filters: Vec::new(),
+        references: Vec::new(),
         styles: Vec::new(),
         lists: Vec::new(),
         tables: Vec::new(),
@@ -1112,6 +1123,7 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             ids: p.id_uses,
             targets: p.targets,
             filters: p.filters,
+            references: p.references,
             styles: p.styles,
             lists: p.lists,
             code: p.code,
@@ -1924,6 +1936,9 @@ impl<'a> P<'a> {
         // `data-markdown-labels` (interface riche, tranche 2) : (non vide,
         // valeur littérale décodée).
         let mut markdown_labels: Option<(bool, Option<String>)> = None;
+        // Interface riche, tranche 3 : les textes d'un sélecteur
+        // (`data-multiselect-labels`, `data-reference-labels`), de même.
+        let mut picker_labels: Option<(&'static str, bool, Option<String>)> = None;
         // Textes d'un `ui="form"` (interface riche) : (attribut, non vide).
         let mut form_texts: Vec<(String, bool)> = Vec::new();
         // `class` écrits sur la balise, et `class` sans valeur (B2).
@@ -2345,6 +2360,15 @@ impl<'a> P<'a> {
             }
             if attr == "data-markdown-labels" {
                 markdown_labels = Some((has_value && filled(), literal_value.as_deref().and_then(decode_attr)));
+            }
+            for which in ["data-multiselect-labels", "data-reference-labels"] {
+                if attr == which {
+                    picker_labels = Some((
+                        which,
+                        has_value && filled(),
+                        literal_value.as_deref().and_then(decode_attr),
+                    ));
+                }
             }
             if FORM_TEXTS.contains(&attr.as_str()) {
                 form_texts.push((attr.clone(), has_value && filled()));
@@ -3012,6 +3036,26 @@ impl<'a> P<'a> {
                 }
                 self.filters.push(*sp);
             }
+            // Interface riche, tranche 3 (10 décembre 2026) : les
+            // sélecteurs.
+            if e.classes.contains(&"ui-picker") {
+                self.picker_rules(e, *sp, &seen_attrs, &picker_labels)?;
+            }
+        }
+        if let Some((attr, _, _)) = &picker_labels {
+            let want = if *attr == "data-multiselect-labels" {
+                "multiselect"
+            } else {
+                "reference"
+            };
+            if ui.as_ref().is_none_or(|(e, _)| e.component != want) {
+                return self.fail(
+                    "E0517",
+                    tag_span,
+                    format!("`{attr}` outside a `ui=\"{want}\"`"),
+                    format!("Lingot reads these texts on a `<select ui=\"{want}\">` only: move the attribute there, or remove it"),
+                );
+            }
         }
         if markdown_labels.is_some()
             && ui
@@ -3098,12 +3142,18 @@ impl<'a> P<'a> {
                     "remove `multiple`; declare one `file` parameter and one `<input type=\"file\">` per file (four at most)",
                 );
             }
+            let reference = ui
+                .as_ref()
+                .filter(|(e, _)| e.component == "reference")
+                .and_then(|(e, _)| e.arg.clone());
             self.forms[fi].fields.push(FormField {
                 name: fname,
                 span: fspan,
                 checkbox: is_checkbox,
                 file: is_file,
                 password: is_password,
+                multiple: name == "select" && has_multiple.is_some(),
+                reference,
             });
         }
         if let Some((attr, sp)) = fixed_by_lingot
@@ -3590,6 +3640,13 @@ impl<'a> P<'a> {
             if !t.seen.iter().any(|s| s == k) {
                 tail.push_str(&format!(" {k}=\"{v}\""));
             }
+        }
+        // Interface riche, tranche 3 : la vue d'une référence, que le module
+        // interroge (un nom de vue : lettres, chiffres et `_`).
+        if e.component == "reference"
+            && let Some(view) = &e.arg
+        {
+            tail.push_str(&format!(" data-reference=\"{view}\""));
         }
         if let Some((attrs, _)) = &e.svg {
             for (k, v) in attrs {
@@ -4606,7 +4663,7 @@ impl<'a> P<'a> {
                     "E0517",
                     sp,
                     "`select filter` on a `<select>` with `multiple` or `size`",
-                    "the filtered list chooses one value: remove `multiple` and `size`, or remove `filter` to keep the native list",
+                    "the filtered list chooses one value: remove `multiple` and `size`; to choose several values, write `<select multiple ui=\"multiselect\">`",
                 );
             }
             if self.live.is_some() {
@@ -4682,6 +4739,96 @@ impl<'a> P<'a> {
                 "name it with `aria-label` (`<nav ui=\"tabs\" aria-label=\"Settings sections\">`): a page often has several navigations",
             );
         }
+        Ok(())
+    }
+
+    /// Interface riche, tranche 3 : la forme d'un sélecteur et ses textes.
+    fn picker_rules(
+        &mut self,
+        e: &lingot_ui::components::Expanded,
+        sp: Span,
+        seen: &[String],
+        labels: &Option<(&'static str, bool, Option<String>)>,
+    ) -> TResult<()> {
+        let multi = e.component == "multiselect";
+        let has = |a: &str| seen.iter().any(|s| s == a);
+        if multi && !has("multiple") {
+            return self.fail(
+                "E0517",
+                sp,
+                "`ui=\"multiselect\"` on a `<select>` without `multiple`",
+                "write `<select multiple ui=\"multiselect\" name=\"tags\">`: the field sends several values, that a `json` parameter receives; for one value, `ui=\"select filter\"`",
+            );
+        }
+        if !multi && has("multiple") {
+            return self.fail(
+                "E0517",
+                sp,
+                "`ui=\"reference\"` on a `<select multiple>`",
+                "a reference names one row: remove `multiple`; to choose several options of the page, use `ui=\"multiselect\"`",
+            );
+        }
+        for a in ["size", "data-reference", "data-lingot-picker"] {
+            if has(a) {
+                return self.fail(
+                    "E0517",
+                    sp,
+                    format!("`{a}` on a `ui=\"{}\"`", e.component),
+                    if a == "size" {
+                        "remove `size`: the module shows the chosen values and a list that scrolls".to_string()
+                    } else {
+                        format!("remove `{a}`: Lingot writes it (the view is the word after `reference`)")
+                    },
+                );
+            }
+        }
+        if self.live.is_some() {
+            return self.fail(
+                "E0517",
+                sp,
+                format!("a `ui=\"{}\"` inside a `lingot-live` zone", e.component),
+                "a live zone is rewritten when its data changes, and the choice in progress would be lost: put the form outside the zone",
+            );
+        }
+        let (attr, parts, count) = if multi {
+            ("data-multiselect-labels", lingot_ui::components::MULTISELECT_LABELS, 3)
+        } else {
+            ("data-reference-labels", lingot_ui::components::REFERENCE_LABELS, 2)
+        };
+        let fix = format!(
+            "name its {} texts in the language of the page, separated by `|`, `#` standing for the number of results: `{attr}=\"{}\"` (or a message, `{{{{t 'picker.labels'}}}}`)",
+            parts.len(),
+            parts.join("|")
+        );
+        match labels {
+            Some((a, true, v)) if *a == attr => {
+                if let Some(v) = v {
+                    let got: Vec<&str> = v.split('|').collect();
+                    if got.len() != parts.len() || got.iter().any(|p| blank_text(p)) || !got[count].contains('#') {
+                        return self.fail(
+                            "E0518",
+                            sp,
+                            format!(
+                                "`{attr}` must name {} texts, the {} holding `#`",
+                                parts.len(),
+                                if count == 3 { "fourth" } else { "third" }
+                            ),
+                            fix,
+                        );
+                    }
+                }
+            }
+            Some((a, false, _)) if *a == attr => {
+                return self.fail("E0518", sp, format!("`{attr}` is empty"), fix);
+            }
+            _ => {
+                return self.fail("E0518", sp, format!("a `ui=\"{}\"` has no `{attr}`", e.component), fix);
+            }
+        }
+        if let Some(view) = e.arg.as_ref().filter(|_| !multi) {
+            self.references.push((view.clone(), sp));
+        }
+        self.filters.push(sp);
         Ok(())
     }
 

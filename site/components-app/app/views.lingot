@@ -7,6 +7,44 @@ view languages_list() as
   scan (languages);
 policy languages_list: public;
 
+-- Tableau éditable : une cellule renomme un langage.
+action rename_language(id id, name text) as
+begin
+  check length(trim(:name)) between 1 and 40 else 'name_length';
+  update languages set name = trim(:name) where id = :id;
+end;
+policy rename_language: public unscoped (languages);
+
+-- Champ Markdown.
+action add_note(body text = '') as
+begin
+  check length(:body) <= 4000 else 'body_length';
+  insert into notes (body) values (:body);
+end;
+policy add_note: public;
+
+-- Choix multiple : la liste des `id` choisis, gardée telle quelle.
+action pick_languages(languages json = null) as
+begin
+  insert into picks (languages) values (:languages);
+end;
+policy pick_languages: public;
+
+-- Référence : la recherche du champ, et l'action qui reçoit l'`id`.
+view find_language(q text = null) as
+  select l.id, l.name as label
+  from languages l
+  where matches(l.name, l.creator, :q)
+  order by rank desc, l.id desc
+  limit 10;
+policy find_language: public;
+
+action pick_language(language_id id) as
+begin
+  insert into picks (language_id) values (:language_id);
+end;
+policy pick_language: public;
+
 -- Refusée sans `@` : la page revient avec le champ marqué et son message.
 action sign_up(email text) as
 begin

@@ -323,6 +323,7 @@ impl Routes {
                 | Target::Stylesheet
                 | Target::UiScript(_)
                 | Target::MarkdownPreview
+                | Target::Reference(_)
                 | Target::ThemeSheet(_)
                 | Target::Theme(_),
             ) => STATIC,

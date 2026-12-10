@@ -129,6 +129,33 @@ pub const MODULES: &[Module] = &[
         ],
         js: include_str!("../data/js/markdown.js"),
     },
+    Module {
+        // Interface riche, tranche 3 (10 décembre 2026) : `ui="multiselect"`
+        // (étiquettes retirables et filtre sur un `<select multiple>`) et
+        // `ui="reference <vue>"` (une ligne trouvée par une vue de
+        // recherche, interrogée à la frappe). Sans le module, le `<select>`.
+        name: "picker",
+        class: "ui-picker",
+        classes: &[
+            "ui-picker-box",
+            "ui-picker-fluid",
+            "ui-picker-chips",
+            "ui-picker-chip",
+            "ui-picker-remove",
+            "ui-picker-input",
+            "ui-picker-list",
+            "ui-picker-option",
+            "ui-picker-active",
+            "ui-picker-status",
+            "ui-inputtext",
+            "ui-inputtext-sm",
+            "ui-inputtext-lg",
+            "ui-inputtext-fluid",
+            "ui-variant-filled",
+            "ui-invalid",
+        ],
+        js: include_str!("../data/js/picker.js"),
+    },
 ];
 
 /// Le module qu'appelle une classe de composant.
@@ -174,6 +201,13 @@ mod tests {
         assert_eq!(for_class("ui-form").map(|m| m.name), Some("form"));
         assert_eq!(for_class("ui-datatable-editable").map(|m| m.name), Some("datatable"));
         assert_eq!(for_class("ui-textarea-markdown").map(|m| m.name), Some("markdown"));
+        assert_eq!(for_class("ui-picker").map(|m| m.name), Some("picker"));
+        // Interface riche, tranche 3 : un seul module pour les deux
+        // sélecteurs, du poids de la liste filtrée (14 000 octets, 4 700
+        // compressés au plus).
+        let m = MODULES.iter().find(|m| m.name == "picker").unwrap();
+        assert!(m.js.len() < 14_000, "picker: {} bytes", m.js.len());
+        assert!(crate::gzip::gzip(m.js.as_bytes()).len() < 4_700, "picker gzip");
         // Interface riche, tranche 2 : les deux modules restent petits ; une
         // page qui a aussi le formulaire et la mise à jour en direct tient
         // sous 24 000 octets.

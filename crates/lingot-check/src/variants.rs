@@ -370,6 +370,7 @@ fn join(variants: Vec<(String, Template, u32)>, langs: &[String]) -> Template {
         merged.ids.extend(t.ids);
         merged.targets.extend(t.targets);
         merged.filters.extend(t.filters);
+        merged.references.extend(t.references);
         merged.styles.extend(t.styles);
         merged.lists.extend(t.lists);
         merged.code.extend(t.code);

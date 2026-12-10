@@ -28,6 +28,38 @@
 </label>
 </section>
 
+<section id="demo-textarea-markdown">
+<form lingot-action="add_note" class="flex flex-col gap-3">
+  <label ui="label">Note
+    <textarea ui="textarea markdown fluid" name="body" rows="5" data-markdown-labels="Formatting|Bold|Italic|Link|Heading|Bulleted list|Numbered list|Quote|Code|Preview">## Meeting
+**Thursday**, room *B*: see [the agenda](https://lingot.run).</textarea>
+  </label>
+  <div><button ui="button">Save</button></div>
+</form>
+</section>
+
+<section id="demo-multiselect">
+<form lingot-action="pick_languages" class="flex flex-col gap-3">
+  <label ui="label">Languages
+    <select multiple ui="multiselect fluid" name="languages" data-multiselect-labels="Remove|No language|1 language|# languages">
+      <option value="1">C</option><option value="2">Erlang</option><option value="3" selected>Go</option><option value="4">Haskell</option><option value="7" selected>Python</option><option value="9">Rust</option>
+    </select>
+  </label>
+  <div><button ui="button">Save</button></div>
+</form>
+</section>
+
+<section id="demo-reference">
+<form lingot-action="pick_language" class="flex flex-col gap-3">
+  <label ui="label">Favourite language
+    <select ui="reference find_language fluid" name="language_id" required data-reference-labels="No language found|1 language|# languages|The search failed: try again">
+      <option value="9" selected>Rust</option>
+    </select>
+  </label>
+  <div><button ui="button">Save</button></div>
+</form>
+</section>
+
 <section id="demo-calendar">
 <label ui="label">Arrival <input ui="input calendar fluid" type="date" name="arrival" min="2026-12-10" max="2027-06-30" value="2026-12-18" data-calendar-label="Choose the arrival date"></label>
 </section>
@@ -312,6 +344,27 @@
   <a rel="next">Next <svg ui="icon angle-right"></svg></a>
 </nav>
 </div>
+</section>
+
+<section id="demo-datatable-editable">
+<table ui="datatable editable gridlines" aria-labelledby="languages-title">
+  <caption id="languages-title">Languages: edit a name, Enter saves</caption>
+  <thead><tr><th id="col-name">Language</th><th class="text-right">Year</th><th>Creator</th></tr></thead>
+  <tbody>
+    {{#each languages.rows as l}}
+    <tr>
+      <td><form ui="form" lingot-action="rename_language" data-form-offline="Not saved: you seem to be offline." data-form-failed="Not saved: the server refused it." data-form-expired="Your session has expired: reload the page.">
+        <input type="hidden" name="id" value="{{l.id}}">
+        <input ui="input small" name="name" value="{{l.name}}" aria-labelledby="col-name" required maxlength="40">
+        <small ui="error">Between 1 and 40 characters.</small>
+        <button ui="button small outlined">Save</button>
+      </form></td>
+      <td class="text-right">{{l.year}}</td>
+      <td>{{l.creator}}</td>
+    </tr>
+    {{/each}}
+  </tbody>
+</table>
 </section>
 
 <section id="demo-empty">

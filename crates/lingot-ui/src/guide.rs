@@ -81,10 +81,49 @@ pub const GUIDES: &[Guide] = &[
         name: "select",
         required: &[],
         rules: &[
-            ("E0517", "`filter` : ni `multiple`, ni `size`, hors `lingot-live`"),
+            (
+                "E0517",
+                "`filter` : ni `multiple` (`ui=\"multiselect\"`), ni `size`, hors `lingot-live`",
+            ),
             ("", "présélection : `{{#if}}` autour de `<option selected>`"),
         ],
         example: "<form lingot-action=\"add_note\" class=\"flex flex-col gap-3\">\n  <input type=\"hidden\" name=\"title\" value=\"Draft\">\n  <label ui=\"label\">Color\n    <select ui=\"select\" name=\"color\"><option value=\"gray\">Gray</option><option value=\"red\">Red</option><option value=\"blue\">Blue</option></select>\n  </label>\n  <button ui=\"button\">Save</button>\n</form>",
+    },
+    // Interface riche, tranche 3 (10 décembre 2026).
+    Guide {
+        name: "multiselect",
+        required: &[
+            req("`multiple`", "E0517", " multiple"),
+            req(
+                "`data-multiselect-labels` : retirer, aucun, un, `#` résultats",
+                "E0518",
+                " data-multiselect-labels=\"Remove|No match|1 match|# matches\"",
+            ),
+        ],
+        rules: &[
+            (
+                "E0507",
+                "paramètre `json = null`, la liste des `id` (`[3,8]`) : `lingot://recettes/selecteurs`",
+            ),
+            ("E0517", "hors `lingot-live`, sans `size`"),
+        ],
+        example: "<form lingot-action=\"link_notes\">\n  <label ui=\"label\">Notes\n    <select multiple ui=\"multiselect\" name=\"notes\" data-multiselect-labels=\"Remove|No match|1 match|# matches\">{{#each notes.rows as n}}<option value=\"{{n.id}}\">{{n.title}}</option>{{/each}}</select>\n  </label>\n  <button ui=\"button\">Link</button>\n</form>",
+    },
+    Guide {
+        name: "reference",
+        required: &[req(
+            "`data-reference-labels` : aucun, un, `#` résultats, échec",
+            "E0518",
+            " data-reference-labels=\"No match|1 match|# matches|Search failed\"",
+        )],
+        rules: &[
+            (
+                "E0524",
+                "la vue : un paramètre `text` lu par `matches`, `select x.id, <texte> as label`, `limit` ≤ 50 ; l'action reçoit un `id`",
+            ),
+            ("", "options écrites : le choix courant, seuls choix sans JavaScript"),
+        ],
+        example: "<form lingot-action=\"pin_note\">\n  <label ui=\"label\">Note\n    <select ui=\"reference find_notes\" name=\"id\" required data-reference-labels=\"No match|1 match|# matches|Search failed\"><option value=\"\">Search a note</option></select>\n  </label>\n  <button ui=\"button\">Pin</button>\n</form>",
     },
     Guide {
         name: "checkbox",

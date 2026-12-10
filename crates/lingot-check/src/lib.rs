@@ -19,6 +19,7 @@ pub mod i18n;
 mod ingest;
 pub mod ir;
 pub mod pages;
+pub mod pickers;
 pub mod report;
 mod roles;
 pub mod ui;
@@ -990,6 +991,8 @@ pub fn check(src: &SourceSet) -> Checked {
         config.as_ref(),
     );
     pages::image_sources(&mut c, &downloads, &templates);
+    // Interface riche, tranche 3 : choix multiples et références.
+    let pickers = pickers::check(&mut c, &templates, &views, &actions);
     let page_paths: Vec<(&str, Span)> = d.pages.iter().map(|p| (p.path.as_str(), p.span)).collect();
     let download_paths: Vec<&str> = d.downloads.iter().map(|x| x.path.as_str()).collect();
     let publics = public_files(src, config.as_ref(), &page_paths, &download_paths, &pages, &mut c.errs);
@@ -1091,6 +1094,8 @@ pub fn check(src: &SourceSet) -> Checked {
             authority,
             downloads,
             i18n,
+            multi_params: pickers.multi,
+            references: pickers.references,
             predicates: d
                 .predicates
                 .iter()
