@@ -1165,7 +1165,7 @@ await test("V5 the theme is chosen on the server by a link, without script", asy
 // Servie sur le port suivant, depuis une copie, avec ses pays.
 const showcase = { dir: mkdtempSync(join(tmpdir(), "lingot-showcase-")), port: port + 1 };
 let shown = null;
-if (!only || "W1 W2 F E R S".split(" ").some((n) => n.includes(only) || only.includes(n))) {
+if (!only || "W1 W2 F E R S MAP MOD".split(" ").some((n) => n.includes(only) || only.includes(n))) {
   cpSync(join(here, "../../examples/ui/app"), showcase.dir, { recursive: true });
   const stoml = join(showcase.dir, "lingot.toml");
   writeFileSync(
@@ -2135,6 +2135,121 @@ await test("S9 leaving a reference right after typing searches nothing and keeps
   const r = await page.eval(`[window.__refs.length, ${refInput}.getAttribute("aria-expanded"), document.getElementById(${refInput}.getAttribute("aria-controls")).hidden, ${refInput}.hasAttribute("aria-activedescendant")]`);
   eq(r, [0, "false", true, false], "no search, list closed");
 });
+
+// ---- M, C : carte et modules client (10 décembre 2026) ----
+// La page `/map` de la vitrine : une carte Leaflet au-dessus de la liste des
+// villes, et un module de l'application (`client/poll.js`).
+const cspWatch = await page.send("Page.addScriptToEvaluateOnNewDocument", {
+  source: `window.__csp = []; document.addEventListener("securitypolicyviolation", (e) => window.__csp.push(e.violatedDirective + " " + e.blockedURI));`,
+});
+const mapState = `(() => { const h = document.querySelector(".ui-map"); const v = h.querySelector(".ui-map-viewport"); return {
+  leaflet: v.classList.contains("leaflet-container"), role: v.getAttribute("role"), name: v.getAttribute("aria-label"), hostName: h.getAttribute("aria-label"),
+  markers: h.querySelectorAll(".ui-map-marker").length, links: h.querySelectorAll(":scope > ul a[data-lat]").length,
+  status: h.querySelector(".ui-map-status").textContent, credit: h.querySelector(".leaflet-control-attribution").textContent.trim(),
+  zoom: [...h.querySelectorAll(".leaflet-control-zoom a")].map((a) => a.title), tiles: h.querySelector("img.leaflet-tile")?.src.split("/")[2] || null }; })()`;
+await test("MAP1 a map draws one marker per place of the list, named, and breaks no content policy", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/map"));
+  await until(`!!document.querySelector(".ui-map-marker")`, "markers");
+  const r = await page.eval(mapState);
+  ok(r.links > 20 && r.markers === r.links, `markers ${r.markers}, links ${r.links}`);
+  eq({ ...r, markers: 0, links: 0, status: "" }, { leaflet: true, role: "region", name: "Cities on the map", hostName: null, markers: 0, links: 0, status: "",
+    credit: "© OpenStreetMap contributors", zoom: ["Zoom in", "Zoom out"], tiles: "tiles.example.org" }, "the map");
+  eq(r.status, `${r.links} cities shown`, "status");
+  eq(await page.eval(`window.__csp`), [], "content policy violations");
+  const scripts = await page.eval(`[...document.scripts].map((s) => s.getAttribute("src")?.replace(/\\.[0-9a-f]{16}/, "")).filter((s) => /leaflet|map|client/.test(s))`);
+  eq(scripts, ["/_lingot/ui/leaflet.js", "/_lingot/ui/map.js", "/_lingot/client.js"], "scripts of the page");
+  await page.goto(sc("/countries"));
+  eq(await page.eval(`[...document.scripts].filter((s) => /leaflet|map\\.|client/.test(s.src)).length`), 0, "no map script elsewhere");
+});
+await test("MAP2 a marker opens with Enter, names its place, and Escape gives the focus back", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/map"));
+  await until(`!!document.querySelector(".ui-map-marker")`, "markers");
+  const before = await page.eval(`(() => { const m = document.querySelector(".ui-map-marker"); m.focus(); return [m.getAttribute("role"), m.tabIndex, m.getAttribute("aria-expanded"), !!m.getAttribute("aria-label"), document.activeElement === m]; })()`);
+  eq(before, ["button", 0, "false", true, true], "a marker");
+  await page.key("Enter");
+  await until(`!!document.querySelector(".ui-map-popup a")`, "the bubble");
+  const open = await page.eval(`(() => { const m = document.querySelector(".ui-map-marker[aria-expanded=true]"); const a = document.querySelector(".ui-map-popup a");
+    return [!!m, document.activeElement === a, a.textContent.trim() === m.getAttribute("aria-label").trim() || a.textContent.includes(m.getAttribute("aria-label")), a.getAttribute("href").startsWith("/countries?q="),
+      document.querySelector(".leaflet-popup-close-button").getAttribute("aria-label"), document.querySelectorAll(".ui-map > ul a.ui-map-current").length]; })()`);
+  eq(open, [true, true, true, true, "Close", 1], "the open bubble");
+  await page.key("Escape");
+  await until(`!document.querySelector(".ui-map-popup")`, "the bubble closed");
+  eq(await page.eval(`[document.activeElement.classList.contains("ui-map-marker"), document.activeElement.getAttribute("aria-expanded")]`), [true, "false"], "focus back on the marker");
+});
+await test("MAP3 moving a `search` map reads the places of the new rectangle and keeps the address", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/map"));
+  await until(`!!document.querySelector(".ui-map-marker")`, "markers");
+  const all = await page.eval(`document.querySelectorAll(".ui-map > ul a[data-lat]").length`);
+  await page.eval(`window.__mark = 1`);
+  for (let i = 0; i < 3; i++) {
+    await page.clickOn(".leaflet-control-zoom-in");
+    await new Promise((r) => setTimeout(r, 350));
+  }
+  await until(`/south=.*west=.*north=.*east=/.test(location.search) && document.querySelectorAll(".ui-map > ul a[data-lat]").length < ${all}`, "fewer places, bounds in the address");
+  const r = await page.eval(`(() => { const h = document.querySelector(".ui-map"); const n = h.querySelectorAll(":scope > ul a[data-lat]").length;
+    return [window.__mark, h.querySelectorAll(".ui-map-marker").length === n, h.querySelector(".ui-map-status").textContent === n + " cities shown", h.querySelectorAll(".ui-map-viewport").length]; })()`);
+  eq(r, [1, true, true, 1], "no reload, markers and status follow the list");
+  eq(await page.eval(`window.__csp`), [], "content policy violations");
+  // L'adresse se recharge sur le même rectangle.
+  const n = await page.eval(`document.querySelectorAll(".ui-map > ul a[data-lat]").length`);
+  await page.goto(await page.eval("location.href"));
+  await until(`!!document.querySelector(".ui-map-viewport.leaflet-container")`, "the map again");
+  eq(await page.eval(`document.querySelectorAll(".ui-map > ul a[data-lat]").length`), n, "the same places after a reload");
+});
+await test("MAP4 at 320 px the map page does not scroll sideways, in the four themes and in dark", async () => {
+  ok(shown, "showcase served");
+  await edge(320, 640, async () => {
+    const bad = [];
+    for (const theme of ["lara", "material", "nora", "aura"]) {
+      await page.goto(sc(`/_lingot/theme/${theme}?then=/map`));
+      await until(`!!document.querySelector(".ui-map-marker")`, "markers in " + theme);
+      const r = await page.eval(`(() => { const v = document.querySelector(".ui-map-viewport").getBoundingClientRect(); const z = document.querySelector(".leaflet-control-zoom-in").getBoundingClientRect();
+        return [document.documentElement.scrollWidth > document.documentElement.clientWidth, v.height < 200, z.width < 24 || z.height < 24, getComputedStyle(document.querySelector(".ui-map-pin path")).fill === "rgb(0, 0, 0)"]; })()`);
+      if (r.some(Boolean)) bad.push(theme + " " + r.join(","));
+    }
+    eq(bad, [], "wide page, flat map, small button or unstyled pin");
+  });
+  await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: "dark" }] });
+  await page.goto(sc("/map"));
+  await until(`!!document.querySelector(".ui-map-marker")`, "markers in dark");
+  const filter = await page.eval(`getComputedStyle(document.querySelector(".ui-map img.leaflet-tile")).filter`);
+  await page.send("Emulation.setEmulatedMedia", { features: [] });
+  ok(filter.includes("brightness"), "tiles dimmed in dark: " + filter);
+});
+const pollRows = `[...document.querySelectorAll("[lingot-module=poll] button")].map((b) => b.textContent.trim())`;
+await test("MOD1 a client module receives its rows, calls its action and reads the view again", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/map"));
+  await until(`document.querySelectorAll("[lingot-module=poll] button").length === 4`, "the module drew its buttons");
+  const before = await page.eval(pollRows);
+  const votes = (rows, label) => Number(rows.find((r) => r.startsWith(label + ":")).split(": ")[1]);
+  await page.eval(`window.__mark = 1; window.__calls = []; const f = window.fetch; window.fetch = (u, o) => { window.__calls.push((o?.method || "GET") + " " + String(u).split("?")[0] + " " + Object.keys(o?.headers || {}).join(",")); return f(u, o); };`);
+  await page.eval(`[...document.querySelectorAll("[lingot-module=poll] button")].find((b) => b.textContent.includes("Lara")).click()`);
+  await until(`document.querySelector("[lingot-module=poll] [role=status]").textContent === "Voted for Lara."`, "the vote told");
+  await until(`${pollRows}.some((r) => r === "Lara: ${votes(before, "Lara") + 1}")`, "one more vote");
+  const calls = await page.eval(`window.__calls.filter((c) => !c.includes("X-Lingot-Live"))`);
+  eq(calls.slice(0, 2), ["POST /_action/vote X-Lingot-Module", "GET /map X-Lingot-Data"], "the calls of the module");
+  eq(await page.eval(`[window.__mark, window.__csp.length]`), [1, 0], "no reload, no policy violation");
+});
+await test("MOD2 a module host with `lingot-live` is called back with fresh rows, not rewritten", async () => {
+  ok(shown, "showcase served");
+  await page.goto(sc("/map"));
+  await until(`document.querySelectorAll("[lingot-module=poll] button").length === 4`, "the module drew its buttons");
+  const nora = Number((await page.eval(pollRows)).find((r) => r.startsWith("Nora:")).split(": ")[1]);
+  // Un autre visiteur vote : le même appel, hors du module.
+  const status = await page.eval(`(async () => { const h = document.querySelector("[lingot-module=poll]"); h.__kept = h.firstElementChild;
+    const r = await fetch("/_action/vote", { method: "POST", headers: { "X-Lingot-Module": "1" }, body: new URLSearchParams({ _csrf: h.dataset.lingotCsrf, id: "4" }) }); return r.status; })()`);
+  eq(status, 200, "the vote");
+  await until(`${pollRows}.some((r) => r === "Nora: ${nora + 1}")`, "the module redrew from the fresh rows", 8000);
+  eq(await page.eval(`(() => { const h = document.querySelector("[lingot-module=poll]"); return [h.firstElementChild === h.__kept, h.querySelectorAll("ul").length]; })()`), [true, 0], "the host kept its own content");
+  const refused = await page.eval(`(async () => { const h = document.querySelector("[lingot-module=poll]");
+    const r = await fetch("/_action/vote", { method: "POST", headers: { "X-Lingot-Module": "1" }, body: new URLSearchParams({ _csrf: h.dataset.lingotCsrf, id: "999" }) }); return [r.status, await r.json()]; })()`);
+  eq(refused, [404, { error: { code: "not_found", field: "id" } }], "a refusal is JSON with its status");
+});
+await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: cspWatch.identifier });
 
 if (shown) {
   shown.kill();

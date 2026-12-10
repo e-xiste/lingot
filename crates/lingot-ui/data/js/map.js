@@ -22,6 +22,27 @@ function pin() {
   );
   return s;
 }
+// Leaflet abandonne ou retire une tuile en lui donnant une image `data:`, que la
+// politique des pages refuse (`img-src` : l'application et l'hôte des
+// tuiles). Sans adresse, le navigateur abandonne aussi le chargement.
+L?.TileLayer.include({
+  _abortLoading() {
+    for (const i in this._tiles) {
+      const t = this._tiles[i];
+      if (t.coords.z === this._tileZoom) continue;
+      t.el.onload = t.el.onerror = null;
+      if (t.el.complete) continue;
+      t.el.removeAttribute("src");
+      t.el.remove();
+      delete this._tiles[i];
+      this.fire("tileabort", { tile: t.el, coords: t.coords });
+    }
+  },
+  _removeTile(key) {
+    this._tiles[key]?.el.removeAttribute("src");
+    return L.GridLayer.prototype._removeTile.call(this, key);
+  },
+});
 const wrap = (x) => ((((x + 180) % 360) + 360) % 360) - 180;
 
 function init(host, rank) {
@@ -80,10 +101,13 @@ function init(host, rank) {
       lit(m, false);
       m.getElement()?.setAttribute("aria-expanded", "false");
     });
+    // L'élément existe quand la carte a sa vue.
+    m.on("add", () => {
+      const e = m.getElement();
+      e.setAttribute("aria-label", name);
+      e.setAttribute("aria-expanded", String(m.isPopupOpen()));
+    });
     group.addLayer(m);
-    const e = m.getElement();
-    e.setAttribute("aria-label", name);
-    e.setAttribute("aria-expanded", "false");
     marks.set(key, m);
     return m;
   }
