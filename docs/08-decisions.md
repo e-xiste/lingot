@@ -3169,3 +3169,66 @@ Demande : des composants fournis par Lingot, sans JavaScript écrit par l'applic
 **Tests ajoutés.** `lingot_ui::markdown::tests` (6), `crates/lingot-syntax/tests/interface_riche_2.rs` (4), `crates/lingot-check/tests/interface_riche_2.rs` (2), `crates/lingot-web/tests/interface_riche_2.rs` (3 : rendu et attaques de bout en bout, route d'aperçu, grille), bornes des deux modules dans `lingot_ui::scripts::tests`, navigateur E1 à E7 et R1 à R5 (clavier, arbre d'accessibilité, erreurs et conflit dans la cellule, sans JavaScript, aperçu échappé, contrastes et focus dans les quatre thèmes, clair et sombre). Captures : `essais/interface-riche-2/`.
 
 **Dépendances.** Aucune.
+
+## Rapport n° 57 : tableau éditable et Markdown, après l'attaque du testeur (10 décembre 2026)
+
+Rapport : `essais/rapport-testeur-57.md`. Aucune fuite de HTML ; deux défauts graves, deux moyens, dix mineurs. Une version de la tranche 2 tournait en démonstration publique : G1 et G2 d'abord.
+
+1. *G1, le rendu Markdown était quadratique.* `[` répété N fois devant une adresse refusée de M caractères : chaque `[` recopiait l'adresse avant de la juger (64 Kio : 1 567 ms par l'aperçu, au lieu de 2 ms ; seize lecteurs d'une page qui l'affiche mettaient `/login` à 1,5 s). En corrigeant, deux autres chemins quadratiques sont apparus, que la correction proposée par le testeur (longueur avant copie, mémo par `]`) ne couvrait pas : des adresses qui se chevauchent (`[y](x:` répété : 743 ms à 64 Kio), et, trouvé par le fuzz, un `\` qui coupe une suite d'accents graves pendant la recherche d'une emphase (chaque recherche relisait alors le texte jusqu'au bout). Pesées : (a) les deux corrections du testeur, (b) une borne de temps mural, (c) une garantie par construction et une borne d'opérations. (a) laisse les deux autres chemins ; (b) dépend de la machine et de la charge. Retenu : (c). Un lien se juge en temps constant, sans copie : des tables calculées une fois par texte donnent le `]` suivant, la fin d'adresse, le premier caractère refusé, la première tête (`:`, `/`, `?`, `#`) et la position en octets ; un `]` refusé l'est pour tous les `[` qui le partagent. La recherche d'un code sans fermeture est mémorisée pour tout l'intervalle, et partagée entre le texte et la recherche d'emphase. L'imbrication reste bornée à 4. Un compteur d'opérations, enfin, a un budget de 64 par caractère (plus 4 096) : au-delà, plus aucune marque n'est cherchée et le reste s'écrit échappé. Le budget n'est jamais atteint sur les entrées connues (au plus 7 opérations par caractère au fuzz) : il garantit le temps linéaire pour une entrée qu'on n'aurait pas imaginée, sans rien produire hors de la liste fermée. Preuve par les tests :
+   - rapport des opérations (≤ 4,5) et du temps (< 8 ; quadratique : 16) de 16 à 64 Kio, sur 25 motifs : charges du testeur, cmark, emphases imbriquées, code, liens imbriqués, adresses qui se chevauchent ;
+   - fuzz de 600 motifs répétés, borné en opérations (≤ 24 par caractère) et non en temps ; fuzz long (`deep_fuzz_of_operations`, 30 000 motifs, ignoré par défaut) ;
+   - le jugement d'une adresse en temps constant comparé à `safe_url` sur 20 000 adresses aléatoires.
+2. *G2, écriture silencieuse sur une autre ligne.* La réponse d'une cellule rendait le formulaire de la page qui avait le plus de champs cachés égaux. Une ligne sortie de la page triée était donc remplacée par une autre de même version (toutes à 0 pour des lignes neuves), dont le module recopiait l'`id` dans la ligne affichée. Corrigé des deux côtés :
+   - serveur (`fragment::cut_matching`) : seul est retenu un formulaire dont chaque champ caché envoyé est égal à la valeur envoyée, sauf les paramètres de version de l'action et les champs de Lingot. Les paramètres de version viennent de `pages::version_params`, la même heuristique que pour `autosave` : comparés par le `check ... status 409` à une colonne que l'`update` suivant écrit. Sinon, la réponse n'a pas de formulaire et le module `form` recharge la page ;
+   - client (`datatable`) : après un succès, la cellule rendue doit montrer la valeur envoyée (élaguée). Sinon, rien n'est recopié et la page est relue.
+
+   Pesées pour la ligne partie : (a) garder la ligne en place avec un statut, (b) recharger. (a) demandait un texte de plus à l'application (Lingot n'en a aucun en propre) et laissait une ligne dont la version est inconnue. Retenu : (b).
+3. *M1, course entre deux cellules d'une ligne.* Tant qu'une cellule d'une ligne attend sa réponse (`aria-busy`), l'envoi d'une autre cellule de la ligne est mis en file, puis part avec la version recopiée. La file repart sur `lingot:swap`, ou quand `aria-busy` tombe sans fragment (hors ligne, refus). Une cellule déjà en route n'est pas remise en file (sinon, boucle d'envois `409`). Limite : si la première réponse recharge la page (ligne partie), la valeur en file est perdue, jamais écrite ailleurs ; elle aurait de toute façon reçu un `409`.
+4. *M2, placement de `{{markdown}}`.* Jugé aussi :
+   - en enfant direct d'un élément qui ne tient pas de bloc : `table`, `thead`, `tbody`, `tfoot`, `tr`, `colgroup`, `ul`, `ol`, `menu`, `dl`, `select`, `optgroup`, `datalist`, `hgroup`, `picture`, `audio`, `video`, `ruby` ;
+   - à toute profondeur dans `template`, `noscript`, `iframe`, `xmp`, `noembed`, `noframes`, `object`, `svg`, `math`, `canvas` ;
+   - après résolution des inclusions : une inclusion écrite à une telle place, ou dans un élément de texte, ne peut rien apporter qui ait un `{{markdown}}`, à toute profondeur. Cela vaut aussi pour le `{{> content}}` d'une mise en page. L'erreur (E0120) est posée sur l'inclusion, nomme le gabarit en cause et propose une correction.
+
+   Ce n'était pas une faille (la sortie reste échappée), mais une page invalide que le navigateur déplaçait.
+5. *Mineurs corrigés.*
+   - m1 : l'aperçu a sa route dans la supervision (`POST /_lingot/ui/markdown`) ; il n'est plus compté comme un fichier servi.
+   - m2 : un aperçu refusé (`413` au-delà de 64 Kio, ou autre) ou hors ligne montre, en `role="alert"`, le `data-form-too-large`, `data-form-failed` ou `data-form-offline` du formulaire qui contient le champ. Hors d'un `ui="form"`, rien : Lingot n'a pas de texte propre.
+   - m3 : une partie de `data-markdown-labels` faite d'`&nbsp;` ou d'un caractère sans largeur, écrits en référence, est vide. Les parties se comptent désormais sur le texte écrit : `decode_attr`, qui ne connaît pas `&nbsp;`, faisait passer la valeur pour interpolée.
+   - m4 : une valeur non littérale n'est admise que si c'est un `{{t '...'}}` (E0518).
+   - m5 : un champ Markdown inclus dans une zone `lingot-live` est nommé comme tel dans le message.
+   - m6 : un tableau éditable dont les cellules viennent d'une inclusion nomme l'inclusion.
+   - m7, décision : dans une adresse, tout caractère invisible ou de direction est refusé, et le lien reste du texte. Les retirer aurait pu fabriquer une adresse : `U+200B//hôte`, relatif, devenait `//hôte`. Dans le texte, les forçages de direction (U+202A à U+202E, U+2066 à U+2069) sont retirés ; LRM, RLM, les liants et l'espace sans largeur restent (écritures de droite à gauche, émojis composés). `{{x}}` ne change pas.
+   - m8 : la spécification nomme `start` ; la sortie ne change pas.
+   - m9 : une grille éditable a un nom (E0518), comme la pagination. C'est un changement de règle délibéré (voir plus bas).
+   - Écarts de documentation : `{{markdown}}` sans chemin donne E0505 (la spécification disait E0120) ; le texte d'un lien s'arrête au premier `]`.
+6. *Mineurs laissés.*
+   - m10 : sans JavaScript, les boutons « Save » d'une grille ont le même nom. Lingot ne réécrit pas le texte d'un bouton ; la recette montre `aria-label="Save {{i.name}}"`. Une règle à la compilation (nom distinct) reste à peser.
+   - Notés par le testeur, non classés et non changés : `role` ou `tabindex` écrits sur la table éditable ; `ui="form autosave"` dans une cellule ; l'absence de contrôle d'`Origin` sur l'aperçu (sans effet : en-tête exigé, route sans état) ; `https://evil.example@good` admis (dans la règle, avec `rel="nofollow ugc"`).
+
+**Mesures.** Aperçu de 64 Kio, mêmes charges (`q1.py`, `q6.py`), binaire de démonstration `fb80e4d` puis binaire corrigé :
+
+| Charge | Avant | Après |
+|---|---|---|
+| `[`×32 000, adresse de 33 532 | 1 567 ms | 2,6 ms |
+| `[`×32 768, adresse de 32 764 | 2 524 ms | 2,5 ms |
+| `[`×32 000 devant `a:` + 2 000 (34 Kio) | 340 ms | 1,2 ms |
+| adresses qui se chevauchent | 743 ms | 2,6 ms |
+| rapport de 16 à 64 Kio (onze motifs, réseau compris) | jusqu'à 24 | 3,6 à 5,4 |
+
+- Stocké (`q4.py`) : `GET /items/5`, 1,42 s → moins de 5 ms ; seize lecteurs : `GET /login` en médiane, 1 550 → 5 ms.
+- Trente-deux clients sur l'aperçu (`q2.py`, 10 s) : 14 244 aperçus, `GET /login` à 10 ms en médiane et 44 ms au pire. Avant : 71 aperçus, `GET /drafts` à 1 440 et 5 563 ms.
+- Compilation, 79 cas du testeur (`c1.py`) : 13 écarts en moins ; les 18 restants sont identiques avant et après (attentes du testeur qui n'étaient pas des défauts).
+- Modules : `datatable` 6 980 octets, `markdown` 6 975 (bornes à 7 000). Les icônes de la barre Markdown sont écrites par un gabarit constant au lieu de `createElementNS`.
+
+**Tests modifiés délibérément.**
+- `crates/lingot-web/src/fragment.rs`, `the_sent_form_is_found_by_its_hidden_fields_not_its_rank` : « rien de commun → le rang envoyé » devient « rien de commun → aucun formulaire » (G2).
+- Règle m9 : les grilles des tests `interface_riche_2.rs` de `lingot-syntax`, `lingot-check` et `lingot-web` reçoivent `aria-label`.
+- Aucun test d'acceptation touché.
+
+**Tests ajoutés.**
+- `lingot_ui::markdown::tests`, six : temps et opérations de 16 à 64 Kio, fuzz borné, budget épuisé, profondeur, adresse en temps constant contre `safe_url`, invisibles ; plus un fuzz long, ignoré par défaut.
+- `crates/lingot-check/tests/rapport_57.rs`, six : M2 direct, M2 par inclusion et mise en page, m3 et m4, m5, m6, m9.
+- `crates/lingot-web/tests/rapport_57.rs` et deux tests de `fragment.rs` (G2).
+- Navigateur : E8 (G2 : grille triée par la colonne modifiée, versions à 0) et E9 (M1 : 600 ms de latence, titre, Tab, quantité ; deux `200`, aucun `409`).
+
+**Dépendances.** Aucune.
