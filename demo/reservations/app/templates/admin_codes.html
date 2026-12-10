@@ -29,9 +29,9 @@
   <section ui="card" aria-labelledby="new-title">
     <h2 id="new-title" class="font-serif text-lg font-semibold">Nouveau code</h2>
     <form lingot-action="create_code" class="flex flex-col gap-4">
-      <label ui="label">Code <input ui="input fluid" class="font-mono uppercase" name="code" data-testid="new-code-code" value="{{request.input.code}}" required></label>
+      <label ui="label">Code <input ui="input fluid" class="font-mono uppercase" name="code" data-testid="new-code-code" value="{{request.input.code}}"></label>
       <small ui="error">De 3 à 20 lettres majuscules ou chiffres, inconnu jusqu'ici.</small>
-      <label ui="label">Pourcentage <input ui="input fluid" inputmode="numeric" name="percent" data-testid="new-code-percent" value="{{request.input.percent}}" required></label>
+      <label ui="label">Pourcentage <input ui="input fluid" inputmode="numeric" name="percent" data-testid="new-code-percent" value="{{request.input.percent}}"></label>
       <small ui="error">Un entier de 1 à 100.</small>
       <label ui="label">Date limite (facultative) <input ui="input fluid calendar" type="date" name="valid_until" data-testid="new-code-valid-until" value="{{request.input.valid_until}}" data-calendar-label="Choisir la date limite"></label>
       <small ui="error">Une date du calendrier.</small>

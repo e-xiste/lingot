@@ -3,11 +3,11 @@
 <section ui="card" class="max-w-lg">
   <form lingot-action="update_service" lingot-then="/admin/services" class="flex flex-col gap-4">
     <input type="hidden" name="id" value="{{service.id}}">
-    <label ui="label">Nom <input ui="input fluid" name="name" data-testid="edit-service-name" value="{{service.name}}" required></label>
+    <label ui="label">Nom <input ui="input fluid" name="name" data-testid="edit-service-name" value="{{service.name}}"></label>
     <small ui="error">Entre 1 et 100 caractères.</small>
-    <label ui="label">Durée (minutes) <input ui="input fluid" inputmode="numeric" name="duration_min" data-testid="edit-service-duration" value="{{service.duration_min}}" required></label>
+    <label ui="label">Durée (minutes) <input ui="input fluid" inputmode="numeric" name="duration_min" data-testid="edit-service-duration" value="{{service.duration_min}}"></label>
     <small ui="error">De 15 à 240 minutes, par quarts d'heure.</small>
-    <label ui="label">Prix (centimes) <input ui="input fluid" inputmode="numeric" name="price_cents" data-testid="edit-service-price-cents" value="{{service.price_cents}}" required></label>
+    <label ui="label">Prix (centimes) <input ui="input fluid" inputmode="numeric" name="price_cents" data-testid="edit-service-price-cents" value="{{service.price_cents}}"></label>
     <small ui="error">De 0 à 1 000 000 centimes.</small>
     <div class="flex flex-wrap gap-2">
       <button ui="button" data-testid="edit-service-submit"><svg ui="icon save"></svg> Enregistrer</button>

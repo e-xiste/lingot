@@ -58,7 +58,7 @@
     {{#if b.can_attach and b.attachment_count != 3}}
     <form lingot-action="attach" class="flex flex-col gap-3">
       <input type="hidden" name="booking_id" value="{{b.id}}">
-      <label ui="label">Joindre un document (PDF, PNG ou JPEG) <input ui="file fluid" type="file" name="doc" accept="application/pdf,image/png,image/jpeg" data-testid="attachment-file" required></label>
+      <label ui="label">Joindre un document (PDF, PNG ou JPEG) <input ui="file fluid" type="file" name="doc" accept="application/pdf,image/png,image/jpeg" data-testid="attachment-file"></label>
       <small ui="error">PDF, PNG ou JPEG, 2 Mio au plus.</small>
       <button ui="button outlined" class="self-start" data-testid="attachment-submit"><svg ui="icon upload"></svg> Joindre</button>
     </form>

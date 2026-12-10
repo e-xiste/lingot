@@ -32,11 +32,11 @@
   <section ui="card" aria-labelledby="new-title">
     <h2 id="new-title" class="font-serif text-lg font-semibold">Nouvelle prestation</h2>
     <form lingot-action="create_service" class="flex flex-col gap-4">
-      <label ui="label">Nom <input ui="input fluid" name="name" data-testid="new-service-name" value="{{request.input.name}}" required></label>
+      <label ui="label">Nom <input ui="input fluid" name="name" data-testid="new-service-name" value="{{request.input.name}}"></label>
       <small ui="error">Entre 1 et 100 caractères.</small>
-      <label ui="label">Durée (minutes) <input ui="input fluid" inputmode="numeric" name="duration_min" data-testid="new-service-duration" value="{{request.input.duration_min}}" required></label>
+      <label ui="label">Durée (minutes) <input ui="input fluid" inputmode="numeric" name="duration_min" data-testid="new-service-duration" value="{{request.input.duration_min}}"></label>
       <small ui="error">De 15 à 240 minutes, par quarts d'heure.</small>
-      <label ui="label">Prix (centimes) <input ui="input fluid" inputmode="numeric" name="price_cents" data-testid="new-service-price-cents" value="{{request.input.price_cents}}" required></label>
+      <label ui="label">Prix (centimes) <input ui="input fluid" inputmode="numeric" name="price_cents" data-testid="new-service-price-cents" value="{{request.input.price_cents}}"></label>
       <small ui="error">De 0 à 1 000 000 centimes.</small>
       <button ui="button" class="self-start" data-testid="new-service-submit"><svg ui="icon plus"></svg> Créer</button>
     </form>

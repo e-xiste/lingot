@@ -4,7 +4,7 @@
   <section ui="card">
     <form lingot-action="reset_password" class="flex flex-col gap-4">
       <input type="hidden" name="token" value="{{params.token}}">
-      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" minlength="8" autocomplete="new-password" data-testid="reset-password" required></label>
+      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" autocomplete="new-password" data-testid="reset-password"></label>
       <small ui="error">Huit caractères au moins.</small>
       <button ui="button fluid" data-testid="reset-submit"><svg ui="icon key"></svg> Changer le mot de passe</button>
     </form>

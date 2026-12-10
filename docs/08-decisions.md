@@ -3457,3 +3457,15 @@ Demande : sortir le contenu des fichiers téléversés de la base, vers un magas
 - Composants employés : menu de compte, tiroir de navigation sur mobile (Notes, Atelier), dialogues de création et de suppression, onglets entre pages, fil d'Ariane, étapes, tableau de données et pagination, notifications, formulaires sans rechargement, champ Markdown, calendrier, infobulle, état vide, avatars, étiquettes, jauge (`meter`), icônes.
 
 **Défaut relevé, non corrigé.** `ui="steps"` : la vérification admet `aria-current="step"` sur le `<span>` d'un `<li>`, mais la feuille ne marque l'étape que sur `li[aria-current='step']`. Les démos l'écrivent sur le `<li>`. À trancher : refuser l'autre place (E0517) ou l'accepter dans la feuille.
+
+### Copie de démonstration de Réservations et suite d'acceptation (10 décembre 2026)
+
+La suite gelée `acceptance-reservations` lancée contre `demo/reservations/app` : 26 échecs, tous de présentation, aucun de données ni de règles d'accès :
+- déconnexion et annulation rangées dans un menu ou un dialogue ;
+- confirmation par un formulaire sans rechargement ;
+- « Aucun » et « sans limite » affichés au lieu d'un champ vide ;
+- plus de `/static/app.css`, puisque le thème la remplace.
+
+Décision : la copie de démonstration n'est pas jugée par la lettre de cette suite, qui reste celle de `reference/reservations`. Deux écarts de comportement trouvés par la suite ont été corrigés dans la copie :
+- le bandeau `form-error` manquait quand l'erreur portait sur un champ (39 échecs) ;
+- des contraintes HTML (`required`, `minlength`) ajoutées empêchaient d'atteindre le contrôle serveur.

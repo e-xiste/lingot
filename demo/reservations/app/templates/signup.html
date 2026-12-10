@@ -5,11 +5,11 @@
   </div>
   <section ui="card">
     <form lingot-action="register" class="flex flex-col gap-4">
-      <label ui="label">Nom <input ui="input fluid" name="name" autocomplete="name" data-testid="signup-name" value="{{request.input.name}}" required></label>
+      <label ui="label">Nom <input ui="input fluid" name="name" autocomplete="name" data-testid="signup-name" value="{{request.input.name}}"></label>
       <small ui="error">Entre 1 et 100 caractères.</small>
-      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" autocomplete="email" data-testid="signup-email" value="{{request.input.email}}" required></label>
+      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" autocomplete="email" data-testid="signup-email" value="{{request.input.email}}"></label>
       <small ui="error">Adresse invalide, ou déjà inscrite.</small>
-      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" minlength="8" autocomplete="new-password" data-testid="signup-password" required></label>
+      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" autocomplete="new-password" data-testid="signup-password"></label>
       <small ui="error">Huit caractères au moins.</small>
       <button ui="button fluid" data-testid="signup-submit"><svg ui="icon user-plus"></svg> Créer le compte</button>
     </form>
