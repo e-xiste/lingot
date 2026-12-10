@@ -1237,6 +1237,12 @@ pub fn expand(value: &str, element: &str, input_type: Option<&str>) -> Result<Ex
             ));
         }
         "divider" if has("layout") => attrs.push(("aria-orientation", "vertical")),
+        "datatable" if has("stack") && has("editable") => {
+            return Err((
+                "options `stack` and `editable` exclude each other".into(),
+                "a grid edited like a spreadsheet keeps its rows and columns: remove `stack`, the table then scrolls sideways on a phone; or remove `editable` and edit each row on its own page".into(),
+            ));
+        }
         "buttongroup" => attrs.push(("role", "group")),
         "scrolltop" => attrs.push(("href", "#top")),
         "scrollpanel" => {
