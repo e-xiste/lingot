@@ -3476,6 +3476,8 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 **Catégories.** (A) déjà dans Lingot, avec le `ui=` ; (B) faisable en HTML natif et CSS, sans script ou avec un module léger servi par Lingot ; (C) faisable avec un module JavaScript dédié plus lourd, budget estimé (compressé) ; (D) **plus tard, à tel coût** : la voie d'accès et son prix. Recadrage du propriétaire (10 décembre 2026) : Lingot vise un framework dédié aux agents, rapide et peu coûteux à développer, performant, capable de construire n'importe quelle application web ; les budgets de poids et les refus de dépendances se mettent en balance avec cet objectif, ce ne sont pas des dogmes. Aucun composant n'est donc rejeté par principe. « T5 » marque ce que la tranche 5 livre (voir l'entrée suivante).
 
+**Trois niveaux** (recadrage validé par le porteur du projet, même jour, voir « Recadrage : les règles au service de l'objectif ») : le code Angular d'ExhaustiveUI ne s'embarque pas, on reprend son design et ses comportements à trois niveaux. **HTML natif** pour le simple : A et B ici, sans script ou avec un module léger. **Module Lingot** pour l'interactif : C, et les entrées D dont la voie est un module. **Bibliothèque éprouvée embarquée** pour le lourd : la carte (Leaflet), l'éditeur riche, le PDF annoté, les diagrammes, chargés sur leurs seules pages ; voir « Composants lourds ». Les lettres de la table restent, elles disent l'ordre de travail ; le niveau se lit dans la colonne Raison.
+
 **Comptes.** A 46, B 47, C 22, D 21 (136). Dans B, 23 entrées sont livrées par la tranche 5 (20 composants et 3 alias) : après elle, A compte 69 entrées.
 
 | Dossier | Cat. | `ui=` | Raison |
@@ -3549,7 +3551,7 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 | `kanban` | D |  | plus tard : colonnes rendues par le serveur, déplacement par formulaire sans script ; module de glisser-déposer et de déplacement au clavier, environ 3 Ko |
 | `knob` | C |  | cadran circulaire au clavier (APG *Slider*), environ 1,5 Ko ; `slider` en tient lieu |
 | `listbox` | B | T5 `listbox` | `<select size>` ou `multiple` stylé |
-| `map` | C |  | module léger propre à Lingot (déplacement, zoom, marqueurs, clavier ; Leaflet, 40 Ko compressés, n'entre pas), source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut ; sans script, la liste des lieux avec un lien chacun ; branchée sur la recherche géographique |
+| `map` | C |  | bibliothèque embarquée (Leaflet), livrée par un autre agent avec les modules client déclarés ; source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut ; sans script, la liste des lieux avec un lien chacun |
 | `markdown` | A | `{{markdown x}}` | rendu serveur sûr |
 | `mediaplayer` | B |  | `<video controls>` et `<audio controls>` natifs, pistes `<track>` |
 | `megamenu` | B |  | `popover` large en grille de liens |
@@ -3621,7 +3623,7 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 | Composant | (1) Module Lingot | (2) Bibliothèque embarquée | Recommandation |
 |---|---|---|---|
-| Carte (`map`) | déplacement, zoom, marqueurs, clavier : environ 7 Ko compressés, deux tranches, tuiles en `<img>` | Leaflet 1.9 : environ 42 Ko de JS et 4 Ko de CSS compressés, très éprouvée, extensions nombreuses | (1) : le besoin est étroit, et le module suit les règles des autres (ni `.style` ni `innerHTML`). Dans les deux voies : source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut (sa politique d'usage l'interdit en production), liste des lieux lisible sans script, branchement sur la recherche géographique. Leaflet si des tuiles vectorielles ou des couches avancées sont demandées. |
+| Carte (`map`) | déplacement, zoom, marqueurs, clavier : environ 7 Ko compressés, deux tranches, tuiles en `<img>` | Leaflet 1.9 : environ 42 Ko de JS et 4 Ko de CSS compressés, très éprouvée, extensions nombreuses | (2), décidé par le porteur du projet et confié à un autre agent : Leaflet est éprouvé et se charge sur les seules pages de carte ; un module propre (1) coûterait deux tranches pour moins de fiabilité. Dans les deux voies : source de tuiles déclarée dans `lingot.toml` et vérifiée, attribution obligatoire, jamais tile.openstreetmap.org par défaut (sa politique d'usage l'interdit en production), liste des lieux lisible sans script, branchement sur la recherche géographique. Leaflet si des tuiles vectorielles ou des couches avancées sont demandées. |
 | Éditeur riche en HTML (`editor`) | `contenteditable` et sa remise en forme : coûteux et fragile (IME, lecteurs d'écran, navigateurs) | ProseMirror (environ 60 Ko compressés) avec un schéma fermé, sortie revérifiée côté serveur par un analyseur HTML à liste blanche en Rust | Garder `textarea markdown` ; si un WYSIWYG est demandé, (2), la sécurité restant au serveur. |
 | PDF (`pdfviewer`) | aucun : `<iframe>` vers le fichier servi, lecteur du navigateur, 0 octet | pdf.js : plus de 300 Ko et un worker | `<iframe>` (une tranche courte), pdf.js seulement pour l'annotation. |
 | Graphiques (`sparkline`, `heatmap`, `calendarheatmap`, `metergroup`, `progresscircle`, `treemap`) | SVG écrit par le serveur (un composant à chargement, comme `paginator`), 0 octet de script, tableau de données en repli accessible ; infobulles par un module de 1 à 2 Ko | Chart.js (environ 70 Ko), ECharts (plus de 300 Ko) | (1) : les tableaux de bord courants (barres, courbes, cases) tiennent en SVG serveur ; (2) seulement pour des graphiques exotiques. |
@@ -3632,8 +3634,14 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 **Ordre proposé des tranches suivantes.**
 1. **Tranche 6, ce que les démos attendent.** `scheduler` (agenda jour et semaine : placement calculé par le serveur, lecture sans script, puis le module de la grille au clavier), `rating`, une bannière de profil (une option `cover` de `card`, avec `avatar` et `overlaybadge`), `password` (module léger afficher et masquer), `inputotp`. Le sélecteur d'heure et le tableau empilé sur mobile sont livrés par la tranche 5.
-2. **Tranche 7, la carte**, en module Lingot, sur la recherche géographique.
+2. **La carte** n'est plus une tranche de composants : elle arrive avec les modules client déclarés (autre agent).
 3. **Tranche 8, menus et listes** : `menubar`, `megamenu`, sous-menus de `menu`, groupes de `sidenav`, `speeddial`, `dock`, `dataview`, `image`, `galleria`, `inplace`, `mediaplayer`, `colorpicker`, `blockui`, `cookieconsent`, `formfield`, `animatednumber`.
 4. **Tranche 9, graphiques en SVG serveur** : `sparkline`, `metergroup`, `progresscircle`, `heatmap`, `calendarheatmap`, puis `treemap`, `barcode`, `qrcode`, `jsonviewer`, `organizationchart`.
 5. **Tranche 10, modules C courts** : `copybutton`, `splitter`, `treetable`, `contextmenu`, `orderlist`, `picklist`, `daterangepicker`, `inputchips`, `mention`, `imagecompare`, `knob`.
 6. **Ensuite** : `commandpalette`, `cascadeselect`, `treeselect`, `tour`, `signaturepad`, `imagecropper`, `emojipicker`, `phoneinput`, `chat`, puis les entrées D dans l'ordre de leur demande.
+
+**Face à l'objectif.**
+- **Rapidité pour l'agent** : il sait d'un coup d'œil si un composant existe, sous quel `ui=`, ou par quel alias ; un nom d'une autre bibliothèque mène au bon composant au lieu d'une impasse.
+- **Coût de développement** : l'inventaire ne coûte rien à l'exécution ; il évite de réécrire à la main ce qu'une bibliothèque éprouvée fait mieux (carte, éditeur, PDF).
+- **Performance** : le HTML natif reste la voie par défaut, sans octet de script ; les bibliothèques lourdes ne se chargent que sur leurs pages.
+- **Capacité** : aucun composant n'est rejeté ; chacun a une voie et un coût. Défavorable : tant que les tranches ne sont pas livrées, un agent à qui il manque un composant C ou D doit encore le composer à la main ou attendre les modules client déclarés.
