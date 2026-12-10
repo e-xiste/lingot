@@ -58,8 +58,8 @@
     padding-block: 0.125rem;
     padding-inline: 0.625rem 0.125rem;
     border-radius: dt('autocomplete.option.border.radius');
-    background: dt('autocomplete.option.selected.background');
-    color: dt('autocomplete.option.selected.color');
+    background: dt('tag.secondary.background');
+    color: dt('tag.secondary.color');
     font-size: 0.875rem;
     line-height: 1.25rem;
 }

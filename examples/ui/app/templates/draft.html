@@ -1,6 +1,6 @@
 <nav ui="breadcrumb" aria-label="Breadcrumb"><ol><li><a href="/drafts">Drafts</a></li><li><span aria-current="page">{{draft.title}}</span></li></ol></nav>
 <h1 class="text-3xl font-bold">Edit the draft</h1>
-<p><a ui="button outlined secondary" href="/drafts/{{draft.token}}/outline"><svg ui="icon table"></svg> Outline: an editable table</a></p>
+<p class="flex flex-wrap gap-2"><a ui="button outlined secondary" href="/drafts/{{draft.token}}/outline"><svg ui="icon table"></svg> Outline: an editable table</a> <a ui="button outlined secondary" href="/drafts/{{draft.token}}/places"><svg ui="icon map-marker"></svg> Places: pickers</a></p>
 <div class="grid gap-6 md:grid-cols-3">
   <section ui="card" class="flex flex-col gap-4 md:col-span-2" aria-labelledby="edit-title">
     <h2 id="edit-title" class="text-xl font-semibold">Saved as you type</h2>

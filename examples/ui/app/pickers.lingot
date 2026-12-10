@@ -1,0 +1,87 @@
+-- Interface riche, tranche 3 (10 décembre 2026) : les sélecteurs, sur la
+-- page « Places » d'un brouillon.
+--
+-- - Le pays du récit : `ui="reference find_country"`, une recherche parmi
+--   les pays sans les envoyer tous dans la page ; le champ envoie l'`id`.
+-- - Les pays visités : `<select multiple ui="multiselect">`, que l'action
+--   reçoit en une liste `json`. La vitrine n'a pas de comptes : une action
+--   `public` ne lit aucune table pendant une ingestion (E0409). Elle garde
+--   donc le numéro ISO 3166-1 de chaque pays (`json_int`), et la vue le
+--   rapproche des pays à la lecture.
+
+table draft_homes (
+  id         id primary key,
+  draft_id   id not null references drafts(id) on delete cascade,
+  country_id id not null references countries(id) on delete cascade,
+  unique (draft_id)
+);
+
+table draft_visits (
+  id       id primary key,
+  draft_id id not null references drafts(id) on delete cascade,
+  code     int not null
+);
+
+-- La recherche du champ `reference` : un paramètre `text` lu par `matches`,
+-- `id` puis `label`, dix réponses au plus.
+view find_country(q text = null) as
+  select c.id, c.flag || ' ' || c.name as label
+  from countries c
+  where matches(c.name, c.official_name, c.alpha2, c.alpha3, :q)
+  order by rank desc, c.id desc
+  limit 10;
+policy find_country: public;
+
+view draft_home(token text) returns one as
+  select d.id, d.token, d.title, h.country_id, c.flag || ' ' || c.name as country
+  from drafts d
+  left join draft_homes h on h.draft_id = d.id
+  left join countries c on c.id = h.country_id
+  where d.token = :token;
+policy draft_home: public;
+
+-- Tous les pays, chacun marqué s'il a été choisi : les options de la liste.
+view visit_choices(token text) as
+  select c.code, c.flag, c.name,
+    exists (select 1 from drafts d join draft_visits v on v.draft_id = d.id
+            where d.token = :token and v.code = c.code) as chosen
+  from countries c
+  order by c.name, c.id
+  limit 300
+  scan (countries);
+policy visit_choices: public;
+
+view draft_visited(token text) as
+  select c.id, c.flag, c.name
+  from drafts d
+  join draft_visits v on v.draft_id = d.id
+  join countries c on c.code = v.code
+  where d.token = :token
+  order by c.name, c.id
+  limit 300;
+policy draft_visited: public;
+
+action set_home(token text, country_id id) as
+begin
+  let draft_id = select d.id from drafts d where d.token = :token;
+  check :draft_id is not null else 'not_found' status 404;
+  delete from draft_homes where draft_id = :draft_id;
+  insert into draft_homes (draft_id, country_id) values (:draft_id, :country_id);
+end;
+policy set_home: public unscoped (draft_homes);
+
+action set_visits(token text, codes json = null) as
+begin
+  let draft_id = select d.id from drafts d where d.token = :token;
+  check :draft_id is not null else 'not_found' status 404;
+  delete from draft_visits where draft_id = :draft_id;
+  insert into draft_visits (draft_id, code)
+    select :draft_id, coalesce(json_int(e.value, ''), 0) from json_each(:codes, '') e;
+end;
+policy set_visits: public unscoped (draft_visits);
+
+page "/drafts/{token}/places" (token text)
+  load draft = draft_home(token => :token)
+  load choices = visit_choices(token => :token)
+  load visited = draft_visited(token => :token)
+  render "places.html" layout "base.html";
