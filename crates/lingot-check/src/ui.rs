@@ -319,6 +319,22 @@ fn insert_link(nodes: &mut [TNode], link: &str, st: &mut Scan) -> bool {
     false
 }
 
+/// Rapport n° 60, M5 : la balise que Lingot pose dans `<head>` quand le
+/// gabarit n'écrit pas la sienne. Sans elle, un téléphone dessine la page
+/// sur 980 px et la réduit.
+pub const VIEWPORT: &str = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">";
+
+/// Place [`TNode::Viewport`] avant `</head>` dans chaque gabarit qui ferme
+/// un `<head>` sans écrire de `<meta name="viewport">`. Le nœud ne rend
+/// rien pour une page dont le gabarit écrit le sien (`{{#head}}`).
+pub fn viewport(templates: &mut HashMap<String, (Template, u32)>) {
+    for (t, _) in templates.values_mut() {
+        if t.seo.head_end && !t.seo.viewport && !t.broken {
+            node_before_head_end(&mut t.nodes, TNode::Viewport);
+        }
+    }
+}
+
 /// Insère le nœud `node` avant le premier vrai `</head>`, comme
 /// [`link_before_head_end`] (langue dans le chemin, 9 décembre 2026 : les
 /// liens `canonical` et `hreflang` d'une page).
@@ -601,22 +617,41 @@ pub fn page_scripts(
             names.push("lingot-upload");
         }
         if raw > cfg.max_js_bytes || gz > cfg.max_js_gzip_bytes {
-            let (what, size, max, key) = if raw > cfg.max_js_bytes {
-                ("", raw, cfg.max_js_bytes, "max_js_bytes")
+            // Rapport n° 60, m3 : les deux budgets jugés ensemble, et les
+            // deux lignes à écrire dans la correction (un seul aller-retour).
+            let (raw_over, gz_over) = (raw > cfg.max_js_bytes, gz > cfg.max_js_gzip_bytes);
+            let mut lines: Vec<String> = Vec::new();
+            if raw_over {
+                lines.push(format!("`[{section}] max_js_bytes` to {}", budget_above(raw)));
+            }
+            if gz_over {
+                lines.push(format!("`[{section}] max_js_gzip_bytes` to {}", budget_above(gz)));
+            }
+            let (what, size, max) = if raw_over {
+                ("", raw, cfg.max_js_bytes)
             } else {
-                (" compressed", gz, cfg.max_js_gzip_bytes, "max_js_gzip_bytes")
+                (" compressed", gz, cfg.max_js_gzip_bytes)
+            };
+            let also = if raw_over && gz_over {
+                format!(
+                    ", and {gz} bytes compressed, over the budget of {} bytes",
+                    cfg.max_js_gzip_bytes
+                )
+            } else {
+                String::new()
             };
             errs.push(Diagnostic::new(
                 "E0521",
                 &files.get(page.span.file as usize).cloned().unwrap_or_default(),
                 page.span,
                 format!(
-                    "page \"{}\" loads {size} bytes{what} of JavaScript ({}), over the budget of {max} bytes",
+                    "page \"{}\" loads {size} bytes{what} of JavaScript ({}), over the budget of {max} bytes{also}",
                     page.path,
                     names.join(", ")
                 ),
                 format!(
-                    "use fewer components that need a module on this page, or raise `[{section}] {key}` if the page needs them"
+                    "use fewer components that need a module on this page, or raise {} if the page needs them",
+                    lines.join(" and ")
                 ),
             ));
         }
@@ -638,6 +673,12 @@ pub fn page_scripts(
         sheet.heaviest_page_js = heaviest;
     }
     out
+}
+
+/// Un plafond à écrire pour un poids mesuré : un dixième de marge, arrondi
+/// au millier au-dessus (155 417 → 171 000).
+fn budget_above(size: usize) -> usize {
+    (size + size / 10).div_ceil(1000) * 1000
 }
 
 /// Règles de référencement d'une application `[ui]` (E0520) : par page,
@@ -676,7 +717,7 @@ pub fn seo(
         if !ts.iter().any(|(t, _)| t.seo.head_end) {
             fault(
                 "has no `<head>`",
-                "write `<head><meta charset=\"utf-8\"><title>...</title></head>` in the layout: Lingot links the stylesheet before `</head>`",
+                "write `<head><meta charset=\"utf-8\"><title>...</title></head>` in the layout: Lingot links the stylesheet before `</head>`, and writes `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">` there unless the layout has its own",
             );
         }
         // Rapport n° 53, m2 : le `{{#head}}` d'une page remplace celui de

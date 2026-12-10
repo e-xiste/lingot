@@ -188,6 +188,9 @@ pub struct Live {
     /// Chargements que lisent les modules client de chaque page (10
     /// décembre 2026) : eux seuls se relisent par `X-Lingot-Data`.
     page_data: Vec<Vec<ModuleData>>,
+    /// Actions qu'un hôte de module nomme (`lingot-actions`) : elles seules
+    /// répondent à `lingot.act` (rapport n° 60, m1).
+    module_actions: Vec<bool>,
     /// La page exige une session : elle est `authenticated`, ou l'un de ses
     /// `load` n'a aucune vue `public`. Un anonyme y est renvoyé à la
     /// connexion avant toute validation de ses paramètres.
@@ -297,6 +300,15 @@ impl Live {
                 found
             })
             .collect();
+        let mut module_actions = vec![false; program.actions.len()];
+        for ops in program
+            .pages
+            .iter()
+            .map(|p| &p.template)
+            .chain(program.error_layouts.iter().map(|l| &l.template))
+        {
+            module_calls(ops, &mut module_actions);
+        }
         let page_session = program.pages.iter().map(|p| program.page_session(p)).collect();
         let statics = program
             .statics
@@ -338,6 +350,7 @@ impl Live {
             action_files,
             page_has_form,
             page_data,
+            module_actions,
             page_session,
             statics,
             publics,
@@ -536,6 +549,50 @@ const DATA_HEADER: &str = "x-lingot-data";
 /// En-tête d'un appel d'action par un module client (`lingot.act`) : la
 /// réponse est du JSON, jamais une redirection.
 const CLIENT_HEADER: &str = "x-lingot-module";
+
+/// Actions nommées par les hôtes `lingot-module` d'un gabarit compilé.
+fn module_calls(ops: &[Op], called: &mut [bool]) {
+    for op in ops {
+        match op {
+            Op::Module { actions, .. } => {
+                for a in actions {
+                    if let Some(c) = called.get_mut(*a) {
+                        *c = true;
+                    }
+                }
+            }
+            Op::If { then, els, .. } => {
+                module_calls(then, called);
+                module_calls(els, called);
+            }
+            Op::Each { body, els, .. } => {
+                module_calls(body, called);
+                module_calls(els, called);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Rapport n° 60, M3 : une page dont un hôte porte `lingot-data` répond du
+/// HTML ou du JSON à la même adresse selon `X-Lingot-Data` ; un cache qui
+/// suit `Vary` ne sert pas l'un pour l'autre. (Le chargeur relit en plus
+/// sous une adresse à part, `?_data=1`, pour un cache qui ne
+/// suit pas `Vary`.)
+fn vary_data(resp: &mut Resp) {
+    // Un seul en-tête, `Vary: Accept-Encoding, X-Lingot-Data` : un client
+    // qui ne lit que le premier les voit tous.
+    let mut all: Vec<String> = resp
+        .headers()
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok().map(str::to_string))
+        .collect();
+    all.push("X-Lingot-Data".to_string());
+    if let Ok(v) = HeaderValue::from_str(&all.join(", ")) {
+        resp.headers_mut().insert(header::VARY, v);
+    }
+}
 
 /// Chargements nommés par les hôtes `lingot-module` d'un gabarit compilé.
 fn module_data(ops: &[Op], found: &mut Vec<ModuleData>) {
@@ -1237,9 +1294,7 @@ fn with_client_modules(program: &Program, mut body: String) -> String {
 /// route `download` est une redirection vers le seau ; et dans
 /// `connect-src` des seules pages qui portent le module d'envoi direct.
 fn widens_policy(program: &Program) -> bool {
-    program.config.map.is_some()
-        || program.config.client.as_ref().is_some_and(|c| !c.hosts.is_empty())
-        || program.config.storage.s3.is_some()
+    program.config.map.is_some() || program.client.is_some() || program.config.storage.s3.is_some()
 }
 
 fn apply_policy(program: &Program, body: &str, resp: &mut Resp) {
@@ -1253,13 +1308,12 @@ fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
         return None;
     }
     let mut hosts: Vec<&str> = Vec::new();
-    if let Some(c) = &program.config.client
-        && !c.hosts.is_empty()
-        && program
-            .client
-            .as_ref()
-            .is_some_and(|a| body.contains(&format!("<script type=\"module\" src=\"{}\"", a.loader.path)))
-    {
+    // La page charge du code de l'application : la balise du chargeur.
+    let assets = program
+        .client
+        .as_ref()
+        .filter(|a| body.contains(&format!("<script type=\"module\" src=\"{}\"", a.loader.path)));
+    if let (Some(c), Some(_)) = (&program.config.client, assets) {
         hosts.extend(c.hosts.iter().map(String::as_str));
     }
     let mut connect: Vec<&str> = hosts.clone();
@@ -1284,15 +1338,32 @@ fn page_policy(program: &Program, body: &str) -> Option<HeaderValue> {
             connect.push(b);
         }
     }
-    if hosts.is_empty() {
+    if hosts.is_empty() && assets.is_none() {
         return None;
     }
-    let mut policy = format!("default-src 'self'; img-src 'self' {}", hosts.join(" "));
+    let mut policy = String::from("default-src 'self'");
+    if !hosts.is_empty() {
+        policy.push_str(&format!("; img-src 'self' {}", hosts.join(" ")));
+    }
     if let Some(b) = &bucket {
         policy.push_str(&format!("; media-src 'self' {b}"));
     }
     if !connect.is_empty() {
         policy.push_str(&format!("; connect-src 'self' {}", connect.join(" ")));
+    }
+    // Rapport n° 60, m2 : le code d'un module peut écrire du HTML que le
+    // compilateur n'a pas lu. Un formulaire qu'il y poserait ne part que
+    // vers l'application (et les cibles que ses gabarits nomment), et une
+    // balise `<base>` ne déplace pas ses liens.
+    if let Some(a) = assets {
+        policy.push_str("; form-action 'self'");
+        for t in &a.form_targets {
+            policy.push(' ');
+            policy.push_str(t);
+        }
+        if !a.base_tag {
+            policy.push_str("; base-uri 'none'");
+        }
     }
     policy.push_str("; frame-ancestors 'none'");
     HeaderValue::from_str(&policy).ok()
@@ -2868,6 +2939,10 @@ impl App {
             Found::Hit(t, _) => Some(*t),
             _ => None,
         });
+        // Rapport n° 60, m5 : un module client (`lingot.read`, `lingot.act`)
+        // reçoit ses refus en JSON, `{"error": {"code": ...}}`, y compris
+        // celui d'une route qui n'existe pas.
+        let from_module = req.headers().contains_key(CLIENT_HEADER) || req.headers().contains_key(DATA_HEADER);
         let mut resp = match found {
             Found::None if moved.is_some() && matches!(verb, Some(Verb::Get)) => {
                 let mut to = moved.clone().unwrap_or_default();
@@ -3092,6 +3167,9 @@ impl App {
                 self.api(&live, i, &segs, req, peer, &mut trace).await
             }
         };
+        if from_module && (resp.status().is_client_error() || resp.status().is_server_error()) {
+            resp = for_client(resp);
+        }
         // Mode `dev` : la source courante est fautive, l'ancienne version répond.
         if self.dev && self.dev_error().is_some() {
             resp.headers_mut().insert(
@@ -3512,6 +3590,7 @@ impl App {
         // en JSON, par le même chemin que la page (paramètres, session,
         // règle d'accès de la vue). Seul un chargement qu'un hôte de la
         // page nomme se lit ainsi ; jamais par le cache de la page.
+        let has_data = !live.page_data[idx].is_empty();
         if let Some(name) = headers.get(DATA_HEADER) {
             let wanted = name
                 .to_str()
@@ -3523,12 +3602,16 @@ impl App {
             let mut resp = match self.page_loads(live, idx, segs, query, headers, trace, None) {
                 Ok(loaded) => json(
                     StatusCode::OK,
-                    crate::render::load_json(&loaded.loads[d.load], &d.fields, &live.enums),
+                    crate::render::load_json(&loaded.loads[d.load], &d.fields, d.one, &live.enums),
                 ),
                 Err(resp) => for_client(resp),
             };
+            // Rapport n° 60, M3 : jamais gardée (un module relit pour voir
+            // ce qui vient de changer), et distincte de la page pour un
+            // cache qui suit `Vary`.
             resp.headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            vary_data(&mut resp);
             return resp;
         }
         let cache_key = page.cache.map(|_| format!("{idx}\u{0}{path}?{query}"));
@@ -3543,6 +3626,9 @@ impl App {
                 kept.gzip = Some(gz);
             }
             let mut resp = cached_page(headers, secs, &kept);
+            if has_data {
+                vary_data(&mut resp);
+            }
             content_language(program, kept.lang, &mut resp);
             if widens_policy(program)
                 && let Ok(body) = std::str::from_utf8(&kept.body)
@@ -3742,6 +3828,9 @@ impl App {
             let gzip = body.len() >= HTML_GZIP_MIN && accepts_gzip(headers);
             let kept = keep_page(body, lang, gzip, keep);
             let mut resp = cached_page(headers, secs, &kept);
+            if has_data {
+                vary_data(&mut resp);
+            }
             content_language(program, kept.lang, &mut resp);
             if let Some(p) = policy {
                 resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
@@ -3752,6 +3841,9 @@ impl App {
             return resp;
         }
         let mut resp = html_negotiated(headers, StatusCode::OK, body);
+        if has_data {
+            vary_data(&mut resp);
+        }
         if let Some(p) = policy {
             resp.headers_mut().insert(header::CONTENT_SECURITY_POLICY, p);
         }
@@ -5098,6 +5190,18 @@ impl App {
                     "the `Origin` header names another host than `Host`",
                 );
             }
+        }
+        // Rapport n° 60, m1 : `lingot.act` n'appelle que les actions qu'un
+        // hôte nomme par `lingot-actions` ; `lingot access` les liste. Ce
+        // n'est pas une borne de sécurité (le code d'un module peut poster
+        // comme un formulaire) : c'est ce qui rend la déclaration vraie
+        // pour un module qui passe par l'interface.
+        if client_module && !live.module_actions.get(idx).copied().unwrap_or(false) {
+            return error_why(
+                StatusCode::FORBIDDEN,
+                "not_declared",
+                "no host of a module names this action in `lingot-actions`",
+            );
         }
         // Qui parle, avant de lire le corps : sans cookie il n'y a pas de
         // jeton CSRF valable, et un anonyme n'envoie pas de fichier à une

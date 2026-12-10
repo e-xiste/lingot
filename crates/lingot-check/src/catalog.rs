@@ -93,7 +93,7 @@ pub const CATALOG: &[(&str, &str)] = &[
     ("E0544", "misplaced `lingot-module`, `lingot-data` or `lingot-actions`"),
     ("E0545", "`ui=\"map\"` without a tile source"),
     ("E0546", "invalid map"),
-    ("E0547", "client module uses code the page policy blocks"),
+    ("E0547", "client module imports another file"),
     ("E0550", "extension module missing, invalid or not sandboxed"),
     ("E0551", "extension function not exported with the declared types"),
     ("E0552", "invalid `extern function` declaration"),

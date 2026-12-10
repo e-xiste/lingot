@@ -118,7 +118,12 @@ function init(host, rank) {
     for (const a of host.querySelectorAll(":scope > :not(.ui-map-viewport) a[data-lat][data-lon]")) {
       const lat = parseFloat(a.dataset.lat);
       const lon = parseFloat(a.dataset.lon);
-      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) continue;
+      if (!(Math.abs(lat) <= 90 && Math.abs(lon) <= 180)) {
+        // Rapport n° 60, m4 : une valeur de la base hors bornes ; le lien
+        // reste dans la liste, sans marqueur.
+        console.warn("lingot map: no marker, data-lat/data-lon out of range", a);
+        continue;
+      }
       const key = a.getAttribute("href") + " " + lat + " " + lon;
       if (seen.has(key)) continue;
       seen.add(key);

@@ -118,6 +118,10 @@ pub enum TNode {
     /// Langue dans le chemin : liens `canonical` et `alternate hreflang`,
     /// placés par le vérificateur avant `</head>`.
     HeadLinks,
+    /// Rapport n° 60, M5 : `<meta name="viewport">`, placé par le
+    /// vérificateur avant `</head>` d'un gabarit qui n'écrit pas le sien ;
+    /// omis pour une page dont le gabarit l'écrit (`{{#head}}`).
+    Viewport,
     /// `{{#head}} ... {{/head}}` (rapport n° 51) : `<title>`, `<meta>` et
     /// `<link>` d'une page. Dans une mise en page, ceux par défaut ; dans le
     /// gabarit d'une page, ceux qui les remplacent. Au premier niveau du
@@ -344,6 +348,15 @@ pub struct Template {
     pub head_outside: Option<Span>,
     /// Hôtes `lingot-module` du gabarit (10 décembre 2026).
     pub modules: Vec<ModuleUse>,
+    /// Rapport n° 60, m4 : les `data-lat` et `data-lon` qui lisent une
+    /// valeur (`{{s.lat}}`) : position de l'interpolation et attribut. Le
+    /// vérificateur exige un nombre (E0546).
+    pub coords: Vec<(Span, &'static str)>,
+    /// Rapport n° 60, m2 : cibles littérales hors de l'application d'un
+    /// formulaire (`action`, `formaction`), et présence d'une balise
+    /// `<base>` : la politique d'une page à module client en tient compte.
+    pub form_targets: Vec<String>,
+    pub base_tag: bool,
 }
 
 /// Un `id` littéral d'un gabarit.
@@ -391,6 +404,9 @@ pub struct Seo {
     /// Une balise fermante `</head>` : la feuille de l'application s'insère
     /// juste avant.
     pub head_end: bool,
+    /// Un `<meta name="viewport">` écrit (rapport n° 60, M5) : sans lui,
+    /// Lingot pose le sien avant `</head>`.
+    pub viewport: bool,
     /// Chaque `<html>` : porte-t-il un attribut `lang` ?
     pub html: Vec<(bool, Span)>,
     /// Chaque `<img>` à qui manque `alt`, `width` ou `height` : (attributs
@@ -740,6 +756,20 @@ const MODULE_HOSTS: &[&str] = &["div", "section", "article", "aside", "figure", 
 const MODULE_FORM_FIX: &str = "write the host as `<div lingot-module=\"chart\" lingot-data=\"sales\" lingot-actions=\"add_point\">fallback content</div>`: a literal module name (the file `client/chart.js`), optionally a load of the page and the actions the module calls, on a `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>` or `<span>` with a closing tag, outside `{{#if}}` and `{{#each}}`, not on a `ui` component and not inside a `lingot-live` zone (put `lingot-live` on the host itself to have the module called when the page changes)";
 
 /// Ce qu'une carte contient.
+/// Rapport n° 60, m4 : ce qu'une coordonnée d'un lieu accepte.
+pub const COORD_FIX: &str = "a coordinate is one number in degrees, written with a dot, or one value that is a number: `data-lat=\"48.8566\" data-lon=\"2.3522\"` (latitude from -90 to 90, longitude from -180 to 180), or `data-lat=\"{{p.lat}}\" data-lon=\"{{p.lon}}\"` with `lat` and `lon` columns of type `decimal(6)`; the map draws no marker for another value";
+
+/// Une coordonnée littérale : un nombre décimal ordinaire (`-12.5`), sans
+/// exposant, ni `inf`, ni `nan`.
+fn coord_text(s: &str) -> Option<f64> {
+    let digits = s.strip_prefix('-').unwrap_or(s);
+    let plain = !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && digits.bytes().filter(|b| *b == b'.').count() <= 1
+        && digits.bytes().any(|b| b.is_ascii_digit());
+    if plain { s.parse().ok() } else { None }
+}
+
 const MAP_PLACES_FIX: &str = "write the places as links inside the map, in its own template: `<div ui=\"map\" ...><ul>{{#each places.rows as p}}<li><a href=\"/places/{{p.id}}\" data-lat=\"{{p.lat}}\" data-lon=\"{{p.lon}}\">{{p.name}}</a></li>{{/each}}</ul></div>`; each `<a href data-lat data-lon>` is a marker, and the list shows alone without JavaScript";
 
 /// Éléments dont le contenu est du texte (phrasé) : un `<pre>` n'y va pas.
@@ -790,6 +820,9 @@ struct P<'a> {
     live: Option<(String, usize)>,
     /// Hôtes `lingot-module` lus (10 décembre 2026).
     modules: Vec<ModuleUse>,
+    coords: Vec<(Span, &'static str)>,
+    form_targets: Vec<String>,
+    base_tag: bool,
     /// Carte `ui="map"` ouverte : sa position, le nombre de `<div>` encore
     /// ouverts (elle comprise) et le nombre de lieux lus.
     map: Option<(Span, usize, usize)>,
@@ -1167,6 +1200,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
         filters: Vec::new(),
         references: Vec::new(),
         modules: Vec::new(),
+        coords: Vec::new(),
+        form_targets: Vec::new(),
+        base_tag: false,
         map: None,
         styles: Vec::new(),
         lists: Vec::new(),
@@ -1240,6 +1276,9 @@ pub fn parse_template_with(file: u32, file_name: &str, src: &str, lang_path: boo
             filters: p.filters,
             references: p.references,
             modules: p.modules,
+            coords: p.coords,
+            form_targets: p.form_targets,
+            base_tag: p.base_tag,
             styles: p.styles,
             lists: p.lists,
             code: p.code,
@@ -2084,6 +2123,8 @@ impl<'a> P<'a> {
         let mut map_labels: Option<(bool, Option<String>)> = None;
         let mut map_view: Option<(Option<String>, Span)> = None;
         let mut place: (Option<Span>, Option<Span>) = (None, None);
+        // Rapport n° 60, m4 : une coordonnée fautive (attribut, pourquoi).
+        let mut bad_coord: Option<(Span, String)> = None;
         // Module client (10 décembre 2026) : `lingot-module`, `lingot-data`
         // et `lingot-actions`, littéraux.
         let mut module_attrs: [Option<(String, Span)>; 3] = [None, None, None];
@@ -2543,6 +2584,27 @@ impl<'a> P<'a> {
             if attr == "data-lon" {
                 place.1 = Some(attr_span);
             }
+            if let Some((which, max)) = [("data-lat", 90.0), ("data-lon", 180.0)]
+                .into_iter()
+                .find(|(a, _)| attr == *a)
+            {
+                match value.as_slice() {
+                    [TNode::Out { span, .. }] => self.coords.push((*span, which)),
+                    [] | [TNode::Text(_)] => {
+                        let text = literal_value.as_deref().and_then(decode_attr).unwrap_or_default();
+                        let ok = coord_text(text.trim()).is_some_and(|n| n.abs() <= max);
+                        if !ok && bad_coord.is_none() {
+                            bad_coord = Some((
+                                attr_span,
+                                format!("`{which}=\"{text}\"` is not a number between -{max} and {max}"),
+                            ));
+                        }
+                    }
+                    _ => {
+                        bad_coord.get_or_insert((attr_span, format!("`{which}` mixes text and values")));
+                    }
+                }
+            }
             if matches!(
                 attr.as_str(),
                 "data-lingot-json"
@@ -2919,11 +2981,17 @@ impl<'a> P<'a> {
         // Rapport n° 52, B5 : de même pour les textes d'Open Graph et de
         // Twitter (`og:title`, `og:description`, `og:url`...), qu'un réseau
         // montre quand on partage la page.
+        if name == "base" {
+            self.base_tag = true;
+        }
         if name == "meta" {
             let meta_name = field_name
                 .as_ref()
                 .and_then(|(v, _)| decode_attr(v))
                 .map(|v| v.trim().to_ascii_lowercase());
+            if meta_name.as_deref() == Some("viewport") {
+                self.seo.viewport = true;
+            }
             let other = ["http-equiv", "charset", "itemprop"]
                 .iter()
                 .any(|a| seen_attrs.iter().any(|s| s == a));
@@ -3840,6 +3908,9 @@ impl<'a> P<'a> {
         }
         // Carte et module client (10 décembre 2026).
         self.place_rules(&name, place, seen_attrs.iter().any(|a| a == "href"), tag_span)?;
+        if let Some((sp, msg)) = bad_coord {
+            return self.fail("E0546", sp, msg, COORD_FIX);
+        }
         if ui_component == Some("map") {
             // Le module porte le nom sur la zone de la carte : `aria-label`.
             if !aria_label_seen {
@@ -6595,6 +6666,9 @@ impl<'a> P<'a> {
                 || lower.starts_with("mailto:")
                 || lower.starts_with("tel:"))
         {
+            if matches!(attr, "action" | "formaction") {
+                self.form_targets.push(first.to_string());
+            }
             return Ok(());
         }
         if !dynamic {
@@ -7027,6 +7101,7 @@ fn has_content(nodes: &[TNode]) -> bool {
             | TNode::LangPrefix { .. }
             | TNode::LangHref { .. }
             | TNode::HeadLinks
+            | TNode::Viewport
             | TNode::Head { .. }
             | TNode::Module { .. } => false,
         })

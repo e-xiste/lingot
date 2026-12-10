@@ -957,3 +957,28 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - M2 : le tampon d'émission borné limite le débit d'un gros téléchargement local sur une liaison longue. Sans `unsafe`, `rustix` ne donne pas la file d'émission.
 - Envoi direct : parties multiples, fournisseurs hors S3, essai sur un vrai fournisseur avec une règle CORS restrictive.
 - Messages de `lingot import` : forme `fichier:ligne: code`, pas `error[...]` et `fix:`.
+
+## Rapport n° 60 : modules client, carte et composants, après l'attaque du testeur (10 décembre 2026)
+
+Constats de stockage (G1, G2, M1, M2, m9 à m13) : traités à part, pas ici.
+
+**Modules client et carte.**
+- **M3, fait** : `Vary: X-Lingot-Data` sur la page et sur la réponse de données ; le chargeur relit sous `?_data=1` ; la réponse de données reste `no-store`.
+- **M4 et m7, faits** : `client/*.js` est lu comme du JavaScript. E0547 ne refuse plus que l'`import` d'un autre fichier, avec ligne et colonne ; `eval`, `Function`, `import()` et un minuteur en chaîne deviennent des notes de `lingot check` et de `lingot access`. `export { f as default }` admis.
+  - Mesure : onze bibliothèques réelles lues jusqu'au bout sans refus (d3 7.8.5 et 7.9, lodash, jQuery, moment, Vue, Chart.js ×2, DOMPurify, Quill, un analyseur UMD). Avant : `d3.min.js` refusé.
+- **M5, fait** : `<meta name="viewport">` posé avant `</head>` par le vérificateur quand le gabarit ne l'écrit pas, avec ou sans `[ui]`. `examples/notes/` non modifié.
+- **m1, fait** : `lingot.act` vers une action qu'aucun hôte ne nomme, ou intégrée : `403 not_declared` ; `lingot access` dit que la liste n'est pas un confinement.
+- **m2, fait** : `form-action 'self'` (plus les cibles littérales externes des gabarits) et `base-uri 'none'` sur les pages à module.
+- **m3, fait** : E0521 donne les deux plafonds à écrire en une fois.
+- **m4, fait** : coordonnée littérale ou typée jugée à la vérification (E0546) ; valeur de la base hors bornes : message dans la console.
+- **m5, fait** : tout refus rendu à un module est du JSON avec `code` ; le 401 après connexion par module disparaît avec m1.
+- **m6, fait** : `returns one` sans ligne vaut `null`.
+- **m8, fait** : message propre aux apostrophes en TOML ; colonnes envoyées listées par `lingot access` ; page suivante dans la recette.
+- Poids : chargeur 2 264 octets (1 093 compressés), module de la carte 8 088 (3 325).
+
+**Composants (commit `8da28c0`).** M6 à M9 faits et vérifiés (essais K1 et K2 dans Chrome, `rapport_60_ui`) ; m14 à m16, m19, m23 faits ; m17, m18, m20, m22 faits en partie (voir la décision) ; m21 fait, non vérifié sous Safari.
+
+**Écarts.**
+- Trois essais changés délibérément (`client_modules.rs` de `lingot-check` et de `lingot-web`, `ui_stylesheet.rs`) : voir `docs/08-decisions.md`.
+- `lingot-actions` ne confine pas le code d'un module, et ne le peut pas : c'est dit, pas corrigé.
+- Le lecteur de JavaScript est une heuristique (expression régulière ou division) : il ne refuse jamais sur une lecture incertaine.

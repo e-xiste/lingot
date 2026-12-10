@@ -22,12 +22,12 @@ Son hôte, dans un gabarit :
 </div>
 ```
 
-- `host` : l'élément ; son contenu rendu par le serveur reste le repli sans JavaScript.
-- `data` : le `load` nommé par `lingot-data`, en JSON comme l'API (`{"rows": [...], "next_cursor"}` ; un objet pour `returns one`), sous la règle de la vue ; `null` sans `lingot-data`.
-- `lingot.read(params)` : relit ce `load` ; `params` remplace des paramètres de la page (`{q: "x"}`, `null` en retire un).
-- `lingot.act(action, params)` : appelle une action de `lingot-actions` (jeton CSRF géré) ; rend ses `return`. Refus : exception `{status, code, field}`.
+- `host` : l'élément ; son contenu rendu par le serveur : le repli sans JavaScript.
+- `data` : le `load` de `lingot-data`, en JSON comme l'API (`{"rows": [...], "next_cursor"}` ; objet ou `null` pour `returns one`), toutes les colonnes de la vue, sous sa règle ; `null` sans `lingot-data`.
+- `lingot.read(params)` : relit ce `load` ; `params` remplace des paramètres de la page (`{q: "x"}`, `{cursor: data.next_cursor}`, `null` en retire un).
+- `lingot.act(action, params)` : appelle une action de `lingot-actions`, elle seule (sinon `not_declared`) ; rend ses `return`. Refus : exception `{status, code, field}`.
 - Hôte : `<div>`, `<section>`, `<article>`, `<aside>`, `<figure>`, `<span>`, hors `{{#if}}` et `{{#each}}` (E0544). Noms inconnus : E0540, E0542, E0543.
-- Fichier : `client/<nom>.js`, `export default`, sans `import`, `eval` ni `new Function` (E0541, E0547). Servi sous un nom à empreinte, aux seules pages de l'hôte ; `<script>` et `on*` restent refusés.
+- Fichier : `client/<nom>.js`, `export default` (E0541), sans `import` (E0547) : colle la bibliothèque dedans. `eval`, `Function()` : bloqués au navigateur, notés par `lingot check`.
 - Style : classes qu'un gabarit emploie déjà, ou `el.style.x = ...` ; pas d'attribut `style`.
 - Hôte tiers (`fetch`, images) : `[client] hosts = "https://api.example.org"` ; rien d'autre ne sort.
-- Poids : budget E0521 (`[ui] max_js_bytes`, ou `[client]` sans `[ui]`). `lingot access` liste modules, vues lues, actions.
+- Poids : budget E0521 (`[ui]`, ou `[client]` sans). `lingot access` liste modules, vues, actions.
