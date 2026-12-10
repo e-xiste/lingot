@@ -11,7 +11,7 @@ description: The commands of the lingot binary, the lingot.toml configuration, s
 <table>
 <thead><tr><th>Command</th><th>Role</th></tr></thead>
 <tbody>
-<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix. Records the fingerprint of the <a href="/docs/language/#extensions">extension modules</a> in <code>ext/modules.lock</code>, which <code>lingot serve</code> verifies.</td></tr>
+<tr><th><code>lingot check &lt;app&gt; [--json]</code></th><td>Checks the source and returns the errors, each with its fix; a repeated mistake takes one line, followed by its other positions (<code>also at:</code>). Records the fingerprint of the <a href="/docs/language/#extensions">extension modules</a> in <code>ext/modules.lock</code>, which <code>lingot serve</code> verifies.</td></tr>
 <tr><th><code>lingot explain &lt;app&gt; &lt;view|action&gt; [--json]</code></th><td>Shows the plan of a view or an action: indexes used, worst-case rows read.</td></tr>
 <tr><th><code>lingot access &lt;app&gt; [--json]</code></th><td>Returns the <a href="/docs/access/#review">review report</a>: rules, tables read and written, routes, exemptions, security settings, and the <a href="/docs/access/#guessed">views read by a guessed id</a> (<code>guessable</code>), each with its fix.</td></tr>
 <tr><th><code>lingot dev &lt;app&gt;</code></th><td>Serves the application and reloads it on every file change.</td></tr>
@@ -64,7 +64,7 @@ path = "data/notes.redb"
 <tr><th><code>[auth] password_min_length</code></th><td>8</td><td>Minimum password length (1 to 128).</td></tr>
 <tr><th><code>[auth] login_attempts_per_minute</code></th><td>10</td><td>Failed logins allowed per address and per client, over a sliding minute.</td></tr>
 <tr><th><code>[auth] signups_per_minute</code></th><td>300</td><td>Sign-ups allowed per client over a sliding minute.</td></tr>
-<tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from.</td></tr>
+<tr><th><code>[data] path</code></th><td><code>data/&lt;name&gt;.redb</code></td><td>Data file, relative to the folder the process is started from (not to the application's); <code>lingot serve</code> prints the full path at startup.</td></tr>
 <tr><th><code>[data] backup_dir</code></th><td><code>backups</code> next to the file</td><td>Where the server writes a hot backup.</td></tr>
 <tr><th><code>[uploads] max_file_bytes</code></th><td>2 MiB</td><td>Maximum size of an uploaded file (up to 32 MiB).</td></tr>
 <tr><th><code>[uploads] max_request_bytes</code></th><td>32 MiB</td><td>Largest upload read, then dropped, to bring the user back to the form with <code>file_too_large</code>; above it, 413 (1 to 256 MiB). A hard bound, never raised.</td></tr>

@@ -300,7 +300,7 @@ redirect_uri = "https://app.example.com/_lingot/oidc/google/callback"
 </ul>
 
 <h2 id="relire">Relire la sécurité</h2>
-<p><code>lingot access app</code> rend un rapport qui suffit à relire la sécurité sans ouvrir toute la source. Il commence par <code>review first</code> : unités <code>public</code>, vues ouvertes à tout compte et non bornées, vues lues par un identifiant deviné, écritures <code>unscoped</code>, parcours déclarés, colonnes dont une règle ne peut pas dépendre, réglages écartés du défaut.</p>
+<p><code>lingot access app</code> rend un rapport qui suffit à relire la sécurité sans ouvrir toute la source. Il commence par <code>review first</code> : unités <code>public</code>, vues ouvertes à tout compte et non bornées, vues lues par un identifiant deviné, vues qui lisent une table sans le prédicat que la plupart des autres vues lui appliquent (un <code>can_see</code> oublié), écritures <code>unscoped</code>, parcours déclarés, colonnes dont une règle ne peut pas dépendre, réglages écartés du défaut. La section <code>authority</code> donne une cause courte par colonne ; <code>--json</code> les garde toutes.</p>
 <ul>
 <li>Pour chaque vue et action : sa règle, les tables lues et écrites, ses routes (page, API, formulaire, <code>schedule</code>), ses dérogations, et pour une vue la ligne <code>scope</code>, qui dit ce qui lie les lignes rendues à l'appelant.</li>
 <li><code>scope</code> vaut <code>user</code> (bornée par une colonne de compte), <code>references</code>, <code>partial</code>, <code>conditional</code> ou <code>none</code>. Seul <code>user</code> est un constat ; les autres veulent dire « non prouvé par la forme de la requête » et demandent de lire la règle.</li>

@@ -22,4 +22,5 @@
 - `{{date x}}` : `date` ou `timestamp` en toutes lettres (« 2 mars 2027 à 09:00 », heure de `[server] timezone`), dans la langue de la requête avec `[i18n]` ; sinon nomme-la : `{{date x 'fr'}}` (codes : recette `traductions`). `{{x}}` reste ISO, pour `datetime=`. Pas dans un attribut.
 - `{{links x tag='/tag/' mention='/u/'}}` : le texte échappé, sauts de ligne en `<br>`, `#mot` et `@nom` (lettres, chiffres, `_`, hors milieu de mot) en `<a href="/tag/mot">`, mot en minuscules et encodé. Un préfixe suffit ; il commence par `/`. Rien d'autre n'est interprété (Markdown : recette `markdown`). Ni dans `<a>`, `<button>`, `<label>`, ni dans un attribut.
 - `<nav ui="tabs">` : Lingot pose `aria-current="page"` sur le lien dont le `href` (sans `?`) est le chemin de la page, même interpolé (`href="/u/{{u.handle}}/followers"`).
+- Une zone `lingot-live` va aussi dans un hôte `lingot-module`.
 - `ui="card"` empile ses enfants en colonne : une rangée (`class="flex gap-3"`) va sur un `<div>` enfant.

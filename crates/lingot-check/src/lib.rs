@@ -1150,6 +1150,7 @@ pub fn check(src: &SourceSet) -> Checked {
         ("policy", &["E0301"]),
         ("effect", &["E0802"]),
         ("extern", &["E0204"]),
+        ("columns", &["E0204"]),
     ];
     for (kind, codes) in consequences {
         if broken_kind(kind) {

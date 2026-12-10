@@ -982,3 +982,27 @@ Constats de stockage (G1, G2, M1, M2, m9 à m13) : traités à part, pas ici.
 - Trois essais changés délibérément (`client_modules.rs` de `lingot-check` et de `lingot-web`, `ui_stylesheet.rs`) : voir `docs/08-decisions.md`.
 - `lingot-actions` ne confine pas le code d'un module, et ne le peut pas : c'est dit, pas corrigé.
 - Le lecteur de JavaScript est une heuristique (expression régulière ou division) : il ne refuse jamais sur une lecture incertaine.
+
+## Banc n° 1 : frictions d'un agent neuf (10 décembre 2026)
+
+Un agent neuf a écrit un réseau social avec la seule documentation MCP : 15 minutes, 16 points, 588 lignes de `.lingot`. Quinze frictions relevées dans son rapport (`essais/banc-1/`). Décision : `docs/08-decisions.md`, même titre.
+
+**Fait et vérifié.**
+- 1 : `unscoped (t)` couvre un annuaire à colonne de compte sous `json_each` (ni `auth_user`, ni `public`) ; recette `mentions`.
+- 2 : erreurs identiques regroupées (texte, `--json`, MCP). Cas du banc : 20 erreurs, 9 865 octets pour une faute ; après, une faute répétée quatre fois tient en une cause, 618 octets.
+- 3, 4, 5 : messages (`extract`, icône inconnue, `bool` comparé).
+- 6 : `f is [not] null` sur un fichier ; onze points documentés ; chemin des données écrit au démarrage.
+- 7 à 10 : zéro faux et comparaisons d'ordre dans `{{#if}}`, `{{date}}`, onglet courant posé par Lingot, `{{> post p=post}}`.
+- 11 : `columns`. 14 : signalement d'une vue sans le prédicat des autres, section `authority` raccourcie. 15 : `{{links}}`.
+- 13 : recette `fil`.
+
+**Proposé, non fait** (chiffré dans la décision) : 12, bouton d'action sans rechargement dans une zone `lingot-live` ; 13, vue paginée sur jointure.
+
+**Mesures.** Application du banc : 588 → 539 lignes de `.lingot`, gabarits 361 → 361, script de vérification du banc 59 sur 59. `spec.md` : 19 496 → 19 497 octets (plafond 19 500). Ressources MCP : 54 → 58.
+
+**Écarts.**
+- Cinq fichiers d'essais changés délibérément (règles levées : `unscoped` sous `json_each`, `is null` sur un fichier, `aria-current` des onglets, format de `lingot_check`) : liste dans la décision.
+- « Zéro est faux » change une règle de gabarit publiée ; un seul gabarit du dépôt testait un entier, sans changement de rendu.
+- Le signalement des vues sans prédicat est syntaxique : il ne lit pas un prédicat appelé dans un `exists` ou par une autre fonction.
+
+**Questions ouvertes.** Lever le refus de `ui="form"` dans une zone en direct (une journée) ? Une vue lue par une autre vue, au-delà de `columns` ?

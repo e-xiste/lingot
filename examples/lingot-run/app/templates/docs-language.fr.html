@@ -74,6 +74,7 @@ view note_detail(note_id id) returns one as
 <li>Lignes imbriquées par <code>array(select ...) as nom</code> ; total par ligne par <code>(select count(*) from ... where x.parent_id = p.id) as nom</code>.</li>
 <li><code>order by</code> : colonnes, expressions ou alias, <code>asc</code>, <code>desc</code>, <code>nulls first</code>, <code>nulls last</code>. Un tri qu'aucun index ne sert se fait en mémoire et exige <code>limit</code>.</li>
 <li>Refusés : <code>distinct</code>, <code>union</code>, <code>with</code>, <code>having</code>, <code>like</code>, le fenêtrage.</li>
+<li>Colonnes reprises par plusieurs vues : <code>columns card(p, a) as p.id, p.body, a.handle;</code> se déclare une fois, puis <code>select card(p, a), ...</code> la recopie dans chaque vue, avec les alias de table de cette vue. La vue est vérifiée comme si les colonnes y étaient écrites.</li>
 </ul>
 <div class="callout"><p><strong>Jamais de parcours complet.</strong> Chaque table doit être atteinte par une égalité sur un paramètre, sur <code>session.user_id</code> ou sur une colonne de jointure. Une vue qui lirait toute une table ne compile pas, sauf à le déclarer par <a href="/docs/data/#requetes"><code>scan (...)</code></a>. <code>lingot explain</code> montre le plan retenu, et une lecture de plus de 200 000 lignes s'arrête à l'exécution (<a href="/docs/data/#budgets">budgets</a>).</p></div>
 
@@ -223,7 +224,7 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 </ul>
 
 <h2 id="gabarits">Gabarits</h2>
-<p>Du HTML avec quatre constructions : <code>&#123;&#123;chemin&#125;&#125;</code>, <code>&#123;&#123;#if&#125;&#125;</code>, <code>&#123;&#123;#each&#125;&#125;</code> et <code>&#123;&#123;&gt; nom&#125;&#125;</code> pour inclure <code>templates/_nom.html</code>.</p>
+<p>Du HTML avec quatre constructions : <code>&#123;&#123;chemin&#125;&#125;</code>, <code>&#123;&#123;#if&#125;&#125;</code>, <code>&#123;&#123;#each&#125;&#125;</code> et <code>&#123;&#123;&gt; nom&#125;&#125;</code> pour inclure <code>templates/_nom.html</code>. Deux mises en forme s'y ajoutent : <code>&#123;&#123;date x&#125;&#125;</code> et <code>&#123;&#123;links x&#125;&#125;</code>.</p>
 {{#code html}}
 <h1>{{notebook.name}}</h1>
 
@@ -248,7 +249,10 @@ expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 2
 {{/code}}
 <ul>
 <li>Chemins : les noms des <code>load</code>, <code>params.&lt;nom&gt;</code>, <code>session.user_id</code>, <code>request.path</code>, <code>request.target</code> (le chemin et sa chaîne de requête), <code>request.section</code> (le premier segment de l'adresse de la page, sans la langue : <code>docs</code> sur <code>/en/docs/access/</code>) et <code>request.url</code> (l'adresse absolue sur <code>[seo] origin</code>). Une vue <code>returns one</code> est un objet (<code>&#123;&#123;note.title&#125;&#125;</code>) ; toute autre porte ses lignes dans <code>rows</code>, et une vue paginée son <code>next_cursor</code>.</li>
-<li>Conditions de <code>&#123;&#123;#if&#125;&#125;</code> : un chemin (faux si <code>null</code>, <code>false</code>, vide), <code>==</code>, <code>!=</code>, <code>and</code>, <code>or</code>, <code>not</code>. Pas de <code>&lt;</code> ni de <code>&gt;</code> : projetez le drapeau dans la vue.</li>
+<li>Conditions de <code>&#123;&#123;#if&#125;&#125;</code> : un chemin (faux si <code>null</code>, <code>false</code>, zéro, vide), <code>==</code>, <code>!=</code>, <code>and</code>, <code>or</code>, <code>not</code>, et <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> sur les nombres et les dates (<code>&#123;&#123;#if cart.count &gt; 0&#125;&#125;</code>).</li>
+<li>Un partiel lit les chargements et les variables de boucle de la page qui l'inclut. <code>&#123;&#123;&gt; post p=post&#125;&#125;</code> lui donne une ligne sous le nom qu'il lit : un chargement <code>returns one</code> ou une variable de boucle. Le même partiel sert ainsi une liste et une page de détail.</li>
+<li><code>&#123;&#123;date x&#125;&#125;</code> écrit une date ou un instant en toutes lettres (« 2 mars 2027 à 09:00 »), dans la langue de la requête. Sans <code>[i18n]</code>, la langue se nomme : <code>&#123;&#123;date x 'fr'&#125;&#125;</code>. <code>&#123;&#123;x&#125;&#125;</code> reste la forme ISO, pour l'attribut <code>datetime</code>.</li>
+<li><code>&#123;&#123;links x tag='/tag/' mention='/u/'&#125;&#125;</code> écrit un texte échappé où chaque <code>#mot</code> et chaque <code>@nom</code> devient un lien vers l'adresse donnée. Rien d'autre n'est interprété : le texte d'un utilisateur ne produit ni Markdown ni HTML.</li>
 <li>Toute valeur est échappée. Il n'existe aucune construction pour sortir du HTML brut. <code>&lt;script&gt;</code> et les attributs <code>on*</code> sont refusés à la compilation, comme toute interpolation dans <code>&lt;style&gt;</code>, <code>&lt;meta&gt;</code> (sauf le <code>content</code> de <code>&lt;meta name="description"&gt;</code>), <code>&lt;base&gt;</code> ou une animation SVG (<code>&lt;set&gt;</code>, <code>&lt;animate&gt;</code>...), qui pourrait réécrire un lien, et dans les attributs SVG qui acceptent <code>url(...)</code> (<code>fill</code>, <code>stroke</code>, <code>filter</code>, <code>mask</code>, <code>clip-path</code>, <code>cursor</code>, <code>marker-*</code>).</li>
 <li>Un attribut d'URL (<code>href</code>, <code>src</code>..., SVG et MathML compris : <code>&lt;use href&gt;</code>, <code>xlink:href</code>) commence par <code>/</code>, <code>?</code> ou <code>#</code> ; chaque valeur interpolée y est encodée.</li>
 <li>Un formulaire <code>lingot-action</code> reçoit de Lingot sa méthode, sa cible et son jeton CSRF. Chaque champ correspond à un paramètre de l'action, vérifié à la compilation. Succès : vers <code>lingot-then</code> (par défaut, la page courante), ou vers le <code>redirect</code> rendu par l'action.</li>
@@ -368,7 +372,7 @@ download "/attachments/{id}" (id id) from attachment_file(id => :id);
 <ul>
 <li>Les règles d'accès de l'action et de la vue, obligatoires, sont omises de cet extrait.</li>
 <li>Un fichier arrive par un formulaire, dans un champ <code>&lt;input type="file"&gt;</code>. Le type est reconnu au contenu, jamais au nom. Une action dont chaque paramètre <code>file</code> est facultatif (<code>photo file = null</code>) s'expose aussi en API : la même action sert la page, qui envoie la photo, et l'API, qui ne l'envoie jamais (un champ JSON <code>photo</code> est refusé, 400 <code>invalid_param</code>).</li>
-<li><code>file_name</code>, <code>file_size</code> et <code>file_type</code> sont les seules lectures possibles d'un fichier dans une requête.</li>
+<li><code>file_name</code>, <code>file_size</code>, <code>file_type</code> et <code>f is [not] null</code> (« y a-t-il un fichier ? ») sont les seules lectures possibles d'un fichier dans une requête.</li>
 <li><code>download</code> sert le fichier en pièce jointe, sous la règle d'accès de la vue. Il n'est jamais affiché comme une page.</li>
 <li>2 Mio par fichier par défaut ; <code>[uploads] max_file_bytes</code> change la limite. Un fichier plus gros ramène au formulaire avec <code>file_too_large</code>, dans la mise en page, le texte saisi réécrit. Au-delà de <code>[uploads] max_request_bytes</code> (32 Mio), ou sans jeton de formulaire valide, la réponse est 413.</li>
 </ul>

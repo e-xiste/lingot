@@ -48,6 +48,7 @@ const KEYWORDS: &[&str] = &[
     "action",
     "policy",
     "predicate",
+    "columns",
     "expose",
     "render",
     "layout",

@@ -83,6 +83,10 @@ claude mcp add lingot -- /path/to/lingot mcp
 <tr><th><code>historique</code></th><td>History of a row and its authors: <code>with history</code>.</td></tr>
 <tr><th><code>recherche</code></th><td>Full-text search: <code>matches(...)</code>, rank.</td></tr>
 <tr><th><code>geo</code></th><td>Search by distance and by map rectangle.</td></tr>
+<tr><th><code>gabarits</code></th><td>A partial that takes a row, dates in words, <code>#word</code> and <code>@name</code> links, comparisons, current tab.</td></tr>
+<tr><th><code>fonctions</code></th><td>Built-in functions, the type each returns, reserved names.</td></tr>
+<tr><th><code>mentions</code></th><td>Notify the accounts named in a JSON array.</td></tr>
+<tr><th><code>fil</code></th><td>Paged news feed, written at publication; columns shared with <code>columns</code>.</td></tr>
 </tbody>
 </table>
 </div>
@@ -92,7 +96,7 @@ claude mcp add lingot -- /path/to/lingot mcp
 <table>
 <thead><tr><th>Tool</th><th>Arguments</th><th>Role</th></tr></thead>
 <tbody>
-<tr><th><code>lingot_check</code></th><td><code>path</code></td><td>Checks the source. Returns <code>{ok, total, errors}</code>: at most 20 errors, each with a code, a position and a <code>fix</code> field; <code>total</code> counts them all.</td></tr>
+<tr><th><code>lingot_check</code></th><td><code>path</code></td><td>Checks the source. Returns <code>{ok, total, causes, errors}</code>: at most 20 causes, each with a code, a position and a <code>fix</code> field. A repeated mistake is returned once, its other positions in <code>also</code>; <code>total</code> counts every error.</td></tr>
 <tr><th><code>lingot_explain</code></th><td><code>path</code>, <code>view</code></td><td>Shows the plan of a view: steps, indexes used, worst-case rows read (<code>null</code> when it depends on the data).</td></tr>
 <tr><th><code>lingot_access</code></th><td><code>path</code></td><td>The review report: for every view and action, its rule, the tables read and written, its exemptions, what ties its rows to the caller, its routes; then the predicates, the routes and the security settings.</td></tr>
 <tr><th><code>lingot_dev</code></th><td><code>path</code>, <code>command</code> (<code>start</code>, <code>stop</code>, <code>status</code>)</td><td>Serves the application and reloads it on every change, to try it over HTTP. One server per session. Returns the address, the data file path and the last error.</td></tr>
