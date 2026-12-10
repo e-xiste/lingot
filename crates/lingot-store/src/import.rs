@@ -673,9 +673,22 @@ fn load_file(
         size: spooled.size,
         owner: 0,
     };
-    crate::objects::link(w, reference, f, &crate::objects::Quota::default(), true).map_err(|e| match e {
+    // Rapport n° 59, m4 : le quota de l'application vaut aussi pour un
+    // import (celui d'un compte, non : un fichier importé n'est à personne).
+    let quota = crate::objects::Quota {
+        max_bytes: w.quota().max_bytes,
+        max_account_bytes: None,
+    };
+    crate::objects::link(w, reference, f, &quota, true).map_err(|e| match e {
         crate::objects::LinkError::Store(e) => ImportError(e.0),
-        _ => ImportError("quota".into()),
+        _ => at(
+            "import_quota",
+            &format!(
+                "the imported files exceed `[storage] max_bytes` ({} bytes)",
+                quota.max_bytes.unwrap_or(0)
+            ),
+            "raise `[storage] max_bytes` in `lingot.toml`, or import fewer files; nothing was imported",
+        ),
     })?;
     w.put_raw(TREE_META, FILE_COUNTER, &files.next.to_le_bytes())?;
     Ok(Value::File(Box::new(FileValue {

@@ -89,6 +89,61 @@ const BODY_GRACE: Duration = Duration::from_secs(30);
 const BODY_MIN_RATE: u64 = 64 * 1024;
 
 /// Un fichier reçu à ranger dans le magasin d'objets.
+/// Pourquoi la réception d'un formulaire à fichier s'arrête.
+enum Spooling {
+    /// 408, 413, 503 : bornes et délais du corps.
+    Status(StatusCode),
+    /// Le découpeur refuse le corps (disque, forme, jeton).
+    Refused(multipart::Refusal),
+}
+
+/// Les objets rangés pour une action, tenus jusqu'à sa fin. Rapport n° 59,
+/// G2 : un objet créé par cet envoi et que rien ne référence à la fin
+/// (action refusée ou défaite, action qui n'a rien écrit) est retiré tout
+/// de suite, pas une heure plus tard par le ramasse-miettes.
+struct Placed {
+    store: Arc<Store>,
+    items: Vec<(lingot_store::objects::Hold, bool)>,
+}
+
+impl Placed {
+    fn clear(store: &Store, items: Vec<(lingot_store::objects::Hold, bool)>) {
+        let objects = store.objects();
+        for (hold, fresh) in items {
+            if !fresh {
+                continue;
+            }
+            if let Err(e) = lingot_store::objects::discard(store, &*objects, hold) {
+                eprintln!("lingot: cannot remove an unreferenced object: {e}");
+            }
+        }
+    }
+
+    /// L'action est finie : rend les places, et retire ce qui est resté sans
+    /// référence.
+    async fn settle(mut self) {
+        let items = std::mem::take(&mut self.items);
+        if items.iter().any(|(_, fresh)| *fresh) {
+            let store = self.store.clone();
+            let _ = tokio::task::spawn_blocking(move || Placed::clear(&store, items)).await;
+        }
+    }
+}
+
+impl Drop for Placed {
+    /// Sortie avant la fin de l'action (refus, client parti) : même retrait,
+    /// sans l'attendre.
+    fn drop(&mut self) {
+        let items = std::mem::take(&mut self.items);
+        if items.iter().any(|(_, fresh)| *fresh)
+            && let Ok(rt) = tokio::runtime::Handle::try_current()
+        {
+            let store = self.store.clone();
+            rt.spawn_blocking(move || Placed::clear(&store, items));
+        }
+    }
+}
+
 enum Placing {
     /// Reçu en flux sur le disque.
     Spooled(lingot_store::objects::Spooled),
@@ -349,6 +404,8 @@ pub struct App {
     /// Budget de mémoire des envois de fichiers en cours
     /// (`upload_budget_kib`), par envoyeur (compte, sinon client).
     uploads: crate::uploads::Uploads,
+    /// Téléchargements de fichiers en cours (rapport n° 59, G3).
+    downloads: Arc<crate::serve::Downloads>,
     /// `LINGOT_READS=blocking` : lectures en section bloquante (mesure).
     block_reads: bool,
     /// Nombre de rechargements appliqués (mode `dev`).
@@ -1305,6 +1362,7 @@ fn object_response(
     image: bool,
     shared: bool,
     head: bool,
+    slot: impl FnOnce() -> Option<crate::serve::Slot>,
 ) -> Resp {
     let etag = format!("\"{}\"", lingot_store::objects::hex(&sha));
     let fresh = etag_matches(headers, &etag);
@@ -1373,9 +1431,31 @@ fn object_response(
     if head || len == 0 {
         return r;
     }
-    let rx = crate::serve::stream(source, sha, size, start, len);
+    // Un corps va partir : une place parmi les téléchargements en cours de
+    // ce client et de ce compte (rapport n° 59, G3), tenue jusqu'à sa fin.
+    let slot = match &source {
+        crate::serve::Source::Store(_) => match slot() {
+            Some(s) => Some(s),
+            None => return downloads_busy(),
+        },
+        crate::serve::Source::Memory(_) => None,
+    };
+    let rx = crate::serve::stream(source, sha, size, start, len, slot);
     r.extensions_mut().insert(crate::csv::Streamed::new(rx));
     r
+}
+
+/// Trop de téléchargements en cours pour ce client, ce compte ou ce
+/// serveur : 503 `busy`.
+fn downloads_busy() -> Resp {
+    let mut resp = error_why(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "busy",
+        "too many files are being downloaded at once by this client or this account: retry in a few seconds",
+    );
+    resp.headers_mut()
+        .insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+    resp
 }
 
 /// Paramètres d'une route `GET` : segments du chemin, puis chaîne de requête.
@@ -2135,6 +2215,7 @@ impl App {
             limiter: Mutex::new(LoginLimiter::default()),
             ref_limiter: Mutex::new(ReferenceLimiter::default()),
             uploads: crate::uploads::Uploads::new(upload_budget),
+            downloads: crate::serve::Downloads::new(),
             block_reads: std::env::var("LINGOT_READS").as_deref() == Ok("blocking"),
             reloads: std::sync::atomic::AtomicU64::new(0),
             dev,
@@ -3612,7 +3693,9 @@ impl App {
             }
             Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
         };
-        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head)
+        let downloads = &self.downloads;
+        let slot = || downloads.start(client.user, peer);
+        object_response(&file, source, sha, size, headers, dl.image, dl.shared, head, slot)
     }
 
     /// Interface riche, tranche 3 (10 décembre 2026) : les lignes que la
@@ -3881,8 +3964,8 @@ impl App {
         hard: usize,
         admit: impl FnOnce(&[u8]) -> bool,
         upload: &mut crate::uploads::Upload<'_>,
-        splitter: &mut multipart::Splitter<F>,
-    ) -> Result<bool, StatusCode> {
+        splitter: &mut multipart::Splitter<'_, F>,
+    ) -> Result<bool, Spooling> {
         let keep = keep.min(hard);
         let announced = req
             .headers()
@@ -3890,7 +3973,7 @@ impl App {
             .and_then(|v| v.to_str().ok())
             .and_then(|v| v.parse::<u64>().ok());
         if announced.is_some_and(|n| n > hard as u64) {
-            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+            return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE));
         }
         let started = tokio::time::Instant::now();
         let allowed = |n: u64| BODY_GRACE + Duration::from_secs(n / BODY_MIN_RATE);
@@ -3900,39 +3983,44 @@ impl App {
         let mut total = 0usize;
         let mut admit = Some(admit);
         if upload.grow(0).await.is_err() {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
+            return Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE));
         }
         loop {
             let now = tokio::time::Instant::now();
             let until = deadline.min(crate::uploads::too_slow_after(started, total));
             let wait = BODY_IDLE.min(until.saturating_duration_since(now));
             match tokio::time::timeout(wait, body.frame()).await {
-                Err(_) => return Err(StatusCode::REQUEST_TIMEOUT),
+                Err(_) => return Err(Spooling::Status(StatusCode::REQUEST_TIMEOUT)),
                 Ok(None) => {
                     if let Some(phase) = phase {
                         phase.received();
                     }
                     return Ok(total > keep);
                 }
-                Ok(Some(Err(_))) => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+                Ok(Some(Err(_))) => return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE)),
                 Ok(Some(Ok(frame))) => {
                     let Ok(data) = frame.into_data() else { continue };
                     let before = total;
                     total += data.len();
                     if before < keep {
                         let kept = (keep - before).min(data.len());
-                        if splitter.feed(&data[..kept]).is_err() {
-                            return Err(StatusCode::INSUFFICIENT_STORAGE);
+                        // Un refus arrête la lecture : rien de plus n'est
+                        // reçu ni écrit (rapport n° 59, G1).
+                        splitter.feed(&data[..kept]).map_err(Spooling::Refused)?;
+                        // Octets en attente de l'envoyeur, tous envois
+                        // confondus (rapport n° 59, G2).
+                        if !upload.spooled(splitter.file_bytes()) {
+                            return Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE));
                         }
                         if upload.grow(splitter.skeleton.len()).await.is_err() {
-                            return Err(StatusCode::SERVICE_UNAVAILABLE);
+                            return Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE));
                         }
                     }
                     if total > keep
                         && let Some(admit) = admit.take()
                     {
                         if !admit(&splitter.skeleton) {
-                            return Err(StatusCode::PAYLOAD_TOO_LARGE);
+                            return Err(Spooling::Status(StatusCode::PAYLOAD_TOO_LARGE));
                         }
                         deadline = started + allowed(announced.unwrap_or(hard as u64));
                     }
@@ -3946,7 +4034,7 @@ impl App {
     /// ramasse-miettes ne retire pas l'objet avant que l'action qui le
     /// référence soit validée ou défaite (la place est rendue en lâchant la
     /// valeur rendue).
-    async fn place(&self, what: Placing) -> Result<lingot_store::objects::Hold, String> {
+    async fn place(&self, what: Placing) -> Result<(lingot_store::objects::Hold, bool), String> {
         let sha = match &what {
             Placing::Spooled(s) => s.sha,
             Placing::Bytes(sha, _) => *sha,
@@ -3959,13 +4047,19 @@ impl App {
             tokio::time::sleep(Duration::from_millis(5)).await;
         };
         let objects = self.store.objects();
-        let done = tokio::task::spawn_blocking(move || match what {
-            Placing::Spooled(s) => s.place(&*objects),
-            Placing::Bytes(sha, bytes) => objects.put_bytes(&sha, &bytes),
+        let done = tokio::task::spawn_blocking(move || {
+            // Neuf : créé par cet envoi, donc retiré si rien ne le référence
+            // à la fin (`Placed::settle`).
+            let fresh = matches!(objects.size(&sha), Ok(None));
+            match what {
+                Placing::Spooled(s) => s.place(&*objects),
+                Placing::Bytes(sha, bytes) => objects.put_bytes(&sha, &bytes),
+            }
+            .map(|_| fresh)
         })
         .await;
         match done {
-            Ok(Ok(())) => Ok(hold),
+            Ok(Ok(fresh)) => Ok((hold, fresh)),
             Ok(Err(e)) => Err(format!("cannot store a received file: {e}")),
             Err(e) => Err(format!("cannot store a received file: {e}")),
         }
@@ -4597,9 +4691,29 @@ impl App {
                 max_file
             }
         };
+        // Rapport n° 59, G2 : un fichier plus grand que le quota de
+        // l'application, ou que celui du compte, ne sera jamais admis ; il
+        // n'est ni reçu ni écrit au-delà. Le compte exact (ce que le compte
+        // et l'application ont déjà, ce que l'action retire) se fait dans la
+        // transaction. Une image à réduire garde sa borne d'entrée : c'est
+        // l'image réduite qui est rangée.
+        let quota = self.store.quota();
+        let quota_cap = [
+            quota.max_bytes,
+            quota.max_account_bytes.filter(|_| client.user.is_some()),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        let file_limit = |i: usize| match quota_cap {
+            Some(cap) if action.image_side(i).is_none() => {
+                file_bound(i).min(usize::try_from(cap).unwrap_or(usize::MAX))
+            }
+            _ => file_bound(i),
+        };
         let bounds: Vec<usize> = (0..action.params.len())
             .filter(|&i| action.params[i].ty == ColType::File)
-            .map(file_bound)
+            .map(file_limit)
             .collect();
         let files_bytes: usize = bounds.iter().sum();
         let per_file = bounds.iter().copied().max().unwrap_or(max_file);
@@ -4649,9 +4763,19 @@ impl App {
                     .params
                     .iter()
                     .position(|p| p.ty == ColType::File && p.name == name)
-                    .map(|i| file_bound(i) as u64)
+                    .map(|i| file_limit(i) as u64)
             };
-            let mut splitter = multipart::Splitter::new(b, objects.spool_dir(), limit_of);
+            // Le jeton CSRF, quand il précède le fichier (ce qu'envoie le
+            // formulaire d'une page) : jugé avant d'écrire un octet sur le
+            // disque. Placé après, il est jugé à la fin, comme avant.
+            let gate: multipart::Gate = Box::new(|start: &[u8]| {
+                let (parts, _) = multipart::parse_prefix(start, b, max_parts).ok()?;
+                let csrf = parts.iter().find(|p| p.name == "_csrf" && p.filename.is_none())?;
+                Some(self.csrf_ok(binding, csrf.data))
+            });
+            let mut splitter = multipart::Splitter::new(b, objects.spool_dir(), limit_of)
+                .max_parts(max_parts)
+                .gate(gate);
             match Self::body_spooled(
                 req,
                 keep,
@@ -4667,15 +4791,21 @@ impl App {
                     spooled = std::mem::take(&mut splitter.files);
                     Bytes::from(std::mem::take(&mut splitter.skeleton))
                 }
-                Err(StatusCode::SERVICE_UNAVAILABLE) => return uploads_busy(),
-                Err(StatusCode::INSUFFICIENT_STORAGE) => {
+                Err(Spooling::Status(StatusCode::SERVICE_UNAVAILABLE)) => return uploads_busy(),
+                Err(Spooling::Refused(multipart::Refusal::Io(_))) => {
                     return error_why(
                         StatusCode::SERVICE_UNAVAILABLE,
                         "storage",
                         "the server cannot write the file it receives (disk full or not writable): retry later",
                     );
                 }
-                Err(s) => {
+                Err(Spooling::Refused(multipart::Refusal::Malformed(why))) => {
+                    return error_why(StatusCode::BAD_REQUEST, "bad_body", why);
+                }
+                Err(Spooling::Refused(multipart::Refusal::Denied)) => {
+                    return error_why(StatusCode::FORBIDDEN, "csrf", CSRF_HINT);
+                }
+                Err(Spooling::Status(s)) => {
                     return error_why(
                         s,
                         body_code(s),
@@ -4918,11 +5048,15 @@ impl App {
             if let Some(resp) = verdict() {
                 return resp;
             }
-            let bound = action
-                .params
-                .iter()
-                .position(|p| p.name == *name)
-                .map_or(max_file, file_bound);
+            let rank = action.params.iter().position(|p| p.name == *name);
+            let bound = rank.map_or(max_file, file_bound);
+            if let Some(limit) = rank.map(file_limit).filter(|l| *l < bound) {
+                return fail(
+                    "quota_exceeded",
+                    Some(name),
+                    &format!("field `{name}`: more than {limit} bytes, the storage quota"),
+                );
+            }
             return fail(
                 "file_too_large",
                 Some(name),
@@ -4945,12 +5079,13 @@ impl App {
         for (i, def) in action.params.iter().enumerate() {
             if nfiles > 0 && def.ty == ColType::File {
                 let max_file = file_bound(i);
+                let limit = file_limit(i) as u64;
                 let part = files.iter().find(|p| p.name == def.name);
                 // Champ laissé vide par le navigateur : ni nom ni octet.
                 let part = part.filter(|p| !(size_of(p) == 0 && p.filename.as_deref() == Some("")));
                 let faulty = match part {
                     None => def.required,
-                    Some(p) => size_of(p) == 0 || size_of(p) > max_file as u64,
+                    Some(p) => size_of(p) == 0 || size_of(p) > limit,
                 };
                 if faulty && let Some(resp) = verdict() {
                     return resp;
@@ -4976,6 +5111,17 @@ impl App {
                             "file_too_large",
                             Some(&def.name),
                             &format!("field `{}`: {} bytes, the limit is {max_file}", def.name, size_of(p)),
+                        );
+                    }
+                    Some(p) if size_of(p) > limit => {
+                        return fail(
+                            "quota_exceeded",
+                            Some(&def.name),
+                            &format!(
+                                "field `{}`: {} bytes, the storage quota is {limit}",
+                                def.name,
+                                size_of(p)
+                            ),
                         );
                     }
                     Some(p) => {
@@ -5013,7 +5159,10 @@ impl App {
         }
         // Places des objets que l'action va référencer : le ramasse-miettes
         // ne les retire pas avant la fin de l'action.
-        let mut holds: Vec<lingot_store::objects::Hold> = Vec::new();
+        let mut placed = Placed {
+            store: self.store.clone(),
+            items: Vec::new(),
+        };
         let mut take_spooled = |name: &str| spooled.iter_mut().find(|s| s.name == name).and_then(|s| s.done.take());
         for (i, part, side) in to_reduce {
             let name = &action.params[i].name;
@@ -5039,7 +5188,7 @@ impl App {
                     let size = bytes.len() as u64;
                     let kind = lingot_store::FileKind::sniff(&bytes);
                     match self.place(Placing::Bytes(sha, bytes)).await {
-                        Ok(h) => holds.push(h),
+                        Ok(h) => placed.items.push(h),
                         Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
                     }
                     params[i] = Value::File(Box::new(FileValue::placed(&original, sha, size, kind)));
@@ -5078,7 +5227,7 @@ impl App {
             };
             let (sha, size, kind) = (s.sha, s.size, s.kind);
             match self.place(Placing::Spooled(s)).await {
-                Ok(h) => holds.push(h),
+                Ok(h) => placed.items.push(h),
                 Err(e) => return internal(error_page(StatusCode::INTERNAL_SERVER_ERROR), &e),
             }
             params[i] = Value::File(Box::new(FileValue::placed(
@@ -5102,8 +5251,8 @@ impl App {
             .await;
         trace.exec_us = started.elapsed().as_micros() as u64;
         // L'action est validée ou défaite : ses objets sont référencés, ou
-        // le ramasse-miettes peut les prendre.
-        drop(holds);
+        // retirés tout de suite s'ils étaient neufs.
+        placed.settle().await;
         match outcome {
             Ok(written) => {
                 // L'action décide de la suite si elle rend `redirect` (non

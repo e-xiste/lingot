@@ -9,7 +9,7 @@ use std::process::ExitCode;
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file>\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
+        "usage:\n  lingot check <app> [--json]\n  lingot explain <app> <view|action> [--json]\n  lingot access <app> [--json]\n  lingot dev <app>\n  lingot serve <app> [--takeover]\n  lingot migrate <app> [--dry-run]\n  lingot import <app> --dir <folder>\n  lingot export <app> <folder>\n  lingot backup <app> <file> [--skip-damaged]\n  lingot restore <app> <file>\n  lingot verify-backup <file>\n  lingot storage <app> [gc|verify] [--deep]\n  lingot monitor <app> [--json]\n  lingot logs <app> [--follow] [--json] [--level=warn] [--kind=request|job|server] [--route=..] [--status=5xx] [--since=1h] [--id=..] [--q=..] [--limit=50]\n  lingot mcp"
     );
     ExitCode::from(2)
 }
@@ -214,7 +214,7 @@ fn main() -> ExitCode {
         ["migrate", app] => migrate(app, args.iter().any(|a| a == "--dry-run")),
         ["import", app, dir] if args.iter().any(|a| a == "--dir") => import(app, dir),
         ["export", app, folder] => backup::export(app, folder),
-        ["backup", app, file] => backup::backup(app, file),
+        ["backup", app, file] => backup::backup(app, file, args.iter().any(|a| a == "--skip-damaged")),
         ["restore", app, file] => backup::restore(app, file),
         ["verify-backup", file] => backup::verify(file),
         ["storage", app] => storage(app, "", false),
@@ -401,15 +401,25 @@ fn storage(app: &str, what: &str, deep: bool) -> ExitCode {
             "verify" => {
                 let r = store.read().map_err(|e| e.to_string())?;
                 let (n, damaged) = lingot_store::objects::verify(&r, &*objects, deep).map_err(|e| e.to_string())?;
+                // Rapport n° 59, M2 : la table et la ligne de chaque objet,
+                // pour que l'exploitant sache quoi restaurer ou retirer.
+                let shas: Vec<_> = damaged.iter().map(|d| d.sha).collect();
+                let holders = lingot_store::objects::holders(&r, &program.schema, &shas).map_err(|e| e.to_string())?;
                 for d in &damaged {
                     eprintln!(
-                        "lingot: object {} is {}",
+                        "lingot: object {} is {}{}",
                         lingot_store::objects::hex(&d.sha),
                         if d.missing {
                             "missing"
                         } else {
                             "damaged (size or SHA-256 differs)"
-                        }
+                        },
+                        backup::held_by(holders.get(&d.sha).map_or(&[][..], |h| h.as_slice()))
+                    );
+                }
+                if !damaged.is_empty() {
+                    eprintln!(
+                        "  fix: `lingot restore {app} <backup>` of an earlier backup puts a damaged object back; `lingot backup {app} <file> --skip-damaged` writes a backup without it"
                     );
                 }
                 println!(

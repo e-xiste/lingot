@@ -33,7 +33,10 @@ mod uploads;
 pub mod writer;
 
 use app::{App, Live};
-pub use backup::{MONITOR_REQUEST, REQUEST as BACKUP_REQUEST, TICKET_REQUEST, socket_path as backup_socket_path};
+pub use backup::{
+    MONITOR_REQUEST, REQUEST as BACKUP_REQUEST, REQUEST_SKIP as BACKUP_REQUEST_SKIP, TICKET_REQUEST,
+    socket_path as backup_socket_path,
+};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -168,6 +171,11 @@ pub fn open_store(program: &Program) -> Result<Store, String> {
         }
     })?;
     store.set_objects(objects, storage_quota(program));
+    // Restes d'un arrêt brutal pendant un envoi (rapport n° 59, m5).
+    let swept = lingot_store::objects::sweep_spools(store.objects().spool_dir());
+    if swept > 0 {
+        eprintln!("lingot: removed {swept} upload file(s) left by a stopped process");
+    }
     Ok(store)
 }
 
@@ -675,12 +683,111 @@ impl Phases {
     }
 }
 
+/// Délai d'inactivité d'écriture d'une connexion (rapport n° 59, G3) : un
+/// client qui ne lit plus rien de sa réponse pendant ce temps est coupé, et
+/// ce que sa réponse tenait (morceaux d'un fichier, place de téléchargement)
+/// est rendu.
+pub const WRITE_IDLE: Duration = Duration::from_secs(30);
+
+/// Une connexion dont une écriture en attente depuis `idle` échoue
+/// (`TimedOut`) : hyper ferme alors la connexion. Le délai ne court que
+/// pendant qu'une écriture attend le client ; une connexion au repos, ou
+/// qui reçoit, n'est pas concernée.
+pub(crate) struct IdleWrite<S> {
+    io: S,
+    idle: Duration,
+    timer: Option<std::pin::Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<S> IdleWrite<S> {
+    pub(crate) fn new(io: S, idle: Duration) -> IdleWrite<S> {
+        IdleWrite { io, idle, timer: None }
+    }
+
+    fn watch<T>(
+        &mut self,
+        cx: &mut std::task::Context<'_>,
+        r: std::task::Poll<std::io::Result<T>>,
+    ) -> std::task::Poll<std::io::Result<T>> {
+        use std::future::Future;
+        use std::task::Poll;
+        match r {
+            Poll::Ready(x) => {
+                self.timer = None;
+                Poll::Ready(x)
+            }
+            Poll::Pending => {
+                let idle = self.idle;
+                let timer = self.timer.get_or_insert_with(|| Box::pin(tokio::time::sleep(idle)));
+                match timer.as_mut().poll(cx) {
+                    Poll::Ready(()) => {
+                        self.timer = None;
+                        Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()))
+                    }
+                    Poll::Pending => Poll::Pending,
+                }
+            }
+        }
+    }
+}
+
+impl<S: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for IdleWrite<S> {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<S: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for IdleWrite<S> {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let r = std::pin::Pin::new(&mut self.io).poll_write(cx, buf);
+        self.watch(cx, r)
+    }
+
+    fn poll_write_vectored(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        let r = std::pin::Pin::new(&mut self.io).poll_write_vectored(cx, bufs);
+        self.watch(cx, r)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let r = std::pin::Pin::new(&mut self.io).poll_flush(cx);
+        self.watch(cx, r)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        let r = std::pin::Pin::new(&mut self.io).poll_shutdown(cx);
+        self.watch(cx, r)
+    }
+}
+
 /// Sert une connexion (en clair ou déchiffrée) jusqu'à sa fin, ou jusqu'à
 /// l'arrêt : la requête en cours reçoit sa réponse dans le délai.
 async fn connection<S>(io: S, c: Conn)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    let io = IdleWrite::new(io, WRITE_IDLE);
     let mut stopping = c.app.stopping.subscribe();
     let phase = Arc::new(Phase(AtomicU8::new(FRESH), tokio::sync::Notify::new()));
     c.phases.add(&phase);
@@ -2004,5 +2111,47 @@ async fn serve_all(
                 };
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod r59_tests {
+    use super::IdleWrite;
+    use std::time::{Duration, Instant};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// Rapport n° 59, G3 : une écriture que personne ne lit échoue après le
+    /// délai d'inactivité ; un lecteur lent mais vivant n'est pas coupé.
+    #[tokio::test]
+    async fn a_write_nobody_reads_times_out() {
+        let (a, mut b) = tokio::io::duplex(1024);
+        let mut w = IdleWrite::new(a, Duration::from_millis(100));
+        // Ce qui tient dans le tampon part sans attendre.
+        w.write_all(&[1u8; 512]).await.unwrap();
+        let started = Instant::now();
+        let err = w.write_all(&[2u8; 4096]).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+        let took = started.elapsed();
+        assert!(
+            took >= Duration::from_millis(100) && took < Duration::from_secs(5),
+            "{took:?}"
+        );
+        let mut seen = [0u8; 16];
+        b.read_exact(&mut seen).await.unwrap();
+
+        let (a, mut b) = tokio::io::duplex(1024);
+        let mut w = IdleWrite::new(a, Duration::from_millis(500));
+        let reader = tokio::spawn(async move {
+            let mut buf = [0u8; 512];
+            let mut n = 0;
+            while n < 8192 {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                n += b.read(&mut buf).await.unwrap();
+            }
+        });
+        // 16 lectures espacées de 40 ms : plus long que le délai en tout,
+        // jamais une attente plus longue que lui.
+        w.write_all(&[3u8; 8192]).await.unwrap();
+        reader.await.unwrap();
     }
 }

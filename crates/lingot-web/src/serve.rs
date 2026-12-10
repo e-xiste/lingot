@@ -1,45 +1,149 @@
 //! Service d'un fichier téléversé (10 décembre 2026) : depuis le magasin
 //! d'objets, en flux, l'empreinte vérifiée, avec `ETag`, 304 et `Range`.
 //!
-//! Le corps passe par un canal (`csv::Streamed`, comme un export) : un fil
-//! bloquant lit l'objet par morceaux de 256 Kio, en calcule l'empreinte, et
-//! garde le dernier morceau jusqu'à la vérification. Un objet altéré coupe
-//! la réponse avant sa fin (le navigateur voit un téléchargement échoué,
-//! jamais un contenu faux complet). Une plage (`Range`) vérifie d'abord
-//! l'objet entier une fois ; les empreintes vérifiées sont retenues
-//! (`VERIFIED_MAX`) pour ne pas relire un gros fichier à chaque plage.
+//! Le corps passe par un canal (`csv::Streamed`, comme un export). Depuis le
+//! rapport n° 59 (G3), aucun fil n'est tenu par un client : une tâche
+//! asynchrone lit l'objet **un morceau à la fois**, à la demande (un fil
+//! bloquant le temps d'une lecture de 64 Kio, rendu aussitôt), et attend
+//! sans fil que le client prenne le morceau. Un client qui ne lit pas ne
+//! tient donc que sa connexion et trois morceaux, jusqu'au délai
+//! d'inactivité d'écriture de la connexion (`crate::WRITE_IDLE`). Les
+//! téléchargements en cours sont bornés par adresse, par compte et au total
+//! (`Downloads`).
+//!
+//! L'empreinte est calculée au passage, et le dernier morceau est gardé
+//! jusqu'à la vérification : un objet altéré coupe la réponse avant sa fin.
+//! Une plage (`Range`), et un objet entier d'au plus `VERIFY_FIRST` octets,
+//! vérifient d'abord l'objet entier : rien d'un petit objet altéré ne part.
+//! La vérification est retenue (`VERIFIED_MAX` objets) avec la **marque** de
+//! l'objet (taille, dates, numéro d'inode : rapport n° 59, M1) : un objet
+//! modifié depuis est relu, et un défaut détecté efface ce qui était retenu.
 
+use crate::limiter::client_block;
 use crate::live::Cut;
 use hyper::HeaderMap;
 use hyper::body::Bytes;
 use hyper::header;
-use lingot_store::objects::{Hasher, ObjectStore, Sha};
-use std::collections::HashSet;
+use lingot_store::objects::{Hasher, ObjectRead, ObjectStore, Sha, Stamp};
+use std::collections::HashMap;
 use std::io::Read;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Taille d'un morceau envoyé.
-const CHUNK: usize = 256 * 1024;
+/// Taille d'un morceau lu et envoyé.
+const CHUNK: usize = 64 * 1024;
 /// Morceaux d'avance dans le canal, au plus.
-const AHEAD: usize = 4;
-/// Empreintes vérifiées retenues, au plus.
+const AHEAD: usize = 1;
+/// Objets vérifiés retenus, au plus.
 const VERIFIED_MAX: usize = 4096;
+/// Un objet entier d'au plus cette taille est vérifié avant d'envoyer son
+/// premier octet (rapport n° 59, m1) ; au-delà, il est vérifié au passage et
+/// la réponse est coupée avant sa fin.
+pub const VERIFY_FIRST: u64 = 4 << 20;
 
-fn verified() -> &'static Mutex<HashSet<Sha>> {
-    static SET: OnceLock<Mutex<HashSet<Sha>>> = OnceLock::new();
-    SET.get_or_init(|| Mutex::new(HashSet::new()))
+/// Téléchargements en cours admis pour une adresse (IPv4, ou /64 en IPv6).
+pub const PER_CLIENT: usize = 32;
+/// Téléchargements en cours admis pour un compte.
+pub const PER_ACCOUNT: usize = 32;
+/// Téléchargements en cours admis en tout : environ 256 Kio chacun.
+pub const TOTAL: usize = 512;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Who {
+    Account(u64),
+    Client(IpAddr),
 }
 
-fn is_verified(sha: &Sha) -> bool {
-    verified().lock().map(|s| s.contains(sha)).unwrap_or(false)
+/// Les téléchargements de fichiers en cours (rapport n° 59, G3).
+#[derive(Default)]
+pub struct Downloads {
+    held: Mutex<(usize, HashMap<Who, usize>)>,
 }
 
-fn mark_verified(sha: &Sha) {
+/// La place d'un téléchargement en cours : rendue en la lâchant.
+pub struct Slot {
+    owner: Arc<Downloads>,
+    who: [Option<Who>; 2],
+}
+
+impl Downloads {
+    pub fn new() -> Arc<Downloads> {
+        Arc::new(Downloads::default())
+    }
+
+    /// Une place pour un téléchargement de `user` depuis `peer` ; `None` si
+    /// l'adresse, le compte ou le serveur ont déjà tous les leurs.
+    pub fn start(self: &Arc<Self>, user: Option<u64>, peer: IpAddr) -> Option<Slot> {
+        let who = [Some(Who::Client(client_block(peer))), user.map(Who::Account)];
+        let mut held = self.held.lock().unwrap_or_else(|p| p.into_inner());
+        if held.0 >= TOTAL {
+            return None;
+        }
+        for w in who.iter().flatten() {
+            let max = match w {
+                Who::Account(_) => PER_ACCOUNT,
+                Who::Client(_) => PER_CLIENT,
+            };
+            if held.1.get(w).is_some_and(|n| *n >= max) {
+                return None;
+            }
+        }
+        held.0 += 1;
+        for w in who.iter().flatten() {
+            *held.1.entry(*w).or_default() += 1;
+        }
+        Some(Slot {
+            owner: self.clone(),
+            who,
+        })
+    }
+
+    /// Téléchargements en cours.
+    pub fn running(&self) -> usize {
+        self.held.lock().unwrap_or_else(|p| p.into_inner()).0
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut held = self.owner.held.lock().unwrap_or_else(|p| p.into_inner());
+        held.0 = held.0.saturating_sub(1);
+        for w in self.who.iter().flatten() {
+            if let Some(n) = held.1.get_mut(w) {
+                *n -= 1;
+                if *n == 0 {
+                    held.1.remove(w);
+                }
+            }
+        }
+    }
+}
+
+/// Objets vérifiés, chacun avec sa marque au moment de la vérification
+/// (`None` : un magasin sans marque, un seau).
+fn verified() -> &'static Mutex<HashMap<Sha, Option<Stamp>>> {
+    static SET: OnceLock<Mutex<HashMap<Sha, Option<Stamp>>>> = OnceLock::new();
+    SET.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// L'objet a été vérifié, et il porte toujours la marque `stamp`.
+fn is_verified(sha: &Sha, stamp: &Option<Stamp>) -> bool {
+    verified().lock().map(|s| s.get(sha) == Some(stamp)).unwrap_or(false)
+}
+
+fn mark_verified(sha: &Sha, stamp: Option<Stamp>) {
     if let Ok(mut s) = verified().lock() {
         if s.len() >= VERIFIED_MAX {
             s.clear();
         }
-        s.insert(*sha);
+        s.insert(*sha, stamp);
+    }
+}
+
+/// Un défaut a été vu : plus rien n'est retenu de cet objet.
+fn forget(sha: &Sha) {
+    if let Ok(mut s) = verified().lock() {
+        s.remove(sha);
     }
 }
 
@@ -112,8 +216,9 @@ pub enum Source {
 }
 
 /// Ouvre le flux de `start..start + len` de l'objet `sha` de taille
-/// `size`. Rend le canal à mettre dans la réponse (`csv::Streamed`).
-pub fn stream(source: Source, sha: Sha, size: u64, start: u64, len: u64) -> crate::csv::Chunks {
+/// `size`. Rend le canal à mettre dans la réponse (`csv::Streamed`). `slot`
+/// : la place du téléchargement, tenue jusqu'à la fin du flux.
+pub fn stream(source: Source, sha: Sha, size: u64, start: u64, len: u64, slot: Option<Slot>) -> crate::csv::Chunks {
     let (tx, rx) = tokio::sync::mpsc::channel(AHEAD);
     match source {
         Source::Memory(b) => {
@@ -121,82 +226,144 @@ pub fn stream(source: Source, sha: Sha, size: u64, start: u64, len: u64) -> crat
             let _ = tx.try_send(Ok(part));
         }
         Source::Store(objects) => {
-            tokio::task::spawn_blocking(move || {
-                let send = |r: Result<Bytes, Cut>| tx.blocking_send(r).is_ok();
-                let whole = start == 0 && len == size;
-                if !whole && !is_verified(&sha) {
-                    match check(&*objects, &sha, size) {
-                        Ok(true) => mark_verified(&sha),
-                        Ok(false) => {
-                            damaged(&sha);
-                            send(Err(Cut));
-                            return;
-                        }
-                        Err(e) => {
-                            eprintln!("lingot: cannot read object {}: {e}", lingot_store::objects::hex(&sha));
-                            send(Err(Cut));
-                            return;
-                        }
-                    }
-                }
-                let mut rd = match objects.read(&sha, start, len) {
-                    Ok(r) => r,
-                    Err(e) => {
-                        eprintln!("lingot: cannot read object {}: {e}", lingot_store::objects::hex(&sha));
-                        send(Err(Cut));
-                        return;
-                    }
-                };
-                let mut hasher = Hasher::new();
-                let mut held: Option<Bytes> = None;
-                let mut sent = 0u64;
-                loop {
-                    let mut buf = vec![0u8; CHUNK];
-                    let mut n = 0;
-                    // Un morceau plein, sauf le dernier.
-                    while n < CHUNK {
-                        match rd.read(&mut buf[n..]) {
-                            Ok(0) => break,
-                            Ok(k) => n += k,
-                            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-                            Err(e) => {
-                                eprintln!("lingot: cannot read object {}: {e}", lingot_store::objects::hex(&sha));
-                                send(Err(Cut));
-                                return;
-                            }
-                        }
-                    }
-                    if n == 0 {
-                        break;
-                    }
-                    buf.truncate(n);
-                    sent += n as u64;
-                    if whole {
-                        hasher.update(&buf);
-                    }
-                    if let Some(prev) = held.replace(Bytes::from(buf))
-                        && !send(Ok(prev))
-                    {
-                        // Le client est parti.
-                        return;
-                    }
-                }
-                let good = sent == len && (!whole || hasher.finish() == sha);
-                if !good {
-                    damaged(&sha);
-                    send(Err(Cut));
-                    return;
-                }
-                if whole {
-                    mark_verified(&sha);
-                }
-                if let Some(last) = held {
-                    send(Ok(last));
-                }
+            tokio::spawn(async move {
+                let _slot = slot;
+                serve_object(objects, sha, size, start, len, tx).await;
             });
         }
     }
     rx
+}
+
+enum Fault {
+    Damaged,
+    Io(std::io::Error),
+}
+
+/// Ouvre l'objet pour `start..start + len`, vérifié d'abord en entier s'il
+/// le faut. Rend la lecture et la marque de l'objet. Bloquant.
+fn open(
+    objects: &dyn ObjectStore,
+    sha: &Sha,
+    size: u64,
+    start: u64,
+    len: u64,
+) -> Result<(ObjectRead, Option<Stamp>), Fault> {
+    let whole = start == 0 && len == size;
+    // La marque d'avant la lecture : un objet modifié pendant qu'on le lit
+    // sera relu la prochaine fois.
+    let stamp = objects.stamp(sha);
+    if (!whole || size <= VERIFY_FIRST) && !is_verified(sha, &stamp) {
+        match check(objects, sha, size) {
+            Ok(true) => mark_verified(sha, stamp),
+            Ok(false) => return Err(Fault::Damaged),
+            Err(e) => return Err(Fault::Io(e)),
+        }
+    }
+    let rd = objects.read(sha, start, len).map_err(Fault::Io)?;
+    Ok((rd, stamp))
+}
+
+/// Lit l'objet morceau par morceau et le remet au client. Un fil bloquant
+/// n'est pris que le temps d'une lecture ; l'attente du client n'en tient
+/// aucun.
+async fn serve_object(
+    objects: Arc<dyn ObjectStore>,
+    sha: Sha,
+    size: u64,
+    start: u64,
+    len: u64,
+    tx: crate::csv::ChunkSender,
+) {
+    let whole = start == 0 && len == size;
+    let unreadable = |e: &dyn std::fmt::Display| {
+        forget(&sha);
+        eprintln!("lingot: cannot read object {}: {e}", lingot_store::objects::hex(&sha));
+    };
+    let opened = tokio::task::spawn_blocking(move || open(&*objects, &sha, size, start, len)).await;
+    let (mut rd, stamp) = match opened {
+        Ok(Ok(x)) => x,
+        Ok(Err(Fault::Damaged)) => {
+            damaged(&sha);
+            let _ = tx.send(Err(Cut)).await;
+            return;
+        }
+        Ok(Err(Fault::Io(e))) => {
+            unreadable(&e);
+            let _ = tx.send(Err(Cut)).await;
+            return;
+        }
+        Err(e) => {
+            unreadable(&e);
+            let _ = tx.send(Err(Cut)).await;
+            return;
+        }
+    };
+    let mut hasher = Hasher::new();
+    let mut held: Option<Bytes> = None;
+    let mut sent = 0u64;
+    loop {
+        // Un morceau plein, sauf le dernier ; son empreinte au passage.
+        let read = tokio::task::spawn_blocking(move || {
+            let mut buf = vec![0u8; CHUNK];
+            let mut n = 0;
+            let mut fault = None;
+            while n < CHUNK {
+                match rd.read(&mut buf[n..]) {
+                    Ok(0) => break,
+                    Ok(k) => n += k,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(e) => {
+                        fault = Some(e);
+                        break;
+                    }
+                }
+            }
+            buf.truncate(n);
+            if whole {
+                hasher.update(&buf);
+            }
+            (rd, hasher, buf, fault)
+        })
+        .await;
+        let buf;
+        let fault;
+        (rd, hasher, buf, fault) = match read {
+            Ok(x) => x,
+            Err(e) => {
+                unreadable(&e);
+                let _ = tx.send(Err(Cut)).await;
+                return;
+            }
+        };
+        if let Some(e) = fault {
+            unreadable(&e);
+            let _ = tx.send(Err(Cut)).await;
+            return;
+        }
+        if buf.is_empty() {
+            break;
+        }
+        sent += buf.len() as u64;
+        if let Some(prev) = held.replace(Bytes::from(buf))
+            && tx.send(Ok(prev)).await.is_err()
+        {
+            // Le client est parti, ou sa connexion a été coupée.
+            return;
+        }
+    }
+    let good = sent == len && (!whole || hasher.finish() == sha);
+    if !good {
+        damaged(&sha);
+        let _ = tx.send(Err(Cut)).await;
+        return;
+    }
+    if whole {
+        mark_verified(&sha, stamp);
+    }
+    if let Some(last) = held {
+        let _ = tx.send(Ok(last)).await;
+    }
 }
 
 /// Relit tout l'objet : son empreinte et sa taille sont-elles les bonnes ?
@@ -217,8 +384,9 @@ fn check(objects: &dyn ObjectStore, sha: &Sha, size: u64) -> std::io::Result<boo
 }
 
 fn damaged(sha: &Sha) {
+    forget(sha);
     eprintln!(
-        "lingot: error[object_damaged]: object {} does not match its SHA-256 fingerprint; the response was cut\n  fix: run `lingot storage verify` and restore the file from a backup",
+        "lingot: error[object_damaged]: object {} does not match its SHA-256 fingerprint; the response was cut\n  fix: stop the server, run `lingot storage <app> verify --deep` to find the row, then `lingot restore <app> <backup>` puts the object back",
         lingot_store::objects::hex(sha)
     );
 }

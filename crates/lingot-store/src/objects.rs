@@ -95,6 +95,47 @@ pub fn parse_hex(s: &str) -> Option<Sha> {
 /// Lecture d'un objet, ou d'une partie.
 pub type ObjectRead = Box<dyn Read + Send>;
 
+/// La marque d'un objet d'un magasin local : elle change dès que le fichier
+/// est modifié ou remplacé (rapport n° 59, M1). Une vérification
+/// d'empreinte retenue avec une marque ne vaut que tant que l'objet la
+/// porte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stamp {
+    pub len: u64,
+    /// Dernière écriture du contenu, en nanosecondes Unix.
+    pub modified: i128,
+    /// Dernier changement de l'inode (contenu ou attributs) : `utimes` ne
+    /// le remet pas en arrière. 0 hors d'Unix.
+    pub changed: i128,
+    /// Numéro d'inode : un fichier renommé par-dessus en a un autre. 0 hors
+    /// d'Unix.
+    pub inode: u64,
+}
+
+impl Stamp {
+    pub fn of(path: &Path) -> Option<Stamp> {
+        let m = std::fs::metadata(path).ok()?;
+        let modified = m
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_nanos() as i128);
+        #[cfg(unix)]
+        let (changed, inode) = {
+            use std::os::unix::fs::MetadataExt;
+            (m.ctime() as i128 * 1_000_000_000 + m.ctime_nsec() as i128, m.ino())
+        };
+        #[cfg(not(unix))]
+        let (changed, inode) = (0, 0);
+        Some(Stamp {
+            len: m.len(),
+            modified,
+            changed,
+            inode,
+        })
+    }
+}
+
 /// Un magasin d'objets. Toutes les opérations sont bloquantes : le serveur
 /// les appelle hors de ses fils asynchrones.
 pub trait ObjectStore: Send + Sync {
@@ -105,9 +146,10 @@ pub trait ObjectStore: Send + Sync {
     fn describe(&self) -> String;
     /// Dossier des fichiers en cours de réception : toujours local.
     fn spool_dir(&self) -> &Path;
-    /// Range sous `sha` le contenu du fichier d'attente `spool` (écrit et
-    /// synchronisé, `size` octets). Le fichier peut être consommé (renommé) ;
-    /// l'appelant retire ce qui en reste. Durable au retour.
+    /// Range sous `sha` le contenu du fichier d'attente `spool` (écrit,
+    /// `size` octets ; le magasin le synchronise s'il le garde). Le fichier
+    /// peut être consommé (renommé) ; l'appelant retire ce qui en reste.
+    /// Durable au retour.
     fn put_spooled(&self, sha: &Sha, size: u64, spool: &Path) -> io::Result<()>;
     /// Range `bytes` sous `sha` (son empreinte). Durable au retour.
     fn put_bytes(&self, sha: &Sha, bytes: &[u8]) -> io::Result<()>;
@@ -122,6 +164,11 @@ pub trait ObjectStore: Send + Sync {
     fn list(&self, f: &mut dyn FnMut(Sha, i64) -> bool) -> io::Result<()>;
     /// Racine d'un magasin local (sauvegarde par liens) ; `None` ailleurs.
     fn local_root(&self) -> Option<&Path> {
+        None
+    }
+    /// La marque de l'objet (magasin local) ; `None` s'il manque, ou si le
+    /// magasin n'en a pas.
+    fn stamp(&self, _sha: &Sha) -> Option<Stamp> {
         None
     }
 }
@@ -199,6 +246,9 @@ impl ObjectStore for LocalObjects {
         let dest = self.path_of(sha);
         let dir = dest.parent().unwrap_or(&self.root);
         crate::backup::create_private_dir(dir)?;
+        // Synchronisé ici, hors des fils du serveur, et non à la fin de la
+        // réception (rapport n° 59, G1).
+        std::fs::File::open(spool)?.sync_all()?;
         // Par-dessus un objet de même empreinte : même contenu, et l'objet
         // reçoit une date neuve (le ramasse-miettes l'épargne).
         std::fs::rename(spool, &dest)?;
@@ -271,6 +321,10 @@ impl ObjectStore for LocalObjects {
 
     fn local_root(&self) -> Option<&Path> {
         Some(&self.root)
+    }
+
+    fn stamp(&self, sha: &Sha) -> Option<Stamp> {
+        Stamp::of(&self.path_of(sha))
     }
 }
 
@@ -349,12 +403,12 @@ impl Spool {
         self.size > self.limit
     }
 
-    /// Le contenu reçu en entier : synchronisé, son empreinte et son type.
+    /// Le contenu reçu en entier, son empreinte et son type. Pas encore
+    /// synchronisé : `put_spooled` s'en charge, hors des fils du serveur.
     pub fn finish(mut self) -> io::Result<Spooled> {
         let Some(file) = self.file.take() else {
             return Err(io::Error::other("the file is larger than its bound"));
         };
-        file.sync_all()?;
         drop(file);
         let hasher = std::mem::take(&mut self.hasher);
         let path = std::mem::take(&mut self.path);
@@ -787,6 +841,43 @@ impl Inflight {
     }
 }
 
+/// Retire tout de suite l'objet tenu par `hold`, si aucune ligne ne le
+/// référence et qu'aucun autre envoi ne le tient (rapport n° 59, G2) :
+/// l'objet d'une action refusée, ou d'une action qui n'a rien écrit, ne
+/// reste pas sur le disque jusqu'au ramasse-miettes. La place est rendue
+/// dans tous les cas. Même protocole que `collect` : l'objet est marqué, la
+/// base relue, puis il est retiré ; un envoi du même contenu qui le trouve
+/// marqué attend et le range de nouveau. Pendant une sauvegarde qui recopie
+/// les objets, rien n'est retiré (le ramasse-miettes s'en chargera). Rend
+/// vrai si l'objet a été retiré.
+///
+/// À n'appeler que pour un objet que cet envoi a lui-même créé : un objet
+/// déjà là peut être celui d'un envoi d'un autre processus (passation).
+pub fn discard(store: &Store, objects: &dyn ObjectStore, hold: Hold) -> Result<bool, StoreError> {
+    let inflight = hold.owner.clone();
+    let sha = hold.sha;
+    let Ok(_paused) = inflight.pause.try_write() else {
+        return Ok(false);
+    };
+    {
+        let mut m = inflight.lock();
+        if m.get(&sha) != Some(&Slot::Uses(1)) {
+            return Ok(false);
+        }
+        m.insert(sha, Slot::Deleting);
+    }
+    // La place n'est plus comptée : la marque la remplace.
+    drop(hold);
+    let referenced = store.read().and_then(|r| r.contains(TREE_OBJECTS, &sha));
+    let outcome = match referenced {
+        Ok(false) => objects.delete(&sha).map(|_| true).map_err(StoreError::from),
+        Ok(true) => Ok(false),
+        Err(e) => Err(e),
+    };
+    inflight.end_delete(&sha);
+    outcome
+}
+
 /// Délai avant qu'un objet sans référence soit retiré : un envoi en cours
 /// dans un autre processus (passation), une sauvegarde qui le recopie, ont
 /// fini bien avant.
@@ -794,6 +885,46 @@ pub const GC_GRACE: Duration = Duration::from_secs(3600);
 
 /// Un fichier d'attente plus vieux que ceci est un reste d'arrêt brutal.
 pub const SPOOL_GRACE: Duration = Duration::from_secs(24 * 3600);
+
+/// Le processus qui a créé le fichier d'attente `name`
+/// (`<pid>-<n>-<nanos>.part`, voir `Spool::create`).
+fn spool_pid(name: &str) -> Option<u32> {
+    let stem = name.strip_suffix(".part")?;
+    let mut it = stem.split('-');
+    let pid = it.next()?.parse().ok()?;
+    let rest: Vec<&str> = it.collect();
+    (rest.len() == 2
+        && rest
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())))
+    .then_some(pid)
+}
+
+/// Retire de `dir` les fichiers d'attente d'un processus qui n'existe plus
+/// (arrêt brutal pendant un envoi ; rapport n° 59, m5) : au démarrage du
+/// serveur, sans attendre `SPOOL_GRACE`. Seuls les noms qu'écrit Lingot ;
+/// ceux de ce processus et d'un processus vivant (passation en cours)
+/// restent. Sans `/proc`, rien n'est retiré : le ramasse-miettes s'en
+/// charge après `SPOOL_GRACE`. Rend le nombre de fichiers retirés.
+pub fn sweep_spools(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let me = std::process::id();
+    let mut removed = 0;
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(pid) = spool_pid(&name) else { continue };
+        if pid == me || crate::backup::process_alive(pid) != Some(false) {
+            continue;
+        }
+        let is_file = e.path().symlink_metadata().is_ok_and(|m| m.is_file());
+        if is_file && std::fs::remove_file(e.path()).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
 
 /// Ce que le ramasse-miettes a fait.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -934,6 +1065,74 @@ pub fn verify(r: &impl Reader, objects: &dyn ObjectStore, deep: bool) -> Result<
         }
     }
     Ok((all.len() as u64, damaged))
+}
+
+/// Une ligne qui porte un objet : sa table, son identifiant, la colonne
+/// `file` et le nom du fichier.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holder {
+    pub table: String,
+    pub id: u64,
+    pub column: String,
+    pub name: String,
+}
+
+/// Les lignes qui portent chacun des objets `shas` (rapport n° 59, M2 :
+/// `storage verify` ne nommait que l'empreinte). Un historique ne porte pas
+/// de contenu : il n'est pas parcouru.
+pub fn holders(
+    r: &impl Reader,
+    schema: &crate::schema::Schema,
+    shas: &[Sha],
+) -> Result<HashMap<Sha, Vec<Holder>>, StoreError> {
+    let mut out: HashMap<Sha, Vec<Holder>> = HashMap::new();
+    if shas.is_empty() {
+        return Ok(out);
+    }
+    // Les références qui mènent à l'un de ces objets.
+    let mut refs: HashMap<u64, Sha> = HashMap::new();
+    r.scan(TREE_FILE_REFS, Bound::Unbounded, Bound::Unbounded, &mut |k, v| {
+        if let (Ok(id), Some(f)) = (<[u8; 8]>::try_from(k), FileRef::decode(v))
+            && shas.contains(&f.sha)
+        {
+            refs.insert(u64::from_be_bytes(id), f.sha);
+        }
+        Ok(true)
+    })?;
+    for t in &schema.tables {
+        if crate::schema::history_base(&t.name).is_some() {
+            continue;
+        }
+        let cols: Vec<usize> = (0..t.cols.len())
+            .filter(|c| t.cols[*c].ty == crate::value::ColType::File)
+            .collect();
+        if cols.is_empty() {
+            continue;
+        }
+        r.scan(t.tree, Bound::Unbounded, Bound::Unbounded, &mut |k, row| {
+            let Ok(key) = <[u8; 8]>::try_from(k) else {
+                return Ok(true);
+            };
+            let id = u64::from_be_bytes(key);
+            if !t.layout.is_well_formed(row) {
+                return Ok(true);
+            }
+            for &c in &cols {
+                if let crate::value::Value::File(f) = t.layout.get(row, id, c)
+                    && let Some(sha) = refs.get(&f.blob)
+                {
+                    out.entry(*sha).or_default().push(Holder {
+                        table: t.name.clone(),
+                        id,
+                        column: t.cols[c].name.to_string(),
+                        name: f.name.to_string(),
+                    });
+                }
+            }
+            Ok(true)
+        })?;
+    }
+    Ok(out)
 }
 
 /// Ce que la migration a déplacé.

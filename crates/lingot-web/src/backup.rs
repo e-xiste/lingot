@@ -26,6 +26,9 @@ use std::time::{Duration, Instant};
 
 /// La ligne que le client envoie.
 pub const REQUEST: &str = "lingot-backup 1";
+/// La même, qui laisse hors de la sauvegarde un objet manquant ou altéré
+/// (rapport n° 59, M2 : `lingot backup --skip-damaged`).
+pub const REQUEST_SKIP: &str = "lingot-backup 1 skip-damaged";
 
 /// `lingot monitor` : les mesures du serveur, une ligne `ok <json>`.
 pub const MONITOR_REQUEST: &str = "lingot-monitor 1";
@@ -104,7 +107,7 @@ const INTERRUPT_WAIT: Duration = Duration::from_secs(2);
 
 /// Fait la sauvegarde ; rend le nom du fichier écrit dans `dir`, ou le code
 /// de l'échec. `gone` : le client est parti, la copie s'arrête.
-fn run(store: &Store, dir: &Path, name: &str, gone: &AtomicBool) -> Result<String, &'static str> {
+fn run(store: &Store, dir: &Path, name: &str, gone: &AtomicBool, skip_damaged: bool) -> Result<String, &'static str> {
     let _busy = Busy::take(dir).ok_or("backup_in_progress")?;
     let failed = |e: &dyn std::fmt::Display| {
         eprintln!("lingot: backup failed: {e}");
@@ -122,12 +125,18 @@ fn run(store: &Store, dir: &Path, name: &str, gone: &AtomicBool) -> Result<Strin
             nonce,
         ));
         let cancel = || INTERRUPT.load(Ordering::Relaxed) || gone.load(Ordering::Relaxed);
-        match store.backup_until(&dest, &cancel) {
+        match store.backup_with(&dest, &cancel, skip_damaged) {
             Ok(s) => break (dest, s),
             Err(e) if e.code == "backup_exists" && tries < 3 => tries += 1,
             Err(e) if e.code == lingot_store::backup::INTERRUPTED => {
                 eprintln!("lingot: backup interrupted ({})", e.message);
                 return Err(lingot_store::backup::INTERRUPTED);
+            }
+            // Un objet abîmé (rapport n° 59, M2) : la commande reçoit ce
+            // code et dit quoi lancer.
+            Err(e) if e.code == "backup_object" => {
+                eprintln!("lingot: backup failed: {e}");
+                return Err("backup_object");
             }
             Err(e) => return Err(failed(&e)),
         }
@@ -303,7 +312,8 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream, takeover: Option<
         send(&stream, format!("ok {} {port}\n", app.monitor_ticket()).as_bytes()).await;
         return;
     }
-    if !ok || asked != Some(REQUEST.as_bytes()) {
+    let skip_damaged = asked == Some(REQUEST_SKIP.as_bytes());
+    if !ok || (asked != Some(REQUEST.as_bytes()) && !skip_damaged) {
         send(&stream, b"err bad_request\n").await;
         return;
     }
@@ -323,7 +333,7 @@ async fn answer(app: Arc<App>, stream: tokio::net::UnixStream, takeover: Option<
     let gone = Arc::new(AtomicBool::new(false));
     let mut job = {
         let (dir, gone) = (dir.clone(), gone.clone());
-        tokio::task::spawn_blocking(move || run(&store, &dir, &name, &gone))
+        tokio::task::spawn_blocking(move || run(&store, &dir, &name, &gone, skip_damaged))
     };
     // Pendant la copie, une ligne `wait` toutes les `KEEPALIVE` : la
     // commande n'attend jamais plus de 30 s sans un octet (rapport n° 35),

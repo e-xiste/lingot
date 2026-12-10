@@ -874,3 +874,17 @@ La livraison enchaîne désormais l'import, `lingot check` et `compare.py`, et s
 - Faut-il sortir les bibliothèques embarquées du budget par défaut, plutôt que de le faire relever par chaque application à carte ?
 - `CLAUDE.md` porte encore l'ancienne règle sur le JavaScript.
 
+## Rapport n° 59 : stockage d'objets, après l'attaque du testeur (10 décembre 2026)
+
+- **G1, fait** : découpeur `multipart` en une boucle, parties bornées au découpage, rien d'écrit pour une partie vide, jeton CSRF jugé avant le premier fichier, `fsync` déplacé au rangement, fichiers d'attente d'un processus disparu retirés au démarrage (m5). Bibliothèque `multer` 3.1.0 pesée et écartée pour cette urgence (voir `docs/08-decisions.md`).
+  - Mesures, avant → après : 3 000 parties, 39,2 s et 3 000 fichiers d'attente → 1 ms et 0 ; 5 000 parties, arrêt du serveur → `403 csrf` en 1 ms ; 6 000 parties sans jeton, arrêt → `400 bad_body`. Mémoire maximale : 32 Mio. 4 518 fichiers laissés par l'arrêt retirés au redémarrage.
+  - Écart : un test changé délibérément (`uploads.rs`, 413 → 403 pour un jeton faux placé avant le fichier).
+- **G2, fait** : borne de réception d'un fichier ramenée au plus petit quota ; objet neuf sans référence retiré à la fin de l'action (`objects::discard`) ; octets en attente bornés par envoyeur ; m3 (remplacement près du quota) ; m4 (`import_quota`).
+  - Mesures, avant → après : compte au quota plein, 6 × 500 Mio : 3 169 845 444 octets écrits → pic de 4 084 652, 2 097 052 à la fin. Cinq `add_fail` : 9 objets → 2.
+  - Question ouverte : un compte au quota plein fait encore recevoir son quota par envoi avant le refus ; le borner d'après la place restante casserait la déduplication et le remplacement.
+- **G3, fait (disque local)** : téléchargement sans fil par client (tâche asynchrone, un morceau de 64 Kio à la fois), 32 téléchargements par adresse et par compte, 512 en tout (`503 busy`), délai d'inactivité d'écriture de 30 s sur toute connexion.
+  - Mesures, avant → après, 520 lecteurs lents : 523 fils et 949 Mio → 32 admis, 49 Mio ; un envoi pendant ce temps : aucun en 60 s → 18 ms. Débit d'un téléchargement : 194 → 154 Mio/s.
+- **M1 et m1, faits (disque local)** : vérification retenue avec la marque de l'objet (taille, dates, inode), effacée au premier défaut ; objet d'au plus 4 Mio vérifié avant son premier octet. Coût : 255 → 295 µs par plage.
+- **M2 et m7, faits** : `storage verify` nomme table, ligne, colonne et fichier ; `restore` remplace un objet d'empreinte fausse ; `backup --skip-damaged` (code de sortie 2, `backup_partial`).
+  - Écart : G3 et M1 sont dans le même commit, les deux réécrivent `serve.rs`.
+- **Reportés à la refonte** : M1 côté S3, m2, m6, m8, m9. **Non fait** : export partiel.

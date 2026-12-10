@@ -3757,3 +3757,159 @@ Décision : la copie de démonstration n'est pas jugée par la lettre de cette s
 
 **Face à l'objectif.** Rapidité de développement : un agent écrit un fichier JavaScript, qu'il connaît déjà, et un attribut sur un élément ; l'interface tient en une recette de moins de 2 000 octets, et une carte reliée à la recherche géographique s'écrit en un élément et trois lignes de `lingot.toml`. Coût de développement : rien à lire pour qui n'en a pas besoin (une ligne de plus dans la spécification MCP) ; huit codes d'erreur nomment chaque faute avec sa correction. Performance : nulle pour les pages sans module ni carte ; un module ne coûte que sur ses pages, ses données arrivent avec la page, sans requête de plus. Défavorable : une page à carte charge 155 Ko de JavaScript (46 Ko compressés), six fois le budget par défaut, que l'application doit relever à la main. Capacité : un agent n'est plus bloqué par un composant qui manque (graphique, éditeur, glisser-déposer, carte). Défavorable : le code d'un module échappe au compilateur, et l'échappement automatique ne le couvre pas ; un module ne s'importe pas d'un autre fichier, une bibliothèque tierce se colle dans le fichier du module.
 
+## Rapport n° 59 : stockage d'objets, après l'attaque du testeur (10 décembre 2026)
+
+Rapport : `essais/rapport-testeur-59.md`. Trois défauts graves, deux moyens, neuf mineurs. Périmètre fixé par l'entrée précédente : seules les urgences qui valent pour tous les modes sont corrigées ici. Ce que la refonte remplace (client et relais S3) est reporté : voir « Reportés » en fin d'entrée.
+
+### G1 : la réception `multipart` (un corps de 400 Ko arrêtait le serveur)
+
+**Cause.** `multipart::Splitter` suivait les parties par deux fonctions qui s'appelaient l'une l'autre : deux cadres de pile et une copie du reste du paquet par partie. Rien ne bornait le nombre de parties avant la fin du corps ; chaque partie créait un fichier d'attente et le synchronisait (`fsync`) sur un fil du serveur ; le tout avant le jeton CSRF.
+
+**Deux voies pesées.**
+
+- *(a) Corriger le découpeur écrit à la main.* Le défaut tient dans la machine d'états du découpage en flux (environ 150 lignes), pas dans la lecture du format : les vingt formes de corps mal formé du rapport (2.1) sont toutes refusées comme il faut.
+- *(b) Le remplacer par une bibliothèque éprouvée.* Vérifié sur crates.io le 10 décembre 2026 :
+  - `multer` 3.1.0 (24 novembre 2026, 151 millions de téléchargements, `forbid(unsafe_code)`) : la seule entretenue et répandue. Asynchrone, elle tire un flux d'octets : compatible avec hyper.
+  - `multipart` 0.18.0 (synchrone) : sans version depuis mai 2021. `formdata` 0.13.0 : 2020. `mime_multipart` 0.6.1 : 2023. `multiparty` 0.1.0 : 2021. `multipart-rs` 0.2.4 et `form-data` 0.6.0 : peu répandues.
+  - Ce que `multer` apporterait : le suivi du délimiteur à travers les paquets, écrit et éprouvé ailleurs.
+  - Ce qu'elle n'apporte pas (lu dans sa source) : aucune borne sur le nombre de parties (`Constraints` ne porte que des tailles et une liste de noms admis), aucun refus d'un nom répété, jusqu'à 32 en-têtes quelconques par partie, un préambule admis. Les quatre exigences de G1 (borne des parties, rien d'écrit pour une partie vide, jeton avant le fichier, fichiers d'attente) restent à écrire autour d'elle.
+  - Ce qu'elle coûterait : cinq dépendances nouvelles (`multer`, `encoding_rs`, `mime`, `spin`, `futures-util`) ; la réécriture de la réception (`form`, la réponse `file_too_large` d'un corps coupé, qui relit le début du corps) ; et un analyseur plus tolérant que l'actuel, donc des refus stricts à réécrire par-dessus ou à abandonner, et leurs tests à changer.
+
+**Retenu : (a), pour cette urgence.** La règle du recadrage (« pour un protocole ou un format courant, une bibliothèque éprouvée ») pousse vers (b), et ce choix s'en écarte : il se justifie par le délai (la production est exposée) et par le fait que la bibliothèque ne retire aucune des bornes à écrire. Voie de sortie : la refonte annoncée (envoi direct au seau) réduit cette réception au cas sans JavaScript ; c'est le moment de reposer la question avec `multer`, à périmètre réduit. Le porteur du projet peut renverser ce choix : le découpeur n'est appelé que par `App::body_spooled`.
+
+**Ce qui change.**
+
+1. *Une seule boucle.* `Splitter::feed` avance dans le paquet sans récursion ni copie du reste. Hors d'un fichier, le squelette reçoit au plus 2 048 octets à la fois : le coût d'une partie ne dépend plus de la taille du paquet.
+2. *Parties bornées pendant le découpage.* Au-delà de `paramètres de l'action + 4` parties (les champs de Lingot : `_csrf`, `_back`, `_then`, `_form`), le corps est refusé (`400 bad_body`) et n'est plus lu. Un second fichier pour le même champ est refusé avant d'ouvrir son fichier d'attente.
+3. *Rien d'écrit pour une partie vide.* Le fichier d'attente n'est créé qu'au premier octet.
+4. *Le jeton avant le fichier.* La session est déjà jugée avant de lire le corps. Le jeton CSRF l'est maintenant dès les en-têtes du premier fichier, quand il le précède, ce que fait le formulaire d'une page : faux, `403 csrf`, rien n'est écrit et le corps n'est plus lu. Placé après le fichier (envoi écrit à la main), il reste jugé à la fin : le refuser serait plus strict, mais ne protégerait de rien, puisque celui qui envoie avec sa session a son propre jeton ; la borne des parties et celle des octets en attente (G2) valent dans les deux cas.
+5. *`fsync` hors des fils du serveur.* Le fichier d'attente n'est plus synchronisé à la fin de sa réception, mais quand il est rangé (`LocalObjects::put_spooled`, déjà hors des fils asynchrones). Les écritures elles-mêmes restent sur le fil de la requête (mesuré par le testeur : 205 Mio/s, `GET /login` à 1,2 ms pendant quatre envois).
+6. *m5 : fichiers d'attente d'un arrêt brutal.* Au démarrage, le serveur retire ceux dont le processus (le numéro en tête du nom) n'existe plus ; ceux d'un processus vivant restent (passation en cours). Sans `/proc`, le ramasse-miettes les prend après 24 heures, comme avant.
+
+**Mesures** (application `vault` du testeur, `/tmp`, jeton faux) :
+
+| Parties | Corps | Avant (`lingot-5df534c`) | Après |
+|---|---|---|---|
+| 2 000 | 154 Ko | `400` en 29,0 s, 2 000 fichiers d'attente | `403 csrf` en 3 ms, 0 fichier |
+| 3 000 | 231 Ko | `400` en 39,2 s, 3 000 fichiers | `403 csrf` en 1 ms, 0 |
+| 5 000 | 385 Ko | arrêt du serveur, 4 518 fichiers laissés | `403 csrf` en 1 ms, 0 |
+| 20 000 | 1,5 Mo | arrêt | `403 csrf` en 2 ms, 0 |
+| 6 000, sans jeton (`g1_min.py`) | 426 Ko | arrêt | `400 bad_body`, serveur en service |
+
+Mémoire résidente maximale après les cinq envois : 32 Mio. Redémarré sur le dossier laissé par l'arrêt : « removed 4518 upload file(s) left by a stopped process ».
+
+**Tests.** `crates/lingot-web/tests/rapport_59.rs` (cinq pour G1 : 10 000 parties dans un paquet ; bornes ; même découpage quelle que soit la taille des paquets ; contrôle avant le fichier ; par HTTP) ; `crates/lingot-store/tests/rapport_59.rs` (m5).
+
+**Test modifié délibérément.** `crates/lingot-web/tests/uploads.rs`, `without_a_valid_token_nothing_is_read_past_the_form_bound` : un jeton faux placé avant un fichier trop gros recevait 413 à la borne du formulaire ; il reçoit 403 `csrf` dès les en-têtes du fichier (point 4). Deux cas sur neuf, commentaire daté.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent qui écrit une application ; un envoi forgé à la main dont le jeton est faux reçoit plus tôt un code plus juste (`csrf` au lieu de `body_too_large`). Performance : un corps piégé coûte 1 ms au lieu de 39 s ou d'un arrêt ; un envoi ordinaire fait un `fsync` de moins sur un fil du serveur. Capacité : inchangée, aucun formulaire légitime n'a plus de parties que de champs. Défavorable : le découpeur reste écrit à la main, contre la préférence du recadrage pour une bibliothèque ; le prix et la voie de sortie sont dits plus haut.
+
+### G2 : les quotas bornent le disque
+
+**Cause.** L'objet était rangé avant l'action, et l'action seule jugeait les quotas. Refusée (quota, `check`, règle) ou sans effet (un `update` qui ne touche aucune ligne), elle laissait l'objet une à deux heures, jusqu'au ramasse-miettes.
+
+**Ce qui change.**
+
+1. *Avant et pendant la réception.* Un fichier plus grand que `max_bytes`, ou que `max_account_bytes` pour un compte, ne sera jamais admis : sa borne de réception devient le plus petit des deux quotas et de `max_file_bytes`. Au-delà, plus rien n'est écrit sur le disque ; le reste du corps est lu et jeté, comme pour `file_too_large`, et le formulaire revient avec `quota_exceeded`. Une image `as image(n)` garde sa borne d'entrée : c'est l'image réduite qui est rangée.
+   - Pesé et écarté : refuser d'après la place **restante** (quota moins usage). Ce serait faux dans deux cas légitimes : un contenu déjà rangé ne coûte rien à l'application (déduplication), et un remplacement rend la place de l'ancien fichier (m3). Le compte exact reste donc dans la transaction ; ce qui est borné avant, c'est ce qu'aucun état de la base ne peut admettre.
+2. *Retrait immédiat.* À la fin de l'action, validée ou non, un objet que cet envoi a créé et qu'aucune ligne ne référence est retiré tout de suite (`objects::discard`). Même protocole que le ramasse-miettes : la place de l'envoi devient une marque de retrait, la base est relue, l'objet est retiré ; un autre envoi du même contenu attend la fin du retrait et range l'objet de nouveau.
+   - Un objet qui existait déjà n'est jamais retiré par cette voie : il peut être celui d'un envoi d'un autre processus (passation). Il reste au ramasse-miettes.
+   - Pendant une sauvegarde à chaud, rien n'est retiré (l'instantané peut référencer l'objet) : le ramasse-miettes s'en charge.
+   - Une sortie avant l'action (image refusée, client parti) fait le même retrait, sans que la réponse l'attende.
+3. *Octets en attente par compte.* Les octets de fichier reçus et pas encore référencés sont comptés par envoyeur (compte, ou client sans session), tous ses envois confondus. Borne : ce qu'admet un seul formulaire, le plus grand de ceux en cours. L'envoi qui la dépasse s'arrête, `503 busy`. Un compte tient donc en attente au plus un formulaire, et au plus son quota quand il y en a un.
+4. *m3.* `update_row` retire l'ancienne référence avant d'inscrire la nouvelle : un remplacement à taille égale passe toujours.
+5. *m4.* `lingot import` juge `max_bytes` (pas le quota par compte : un fichier importé n'est à personne). Dépassé : `import_quota`, rien n'est importé. Plus strict que de l'annoncer dans le résumé : une base importée au-delà de son quota refusait ensuite tout envoi.
+
+**Limite connue.** Un compte au quota plein peut encore faire recevoir jusqu'à son quota par envoi (deux envois à la fois), écrits puis retirés à la fin de l'action : le disque reste borné, le débit ne l'est pas plus qu'avant. S3 : la présence de l'objet coûte un `HEAD` de plus par envoi, jusqu'à la refonte.
+
+**Mesures** (application `quota` du testeur : 5 Mio pour l'application, 2 Mio par compte) :
+
+| Étape | Avant | Après |
+|---|---|---|
+| A au quota : 200 octets, puis 1 Mio | `quota_exceeded`, 3 puis 4 objets | `quota_exceeded`, 2 objets |
+| A : 5 × `add_fail` de 1 Mio | 9 objets | 2 objets |
+| C : 5 × 3 Mio, au-delà du quota | 14 objets, 24 Mo | 2 objets, 2 Mo |
+| A, quota plein : 6 × 500 Mio, deux à la fois | 3 169 845 444 octets écrits en 16,8 s | pic de 4 084 652 octets, 2 097 052 à la fin ; trois `quota_exceeded`, trois `503 busy` |
+
+**Tests.** `crates/lingot-web/tests/rapport_59.rs` (`g2_*`, `m3_*`), `uploads::tests::r59_pending_file_bytes_are_bounded_per_sender`, `crates/lingot-cli/tests/rapport_59.rs` (`m4_*`). Aucun test existant modifié.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'agent déclare toujours deux nombres dans `[storage]`, et ils tiennent maintenant ce qu'ils disent ; un remplacement près du quota ne demande plus de contournement (m3). Performance : une action à fichier fait une lecture de plus à sa fin (l'objet est-il référencé ?), hors des fils du serveur ; le disque d'une application à quotas ne grossit plus sous les refus. Capacité : inchangée pour un envoi légitime. Défavorable : deux gros envois simultanés d'un même compte, dont la somme dépasse un formulaire, voient le second refusé (`503 busy`), et un import au-delà de `max_bytes` est refusé au lieu de passer.
+
+### G3 : un téléchargement ne tient plus de fil, et leur nombre est borné (disque local)
+
+**Défaut.** 520 clients qui ouvrent un fichier public de 20 Mio sans le lire : 523 fils, 949 Mio de mémoire résidente, et plus aucun envoi ni téléchargement n'aboutissait (60 s d'attente, puis rien). La mémoire n'était pas rendue à la fermeture des connexions (864 Mio).
+
+**Cause.** Chaque téléchargement prenait un fil du réservoir bloquant (512 au plus) pour toute sa durée, et y attendait le client (`blocking_send`), avec cinq morceaux de 256 Kio en avance. Aucun délai ne coupait une réponse que personne ne lisait. Rien ne bornait les téléchargements d'un client.
+
+**Ce qui change.**
+
+1. *Aucun fil par client.* Une tâche asynchrone lit l'objet un morceau à la fois : un fil bloquant le temps d'une lecture de 64 Kio, rendu aussitôt. L'attente du client ne tient aucun fil. Un téléchargement en attente tient trois morceaux de 64 Kio au plus.
+2. *Bornes.* 32 téléchargements de fichier en cours par adresse (IPv4, ou /64 en IPv6), 32 par compte, 512 en tout. Au-delà : `503 busy`, `Retry-After: 5`, sans rien lire du magasin. `HEAD`, 304 et 416 ne prennent pas de place. Un navigateur ouvre six connexions par hôte : 32 laisse de la marge à un bureau derrière une même adresse.
+3. *Délai d'inactivité d'écriture.* Une connexion dont une écriture attend le client depuis 30 s est fermée (`IdleWrite`, autour de toute connexion, chiffrée ou non). Ce que la réponse tenait est rendu : morceaux, place de téléchargement. Le délai ne court que pendant qu'une écriture attend : une connexion au repos, un flux d'événements, un client lent mais vivant ne sont pas touchés.
+
+**Pesé et écarté.** `sendfile` ou une lecture asynchrone du noyau (`io_uring`) : `unsafe` ou une dépendance, pour un débit que la vérification d'empreinte borne déjà. Un délai total par téléchargement : il couperait un gros fichier sur une ligne lente.
+
+**Mesures** (`t_slowread.py` rejoué, 520 lecteurs lents depuis une adresse) :
+
+| | Avant | Après |
+|---|---|---|
+| Lecteurs admis | 520 | 32 (488 × `503 busy`) |
+| Fils, mémoire résidente | 523, 949 Mio | 155 au pic puis 11, 49 Mio |
+| Envoi d'un compte pendant ce temps | aucun en 60 s | 303 en 18 ms |
+| Téléchargement depuis une autre adresse | rien en 60 s | 20 Mio en 0,19 s |
+| Après 35 s sans lecture | inchangé | places rendues, téléchargement servi |
+| Débit d'un téléchargement de 20 Mio | 194 Mio/s | 154 Mio/s |
+
+**Limite connue.** Une adresse partagée par plus de 32 téléchargements simultanés (grand NAT) voit des `503` passagers ; la borne n'est pas réglable. Le seau S3 garde son relais actuel : la refonte le remplace par des adresses signées.
+
+**Tests.** `g3_slow_readers_hold_no_thread_and_are_bounded_per_client` (réservoir de quatre fils), `r59_tests::a_write_nobody_reads_times_out`.
+
+**Dépendances.** Aucune.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien à écrire ni à régler pour l'agent ; `busy` est un code qu'il connaît déjà. Performance : un téléchargement lent ne coûte plus un fil ni 1,3 Mio, et le serveur reste disponible sous 520 lecteurs lents ; le débit d'un seul téléchargement baisse de 20 % (un passage par le réservoir à chaque morceau de 64 Kio), ce que nous acceptons pour la borne de mémoire. Capacité : inchangée. Défavorable : une application dont un même compte ouvre plus de 32 fichiers à la fois (galerie de documents, pas d'images en cache) reçoit des `503`.
+
+### M1 et m1 : une vérification ne vaut que pour l'objet tel qu'il était (disque local)
+
+**Défaut.** L'empreinte vérifiée une fois était retenue pour la vie du processus. Un objet altéré ensuite était servi par plages (206, octets faux), même après une lecture entière qui avait vu le défaut. Et une lecture entière livrait 92 % d'un fichier altéré de 3 Mio avant de couper.
+
+**Ce qui change.**
+
+1. La vérification est retenue avec la **marque** de l'objet : taille, date de modification, date de changement de l'inode, numéro d'inode. Une plage relit l'objet entier dès que la marque a changé. `utimes` ne remet pas en arrière la date de changement de l'inode : une altération qui restaure la date de modification est vue aussi.
+2. Un défaut vu (empreinte, taille, erreur de lecture) efface ce qui était retenu.
+3. m1 : un objet entier d'au plus 4 Mio est vérifié **avant** son premier octet ; rien d'un petit objet altéré ne part. Au-delà, la vérification reste au passage, et la réponse est coupée avant sa fin : le client reçoit une réponse incomplète, jamais un fichier complet et faux.
+
+**Coût mesuré.** Une plage de 1 000 octets d'un objet de 20 Mio, connexion gardée : 255 µs avant, 295 µs après (un `stat` et le passage par la tâche de G3). Un petit objet est lu deux fois à sa première lecture, puis une fois.
+
+**Limite connue.** Une altération qui ne change ni la taille ni aucune date (écriture directe sur le périphérique, défaut du disque) n'est vue qu'à la lecture entière suivante ou par `lingot storage <app> verify --deep`. Côté S3 : reporté à la refonte.
+
+**Tests.** `m1_a_range_of_an_object_altered_after_its_check_is_cut`, `m1_nothing_of_a_small_damaged_object_is_sent`.
+
+**Face à l'objectif.** Rapidité et coût de développement : rien ne change pour l'agent. Performance : 40 µs de plus par plage, une seconde lecture pour un petit objet jamais vu. Capacité : inchangée. Défavorable : un fichier de plus de 4 Mio altéré part encore en partie avant la coupure ; le vérifier d'abord doublerait la lecture de chaque gros fichier.
+
+### M2 et m7 : un objet abîmé ne bloque plus l'exploitant
+
+**Défaut.** Un octet changé dans un objet arrêtait toute sauvegarde ; le remède conseillé (`restore`) ne remettait pas l'objet, gardé parce que sa taille était la bonne ; `storage verify` ne donnait que l'empreinte.
+
+**Ce qui change.**
+
+1. `lingot storage <app> verify` nomme, pour chaque objet manquant ou altéré, la table, la ligne, la colonne et le nom du fichier.
+2. `lingot restore` ne garde un objet présent que si son empreinte est la bonne ; sinon il le remplace par celui de la sauvegarde. Le résumé dit combien d'objets ont été écrits.
+3. `lingot backup <app> <fichier> --skip-damaged` : la sauvegarde est écrite sans l'objet abîmé, qui est nommé avec sa ligne ; la commande sort avec le code **2** et `error[backup_partial]`. Serveur en marche, la demande passe par la socket (`lingot-backup 1 skip-damaged`). Sans l'option, le refus reste, et son message nomme les trois commandes.
+   - L'option est explicite : par défaut, une sauvegarde incomplète ne doit jamais passer pour complète dans une tâche planifiée.
+   - Ce qui manque se lit dans la sauvegarde elle-même (`backup::left_out`) : la même réponse à chaud et serveur arrêté.
+4. m7 : `object_damaged` conseille `lingot storage <app> verify --deep` ; `restore` annonce la taille de la sauvegarde et celle de la base, séparément.
+
+**Non fait.** `lingot export` s'arrête toujours sur un objet abîmé : un export partiel se réimporterait comme une base complète. `verify-backup` ne dit pas qu'une sauvegarde est partielle.
+
+**Tests.** `crates/lingot-cli/tests/rapport_59.rs`, `m2_a_damaged_object_is_named_skipped_on_demand_and_restored`.
+
+**Face à l'objectif.** Rapidité et coût de développement : l'exploitant, humain ou agent, lit dans le message quoi lancer et quelle ligne est touchée. Performance : `restore` relit chaque objet déjà présent pour en vérifier l'empreinte, au débit de SHA-256 ; rien d'autre ne change. Capacité : une option de plus. Défavorable : `restore` est plus lent sur un gros magasin intact.
+
+### Reportés
+
+- **À la refonte du stockage** (adresses signées, envoi direct, client S3 éprouvé ; décision du 10 décembre 2026) : M1 côté S3, m2, m6, m8, m9, et G3 côté S3. Le code qu'ils touchent disparaît.
+- **m1** : fait pour les objets d'au plus 4 Mio (voir M1).
