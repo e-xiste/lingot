@@ -1,23 +1,24 @@
-<article ui="card" class="flex-row items-start gap-3">
+<article class="flex items-start gap-3 rounded-xl border border-surface-200 bg-white p-4 sm:gap-4 sm:p-5 dark:border-surface-800 dark:bg-surface-900">
   <a class="shrink-0" tabindex="-1" aria-hidden="true" href="/u/{{p.author.handle}}">{{#if p.author.has_avatar}}<img ui="avatar large circle" src="/u/{{p.author.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{p.author.handle}}</span>{{/if}}</a>
   <div class="flex min-w-0 flex-1 flex-col gap-2">
-    <p class="text-sm text-surface-500 dark:text-surface-400">
-      <a class="no-underline" href="/u/{{p.author.handle}}"><strong class="text-surface-900 dark:text-surface-0">{{p.author.name}}</strong> @{{p.author.handle}}</a>
-      · <a href="/p/{{p.id}}">{{t 'common.when' at=p.created_at}}</a>
-      {{#if p.reply_to}}· <a href="/p/{{p.reply_to}}">{{t 'post.in_reply'}}</a>{{/if}}
+    <p class="flex flex-wrap items-baseline gap-x-2 text-sm">
+      <a class="no-underline" href="/u/{{p.author.handle}}"><strong class="text-base text-surface-900 dark:text-surface-0">{{p.author.name}}</strong> <span class="text-surface-600 dark:text-surface-300">@{{p.author.handle}}</span></a>
+      <a class="text-surface-600 dark:text-surface-300" href="/p/{{p.id}}">{{t 'common.when' at=p.created_at}}</a>
+      {{#if p.reply_to}}<a class="flex items-center gap-1 text-surface-600 dark:text-surface-300" href="/p/{{p.reply_to}}"><svg ui="icon reply small"></svg>{{t 'post.in_reply'}}</a>{{/if}}
     </p>
-    <p class="break-words whitespace-pre-wrap">{{p.body}}</p>
+    <p class="break-words whitespace-pre-wrap leading-relaxed">{{p.body}}</p>
     {{#if p.has_photo}}<a href="/p/{{p.id}}"><img class="h-auto max-h-96 max-w-full rounded-lg border border-surface-200 object-cover dark:border-surface-700" src="/p/{{p.id}}/photo" alt="{{t 'post.photo_alt' handle=p.author.handle}}" width="1600" height="1200" loading="lazy"></a>{{/if}}
-    <div class="flex flex-wrap items-center gap-3 text-sm text-surface-500 dark:text-surface-400">
-      <span>{{t 'post.likes' count=p.like_count}}</span>
-      <a href="/p/{{p.id}}">{{t 'post.replies' count=p.reply_count}}</a>
+    <div class="flex flex-wrap items-center gap-1 text-sm text-surface-600 dark:text-surface-300">
       {{#if session.user_id}}
       {{#if p.liked}}
-      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small"><svg ui="icon heart solid"></svg>{{t 'post.unlike'}}</button></form>
+      <form lingot-action="unlike_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button text small" class="text-primary-700 dark:text-primary-300"><svg ui="icon heart solid"></svg><span class="sr-only">{{t 'post.unlike'}},</span> {{t 'post.likes' count=p.like_count}}</button></form>
       {{else}}
-      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button small outlined"><svg ui="icon heart"></svg>{{t 'post.like'}}</button></form>
+      <form lingot-action="like_post" class="print:hidden"><input type="hidden" name="post_id" value="{{p.id}}"><button ui="button text secondary small"><svg ui="icon heart"></svg><span class="sr-only">{{t 'post.like'}},</span> {{t 'post.likes' count=p.like_count}}</button></form>
       {{/if}}
+      {{else}}
+      <span class="flex items-center gap-1.5 px-2"><svg ui="icon heart"></svg> {{t 'post.likes' count=p.like_count}}</span>
       {{/if}}
+      <a ui="button text secondary small" href="/p/{{p.id}}"><svg ui="icon comment"></svg> {{t 'post.replies' count=p.reply_count}}</a>
     </div>
   </div>
 </article>

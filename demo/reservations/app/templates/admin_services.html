@@ -1,0 +1,44 @@
+<div class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Prestations</h1>
+  <p class="text-surface-600 dark:text-surface-300">Le catalogue de l'atelier. Une prestation désactivée disparaît de la page d'accueil.</p>
+</div>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <div class="lg:col-span-2">
+    <table ui="datatable hover" aria-label="Prestations">
+      <thead><tr><th>Nom</th><th>Durée</th><th class="text-right">Prix</th><th>État</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {{#each services.rows as s}}
+        <tr data-testid="service-row" data-service-id="{{s.id}}" data-active="{{s.active}}">
+          <td class="font-medium" data-testid="service-name">{{s.name}}</td>
+          <td class="whitespace-nowrap" data-testid="service-duration" data-minutes="{{s.duration_min}}">{{t 'minutes' n=s.duration_min}}</td>
+          <td class="whitespace-nowrap text-right tabular-nums" data-testid="service-price" data-cents="{{s.price_cents}}">{{s.price_eur}}</td>
+          <td>{{#if s.active}}<span ui="tag success">Active</span>{{else}}<span ui="tag secondary">Désactivée</span>{{/if}}</td>
+          <td>
+            <span class="flex justify-end gap-1">
+              <a ui="button text small" data-testid="service-edit-link" href="/admin/services/{{s.id}}"><svg ui="icon pencil"></svg><span class="sr-only">Modifier {{s.name}}</span></a>
+              <form lingot-action="toggle_service">
+                <input type="hidden" name="id" value="{{s.id}}">
+                <button ui="button text secondary small" data-testid="service-toggle">{{#if s.active}}Désactiver{{else}}Réactiver{{/if}}</button>
+              </form>
+            </span>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" ui="empty">Aucune prestation.</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+  <section ui="card" aria-labelledby="new-title">
+    <h2 id="new-title" class="font-serif text-lg font-semibold">Nouvelle prestation</h2>
+    <form lingot-action="create_service" class="flex flex-col gap-4">
+      <label ui="label">Nom <input ui="input fluid" name="name" data-testid="new-service-name" value="{{request.input.name}}" required></label>
+      <small ui="error">Entre 1 et 100 caractères.</small>
+      <label ui="label">Durée (minutes) <input ui="input fluid" inputmode="numeric" name="duration_min" data-testid="new-service-duration" value="{{request.input.duration_min}}" required></label>
+      <small ui="error">De 15 à 240 minutes, par quarts d'heure.</small>
+      <label ui="label">Prix (centimes) <input ui="input fluid" inputmode="numeric" name="price_cents" data-testid="new-service-price-cents" value="{{request.input.price_cents}}" required></label>
+      <small ui="error">De 0 à 1 000 000 centimes.</small>
+      <button ui="button" class="self-start" data-testid="new-service-submit"><svg ui="icon plus"></svg> Créer</button>
+    </form>
+  </section>
+</div>

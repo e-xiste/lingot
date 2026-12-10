@@ -1,0 +1,8 @@
+# Dates en toutes lettres (« 15 décembre 2026 ») et nombres accordés.
+date = "{d}"
+count.notes.one = "{count} note"
+count.notes.other = "{count} notes"
+count.pinned.one = "{count} épinglée"
+count.pinned.other = "{count} épinglées"
+count.reminders.one = "{count} rappel"
+count.reminders.other = "{count} rappels"

@@ -1,0 +1,22 @@
+<table ui="datatable hover" aria-label="Réservations">
+  <thead><tr><th>Début</th><th>Client</th><th>Prestation</th><th>Avec</th><th class="text-right">Total</th><th>État</th><th><span class="sr-only">Ouvrir</span></th></tr></thead>
+  <tbody>
+    {{#each bookings.rows as b}}
+    <tr data-testid="booking-row" data-booking-id="{{b.id}}" data-status="{{b.status}}" data-start="{{b.start}}">
+      <td class="whitespace-nowrap">{{t 'when' at=b.start}}</td>
+      <td data-testid="booking-client">{{b.client_name}}</td>
+      <td data-testid="booking-service">{{b.service_name}}</td>
+      <td data-testid="booking-staff">{{b.staff_name}}</td>
+      <td class="whitespace-nowrap text-right tabular-nums" data-testid="booking-total" data-cents="{{b.total_cents}}">{{b.total_eur}}</td>
+      <td>{{> status}}</td>
+      <td class="text-right"><a ui="button text small" data-testid="booking-link" href="/bookings/{{b.id}}">Ouvrir<span class="sr-only"> la réservation n° {{b.id}}</span></a></td>
+    </tr>
+    {{else}}
+    <tr><td colspan="7" ui="empty">Aucune réservation.</td></tr>
+    {{/each}}
+  </tbody>
+</table>
+<nav ui="paginator bookings" aria-label="Pages">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> Début</a>
+  <a rel="next" data-testid="next-page">Page suivante <svg ui="icon angle-right"></svg></a>
+</nav>

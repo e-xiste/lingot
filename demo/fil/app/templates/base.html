@@ -6,38 +6,70 @@
   <meta name="description" content="{{t 'app.description'}}">
   <title>{{t 'app.name'}}</title>
 </head>
-<body class="bg-surface-50 dark:bg-surface-950">
+<body class="flex min-h-screen flex-col bg-surface-50 dark:bg-surface-950">
+  <div class="h-1 bg-primary-500" aria-hidden="true"></div>
   <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900 print:hidden">
-    <div class="mx-auto flex max-w-2xl flex-wrap items-center sm:flex-nowrap gap-x-4 gap-y-2 px-4 py-3">
-      <a class="text-xl font-bold text-primary-600 no-underline dark:text-primary-400" href="/">{{t 'app.name'}}</a>
-      {{#if session.user_id}}
-      <nav class="flex flex-wrap items-center gap-1 text-sm">
-        <a ui="button text secondary small" href="/"><svg ui="icon home"></svg><span class="hidden sm:inline">{{t 'nav.home'}}</span><span class="sr-only sm:hidden">{{t 'nav.home'}}</span></a>
-        <a ui="button text secondary small" href="/notifications"><svg ui="icon bell"></svg><span class="hidden sm:inline">{{t 'nav.notifications'}}</span><span class="sr-only sm:hidden">{{t 'nav.notifications'}}</span></a>
-        <a ui="button text secondary small" href="/search"><svg ui="icon search"></svg><span class="hidden sm:inline">{{t 'nav.search'}}</span><span class="sr-only sm:hidden">{{t 'nav.search'}}</span></a>
-        <button ui="button text secondary small" popovertarget="account-menu"><svg ui="icon user"></svg><span class="hidden sm:inline">@{{me.handle}}</span><span class="sr-only sm:hidden">@{{me.handle}}</span><svg ui="icon chevron-down small"></svg></button>
-        <div ui="menu end" id="account-menu">
-          <a href="/u/{{me.handle}}"><svg ui="icon user"></svg>{{t 'nav.profile'}}</a>
-          <a href="/settings"><svg ui="icon cog"></svg>{{t 'nav.settings'}}</a>
-          <hr>
-          <form lingot-action="auth_logout" lingot-then="/login"><button><svg ui="icon sign-out"></svg>{{t 'nav.logout'}}</button></form>
-        </div>
+    <div class="mx-auto flex max-w-5xl items-center gap-1 px-3 py-3 sm:gap-2 sm:px-6">
+      <a class="mr-2 flex items-center gap-3 no-underline sm:mr-6" href="/">
+        <span ui="avatar" class="rounded-md bg-primary-700 font-serif text-lg font-bold text-white dark:bg-primary-400 dark:text-surface-950" aria-hidden="true">{{t 'app.name'}}</span>
+        <span class="font-serif text-xl font-semibold tracking-tight text-surface-900 dark:text-surface-0">{{t 'app.name'}}</span>
+      </a>
+      <nav class="flex items-center gap-1">
+        {{#if session.user_id}}
+        <a ui="button text secondary" href="/"><svg ui="icon home"></svg><span class="hidden md:inline">{{t 'nav.home'}}</span><span class="sr-only md:hidden">{{t 'nav.home'}}</span></a>
+        <a ui="button text secondary" href="/notifications"><svg ui="icon bell"></svg><span class="hidden md:inline">{{t 'nav.notifications'}}</span><span class="sr-only md:hidden">{{t 'nav.notifications'}}</span></a>
+        {{/if}}
+        <span lingot-live>{{#if session.user_id}}{{#if me.unread != 0}}<a class="no-underline" href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only"> {{t 'nav.unread' count=me.unread}}</span></a>{{/if}}{{/if}}</span>
+        {{#if session.user_id}}
+        <a ui="button text secondary" href="/search"><svg ui="icon search"></svg><span class="hidden md:inline">{{t 'nav.search'}}</span><span class="sr-only md:hidden">{{t 'nav.search'}}</span></a>
+        {{/if}}
       </nav>
+      {{#if session.user_id}}
+      <button ui="button text secondary" class="ml-auto" popovertarget="account-menu">{{#if me.has_avatar}}<img ui="avatar circle" src="/u/{{me.handle}}/avatar" alt="" width="32" height="32">{{else}}<span ui="avatar circle" aria-hidden="true">{{me.handle}}</span>{{/if}}<span class="hidden sm:inline">@{{me.handle}}</span><span class="sr-only">{{t 'nav.account'}}</span><svg ui="icon chevron-down small"></svg></button>
+      <div ui="menu end" id="account-menu">
+        <p>{{me.name}}</p>
+        <a href="/u/{{me.handle}}"><svg ui="icon user"></svg>{{t 'nav.profile'}}</a>
+        <a href="/settings"><svg ui="icon cog"></svg>{{t 'nav.settings'}}</a>
+        {{#if request.lang == 'fr'}}<a href="/_lingot/lang/en?then={{request.target}}" lang="en"><svg ui="icon language"></svg>{{t 'lang.en'}}</a>{{else}}<a href="/_lingot/lang/fr?then={{request.target}}" lang="fr"><svg ui="icon language"></svg>{{t 'lang.fr'}}</a>{{/if}}
+        <hr>
+        <form lingot-action="auth_logout" lingot-then="/login"><button><svg ui="icon sign-out"></svg>{{t 'nav.logout'}}</button></form>
+      </div>
       {{else}}
-      <nav class="flex flex-wrap items-center gap-3 text-sm">
-        <a href="/login">{{t 'nav.login'}}</a>
-        <a href="/signup">{{t 'nav.signup'}}</a>
+      <nav class="ml-auto flex items-center gap-1">
+        {{#if request.lang == 'fr'}}<a ui="button text secondary" href="/_lingot/lang/en?then={{request.target}}" lang="en"><svg ui="icon language"></svg><span class="hidden sm:inline">{{t 'lang.en'}}</span><span class="sr-only sm:hidden">{{t 'lang.en'}}</span></a>{{else}}<a ui="button text secondary" href="/_lingot/lang/fr?then={{request.target}}" lang="fr"><svg ui="icon language"></svg><span class="hidden sm:inline">{{t 'lang.fr'}}</span><span class="sr-only sm:hidden">{{t 'lang.fr'}}</span></a>{{/if}}
+        <a ui="button text secondary" href="/login">{{t 'nav.login'}}</a>
+        <a ui="button outlined" href="/signup">{{t 'nav.signup'}}</a>
       </nav>
       {{/if}}
-      <span class="text-sm" lingot-live>{{#if session.user_id}}{{#if me.unread != 0}}<a href="/notifications"><span ui="badge danger">{{me.unread}}</span><span class="sr-only">{{t 'nav.unread' count=me.unread}}</span></a>{{/if}}{{/if}}</span>
-      <nav class="ml-auto text-sm">
-        {{#if request.lang == 'fr'}}<a href="/_lingot/lang/en?then={{request.path}}" lang="en">{{t 'lang.en'}}</a>{{else}}<a href="/_lingot/lang/fr?then={{request.path}}" lang="fr">{{t 'lang.fr'}}</a>{{/if}}
-      </nav>
     </div>
   </header>
-  <main class="mx-auto flex max-w-2xl flex-col gap-4 px-4 py-6">
-    {{#if request.error_field}}{{else}}{{#if request.error == 'file_too_large'}}<div ui="message error">{{t 'error.file_too_large'}}</div>{{else}}{{#if request.error == 'not_an_image'}}<div ui="message error">{{t 'error.not_an_image'}}</div>{{else}}{{#if request.error == 'not_found'}}<div ui="message error">{{t 'error.not_found'}}</div>{{else}}{{#if request.error == 'self_follow'}}<div ui="message error">{{t 'error.self_follow'}}</div>{{else}}{{#if request.error == 'already_following'}}<div ui="message error">{{t 'error.already_following'}}</div>{{else}}{{#if request.error == 'already_liked'}}<div ui="message error">{{t 'error.already_liked'}}</div>{{else}}{{#if request.error}}<div ui="message error">{{t 'error.generic'}}</div>{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}
-    {{> content}}
+  <main class="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
+    <div class="flex items-start gap-10">
+      <div class="flex min-w-0 max-w-2xl flex-1 flex-col gap-5">
+        {{#if request.error_field}}{{else}}{{#if request.error == 'file_too_large'}}<div ui="message error">{{t 'error.file_too_large'}}</div>{{else}}{{#if request.error == 'not_an_image'}}<div ui="message error">{{t 'error.not_an_image'}}</div>{{else}}{{#if request.error == 'not_found'}}<div ui="message error">{{t 'error.not_found'}}</div>{{else}}{{#if request.error == 'self_follow'}}<div ui="message error">{{t 'error.self_follow'}}</div>{{else}}{{#if request.error == 'already_following'}}<div ui="message error">{{t 'error.already_following'}}</div>{{else}}{{#if request.error == 'already_liked'}}<div ui="message error">{{t 'error.already_liked'}}</div>{{else}}{{#if request.error}}<div ui="message error">{{t 'error.generic'}}</div>{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}{{/if}}
+        {{> content}}
+      </div>
+      {{#if session.user_id}}
+      <aside class="hidden w-72 shrink-0 flex-col gap-4 lg:flex print:hidden">
+        <section class="overflow-hidden rounded-xl border border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900">
+          <div class="h-16 bg-primary-100 dark:bg-primary-950" aria-hidden="true"></div>
+          <div class="flex flex-col gap-3 p-5">
+            <a class="flex items-center gap-3 no-underline" href="/u/{{me.handle}}">{{#if me.has_avatar}}<img ui="avatar large circle" src="/u/{{me.handle}}/avatar" alt="" width="48" height="48">{{else}}<span ui="avatar large circle" aria-hidden="true">{{me.handle}}</span>{{/if}}<span class="flex min-w-0 flex-col"><strong class="truncate font-serif text-lg text-surface-900 dark:text-surface-0">{{me.name}}</strong><span class="truncate text-sm text-surface-600 dark:text-surface-300">@{{me.handle}}</span></span></a>
+          </div>
+        </section>
+        <form method="get" action="/search/results" class="flex gap-2">
+          <input ui="input fluid" type="search" name="q" minlength="2" required placeholder="{{t 'search.placeholder'}}" aria-label="{{t 'search.title'}}">
+          <button ui="button outlined"><svg ui="icon search"></svg><span class="sr-only">{{t 'search.submit'}}</span></button>
+        </form>
+      </aside>
+      {{/if}}
+    </div>
   </main>
+  <footer class="mt-auto border-t border-surface-200 dark:border-surface-800 print:hidden">
+    <div class="mx-auto flex max-w-5xl flex-wrap justify-between gap-x-6 gap-y-1 px-4 py-6 text-sm text-surface-500 sm:px-6 dark:text-surface-400">
+      <p>{{t 'footer.demo'}} <a href="https://lingot.run">{{t 'footer.site'}}</a></p>
+      <p>{{t 'footer.reset'}}</p>
+    </div>
+  </footer>
 </body>
 </html>

@@ -1,0 +1,16 @@
+<div class="mx-auto flex w-full max-w-sm flex-col gap-6 py-6">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight">Créer un compte</h1>
+    <p class="text-surface-500 dark:text-surface-400">Un carnet vous attend ; vous pourrez ensuite y inviter d'autres personnes.</p>
+  </div>
+  <section ui="card">
+    <form lingot-action="auth_signup" lingot-then="/" class="flex flex-col gap-4">
+      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" autocomplete="email" value="{{request.input.email}}" required></label>
+      <small ui="error">Adresse invalide, ou déjà inscrite.</small>
+      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" minlength="8" autocomplete="new-password" required></label>
+      <small ui="error">Huit caractères au moins.</small>
+      <button ui="button fluid"><svg ui="icon user-plus"></svg> Créer le compte</button>
+    </form>
+  </section>
+  <p class="text-sm">Déjà inscrit ? <a href="/login">Se connecter</a></p>
+</div>

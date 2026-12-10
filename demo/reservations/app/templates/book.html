@@ -1,0 +1,32 @@
+<nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Prestations</a></li><li><a href="/services/{{service.id}}/slots">{{service.name}}</a></li><li><span aria-current="page">Réserver</span></li></ol></nav>
+<ol ui="steps" aria-label="Étapes de la réservation">
+  <li><a href="/">Prestation</a></li>
+  <li><a href="/services/{{service.id}}/slots">Créneau</a></li>
+  <li><span aria-current="step">Confirmation</span></li>
+</ol>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <section class="flex flex-col gap-6 rounded-xl border border-surface-200 bg-white p-6 sm:p-8 lg:col-span-2 dark:border-surface-800 dark:bg-surface-900" aria-labelledby="book-title">
+    <div class="flex flex-col gap-1">
+      <h1 id="book-title" class="font-serif text-3xl font-semibold tracking-tight">Réserver</h1>
+      <p class="text-surface-600 dark:text-surface-300">Vérifiez le rendez-vous avant de l'envoyer.</p>
+    </div>
+    <dl class="grid gap-x-6 gap-y-4 sm:grid-cols-2">
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Prestation</dt><dd class="font-serif text-lg font-semibold" data-testid="book-service">{{service.name}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Avec</dt><dd class="text-lg" data-testid="book-staff">{{staff.name}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Début</dt><dd class="text-lg" data-testid="book-start" data-start="{{service.start}}">{{t 'when' at=service.start}}</dd></div>
+      <div class="flex flex-col gap-1"><dt class="text-sm text-surface-600 dark:text-surface-300">Prix</dt><dd class="text-lg font-semibold tabular-nums" data-testid="book-price" data-cents="{{service.price_cents}}">{{service.price_eur}}</dd></div>
+    </dl>
+  </section>
+  <section ui="card" aria-labelledby="send-title">
+    <h2 id="send-title" class="font-serif text-lg font-semibold">Envoyer</h2>
+    <form lingot-action="create_booking" class="flex flex-col gap-4">
+      <input type="hidden" name="service_id" value="{{service.id}}">
+      <input type="hidden" name="staff_id" value="{{staff.user_id}}">
+      <input type="hidden" name="start" value="{{service.start}}">
+      <label ui="label">Code de remise (facultatif) <input ui="input fluid" class="uppercase" name="code" data-testid="book-code" autocomplete="off"></label>
+      <small ui="error">Ce code n'existe pas, a expiré ou a déjà servi.</small>
+      <button ui="button fluid" data-testid="book-submit"><svg ui="icon calendar-plus"></svg> Réserver ce créneau</button>
+    </form>
+    <p class="text-sm text-surface-600 dark:text-surface-300">La réservation reste en attente jusqu'à ce que l'atelier la confirme.</p>
+  </section>
+</div>

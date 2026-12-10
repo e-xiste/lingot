@@ -1,0 +1,26 @@
+name = "notes"
+
+# Copie de démonstration d'examples/notes (gelé : l'exemple de la
+# documentation MCP), servie sur notes.lingot.run. Même schéma, mêmes vues,
+# mêmes actions et mêmes règles ; seuls les gabarits changent (10 décembre 2026).
+[server]
+port = 8105
+timezone = "Europe/Paris"
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+
+[data]
+path = "data/notes.redb"
+
+# Une seule langue : le catalogue sert à écrire les dates en toutes lettres.
+[i18n]
+languages = "fr"
+
+# Famille visuelle des démonstrations : Aura, même socle, un accent par sujet
+# (l'ambre du surligneur pour la prise de notes).
+[ui]
+theme = "aura"
+primary = "amber"
+dark = "auto"

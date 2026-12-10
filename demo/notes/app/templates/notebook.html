@@ -1,0 +1,71 @@
+<nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Carnets</a></li><li><span aria-current="page">{{notebook.name}}</span></li></ol></nav>
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex flex-col gap-2">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">{{notebook.name}}</h1>
+    <p class="flex flex-wrap items-center gap-2 text-surface-500 dark:text-surface-400">
+      {{#if notebook.role == 'owner'}}<span ui="tag secondary">Propriétaire</span> Vous gérez ce carnet et ses membres.{{/if}}
+      {{#if notebook.role == 'editor'}}<span ui="tag info">Écriture</span> Vous pouvez écrire et épingler.{{/if}}
+      {{#if notebook.role == 'reader'}}<span ui="tag secondary">Lecture</span> Vous pouvez lire ce carnet.{{/if}}
+    </p>
+  </div>
+  <div class="flex flex-wrap gap-2">
+    {{#if notebook.role == 'owner'}}<a ui="button outlined secondary" href="/notebooks/{{notebook.id}}/members"><svg ui="icon users"></svg> Membres</a>{{/if}}
+    {{#if notebook.role != 'reader'}}<button ui="button" commandfor="new-note" command="show-modal"><svg ui="icon plus"></svg> Nouvelle note</button>{{/if}}
+  </div>
+</div>
+{{#if params.pinned}}
+<nav ui="tabs" aria-label="Filtre"><a href="/notebooks/{{notebook.id}}">Toutes</a><a href="/notebooks/{{notebook.id}}?pinned=true" aria-current="page">Épinglées</a></nav>
+{{else}}
+<nav ui="tabs" aria-label="Filtre"><a href="/notebooks/{{notebook.id}}" aria-current="page">Toutes</a><a href="/notebooks/{{notebook.id}}?pinned=true">Épinglées</a></nav>
+{{/if}}
+{{#if params.keyword_id}}<p class="flex flex-wrap items-center gap-3 text-sm"><span class="flex items-center gap-1.5"><svg ui="icon filter"></svg> Notes filtrées par un mot-clé.</span> <a ui="button text small" href="/notebooks/{{notebook.id}}"><svg ui="icon times"></svg> Retirer le filtre</a></p>{{/if}}
+<ul class="flex flex-col gap-2" lingot-live>
+  {{#each notes.rows as n}}
+  <li class="flex items-start gap-3 rounded-xl border border-surface-200 bg-white px-4 py-4 sm:px-5 dark:border-surface-800 dark:bg-surface-900">
+    {{#if n.pinned}}<svg ui="icon thumbtack solid" class="mt-1 shrink-0 text-primary-600 dark:text-primary-400" aria-label="Épinglée"></svg>{{else}}<svg ui="icon file" class="mt-1 shrink-0 text-surface-400"></svg>{{/if}}
+    <div class="flex min-w-0 flex-1 flex-col gap-2">
+      <a class="font-serif text-lg font-semibold leading-snug text-surface-900 no-underline hover:underline dark:text-surface-0" href="/notes/{{n.id}}">{{n.title}}</a>
+      <p class="flex flex-wrap items-center gap-2 text-sm text-surface-600 dark:text-surface-300">
+        {{#if n.remind_on}}<span class="flex items-center gap-1.5"><svg ui="icon bell"></svg> {{t 'date' d=n.remind_on}}</span>{{/if}}
+        {{#each n.keywords as k}}<a ui="tag secondary" href="/notebooks/{{notebook.id}}?keyword_id={{k.id}}"><svg ui="icon hashtag small"></svg>{{k.word}}</a>{{/each}}
+      </p>
+    </div>
+    {{#if notebook.role != 'reader'}}
+    <form lingot-action="set_pinned" class="shrink-0">
+      <input type="hidden" name="note_id" value="{{n.id}}">
+      {{#if n.pinned}}
+      <input type="hidden" name="pinned" value="false"><button ui="button text secondary small"><svg ui="icon thumbtack"></svg><span class="hidden sm:inline">Désépingler</span><span class="sr-only sm:hidden">Désépingler</span></button>
+      {{else}}
+      <input type="hidden" name="pinned" value="true"><button ui="button text secondary small"><svg ui="icon thumbtack"></svg><span class="hidden sm:inline">Épingler</span><span class="sr-only sm:hidden">Épingler</span></button>
+      {{/if}}
+    </form>
+    {{/if}}
+  </li>
+  {{else}}
+  <li ui="empty" class="py-10"><svg ui="icon file xlarge"></svg><p>Aucune note ici.</p></li>
+  {{/each}}
+</ul>
+<nav ui="paginator notes" aria-label="Pages">
+  <a rel="first"><svg ui="icon angle-double-left"></svg> Plus récentes</a>
+  <a rel="next">Suivantes <svg ui="icon angle-right"></svg></a>
+</nav>
+{{#if notebook.role != 'reader'}}
+<dialog ui="dialog large" id="new-note" aria-labelledby="new-note-title">
+  <h2 id="new-note-title">Nouvelle note</h2>
+  <form ui="form" lingot-action="create_note" class="flex flex-col gap-4" data-form-offline="Note non ajoutée : la connexion semble coupée. Le texte est gardé ; réessayez." data-form-failed="Note non ajoutée : le serveur l'a refusée. Copiez le texte, puis rechargez la page." data-form-expired="Votre session a expiré. Copiez le texte, puis reconnectez-vous." data-form-too-large="Trop long pour être envoyé : raccourcissez le texte.">
+    <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+    <label ui="label">Titre <input ui="input fluid" name="title" maxlength="120" required value="{{request.input.title}}"></label>
+    <small ui="error">Entre 1 et 120 caractères.</small>
+    <label ui="label">Texte <textarea ui="textarea fluid" name="body" rows="6">{{request.input.body}}</textarea></label>
+    <small ui="error">10 000 caractères au plus.</small>
+    <p class="text-sm text-surface-500 dark:text-surface-400">Markdown : **gras**, *italique*, ## titre, - liste, &gt; citation.</p>
+    <label ui="label">Rappel (facultatif) <input ui="input" type="date" name="remind_on" value="{{request.input.remind_on}}"></label>
+    <small ui="error">Une date du calendrier.</small>
+    <footer>
+      <button ui="button text secondary" type="button" commandfor="new-note" command="close">Annuler</button>
+      <button ui="button"><svg ui="icon plus"></svg> Ajouter la note</button>
+    </footer>
+  </form>
+</dialog>
+{{/if}}
+{{#if request.result.id}}<div ui="toast success"><p>Note ajoutée.</p></div>{{/if}}

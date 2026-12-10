@@ -1,0 +1,44 @@
+<nav ui="breadcrumb" aria-label="Fil d'Ariane"><ol><li><a href="/">Carnets</a></li><li><a href="/notebooks/{{notebook.id}}">{{notebook.name}}</a></li><li><span aria-current="page">Membres</span></li></ol></nav>
+<div class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Membres</h1>
+  <p class="text-surface-500 dark:text-surface-400">Qui lit et qui écrit dans « {{notebook.name}} ».</p>
+</div>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <table ui="datatable" class="lg:col-span-2" aria-label="Membres du carnet">
+    <thead><tr><th>Adresse</th><th>Rôle</th><th><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+      {{#each members.rows as m}}
+      <tr>
+        <td><span class="flex items-center gap-3"><span ui="avatar circle" aria-hidden="true">{{m.email}}</span> <span class="break-all">{{m.email}}</span></span></td>
+        <td>{{#if m.role == 'owner'}}<span ui="tag contrast">Propriétaire</span>{{/if}}{{#if m.role == 'editor'}}<span ui="tag info">Écriture</span>{{/if}}{{#if m.role == 'reader'}}<span ui="tag secondary">Lecture</span>{{/if}}</td>
+        <td class="text-right">
+          {{#if m.role != 'owner'}}
+          <form lingot-action="remove_member">
+            <input type="hidden" name="member_id" value="{{m.id}}">
+            <button ui="button text danger small"><svg ui="icon user-minus"></svg> Retirer</button>
+          </form>
+          {{/if}}
+        </td>
+      </tr>
+      {{else}}
+      <tr><td colspan="3" ui="empty">Personne d'autre que vous.</td></tr>
+      {{/each}}
+    </tbody>
+  </table>
+  <section ui="card" aria-labelledby="invite-title">
+    <h2 id="invite-title" class="font-serif text-lg font-semibold">Inviter</h2>
+    <form lingot-action="invite_member" class="flex flex-col gap-4">
+      <input type="hidden" name="notebook_id" value="{{notebook.id}}">
+      <label ui="label">Adresse e-mail <input ui="input fluid" type="email" name="email" required value="{{request.input.email}}"></label>
+      <small ui="error">{{#if request.error == 'user_not_found'}}Aucun compte n'a cette adresse.{{else}}{{#if request.error == 'already_member'}}Cette personne est déjà membre.{{else}}Une adresse e-mail valide.{{/if}}{{/if}}</small>
+      <label ui="label">Rôle
+        <select ui="select fluid" name="role">
+          <option value="reader">Lecture</option>
+          <option value="editor">Écriture</option>
+        </select>
+      </label>
+      <button ui="button" class="self-start"><svg ui="icon user-plus"></svg> Inviter</button>
+    </form>
+    <p class="text-sm text-surface-500 dark:text-surface-400">La personne doit déjà avoir un compte.</p>
+  </section>
+</div>

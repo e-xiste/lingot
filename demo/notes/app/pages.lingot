@@ -1,0 +1,35 @@
+page "/signup" () render "signup.html" layout "base.html";
+page "/login" ()  render "login.html" layout "base.html";
+
+page "/" ()
+  load notebooks = home()
+  render "home.html" layout "base.html";
+
+page "/reminders" ()
+  load notes = reminders()
+  render "reminders.html" layout "base.html";
+
+page "/notebooks/{notebook_id}" (notebook_id id, pinned bool = null, keyword_id id = null, cursor text = null)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load notes = notebook_notes(notebook_id => :notebook_id, pinned => :pinned,
+                              keyword_id => :keyword_id, cursor => :cursor)
+  render "notebook.html" layout "base.html";
+
+page "/notebooks/{notebook_id}/members" (notebook_id id)
+  load notebook = notebook_detail(notebook_id => :notebook_id)
+  load members  = notebook_members(notebook_id => :notebook_id)
+  render "members.html" layout "base.html";
+
+page "/notes/{note_id}" (note_id id)
+  load note = note_detail(note_id => :note_id)
+  render "note.html" layout "base.html";
+
+-- Sans `load`, une page est publique : `authenticated` la réserve.
+page "/settings" ()
+  authenticated
+  render "settings.html" layout "base.html";
+
+-- API JSON, par jeton `Authorization: Bearer`.
+expose view home           as get  "/api/notebooks";
+expose view notebook_notes as get  "/api/notebooks/{notebook_id}/notes";
+expose action create_note  as post "/api/notebooks/{notebook_id}/notes" status 201;

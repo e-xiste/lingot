@@ -1,0 +1,12 @@
+{{#if m.role == 'client'}}
+<a ui="button text secondary" class="justify-start" href="/">Prestations</a>
+<a ui="button text secondary" class="justify-start" href="/bookings">Mes réservations</a>
+{{else}}
+<a ui="button text secondary" class="justify-start" href="/staff/bookings">Réservations</a>
+<a ui="button text secondary" class="justify-start" href="/staff/planning">Planning</a>
+{{/if}}
+{{#if m.role == 'admin'}}
+<a ui="button text secondary" class="justify-start" href="/admin/services">Prestations</a>
+<a ui="button text secondary" class="justify-start" href="/admin/codes">Codes</a>
+<a ui="button text secondary" class="justify-start" href="/admin/stats">Chiffres</a>
+{{/if}}

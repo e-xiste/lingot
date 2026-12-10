@@ -1,0 +1,41 @@
+-- L'accès passe toujours par `members`, propriétaire compris.
+
+enum role ('owner', 'editor', 'reader');
+
+table notebooks (
+  id         id primary key,
+  name       text not null,
+  created_at timestamp not null default now()
+);
+
+table members (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  user_id     id not null references auth_user(id) on delete cascade,
+  role        role not null,
+  unique (notebook_id, user_id)
+);
+
+table notes (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  title       text not null,
+  body        text not null default '',
+  pinned      bool not null default false,
+  remind_on   date,
+  created_at  timestamp not null default now()
+);
+
+table keywords (
+  id          id primary key,
+  notebook_id id not null references notebooks(id) on delete cascade,
+  word        text not null,
+  unique (notebook_id, word)
+);
+
+table note_keywords (
+  id         id primary key,
+  note_id    id not null references notes(id) on delete cascade,
+  keyword_id id not null references keywords(id) on delete cascade,
+  unique (note_id, keyword_id)
+);

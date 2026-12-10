@@ -1,0 +1,43 @@
+<div class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Codes de remise</h1>
+  <p class="text-surface-600 dark:text-surface-300">Un pourcentage retiré du prix, jusqu'à une date ou un nombre d'utilisations.</p>
+</div>
+<div class="grid items-start gap-6 lg:grid-cols-3">
+  <div class="lg:col-span-2">
+    <table ui="datatable hover" aria-label="Codes de remise">
+      <thead><tr><th>Code</th><th class="text-right">Remise</th><th>Jusqu'au</th><th class="text-right">Utilisations</th><th><span class="sr-only">Actions</span></th></tr></thead>
+      <tbody>
+        {{#each codes.rows as c}}
+        <tr data-testid="code-row" data-code="{{c.code}}" data-active="{{c.active}}">
+          <td><span class="flex items-center gap-2"><span class="font-mono font-semibold">{{c.code}}</span>{{#if c.active}}{{else}}<span ui="tag secondary">Désactivé</span>{{/if}}</span></td>
+          <td class="text-right tabular-nums"><span data-testid="code-percent">{{c.percent}}</span> %</td>
+          <td class="whitespace-nowrap" data-testid="code-valid-until">{{#if c.valid_until}}{{t 'date' d=c.valid_until}}{{else}}sans limite{{/if}}</td>
+          <td class="whitespace-nowrap text-right tabular-nums"><span data-testid="code-uses">{{c.uses}}</span> / <span data-testid="code-max-uses">{{#if c.max_uses}}{{c.max_uses}}{{else}}∞{{/if}}</span></td>
+          <td class="text-right">
+            <form lingot-action="toggle_code">
+              <input type="hidden" name="id" value="{{c.id}}">
+              <button ui="button text secondary small" data-testid="code-toggle">{{#if c.active}}Désactiver{{else}}Réactiver{{/if}}</button>
+            </form>
+          </td>
+        </tr>
+        {{else}}
+        <tr><td colspan="5" ui="empty">Aucun code.</td></tr>
+        {{/each}}
+      </tbody>
+    </table>
+  </div>
+  <section ui="card" aria-labelledby="new-title">
+    <h2 id="new-title" class="font-serif text-lg font-semibold">Nouveau code</h2>
+    <form lingot-action="create_code" class="flex flex-col gap-4">
+      <label ui="label">Code <input ui="input fluid" class="font-mono uppercase" name="code" data-testid="new-code-code" value="{{request.input.code}}" required></label>
+      <small ui="error">De 3 à 20 lettres majuscules ou chiffres, inconnu jusqu'ici.</small>
+      <label ui="label">Pourcentage <input ui="input fluid" inputmode="numeric" name="percent" data-testid="new-code-percent" value="{{request.input.percent}}" required></label>
+      <small ui="error">Un entier de 1 à 100.</small>
+      <label ui="label">Date limite (facultative) <input ui="input fluid calendar" type="date" name="valid_until" data-testid="new-code-valid-until" value="{{request.input.valid_until}}" data-calendar-label="Choisir la date limite"></label>
+      <small ui="error">Une date du calendrier.</small>
+      <label ui="label">Utilisations maximales (facultatif) <input ui="input fluid" inputmode="numeric" name="max_uses" data-testid="new-code-max-uses" value="{{request.input.max_uses}}"></label>
+      <small ui="error">Un entier positif.</small>
+      <button ui="button" class="self-start" data-testid="new-code-submit"><svg ui="icon plus"></svg> Créer</button>
+    </form>
+  </section>
+</div>

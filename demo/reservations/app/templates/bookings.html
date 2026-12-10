@@ -1,0 +1,17 @@
+<div class="flex flex-wrap items-end justify-between gap-4">
+  <div class="flex flex-col gap-1">
+    <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Mes réservations</h1>
+    <p class="text-surface-600 dark:text-surface-300">Vos rendez-vous à l'atelier, du plus ancien au plus lointain.</p>
+  </div>
+  <a ui="button" href="/"><svg ui="icon plus"></svg> Réserver</a>
+</div>
+{{#if params.status == 'pending'}}
+<nav ui="tabs" aria-label="État"><a href="/bookings">Toutes</a><a href="/bookings?status=pending" aria-current="page">En attente</a><a href="/bookings?status=confirmed">Confirmées</a><a href="/bookings?status=cancelled">Annulées</a></nav>
+{{else}}{{#if params.status == 'confirmed'}}
+<nav ui="tabs" aria-label="État"><a href="/bookings">Toutes</a><a href="/bookings?status=pending">En attente</a><a href="/bookings?status=confirmed" aria-current="page">Confirmées</a><a href="/bookings?status=cancelled">Annulées</a></nav>
+{{else}}{{#if params.status == 'cancelled'}}
+<nav ui="tabs" aria-label="État"><a href="/bookings">Toutes</a><a href="/bookings?status=pending">En attente</a><a href="/bookings?status=confirmed">Confirmées</a><a href="/bookings?status=cancelled" aria-current="page">Annulées</a></nav>
+{{else}}
+<nav ui="tabs" aria-label="État"><a href="/bookings" aria-current="page">Toutes</a><a href="/bookings?status=pending">En attente</a><a href="/bookings?status=confirmed">Confirmées</a><a href="/bookings?status=cancelled">Annulées</a></nav>
+{{/if}}{{/if}}{{/if}}
+{{> rows}}

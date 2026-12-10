@@ -1,0 +1,62 @@
+action create_notebook(name text) as
+begin
+  check length(:name) between 1 and 80 else 'name_length';
+  let notebook_id = insert into notebooks (name) values (:name) returning id;
+  insert into members (notebook_id, user_id, role)
+    values (:notebook_id, session.user_id, 'owner');
+  return :notebook_id as id;
+end;
+
+action invite_member(notebook_id id, email text, role role) as
+begin
+  check :role in ('reader', 'editor') else 'invalid_role';
+  check exists (select 1 from auth_user u where u.email = lower(:email))
+    else 'user_not_found';
+  check not exists (select 1 from members m
+                    join auth_user u on u.id = m.user_id
+                    where m.notebook_id = :notebook_id and u.email = lower(:email))
+    else 'already_member';
+  insert into members (notebook_id, user_id, role)
+    select :notebook_id, u.id, :role from auth_user u where u.email = lower(:email);
+end;
+
+action remove_member(member_id id) as
+begin
+  delete from members where id = :member_id and role <> 'owner';
+end;
+
+action create_note(notebook_id id, title text, body text = '', remind_on date = null) as
+begin
+  check length(:title) between 1 and 120 else 'title_length';
+  check length(:body) <= 10000 else 'body_length';
+  let note_id = insert into notes (notebook_id, title, body, remind_on)
+                values (:notebook_id, :title, :body, :remind_on) returning id;
+  return :note_id as id;
+end;
+
+action update_note(note_id id, title text, body text = '', remind_on date = null) as
+begin
+  check length(:title) between 1 and 120 else 'title_length';
+  update notes set title = :title, body = :body, remind_on = :remind_on
+    where id = :note_id;
+end;
+
+action set_pinned(note_id id, pinned bool) as
+begin
+  update notes set pinned = :pinned where id = :note_id;
+end;
+
+-- Crée le mot-clé dans le carnet de la note s'il manque, puis l'attache.
+action add_keyword(note_id id, word text) as
+begin
+  check length(:word) between 1 and 40 else 'word_length';
+  insert into keywords (notebook_id, word)
+    select n.notebook_id, :word from notes n where n.id = :note_id
+    on conflict do nothing;
+  insert into note_keywords (note_id, keyword_id)
+    select :note_id, k.id
+    from notes n
+    join keywords k on k.notebook_id = n.notebook_id
+    where n.id = :note_id and k.word = :word
+    on conflict do nothing;
+end;

@@ -1,0 +1,5 @@
+# Dates et instants en toutes lettres, au fuseau de l'application.
+date = "{d}"
+when = "{at}"
+bytes = "{n} octets"
+minutes = "{n} min"

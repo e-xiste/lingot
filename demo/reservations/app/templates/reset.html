@@ -1,0 +1,16 @@
+<div class="mx-auto flex w-full max-w-sm flex-col gap-6 py-6">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight">Nouveau mot de passe</h1>
+  {{#each link.rows as l}}
+  <section ui="card">
+    <form lingot-action="reset_password" class="flex flex-col gap-4">
+      <input type="hidden" name="token" value="{{params.token}}">
+      <label ui="label">Mot de passe <input ui="input fluid" type="password" name="password" minlength="8" autocomplete="new-password" data-testid="reset-password" required></label>
+      <small ui="error">Huit caractères au moins.</small>
+      <button ui="button fluid" data-testid="reset-submit"><svg ui="icon key"></svg> Changer le mot de passe</button>
+    </form>
+  </section>
+  {{else}}
+  <div ui="message error" data-testid="form-error">Ce lien est inconnu, expiré ou déjà utilisé.</div>
+  <p class="text-sm"><a href="/forgot">Demander un nouveau lien</a></p>
+  {{/each}}
+</div>

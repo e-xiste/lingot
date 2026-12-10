@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="{{request.lang}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Atelier : réservez une vidange, un diagnostic ou un entretien, choisissez le mécanicien et le créneau. Une démonstration de Lingot.">
+  <title>Atelier : réservations</title>
+</head>
+<body class="flex min-h-screen flex-col bg-surface-50 dark:bg-surface-950">
+  <div class="h-1 bg-primary-500" aria-hidden="true"></div>
+  <header class="border-b border-surface-200 bg-white dark:border-surface-800 dark:bg-surface-900 print:hidden">
+    <div class="mx-auto flex max-w-5xl items-center gap-2 px-4 py-3 sm:px-6">
+      {{#if session.user_id}}<button ui="button text secondary" class="lg:hidden" commandfor="nav" command="show-modal"><svg ui="icon bars"></svg><span class="sr-only">Menu</span></button>{{/if}}
+      <a class="flex items-center gap-3 no-underline" href="/">
+        <span class="flex size-8 items-center justify-center rounded-md bg-primary-700 font-serif text-lg font-bold text-white dark:bg-primary-400 dark:text-surface-950" aria-hidden="true">A</span>
+        <span class="font-serif text-xl font-semibold tracking-tight text-surface-900 dark:text-surface-0">Atelier</span>
+      </a>
+      {{#if session.user_id}}
+      <nav class="ml-6 hidden items-center gap-1 lg:flex" aria-label="Principale">
+        {{#each me.rows as m}}{{> navlinks}}{{/each}}
+      </nav>
+      <button ui="button text secondary" class="ml-auto" popovertarget="account">{{#each me.rows as m}}<span ui="avatar circle" aria-hidden="true">{{m.name}}</span><span class="hidden sm:inline" data-testid="current-user" data-role="{{m.role}}">{{m.name}}</span>{{/each}}<span class="sr-only">, mon compte</span><svg ui="icon chevron-down small"></svg></button>
+      <div ui="menu end" id="account">
+        {{#each me.rows as m}}<p>{{#if m.role == 'admin'}}Administration{{/if}}{{#if m.role == 'staff'}}Personnel de l'atelier{{/if}}{{#if m.role == 'client'}}Client{{/if}}</p>{{/each}}
+        <a href="/settings"><svg ui="icon cog"></svg> Réglages</a>
+        <hr>
+        <form lingot-action="auth_logout" lingot-then="/login"><button data-testid="logout"><svg ui="icon sign-out"></svg> Se déconnecter</button></form>
+      </div>
+      {{else}}
+      <nav class="ml-auto flex items-center gap-1" aria-label="Compte">
+        <a ui="button text secondary" data-testid="login-link" href="/login">Connexion</a>
+        <a ui="button outlined" data-testid="signup-link" href="/signup">Inscription</a>
+      </nav>
+      {{/if}}
+    </div>
+  </header>
+  {{#if session.user_id}}
+  <dialog ui="drawer" id="nav" aria-label="Navigation">
+    <h2 class="font-serif">Atelier</h2>
+    <nav class="flex flex-col gap-1">
+      {{#each me.rows as m}}{{> navlinks}}{{/each}}
+      <a ui="button text secondary" class="justify-start" href="/settings">Réglages</a>
+    </nav>
+    <footer><button ui="button outlined secondary fluid" commandfor="nav" command="close"><svg ui="icon times"></svg> Fermer</button></footer>
+  </dialog>
+  {{/if}}
+  <main class="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 sm:px-6 sm:py-10">
+    {{#if request.error_field}}{{else}}{{> errors}}{{/if}}
+    {{> content}}
+  </main>
+  <footer class="mt-auto border-t border-surface-200 dark:border-surface-800 print:hidden">
+    <div class="mx-auto flex max-w-5xl flex-wrap justify-between gap-x-6 gap-y-1 px-4 py-6 text-sm text-surface-500 sm:px-6 dark:text-surface-400">
+      <p>Démonstration servie par <a href="https://lingot.run">Lingot</a>, un seul binaire.</p>
+      <p>Les données reviennent à leur état de départ chaque nuit.</p>
+    </div>
+  </footer>
+</body>
+</html>

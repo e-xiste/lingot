@@ -1,0 +1,18 @@
+<div class="flex flex-col gap-1">
+  <h1 class="font-serif text-3xl font-semibold tracking-tight sm:text-4xl">Rappels à venir</h1>
+  <p class="text-surface-500 dark:text-surface-400">Les notes datées de tous vos carnets, de la plus proche à la plus lointaine.</p>
+</div>
+<ol class="flex flex-col gap-3">
+  {{#each notes.rows as n}}
+  <li class="flex items-center gap-4 rounded-xl border border-surface-200 bg-white px-4 py-3 sm:px-5 dark:border-surface-800 dark:bg-surface-900">
+    <svg ui="icon bell large" class="shrink-0 text-primary-600 dark:text-primary-400"></svg>
+    <div class="flex min-w-0 flex-1 flex-col">
+      <a class="font-serif text-lg font-semibold text-surface-900 no-underline hover:underline dark:text-surface-0" href="/notes/{{n.id}}">{{n.title}}</a>
+      <a class="text-sm text-surface-600 dark:text-surface-300" href="/notebooks/{{n.notebook_id}}">{{n.notebook_name}}</a>
+    </div>
+    <span class="shrink-0 text-right text-sm font-medium tabular-nums">{{t 'date' d=n.remind_on}}</span>
+  </li>
+  {{else}}
+  <li ui="empty"><svg ui="icon bell-slash xlarge"></svg><p>Aucun rappel à venir. Datez une note pour la retrouver ici.</p></li>
+  {{/each}}
+</ol>

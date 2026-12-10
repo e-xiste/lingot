@@ -1,0 +1,42 @@
+name = "reservations"
+
+# Copie de démonstration de reference/reservations (gelée : la spécification
+# par l'exemple), servie sur reservations.lingot.run. Même schéma, mêmes
+# actions, mêmes règles et mêmes routes ; les gabarits passent aux composants
+# de Lingot (10 décembre 2026).
+[server]
+port = 8101
+max_rows_read = 2000000
+
+[auth]
+login_page = "/login"
+password_min_length = 8
+login_attempts_per_minute = 1000
+
+[data]
+path = "data/reservations.redb"
+
+[uploads]
+max_file_bytes = 2097152
+
+[operator]
+token_env = "TEST_TOKEN"
+header = "X-Test-Token"
+
+[api.errors]
+invalid_param = "invalid"
+invalid_cursor = "invalid"
+invalid_json = "invalid"
+bad_query = "invalid"
+unauthenticated = "unauthorized"
+
+# Une seule langue : le catalogue écrit les dates et les heures en toutes lettres.
+[i18n]
+languages = "fr"
+
+# Famille visuelle des démonstrations : Aura, même socle, un accent par sujet
+# (sarcelle pour l'agenda de l'atelier).
+[ui]
+theme = "aura"
+primary = "teal"
+dark = "auto"
