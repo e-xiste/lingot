@@ -31,13 +31,17 @@ Suis les jalons de `docs/07-jalons.md` dans l'ordre. Ne commence pas un jalon ta
 - N'étends pas le langage. Si la Todo de référence ne peut pas s'écrire avec la spécification, c'est un défaut de la spécification : note-le dans `docs/08-decisions.md`, propose la correction la plus petite, applique-la aux deux (spécification et référence), et continue.
 - Quand la spécification est ambiguë, choisis l'option la plus stricte, note-la dans `docs/08-decisions.md`, et continue. Ne t'arrête pas pour demander.
 
+**Critère (10 décembre 2026)**
+
+- Une règle qui retire un coût de confort humain se garde. Une règle qui retire une capacité se discute avec le porteur du projet : un agent ne doit jamais être bloqué. Les budgets de poids sont des valeurs par défaut, relevables par déclaration, pas des murs. Aucun composant n'est « hors modèle » : il a un coût et une voie d'accès.
+
 **Technique**
 
 - Rust stable, édition courante. Pas de `unsafe` sans justification écrite dans le code.
 - Le stockage est redb. Le serveur HTTP est hyper. Pas de SQLite, pas de moteur SQL tiers, pas d'ORM, pas de framework web (axum, actix) : le routeur et l'analyseur du langage sont écrits à la main.
 - Avant d'ajouter une dépendance, vérifie sa version courante sur crates.io. Ne te fie pas à ta mémoire pour les versions ni pour les API. Inscris chaque dépendance et sa raison dans `docs/08-decisions.md`.
-- Vise peu de dépendances. Une dépendance qui ne sert qu'à économiser cinquante lignes n'entre pas.
-- Une application n'envoie aucun JavaScript au navigateur : `<script>` reste refusé dans un gabarit. Seule exception, depuis le 6 décembre 2026 : le script de mise à jour en direct que Lingot sert lui-même (`lingot-live`, voir `docs/08-decisions.md`).
+- Dépendances (règle revue le 10 décembre 2026) : le cœur de la thèse s'écrit à la main (langage, vérification, plans, routeur). Pour un protocole ou un format courant (S3, Markdown, PDF, cartes…), prends une bibliothèque éprouvée plutôt que de la réécrire (principe 10 de la vision).
+- JavaScript (règle revue le 10 décembre 2026) : le script en ligne reste refusé dans un gabarit. Une application peut livrer des modules client **déclarés** dans sa source, servis par Lingot, listés avec leur poids dans le rapport d'accès. Lingot peut embarquer des bibliothèques client éprouvées, chargées seulement sur les pages qui les emploient.
 
 **Qualité**
 

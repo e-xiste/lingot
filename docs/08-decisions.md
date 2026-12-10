@@ -3469,3 +3469,29 @@ La suite gelée `acceptance-reservations` lancée contre `demo/reservations/app`
 Décision : la copie de démonstration n'est pas jugée par la lettre de cette suite, qui reste celle de `reference/reservations`. Deux écarts de comportement trouvés par la suite ont été corrigés dans la copie :
 - le bandeau `form-error` manquait quand l'erreur portait sur un champ (39 échecs) ;
 - des contraintes HTML (`required`, `minlength`) ajoutées empêchaient d'atteindre le contrôle serveur.
+
+## Recadrage : les règles au service de l'objectif (10 décembre 2026)
+
+**Constat.** L'objectif a deux moitiés : un framework dédié aux agents, sans les facilitateurs faits pour les humains ; et la capacité de construire n'importe quelle application web. Le travail avait glissé de « sans facilitateurs humains » vers « ascétique », au point de retirer des capacités :
+- tout comportement interactif devait être réécrit dans le framework, si bien qu'un agent à qui il manque un composant ou un calcul était bloqué ;
+- des protocoles courants ont été écrits à la main (client S3, Markdown), contre le principe 10 de la vision ;
+- les deux décisions de fond notées le 7 décembre (point d'extension, interface riche) n'avaient pas été soumises au porteur du projet.
+
+**Critère.** Pour chaque règle : retire-t-elle un coût de confort humain, ou une capacité ?
+- **On garde** : refus par défaut des accès, erreur à la compilation avec correction, une seule façon de faire, HTML toujours échappé, pas de runtime front générique.
+- **Valeurs par défaut, plus des murs** : budgets de poids (affichés, relevables par déclaration), « marche sans JavaScript » (exigé pour le contenu et les formulaires ; un composant interactif par nature garde un repli lisible).
+- **Levé** : « l'application n'écrit aucun script », « tout écrire à la main », « hors modèle ».
+
+**Décisions validées par le porteur du projet.**
+1. **Point d'extension serveur, en priorité.** Du code métier que la déclaration ne décrit pas. Piste à étudier par un prototype : des fonctions typées en bac à sable (WebAssembly), sans entrées-sorties propres ; les entrées-sorties restent des effets déclarés.
+2. **Modules client déclarés.** Une application peut livrer du JavaScript :
+   - déclaré dans la source et servi par Lingot sous un nom haché ;
+   - alimenté par une vue, donc sous sa règle d'accès ;
+   - listé avec son poids dans `lingot access`.
+   
+   Le script en ligne reste refusé (injections). La règle du 6 décembre (« seule exception : `lingot-live` ») est remplacée.
+3. **Bibliothèques éprouvées.** Côté client (carte, éditeur, PDF, graphiques), embarquées et chargées seulement sur les pages qui les emploient. Côté Rust, pour les protocoles et formats courants. Le cœur (langage, vérification, plans, routeur) reste écrit à la main.
+
+**ExhaustiveUI en trois niveaux.** Son code Angular ne s'embarque pas ; on reprend son design et ses comportements : HTML natif pour le simple, module Lingot pour l'interactif, bibliothèque embarquée pour le lourd.
+
+**Reste à décider.** Le banc d'essai : une vraie tranche d'une application de production, écrite par un agent neuf, pour mesurer temps, coût et performance, et tirer la feuille de route de ses blocages.
